@@ -6,9 +6,8 @@
 //! providers that need them, starts the provider health check, adopts the
 //! startup MCP connection state, opens the first session (restore, new or
 //! resume), starts the Auto-fix watcher, loads the input history, starts the
-//! background services (code index, spec manager, cron
-//! scheduler, scheduled job engine), records the open-session list and freezes the startup
-//! timings. It also sweeps stale pasted-image temp files once.
+//! background services (code index, spec manager, scheduled job engine),
+//! records the open-session list and freezes the startup timings. It also sweeps stale pasted-image temp files once.
 //!
 //! Depends on `codemason-agent` (session manager, startup timings),
 //! `codemason-llm` (router and OpenRouter providers) and `codemason-config`
@@ -214,7 +213,7 @@ impl super::App {
         let t0 = Instant::now();
         self.start_background_services();
         timings.record(
-            "Code index spawn, spec/cron setup & store prefetch",
+            "Code index spawn, spec setup & store prefetch",
             t0.elapsed(),
         );
 

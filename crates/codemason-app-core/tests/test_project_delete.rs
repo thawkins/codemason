@@ -1,4 +1,4 @@
-//! `Delete project` in the sidebar's project menu and the scheduled runs of the
+//! `Delete project` in the sidebar's project menu and the scheduled jobs of the
 //! project: which go, which stay, and what refuses the deletion.
 //!
 //! The menu is opened and answered with keys, as a person does. How the dialog
@@ -285,11 +285,11 @@ async fn the_question_names_the_number_of_jobs() {
         texts,
         [
             "gone is removed from the list. Its folder is kept",
-            "gone is removed from the list with its 1 scheduled run, which cannot be undone. \
+            "gone is removed from the list with its 1 scheduled job, which cannot be undone. \
              Its folder is kept",
-            "gone is removed from the list with its 2 scheduled runs, which cannot be undone. \
+            "gone is removed from the list with its 2 scheduled jobs, which cannot be undone. \
              Its folder is kept",
-            "gone is removed from the list with its 1 session and its 2 scheduled runs, which \
+            "gone is removed from the list with its 1 session and its 2 scheduled jobs, which \
              cannot be undone. Its folder is kept",
         ]
     );
@@ -323,13 +323,13 @@ async fn the_questions_count_active_sessions_too() {
             "gone is removed from the list with its 3 sessions, which cannot be undone. Its \
              folder is kept",
             "gone and all its sessions are deleted; cannot be undone. Its folder is kept",
-            "gone is removed from the list with its 3 sessions and its 1 scheduled run, which \
+            "gone is removed from the list with its 3 sessions and its 1 scheduled job, which \
              cannot be undone. Its folder is kept",
-            "gone, all its sessions and its 1 scheduled run are deleted; cannot be undone. Its \
+            "gone, all its sessions and its 1 scheduled job are deleted; cannot be undone. Its \
              folder is kept",
-            "gone is removed from the list with its 3 sessions and its 2 scheduled runs, which \
+            "gone is removed from the list with its 3 sessions and its 2 scheduled jobs, which \
              cannot be undone. Its folder is kept",
-            "gone, all its sessions and its 2 scheduled runs are deleted; cannot be undone. Its \
+            "gone, all its sessions and its 2 scheduled jobs are deleted; cannot be undone. Its \
              folder is kept",
         ]
     );
@@ -561,7 +561,7 @@ async fn the_kept_line_names_only_what_the_project_has() {
     assert_eq!(
         rig.contents().kept_line(),
         "Kept: the project's folder, its Docker volumes, its Podman volumes, its workflow \
-         sessions, the copies of its sessions on the remote server, the run history in /cron \
+         sessions, the copies of its sessions on the remote server, the run history in /scheduled \
          log and the worktrees of its sessions"
     );
 
@@ -571,18 +571,10 @@ async fn the_kept_line_names_only_what_the_project_has() {
     assert!(rig.has_session("stays") && !rig.has_session("goes"));
 }
 
-/// `/cron log` lists the app's jobs only, `/automation runs` those of the config.
+/// `/scheduled log` shows the runs of both sources, so it is named once.
 #[tokio::test]
 async fn the_kept_history_is_named_where_it_is_shown() {
-    for (has_app_job, has_config_run, expected) in [
-        (true, false, " and the run history in /cron log"),
-        (false, true, " and the run history in /automation runs"),
-        (
-            true,
-            true,
-            ", the run history in /automation runs and the run history in /cron log",
-        ),
-    ] {
+    for (has_app_job, has_config_run) in [(true, false), (false, true), (true, true)] {
         let mut rig = Rig::new();
         let gone = rig.folder("gone");
         rig.configure(json!({}), None);
@@ -600,7 +592,7 @@ async fn the_kept_history_is_named_where_it_is_shown() {
         rig.ask().await;
         assert_eq!(
             rig.contents().kept_line(),
-            format!("Kept: the project's folder{expected}")
+            "Kept: the project's folder and the run history in /scheduled log"
         );
     }
 }
@@ -619,7 +611,7 @@ async fn a_job_added_while_the_question_is_open_is_asked_about() {
 
     let (title, body) = rig.question();
     assert_eq!(title, "Delete project?");
-    assert!(body.contains("its 1 scheduled run,"), "{body}");
+    assert!(body.contains("its 1 scheduled job,"), "{body}");
     assert!(
         !rig.app.row_action_confirm_is_yes(),
         "the default is Cancel"
@@ -687,7 +679,7 @@ async fn a_live_run_of_a_job_refuses_the_deletion() {
 
     rig.agree().await;
 
-    let refused = "scheduled run `nightly` is running; stop it or wait until it ends";
+    let refused = "scheduled job `nightly` is running; stop it or wait until it ends";
     assert!(rig.app.status.contains(refused), "{}", rig.app.status);
     assert!(!rig.app.row_action_confirm_open());
     assert_eq!(rig.jobs(), ["nightly"]);
@@ -717,7 +709,7 @@ async fn a_live_run_of_a_config_job_refuses_the_deletion() {
 
     rig.agree().await;
 
-    let refused = "scheduled run `sweep` is running; wait until it ends";
+    let refused = "scheduled job `sweep` is running; wait until it ends";
     assert!(rig.app.status.contains(refused), "{}", rig.app.status);
     assert!(rig.has_session("job-run") && rig.is_listed(&rig.gone));
     assert_eq!(rig.jobs(), ["nightly"]);
@@ -767,7 +759,7 @@ async fn a_deletion_that_fails_part_way_says_so() {
     );
     assert!(status.contains("disk full"), "{status}");
     assert!(
-        status.contains("its 1 scheduled run is deleted"),
+        status.contains("its 1 scheduled job is deleted"),
         "{status}"
     );
     assert!(rig.is_listed(&rig.gone) && rig.has_session("work"));

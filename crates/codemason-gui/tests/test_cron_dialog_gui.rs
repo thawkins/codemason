@@ -9,9 +9,10 @@
 #[path = "support/mod.rs"]
 mod support;
 
+use codemason_agent::scheduled::JobDefinition;
 use codemason_app_core::app::App;
-use codemason_app_core::cron_panel::{INTERVAL_REQUIRED, ScheduleKind};
 use codemason_app_core::log_channel::tui_log_channel;
+use codemason_app_core::scheduled_panel::{INTERVAL_REQUIRED, ScheduleKind};
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::cron::{
@@ -62,7 +63,7 @@ fn rig() -> (tokio::runtime::Runtime, Harness<'static, Shell>) {
 /// A window with one run named `nightly`, every 30 minutes.
 fn rig_with_run() -> (tokio::runtime::Runtime, Harness<'static, Shell>) {
     rig_configured(|app| {
-        app.cron_add("nightly", "general", "every 30m", "Run the tests", true)
+        app.scheduled_add("nightly", "general", "every 30m", "Run the tests", true)
             .expect("the run is stored");
     })
 }
@@ -72,8 +73,14 @@ fn stored(harness: &Harness<'static, Shell>) -> Vec<codemason_types::AppJob> {
     harness
         .state()
         .app()
-        .cron_events()
+        .scheduled_jobs()
         .expect("the runs are readable")
+        .into_iter()
+        .filter_map(|job| match job.definition {
+            JobDefinition::App(job) => Some(job),
+            JobDefinition::Config(_) => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -88,9 +95,9 @@ fn test_cron_dialog_is_closed_until_it_is_opened() {
 #[test]
 fn test_cron_dialog_lists_one_card_per_run() {
     let (_runtime, harness) = rig_configured(|app| {
-        app.cron_add("nightly", "general", "every 30m", "Run the tests", true)
+        app.scheduled_add("nightly", "general", "every 30m", "Run the tests", true)
             .expect("the first run is stored");
-        app.cron_add("hourly", "general", "every 1h", "Check the logs", true)
+        app.scheduled_add("hourly", "general", "every 1h", "Check the logs", true)
             .expect("the second run is stored");
     });
     let ctx = harness.ctx.clone();
@@ -134,7 +141,7 @@ fn test_cron_dialog_draws_a_stored_instant_at_the_local_clock() {
     // it at the reader's own clock, so a run set for nine in the morning reads
     // as nine in the morning.
     let (_runtime, harness) = rig_configured(|app| {
-        app.cron_add(
+        app.scheduled_add(
             "once",
             "general",
             "at 2030-01-02T09:00:00Z",
@@ -622,7 +629,7 @@ fn test_cron_dialog_rereads_the_runs_on_its_own_tick() {
     harness
         .state_mut()
         .app_mut()
-        .cron_delete("nightly")
+        .scheduled_delete("nightly")
         .expect("the run is removed");
     std::thread::sleep(std::time::Duration::from_millis(1_100));
     harness.run();
@@ -809,7 +816,7 @@ fn test_cron_dialog_close_button_leaves_the_form_for_the_cards() {
 fn test_cron_dialog_research_card_opens_the_report() {
     use codemason_gui::dialogs::cron::OPEN_REPORT;
     let (_runtime, harness) = rig_configured(|app| {
-        app.cron_add(
+        app.scheduled_add(
             "research-topic-a",
             "research",
             "every 1d",
@@ -817,7 +824,7 @@ fn test_cron_dialog_research_card_opens_the_report() {
             true,
         )
         .expect("the research schedule is stored");
-        app.cron_add("nightly", "general", "every 30m", "Run the tests", true)
+        app.scheduled_add("nightly", "general", "every 30m", "Run the tests", true)
             .expect("the agent run is stored");
     });
     let ctx = harness.ctx.clone();
@@ -852,7 +859,7 @@ fn a_research_card_of_another_project_offers_no_report() {
     let (_runtime, mut harness) = rig_configured(|app| {
         let open = std::mem::replace(&mut app.cwd_path, elsewhere.path().to_path_buf());
         let prompt = "/research update topic-a";
-        app.cron_add("research-topic-a", "research", "every 1d", prompt, true)
+        app.scheduled_add("research-topic-a", "research", "every 1d", prompt, true)
             .expect("the research schedule is stored");
         app.cwd_path = open;
     });

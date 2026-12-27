@@ -962,8 +962,11 @@ fn row_text(
                 .into_atoms()
         }
         SidebarRow::Session {
-            id, title, cron, ..
-        } => session_atoms(ui, app, id, &shown(title), *cron, palette, count_width),
+            id,
+            title,
+            scheduled,
+            ..
+        } => session_atoms(ui, app, id, &shown(title), *scheduled, palette, count_width),
         SidebarRow::SubAgent {
             agent,
             task,

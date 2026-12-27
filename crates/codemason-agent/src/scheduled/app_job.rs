@@ -58,7 +58,7 @@ pub enum AppJobError {
         reason: String,
     },
     /// Another job has this id.
-    #[error("A scheduled run named `{id}` already exists (in {folder}).")]
+    #[error("A scheduled job named `{id}` already exists (in {folder}).")]
     Taken {
         /// The id.
         id: String,
@@ -66,7 +66,7 @@ pub enum AppJobError {
         folder: String,
     },
     /// No job has this id.
-    #[error("No scheduled run is named `{0}`.")]
+    #[error("No scheduled job is named `{0}`.")]
     Unknown(String),
     /// The only time of this one-shot has passed.
     #[error("The time of `{0}` has passed. Add it again with a new time.")]

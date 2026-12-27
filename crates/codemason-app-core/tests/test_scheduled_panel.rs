@@ -1,12 +1,12 @@
-//! The Cron dialog's view text and its rules
-//! (`codemason_app_core::cron_panel`).
+//! The view text and its rules
+//! (`codemason_app_core::scheduled_panel`).
 //!
 //! The dialog draws what these functions return and disables its Create button
 //! on what they refuse, so each case here is a line a person reads or a name the
 //! dialog will not accept.
 
 use chrono::{DateTime, FixedOffset, TimeZone, Utc};
-use codemason_app_core::cron_panel::{
+use codemason_app_core::scheduled_panel::{
     DurationUnit, KEEP_SESSION, MAX_ID_LEN, NEVER_RUN, PROMPT_PREVIEW_CHARS, RESET_SESSION,
     SCHEDULE_REQUIRED, ScheduleDraft, ScheduleKind, card_zone, due_summary, last_run_summary,
     local_start, local_zone, nonexistent_start_message, prompt_summary, schedule_problem,
@@ -96,7 +96,7 @@ fn skipped_wall_clock() -> Option<String> {
 }
 
 #[test]
-fn test_valid_cron_id_accepts_a_readable_name() {
+fn test_valid_job_id_accepts_a_readable_name() {
     for name in [
         "nightly",
         "nightly-tests",
@@ -109,7 +109,7 @@ fn test_valid_cron_id_accepts_a_readable_name() {
 }
 
 #[test]
-fn test_valid_cron_id_refuses_what_cannot_be_read_back() {
+fn test_valid_job_id_refuses_what_cannot_be_read_back() {
     for name in [
         "",
         "   ",
@@ -142,7 +142,7 @@ fn test_schedule_problem_accepts_the_grammar() {
 #[test]
 fn test_schedule_problem_names_the_reason_it_refuses() {
     // A blank schedule is its own message; anything else is the parser's own
-    // words, so the dialog and `/cron add` refuse in one vocabulary.
+    // words, so the dialog and `/scheduled add` refuse in one vocabulary.
     assert_eq!(
         schedule_problem("  ", now()).as_deref(),
         Some(SCHEDULE_REQUIRED)
@@ -377,7 +377,7 @@ fn test_prompt_summary_cuts_a_long_prompt() {
 /// The session option's own line: what every run starts from.
 ///
 /// A schedule keeps one session, so the option is what that session's history
-/// means from one run to the next - and the card, `/cron list` and `cron_list`
+/// means from one run to the next - and the card, `/scheduled detail` and `cron_list`
 /// all say which it is rather than leaving it to be guessed.
 #[test]
 fn test_session_summary_names_what_each_run_starts_from() {

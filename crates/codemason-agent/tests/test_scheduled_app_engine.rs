@@ -234,7 +234,7 @@ fn a_job_that_breaks_a_rule_is_refused() {
         (
             taken,
             format!(
-                "A scheduled run named `taken` already exists (in {}).",
+                "A scheduled job named `taken` already exists (in {}).",
                 stored(world.a.path())
             ),
         ),
@@ -550,7 +550,7 @@ async fn a_finished_one_shot_cannot_be_resumed() {
     let unknown = set_app_job_enabled(&world.storage, "nope", true, now);
     assert_eq!(
         unknown.expect_err("unknown").to_string(),
-        "No scheduled run is named `nope`."
+        "No scheduled job is named `nope`."
     );
 }
 

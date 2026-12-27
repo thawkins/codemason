@@ -336,12 +336,12 @@ fn a_double_click_does_not_clear_a_credential() {
 fn a_double_click_does_not_delete_a_scheduled_run() {
     let scratch = support::Scratch::new();
     let (_runtime, mut harness) = window(scratch.dir(), |app| {
-        app.cron_add("nightly", "general", "every 30m", "Run the tests", true)
+        app.scheduled_add("nightly", "general", "every 30m", "Run the tests", true)
             .expect("the run is stored");
     });
     cron::open(&harness.ctx, harness.state().app());
     harness.run_steps(4);
-    let runs = |harness: &Window| harness.state().app().cron_events().expect("read").len();
+    let runs = |harness: &Window| harness.state().app().scheduled_jobs().expect("read").len();
     check(
         &mut harness,
         "the scheduled run",

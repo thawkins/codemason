@@ -1,18 +1,19 @@
-//! What the Agent tab's **Cron** dialog lists, and the rules it applies.
+//! What the dialog of scheduled jobs lists, and the rules it applies.
 //!
 //! The dialog (`codemason_gui::dialogs::cron`) is a frontend view of the
-//! jobs of the app: it lists the stored runs, adds one, pauses or resumes
-//! one, runs one now and deletes one. Every one of those is a backend method on
-//! [`App`](crate::app::App) (`App::cron_events`, `App::cron_add`,
-//! `App::cron_set_enabled`, `App::cron_set_reset_session`, `App::cron_run_now`,
-//! `App::cron_delete`), so the dialog parses no command text and the entries and
-//! their state are the ones `/cron list` reports.
+//! scheduled jobs: it lists them, adds one, pauses or resumes one, runs one
+//! now and deletes one. Every one of those is a backend method on
+//! [`App`](crate::app::App) (`App::scheduled_jobs`, `App::scheduled_add`,
+//! `App::scheduled_set_enabled`, `App::scheduled_set_reset_session`,
+//! `App::scheduled_run_now`, `App::scheduled_delete`), so the dialog parses no
+//! command text and the entries and their state are the ones `/scheduled list`
+//! reports.
 //!
 //! What lives here is the text the cards show and the rules that decide whether
 //! a new run may be created, kept out of the frontend so a second frontend can
 //! render the same facts and refuse the same names:
 //!
-//! - [`valid_job_id`] - the name rule (`/cron add`'s `<cronname>`);
+//! - [`valid_job_id`] - the name rule (`/scheduled add`'s `<name>`);
 //! - [`schedule_problem`] - why a typed schedule cannot be scheduled, which is
 //!   the schedule grammar's own error (`codemason_types::parse_schedule`), so
 //!   the dialog and the command refuse the same expressions;
@@ -43,7 +44,7 @@
 use chrono::{DateTime, FixedOffset, Local, LocalResult, NaiveDateTime, TimeZone, Utc};
 use codemason_types::AppJob;
 
-/// Longest scheduled-run name [`valid_job_id`] accepts, in characters.
+/// Longest job name [`valid_job_id`] accepts, in characters.
 pub const MAX_ID_LEN: usize = codemason_types::JOB_ID_MAX_LEN;
 
 /// Longest prompt [`prompt_summary`] returns, in characters, before it is cut
@@ -64,9 +65,9 @@ pub const KEEP_SESSION: &str = "continues its session each run";
 /// The line [`schedule_problem`] returns for a blank schedule.
 pub const SCHEDULE_REQUIRED: &str = "A schedule is required.";
 
-/// Whether `id` is usable as the name of a scheduled run.
+/// Whether `id` is usable as the name of a scheduled job.
 ///
-/// The name is the event id `/cron add` takes and `/cron remove` names, so it
+/// The name is the job id `/scheduled add` takes and `/scheduled remove` names, so it
 /// is kept to what a person can read back and retype: letters, digits, `-`,
 /// `_` and `.`, at most [`MAX_ID_LEN`] characters. Surrounding whitespace is
 /// not part of the name, so a name padded with spaces is accepted and stored
@@ -87,7 +88,7 @@ pub fn valid_job_id(id: &str) -> bool {
 /// Why `expr` cannot be scheduled, or `None` when it parses.
 ///
 /// The expression is handed to [`codemason_types::parse_schedule`] - the same
-/// parser `/cron add` uses - so the dialog's answer and the command's refusal
+/// parser `/scheduled add` uses - so the dialog's answer and the command's refusal
 /// are one rule. `now` is the instant a repeat-without-a-start schedule starts
 /// from, passed in so a caller (and a test) owns the clock.
 ///
@@ -115,7 +116,7 @@ pub fn schedule_problem(expr: &str, now: DateTime<Utc>) -> Option<String> {
 ///
 /// It is the schedule's own description
 /// ([`Schedule::human_readable_at`](codemason_types::Schedule::human_readable_at)),
-/// so the dialog and `/cron list` name a schedule the same way. One that cannot
+/// so the dialog and `/scheduled list` name a schedule the same way. One that cannot
 /// be read is shown as typed.
 ///
 /// # Arguments
@@ -155,15 +156,21 @@ pub fn schedule_summary(row: &AppJob, zone: FixedOffset) -> String {
 /// `paused - would run 2026-01-02 10:00 +01:00`.
 #[must_use]
 pub fn due_summary(row: &AppJob, now: DateTime<Utc>, zone: FixedOffset) -> String {
-    let stamp = display_instant(row.next_due, zone);
     if !row.enabled {
-        return format!("paused - would run {stamp}");
+        return format!("paused - would run {}", display_instant(row.next_due, zone));
     }
-    let wait = (row.next_due - now).num_seconds();
-    if row.next_due > now {
-        format!("next {stamp} (in {})", compact_duration(wait))
+    format!("next {}", due_in_words(row.next_due, now, zone))
+}
+
+/// The instant `due` at `zone` and how far it is from `now`, e.g.
+/// `2026-01-02 10:00 +01:00 (in 5h30m)` or `... (overdue 5m)`.
+pub(crate) fn due_in_words(due: DateTime<Utc>, now: DateTime<Utc>, zone: FixedOffset) -> String {
+    let stamp = display_instant(due, zone);
+    let wait = (due - now).num_seconds();
+    if due > now {
+        format!("{stamp} (in {})", compact_duration(wait))
     } else {
-        format!("next {stamp} (overdue {})", compact_duration(-wait))
+        format!("{stamp} (overdue {})", compact_duration(-wait))
     }
 }
 
@@ -223,7 +230,7 @@ pub fn local_zone(at: DateTime<Utc>) -> FixedOffset {
 ///
 /// A schedule keeps one session (titled with the event id), so the option is
 /// what that session's history means from one run to the next. It is written on
-/// the run's own card and named in `/cron list`, because it changes what a run
+/// the run's own card and named in `/scheduled detail`, because it changes what a run
 /// is handed: a fresh history, or the transcript of the run before it.
 ///
 /// # Arguments
@@ -282,7 +289,7 @@ pub fn prompt_summary(prompt: &str) -> String {
 }
 
 /// A stored instant as it reads at `zone`, e.g. `2026-01-02 10:00 +01:00`.
-fn display_instant(at: DateTime<Utc>, zone: FixedOffset) -> String {
+pub(crate) fn display_instant(at: DateTime<Utc>, zone: FixedOffset) -> String {
     at.with_timezone(&zone)
         .format("%Y-%m-%d %H:%M %:z")
         .to_string()
@@ -326,7 +333,7 @@ fn display_instant(at: DateTime<Utc>, zone: FixedOffset) -> String {
 /// # Examples
 ///
 /// ```
-/// # use codemason_app_core::cron_panel::local_start;
+/// # use codemason_app_core::scheduled_panel::local_start;
 /// // An explicit offset is carried through untouched.
 /// assert_eq!(local_start("2026-01-02T09:00:00Z"), Ok("2026-01-02T09:00:00Z".to_string()));
 /// // Text that is not a time is left for the grammar to refuse.
@@ -368,7 +375,7 @@ const NAIVE_START_FORMATS: [&str; 4] = [
 
 /// A duration in seconds as up to two units, e.g. `45s`, `5h30m`, `3d4h`.
 ///
-/// The dialog and `/cron list` both describe a wait through it, so the two
+/// The dialog and `/scheduled list` both describe a wait through it, so the two
 /// surfaces say the same wait the same way rather than in two vocabularies.
 ///
 /// # Arguments
@@ -432,7 +439,7 @@ pub const START_REQUIRED: &str = "A start time is required.";
 /// A daylight-saving change moves the clock forward, and the hour it moves over
 /// does not exist that day: `2027-03-14 02:30` in a zone that moves at 02:00 has
 /// no instant to schedule. The message names the text as typed, so it is the one
-/// place the wording lives - the Cron dialog and the tests both read it from
+/// place the wording lives - the dialog and the tests both read it from
 /// here.
 ///
 /// # Arguments
@@ -564,7 +571,7 @@ impl DurationUnit {
 /// expression.
 ///
 /// It is the same schedule a typed expression describes: [`Self::expression`]
-/// writes the exact text the grammar accepts, so the form hands `/cron add` (and
+/// writes the exact text the grammar accepts, so the form hands `/scheduled add` (and
 /// the `schedule_raw` column) the command's own spelling, and
 /// [`Self::problem`] judges it with [`schedule_problem`] - one parser, so the
 /// form cannot accept a schedule the command refuses.

@@ -8,25 +8,25 @@
 //! back to the transcript.
 //!
 //! It lists what `/cron list` reports, from the same stored rows
-//! ([`App::cron_events`]), and each card carries the run's name, its state as a
+//! ([`App::scheduled_jobs`]), and each card carries the run's name, its state as a
 //! badge, its schedule and agent, when it next runs (or that it is paused and
 //! when it would run), when it last ran, its prompt as a preview, and the
 //! **Restart the session before each run**
 //! ([`SESSION_LABEL`]) tick box. A card's actions are its own:
 //!
 //! - **Pause** / **Resume** - the enabled flag `/cron disable` and
-//!   `/cron enable` write ([`App::cron_set_enabled`]). It acts at once: it is
+//!   `/cron enable` write ([`App::scheduled_set_enabled`]). It acts at once: it is
 //!   reversible, and the card it changes is on screen;
 //! - **Restart the session before each run** - whether each run starts from an
 //!   empty transcript or continues the one its last run left
-//!   ([`App::cron_set_reset_session`]). It acts at once too: it is the run's own
+//!   ([`App::scheduled_set_reset_session`]). It acts at once too: it is the run's own
 //!   stored option, and it takes effect at the next run rather than deleting
 //!   anything now;
 //! - **Run now** - asks first ([`RUN_QUESTION`]), because it starts an agent
 //!   run immediately and costs tokens; the answer runs it once without moving
-//!   the schedule ([`App::cron_run_now`]);
+//!   the schedule ([`App::scheduled_run_now`]);
 //! - **Delete** - asks first ([`DELETE_QUESTION`]), because it removes the run
-//!   and its prompt for good ([`App::cron_delete`]).
+//!   and its prompt for good ([`App::scheduled_delete`]).
 //!
 //! **New run** opens the same modal on the form the command takes as arguments,
 //! built from Material controls rather than typed command text: the name, the
@@ -38,12 +38,12 @@
 //! fixed set of values is chosen from that set, so a schedule cannot be spelled
 //! in a way the grammar refuses; the parts are still composed into the exact
 //! expression `/cron add` takes
-//! ([`ScheduleDraft::expression`](codemason_app_core::cron_panel::ScheduleDraft::expression))
+//! ([`ScheduleDraft::expression`](codemason_app_core::scheduled_panel::ScheduleDraft::expression))
 //! and judged by that command's own parser, so a draft that gets past the form is
 //! one the command accepts. Its Create button stays disabled until every field
 //! would be accepted: the name passes [`valid_job_id`] and is not already taken,
 //! the schedule has every part its form needs and parses, and the prompt is
-//! filled. Creating it is [`App::cron_add`], which applies those same rules
+//! filled. Creating it is [`App::scheduled_add`], which applies those same rules
 //! again, so a dialog bug cannot store a run the commands would refuse.
 //!
 //! Everything the dialog changes is a stored job of the app, so the entries and
@@ -55,7 +55,7 @@
 //! cards write it at the local zone
 //! ([`card_zone`]) and the form reads
 //! a start time that names no zone as local
-//! ([`local_start`](codemason_app_core::cron_panel::local_start)), so the run is
+//! ([`local_start`](codemason_app_core::scheduled_panel::local_start)), so the run is
 //! created for the wall-clock time that was meant and fires when the writer's own
 //! clock says so.
 //!
@@ -82,11 +82,12 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use codemason_agent::scheduled::JobDefinition;
 use codemason_agent::scheduled::handler::RESEARCH_AGENT;
 use codemason_app_core::app::App;
-use codemason_app_core::app::research_schedule::parse_research_cron_prompt;
+use codemason_app_core::app::research_schedule::parse_research_job_prompt;
 use codemason_app_core::app::scheduled::same_folder;
-use codemason_app_core::cron_panel::{
+use codemason_app_core::scheduled_panel::{
     DurationUnit, MAX_ID_LEN, ScheduleDraft, ScheduleKind, card_zone, due_summary,
     last_run_summary, prompt_summary, schedule_summary, valid_job_id,
 };
@@ -209,7 +210,7 @@ const INTERVAL_HINT: &str = "How many units between runs, e.g. 30";
 /// The grammar's timestamp forms, with the shortest example of each that a
 /// person can type: a full timestamp, then a natural-language time resolved to
 /// its next occurrence. A time that names no zone is the reader's own clock -
-/// [`local_start`](codemason_app_core::cron_panel::local_start) is what makes
+/// [`local_start`](codemason_app_core::scheduled_panel::local_start) is what makes
 /// that explicit - so the hint says so rather than leaving it to be guessed.
 const START_HINT: &str =
     "2026-01-02T09:00:00, 09:00, or 5pm tomorrow - no zone means your local time";
@@ -470,13 +471,18 @@ impl State {
     /// A card for every stored run.
     fn cards(app: &App) -> Result<Vec<Card>, String> {
         let card = |row: AppJob| Card {
-            research_item: parse_research_cron_prompt(&row.prompt)
+            research_item: parse_research_job_prompt(&row.prompt)
                 .map(|(name, _)| name)
                 .filter(|_| row.agent == RESEARCH_AGENT),
             is_of_open_project: same_folder(Path::new(&row.directory), &app.cwd_path),
             row,
         };
-        Ok(app.cron_events()?.into_iter().map(card).collect())
+        let rows = app.scheduled_jobs()?.into_iter();
+        let rows = rows.filter_map(|job| match job.definition {
+            JobDefinition::App(row) => Some(row),
+            JobDefinition::Config(_) => None,
+        });
+        Ok(rows.map(card).collect())
     }
 
     /// Re-read the stored runs once the card clock has come round, so a card

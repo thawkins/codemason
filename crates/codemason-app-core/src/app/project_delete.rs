@@ -25,7 +25,7 @@ use codemason_config::{Config, ExecutionBackendKind, job_backend};
 use codemason_storage::{JobSource, SessionKind};
 
 use super::state::{App, RowAction};
-use crate::cron_panel::{card_zone, schedule_summary};
+use crate::scheduled_panel::{card_zone, schedule_summary};
 use crate::sessions_sidebar_state::display_title;
 
 /// A session that is deleted with its project, and the sessions below it.
@@ -217,7 +217,7 @@ fn running_job((source, id): &(JobSource, String)) -> String {
         // Nothing stops the run of a config job by hand.
         JobSource::Config => "wait until it ends",
     };
-    format!("scheduled run `{id}` is running; {what_to_do}")
+    format!("scheduled job `{id}` is running; {what_to_do}")
 }
 
 impl App {
@@ -312,8 +312,8 @@ impl App {
             .map_err(|e| {
                 let gone = match jobs.len() {
                     0 => String::new(),
-                    1 => "; its 1 scheduled run is deleted".to_string(),
-                    n => format!("; its {n} scheduled runs are deleted"),
+                    1 => "; its 1 scheduled job is deleted".to_string(),
+                    n => format!("; its {n} scheduled jobs are deleted"),
                 };
                 format!("project `{name}` could not be deleted completely: {e}{gone}")
             })?;
@@ -386,11 +386,8 @@ impl App {
                 workspace_days,
             });
         }
-        if !contents.jobs.is_empty() {
-            contents.kept.insert("the run history in /cron log");
-        }
-        if !contents.config_runs.is_empty() {
-            contents.kept.insert("the run history in /automation runs");
+        if !contents.jobs.is_empty() || !contents.config_runs.is_empty() {
+            contents.kept.insert("the run history in /scheduled log");
         }
         let has_workflows = storage.has_workflow_sessions_besides(project_id, &deleted);
         if has_workflows.map_err(text)? {

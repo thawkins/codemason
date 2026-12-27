@@ -7,6 +7,7 @@
 
 use codemason_app_core::app::UiCommand;
 use codemason_app_core::app::cleanup::CleanupReport;
+use codemason_types::JobSource;
 
 use super::Shell;
 use crate::dialogs;
@@ -138,11 +139,11 @@ impl Shell {
 
     /// Answer the Cron dialog's request, and tell the dialog what happened.
     ///
-    /// Each request is app-core's own backend (`App::cron_add`,
-    /// `App::cron_set_enabled`, `App::cron_run_now`, `App::cron_delete`), so a
-    /// click in the dialog changes the same stored runs `/cron add`,
-    /// `/cron remove`, `/cron enable` and `/cron disable` change, and the
-    /// entries and their state are the persisted ones rather than a copy the
+    /// Each request is app-core's own backend (`App::scheduled_add`,
+    /// `App::scheduled_set_enabled`, `App::scheduled_run_now`,
+    /// `App::scheduled_delete`), so a click in the dialog changes the same stored
+    /// jobs `/scheduled add`, `/scheduled remove`, `/scheduled enable` and
+    /// `/scheduled disable` change, and the entries and their state are the persisted ones rather than a copy the
     /// window keeps. The dialog is then re-read
     /// ([`dialogs::cron::reload`]), so its cards are the stored rows and the
     /// outcome is on screen beside them.
@@ -161,6 +162,8 @@ impl Shell {
         request: dialogs::cron::CronRequest,
     ) {
         use dialogs::cron::CronRequest;
+        // The dialog lists app jobs only; a config job may have the same id.
+        let app_key = |id: &str| format!("{}:{id}", JobSource::App);
         let outcome = match request {
             // The dialog has closed itself; the viewer opens in its place.
             CronRequest::OpenReport(name) => {
@@ -176,14 +179,16 @@ impl Shell {
                 reset_session,
             } => self
                 .app
-                .cron_add(&id, &agent, &schedule, &prompt, reset_session),
-            CronRequest::SetEnabled { id, enabled } => self.app.cron_set_enabled(&id, enabled),
-            CronRequest::SetResetSession { id, reset_session } => {
-                self.app.cron_set_reset_session(&id, reset_session)
+                .scheduled_add(&id, &agent, &schedule, &prompt, reset_session),
+            CronRequest::SetEnabled { id, enabled } => {
+                self.app.scheduled_set_enabled(&app_key(&id), enabled)
             }
-            CronRequest::Delete(id) => self.app.cron_delete(&id),
+            CronRequest::SetResetSession { id, reset_session } => self
+                .app
+                .scheduled_set_reset_session(&app_key(&id), reset_session),
+            CronRequest::Delete(id) => self.app.scheduled_delete(&app_key(&id)),
             CronRequest::Run(id) => match self.runtime() {
-                Some(runtime) => runtime.block_on(self.app.cron_run_now(&id)),
+                Some(runtime) => runtime.block_on(self.app.scheduled_run_now(&app_key(&id))),
                 None => {
                     Err("The window's runtime is not attached, so no run was started.".to_string())
                 }

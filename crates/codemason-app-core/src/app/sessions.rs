@@ -1427,7 +1427,7 @@ impl App {
     /// turn while `allow_processing` is set.
     ///
     /// The delete path sets it for a session whose turn was started on someone
-    /// else's behalf - a cron run, which the view reports exactly as it reports a
+    /// else's behalf - a job's run, which the view reports exactly as it reports a
     /// turn the person typed. That run is being cancelled as part of the delete,
     /// so it is not a reason to keep the view: refusing here made a session
     /// undeletable for as long as it was open and its scheduled run was going,
@@ -2112,7 +2112,7 @@ impl App {
         if busy_view {
             return true;
         }
-        // A run executing in a session with no open view (a cron schedule's
+        // A run executing in a session with no open view (a job's
         // run in a closed session, say) persists its turn when it finishes, so
         // a reset would have that turn written back into the emptied history.
         if self
@@ -2486,7 +2486,7 @@ impl App {
     /// into it.
     ///
     /// A run that was started *in* a session rather than *by* one is not a child
-    /// of it. A cron schedule starts its run in a session of its own and names the
+    /// of it. A job starts its run in a session of its own and names the
     /// scheduler, not the session, as the run's parent, so that run is the tree's
     /// only work in it and [`App::delete_session_by_id_with`] stops it and
     /// deletes rather than refusing - see [`Self::runs_started_elsewhere`].
@@ -2584,13 +2584,13 @@ impl App {
     /// The tasks still executing in a session of `tree` that no session in that
     /// tree started, as `(task, the session it runs in)`.
     ///
-    /// These are the runs a delete stops rather than refuses: a cron schedule's
+    /// These are the runs a delete stops rather than refuses: a job's
     /// run executes in the session it was given and names the scheduler as its
     /// parent, so nothing in the tree owns it and the tree's own row is the
     /// only place it can be ended from.
     ///
     /// Two populations are read, because neither is complete on its own.
-    /// `active_tasks` is this window's event-driven mirror, and a cron run's start
+    /// `active_tasks` is this window's event-driven mirror, and a job run's start
     /// event is addressed to the scheduler, not to the session it runs in, so this
     /// window's session-lineage filter drops it - the mirror can be missing the
     /// task until the periodic reconciliation, which is after the delete. The
@@ -2668,8 +2668,8 @@ impl App {
     /// one holding a running sub-agent, is refused. Callers ask the user before
     /// calling this.
     ///
-    /// A run another component started *in* the session, which is how a cron
-    /// schedule's run is started, is stopped as part of the delete (see
+    /// A run another component started *in* the session, which is how a
+    /// job's run is started, is stopped as part of the delete (see
     /// [`Self::check_tree_idle`]), because deleting the session is the end of
     /// the work it was doing. Cancelling is cooperative, so the delete does not
     /// wait for it.

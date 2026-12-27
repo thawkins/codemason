@@ -1,26 +1,31 @@
-//! The jobs created in the app: what the Cron dialog, `/cron` and
+//! The scheduled jobs of both sources: what the dialog, `/scheduled` and
 //! `/research schedule` do with them.
 //!
-//! A job belongs to the project it was added in and runs there, whatever
-//! project is open. The rules are those of [`codemason_agent::scheduled`],
+//! A job is named by its id, or by `app:<id>` or `config:<id>` when both
+//! sources have one of that id (see [`codemason_agent::scheduled::find_job`]).
+//! A job of the config can be listed and started here, but is changed only in
+//! its file. A job of the app belongs to the project it was added in and runs
+//! there, whatever project is open. The rules are those of [`codemason_agent::scheduled`],
 //! shared with the `cron_*` tools; the engine of the process starts the runs.
 //! The dialog passes values (a name, a schedule, a prompt) rather than command
 //! text, so a prompt carrying quotes or a leading `--` is exactly the prompt it
 //! names.
 //!
 //! Depends on `codemason-agent` (the rules and the engine) and
-//! `codemason-types` (the job).
+//! `codemason-types` (the jobs and their runs).
 
 use std::path::Path;
 
 use chrono::Utc;
 use codemason_agent::scheduled::handler::RESEARCH_AGENT;
 use codemason_agent::scheduled::{
-    AppJobError, NewAppJob, StartError, add_app_job, set_app_job_enabled,
+    AppJobError, JobDefinition, ListedJob, NewAppJob, StartError, add_app_job, find_job,
+    set_app_job_enabled,
 };
-use codemason_types::AppJob;
+use codemason_types::{AppJob, JobSource, ScheduledRun};
 
 use super::{App, LogLevel};
+use crate::scheduled_panel::{display_instant, local_zone, session_behaviour};
 
 /// Whether `a` and `b` are the same folder, however each is spelled.
 ///
@@ -49,32 +54,127 @@ fn refusal(error: &AppJobError, failed: &str) -> String {
     }
 }
 
+/// What to tell about `error` of the engine: its own text, after `failed` when
+/// it is one of the database.
+fn start_refusal(error: &StartError, failed: &str) -> String {
+    match error {
+        StartError::Storage(e) => format!("{failed}: {e}"),
+        StartError::Disabled
+        | StartError::UnknownJob(_)
+        | StartError::AlreadyRunning(_)
+        | StartError::Refused(_)
+        | StartError::Name(_) => error.to_string(),
+    }
+}
+
 impl App {
-    /// Every job of the app, of all projects.
-    ///
-    /// # Returns
-    ///
-    /// The stored jobs ordered by next-due, or the read error as its message.
+    /// Every scheduled job of both sources, of all projects: those of the app
+    /// by next time, then those of the config in their order.
     ///
     /// # Errors
     ///
-    /// Returns the database's message when the rows cannot be read, so a dialog
+    /// Returns the database's message when the jobs cannot be read, so a dialog
     /// can report an unreadable table rather than an empty one.
-    pub fn cron_events(&self) -> Result<Vec<AppJob>, String> {
-        self.storage
-            .list_app_jobs()
-            .map_err(|e| format!("failed to read the scheduled runs: {e}"))
+    pub fn scheduled_jobs(&self) -> Result<Vec<ListedJob>, String> {
+        self.job_engine
+            .read_jobs(&self.storage)
+            .map_err(|e| format!("failed to read the scheduled jobs: {e}"))
     }
 
-    /// Create a scheduled run of the open project, as `/cron add` does.
+    /// The newest runs, newest first.
     ///
     /// # Arguments
     ///
-    /// * `id` - the run's name (`cronname`), unique over all projects.
+    /// * `name` - the job whose runs are wanted, also one that is deleted;
+    ///   `None` for the runs of all jobs.
+    /// * `limit` - how many runs are returned at most.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when `name` is the id of two jobs or the read fails.
+    pub fn scheduled_runs(
+        &self,
+        name: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ScheduledRun>, String> {
+        self.job_engine
+            .read_runs(&self.storage, name.map(str::trim), limit)
+            .map_err(|e| start_refusal(&e, "failed to read the runs"))
+    }
+
+    /// The job that `name` means.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when `name` does not lead to one job or the read
+    /// fails.
+    pub(super) fn scheduled_job(&self, name: &str) -> Result<ListedJob, String> {
+        let jobs = self.scheduled_jobs()?;
+        let job = find_job(&jobs, name.trim()).map_err(|e| e.to_string())?;
+        Ok(job.clone())
+    }
+
+    /// The id of the app job that `name` means, to change it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::scheduled_job`], and for a job of the config a message that
+    /// names the file to change it in.
+    fn job_to_change(&self, name: &str) -> Result<String, String> {
+        match self.scheduled_job(name)?.definition {
+            JobDefinition::App(job) => Ok(job.id),
+            JobDefinition::Config(job) => {
+                let file = self.job_engine.config().file.map_or_else(
+                    || "the config".to_string(),
+                    |file| format!("`{}`", file.display()),
+                );
+                Err(format!("`{}` is set up in {file}: change it there", job.id))
+            }
+        }
+    }
+
+    /// Stores a new job of the open project, for [`Self::scheduled_add`] and
+    /// `/scheduled add`, which tell of it in different forms.
+    pub(super) fn add_job(
+        &mut self,
+        id: &str,
+        agent: &str,
+        schedule: &str,
+        prompt: &str,
+        reset_session: bool,
+    ) -> Result<AppJob, AppJobError> {
+        let new = NewAppJob {
+            id,
+            agent,
+            schedule,
+            prompt,
+            folder: &self.cwd_path,
+            reset_session,
+        };
+        let job = add_app_job(&self.storage, &new, Utc::now())?;
+        self.push_log_no_agent(
+            LogLevel::Info,
+            format!(
+                "scheduled add: job {} agent={} schedule={} session={}",
+                job.id,
+                job.agent,
+                job.schedule,
+                if reset_session { "restart" } else { "continue" }
+            ),
+        );
+        self.status = "scheduled: added".to_string();
+        Ok(job)
+    }
+
+    /// Create a scheduled job of the open project, as `/scheduled add` does.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the job's id, unique over the app jobs of all projects.
     /// * `agent` - the agent to run.
     /// * `schedule` - the schedule expression.
     /// * `prompt` - the initial prompt.
-    /// * `reset_session` - whether every run restarts the run's own session from
+    /// * `reset_session` - whether every run restarts the job's own session from
     ///   an empty history (`true`) or continues the one its last run left
     ///   (`false`).
     ///
@@ -86,7 +186,7 @@ impl App {
     ///
     /// Returns a message naming the first rule of [`add_app_job`] the request
     /// breaks, or the database's message when the insert fails.
-    pub fn cron_add(
+    pub fn scheduled_add(
         &mut self,
         id: &str,
         agent: &str,
@@ -94,79 +194,54 @@ impl App {
         prompt: &str,
         reset_session: bool,
     ) -> Result<String, String> {
-        let new = NewAppJob {
-            id,
-            agent,
-            schedule,
-            prompt,
-            folder: &self.cwd_path,
-            reset_session,
-        };
-        let job = add_app_job(&self.storage, &new, Utc::now())
-            .map_err(|e| refusal(&e, "failed to store the scheduled run"))?;
-        // The row keeps `next_due` in UTC; the line a person reads names it on
-        // their own clock, as every other time the dialog shows does.
-        let first_due = job
-            .next_due
-            .with_timezone(&chrono::Local)
-            .format("%Y-%m-%d %H:%M %:z");
-        self.push_log_no_agent(
-            LogLevel::Info,
-            format!(
-                "cron add: event {} agent={} schedule={} session={}",
-                job.id,
-                job.agent,
-                job.schedule,
-                if reset_session { "restart" } else { "continue" }
-            ),
-        );
-        self.status = "cron: added".to_string();
+        let job = self
+            .add_job(id, agent, schedule, prompt, reset_session)
+            .map_err(|e| refusal(&e, "failed to store the scheduled job"))?;
         Ok(format!(
-            "Scheduled run `{}` created; first due {first_due}; it {}.",
+            "Scheduled job `{}` created; first due {}; it {}.",
             job.id,
-            crate::cron_panel::session_behaviour(reset_session),
+            display_instant(job.next_due, local_zone(job.next_due)),
+            session_behaviour(reset_session),
         ))
     }
 
-    /// Pause or resume a scheduled run, as `/cron disable` and `/cron enable`
-    /// do.
+    /// Pause or resume a job of the app, as `/scheduled disable` and
+    /// `/scheduled enable` do.
     ///
-    /// A resumed run goes on at its next time; it never starts for one it was
+    /// A resumed job goes on at its next time; it never starts for one it was
     /// paused at.
     ///
     /// # Arguments
     ///
-    /// * `id` - the run's name.
+    /// * `name` - the job's id or [`ListedJob::key`].
     /// * `enabled` - `true` to resume, `false` to pause.
     ///
     /// # Returns
     ///
-    /// A line saying what the run is now.
+    /// A line saying what the job is now.
     ///
     /// # Errors
     ///
-    /// Returns a message when no run has that name, its only time has passed, or
-    /// the write fails.
-    pub fn cron_set_enabled(&mut self, id: &str, enabled: bool) -> Result<String, String> {
-        let id = id.trim();
-        let verb = if enabled { "resumed" } else { "paused" };
-        set_app_job_enabled(&self.storage, id, enabled, Utc::now())
+    /// Returns a message when `name` does not lead to one job of the app, its
+    /// only time has passed, or the write fails.
+    pub fn scheduled_set_enabled(&mut self, name: &str, enabled: bool) -> Result<String, String> {
+        let id = self.job_to_change(name)?;
+        let (action, now) = if enabled {
+            ("enable", "resumed")
+        } else {
+            ("disable", "paused")
+        };
+        set_app_job_enabled(&self.storage, &id, enabled, Utc::now())
             .map_err(|e| refusal(&e, &format!("failed to update `{id}`")))?;
-        self.push_log_no_agent(
-            LogLevel::Info,
-            format!(
-                "cron {}: event {id}",
-                if enabled { "enable" } else { "disable" }
-            ),
-        );
-        self.status = format!("cron: {verb}");
-        Ok(format!("Scheduled run `{id}` {verb}."))
+        self.push_log_no_agent(LogLevel::Info, format!("scheduled {action}: job {id}"));
+        self.status = format!("scheduled: {now}");
+        Ok(format!("Scheduled job `{id}` {now}."))
     }
 
-    /// Choose whether a scheduled run restarts its session each time, as the
-    /// Cron dialog's option does.
+    /// Choose whether a job of the app restarts its session each time, as the
+    /// dialog's option does.
     ///
-    /// The choice is the run's own ([`AppJob::reset_session`]) and takes effect at
+    /// The choice is the job's own ([`AppJob::reset_session`]) and takes effect at
     /// its next run: a run that restarts deletes the session's history before it
     /// starts, and one that continues carries the history its last run left.
     /// Nothing is deleted now, so switching to "restart" does not throw away the
@@ -174,7 +249,7 @@ impl App {
     ///
     /// # Arguments
     ///
-    /// * `id` - the run's name.
+    /// * `name` - the job's id or [`ListedJob::key`].
     /// * `reset_session` - `true` to restart the session each run, `false` to
     ///   continue it.
     ///
@@ -184,73 +259,74 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns a message when no run has that name or the write fails.
-    pub fn cron_set_reset_session(
+    /// Returns a message when `name` does not lead to one job of the app or the
+    /// write fails.
+    pub fn scheduled_set_reset_session(
         &mut self,
-        id: &str,
+        name: &str,
         reset_session: bool,
     ) -> Result<String, String> {
-        let id = id.trim();
-        match self.storage.set_app_job_reset_session(id, reset_session) {
+        let id = self.job_to_change(name)?;
+        match self.storage.set_app_job_reset_session(&id, reset_session) {
             Ok(true) => {
                 self.push_log_no_agent(
                     LogLevel::Info,
                     format!(
-                        "cron session: event {id} {}",
+                        "scheduled session: job {id} {}",
                         if reset_session { "restart" } else { "continue" }
                     ),
                 );
-                self.status = "cron: session".to_string();
+                self.status = "scheduled: session".to_string();
                 Ok(format!(
-                    "Scheduled run `{id}` {} each run.",
-                    if reset_session {
-                        "restarts its session"
-                    } else {
-                        "continues its session"
-                    }
+                    "Scheduled job `{id}` {}.",
+                    session_behaviour(reset_session)
                 ))
             }
-            Ok(false) => Err(AppJobError::Unknown(id.to_string()).to_string()),
+            Ok(false) => Err(AppJobError::Unknown(id).to_string()),
             Err(e) => Err(format!("failed to update `{id}`: {e}")),
         }
     }
 
-    /// Delete a scheduled run, as `/cron remove` does.
+    /// Delete a job of the app, as `/scheduled remove` does. Its runs stay in
+    /// the log.
     ///
     /// # Arguments
     ///
-    /// * `id` - the run's name.
+    /// * `name` - the job's id or [`ListedJob::key`].
     ///
     /// # Returns
     ///
-    /// A line saying the run is gone.
+    /// A line saying the job is gone.
     ///
     /// # Errors
     ///
-    /// Returns a message when no run has that name or the write fails.
-    pub fn cron_delete(&mut self, id: &str) -> Result<String, String> {
-        let id = id.trim();
-        match self.storage.delete_app_job(id) {
+    /// Returns a message when `name` does not lead to one job of the app or the
+    /// write fails.
+    pub fn scheduled_delete(&mut self, name: &str) -> Result<String, String> {
+        let id = self.job_to_change(name)?;
+        match self.storage.delete_app_job(&id) {
             Ok(true) => {
-                self.push_log_no_agent(LogLevel::Info, format!("cron remove: deleted event {id}"));
-                self.status = "cron: removed".to_string();
-                Ok(format!("Scheduled run `{id}` deleted."))
+                self.push_log_no_agent(
+                    LogLevel::Info,
+                    format!("scheduled remove: deleted job {id}"),
+                );
+                self.status = "scheduled: removed".to_string();
+                Ok(format!("Scheduled job `{id}` deleted."))
             }
-            Ok(false) => Err(AppJobError::Unknown(id.to_string()).to_string()),
+            Ok(false) => Err(AppJobError::Unknown(id).to_string()),
             Err(e) => Err(format!("failed to delete `{id}`: {e}")),
         }
     }
 
-    /// Run a scheduled run now, once, leaving its schedule alone.
+    /// Run a job of either source now, once, leaving its schedule alone.
     ///
-    /// It runs in the folder of its project, in its own session (listed in the
-    /// Sessions pane with a clock, titled with the run's name), and is in
-    /// `/cron log` like any other. When it is next due stays as it is, and a
-    /// paused run can be started too.
+    /// A job of the app runs in the folder of its project, also when it is
+    /// paused. One of the config without a folder of its own runs in the open
+    /// project. The run is in `/scheduled log` like any other.
     ///
     /// # Arguments
     ///
-    /// * `id` - the run's name.
+    /// * `name` - the job's id or [`ListedJob::key`].
     ///
     /// # Returns
     ///
@@ -258,37 +334,45 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns a message when no run has that name, its project has no such
-    /// agent, it is running already, or the run could not be recorded. A run
-    /// that fails later is not an error here: the log tells.
-    pub async fn cron_run_now(&mut self, id: &str) -> Result<String, String> {
-        let id = id.trim();
-        let key = id.to_string();
-        let job = self
-            .session_processor
-            .storage_op(move |s| s.app_job(&key))
+    /// Returns a message when `name` does not lead to one job, the job is off
+    /// in the config, its project has no such agent, it is running already, or
+    /// the run could not be recorded. A run that fails later is not an error
+    /// here: the log tells.
+    pub async fn scheduled_run_now(&mut self, name: &str) -> Result<String, String> {
+        let name = name.trim();
+        let run = self
+            .job_engine
+            .run_by_name(name, &self.cwd_path)
             .await
-            .map_err(|e| format!("failed to read `{id}`: {e}"))?
-            .ok_or_else(|| AppJobError::Unknown(id.to_string()).to_string())?;
-        let started = self.job_engine.run_app_job(id).await;
-        let run = started.map_err(|error| match error {
-            // The engine says "no enabled job", but a paused one can be started.
-            StartError::UnknownJob(id) => AppJobError::Unknown(id).to_string(),
-            StartError::Storage(e) => format!("failed to start `{id}`: {e}"),
-            StartError::Disabled
-            | StartError::AlreadyRunning(_)
-            | StartError::Refused(_)
-            | StartError::Name(_) => error.to_string(),
-        })?;
+            .map_err(|e| start_refusal(&e, &format!("failed to start `{name}`")))?;
+        let id = &run.job_id;
         self.push_log_no_agent(
             LogLevel::Info,
-            format!("cron run: event {id} started as run {}", run.id),
+            format!("scheduled run: job {id} started as run {}", run.id),
         );
         // A research schedule runs its update directly, not as an agent.
-        Ok(if job.agent == RESEARCH_AGENT {
-            format!("Scheduled research update `{id}` started now; you are told when it finishes.")
-        } else {
-            format!("Scheduled run `{id}` started now (run `{}`).", run.id)
-        })
+        if self.is_research_update(&run).await {
+            return Ok(format!(
+                "Scheduled research update `{id}` started now; you are told when it finishes."
+            ));
+        }
+        Ok(format!(
+            "Scheduled job `{id}` started now (run `{}`).",
+            run.id
+        ))
+    }
+
+    /// Whether `run` is one of a research schedule. `false` when its job is
+    /// gone or cannot be read, because the run itself has started.
+    async fn is_research_update(&self, run: &ScheduledRun) -> bool {
+        if run.source != JobSource::App {
+            return false;
+        }
+        let id = run.job_id.clone();
+        let job = self
+            .session_processor
+            .storage_op(move |s| s.app_job(&id))
+            .await;
+        matches!(job, Ok(Some(job)) if job.agent == RESEARCH_AGENT)
     }
 }

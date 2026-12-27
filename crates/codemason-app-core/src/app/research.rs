@@ -232,7 +232,7 @@ struct LiveRunGuard {
     name: String,
     cancel: codemason_research::RunCancel,
     /// The process-wide claim on the item, which also keeps a scheduled
-    /// update or a cron Run now out while this run holds it. Released after
+    /// update or a Run now out while this run holds it. Released after
     /// [`Drop::drop`] below, as fields drop.
     _item: codemason_research::run_claim::ItemRunClaim,
 }
@@ -2210,7 +2210,7 @@ impl App {
     }
 
     /// Claim item `name` both in this session's [`App::research_live_runs`]
-    /// and process-wide, so a scheduled update or a cron Run now of the same
+    /// and process-wide, so a scheduled update or a Run now of the same
     /// item cannot start while it is held (and this cannot start during
     /// one).
     ///

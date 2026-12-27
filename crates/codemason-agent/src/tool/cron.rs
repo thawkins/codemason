@@ -32,7 +32,7 @@ use crate::storage::Storage;
 ///
 /// A schedule keeps one session (titled with the event id), so this option is
 /// what that session's history means from one run to the next. The same two
-/// sentences are the ones `codemason_app_core::cron_panel` writes on the Cron
+/// sentences are the ones `codemason_app_core::scheduled_panel` writes on the Cron
 /// dialog's cards and in `/cron list`; this crate is below that one, so the
 /// words are spelled here rather than reached for.
 ///

@@ -81,7 +81,6 @@ pub const PLACED_COMMANDS: &[PlacedCommand] = {
         whole("agents", Session),
         whole("alog", App),
         whole("autofix", Session),
-        whole("automation", App),
         whole("autopilot", Session),
         whole("backend", App),
         whole("bash", Session),
@@ -99,7 +98,6 @@ pub const PLACED_COMMANDS: &[PlacedCommand] = {
         whole("connectors", App),
         whole("context", Session),
         whole("cost", Session),
-        whole("cron", App),
         whole("db", App),
         whole("dirs", Session),
         whole("doctor", App),
@@ -155,6 +153,7 @@ pub const PLACED_COMMANDS: &[PlacedCommand] = {
         ),
         whole("router", App),
         whole("sandboxes", App),
+        whole("scheduled", App),
         whole("security", App),
         whole("security-analyzer", App),
         split(

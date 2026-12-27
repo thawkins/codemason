@@ -25,9 +25,9 @@ use window_support::{
 };
 
 /// The commands that act on the whole app, whatever follows them.
-const APP_COMMANDS: &str = "about alog automation backend config connectors cron db doctor exit gcf \
+const APP_COMMANDS: &str = "about alog backend config connectors db doctor exit gcf \
      github gitlab help i18n mcp mouse plugins provider provider_reset quit reload router \
-     sandboxes security security-analyzer stats status theme thinking-display update verbosity \
+     sandboxes scheduled security security-analyzer stats status theme thinking-display update verbosity \
      webapi websearch yolo editlog";
 
 /// The commands of which only some forms leave the window, with these forms.

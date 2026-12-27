@@ -1,7 +1,7 @@
 //! Remaining `/slash` dispatch arms not covered by the focused suites.
 //!
 //! Covers the small informational/usage arms of `/system`, `/provider`,
-//! `/model`, `/webapi`, `/reload`, `/cron`, `/mcp`, `/queue`, `/loop`,
+//! `/model`, `/webapi`, `/reload`, `/scheduled`, `/mcp`, `/queue`, `/loop`,
 //! `/research`, `/swarm` and `/thinking`. All are read-only or usage-only, so
 //! they run in the repository cwd without isolation.
 #![cfg(test)]
@@ -146,18 +146,18 @@ async fn reload_sub_arms_and_unknown() {
 }
 
 // ---------------------------------------------------------------------------
-// /cron (help + unknown)
+// /scheduled (help + unknown)
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn cron_help_and_unknown() {
+async fn scheduled_help_and_unknown() {
     let mut app = app();
-    app.execute_slash_command("/cron help").await;
-    assert_eq!(app.status, "cron: help");
-    assert!(last_message(&app).contains("/cron add"));
+    app.execute_slash_command("/scheduled help").await;
+    assert_eq!(app.status, "scheduled: help");
+    assert!(last_message(&app).contains("/scheduled add"));
 
-    app.execute_slash_command("/cron frobnicate").await;
-    assert_eq!(app.status, "cron: unknown");
+    app.execute_slash_command("/scheduled frobnicate").await;
+    assert_eq!(app.status, "scheduled: unknown");
 }
 
 // ---------------------------------------------------------------------------
