@@ -30,6 +30,7 @@ use super::command_place::MainOutcome;
 use super::workflow_pane::{blocking, continued};
 use crate::app::state::LogLevel;
 use crate::diff_view::{FileDiff, file_diff};
+use crate::workflow_dry_run::DryRunView;
 use crate::workflow_editor::{Contents, Document};
 use crate::workflow_pane::{ActionResult, WorkflowSide};
 
@@ -720,7 +721,8 @@ impl App {
     /// Change the open workflow. Why a change is refused is shown in
     /// [`WorkflowEditor::refused`] until the next one is made.
     ///
-    /// Does nothing while [`Self::workflow_editor_blocked`].
+    /// Does nothing while [`Self::workflow_editor_blocked`], or while a dry run is
+    /// open, which walks the present text.
     ///
     /// # Arguments
     ///
@@ -740,8 +742,74 @@ impl App {
         let Some(document) = editor.document.as_mut() else {
             return false;
         };
+        if document.dry_run().is_some() {
+            return false;
+        }
         editor.refused = change(document).err().map(|e| document.explain(&e));
         editor.refused.is_none()
+    }
+
+    /// Start a dry run of the open workflow as it is on screen, with the name that
+    /// is being typed. One that is open already goes on.
+    ///
+    /// Refused in [`WorkflowEditor::error`] when [`Document::can_dry_run`] says so,
+    /// and in [`WorkflowEditor::refused`] when the file cannot take that name.
+    ///
+    /// Does nothing while [`Self::workflow_editor_blocked`].
+    pub fn start_workflow_dry_run(&mut self) {
+        if !self.change_workflow(|document| document.finish_name().map(|_| ())) {
+            return;
+        }
+        let editor = &mut self.workflow_editor;
+        if let Some(document) = editor.document.as_mut() {
+            editor.error = document.start_dry_run().err();
+        }
+    }
+
+    /// Close the dry run, and go on editing where that was left.
+    ///
+    /// Does nothing while [`Self::workflow_editor_blocked`].
+    pub fn close_workflow_dry_run(&mut self) {
+        if let Some(document) = self.unblocked_workflow() {
+            document.close_dry_run();
+        }
+    }
+
+    /// Choose, go back or select something in the open dry run.
+    ///
+    /// Does nothing without one, or while [`Self::workflow_editor_blocked`].
+    ///
+    /// # Arguments
+    ///
+    /// * `change` - makes the change.
+    pub fn change_workflow_dry_run(&mut self, change: impl FnOnce(&mut DryRunView)) {
+        let document = self.unblocked_workflow();
+        if let Some(dry_run) = document.and_then(Document::dry_run_mut) {
+            change(dry_run);
+        }
+    }
+
+    /// Set the value of an input for the dry runs of the open workflow. It is kept
+    /// until the file is closed, and is not used by a real run.
+    ///
+    /// Does nothing while [`Self::workflow_editor_blocked`].
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the input. One that the workflow does not have is ignored.
+    /// * `value` - what was typed.
+    pub fn set_dry_run_input(&mut self, name: &str, value: String) {
+        if let Some(document) = self.unblocked_workflow() {
+            document.set_dry_run_input(name, value);
+        }
+    }
+
+    /// The open workflow, unless [`Self::workflow_editor_blocked`].
+    fn unblocked_workflow(&mut self) -> Option<&mut Document> {
+        if self.workflow_editor_blocked() {
+            return None;
+        }
+        self.workflow_editor.document.as_mut()
     }
 
     /// Save the open workflow, with the name that is being typed.
