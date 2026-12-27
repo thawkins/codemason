@@ -17,6 +17,9 @@ use crate::palette::{Palette, rgb};
 const TASK_ROW: f32 = 18.0;
 const TIP_ROOM: f32 = 180.0;
 
+/// Names what [`RunTip::remember`] keeps.
+const POINTED_AT: &str = "codemason_session_map_tip_pointed_at";
+
 /// The tooltip that a run asks for.
 pub(super) struct RunTip {
     /// The id of the run's card.
@@ -45,7 +48,11 @@ impl RunTip {
         let ctx = ui.ctx();
         let pointer = ctx.pointer_latest_pos().filter(|_| card.hovered());
         let (at, is_pointed_at) = match pointer {
-            Some(at) if rested_for_tooltip(ctx) => (at + vec2(12.0, 16.0), true),
+            // Its tooltip stays while the pointer moves on the card, however long
+            // ago the last frame was.
+            Some(at) if Self::pointed_at(ctx) == Some(card.id) || rested_for_tooltip(ctx) => {
+                (at + vec2(12.0, 16.0), true)
+            }
             None if card.has_focus() => {
                 let to_window = ctx.layer_transform_to_global(ui.layer_id());
                 // Clear of the focus ring.
@@ -64,6 +71,18 @@ impl RunTip {
             text: text.clone(),
             tasks: tasks.to_vec(),
         })
+    }
+
+    /// The card under the pointer whose tooltip was in the last frame, if any.
+    fn pointed_at(ctx: &egui::Context) -> Option<Id> {
+        ctx.data(|data| data.get_temp(Id::unique(POINTED_AT)))
+            .flatten()
+    }
+
+    /// Remember which card `tip`, the tooltip of this frame, belongs to.
+    pub(super) fn remember(ctx: &egui::Context, tip: Option<&Self>) {
+        let card = tip.filter(|tip| tip.is_pointed_at).map(|tip| tip.card);
+        ctx.data_mut(|data| data.insert_temp(Id::unique(POINTED_AT), card));
     }
 
     /// Draw it.

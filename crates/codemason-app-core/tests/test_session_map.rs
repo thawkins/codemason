@@ -1155,7 +1155,10 @@ async fn a_loop_shows_its_goal_and_budgets() {
     assert_eq!(run.spec.goal, "all tests pass");
     assert_eq!(run.spec.verify_cmd.as_deref(), Some("cargo test"));
     assert_eq!(run.spec.max_steps, Some(default_steps));
-    assert_eq!((run.steps, run.tokens, run.end.clone()), (0, Some(250), None));
+    assert_eq!(
+        (run.steps, run.tokens, run.end.clone()),
+        (0, Some(250), None)
+    );
     assert_eq!(run.progress(), Some(0.25), "tokens are nearest their limit");
     let far = codemason_app_core::session_map::MapLoop {
         steps: default_steps * 2,

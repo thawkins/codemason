@@ -159,6 +159,7 @@ pub(super) fn draw_map(
             scene.show(ui, &mut view.scene, |ui| content.show(ui, events))
         })
         .inner;
+    RunTip::remember(ui.ctx(), content.tip.as_ref());
     if let Some(tip) = &content.tip {
         tip.show(ui.ctx(), palette);
     }

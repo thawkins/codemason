@@ -823,6 +823,13 @@ async fn only_the_run_under_the_pointer_has_a_tooltip() {
         harness.run_steps(8);
         assert_eq!(tips(&harness), [false, true], "the pointer");
 
+        // Nothing was drawn for long enough that no tooltip counts as recent.
+        let now = harness.ctx.input(|input| input.time);
+        harness.input_mut().time = Some(now + 5.0);
+        harness.event(Input::PointerMoved(at.center() + vec2(2.0, 0.0)));
+        harness.run_steps(1);
+        assert_eq!(tips(&harness), [false, true], "it moves on its card");
+
         harness.event(Input::PointerMoved(pos2(2.0, 2.0)));
         harness.run_steps(8);
         assert_eq!(tips(&harness), [true, false], "the focus");
