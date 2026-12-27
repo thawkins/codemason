@@ -9,7 +9,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use codemason_app_core::app::App;
-use codemason_app_core::app::workflow_editor::Question;
+use codemason_app_core::app::workflow_editor::{Answer, Question};
 use codemason_app_core::workflow_editor::{Edit, Selection};
 use codemason_app_core::workflow_pane::WorkflowSide;
 use codemason_gui::dock::PaneId;
@@ -397,10 +397,50 @@ fn a_question_of_the_main_tab_stops_the_windows() {
     assert!(rig.app().workflow_question().is_some());
 }
 
+/// Also while the answer is carried out, as the dialog is still there then.
+#[test]
+fn an_answer_of_the_main_tab_stops_the_windows_until_it_is_done() {
+    let (mut rig, [a, _]) = two_windows();
+    let id = viewport_id(&a);
+    describe(&rig, &a, "kept");
+    rig.write_workflow("third");
+    rig.write_workflow("fourth");
+    rig.open_workflow("third");
+    rig.windows.click_role(id, Role::Button, CARD);
+    rig.steps(3);
+    assert_eq!(selection_in(&rig, &a), Selection::Step("build".to_string()));
+    rig.act(|app| {
+        let edit = Edit::SetDescription("to be saved".to_string());
+        assert!(app.change_workflow(|document| document.edit(&edit, None)));
+        app.edit_workflow("fourth".to_string());
+    });
+    rig.step_until("it asks", |app| app.workflow_question().is_some());
+    rig.act(|app| app.answer_workflow_question(Answer::Save));
+    // Only the window is drawn, so nothing adopts the save meanwhile.
+    for key in [press(Modifiers::NONE, Key::Delete), press(CTRL, Key::Z)] {
+        rig.windows.push(id, key);
+        for _ in 0..3 {
+            rig.windows.draw_waiting(&rig.harness.ctx, 0.25);
+        }
+        let is_busy = rig.app().workflow_question().map(|asked| asked.is_busy);
+        assert_eq!(is_busy, Some(true));
+        assert!(rig.windows.has_label(id, WAITING));
+        assert_eq!(description_in(&rig, &a), "kept");
+        assert!(rig.windows.has_label(id, CARD));
+    }
+
+    // Afterwards the same key works again.
+    rig.step_until("it is saved", |app| app.workflow_question().is_none());
+    rig.windows.click_role(id, Role::Button, CARD);
+    rig.steps(3);
+    rig.press_in(&a, CTRL, Key::Z);
+    assert_ne!(description_in(&rig, &a), "kept");
+}
+
 // -------------------------------------------------------------- title and calls
 
 #[test]
-fn the_title_follows_a_rename_and_a_change() {
+fn the_title_follows_a_change_and_another_file() {
     let mut rig = rig();
     rig.open_flow();
     let window = rig.tear_off_workflow();
@@ -460,6 +500,73 @@ fn a_window_that_nobody_asked_for_calls_for_attention() {
     assert!(!rig.windows.commands(ids[1]).contains(&ATTENTION));
 }
 
+/// Lets a question come up in a window that has the focus by its last frame, while the
+/// main window is not drawn. That frame has found the question.
+fn ask_without_main() -> (Rig, ViewportId) {
+    let (mut rig, [a, b]) = two_windows();
+    let id = viewport_id(&a);
+    rig.windows.set_focused(viewport_id(&b), false);
+    rig.windows.set_focused(id, true);
+    rig.steps(10);
+    rig.wait_without_main();
+    rig.windows.commands(id);
+    rig.in_workflow(&a, App::run_edited_workflow);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while rig.in_workflow(&a, |app| app.workflow_question().is_none()) {
+        assert!(Instant::now() < deadline, "it never asks");
+        std::thread::sleep(Duration::from_millis(5));
+        rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+        rig.wait_hidden();
+    }
+    // One frame finds the question, and still has the focus.
+    rig.windows.draw_waiting(&rig.harness.ctx, 0.0);
+    (rig, id)
+}
+
+/// How often the window of [`ask_without_main`] calls for a person; `keeps_focus` says
+/// whether it still has the focus after that frame.
+fn calls_without_main(keeps_focus: bool) -> usize {
+    let (mut rig, id) = ask_without_main();
+    rig.windows.set_focused(id, keeps_focus);
+    // Nothing but the wait itself wakes the app.
+    for _ in 0..3 {
+        rig.wait_without_main();
+    }
+    let commands = rig.windows.commands(id);
+    assert!(!commands.contains(&ViewportCommand::Focus), "{commands:?}");
+    assert_sleeps(&mut rig, &[id]);
+    commands.iter().filter(|it| **it == ATTENTION).count()
+}
+
+#[test]
+fn a_window_that_a_person_has_just_left_calls_for_attention() {
+    assert_eq!(calls_without_main(false), 1);
+}
+
+#[test]
+fn a_window_that_keeps_the_focus_does_not_call() {
+    assert_eq!(calls_without_main(true), 0);
+}
+
+/// The window waits to see whether it has kept the focus. A dialog that comes up
+/// meanwhile does not bring the main window in front of the other program.
+#[test]
+fn a_dialog_after_a_call_does_not_raise_the_main_window() {
+    let (mut rig, id) = ask_without_main();
+    rig.windows.set_focused(id, false);
+    // It says that it has lost the focus, and the wait goes on.
+    rig.windows.draw_waiting(&rig.harness.ctx, 0.0);
+    rig.windows.commands(ViewportId::ROOT);
+    rig.act(|app| app.quit_confirm_open = true);
+    for _ in 0..3 {
+        rig.wait_without_main();
+    }
+    assert_eq!(rig.times_raised(ViewportId::ROOT), 0);
+    let commands = rig.windows.commands(id);
+    let calls = commands.iter().filter(|it| **it == ATTENTION).count();
+    assert_eq!(calls, 1, "{commands:?}");
+}
+
 #[test]
 fn alt_2_goes_to_the_main_tab() {
     let (mut rig, [a, _]) = two_windows();
@@ -503,6 +610,33 @@ fn bring_all_back_leaves_workflows_that_would_be_closed() {
 
 // ------------------------------------------------------ without the main window
 
+/// Nobody does anything and the main window is not drawn, so `ids` are not either.
+#[track_caller]
+fn assert_sleeps(rig: &mut Rig, ids: &[ViewportId]) {
+    // The cursor of a text field that has the keyboard may blink.
+    let ctx = rig.harness.ctx.clone();
+    ctx.all_styles_mut(|style| style.visuals.text_cursor.blink = false);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while rig.app().has_pending_work() {
+        assert!(Instant::now() < deadline, "work never ends");
+        std::thread::sleep(Duration::from_millis(5));
+        rig.wait_without_main();
+    }
+    // Something that was still due, such as an animation, may end first.
+    let frames =
+        |rig: &Rig| -> Vec<usize> { ids.iter().map(|id| rig.windows.frames(*id)).collect() };
+    let mut quiet = 0;
+    for _ in 0..30 {
+        let before = frames(rig);
+        rig.wait_without_main();
+        quiet = if frames(rig) == before { quiet + 1 } else { 0 };
+        if quiet == 5 {
+            return;
+        }
+    }
+    panic!("they are drawn on and on");
+}
+
 #[test]
 fn a_window_goes_on_while_the_main_one_is_minimized() {
     let (mut rig, [a, b]) = two_windows();
@@ -544,6 +678,7 @@ fn a_window_goes_on_while_the_main_one_is_minimized() {
     let count = commands.iter().filter(|it| **it == minimized).count();
     assert_eq!(count, 1, "{commands:?}");
     assert_eq!(name_in_main(&rig).as_deref(), Some("flow"));
+    assert_sleeps(&mut rig, &ids);
     rig.steps(3);
     assert_eq!(rig.windows.open(), [ids[1]]);
     assert_eq!(rig.state_of(PaneId::Workflow), PanelState::Front);

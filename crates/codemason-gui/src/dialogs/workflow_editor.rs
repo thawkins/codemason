@@ -170,6 +170,19 @@ pub(super) fn reset(ctx: &egui::Context) {
     answer_guard::forget(ctx, slot(ctx));
 }
 
+/// Forget the dialog of the workflow that was noted last ([`workflow_slot`]), which is
+/// closed for good. It was drawn in the main window or in its own.
+///
+/// # Arguments
+///
+/// * `ctx` - the context that all windows share.
+/// * `window` - the window of the workflow.
+pub(crate) fn forget(ctx: &egui::Context, window: egui::ViewportId) {
+    for window in [egui::ViewportId::ROOT, window] {
+        answer_guard::forget_in(ctx, window, slot(ctx));
+    }
+}
+
 /// Draw the question of the workflow editor and carry out the answer. Without a
 /// question nothing is drawn.
 ///

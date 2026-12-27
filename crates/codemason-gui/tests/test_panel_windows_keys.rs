@@ -720,8 +720,7 @@ fn ask_after_work_with_focus(
     let commands = rig.windows.commands(id);
     let attention = ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational);
     let asked = commands.iter().filter(|it| **it == attention).count();
-    // One that has the focus by its last frame is not called.
-    assert_eq!(asked, usize::from(!has_focus), "{commands:?}");
+    assert_eq!(asked, 1, "{commands:?}");
     let raised = commands.contains(&ViewportCommand::Focus);
     assert_eq!(raised, opens_file, "{commands:?}");
     assert!(rig.windows.title(id).ends_with(" (answer needed)"));
@@ -739,7 +738,7 @@ fn the_question_before_a_run_calls_for_its_window() {
 /// The work is done before the next frame, which still has the focus of the
 /// window from the last one.
 #[test]
-fn a_question_that_is_there_at_once_leaves_the_main_window_alone() {
+fn a_question_that_is_there_at_once_calls_for_its_window_once() {
     let run = |app: &mut App| {
         app.run_edited_workflow();
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -870,11 +869,10 @@ fn the_questions_of_the_main_tab_have_the_keyboard_beside_a_workflow_window() {
     rig.act(|app| app.edit_workflow("other".to_string()));
     rig.step_until("it asks", |app| app.workflow_question().is_some());
     // The editor behind the question has one of the same name.
-    let mut save = rig
-        .harness
-        .query_all_by_role_and_label(Role::Button, dialogs::workflow_editor::SAVE);
-    assert!(save.any(|save| save.is_focused()));
-    drop(save);
+    let title = dialogs::workflow_editor::UNSAVED_TITLE;
+    let dialog = rig.harness.get_by_role_and_label(Role::Dialog, title);
+    let save = dialog.get_by_role_and_label(Role::Button, dialogs::workflow_editor::SAVE);
+    assert!(save.is_focused());
     assert!(rig.windows.has_label(viewport_id(&window), WAITING));
     assert_eq!(rig.app().session.input, "");
 }

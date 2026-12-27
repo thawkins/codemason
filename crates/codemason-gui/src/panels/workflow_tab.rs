@@ -70,6 +70,7 @@ pub fn workflow_tab_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
 /// each file that is closed: egui does not tell under which ids it keeps them.
 pub(crate) fn forget(ctx: &egui::Context, window: ViewportId) {
     super::workflow_editor::forget(ctx);
+    crate::dialogs::workflow_editor::forget(ctx, window);
     super::workflow::forget(ctx);
     super::workflow::forget_window(ctx, window);
     super::workflow_canvas::forget_window(ctx, window);

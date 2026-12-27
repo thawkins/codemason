@@ -357,13 +357,18 @@ impl WorkflowEditor {
         self.document.is_some() && self.file.as_deref() == Some(file)
     }
 
+    /// Whether a question is on screen, also while its answer is carried out.
+    pub(super) const fn shows_question(&self) -> bool {
+        self.question.is_some() || self.answering.is_some()
+    }
+
     /// Whether nothing is open or asked, and nothing runs that was asked for.
     pub(super) fn is_empty(&self) -> bool {
         let is_idle = match self.working() {
             Some(WorkKind::Lookup | WorkKind::List) | None => true,
             Some(WorkKind::Read | WorkKind::Save | WorkKind::Start) => false,
         };
-        is_idle && self.document.is_none() && self.question.is_none() && self.answering.is_none()
+        is_idle && self.document.is_none() && !self.shows_question()
     }
 
     /// Go on in the main tab, which follows the selected session. What was asked for

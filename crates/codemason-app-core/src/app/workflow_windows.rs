@@ -349,11 +349,11 @@ impl App {
     }
 
     /// Whether the workflow of the main tab asks something, also while that of a window
-    /// is entered: its question stops every window.
+    /// is entered: its question stops every window, until its answer is carried out.
     #[must_use]
     pub fn main_workflow_asks(&self) -> bool {
         self.every_workflow()
-            .any(|it| it.home.is_none() && it.editor.question.is_some())
+            .any(|it| it.home.is_none() && it.editor.shows_question())
     }
 
     /// Put the workflow of a window in the place of that of the main tab, which is

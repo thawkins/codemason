@@ -200,7 +200,7 @@ impl Shell {
                 }
                 self.workflow_calls.insert(id, keyboard::request);
             } else if !is_blocked {
-                self.windows.call_for(ctx, &key);
+                self.windows.call_for_unless_it_stays_focused(ctx, &key);
             }
             // It shows another side now, and has a call to follow.
             ctx.request_repaint_of(viewport_id(&key));

@@ -103,6 +103,8 @@ struct Raised {
     window: ViewportId,
     /// When it is looked whether it has the focus, in egui's time.
     check_at: f64,
+    /// Whether it was asked to come to the front.
+    comes_to_front: bool,
 }
 
 /// The open windows, in the order in which they were opened.
@@ -183,7 +185,27 @@ impl PanelWindows {
     /// * `key` - what the window shows.
     pub fn call_for(&mut self, ctx: &egui::Context, key: &WindowKey) {
         if self.is_open(key) {
-            self.call_for_window(ctx, viewport_id(key));
+            self.call_for_window(ctx, viewport_id(key), 0.0);
+        }
+    }
+
+    /// [`Self::call_for`] when a person has just worked in the window. They may have
+    /// gone to another program since its last frame, which still had the focus. So one
+    /// that has it gets the time to say that it has lost it.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the context that all windows share.
+    /// * `key` - what the window shows.
+    pub fn call_for_unless_it_stays_focused(&mut self, ctx: &egui::Context, key: &WindowKey) {
+        if self.is_open(key) {
+            let window = viewport_id(key);
+            let wait = if is_focused(ctx, window) {
+                FOCUS_WAIT
+            } else {
+                0.0
+            };
+            self.call_for_window(ctx, window, wait);
         }
     }
 
@@ -193,17 +215,20 @@ impl PanelWindows {
     ///
     /// * `ctx` - the context that all windows share.
     pub fn call_for_main(&mut self, ctx: &egui::Context) {
-        self.call_for_window(ctx, ViewportId::ROOT);
+        self.call_for_window(ctx, ViewportId::ROOT, 0.0);
     }
 
-    /// Let `window` ask for attention, unless it has the focus.
-    fn call_for_window(&mut self, ctx: &egui::Context, window: ViewportId) {
+    /// Let `window` ask for attention, unless it has the focus in `wait` seconds.
+    fn call_for_window(&mut self, ctx: &egui::Context, window: ViewportId, wait: f64) {
         // One that may still get the focus asks by itself.
         if self.raised.iter().any(|raised| raised.window == window) {
             return;
         }
-        let check_at = self.now(ctx);
-        self.raised.push(Raised { window, check_at });
+        self.raised.push(Raised {
+            window,
+            check_at: self.now(ctx) + wait,
+            comes_to_front: false,
+        });
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
@@ -222,13 +247,17 @@ impl PanelWindows {
     fn raise_window(&mut self, ctx: &egui::Context, window: ViewportId) {
         let check_at = self.now(ctx) + FOCUS_WAIT;
         let mut raised = self.raised.iter();
-        if raised.any(|raised| raised.window == window && raised.check_at >= check_at) {
+        if raised.any(|it| it.window == window && it.comes_to_front && it.check_at >= check_at) {
             return;
         }
         ctx.send_viewport_cmd_to(window, ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd_to(window, ViewportCommand::Focus);
         self.raised.retain(|raised| raised.window != window);
-        self.raised.push(Raised { window, check_at });
+        self.raised.push(Raised {
+            window,
+            check_at,
+            comes_to_front: true,
+        });
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
@@ -242,7 +271,8 @@ impl PanelWindows {
     }
 
     /// Bring the main window to the front instead of the panel windows that may
-    /// still get the focus, because a dialog waits there.
+    /// still get the focus, because a dialog waits there. One that only calls for
+    /// attention goes on with that: nobody has asked for it.
     ///
     /// # Arguments
     ///
@@ -250,7 +280,7 @@ impl PanelWindows {
     pub fn raise_main_instead(&mut self, ctx: &egui::Context) {
         let count = self.raised.len();
         self.raised
-            .retain(|raised| raised.window == ViewportId::ROOT);
+            .retain(|raised| raised.window == ViewportId::ROOT || !raised.comes_to_front);
         if self.raised.len() < count {
             self.raise_main(ctx);
         }
