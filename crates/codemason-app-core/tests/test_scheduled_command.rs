@@ -785,3 +785,28 @@ async fn the_old_commands_are_unknown() {
         assert_eq!(app.get_command_suggestions(old), [] as [String; 0]);
     }
 }
+
+#[tokio::test]
+async fn a_damaged_job_is_told_and_can_be_removed() {
+    let (_guard, _env, _temp) = enter_project(FACTS);
+    let mut app = make_app();
+    for id in ["broken", "tests"] {
+        store_job(&app, id, Utc::now() + TimeDelta::days(1));
+    }
+    app.storage
+        .conn_lock_for_test()
+        .expect("connection")
+        .execute_batch("UPDATE scheduled_jobs SET next_due = 'never' WHERE id = 'broken'")
+        .expect("damage the row");
+
+    let text = answer(&mut app, "/scheduled").await;
+    row_with(&text, "`tests`");
+    assert!(text.contains("[warn] scheduled job `broken`"), "{text}");
+    assert!(text.contains("/scheduled remove app:broken"), "{text}");
+
+    let text = answer(&mut app, "/scheduled remove app:broken").await;
+    assert!(text.contains("`broken` deleted"), "{text}");
+    let text = answer(&mut app, "/scheduled").await;
+    assert!(!text.contains("broken"), "{text}");
+    row_with(&text, "`tests`");
+}

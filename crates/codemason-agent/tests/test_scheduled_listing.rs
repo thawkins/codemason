@@ -654,6 +654,7 @@ impl Log {
         let log = Self::default();
         let writer = log.clone();
         let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
             .with_ansi(false)
             .with_writer(move || writer.clone())
             .finish();
@@ -701,6 +702,15 @@ async fn a_broken_folder_config_is_not_read_for_every_list() {
     wait_until("the folder is looked at again", || {
         world.list(&process);
         loads() == 2
+    })
+    .await;
+    let warnings = || log.count("WARN");
+    assert_eq!(warnings(), 1, "the same error is news only once");
+
+    std::fs::write(own.join("codemason.json"), "[ broken").expect("config");
+    wait_until("the other error is a warning", || {
+        world.list(&process);
+        warnings() == 2
     })
     .await;
 }

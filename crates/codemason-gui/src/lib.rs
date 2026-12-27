@@ -79,6 +79,7 @@ use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_app_core::app::{App, StartupSession};
 use codemason_app_core::log_channel::TuiLogReceiver;
+use codemason_config::ScheduledConfig;
 
 pub use main_thread::{GuiLaunch, GuiLauncher, MainThreadHost, main_thread_channel};
 pub use shell::{SharedShell, Shell};
@@ -120,6 +121,9 @@ pub struct GuiOptions {
     pub db_path: PathBuf,
     /// Config files that were loaded, for the startup announcement.
     pub config_paths: Vec<PathBuf>,
+    /// The config jobs of the file that `--config` names; `None` to read them
+    /// from the config files.
+    pub scheduled: Option<ScheduledConfig>,
     /// Startup phase timings recorded so far.
     pub timings: StartupTimings,
     /// Hands the built session to the process main thread's
@@ -207,6 +211,7 @@ pub async fn run_gui(opts: GuiOptions) -> anyhow::Result<()> {
         db_path,
         launcher,
         config_paths,
+        scheduled,
         timings,
     } = opts;
     tracing::info!(?startup, "starting GUI frontend");
@@ -224,6 +229,9 @@ pub async fn run_gui(opts: GuiOptions) -> anyhow::Result<()> {
         show_log,
         db_path,
     );
+    if let Some(scheduled) = scheduled {
+        app.use_scheduled_config(scheduled);
+    }
     // Runs here, on the runtime thread and inside its context, before the
     // window exists: it spawns the health check and Auto-fix watcher on the
     // runtime and does the blocking session and history reads off the UI

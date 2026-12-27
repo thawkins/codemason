@@ -1370,3 +1370,26 @@ fn a_card_offers_pause_and_then_resume() {
     press(&mut harness, "Pause", 0);
     assert_eq!(buttons(&harness, "Resume"), 1);
 }
+
+#[test]
+fn a_damaged_job_is_told_over_the_other_cards() {
+    let (_runtime, mut harness) = dialog_over("{}", |app| {
+        for id in ["broken", "tests"] {
+            app.scheduled_add(id, "general", "every 30m", "Run the tests", true)
+                .expect("stored");
+        }
+    });
+    assert_eq!(buttons(&harness, HISTORY), 2);
+    harness
+        .state()
+        .app()
+        .storage
+        .conn_lock_for_test()
+        .expect("connection")
+        .execute_batch("UPDATE scheduled_jobs SET next_due = 'never' WHERE id = 'broken'")
+        .expect("damage the row");
+    next_beat(&mut harness);
+
+    assert_eq!(buttons(&harness, HISTORY), 1, "the other card is there");
+    assert!(shows(&harness, "`broken` cannot be read"));
+}

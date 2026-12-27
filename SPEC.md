@@ -8219,13 +8219,17 @@ Each process has one `JobEngine`. The app always starts it, reads the config ane
 each tick (`ConfigSource::Live`) and shares the engine with `/webapi`. `cdmn serve`
 keeps its start-up config, `--config` included (`ConfigSource::Fixed`), and starts
 the engine once its port is bound, because a claimed time is used up even if the
-process then ends. With `cdmn serve --config <file>` only the jobs come from that file;
+process then ends. The app also keeps the jobs of its start-up config when it was
+started with `--config <file>`. For both, only the jobs come from that file;
 the agents, the model and the `backends` entries of a run come from the normal config
 files. The shell command builds an engine that never ticks.
 
 A tick runs every `scheduler_tick_secs`. It closes interrupted runs, then claims and
 starts each due job. While there are no jobs of either kind, a tick only reads the
-config and the list of app jobs. Three tables hold the state (`codemason-storage`,
+config and the list of app jobs. The id of a config job is the same job in any ASCII
+letter case, also for its timers and runs. A stored app job that cannot be read never
+runs and is logged once; the lists name it apart from the others, and
+`/scheduled remove app:<id>` deletes it. Three tables hold the state (`codemason-storage`,
 `storage/scheduled.rs` and `storage/scheduled_jobs.rs`):
 
 | Table | Holds |

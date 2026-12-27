@@ -29,6 +29,14 @@
 
 ### Fixed
 
+- Scheduled jobs: changing only the letter case of a config job's id no longer runs a
+  one-time job again, and a run that is still going holds the renamed job back.
+- Scheduled jobs: one stored job that cannot be read no longer hides all others or keeps
+  them from running. The lists name it, and `/scheduled remove app:<id>` deletes it.
+- Scheduled jobs: the app started with `--config <file>` lists and runs the config jobs of
+  that file. It used those of the user config.
+- A config file that cannot be loaded is reported in the log once for each error, and not
+  again every 30 seconds.
 - Holding Enter on a workflow's `Cancel run` no longer confirms the question that it
   brings up. A cancelled run cannot be resumed.
 - Code index: the database (`.codemason/codeindex/index.db`) gives unused space back to
