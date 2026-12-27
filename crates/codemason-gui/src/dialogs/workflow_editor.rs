@@ -5,7 +5,8 @@
 //! answer (`App::answer_workflow_question`). This draws it as a dialog in front
 //! of the whole window, whichever tab is shown. It is one of the dialogs that
 //! [`super::active`] puts in order, so it never covers another one that asks
-//! something, or the other way round.
+//! something, or the other way round. That of a workflow with a window of its own is
+//! drawn there, and stops only that window.
 //!
 //! The dialog is made of egui's own widgets and has the keyboard to itself: the
 //! shell routes no key to the App while it [`is_in_front`]. The first focus is
@@ -34,7 +35,10 @@ use codemason_app_core::diff_view::FileDiff;
 use codemason_app_core::workflow_editor::{Document, Input, Role, Step, Workflow};
 use egui::{FontId, Id, Key, RichText, ScrollArea};
 
-use super::{ActiveDialog, Headline, answer_guard, material_hint, material_modal_framed};
+use super::{
+    ActiveDialog, Headline, answer_guard, has_own_keyboard, material_hint, material_modal_framed,
+    workflow_cancel,
+};
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::dialog_actions_wrapped;
@@ -44,6 +48,7 @@ use crate::material::text_field::{fits_in_field, outlined_text_area, outlined_te
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 use crate::panels::diff::full_diff_ui;
+use crate::workflow_slot::workflow_slot;
 use crate::written_out::written_out;
 
 /// The title when there are unsaved changes.
@@ -103,8 +108,9 @@ const ERROR_HEIGHT: f32 = 96.0;
 const DIFF_HEIGHT: f32 = 96.0;
 
 /// The memory slot of the question for [`answer_guard`].
-fn slot() -> Id {
-    Id::unique("codemason_workflow_question")
+fn slot(ctx: &egui::Context) -> Id {
+    // Each workflow counts its questions for itself.
+    workflow_slot(ctx, Id::unique("codemason_workflow_question"))
 }
 
 /// Whether a question of the workflow editor is the dialog in front.
@@ -128,22 +134,31 @@ pub fn is_in_front(app: &App) -> bool {
 #[must_use]
 pub(crate) fn has_just_come_up(ctx: &egui::Context, app: &App) -> bool {
     is_in_front(app)
-        && answer_guard::shown(ctx, slot()).is_none()
-        && answer_guard::shown_in_main(ctx, slot()).is_none()
+        && answer_guard::shown(ctx, slot(ctx)).is_none()
+        && answer_guard::shown_in_main(ctx, slot(ctx)).is_none()
 }
 
 /// Drop the presses of Enter, Space and Escape that come from a key that is held
-/// down, while a question of the editor or about quitting is in front: answering
-/// one can bring up the other.
+/// down, while a question of the editor, about quitting or about cancelling a run is
+/// in front: answering one can bring up the other, and the key that has pressed
+/// `Cancel run` would confirm that.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context, before anything reads its keys.
 /// * `app` - the App whose dialogs are read.
 pub fn drop_held_keys(ctx: &egui::Context, app: &App) {
-    if !is_in_front(app) && !app.quit_confirm_open {
-        return;
+    if has_own_keyboard(app) || app.quit_confirm_open || workflow_cancel::is_open(ctx) {
+        drop_repeated(ctx);
     }
+}
+
+/// [`drop_held_keys`], whatever is in front.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, before anything reads its keys.
+pub(crate) fn drop_repeated(ctx: &egui::Context) {
     ctx.input_mut(|input| {
         input.events.retain(|event| {
             !matches!(
@@ -164,8 +179,44 @@ pub fn drop_held_keys(ctx: &egui::Context, app: &App) {
 /// # Arguments
 ///
 /// * `ctx` - the frame's context.
-pub(super) fn reset(ctx: &egui::Context) {
-    answer_guard::forget(ctx, slot());
+pub(crate) fn reset(ctx: &egui::Context) {
+    answer_guard::forget(ctx, slot(ctx));
+}
+
+/// What [`answer_guard`] knows the question as. It is another one again once it can be
+/// answered again.
+fn guarded(asked: &Asked<'_>) -> u64 {
+    asked.number * 2 + u64::from(asked.is_busy)
+}
+
+/// Whether the window being drawn did not show the question of the current workflow in
+/// its last frame, so that what was typed and clicked since was not meant for it.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, before [`show`].
+/// * `asked` - the question.
+pub(crate) fn is_unseen(ctx: &egui::Context, asked: &Asked<'_>) -> bool {
+    answer_guard::shown(ctx, slot(ctx)) != Some(guarded(asked))
+}
+
+/// Whether a press of Escape has taken the focus from the dialog: egui does that at
+/// each one, also when the key is still held from the dialog before.
+pub(super) fn is_focus_lost(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.key_down(Key::Escape)) && ctx.memory(|memory| memory.focused().is_none())
+}
+
+/// Forget the dialog of the workflow that was noted last ([`workflow_slot`]), which is
+/// closed for good. It was drawn in the main window or in its own.
+///
+/// # Arguments
+///
+/// * `ctx` - the context that all windows share.
+/// * `window` - the window of the workflow.
+pub(crate) fn forget(ctx: &egui::Context, window: egui::ViewportId) {
+    for window in [egui::ViewportId::ROOT, window] {
+        answer_guard::forget_in(ctx, window, slot(ctx));
+    }
 }
 
 /// Draw the question of the workflow editor and carry out the answer. Without a
@@ -180,13 +231,7 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) {
     let Some(asked) = app.workflow_question() else {
         return;
     };
-    // It is another one again once it can be answered again.
-    let question = asked.number * 2 + u64::from(asked.is_busy);
-    let guard = answer_guard::draw(ctx, slot(), question);
-    // egui takes the focus away at each press of Escape, also when the key is
-    // still held from the dialog before.
-    let is_focus_lost =
-        ctx.input(|i| i.key_down(Key::Escape)) && ctx.memory(|memory| memory.focused().is_none());
+    let guard = answer_guard::draw(ctx, slot(ctx), guarded(&asked));
     let editor = &app.workflow_editor;
     let mut dialog = Dialog {
         asked,
@@ -200,7 +245,7 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) {
         is_typed: false,
         first: None,
         is_first_missing: false,
-        is_new: guard.is_new || is_focus_lost,
+        is_new: guard.is_new || is_focus_lost(ctx),
         answer: None,
     };
     let (id, title, width) = match asked.question {
@@ -296,6 +341,7 @@ impl Dialog<'_> {
             Next::Close => "before you close it".to_string(),
             Next::Open(name) => format!("before you open `{name}`"),
             Next::New(name) => format!("before you make `{name}`"),
+            Next::CloseWindow => "before you close its window".to_string(),
             Next::Quit => "before you quit".to_string(),
         };
         let name = self.name();
@@ -392,7 +438,7 @@ impl Dialog<'_> {
         } else {
             "Optional"
         };
-        let id = Id::unique(("codemason_workflow_input", name));
+        let id = workflow_slot(ui.ctx(), Id::unique(("codemason_workflow_input", name)));
         let palette = self.palette;
         // The label sits on the field's top edge.
         ui.add_space(space::XS);
@@ -603,7 +649,7 @@ impl Dialog<'_> {
 
 /// Scroll the area around `ui` with Page Up and Page Down, and sideways with
 /// Shift: what is listed has no control that could get the focus.
-fn scroll_with_keys(ui: &egui::Ui) {
+pub(super) fn scroll_with_keys(ui: &egui::Ui) {
     let page = ui.clip_rect().size() * 0.8;
     let (by, is_sideways) = ui.input(|i| {
         let presses = |key| i.num_presses(key) as f32;

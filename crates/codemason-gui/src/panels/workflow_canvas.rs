@@ -29,7 +29,7 @@ use egui::accesskit::Affine;
 use egui::emath::TSTransform;
 use egui::{
     CursorIcon, Event, FocusDirection, Id, Key, LayerId, PointerButton, Pos2, Rangef, Rect,
-    Response, Scene, Sense, Shape, Stroke, StrokeKind, UiBuilder, Vec2,
+    Response, Scene, Sense, Shape, Stroke, StrokeKind, UiBuilder, Vec2, ViewportId,
 };
 
 use super::keyboard_owner;
@@ -37,6 +37,7 @@ use crate::material::step_card::{SIZE, StepCard, exit_port, exit_port_size, step
 use crate::metrics::radius;
 use crate::palette::{Palette, rgb};
 use crate::panel_windows::frame_nr;
+use crate::workflow_slot::workflow_slot;
 
 mod routes;
 
@@ -188,14 +189,37 @@ struct Drawn {
 }
 
 /// The egui memory slot of the [`Drawn`] cards of the pane `slot`.
-fn drawn_slot(slot: &'static str) -> Id {
-    Id::unique(("codemason_workflow_canvas_drawn", slot))
+fn drawn_slot(ctx: &egui::Context, slot: &'static str) -> Id {
+    workflow_slot(ctx, Id::unique(("codemason_workflow_canvas_drawn", slot)))
+}
+
+/// The egui memory slot of the [`View`] of the pane `slot`, and the scope of what it
+/// draws.
+fn view_slot(ctx: &egui::Context, slot: &'static str) -> Id {
+    workflow_slot(ctx, Id::unique(("codemason_workflow_canvas", slot)))
+}
+
+/// Forget the view of the pane `slot` of the noted workflow, which is closed.
+pub(super) fn forget(ctx: &egui::Context, slot: &'static str) {
+    let (view, drawn) = (view_slot(ctx, slot), drawn_slot(ctx, slot));
+    ctx.data_mut(|d| {
+        d.remove::<View>(view);
+        d.remove::<Drawn>(drawn);
+    });
+}
+
+/// Forget the drags in `window`, which is closed for good.
+pub(super) fn forget_window(ctx: &egui::Context, window: ViewportId) {
+    ctx.data_mut(|d| {
+        d.remove::<UnderWay>(UnderWay::slot(window));
+        d.remove::<HeldEscape>(HeldEscape::slot(window));
+    });
 }
 
 /// The [`Drawn`] cards of the pane `slot`.
 fn last_drawn(ctx: &egui::Context, slot: &'static str) -> Drawn {
-    ctx.data(|d| d.get_temp(drawn_slot(slot)))
-        .unwrap_or_default()
+    let slot = drawn_slot(ctx, slot);
+    ctx.data(|d| d.get_temp(slot)).unwrap_or_default()
 }
 
 /// Whether a widget is a card, and is known to be selected.
@@ -324,7 +348,7 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
         StrokeKind::Inside,
     );
 
-    let slot = Id::unique(("codemason_workflow_canvas", canvas.slot));
+    let slot = view_slot(ui.ctx(), canvas.slot);
     let kept = ui
         .data(|d| d.get_temp::<View>(slot))
         .filter(|view| view.shown == canvas.shown);
@@ -425,9 +449,10 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
     if drawn.response.contains_pointer() {
         ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
     }
+    let drawn = drawn_slot(ui.ctx(), canvas.slot);
     ui.data_mut(|d| {
         d.insert_temp(slot, view);
-        d.insert_temp(drawn_slot(canvas.slot), cards);
+        d.insert_temp(drawn, cards);
     });
     event
 }
@@ -870,8 +895,8 @@ struct UnderWay {
 impl UnderWay {
     /// The egui memory slot of the record. There is one pointer, so a window has
     /// one drag, whichever canvas it is on. Each window has a slot of its own.
-    fn slot(ctx: &egui::Context) -> Id {
-        Id::unique(("codemason_workflow_canvas_drag", ctx.viewport_id()))
+    fn slot(window: ViewportId) -> Id {
+        Id::unique(("codemason_workflow_canvas_drag", window))
     }
 
     /// Record that `widget` is dragged in this frame.
@@ -881,7 +906,7 @@ impl UnderWay {
             frame: frame_nr(ctx),
             focused: ctx.memory(|m| m.focused()),
         };
-        let slot = Self::slot(ctx);
+        let slot = Self::slot(ctx.viewport_id());
         ctx.data_mut(|d| d.insert_temp(slot, drag));
     }
 }
@@ -895,8 +920,8 @@ struct HeldEscape {
 
 impl HeldEscape {
     /// The egui memory slot of the record. Each window has its own keyboard focus.
-    fn slot(ctx: &egui::Context) -> Id {
-        Id::unique(("codemason_workflow_canvas_held_escape", ctx.viewport_id()))
+    fn slot(window: ViewportId) -> Id {
+        Id::unique(("codemason_workflow_canvas_held_escape", window))
     }
 }
 
@@ -933,7 +958,7 @@ pub(crate) fn take_escape(ctx: &egui::Context) -> bool {
         let held = HeldEscape {
             focused: drag.focused,
         };
-        let slot = HeldEscape::slot(ctx);
+        let slot = HeldEscape::slot(ctx.viewport_id());
         ctx.data_mut(|d| d.insert_temp(slot, held));
     }
     take_repeats(ctx);
@@ -949,7 +974,7 @@ fn give_focus_back(ctx: &egui::Context, focused: Option<Id>) {
 
 /// Take the Escape that ends a drag in this frame. Returns the drag.
 fn take_escape_of_drag(ctx: &egui::Context) -> Option<UnderWay> {
-    let slot = UnderWay::slot(ctx);
+    let slot = UnderWay::slot(ctx.viewport_id());
     let drag = ctx.data(|d| d.get_temp::<UnderWay>(slot))?;
     // A record of an earlier frame is of a drag that has ended, or of a pane that
     // was closed. egui has already ended a drag that ends in this frame.
@@ -973,7 +998,7 @@ fn take_escape_of_drag(ctx: &egui::Context) -> Option<UnderWay> {
 /// Take the repeats of an Escape that ended a drag: the drag has ended when they
 /// arrive, but the person still holds the key for it.
 fn take_repeats(ctx: &egui::Context) {
-    let slot = HeldEscape::slot(ctx);
+    let slot = HeldEscape::slot(ctx.viewport_id());
     let Some(held) = ctx.data(|d| d.get_temp::<HeldEscape>(slot)) else {
         return;
     };

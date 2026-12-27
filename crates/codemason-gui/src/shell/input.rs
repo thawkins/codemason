@@ -45,10 +45,7 @@ impl Shell {
     pub(super) fn drop_frame_input(&mut self, ctx: &egui::Context) {
         self.waiting_for_tab.clear();
         self.prompt.drop_deferred();
-        // In a window of its own, the editor has a keyboard of its own.
-        if !self.windows.has_pane(PaneId::Workflow) {
-            crate::panels::workflow_editor::drop_waiting_input(ctx);
-        }
+        crate::panels::workflow_editor::drop_waiting_input(ctx);
         // The menu of the transcript is about that session too.
         if matches!(
             crate::dock_tabs::open_menu(ctx),

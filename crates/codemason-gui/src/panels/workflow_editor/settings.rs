@@ -40,10 +40,10 @@ mod changes;
 mod ids;
 
 pub(super) use changes::{Change, new_entry, step_field, switch_check};
-pub(super) use ids::{go_to_name, name_field_id, renamed, scroll_id, use_document};
+pub(super) use ids::{forget, go_to_name, name_field_id, renamed, scroll_id, use_document};
 
 use changes::StepChange;
-use ids::{next_field_slot, own_id, workflow_id};
+use ids::{new_link_id, next_field_slot, own_id, workflow_id};
 
 /// Label of the field with a prompt. `Prompt` is what a person types for the chat.
 pub const PROMPT: &str = "Prompt for the agent";
@@ -335,8 +335,9 @@ impl Settings<'_> {
             call_it(ui, &response, &field.name);
             response
         });
-        if ui.data(|d| d.get_temp(next_field_slot())) == Some(id) {
-            ui.data_mut(|d| d.remove::<Id>(next_field_slot()));
+        let next = next_field_slot(ui.ctx());
+        if ui.data(|d| d.get_temp(next)) == Some(id) {
+            ui.data_mut(|d| d.remove::<Id>(next));
             response.request_focus();
             response.scroll_to_me(None);
         }
@@ -617,7 +618,7 @@ impl Settings<'_> {
         for (at, link) in links.into_iter().enumerate() {
             self.link_row(ui, own.with(("link", at)), link, Some(id));
         }
-        self.new_link(ui, own.with("new link"), id, step);
+        self.new_link(ui, new_link_id(own), id, step);
     }
 
     /// One link: press it to select it, or the button beside it to remove it.
@@ -697,7 +698,7 @@ impl Settings<'_> {
         ] {
             paragraph(ui, &format!("{what}: {value}"), text_size::BODY, ink);
         }
-        let id = workflow_id().with(REMOVE_LINK);
+        let id = workflow_id(ui.ctx()).with(REMOVE_LINK);
         if self.button(ui, id, Some(Icon::Delete), REMOVE_LINK, true) {
             self.commands.push(Command::Delete);
         }
@@ -708,7 +709,7 @@ impl Settings<'_> {
     fn workflow(&mut self, ui: &mut egui::Ui) {
         let document = self.document;
         let workflow = document.workflow();
-        let own = workflow_id();
+        let own = workflow_id(ui.ctx());
         let field = workflow_field(DESCRIPTION.to_string());
         let field = (field, DESCRIPTION, Shape::Area(SHORT_TEXT));
         self.text(ui, own, field, &workflow.description, |text| {

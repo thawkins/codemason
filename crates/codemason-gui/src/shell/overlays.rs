@@ -22,9 +22,8 @@ impl Shell {
         // place of every overlay that would otherwise paint over it or take
         // the keys it needs. Their state is untouched and they come back when
         // the question is answered. The same goes for a question of the
-        // workflow editor.
-        let is_asking =
-            self.app.quit_confirm_open || dialogs::workflow_editor::is_in_front(&self.app);
+        // workflow editor, and the one about all workflows before quitting.
+        let is_asking = self.app.quit_confirm_open || dialogs::has_own_keyboard(&self.app);
         if !is_asking {
             dialogs::diff_view::show(ctx, &mut self.app, palette);
             dialogs::about::show(ctx, palette);

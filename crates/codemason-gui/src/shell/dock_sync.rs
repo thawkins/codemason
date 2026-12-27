@@ -68,6 +68,7 @@ impl Shell {
         // that has just been opened is shown.
         self.follow_transcript_request(ctx);
         self.follow_workflow_request(ctx);
+        self.follow_workflow_window_requests(ctx);
         // Jump to the end, and the research chip.
         if crate::panels::messages::is_scroll_requested(ctx) {
             self.bring_to_front(ctx, PaneId::Messages);
@@ -77,9 +78,7 @@ impl Shell {
             dialogs::context_menu::clear_transcript_area(ctx);
         }
         let windows = &self.windows;
-        self.app.note_workflow_tab_front(
-            is_front(PaneId::Workflow) || windows.has_pane(PaneId::Workflow),
-        );
+        self.app.note_workflow_tab_front(is_front(PaneId::Workflow));
         self.app.note_panels_in_windows(PanelsInWindows {
             context: windows.has_pane(PaneId::Context),
             autofix: windows.has_pane(PaneId::Autofix),
@@ -116,7 +115,7 @@ impl Shell {
             return;
         }
         let workflow = self.layout.panel_state(&PaneId::Workflow);
-        if workflow != PanelState::Front && !self.windows.has_pane(PaneId::Workflow) {
+        if workflow != PanelState::Front {
             self.in_main_window(ctx, |ctx, app| {
                 workflow_tab::keyboard::give_up_unless_typing(ctx, app, true);
             });
@@ -127,29 +126,13 @@ impl Shell {
         }
     }
 
-    /// Bring the workflow to the front if something has asked for it.
+    /// Bring the Workflow tab to the front if something has asked for what it shows.
     pub(super) fn follow_workflow_request(&mut self, ctx: &egui::Context) {
         if let Some(request) = self.app.take_workflow_tab_request() {
-            let gets_keyboard = request.gets_keyboard && !self.runs_queued;
-            if gets_keyboard || !self.windows.has_pane(PaneId::Workflow) {
-                self.bring_to_front(ctx, PaneId::Workflow);
-            } else if self.app.workflow_question().is_some() {
-                // Work that a person has started ends with it, perhaps after they
-                // went to another program. It is asked in the main window.
-                if self.runs_queued {
-                    self.raise_main_from_window(ctx);
-                } else {
-                    self.windows.raise_main(ctx);
-                }
-            } else if !dialogs::blocks_panel_windows(ctx, &self.app) {
-                // It came up by itself: the person may be typing elsewhere.
-                self.windows.call_for(ctx, &PaneId::Workflow.into());
-            }
-            if gets_keyboard {
-                if !self.windows.has_pane(PaneId::Workflow) {
-                    self.raise_main_from_window(ctx);
-                }
-                self.in_workflow_window(ctx, workflow_tab::keyboard::request);
+            self.bring_to_front(ctx, PaneId::Workflow);
+            if request.gets_keyboard && !self.runs_queued {
+                self.raise_main_from_window(ctx);
+                self.in_main_window(ctx, workflow_tab::keyboard::request);
             }
         }
     }
@@ -171,15 +154,14 @@ impl Shell {
         }
     }
 
-    /// Go to the transcript or to the workflow: its tab comes to the front, and
-    /// what is typed goes to the prompt or to the workflow.
+    /// Go to the transcript or to the Workflow tab: it comes to the front, and
+    /// what is typed goes to the prompt or to the workflow. Both are always in the main
+    /// window.
     pub(super) fn go_to_tab(&mut self, ctx: &egui::Context, tab: PaneId) {
         self.bring_to_front(ctx, tab);
-        if !self.windows.has_pane(tab) {
-            self.raise_main_from_window(ctx);
-        }
+        self.raise_main_from_window(ctx);
         if tab == PaneId::Workflow {
-            self.in_workflow_window(ctx, workflow_tab::keyboard::take);
+            self.in_main_window(ctx, workflow_tab::keyboard::take);
         } else {
             self.in_main_window(ctx, workflow_tab::keyboard::give_up);
         }

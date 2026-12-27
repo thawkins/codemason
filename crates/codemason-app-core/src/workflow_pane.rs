@@ -248,15 +248,23 @@ impl RunView {
         }
     }
 
+    /// Whether the run has not ended and one of its steps waits for an approval.
+    fn waits(&self) -> bool {
+        self.is_unfinished() && self.steps.iter().any(|it| it.state == StepState::Waiting)
+    }
+
+    const fn is_unfinished(&self) -> bool {
+        match self.report.status {
+            DisplayStatus::Running | DisplayStatus::Waiting | DisplayStatus::Interrupted => true,
+            DisplayStatus::Completed | DisplayStatus::Failed | DisplayStatus::Cancelled => false,
+        }
+    }
+
     /// Whether `action` can be done with the run as it was read. A run of
     /// another folder can only be looked at.
     #[must_use]
     pub fn allows(&self, action: &WorkflowPaneAction) -> bool {
         let status = self.report.status;
-        let unfinished = match status {
-            DisplayStatus::Running | DisplayStatus::Waiting | DisplayStatus::Interrupted => true,
-            DisplayStatus::Completed | DisplayStatus::Failed | DisplayStatus::Cancelled => false,
-        };
         let possible = match action {
             WorkflowPaneAction::Approve { step, .. } | WorkflowPaneAction::Reject { step, .. } => {
                 self.steps
@@ -266,7 +274,7 @@ impl RunView {
             WorkflowPaneAction::Cancel => true,
             WorkflowPaneAction::Resume => status == DisplayStatus::Interrupted,
         };
-        self.own_folder && unfinished && possible
+        self.own_folder && self.is_unfinished() && possible
     }
 
     /// The step to show first: the first that waits, else the first that
@@ -382,6 +390,10 @@ pub struct WorkflowPane {
     has_looked: bool,
     /// The selected run as last read.
     pub run: Option<RunView>,
+    /// Whether [`Self::run`] waits for an approval: as it was read, or as the app was
+    /// told since. Nothing is told of a run that waited before the app was started,
+    /// nor of a decision in another process.
+    pub(crate) run_waits: bool,
     /// Id of the selected step. Private, so that every change of it goes
     /// through [`Self::select_step`].
     selected_step: Option<String>,
@@ -441,6 +453,13 @@ impl WorkflowPane {
         self.has_looked
     }
 
+    /// Whether a person has opened a run, or has asked for the newest and it is not
+    /// known yet whether there is one. One that a read has chosen by itself does not
+    /// count.
+    pub(crate) const fn has_opened_run(&self) -> bool {
+        self.is_opened && (self.selected_run.is_some() || !self.has_looked)
+    }
+
     /// Whether a read is on its way or waits to be adopted by
     /// `App::refresh_workflow_pane`.
     #[must_use]
@@ -488,6 +507,14 @@ impl WorkflowPane {
         }
     }
 
+    /// Remember whether the run in `run_session` waits, if that is the one shown.
+    pub(crate) fn note_whether_run_waits(&mut self, run_session: &str, waits: bool) {
+        let shown = self.run.as_ref().map(|view| &view.report.run);
+        if shown.is_some_and(|run| run.run_session_id == run_session) {
+            self.run_waits = waits;
+        }
+    }
+
     /// When a shown pane reads next, with a session of `folder` focused;
     /// `None` while it is hidden.
     pub(crate) fn next_read(&self, folder: &Path) -> Option<Instant> {
@@ -508,6 +535,7 @@ impl WorkflowPane {
         self.is_opened = true;
         self.has_looked = false;
         self.run = None;
+        self.run_waits = false;
         self.selected_step = None;
         self.note.clear();
         self.error = None;
@@ -547,6 +575,10 @@ impl WorkflowPane {
             if !run.steps.iter().any(|step| Some(&*step.id) == selected) {
                 self.select_step(run.step_to_select().map(|step| step.id.clone()));
             }
+        }
+        // What changed since the read started is newer, and is read next.
+        if !self.read_again {
+            self.run_waits = run.as_ref().is_some_and(RunView::waits);
         }
         self.run = run;
     }

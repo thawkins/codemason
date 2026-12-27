@@ -203,6 +203,7 @@ fn unsaved_question_save_discard_cancel() {
             rig.act(|app| match leave {
                 Next::Close => app.close_workflow_editor(),
                 Next::New(name) | Next::Open(name) => app.new_workflow(name),
+                Next::CloseWindow => unreachable!("not in the list"),
                 Next::Quit => app.request_quit(),
             });
             rig.harness.run_steps(3);
@@ -222,7 +223,7 @@ fn unsaved_question_save_discard_cancel() {
             let name = rig.app().workflow_editor.document.as_ref();
             let name = name.map(|document| document.file().name.as_str());
             let expected = match (&next, has_left) {
-                (Next::Close, true) => None,
+                (Next::Close | Next::CloseWindow, true) => None,
                 (Next::New(name) | Next::Open(name), true) => Some(name.as_str()),
                 (Next::Quit, true) | (_, false) => Some("flow"),
             };

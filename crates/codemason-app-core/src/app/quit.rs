@@ -28,7 +28,6 @@ use std::time::Duration;
 use codemason_agent::session::processor::SessionProcessor;
 
 use super::App;
-use super::workflow_editor::Next;
 
 /// How long after [`arm_force_exit`] the process is ended if teardown still
 /// runs (a wedged tty, a blocked write, an MCP server that will not stop).
@@ -120,14 +119,16 @@ impl App {
     /// app running, and [`App::quit_confirmation_counts`] supplies the number
     /// of sessions the dialog names.
     ///
-    /// Unsaved changes in the workflow editor are asked about first, and a save
+    /// Unsaved changes of workflows are asked about first, and a save or a start
     /// that is running is waited for. The confirmation then opens later, or not
-    /// at all when the person cancels or the save fails.
+    /// at all when the person cancels or the save fails. With changes in other
+    /// workflows than that of the main tab, the question is
+    /// [`App::quit_workflows`].
     pub fn request_quit(&mut self) {
         if self.quit_confirm_open {
             self.open_quit_confirmation();
         } else {
-            self.ask_to_leave_workflow(Next::Quit);
+            self.ask_to_quit();
         }
     }
 
@@ -158,22 +159,29 @@ impl App {
     ///
     /// Also the arm for a `Quit` confirmed with `Enter` on the cursor.
     pub fn quit_confirm_accept(&mut self) {
-        self.quit_confirm_open = false;
-        self.quit_confirm_selected = crate::app::QUIT_CONFIRM_CANCEL;
-        if self.workflow_editor.must_ask_to_quit() {
-            // A save, a start or an edit has come since the last question.
-            self.request_quit();
+        let must_ask = self.must_ask_to_quit();
+        let must_wait = self.has_committed_workflow_work();
+        if !must_ask && !must_wait {
+            self.quit_confirm_open = false;
+            self.quit_confirm_selected = crate::app::QUIT_CONFIRM_CANCEL;
+            self.quit();
             return;
         }
-        self.quit();
+        self.stop_quit();
+        if must_ask {
+            // A save, a start or an edit has come since the last question.
+            self.request_quit();
+        } else {
+            // Only the workflow of a closed window still saves or starts something.
+            // Nothing is to be asked about that, so nothing waited for it until now.
+            self.wait_to_quit();
+        }
     }
 
     /// Dismiss the quit confirmation without quitting (`Cancel`, or `Esc`). A
-    /// question about a workflow run that it took the place of is asked again.
+    /// question of a workflow that it took the place of is asked again.
     pub fn quit_confirm_cancel(&mut self) {
-        self.quit_confirm_open = false;
-        self.quit_confirm_selected = crate::app::QUIT_CONFIRM_CANCEL;
-        self.workflow_editor.ask_again_after_quit();
+        self.stop_quit();
     }
 
     /// Flip the quit confirmation's selection between `Quit` and `Cancel`.

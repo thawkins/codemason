@@ -595,7 +595,7 @@ fn the_other_windows_leave_the_filter_of_the_models_alone() {
     let model = rig.app_mut().with_entered_session(
         match &windows[0] {
             WindowKey::Session(id) => id,
-            WindowKey::Panel(_) => unreachable!("it is a session"),
+            WindowKey::Panel(_) | WindowKey::Workflow(_) => unreachable!("it is a session"),
         },
         |app| app.session.selected_model.clone(),
     );

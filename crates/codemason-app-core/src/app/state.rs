@@ -4394,6 +4394,10 @@ pub struct App {
     pub workflow_editor: Box<super::workflow_editor::WorkflowEditor>,
     /// Which of the two the Workflow tab shows.
     pub workflow_side: crate::workflow_pane::WorkflowSide,
+    /// The workflows that are not in the three fields above, and which one is.
+    pub(super) workflow_windows: super::workflow_windows::WorkflowWindows,
+    /// How far a quit is that concerns more than the workflow of the main tab.
+    pub(super) quitting: super::quit_workflows::Quitting,
     /// The approvals that runs followed here wait for: the session of the run
     /// and the id of the step.
     pub(crate) workflow_approvals: std::collections::BTreeSet<(String, String)>,
@@ -4680,6 +4684,9 @@ pub struct App {
     /// How many times the quit confirmation was opened
     /// ([`App::quit_confirm_number`]).
     pub(crate) quit_confirm_openings: u64,
+    /// How many times quitting has asked about all workflows
+    /// ([`QuitWorkflows::number`](super::QuitWorkflows::number)).
+    pub(crate) quit_questions: u64,
     /// The clock the permission answer guard reads, when a test froze it
     /// (`App::advance_permission_clock_for_tests`); `None` reads the real clock.
     pub(crate) permission_clock: Option<std::time::Instant>,

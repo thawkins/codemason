@@ -2639,7 +2639,8 @@ turn runs, arm one confirmation dialog (`App::request_quit`) that names the
 number of open sessions and how many of them are running a turn
 (`App::quit_confirmation_counts`). `Quit` stops the app (`App::quit`), `Cancel`
 or `Esc` leaves every session and turn untouched, and the dialog opens with
-`Cancel` selected so a stray `Enter` quits nothing.
+`Cancel` selected so a stray `Enter` quits nothing. Workflows with unsaved changes
+are asked about before it (6.1f, 19H.8).
 The same draft rule covers every other surface that runs a slash command
 without the user typing it, through one helper
 (`shell::run_slash_keeping_draft`): it saves the draft, its cursor and the
@@ -2820,9 +2821,9 @@ one, cancelling a running agent.
 
 The GUI is a set of dockable panes (Transcript, Workflow, Prompt, Sessions, Log,
 Tasks, Memory, Context, Auto-fix, Queue, Diff): drag a tab to move or
-float a pane; the layout persists. Seven of them can have a window of their own
-(6.1d). The panels below are those panes and the
-modal dialogs:
+float a pane; the layout persists. Six of them can have a window of their own
+(6.1d), and so can a session (6.1e) and a workflow (6.1f). The panels below are
+those panes and the modal dialogs:
 
 | Panel | Purpose |
 |-------|---------|
@@ -3542,11 +3543,12 @@ reason it failed (FR-014).
 
 ### 6.1d Tabs in windows of their own
 
-`Workflow`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory`
-(`PaneId::can_tear_off`) can each be shown in a window of the desktop, one window per
-tab. `Sessions`, `Prompt` and `Queue` cannot; for `Transcript` see 6.1e. The window shows what the
-tab would show, so it follows the session selected in the main window, and its title is
-the tab's title.
+`Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` (`PaneId::can_tear_off`) can
+each be shown in a window of the desktop, one window per tab. `Sessions`, `Prompt` and
+`Queue` cannot. `Transcript` and `Workflow` never leave the main window: they open a window
+for what they show, the selected session (6.1e) or the open workflow (6.1f). The window of a
+tab shows what the tab would show, so it follows the session selected in the main window,
+and its title is the tab's title.
 
 **Opening** (`Shell::tear_off`):
 
@@ -3556,24 +3558,24 @@ the tab's title.
   there the window opens when the pointer leaves the main one.
 - `Move to own window` in the tab's right-click menu. For the fixed tabs of the left
   column, except `Sessions`, it is the only entry (`dock_tabs`).
-- `Move <tab> to Own Window` in the command palette (`window.workflow`, `window.diff`,
-  `window.context`, `window.autofix`, `window.log`, `window.tasks`, `window.memory`; no
+- `Move <tab> to Own Window` in the command palette (`window.diff`, `window.context`,
+  `window.autofix`, `window.log`, `window.tasks`, `window.memory`; no
   default keys). `Diff` needs an open diff.
 
 The window opens where the tab was let go, or beside the main window. On Wayland the
 desktop chooses the place.
 
 **Bringing back** (`Shell::bring_back`): closing the window puts the tab back where it
-was, in front. `Bring All Tabs Back` (`window.bring_back`) closes all of them, and the
-windows of sessions (6.1e). Closing
+was, in front. `Bring All Tabs Back` (`window.bring_back`) closes all of them and the
+windows of sessions (6.1e), and brings back at most one workflow (6.1f). Closing
 the diff closes its window. The windows are not opened again after a restart:
 `gui-layout.json` holds their tabs in the main window. Hiding the sessions sidebar leaves
 the windows open; closing the main window ends the app and closes them.
 
-**Keys:** the shortcut of a tab that has a window (`Alt+2`, `Alt+L` and so on) raises the
+**Keys:** the shortcut of a tab that has a window (`Alt+L`, `Alt+C` and so on) raises the
 window every time. When the desktop does not give it the focus within 0.3 seconds, the
-window asks for attention instead, as `winit` cannot focus a window on Wayland. A workflow
-that comes up by itself takes no focus: its window only asks for attention. What is
+window asks for attention instead, as `winit` cannot focus a window on Wayland. From these
+windows `Alt+1` and `Alt+2` go to the main one. What is
 typed in a panel window never reaches the prompt and answers no question. The shortcuts
 work there, except while a permission request, a rollback offer or a context, session or
 tab menu is open in the main window, or while a compaction or the external editor locks
@@ -3587,7 +3589,8 @@ where the answer is wanted, such as `Waiting for an answer in the main window`
 do not dim them.
 
 **Drawing:** each window is an egui deferred viewport, which draws by itself with the same
-`App` (`shell/panel_windows.rs`; `PanelWindows` holds the list). Its callback reaches the
+`App` (`shell/panel_windows.rs`, and `shell/windows.rs` for what all windows have in
+common; `PanelWindows` holds the list). Its callback reaches the
 shell through `SharedShell` (`shell/shared.rs`), which is what eframe runs. The pane is
 out of the dock layout meanwhile. The `App` is told which panels have a window
 (`App::note_panels_in_windows`), so that they stay up to date.
@@ -3706,12 +3709,97 @@ status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`
   pass of its `logic` without one, redraws every session's window (`wake_panel_windows`),
   whether something has changed there or not. An idle app has such frames too: twice a second
   while the cursor blinks in the main window, every 20 seconds while the session list is
-  shown (its look for pull requests), and every 3 seconds while the workflow pane shows a
-  run (`App::next_periodic_due`). Each window draws its transcript from its own cache, so
-  that only a streamed reply is rendered again, as a whole.
+  shown (its look for pull requests), and every 3 seconds while the Workflow tab or a
+  workflow window shows a run (`App::next_periodic_due`). Each window draws its transcript
+  from its own cache, so that only a streamed reply is rendered again, as a whole.
   `benches/bench_session_windows.rs` measures it.
 - **Not included.** The windows are not opened again after a restart; the sessions are. A
   window cannot be dragged back into the main one, and the terminal frontend has none.
+
+### 6.1f Workflows in windows of their own
+
+Several workflows can be open at once: one in the Workflow tab, and one in each window.
+Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 3.
+
+- **Opening** (`Shell::tear_off_workflow`). As for the tabs of 6.1d: drag the `Workflow`
+  tab and let go outside the main window, `Move to own window` in its right-click menu, or
+  `Move Workflow to Own Window` in the command palette (`window.workflow`, no default key).
+  What is open in the tab gets the window, and the tab stays, empty, for the next one. An
+  empty tab gets an empty window, in which a workflow can be opened too. Each workflow has
+  its own file and run, side, undo history, zoom, selection and questions, and keeps them
+  when it moves (`workflow_slot` keeps what egui remembers per workflow, not per window).
+- **The title** is `codemason - <workflow>`: the open file or the workflow of the run,
+  whichever side is shown, or `codemason - Workflow` without one. On the `Edit` side `*`
+  follows the name while there are unsaved changes. While the workflow asks something, or
+  its `Run` side shows a run that waits for an approval, the title ends with
+  ` (answer needed)`, also while the window is covered or minimized. That follows the run as
+  it was last read or reported, so it holds for a run that waited before the app was
+  started, and for a decision made in another process. When such a run begins to wait, the
+  window asks for attention once, as for a question that comes up by itself.
+- **The workflow of a window** (`app/workflow_windows.rs`). The `App` has one current
+  workflow, at rest that of the main tab. `App::enter_workflow` makes that of a window the
+  current one while the window draws, takes input or adopts a result, and `exit_workflow`
+  puts the other one back. The selected session does not change with it.
+- **Session and folder.** A window keeps the session and the folder that were selected when
+  it was opened: files are found, made and run in that folder, and a run started there asks
+  its permissions in that session. The main tab follows the selection. A session that is
+  not stored yet is stored first; if that fails, the window opens all the same.
+- **When that session is closed,** the window stays, and editing and saving go on. `Start`
+  is refused: `The session of this workflow is closed, so nothing was started.` Once the
+  session is open again, a run can be started.
+- **One file, one place.** A file is open for editing once. `/workflow edit <name>`,
+  `/workflow new <name>` and the start screen look first whether the main tab or a window
+  has it, by any path or symbolic link. That one comes to the front with its `Edit` side,
+  and what is open in the place that asked stays, without a question. A run can be shown in
+  several windows. `/workflow view <run>` brings a window to the front only if that shows
+  this run on its `Run` side; otherwise the main tab shows it. Without a name or a run,
+  `edit` and `view` always use the main tab, as `Edit Workflow`, `Show Workflow Run` and
+  `Alt+2` do.
+- **Questions** (`dialogs/workflow_editor.rs`, `dialogs/workflow_cancel.rs`). Unsaved
+  changes, a changed file, the start of a run and `Cancel run` are asked in the window of
+  the workflow and stop only that one. Those of the main tab stop every other window, as
+  a dialog does. While a dialog elsewhere stops the window, its question waits. A question
+  that comes up by itself takes no focus: the window asks for attention. No key that is
+  held down, and nothing typed or clicked before the question was seen, answers it.
+- **Closing** (`App::close_workflow_window`). The workflow goes back to the main tab if
+  nothing is open there, and follows the selection from then on. What was asked for in the
+  window and not done yet, such as opening another file or the question before a run, is
+  withdrawn, as it was meant for the folder and session of the window. If the main tab is
+  not empty, the workflow is closed, after the question about unsaved changes and once a
+  save or a start that runs is done; if that fails, the window stays. A run goes on when
+  its window is closed. A run that a person has opened in the main tab
+  counts as open there while the tab shows its `Run` side, also when it has ended; one that
+  the tab shows by itself does not. A note typed for an approval in the main tab always
+  counts.
+- **`Bring All Tabs Back`** puts the workflow that was torn off last back if the main tab is
+  empty. The others keep their windows, because they would have to be closed. The status
+  line says `1 workflow stays in its own window` or `<n> workflows stay in their own
+  windows`.
+- **Quitting** (`app/quit_workflows.rs`). If only the main tab has unsaved changes, they are
+  asked about there (19H.8). If one in a window has some, one question,
+  `Save your workflows before you quit?`, names all workflows with unsaved changes, with
+  `Save all`, `Discard all` and `Cancel`. The quit confirmation follows. If a save fails or
+  a file has changed on disk, the app stays open and each workflow concerned says why. The
+  first of them, with the main tab before the windows, comes to the front with the keyboard,
+  and the windows of the others ask for attention. If a save or a start runs
+  in a window, the quit first waits until none runs anywhere, and the status line says
+  `Quitting once the workflows are saved or started`. If one of those fails, the app stays
+  open too, but nothing takes the keyboard, as the person can be typing: the main tab
+  comes to the front without it, and the windows only ask for attention. A later save does
+  not make up for a run that did not start. The question and the confirmation are in the
+  window where the person quit, if that is the main one or that of a session. A workflow
+  or panel window draws no dialogs of the app, so quitting there asks in the main window.
+- **Keys, dialogs and drawing** are as in 6.1d: the editor's keys act on the workflow of the
+  window, and the other shortcuts on the main window. An idle window asks for no frame,
+  except that a run it shows is read every 3 seconds; each frame of the main window redraws
+  the others, as in 6.1e.
+- **Limits.** The windows are not opened again after a restart. A window cannot be dragged
+  back into the main one; it is closed. A note typed for an approval is lost without a
+  question when its window is closed while the main tab is not empty: only the file counts
+  as unsaved. A file with two hard links counts as two files, because files are compared by
+  their path. `/workflow edit <name>` in the window of a session selects that session in the
+  main window also when another window has the file, because that is known only once the
+  file was looked up. The terminal frontend has no such windows.
 
 ### 6.2 Slash Commands
 
@@ -8547,8 +8635,8 @@ is empty.
 | `reject <run> [step] [note]` | Rejects |
 | `cancel <run>` | Stops a run |
 | `resume <run>` | Continues an interrupted run |
-| `view [run]` | Shows a run in the Workflow tab (19H.7), by default the latest one of this folder. In the app only |
-| `edit [name]` | Opens a workflow in the editor (19H.8), or without a name the editor itself. In the app only |
+| `view [run]` | Shows a run in the Workflow tab (19H.7), or in the window that shows it already (6.1f), by default the latest one of this folder. In the app only |
+| `edit [name]` | Opens a workflow in the editor (19H.8), or shows the window that has it already (6.1f); without a name the editor itself. In the app only |
 | `new <name>` | Opens a new workflow in the editor. Nothing is written until it is saved. In the app only |
 
 A run can be named by a unique prefix of its id. Put `--` before a note that
@@ -8638,15 +8726,16 @@ The live view is the `Run` side of the Workflow tab, which stands beside the
 Transcript tab above the prompt (`PaneId::Workflow` and `PaneId::Messages`). It
 shows one run while it happens. It never changes a workflow file and starts no
 run. `/workflow view [run]`, `Show Workflow Run` in the command palette and
-starting a run bring it to the front.
+starting a run bring it to the front. A run started in the window of a workflow is shown
+in that window (6.1f).
 
 `Alt+1` goes to the transcript and `Alt+2` to the workflow (`Cmd+1` and `Cmd+2`
 on macOS; `view.transcript` and `view.workflow` in the action catalog), as a
 click on the tab does. Going to a tab also gives it the keyboard: the prompt, or
 the first control of the side in front. A press on the prompt gives the prompt
 the keyboard and leaves the workflow in front. The Workflow tab cannot be closed.
-It can be moved to another place or to a window of its own (6.1d); `Alt+2` brings it
-to the front there.
+It can be moved to another place in the main window. What it shows can be moved to a
+window of its own, which leaves the tab empty (6.1f); `Alt+2` always goes to the tab.
 A layout from an older version gets the tab beside the transcript once.
 
 Opening or selecting a session goes to the transcript as `Alt+1` does: from the
@@ -8661,8 +8750,9 @@ so does a session that the app opens by itself.
 
 The transcript is in front at start, unless the saved layout has the workflow in
 front. The title of a tab says when something in it waits: `Workflow (approval
-waiting)`, unless the run that waits is on screen, and `Transcript (answer
-needed)`. Without a run in progress, and until a
+waiting)`, unless the tab or a window shows the run that waits, also while that window is
+covered or minimized (its own title says it then, see 6.1f), and
+`Transcript (answer needed)`. Without a run in progress, and until a
 person opens one, the side says `No active workflow`; the run picker stays usable.
 
 From top to bottom:
@@ -8713,8 +8803,10 @@ and the help and the parameter hint name it.
 
 **Opening.** Without an open file the side says `No active workflow`, lists the
 workflows found from the focused session's folder, and has a field for the name of a
-new one. One workflow is open at a time: while one is, `/workflow edit` without a name
-and `Edit Workflow` show that one and no list. `Close` or `/workflow edit <name>` leads
+new one. The tab holds one workflow at a time: while one is open, `/workflow edit`
+without a name and `Edit Workflow` show that one and no list. For several at once, give
+each a window (6.1f). There, the folder and session of the window take the place of the
+focused ones in this section. `Close` or `/workflow edit <name>` leads
 to another. `Close` closes the file, not the tab.
 
 A new workflow is saved in the nearest `.codemason/workflows` at or above the focused
@@ -8778,7 +8870,8 @@ too. If the file is no longer the one that was opened or last saved, nothing is 
 and a dialog shows the difference (`-` in the file, `+` in the editor) with `Load from
 disk`, `Overwrite` and `Cancel`; for a deleted file there is nothing to load. Closing,
 opening another workflow and quitting ask first when there are unsaved changes: `Save`,
-`Discard` or `Cancel`.
+`Discard` or `Cancel`. When a workflow in a window has unsaved changes, quitting asks one
+question about all of them (6.1f).
 
 **Running.** `Run` needs a saved workflow without errors, and the focused session's
 folder must find this same file under this name. A dialog, `Start this workflow?`, asks

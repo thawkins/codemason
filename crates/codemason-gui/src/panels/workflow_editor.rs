@@ -36,7 +36,7 @@ use settings::{Change, settings_ui};
 
 use super::item_card::empty_state;
 use super::workflow::{APART_HEIGHT, StepList};
-use super::workflow_canvas::{Canvas, CanvasEvent, canvas};
+use super::workflow_canvas::{self, Canvas, CanvasEvent, canvas};
 use super::workflow_tab::keyboard::{keep, pane_id, takes_keyboard};
 use super::workflow_tab::{header as tab_header, no_active_workflow};
 use crate::icons::{Icon, icon_label};
@@ -49,6 +49,7 @@ use crate::material::strip::{Weight, line, paragraph};
 use crate::material::text_field::outlined_text_field_with_id;
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
+use crate::workflow_slot::workflow_slot;
 
 /// The name under which the graph keeps its view.
 const CANVAS: &str = "editor";
@@ -199,8 +200,8 @@ struct View {
 
 impl View {
     /// The egui memory slot of the request.
-    fn slot() -> Id {
-        Id::unique("codemason_workflow_editor_view")
+    fn slot(ctx: &egui::Context) -> Id {
+        workflow_slot(ctx, Id::unique("codemason_workflow_editor_view"))
     }
 }
 
@@ -219,7 +220,7 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
             settings::renamed(ui.ctx(), &from, &to);
         }
     }
-    let home = keyboard::home(app);
+    let home = keyboard::home(ui.ctx(), app);
     if home.control == pane_id() {
         // Nothing else can have the keyboard, and it must not go to the prompt.
         let pane = ui.interact(ui.max_rect(), pane_id(), Sense::click());
@@ -279,9 +280,19 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     if !refused.is_empty() {
         app.workflow_editor.refused = Some(refused.join("\n"));
     }
-    ui.data_mut(|d| d.insert_temp(View::slot(), view));
+    let slot = View::slot(ui.ctx());
+    ui.data_mut(|d| d.insert_temp(slot, view));
     // Parts of the window that show what has changed are already drawn.
     ui.ctx().request_repaint();
+}
+
+/// Forget what the noted workflow has left in egui's memory, as it is closed.
+pub(super) fn forget(ctx: &egui::Context) {
+    keyboard::forget(ctx);
+    settings::forget(ctx);
+    workflow_canvas::forget(ctx, CANVAS);
+    let slot = View::slot(ctx);
+    ctx.data_mut(|d| d.remove::<View>(slot));
 }
 
 /// Give what a name was typed for that name.
@@ -474,7 +485,8 @@ fn pane_body(
     let editor = &app.workflow_editor;
     ui.add_enabled_ui(!app.workflow_editor_blocked(), |ui| {
         if let Some(document) = &editor.document {
-            ui.data_mut(|d| d.remove::<String>(name_id()));
+            let name = name_id(ui.ctx());
+            ui.data_mut(|d| d.remove::<String>(name));
             // What is scrolled or focused belongs to one file.
             ui.push_id(&document.file().path, |ui| {
                 header(ui, app, document, palette, commands);
@@ -539,11 +551,11 @@ fn pane_button(
 /// A new workflow, or one of those that were found.
 fn start_screen(ui: &mut egui::Ui, app: &App, palette: &Palette, commands: &mut Vec<Command>) {
     let supporting = rgb(palette.m3.on_surface_variant);
-    let mut name: String = ui.data(|d| d.get_temp(name_id())).unwrap_or_default();
+    let id = name_id(ui.ctx());
+    let mut name: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     // The label sits on the field's top edge.
     ui.add_space(space::XS);
-    let field =
-        outlined_text_field_with_id(ui, palette, name_id(), NAME_LABEL, &mut name, None, false);
+    let field = outlined_text_field_with_id(ui, palette, id, NAME_LABEL, &mut name, None, false);
     takes_keyboard(ui, &field);
     let trimmed = name.trim();
     let create = pane_button(
@@ -558,7 +570,7 @@ fn start_screen(ui: &mut egui::Ui, app: &App, palette: &Palette, commands: &mut 
     if (create.clicked() || entered) && !trimmed.is_empty() {
         commands.push(Command::New(trimmed.to_string()));
     }
-    ui.data_mut(|d| d.insert_temp(name_id(), name));
+    ui.data_mut(|d| d.insert_temp(id, name));
 
     let editor = &app.workflow_editor;
     if editor.found.is_empty() {
@@ -830,7 +842,7 @@ fn step_list(
         .chain(steps.iter().map(|(id, s)| (id.as_str(), s.kind())));
     let shown = document.file().path.display().to_string();
     let list = StepList {
-        id: list_id(),
+        id: list_id(ui.ctx()),
         label: STEPS_LABEL,
         shown: &shown,
         rows: titles
@@ -860,9 +872,8 @@ fn graph(
     place: Rect,
     commands: &mut Vec<Command>,
 ) {
-    let view: View = ui
-        .data_mut(|d| d.remove_temp(View::slot()))
-        .unwrap_or_default();
+    let slot = View::slot(ui.ctx());
+    let view: View = ui.data_mut(|d| d.remove_temp(slot)).unwrap_or_default();
     let steps = &document.workflow().steps;
     let (selected, selected_link) = match document.selection() {
         Selection::Workflow => (None, None),

@@ -347,7 +347,7 @@ Total: about 12 to 16 working days. Phases 1 and 2 can run in parallel; 4 and
   button, `material::text_field::outlined_dense_field` for the theme
   editor's hex fields, and `material::feedback::circular_progress_sized`
   for the busy spinner.
-- `Workflow`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can each
+- `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can each
   have a window of their own (`SPEC.md`, 6.1d). It has the title strip or the
   desktop's frame, as the main window has. The menu of a fixed tab is a
   `material::menu::menu_frame`, and the label beside a tab that is dragged out is
@@ -357,3 +357,9 @@ Total: about 12 to 16 working days. Phases 1 and 2 can run in parallel; 4 and
   tab, whose menu is that of a fixed tab. Its transcript is the page and its prompt the
   field of the main window (`page_ui`). The note in the main window has a filled button,
   `Show window`, and a text button, `Bring it back`.
+- A workflow can have a window of its own as well (`SPEC.md`, 6.1f), from the `Workflow`
+  tab, which stays and is empty then. The window has the frame of a panel's window and
+  shows what the tab would. Its questions are the dialogs of the tab. The question about
+  several unsaved workflows before quitting (`dialogs::quit_workflows`) lists them with
+  `material::list::dense_detail_item`; `Save all` is a filled button, `Discard all` an
+  outlined one and `Cancel` a text button.
