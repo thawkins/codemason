@@ -242,7 +242,7 @@ impl super::App {
             .load_config_for(&self.cwd_path)
             .unknown_execution_backend_warning()
             .map_or_else(
-                || "ready".to_string(),
+                || crate::status_text::READY.to_string(),
                 |warning| format!("[warn] {warning}"),
             );
     }

@@ -1085,9 +1085,9 @@ User: "Deploy to production"
   ↓
 Agent: "I'll use the /deploy skill for this."
   ↓
-Agent runs: /deploy production
+Agent calls the Skill tool: action=load, name=deploy, arguments=production
   ↓
-Skill executes (possibly in isolated subagent context)
+Agent follows the skill's instructions
   ↓
 Result returned to agent
 ```

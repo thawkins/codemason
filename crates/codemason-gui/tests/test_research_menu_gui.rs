@@ -12,6 +12,7 @@
 #[path = "support/mod.rs"]
 mod support;
 
+use codemason_app_core::status_text;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::research_create::{
     CANCEL_CREATE, CUSTOM_SPAN_LABEL, NAME_LABEL, OK_CREATE, OPTIONS_LABEL, PUBLISHED_LABEL,
@@ -1120,10 +1121,10 @@ fn test_research_card_runs_its_recorded_research_command() {
 
     let app = harness.state_mut().app_mut();
     app.research_run_from_card("topic-a", "Topic A", "rm -rf /");
-    assert!(
-        app.status.contains("no /research command"),
-        "a line that is not a /research command is refused: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::RESEARCH_CARD_NO_COMMAND,
+        "a line that is not a /research command is refused"
     );
 }
 
@@ -2824,7 +2825,11 @@ fn test_every_open_folder_button_starts_the_file_manager() {
     app.sidebar.launch_log = Some(Vec::new());
     app.open_folder(&research.join("gone"));
     assert_eq!(app.sidebar.launch_log, Some(Vec::new()));
-    assert!(app.status.contains("it does not exist"), "{}", app.status);
+    assert!(
+        app.status.contains(status_text::FOLDER_MISSING),
+        "{}",
+        app.status
+    );
 }
 
 /// The report and the folder are those of the run too, and a schedule, which
@@ -2851,7 +2856,7 @@ fn test_research_card_stays_in_the_folder_of_its_run() {
     harness.run_steps(3);
     assert!(harness.query_by_label("Weekly").is_none(), "no form");
     let status = harness.state().app().status.clone();
-    assert!(status.contains("another project"), "{status}");
+    assert_eq!(status, status_text::research_elsewhere("topic-a"));
 
     // The first run of a tracker, which has the report to open. A card without
     // the name of its file opens the newest one of its folder.
@@ -2944,7 +2949,7 @@ fn test_research_card_of_another_project_starts_nothing() {
         let app = harness.state().app();
         for (holds, what) in [
             (
-                app.status.contains("belongs to another project"),
+                app.status == status_text::research_elsewhere("topic-a"),
                 "it is refused",
             ),
             (
@@ -2990,7 +2995,10 @@ fn test_research_card_starts_runs_in_its_own_project() {
             continue;
         }
         let app = harness.state().app();
-        assert!(!app.status.contains("another project"), "{case}");
+        assert!(
+            !app.status.contains(status_text::RESEARCH_ELSEWHERE),
+            "{case}"
+        );
         let after = format!("{:?}", app.research_progress);
         assert_ne!(after, cards, "{case}: a run was started or refused");
     }
@@ -3105,7 +3113,7 @@ fn test_research_view_of_another_project_changes_nothing() {
         let said = |text: &str| harness.query_all_by_label_contains(text).next().is_some();
         for (holds, what) in [
             (
-                app.status.contains("belongs to another project"),
+                app.status == status_text::research_elsewhere("topic-a"),
                 "it is refused",
             ),
             (
@@ -3150,7 +3158,10 @@ fn test_research_view_acts_in_its_own_project() {
             wait_for_file(&mut harness, &export);
         }
         let app = harness.state().app();
-        assert!(!app.status.contains("another project"), "{tab} {buttons:?}");
+        assert!(
+            !app.status.contains(status_text::RESEARCH_ELSEWHERE),
+            "{tab} {buttons:?}"
+        );
         let acted = !app.research_progress.is_empty()
             || app.research_ask.error.is_some()
             || app.research_extract.error.is_some()
@@ -3497,7 +3508,7 @@ fn test_track_changes_starts_nothing_that_cannot_run() {
     press(&mut harness, CONFIRM_LABEL);
     let app = harness.state().app();
     assert!(app.research_progress.is_empty());
-    assert!(app.status.contains("another project"), "{}", app.status);
+    assert_eq!(app.status, status_text::research_elsewhere("a-report"));
 }
 
 /// At the smallest window a row still has its name, title, type, counts and
@@ -3749,7 +3760,7 @@ fn test_track_changes_belongs_to_the_project_of_its_row() {
     press(&mut harness, CONFIRM_LABEL);
     let app = harness.state().app();
     assert!(app.research_progress.is_empty());
-    assert!(app.status.contains("another project"), "{}", app.status);
+    assert_eq!(app.status, status_text::research_elsewhere("a-report"));
 }
 
 /// A narrow table has no Name column, so it is not sorted by it. The choice is

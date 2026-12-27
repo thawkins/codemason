@@ -5980,7 +5980,7 @@ impl App {
             return;
         }
         // "ready" is already the idle state - nothing to transition to.
-        if self.status.eq_ignore_ascii_case("ready") {
+        if self.status.eq_ignore_ascii_case(crate::status_text::READY) {
             return;
         }
         self.status_snapshot = self.status.clone();
@@ -6007,7 +6007,7 @@ impl App {
         if !self.status.starts_with(owned) {
             return;
         }
-        self.status = "ready".to_string();
+        self.status = crate::status_text::READY.to_string();
         self.status_set_at = None;
         self.status_snapshot.clear();
     }
@@ -6040,7 +6040,7 @@ impl App {
         // Only transition to "ready" if the status hasn't been changed by
         // something else (e.g. agent processing started and set "busy").
         if self.status == snapshot && !self.status.is_empty() {
-            self.status = "ready".to_string();
+            self.status = crate::status_text::READY.to_string();
         }
     }
 
@@ -6265,7 +6265,7 @@ impl App {
             reaped = true;
         }
         if reaped {
-            self.status = "ready".to_string();
+            self.status = crate::status_text::READY.to_string();
         }
     }
 

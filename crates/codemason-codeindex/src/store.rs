@@ -100,6 +100,20 @@ const SCHEMA_VERSION: i32 = 4;
 /// marked incomplete rather than aborting the build.
 pub const MAX_GRAPH_LOAD_ROWS: usize = 1_000_000;
 
+/// How long a statement waits for another process's lock before it fails, in
+/// milliseconds. This is `rusqlite`'s own default, set here so that it does not
+/// depend on that.
+const BUSY_TIMEOUT_MS: i64 = 5_000;
+
+/// The most the write-ahead log may keep after a checkpoint, in bytes (32 MiB,
+/// as in `codemason-storage`).
+///
+/// A graph build writes hundreds of thousands of rows in one transaction, and a
+/// checkpoint reuses the log file but does not shrink it, so without this limit
+/// the file stays as large as the largest build made it (observed: 1.0 GB
+/// beside a 0.9 GB database).
+const WAL_JOURNAL_SIZE_LIMIT_BYTES: i64 = 32 * 1024 * 1024;
+
 /// Persistent store for the code index, backed by `SQLite`.
 pub struct IndexStore {
     /// The SQLite connection.
@@ -146,13 +160,34 @@ impl IndexStore {
         Ok(store)
     }
 
+    /// Write the log back into the database and empty the log file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the checkpoint fails, or if another connection was
+    /// using the log so that it could not be emptied.
+    pub fn checkpoint_wal(&self) -> Result<()> {
+        let busy: i64 = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+            .context("cannot checkpoint the index db")?;
+        anyhow::ensure!(busy == 0, "another connection is using the index db");
+        Ok(())
+    }
+
     /// Create or migrate the database schema.
     ///
     /// Sets performance-oriented pragmas:
     /// - `WAL` journal mode - dramatically faster writes than rollback journal.
     /// - `synchronous = NORMAL` - safe with WAL, avoids fsync on every commit.
     /// - `temp_store = MEMORY` - keeps temp tables/indexes in RAM.
+    /// - `busy_timeout` and `journal_size_limit` - see [`BUSY_TIMEOUT_MS`] and
+    ///   [`WAL_JOURNAL_SIZE_LIMIT_BYTES`].
     fn init_schema(&self) -> Result<()> {
+        self.conn
+            .pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)?;
+        self.conn
+            .pragma_update(None, "journal_size_limit", WAL_JOURNAL_SIZE_LIMIT_BYTES)?;
         self.conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;

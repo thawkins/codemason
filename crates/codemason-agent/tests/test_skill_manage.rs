@@ -331,3 +331,39 @@ async fn test_skill_manage_read_requires_name() {
         .expect_err("read without name");
     assert!(err.to_string().contains("name"), "err: {err}");
 }
+
+/// A skill may tell the agent to run one of its own scripts, so the agent must
+/// be told which directory the skill was loaded from.
+#[tokio::test]
+async fn test_skill_manage_load_names_the_skill_directory() {
+    let tmp = crate::test_temp_dir().expect("tmp");
+    write_project_skill(
+        tmp.path(),
+        "m8-scripts",
+        "Run <path-to-skill>/scripts/go.py",
+    );
+
+    let ctx = ctx_in(tmp.path());
+    let out = SkillManageTool
+        .execute(json!({"action": "load", "name": "m8-scripts"}), &ctx)
+        .await
+        .expect("load");
+    let dir = tmp
+        .path()
+        .join(".codemason")
+        .join("skills")
+        .join("m8-scripts");
+    assert!(
+        out.content
+            .contains(&format!("Skill directory: {}", dir.display())),
+        "content: {}",
+        out.content
+    );
+
+    // A bundled skill has no directory to name.
+    let bundled = SkillManageTool
+        .execute(json!({"action": "load", "name": "debug"}), &ctx)
+        .await
+        .expect("load bundled");
+    assert!(!bundled.content.contains("Skill directory:"));
+}

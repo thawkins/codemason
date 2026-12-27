@@ -12,6 +12,7 @@
 mod support;
 
 use codemason_app_core::log_channel::tui_log_channel;
+use codemason_app_core::status_text;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::review_it::{
     CANCEL_REVIEW_IT, CONFIRM_REVIEW_IT, REVIEW_IT_TITLE, is_open,
@@ -103,7 +104,7 @@ fn test_review_it_ribbon_asks_before_it_runs() {
     );
     let app = harness.state().app();
     assert!(
-        !app.status.starts_with("review:"),
+        !app.status.starts_with(status_text::REVIEW_PREFIX),
         "Review it ran before it was confirmed: {}",
         app.status
     );
@@ -146,7 +147,8 @@ fn test_review_it_confirmed_runs_the_command() {
     // which is how this test tells "ran" from "did nothing".
     let app = harness.state().app();
     assert_eq!(
-        app.status, "review: request",
+        app.status,
+        status_text::review("request"),
         "the confirmed command did not run"
     );
 }
@@ -159,7 +161,8 @@ fn test_review_it_enter_confirms() {
     assert!(!is_open(&harness.ctx), "Enter left the dialog open");
     let app = harness.state().app();
     assert_eq!(
-        app.status, "review: request",
+        app.status,
+        status_text::review("request"),
         "Enter did not run the command"
     );
 }

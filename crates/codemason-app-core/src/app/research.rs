@@ -2016,7 +2016,7 @@ impl App {
     /// * `invocation` - the command line to run, starting `/research `.
     pub fn research_run_from_card(&mut self, name: &str, topic: &str, invocation: &str) {
         let Some(args) = invocation.trim().strip_prefix("/research ") else {
-            self.status = "research: the card has no /research command to run".to_string();
+            self.status = crate::status_text::RESEARCH_CARD_NO_COMMAND.to_string();
             return;
         };
         self.session.force_new_message = true;
@@ -2057,8 +2057,7 @@ impl App {
         if folder == self.cwd_path.join("research").join(name) {
             return false;
         }
-        self.status =
-            format!("research: '{name}' belongs to another project; open that project to do this");
+        self.status = crate::status_text::research_elsewhere(name);
         true
     }
 

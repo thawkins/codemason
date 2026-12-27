@@ -186,7 +186,7 @@ impl App {
             is_running: true,
             event_bus,
             storage,
-            status: "ready".to_string(),
+            status: crate::status_text::READY.to_string(),
             status_set_at: None,
             research_alert: None,
             research_ask: Default::default(),

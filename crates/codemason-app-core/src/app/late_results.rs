@@ -253,7 +253,7 @@ impl App {
     pub(super) fn end_check_status(&mut self, id: &str, checking: &str) {
         let end = |app: &mut Self| {
             if app.status == checking {
-                app.status = "ready".to_string();
+                app.status = crate::status_text::READY.to_string();
             }
         };
         end(self);

@@ -1,7 +1,7 @@
 <div style="page-break-after: always; text-align: center; padding-top: 15em;">
 
 <h1 style="font-size: 3em; margin-bottom: 0.2em;">codemason</h1>
-<h2 style="font-size: 1.5em; font-weight: normal; color: #555; margin-top: 0;">Technical Specification</h2>        <p style="margin-top: 4em; font-size: 1.1em;">        <strong>Version:</strong> 1.0.191</p>
+<h2 style="font-size: 1.5em; font-weight: normal; color: #555; margin-top: 0;">Technical Specification</h2>        <p style="margin-top: 4em; font-size: 1.1em;">        <strong>Version:</strong> 1.0.197</p>
         <p style="font-size: 1.1em;">
           <strong>Date:</strong> 2026-12-18
       </p>
@@ -5879,6 +5879,10 @@ pack, and a bare `/<name>` trigger invokes a user-invocable pack directly.
 AgentSkills packs discovered under `.agents/skills/` (project) and
 `~/.agents/skills/` (user) appear in the list and are loadable by their
 frontmatter name; on a name clash the existing higher-scope pack is preferred.
+
+The agent loads a pack itself with the `Skill` tool (`action: load`): the system
+prompt lists the packs and names that tool, which lazy tool loading always sends.
+Both routes state the pack's directory, so its bundled scripts can be run.
 
 ### 12.5 Tool restrictions (`allowed-tools`)
 

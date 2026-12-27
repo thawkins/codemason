@@ -1025,6 +1025,18 @@ fn agent_skills_prompt_section_branches() {
     assert_eq!(skills_prompt_section(&empty_registry, &agent), "");
 }
 
+/// Nothing acts on a `/name` written in a reply; only the `Skill` tool loads a
+/// skill. The prompt must say so, and lazy mode must send that tool.
+#[test]
+fn agent_skills_prompt_section_points_at_the_skill_tool() {
+    let mut registry = SkillRegistry::new();
+    registry.register(SkillInfo::new("foo", "foo body"));
+    let section = skills_prompt_section(&registry, &AgentInfo::new("general", "g"));
+    assert!(section.contains("`Skill` tool"), "{section}");
+    assert!(!section.contains("in your response"), "{section}");
+    assert!(codemason_agent::tool::lazy_load::CORE_TOOLS.contains(&"Skill"));
+}
+
 #[test]
 fn agent_instruction_discovery_format_summary_branches() {
     let none = InstructionFileDiscovery {
