@@ -27,7 +27,7 @@ pub struct Choice {
 pub enum DryStep {
     /// It runs; its result can be chosen until the dry run ends.
     Running,
-    /// An approval that was asked and not yet answered.
+    /// An approval that was asked and can still be answered.
     Waiting,
     /// It may run but waits for a free place.
     Queued,
@@ -145,11 +145,9 @@ impl DryRun {
 
     /// Where the step `id` stands; [`DryStep::NotReached`] for an unknown one.
     pub fn step(&self, id: &str) -> DryStep {
-        let outcome = self.state.outcome();
-        let failed = matches!(outcome, Some(Outcome::Failed { .. }));
         if self.running.contains(id) {
             DryStep::Running
-        } else if self.waiting.contains(id) && !failed {
+        } else if self.waiting.contains(id) && self.end().is_none() {
             DryStep::Waiting
         } else if let Some(exit) = self.state.finished_exit(id) {
             DryStep::Finished(exit)

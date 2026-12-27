@@ -271,6 +271,43 @@ fn agent_limit_ends_the_run_while_an_approval_waits() {
         })
     );
     assert_eq!(run.open_steps(), NONE);
+    assert_eq!(run.step("ask"), DryStep::NotReached, "nobody can answer");
+}
+
+#[test]
+fn the_agent_limit_is_checked_before_parallel() {
+    let mut run = dry(
+        json!({ "a": agent("go"), "b": agent("go") }),
+        json!([]),
+        json!({ "agent_starts": 1, "parallel": 1 }),
+    );
+    assert_eq!(run.step("b"), DryStep::NotReached, "refused, not queued");
+    choose(&mut run, &[("a", Done)]);
+    assert_eq!(
+        run.end(),
+        Some(DryEnd::AgentLimit {
+            step: "b".to_owned()
+        })
+    );
+}
+
+#[test]
+fn nothing_is_asked_after_a_refused_start() {
+    let mut run = dry(
+        json!({ "a": agent("go"), "b": command(), "c": agent("go"), "z": approval("ok?") }),
+        json!([link("b", "done", "z")]),
+        json!({ "agent_starts": 1 }),
+    );
+    choose(&mut run, &[("b", Done)]);
+    assert_eq!(run.step("z"), DryStep::NotReached);
+    assert_eq!(run.open_steps(), ["a"]);
+    choose(&mut run, &[("a", Done)]);
+    assert_eq!(
+        run.end(),
+        Some(DryEnd::AgentLimit {
+            step: "c".to_owned()
+        })
+    );
 }
 
 #[test]
@@ -383,6 +420,9 @@ fn text_reads_as_in_a_run() {
     assert_eq!(text(&run, "build", &given), "ship it|dry||");
     let empty = BTreeMap::from([("goal".to_owned(), String::new())]);
     assert_eq!(text(&run, "build", &empty), "(input goal)|plain||");
+    // As in a run, a given empty value is not replaced by the default.
+    let empty = BTreeMap::from([("tone".to_owned(), String::new())]);
+    assert_eq!(text(&run, "build", &empty), "(input goal)|||");
 
     // A step that has not started shows a placeholder for all that it reads.
     assert_eq!(
