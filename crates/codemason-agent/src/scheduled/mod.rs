@@ -37,29 +37,35 @@ mod app_run;
 pub mod backend;
 pub mod handler;
 pub mod job;
+mod listing;
 pub mod notify;
 mod run;
+mod view_config;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
-use codemason_config::{AutomationConfig, AutomationDefinition, ExecutionBackendKind};
+use codemason_config::{Config, ConfigJob, ExecutionBackendKind, ScheduledConfig};
 use codemason_storage::{AppJobClaim, ClaimOutcome, RunOwner, Storage, TimerClaim};
-use codemason_types::cron::{ParsedSchedule, parse_schedule};
 use codemason_types::sanitize::redact_secrets;
+use codemason_types::schedule::{ParsedSchedule, parse_schedule};
 use codemason_types::{AppJob, JobSource, RunTrigger, ScheduledRun};
 use parking_lot::Mutex;
 use tokio::sync::watch;
 
 use crate::session::processor::SessionProcessor;
 use handler::{HandlerRun, JobHandler, RESEARCH_AGENT};
+use view_config::ViewConfig;
 
 pub use app_job::{AppJobError, NewAppJob, add_app_job, set_app_job_enabled};
 pub use job::{ConfigSource, Job, JobKind, service_config};
+pub use listing::{
+    JobDefinition, JobStart, ListedJob, NameError, WebhookSecret, find_job, run_state,
+};
 
 /// A due time passes without a run once an engine that has the job switched off
 /// has seen it overdue in this many ticks, and for at least [`PAUSED_GRACE`].
@@ -85,6 +91,9 @@ pub struct EngineTiming {
     /// whose tools its agent would otherwise lack. It is reported as alive
     /// meanwhile.
     pub mcp_wait: Duration,
+    /// For how long [`JobEngine::read_jobs`] remembers the backend that the
+    /// config of a folder sets, and a launch config that could not be loaded.
+    pub folder_backend: Duration,
 }
 
 impl Default for EngineTiming {
@@ -94,6 +103,7 @@ impl Default for EngineTiming {
             stale: Duration::from_secs(60),
             poll: Duration::from_millis(250),
             mcp_wait: Duration::from_secs(30),
+            folder_backend: Duration::from_secs(30),
         }
     }
 }
@@ -114,6 +124,9 @@ pub enum StartError {
     /// What the job needs is not to be had now, for this reason.
     #[error("{0}")]
     Refused(String),
+    /// The name does not lead to one job.
+    #[error(transparent)]
+    Name(#[from] NameError),
     /// The run could not be recorded.
     #[error(transparent)]
     Storage(#[from] anyhow::Error),
@@ -126,36 +139,6 @@ pub struct FinishedRun {
     pub run: ScheduledRun,
     /// The agent's reply, when the run succeeded.
     pub reply: Option<String>,
-}
-
-/// A configured job, as the engine's process sees it.
-#[derive(Debug, Clone)]
-pub struct JobStatus {
-    /// The job as the config declares it.
-    pub definition: AutomationDefinition,
-    /// The folder a scheduled run of it works in.
-    pub directory: String,
-    /// Where its timer stands; `None` when this engine will not start it by
-    /// itself: it has no valid schedule, was due only once, repeats the id of
-    /// an earlier job, or its stored schedule is not the one of this config.
-    ///
-    /// A switched-off job has a timer too. That of a repeating job moves on
-    /// without a run, that of a one-shot can stay in the past. To show when the
-    /// job runs next, use [`Self::upcoming`].
-    pub next_due: Option<DateTime<Utc>>,
-    /// Both the job and the service are on in the config.
-    pub switched_on: bool,
-    /// A scheduled or manual run of it is live in that folder. Never true for a
-    /// job that repeats the id of an earlier one.
-    pub running: bool,
-}
-
-impl JobStatus {
-    /// When the job runs next; `None` for a switched-off job, which does not.
-    #[must_use]
-    pub fn upcoming(&self) -> Option<DateTime<Utc>> {
-        self.next_due.filter(|_| self.switched_on)
-    }
 }
 
 /// Keeps the engine's loop going until [`Self::stop`] is called or it is
@@ -202,6 +185,11 @@ pub struct JobEngine {
     paused: Mutex<HashMap<TimerKey, PausedDue>>,
     /// The warnings already logged, so that a tick does not repeat them.
     warned: Mutex<HashSet<String>>,
+    /// The backends that [`Self::read_jobs`] looked up in the configs of
+    /// folders, and when.
+    folder_backends: Mutex<HashMap<String, (Instant, String)>>,
+    /// The config for [`Self::view_config`].
+    view_config: ViewConfig,
     /// The handlers, by the agent name of the jobs they run.
     handlers: Mutex<HashMap<String, Arc<dyn JobHandler>>>,
 }
@@ -211,7 +199,7 @@ type Prepared = Result<HandlerRun, String>;
 
 /// A recorded run and what it needs to go on.
 struct StartedRun {
-    config: AutomationConfig,
+    config: ScheduledConfig,
     job: Job,
     prompt: String,
     run: ScheduledRun,
@@ -221,8 +209,8 @@ impl StartedRun {
     /// Prepares a run of the config job `def`, which is still to be recorded.
     /// It works in `folder` if the job has no folder of its own.
     fn of_config_job(
-        config: &AutomationConfig,
-        def: &AutomationDefinition,
+        config: &ScheduledConfig,
+        def: &ConfigJob,
         folder: &Path,
         trigger: RunTrigger,
         payload: &str,
@@ -238,7 +226,7 @@ impl StartedRun {
 
     /// Prepares a run of a job of the app that a handler does. Such a run has
     /// no session and works on this computer.
-    fn of_handled_job(config: AutomationConfig, job: &AppJob, trigger: RunTrigger) -> Self {
+    fn of_handled_job(config: ScheduledConfig, job: &AppJob, trigger: RunTrigger) -> Self {
         let backend = ExecutionBackendKind::Local.as_str().to_string();
         Self::of_app_job(config, job, backend, trigger)
     }
@@ -246,7 +234,7 @@ impl StartedRun {
     /// Prepares a run of a job of the app, to be recorded with the label
     /// `backend`.
     fn of_app_job(
-        config: AutomationConfig,
+        config: ScheduledConfig,
         job: &AppJob,
         backend: String,
         trigger: RunTrigger,
@@ -290,6 +278,8 @@ impl JobEngine {
             schedules: Mutex::default(),
             paused: Mutex::default(),
             warned: Mutex::default(),
+            folder_backends: Mutex::default(),
+            view_config: ViewConfig::default(),
             handlers: Mutex::default(),
         })
     }
@@ -336,76 +326,201 @@ impl JobEngine {
         run_owner(&self.token, self.timing.stale)
     }
 
-    /// Every configured job, with the timer and live state of this process's
-    /// folder.
+    /// Every job of both sources, with its next time and live state: those of
+    /// the app by next time, then those of the config in their order. A config
+    /// job is shown for the folder this process was launched in.
+    ///
+    /// Only reads, so a view may call it as often as it likes.
     ///
     /// # Errors
     ///
     /// Returns an error if a query fails.
-    pub async fn jobs(&self) -> anyhow::Result<Vec<JobStatus>> {
-        let now = Utc::now();
-        let config = self.config();
-        let service_on = config.is_enabled();
-        let mut ids = HashSet::new();
-        let jobs: Vec<_> = config
-            .automations
-            .into_iter()
-            .map(|def| {
-                let job = Job::from_config(&def, &self.launch_dir);
-                let repeated = !ids.insert(def.id.to_ascii_lowercase());
-                let timer = def
-                    .trigger
-                    .schedule()
-                    .filter(|_| !repeated)
-                    .and_then(|text| parse_schedule(text, now).ok())
-                    .map(|parsed| job::timer_folder(&parsed.schedule, &job));
-                (def, job, repeated, timer)
-            })
-            .collect();
-        let (token, stale) = (self.token.clone(), self.timing.stale);
+    pub fn read_jobs(&self, storage: &Storage) -> anyhow::Result<Vec<ListedJob>> {
+        let mut jobs = self.read_app_jobs(storage)?;
+        jobs.extend(self.read_config_jobs(storage)?);
+        Ok(jobs)
+    }
+
+    /// [`Self::read_jobs`] for async callers.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a query fails.
+    pub async fn jobs(self: &Arc<Self>) -> anyhow::Result<Vec<ListedJob>> {
+        let engine = Arc::clone(self);
         self.processor
-            .storage_op(move |s| {
-                let owner = run_owner(&token, stale);
-                jobs.into_iter()
-                    .map(|(definition, job, repeated, timer_folder)| {
-                        let directory = job.directory.display().to_string();
-                        let timer = match timer_folder {
-                            Some(folder) => s.scheduled_timer(&job.id, &folder)?,
-                            None => None,
-                        };
-                        let next_due = timer
-                            .filter(|timer| {
-                                !timer.done
-                                    && definition.trigger.schedule() == Some(&timer.schedule)
-                            })
-                            .map(|timer| timer.next_due);
-                        let running = !repeated
-                            && s.has_live_scheduled_run(job.source(), &job.id, &directory, owner)?;
-                        Ok(JobStatus {
-                            switched_on: service_on && definition.enabled,
-                            definition,
-                            directory,
-                            next_due,
-                            running,
-                        })
-                    })
-                    .collect()
-            })
+            .storage_op(move |s| engine.read_jobs(s))
             .await
+    }
+
+    /// The jobs of the config alone, as [`Self::read_jobs`] shows them. The
+    /// jobs of the app are not read, so one that cannot be read does no harm.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a query fails.
+    pub async fn config_jobs(self: &Arc<Self>) -> anyhow::Result<Vec<ListedJob>> {
+        let engine = Arc::clone(self);
+        self.processor
+            .storage_op(move |s| engine.read_config_jobs(s))
+            .await
+    }
+
+    /// The part of [`Self::read_jobs`] that lists the jobs of the app.
+    fn read_app_jobs(&self, storage: &Storage) -> anyhow::Result<Vec<ListedJob>> {
+        let owner = self.run_owner();
+        let mut listed = Vec::new();
+        for job in storage.list_app_jobs()? {
+            // As in `of_handled_job`: this work is done on this computer.
+            let handled = job.agent == RESEARCH_AGENT || self.handler_for(&job.agent).is_some();
+            let backend = if handled {
+                ExecutionBackendKind::Local.as_str().to_string()
+            } else if let Some(setting) = app_run::project_setting(storage, &job)? {
+                setting
+            } else {
+                self.folder_backend(&job.directory)
+            };
+            let source = JobSource::App;
+            let last_run = storage.last_scheduled_start(source, &job.id)?;
+            listed.push(ListedJob {
+                directory: job.directory.clone(),
+                next_due: job.parsed_schedule().ok().map(|_| job.next_due),
+                last_run: last_run.max(job.last_fired),
+                switched_on: job.enabled,
+                running: storage.has_live_scheduled_run(source, &job.id, &job.directory, owner)?,
+                repeated: false,
+                backend,
+                webhook_secret: None,
+                definition: JobDefinition::App(job),
+            });
+        }
+        Ok(listed)
+    }
+
+    /// The label of the backend that the config of `folder` sets, as looked up
+    /// in the last [`EngineTiming::folder_backend`]. A view may ask every
+    /// second, and a config that cannot be read is read, and logged, each time.
+    fn folder_backend(&self, folder: &str) -> String {
+        {
+            let mut known = self.folder_backends.lock();
+            known.retain(|_, (read_at, _)| read_at.elapsed() < self.timing.folder_backend);
+            if let Some((_, backend)) = known.get(folder) {
+                return backend.clone();
+            }
+        }
+        // Not locked meanwhile: this reads files.
+        let directory = Path::new(folder);
+        let config = if SessionProcessor::has_launch_config(directory) {
+            self.read_launch_config()
+        } else {
+            self.processor.load_config_for(directory)
+        };
+        let backend = app_run::general_backend(&config);
+        let entry = (Instant::now(), backend.clone());
+        self.folder_backends
+            .lock()
+            .insert(folder.to_string(), entry);
+        backend
+    }
+
+    /// The part of [`Self::read_jobs`] that lists the jobs of the config.
+    fn read_config_jobs(&self, storage: &Storage) -> anyhow::Result<Vec<ListedJob>> {
+        let now = Utc::now();
+        let config = self.view_config();
+        let service_on = config.is_enabled();
+        let owner = self.run_owner();
+        let mut ids = HashSet::new();
+        let mut listed = Vec::new();
+        for def in config.jobs {
+            let job = Job::from_config(&def, &self.launch_dir);
+            let directory = job.directory.display().to_string();
+            let repeated = !ids.insert(def.id.to_ascii_lowercase());
+            let timer_folder = def
+                .trigger
+                .schedule()
+                .filter(|_| !repeated)
+                .and_then(|text| parse_schedule(text, now).ok())
+                .map(|parsed| job::timer_folder(&parsed.schedule, &job));
+            let timer = match timer_folder {
+                Some(folder) => storage.scheduled_timer(&job.id, &folder)?,
+                None => None,
+            };
+            let next_due = timer
+                .filter(|timer| {
+                    !timer.done && def.trigger.schedule() == Some(timer.schedule.as_str())
+                })
+                .map(|timer| timer.next_due);
+            let last_run = if repeated {
+                None
+            } else {
+                storage.last_scheduled_start(job.source(), &job.id)?
+            };
+            let running = !repeated
+                && storage.has_live_scheduled_run(job.source(), &job.id, &directory, owner)?;
+            listed.push(ListedJob {
+                directory,
+                next_due,
+                last_run,
+                switched_on: service_on && def.enabled,
+                running,
+                repeated,
+                backend: def.backend_label().to_string(),
+                webhook_secret: WebhookSecret::of(&def),
+                definition: JobDefinition::Config(def),
+            });
+        }
+        Ok(listed)
+    }
+
+    /// The job that `name` means, as [`find_job`] finds it, without the queries
+    /// that a list needs.
+    ///
+    /// # Errors
+    ///
+    /// [`StartError::Name`] when `name` does not lead to one job, and
+    /// [`StartError::Storage`] if the query fails.
+    pub fn find_definition(
+        &self,
+        storage: &Storage,
+        name: &str,
+    ) -> Result<JobDefinition, StartError> {
+        find_definition_in(storage, self.config(), name)
     }
 
     /// The config the engine works with now.
     #[must_use]
-    pub fn config(&self) -> AutomationConfig {
+    pub fn config(&self) -> ScheduledConfig {
         match &self.source {
             ConfigSource::Live => service_config(&self.processor.load_config_cached()),
             ConfigSource::Fixed(config) => config.clone(),
         }
     }
 
+    /// The file that the jobs of the config come from, as far as they come from
+    /// one. It is read as [`Self::read_jobs`] does.
+    #[must_use]
+    pub fn config_file(&self) -> Option<PathBuf> {
+        self.view_config().file
+    }
+
+    /// The launch config for a view, which asks every second.
+    fn read_launch_config(&self) -> Arc<Config> {
+        self.view_config
+            .read(&self.processor, self.timing.folder_backend)
+    }
+
+    /// [`Self::config`] for a view: a config that has not changed is not read
+    /// again, and one that cannot be read is not logged every second.
+    fn view_config(&self) -> ScheduledConfig {
+        match &self.source {
+            ConfigSource::Live => service_config(&self.read_launch_config()),
+            ConfigSource::Fixed(config) => config.clone(),
+        }
+    }
+
     /// The enabled job `id` as the config declares it.
     #[must_use]
-    pub fn definition(&self, id: &str) -> Option<AutomationDefinition> {
+    pub fn definition(&self, id: &str) -> Option<ConfigJob> {
         enabled_definition(&self.config(), id).cloned()
     }
 
@@ -443,25 +558,90 @@ impl JobEngine {
         Ok(self.run_in_background(started, None))
     }
 
-    /// Starts job `id` by hand, as [`Self::run_manual`], and waits for its end.
+    /// Starts the job of either source that `name` means, as [`find_job`] finds
+    /// it, by hand, and returns its run, which goes on in the background. An app
+    /// job runs in its own folder, also when it is paused. A config job without
+    /// a folder of its own runs in `folder`.
     ///
     /// # Errors
     ///
-    /// See [`StartError`]. A run that fails is not an error: its record tells.
-    /// When the database stays broken after the agent has ended, this gives up
-    /// with [`StartError::Storage`]; the run then counts as interrupted. Two
-    /// writes end a run, and each is tried again for [`EngineTiming::stale`], so
-    /// the wait can be about twice as long.
-    pub async fn run_to_end(
+    /// [`StartError::Name`] when `name` does not lead to one job,
+    /// [`StartError::Refused`] for a config job that is off, and else as
+    /// [`Self::run_app_job`] or [`Self::run_manual`].
+    pub async fn run_by_name(
         self: &Arc<Self>,
-        id: &str,
+        name: &str,
+        folder: &Path,
+    ) -> Result<ScheduledRun, StartError> {
+        let (started, handled) = self.start_by_name(name, folder).await?;
+        Ok(self.run_in_background(started, handled))
+    }
+
+    /// Starts a job as [`Self::run_by_name`] and waits for its end. The work of
+    /// a handler succeeds without a reply.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::run_by_name`]. A run that fails is not an error: its record
+    /// tells. When the database stays broken after the work has ended, this
+    /// gives up with [`StartError::Storage`]; the run then counts as
+    /// interrupted. Two writes end a run, and each is tried again for
+    /// [`EngineTiming::stale`], so the wait can be about twice as long.
+    pub async fn run_by_name_to_end(
+        self: &Arc<Self>,
+        name: &str,
         folder: &Path,
     ) -> Result<FinishedRun, StartError> {
-        let started = self.start_run(id, folder, RunTrigger::Manual, "").await?;
+        let (started, handled) = self.start_by_name(name, folder).await?;
+        self.wait_for(started, handled).await
+    }
+
+    /// Records a run of the job that `name` means, for [`Self::run_by_name`].
+    async fn start_by_name(
+        self: &Arc<Self>,
+        name: &str,
+        folder: &Path,
+    ) -> Result<(StartedRun, Option<Prepared>), StartError> {
+        let (engine, wanted) = (Arc::clone(self), name.to_string());
+        let found = self
+            .processor
+            .storage_op(move |s| Ok(engine.find_definition(s, &wanted)))
+            .await??;
+        match found {
+            JobDefinition::App(job) => {
+                self.start_app_run(&job.id).await.map_err(|e| match e {
+                    // Deleted since it was found.
+                    StartError::UnknownJob(id) => NameError::Unknown(id).into(),
+                    e => e,
+                })
+            }
+            JobDefinition::Config(def) => {
+                let started = self
+                    .start_run(&def.id, folder, RunTrigger::Manual, "")
+                    .await;
+                let started = started.map_err(|e| match e {
+                    // It is there, so it is switched off.
+                    StartError::Disabled | StartError::UnknownJob(_) => {
+                        StartError::Refused(format!("`{}` is off in the config", def.id))
+                    }
+                    e => e,
+                })?;
+                Ok((started, None))
+            }
+        }
+    }
+
+    /// Lets a recorded run go on, as [`Self::run_in_background`], and waits for
+    /// its end.
+    async fn wait_for(
+        self: &Arc<Self>,
+        started: StartedRun,
+        handled: Option<Prepared>,
+    ) -> Result<FinishedRun, StartError> {
         // A task of its own: a caller that stops waiting must not take the
         // watch, and with it the backend setting, away from a busy agent.
         let patience = Some(self.timing.stale);
-        let finished = tokio::spawn(run::execute(Arc::clone(self), started, None, patience))
+        let finished = tokio::spawn(run::execute(Arc::clone(self), started, handled, patience))
             .await
             .context("the run was dropped")??;
         Ok(finished)
@@ -475,6 +655,13 @@ impl JobEngine {
     /// See [`StartError`]; never [`StartError::Disabled`]. A job whose folder
     /// does not have its agent is refused; no run is recorded.
     pub async fn run_app_job(self: &Arc<Self>, id: &str) -> Result<ScheduledRun, StartError> {
+        let (started, handled) = self.start_app_run(id).await?;
+        Ok(self.run_in_background(started, handled))
+    }
+
+    /// Records a run of the app job `id`, unless it may not start now, and
+    /// returns it with the work of its handler, if it has one.
+    async fn start_app_run(&self, id: &str) -> Result<(StartedRun, Option<Prepared>), StartError> {
         let job_id = id.to_string();
         let job = self
             .processor
@@ -502,8 +689,7 @@ impl JobEngine {
             }
             let backend = app_run::backend_label(&self.processor, &job).await?;
             let started = StartedRun::of_app_job(self.config(), &job, backend, RunTrigger::Manual);
-            let started = self.record_start(started).await?;
-            return Ok(self.run_in_background(started, None));
+            return Ok((self.record_start(started).await?, None));
         };
         let started = StartedRun::of_handled_job(self.config(), &job, RunTrigger::Manual);
         // Before the record, so that a refusal leaves none. A refused record
@@ -511,11 +697,11 @@ impl JobEngine {
         let work = handler
             .prepare(&started.job)
             .map_err(|reason| StartError::Refused(redact_secrets(&reason)))?;
-        let started = self.record_start(started).await?;
-        Ok(self.run_in_background(started, Some(Ok(work))))
+        Ok((self.record_start(started).await?, Some(Ok(work))))
     }
 
-    /// The `limit` newest runs of the config job `id`, newest first.
+    /// The `limit` newest runs of the config job `id`, in any ASCII letter
+    /// case, newest first.
     ///
     /// # Errors
     ///
@@ -523,8 +709,79 @@ impl JobEngine {
     pub async fn list_runs(&self, id: &str, limit: usize) -> anyhow::Result<Vec<ScheduledRun>> {
         let id = id.to_string();
         self.processor
-            .storage_op(move |s| s.list_scheduled_runs(JobSource::Config, &id, limit))
+            .storage_op(move |s| s.list_config_runs_any_case(&id, limit))
             .await
+    }
+
+    /// The `limit` newest runs, newest first: of the job that `name` means, as
+    /// [`find_job`] finds it, or without a `name` of all jobs. A name that leads
+    /// to no job gives the runs stored under that id, so the history of a
+    /// deleted job stays readable: those of the source its prefix picks, or of
+    /// both. The runs of config jobs are then found in any ASCII letter case.
+    ///
+    /// Only reads, as [`Self::read_jobs`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NameError::Shared`] as [`StartError::Name`], or
+    /// [`StartError::Storage`] if a query fails.
+    pub fn read_runs(
+        &self,
+        storage: &Storage,
+        name: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ScheduledRun>, StartError> {
+        let Some(name) = name else {
+            return Ok(storage.list_recent_runs(None, limit)?);
+        };
+        match find_definition_in(storage, self.view_config(), name) {
+            Ok(job) => {
+                let runs = match job.source() {
+                    JobSource::App => storage.list_scheduled_runs(JobSource::App, job.id(), limit),
+                    // Also those from before the id changed its letter case.
+                    JobSource::Config => storage.list_config_runs_any_case(job.id(), limit),
+                };
+                return Ok(runs?);
+            }
+            Err(StartError::Name(NameError::Unknown(_))) => {}
+            Err(e) => return Err(e),
+        }
+        // No job has the name now: its history is found by the id, which
+        // ignores case for a config job, as it did while the job was there.
+        let (source, id) = match listing::split_name(name) {
+            Some((source, id)) => (Some(source), id),
+            None => (None, name),
+        };
+        let of_app = || storage.list_scheduled_runs(JobSource::App, id, limit);
+        let of_config = || storage.list_config_runs_any_case(id, limit);
+        let runs = match source {
+            Some(JobSource::App) => of_app()?,
+            Some(JobSource::Config) => of_config()?,
+            None => {
+                let mut runs = of_app()?;
+                runs.extend(of_config()?);
+                runs.sort_by_key(|run| std::cmp::Reverse(run.started_at));
+                runs.truncate(limit);
+                runs
+            }
+        };
+        Ok(runs)
+    }
+
+    /// [`Self::read_runs`] for async callers.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::read_runs`].
+    pub async fn runs(
+        self: &Arc<Self>,
+        name: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ScheduledRun>, StartError> {
+        let (engine, name) = (Arc::clone(self), name.map(str::to_string));
+        self.processor
+            .storage_op(move |s| Ok(engine.read_runs(s, name.as_deref(), limit)))
+            .await?
     }
 
     /// One run by its id.
@@ -596,7 +853,7 @@ impl JobEngine {
         let app_jobs = self.app_jobs().await;
         // The loop also runs in an app whose user has no jobs, where it only
         // waits for the first one.
-        if config.automations.is_empty() && app_jobs.is_empty() {
+        if config.jobs.is_empty() && app_jobs.is_empty() {
             return;
         }
         let (token, stale) = (self.token.clone(), self.timing.stale);
@@ -608,11 +865,11 @@ impl JobEngine {
             tracing::warn!(error = %e, "scheduled jobs: could not close interrupted runs");
         }
         let mut ids = HashSet::new();
-        for def in &config.automations {
+        for def in &config.jobs {
             if stopped() {
                 return;
             }
-            // As in `AutomationConfig::get`, the first job of an id counts,
+            // As in `ScheduledConfig::get`, the first job of an id counts,
             // also when it has no schedule or is switched off.
             if !ids.insert(def.id.to_ascii_lowercase()) {
                 self.warn_once(format!(
@@ -665,7 +922,7 @@ impl JobEngine {
     /// by then. If it is paused, moves it on.
     async fn tick_app_job(
         self: &Arc<Self>,
-        config: &AutomationConfig,
+        config: &ScheduledConfig,
         job: &AppJob,
         now: DateTime<Utc>,
         stopped: impl Fn() -> bool + Send + Sync,
@@ -742,8 +999,8 @@ impl JobEngine {
     /// then. Its schedule `text` was parsed at `now` as `parsed`.
     async fn tick_job(
         self: &Arc<Self>,
-        config: &AutomationConfig,
-        def: &AutomationDefinition,
+        config: &ScheduledConfig,
+        def: &ConfigJob,
         text: &str,
         parsed: &ParsedSchedule,
         now: DateTime<Utc>,
@@ -902,12 +1159,22 @@ fn new_run(job: &Job, trigger: RunTrigger, backend: String) -> ScheduledRun {
     )
 }
 
+/// The definition of the job that `name` means, as [`find_job`] finds it among
+/// the app jobs of `storage` and the jobs of `config`.
+fn find_definition_in(
+    storage: &Storage,
+    config: ScheduledConfig,
+    name: &str,
+) -> Result<JobDefinition, StartError> {
+    let app_jobs = storage.list_app_jobs()?.into_iter().map(JobDefinition::App);
+    let config_jobs = config.jobs.into_iter().map(JobDefinition::Config);
+    let jobs: Vec<_> = app_jobs.chain(config_jobs).collect();
+    Ok(listing::find_named(&jobs, |job| job, name)?.clone())
+}
+
 /// The job `id` of `config`. The first of several jobs with one id counts, so
 /// a disabled one is not replaced by a later one.
-fn enabled_definition<'a>(
-    config: &'a AutomationConfig,
-    id: &str,
-) -> Option<&'a AutomationDefinition> {
+fn enabled_definition<'a>(config: &'a ScheduledConfig, id: &str) -> Option<&'a ConfigJob> {
     config.get(id).filter(|def| def.enabled)
 }
 

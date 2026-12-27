@@ -333,8 +333,8 @@ pub struct Config {
     /// overrides user-global). `None` means the compiled defaults apply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connectors: Option<crate::connectors::ConnectorsConfig>,
-    /// Automation service configuration (spec `openhands` T-016; FR-013,
-    /// FR-014, FR-033).
+    /// The `scheduled` block: the scheduled jobs of the config and how they
+    /// are run (spec `openhands` T-016; FR-013, FR-014, FR-033).
     ///
     /// Loaded and merged with the same precedence as other optional config
     /// sections: the overlay section wins when present (project config
@@ -342,7 +342,7 @@ pub struct Config {
     /// scheduler, webhook ingress, and run history are all driven from this
     /// block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub automation: Option<crate::automation::AutomationConfig>,
+    pub scheduled: Option<crate::scheduled::ScheduledConfig>,
     /// Maximum number of messages the TUI message input queue may hold
     /// (spec `inputqueue` FR-015).
     ///
@@ -490,7 +490,7 @@ impl Default for Config {
             research: ResearchConfig::default(),
             plugins: None,
             connectors: None,
-            automation: None,
+            scheduled: None,
             input_queue_capacity: None,
             execution_backend: None,
             backends: Vec::new(),
@@ -2265,7 +2265,11 @@ impl Config {
         let content = std::fs::read_to_string(path).map_err(|e| {
             anyhow::anyhow!("Failed to read config file '{}': {}", path.display(), e)
         })?;
-        Self::parse_file(path, &content)
+        let mut config = Self::parse_file(path, &content)?;
+        if let Some(scheduled) = config.scheduled.as_mut() {
+            scheduled.file = std::path::absolute(path).ok();
+        }
+        Ok(config)
     }
 
     /// Merge-deduplicate `src` into `dst`, preserving order: items already in
@@ -3162,29 +3166,29 @@ impl Config {
             .unwrap_or(&self.default_agent)
     }
 
-    /// The resolved automation service configuration (spec `openhands` T-016;
-    /// FR-013, FR-014).
+    /// The resolved `scheduled` block (spec `openhands` T-016; FR-013,
+    /// FR-014).
     ///
-    /// Returns the configured `automation` block, or the compiled defaults when
-    /// the block is absent. The defaults have no automations, so an unconfigured
-    /// project runs no scheduled or webhook automations.
+    /// Returns the configured `scheduled` block, or the compiled defaults when
+    /// the block is absent. The defaults have no jobs, so an unconfigured
+    /// project runs no scheduled or webhook jobs.
     #[must_use]
-    pub fn automation_config(&self) -> crate::automation::AutomationConfig {
-        self.automation.clone().unwrap_or_default()
+    pub fn scheduled_config(&self) -> crate::scheduled::ScheduledConfig {
+        self.scheduled.clone().unwrap_or_default()
     }
 
-    /// Whether the automation service is enabled (spec `openhands` FR-013,
+    /// Whether the jobs of the config are enabled (spec `openhands` FR-013,
     /// FR-014, FR-033).
     ///
-    /// `true` when an `automation` block is present and does not set
+    /// `true` when a `scheduled` block is present and does not set
     /// `enabled: false`; a block that omits `enabled` is on. An absent block
-    /// leaves the service switched off, so a user who never opted in runs no
+    /// leaves them switched off, so a user who never opted in runs no config
     /// jobs and accepts no webhooks.
     #[must_use]
-    pub fn automation_enabled(&self) -> bool {
-        self.automation
+    pub fn scheduled_enabled(&self) -> bool {
+        self.scheduled
             .as_ref()
-            .is_some_and(crate::automation::AutomationConfig::is_enabled)
+            .is_some_and(crate::scheduled::ScheduledConfig::is_enabled)
     }
 
     /// Whether the OpenAI-compatible surface is an explicitly enabled capability
@@ -3393,7 +3397,7 @@ impl Config {
     ///   provider credential as its bearer token and the whole turn, a container
     ///   backend gets the named secrets as env vars in an image the project
     ///   picks, and `"local"` downgrades a user sandbox to host execution.
-    /// - `automation`: schedules unattended runs and posts any env var
+    /// - `scheduled`: schedules unattended runs and posts any env var
     ///   (`token_env`) to a URL the project picks.
     /// - `gitlab`: `instance_url` receives the stored GitLab token.
     /// - `plugins`: replacing the section wipes the user's `permissions` gate,
@@ -3423,8 +3427,8 @@ impl Config {
             self.backends.clear();
             rejected.push("backends");
         }
-        if self.automation.take().is_some() {
-            rejected.push("automation");
+        if self.scheduled.take().is_some() {
+            rejected.push("scheduled");
         }
         let gitlab = std::mem::take(&mut self.gitlab);
         if gitlab.instance_url.is_some() || gitlab.token.is_some() || gitlab.username.is_some() {
@@ -3559,7 +3563,7 @@ impl Config {
             research,
             plugins,
             connectors,
-            automation,
+            scheduled,
             input_queue_capacity,
             execution_backend,
             backends,
@@ -3684,15 +3688,15 @@ impl Config {
 
         Self::merge_research(&mut base, research);
 
-        // Plugins, connectors and automation config (spec `plugins` T-001,
+        // Plugins, connectors and scheduled jobs (spec `plugins` T-001,
         // `connectors` FR-007/FR-024, `openhands` T-016): each overlay section
         // wins wholesale when present, so project-level settings are not
-        // silently discarded by an absent user-global block. Automation
+        // silently discarded by an absent user-global block. A job's
         // dispatch targets name credentials, they do not carry them (FR-035),
         // so no field-wise merge or redaction is needed.
         override_some(&mut base.plugins, plugins);
         override_some(&mut base.connectors, connectors);
-        override_some(&mut base.automation, automation);
+        override_some(&mut base.scheduled, scheduled);
 
         // Input-queue capacity: overlay wins when explicitly set (spec
         // `inputqueue` FR-015), so a project-level override is not discarded by

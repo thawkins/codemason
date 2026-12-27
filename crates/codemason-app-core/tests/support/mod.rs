@@ -254,7 +254,7 @@ pub fn allow_session_root(app: &App, root: &std::path::Path) {
 /// Points the user-global config at `<dir>/.config` for the guard's lifetime
 /// and writes `json` there as `codemason/codemason.json`.
 ///
-/// Privileged sections (`plugins`, `connectors`, `automation`, `backends`,
+/// Privileged sections (`plugins`, `connectors`, `scheduled`, `backends`,
 /// ...) are ignored in a project-local `.codemason/codemason.json`, so a test
 /// that configures one must put it in the user-global file. The caller holds
 /// the crate-wide env lock for the guard's lifetime (this helper does not

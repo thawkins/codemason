@@ -32,7 +32,7 @@ uuid = { workspace = true }
 blake3 = { workspace = true }
 hmac = { workspace = true }
 sha2 = { workspace = true }
-# Automation surface (spec `openhands` T-016): run-history types.
+# Scheduled jobs over HTTP (spec `openhands` T-016): run types.
 codemason-types = { workspace = true }
 codemason-config = { path = "../codemason-config" }
 

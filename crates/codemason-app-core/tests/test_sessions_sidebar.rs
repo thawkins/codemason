@@ -590,14 +590,14 @@ async fn test_sessions_sidebar_running_grandchild_outlives_its_finished_parent()
     );
 }
 
-/// A session a cron schedule started carries the flag its row draws the clock
+/// A session a scheduled job started carries the flag its row draws the clock
 /// from, so a scheduled run is told apart from a session the user made; a
 /// session the user made carries it clear.
 #[tokio::test]
 async fn test_sessions_sidebar_flags_a_scheduled_runs_session() {
     use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows};
     let (mut app, a, _b) = app_with_sidebar().await;
-    let run = "cron-run-0001";
+    let run = "job-run-0001";
     app.storage
         .create_session_with(
             run,
@@ -605,15 +605,17 @@ async fn test_sessions_sidebar_flags_a_scheduled_runs_session() {
             None,
             codemason_storage::SessionKind::Scheduled,
         )
-        .expect("cron session");
+        .expect("the session of a job");
     codemason_app_core::sessions_sidebar_state::refresh_if_dirty(&mut app);
 
     let rows = build_rows(&app);
     let flag = |id: &str| {
         rows.iter().find_map(|row| match row {
             SidebarRow::Session {
-                id: row_id, cron, ..
-            } if row_id == id => Some(*cron),
+                id: row_id,
+                scheduled,
+                ..
+            } if row_id == id => Some(*scheduled),
             _ => None,
         })
     };

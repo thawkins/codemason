@@ -1,21 +1,22 @@
-//! Automation service HTTP surface (spec `openhands` T-016; FR-013, FR-018).
+//! Scheduled jobs over HTTP, for the jobs of the config only (spec `openhands`
+//! T-016; FR-013, FR-018).
 //!
 //! Two surfaces:
 //!
-//! - **Webhook ingress** (FR-013): `POST /auto/{id}` accepts a JSON (or plain
-//!   text) payload from an external system, starts an agent run for the named
-//!   automation with the payload supplied as prompt context, and returns `200
-//!   OK` with the new run id. The ingress is **public** (like `/health`)
-//!   because an external system such as a GitHub webhook has no bearer token;
-//!   the run itself executes through the same permission-checked agent loop as
-//!   any other turn, in the automation's configured backend (FR-033).
-//! - **Run history** (FR-018): `GET /automation` lists the configured
-//!   automations and their next-due times; `GET /automation/runs/{id}` lists an
-//!   automation's run records; `POST /automation/{id}/run` starts a manual run.
-//!   These are authenticated like the rest of the REST API.
+//! - **Webhook** (FR-013): `POST /scheduled/{id}/webhook` accepts a JSON (or
+//!   plain text) payload from an external system, starts a run of the named job
+//!   with the payload supplied as prompt context, and returns `200 OK` with the
+//!   new run id. The route is **public** (like `/health`) because an external
+//!   system such as a GitHub webhook has no bearer token; the run itself
+//!   executes through the same permission-checked agent loop as any other turn,
+//!   in the job's configured backend (FR-033).
+//! - **Jobs and runs** (FR-018): `GET /scheduled` lists the jobs and their
+//!   next-due times; `GET /scheduled/runs/{id}` lists a job's runs;
+//!   `POST /scheduled/{id}/run` starts a manual run. These are authenticated
+//!   like the rest of the REST API.
 //!
 //! Every route asks the process's one job engine, [`AppState::job_engine`]. Its
-//! config decides which automations there are, not [`AppState::config`].
+//! config decides which jobs there are, not [`AppState::config`].
 
 use axum::{
     Json, Router,
@@ -27,8 +28,8 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use codemason_agent::scheduled::StartError;
 use codemason_agent::scheduled::backend::{UnknownBackend, backend_descriptor};
+use codemason_agent::scheduled::{JobDefinition, StartError};
 use codemason_types::ScheduledRun;
 
 use super::{
@@ -36,26 +37,26 @@ use super::{
     internal_error_response, serialize_response,
 };
 
-/// The public automation webhook ingress (FR-013).
+/// The public webhook route (FR-013).
 ///
 /// Registered on the outer router (like `/health`) so an external system can
 /// reach it without a bearer token.
-pub fn automation_routes() -> Router<AppState> {
-    Router::new().route("/auto/{id}", post(webhook_ingest))
+pub fn scheduled_webhook_routes() -> Router<AppState> {
+    Router::new().route("/scheduled/{id}/webhook", post(webhook_ingest))
 }
 
-/// The authenticated automation run-history routes (FR-018).
+/// The authenticated routes for jobs and their runs (FR-018).
 ///
-/// Registered on the auth-protected sub-router so listing automations and runs
+/// Registered on the auth-protected sub-router so listing jobs and runs
 /// requires the native bearer token.
-pub fn automation_admin_routes() -> Router<AppState> {
+pub fn scheduled_routes() -> Router<AppState> {
     Router::new()
-        .route("/automation", get(list_automations))
-        .route("/automation/runs/{id}", get(list_runs))
-        .route("/automation/{id}/run", post(run_now))
+        .route("/scheduled", get(list_jobs))
+        .route("/scheduled/runs/{id}", get(list_runs))
+        .route("/scheduled/{id}/run", post(run_now))
 }
 
-/// The working directory for an automation run: the project root the server
+/// The working directory for a run: the project root the server
 /// state was built for, the parent of `AppState::research_root` (as SEC-002
 /// already treats it).
 ///
@@ -101,12 +102,12 @@ fn payload_text(body: &Bytes) -> String {
     }
 }
 
-/// `POST /auto/{id}` - webhook ingress (FR-013).
+/// `POST /scheduled/{id}/webhook` - the webhook (FR-013).
 ///
-/// SEC-061: the ingress is mounted on the unauthenticated outer router (an
+/// SEC-061: the route is mounted on the unauthenticated outer router (an
 /// external system such as a GitHub webhook has no server bearer token), so it
-/// shares the process-wide rate limiter under a per-automation `"webhook:{id}"`
-/// key (RS-07) and requires the automation's own secret
+/// shares the process-wide rate limiter under a per-job `"webhook:{id}"` key
+/// (RS-07) and requires the job's own secret
 /// ([`webhook_secret_refusal`]). Without it, any web page could start an agent
 /// run with a CORS "simple request".
 async fn webhook_ingest(
@@ -115,15 +116,15 @@ async fn webhook_ingest(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    // RS-07: one bucket per automation id, so flooding one id cannot lock
-    // every other automation's webhook out.
+    // RS-07: one bucket per job id, so flooding one id cannot lock every other
+    // job's webhook out.
     if let Some(rate_limited) = check_rate_limit(&state, &format!("webhook:{id}")).await {
         return rate_limited.into_response();
     }
     let engine = &state.job_engine;
     // RS-07: the credential check runs before the existence check, and an
-    // unknown id (or a disabled service) is refused exactly like a wrong
-    // credential, so the public ingress cannot enumerate automation ids.
+    // unknown id (or jobs switched off) is refused exactly like a wrong
+    // credential, so the public route cannot enumerate job ids.
     let Some(definition) = engine
         .definition(&id)
         .filter(|_| engine.config().is_enabled())
@@ -142,13 +143,13 @@ async fn webhook_ingest(
     }
 }
 
-/// Refuse a webhook request that does not carry the automation's secret:
+/// Refuse a webhook request that does not carry the job's secret:
 /// returns the refusal response, or `None` when the request may proceed.
 ///
 /// The secret is read from the environment variable `secret_env` names. The
 /// request must send either `Authorization: Bearer <secret>` or a GitHub-style
 /// `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the raw body>`; both are
-/// compared in constant time. An automation without a configured, non-empty
+/// compared in constant time. A job without a configured, non-empty
 /// secret accepts no webhook at all (`403`); a missing or wrong credential is
 /// `401`.
 fn webhook_secret_refusal(
@@ -165,7 +166,7 @@ fn webhook_secret_refusal(
             error_response(
                 StatusCode::FORBIDDEN,
                 format!(
-                    "automation `{id}` has no webhook secret configured; set `webhook_secret_env` \
+                    "job `{id}` has no webhook secret configured; set `webhook_secret_env` \
                  to the name of an environment variable holding one"
                 ),
             )
@@ -188,7 +189,7 @@ fn webhook_secret_refusal(
 }
 
 /// The uniform `401` webhook refusal: a missing or wrong credential, and
-/// (RS-07) an unknown automation id, all answer with this same response.
+/// (RS-07) an unknown job id, all answer with this same response.
 fn invalid_webhook_credential() -> Response {
     error_response(
         StatusCode::UNAUTHORIZED,
@@ -222,19 +223,17 @@ fn refused_start(error: StartError) -> Response {
     let (status, message) = match error {
         StartError::Disabled => (
             StatusCode::SERVICE_UNAVAILABLE,
-            "automation service is disabled".to_string(),
+            "scheduled jobs are switched off".to_string(),
         ),
-        StartError::UnknownJob(id) => (
-            StatusCode::NOT_FOUND,
-            format!("no enabled automation `{id}`"),
-        ),
+        StartError::UnknownJob(id) => (StatusCode::NOT_FOUND, format!("no enabled job `{id}`")),
         StartError::AlreadyRunning(id) => (
             StatusCode::CONFLICT,
-            format!("automation `{id}` is already running"),
+            format!("job `{id}` is already running"),
         ),
         StartError::Refused(reason) => (StatusCode::CONFLICT, reason),
+        StartError::Name(e) => (StatusCode::NOT_FOUND, e.to_string()),
         StartError::Storage(e) => {
-            return internal_error_response("automation run", e).into_response();
+            return internal_error_response("scheduled run", e).into_response();
         }
     };
     error_response(status, message).into_response()
@@ -254,16 +253,20 @@ fn accepted_run(run: &ScheduledRun) -> Response {
         .into_response()
 }
 
-/// `GET /automation` - list configured automations (FR-014, FR-018).
-async fn list_automations(State(state): State<AppState>) -> Response {
-    let jobs = match state.job_engine.jobs().await {
+/// `GET /scheduled` - list the jobs of the config (FR-014, FR-018), not the
+/// jobs of the app.
+async fn list_jobs(State(state): State<AppState>) -> Response {
+    let jobs = match state.job_engine.config_jobs().await {
         Ok(jobs) => jobs,
-        Err(e) => return internal_error_response("automation list", e).into_response(),
+        Err(e) => return internal_error_response("scheduled job list", e).into_response(),
     };
     let rows: Vec<Value> = jobs
         .iter()
-        .map(|job| {
-            let def = &job.definition;
+        .filter_map(|job| match &job.definition {
+            JobDefinition::Config(def) => Some((job, def)),
+            JobDefinition::App(_) => None,
+        })
+        .map(|(job, def)| {
             json!({
                 "id": def.id,
                 "name": def.display_name(),
@@ -276,19 +279,18 @@ async fn list_automations(State(state): State<AppState>) -> Response {
             })
         })
         .collect();
-    serialize_response(&rows, "automation list").into_response()
+    serialize_response(&rows, "scheduled job list").into_response()
 }
 
-/// `GET /automation/runs/{id}` - an automation's run history, newest first
-/// (FR-018).
+/// `GET /scheduled/runs/{id}` - a job's runs, newest first (FR-018).
 async fn list_runs(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.job_engine.list_runs(&id, 100).await {
-        Ok(runs) => serialize_response(&runs, "automation runs").into_response(),
-        Err(e) => internal_error_response("automation runs", e).into_response(),
+        Ok(runs) => serialize_response(&runs, "scheduled runs").into_response(),
+        Err(e) => internal_error_response("scheduled runs", e).into_response(),
     }
 }
 
-/// `POST /automation/{id}/run` - start a manual run (FR-018).
+/// `POST /scheduled/{id}/run` - start a manual run (FR-018).
 async fn run_now(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     let folder = working_dir(&state);
     match state.job_engine.run_manual(&id, &folder).await {

@@ -1,6 +1,6 @@
-//! Tests for the `/cron add` slash command positional parameter parsing.
+//! Tests for the `/scheduled add` slash command positional parameter parsing.
 //!
-//! Verifies the positional form: `/cron add <cronname> <agent> <schedule> "<prompt>"`.
+//! Verifies the positional form: `/scheduled add <name> <agent> <schedule> "<prompt>"`.
 use std::sync::Arc;
 
 use codemason_agent::{
@@ -99,35 +99,35 @@ fn last_text(app: &App) -> String {
 }
 
 #[tokio::test]
-async fn test_cron_add_with_named_id_every_repeat() {
+async fn test_scheduled_add_with_named_id_every_repeat() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add nightly general every 30m \"Run tests\"")
+    app.execute_slash_command("/scheduled add nightly general every 30m \"Run tests\"")
         .await;
-    assert_eq!(app.status, "cron: added");
+    assert_eq!(app.status, "scheduled: added");
     let out = last_text(&app);
     assert!(out.contains("`nightly`"), "ID should be nightly: {out}");
     assert!(out.contains("`general`"), "agent should be general: {out}");
     assert!(out.contains("Run tests"), "prompt should be present: {out}");
-    // Stored event uses the cronname as id.
+    // Stored job uses the name as id.
     let row = app
         .storage
         .app_job("nightly")
         .expect("query")
-        .expect("event should exist");
+        .expect("job should exist");
     assert_eq!(row.agent, "general");
     assert_eq!(row.prompt, "Run tests");
 }
 
 #[tokio::test]
-async fn test_cron_add_with_named_id_from_repeat() {
+async fn test_scheduled_add_with_named_id_from_repeat() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command(
-        "/cron add morning general from 2025-01-15T09:00:00Z every 30m \"Run tests\"",
+        "/scheduled add morning general from 2025-01-15T09:00:00Z every 30m \"Run tests\"",
     )
     .await;
-    assert_eq!(app.status, "cron: added");
+    assert_eq!(app.status, "scheduled: added");
     let out = last_text(&app);
     assert!(out.contains("`morning`"), "ID should be morning: {out}");
     assert!(out.contains("2025-01-15T09:00:00Z"), "schedule: {out}");
@@ -135,18 +135,18 @@ async fn test_cron_add_with_named_id_from_repeat() {
         .storage
         .app_job("morning")
         .expect("query")
-        .expect("event should exist");
+        .expect("job should exist");
     assert_eq!(row.schedule, "from 2025-01-15T09:00:00Z every 30m");
 }
 
 #[tokio::test]
-async fn test_cron_add_missing_cronname_shows_usage() {
+async fn test_scheduled_add_missing_name_shows_usage() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    // No cronname - prompt is quoted, so before_prompt has at most 1 token.
-    app.execute_slash_command("/cron add general \"Run tests\"")
+    // No name - prompt is quoted, so before_prompt has at most 1 token.
+    app.execute_slash_command("/scheduled add general \"Run tests\"")
         .await;
-    assert_eq!(app.status, "cron: add missing agent");
+    assert_eq!(app.status, "scheduled: add missing agent");
     let out = last_text(&app);
     assert!(
         out.contains("Missing agent and schedule expression"),
@@ -155,23 +155,23 @@ async fn test_cron_add_missing_cronname_shows_usage() {
 }
 
 #[tokio::test]
-async fn test_cron_add_missing_schedule_shows_usage() {
+async fn test_scheduled_add_missing_schedule_shows_usage() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add nightly general \"Run tests\"")
+    app.execute_slash_command("/scheduled add nightly general \"Run tests\"")
         .await;
-    assert_eq!(app.status, "cron: add missing schedule");
+    assert_eq!(app.status, "scheduled: add missing schedule");
     let out = last_text(&app);
     assert!(out.contains("Missing schedule expression"), "msg: {out}");
 }
 
 #[tokio::test]
-async fn test_cron_add_missing_prompt_shows_usage() {
+async fn test_scheduled_add_missing_prompt_shows_usage() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add nightly general every 30m Run tests")
+    app.execute_slash_command("/scheduled add nightly general every 30m Run tests")
         .await;
-    assert_eq!(app.status, "cron: add missing prompt");
+    assert_eq!(app.status, "scheduled: add missing prompt");
     let out = last_text(&app);
     assert!(
         out.contains("prompt must be enclosed in double quotes"),
@@ -180,138 +180,138 @@ async fn test_cron_add_missing_prompt_shows_usage() {
 }
 
 #[tokio::test]
-async fn test_cron_add_empty_shows_usage() {
+async fn test_scheduled_add_empty_shows_usage() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add").await;
-    assert_eq!(app.status, "cron: add usage");
+    app.execute_slash_command("/scheduled add").await;
+    assert_eq!(app.status, "scheduled: add usage");
     let out = last_text(&app);
     assert!(
-        out.contains("Usage: `/cron add <cronname> <agent> <schedule>"),
+        out.contains("Usage: `/scheduled add <name> <agent> <schedule>"),
         "msg: {out}"
     );
 }
 
 #[tokio::test]
-async fn test_cron_add_uses_cronname_as_id_not_autogenerated() {
+async fn test_scheduled_add_uses_the_name_as_id_not_autogenerated() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add myid general every 1h \"hello\"")
+    app.execute_slash_command("/scheduled add myid general every 1h \"hello\"")
         .await;
     let out = last_text(&app);
-    // The ID must be exactly the supplied cronname, not cron-<sessionid>.
+    // The ID must be exactly the supplied name, not one made from the session.
     assert!(out.contains("`myid`"), "ID should be myid: {out}");
     assert!(
-        !out.contains("cron-"),
+        !out.contains("cron-"), // old-name-ok: the prefix of the old made-up ids
         "ID should not be auto-generated: {out}"
     );
 }
 
 #[tokio::test]
-async fn test_cron_help_shows_positional_params() {
+async fn test_scheduled_help_shows_positional_params() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron help").await;
-    assert_eq!(app.status, "cron: help");
+    app.execute_slash_command("/scheduled help").await;
+    assert_eq!(app.status, "scheduled: help");
     let out = last_text(&app);
     assert!(
         out.contains("`add` parameters (positional)"),
         "help table: {out}"
     );
     assert!(
-        out.contains("`cronname` | Sets the event ID"),
+        out.contains("`name` | Sets the id of the job"),
         "help table: {out}"
     );
 }
 
 #[tokio::test]
-async fn test_cron_add_natural_time_5pm() {
+async fn test_scheduled_add_natural_time_5pm() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add evening general at 5pm \"Run tests\"")
+    app.execute_slash_command("/scheduled add evening general at 5pm \"Run tests\"")
         .await;
-    assert_eq!(app.status, "cron: added");
+    assert_eq!(app.status, "scheduled: added");
     let out = last_text(&app);
     assert!(out.contains("`evening`"), "ID should be evening: {out}");
     let row = app
         .storage
         .app_job("evening")
         .expect("query")
-        .expect("event should exist");
+        .expect("job should exist");
     assert_eq!(row.schedule, "at 5pm");
 }
 
 #[tokio::test]
-async fn test_cron_add_natural_time_5_30pm() {
+async fn test_scheduled_add_natural_time_5_30pm() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add evening general at 5:30pm \"Run tests\"")
+    app.execute_slash_command("/scheduled add evening general at 5:30pm \"Run tests\"")
         .await;
-    assert_eq!(app.status, "cron: added");
+    assert_eq!(app.status, "scheduled: added");
     let out = last_text(&app);
     assert!(out.contains("`evening`"), "ID should be evening: {out}");
     let row = app
         .storage
         .app_job("evening")
         .expect("query")
-        .expect("event should exist");
+        .expect("job should exist");
     assert_eq!(row.schedule, "at 5:30pm");
 }
 
 #[tokio::test]
-async fn test_cron_add_natural_time_24_hour() {
+async fn test_scheduled_add_natural_time_24_hour() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add evening general at 17:00 \"Run tests\"")
+    app.execute_slash_command("/scheduled add evening general at 17:00 \"Run tests\"")
         .await;
-    assert_eq!(app.status, "cron: added");
+    assert_eq!(app.status, "scheduled: added");
     let row = app
         .storage
         .app_job("evening")
         .expect("query")
-        .expect("event should exist");
+        .expect("job should exist");
     assert_eq!(row.schedule, "at 17:00");
 }
 
 #[tokio::test]
-async fn test_cron_add_natural_time_from_5pm_every_1h() {
+async fn test_scheduled_add_natural_time_from_5pm_every_1h() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add evening general from 5pm every 1h \"Run tests\"")
+    app.execute_slash_command("/scheduled add evening general from 5pm every 1h \"Run tests\"")
         .await;
-    assert_eq!(app.status, "cron: added");
+    assert_eq!(app.status, "scheduled: added");
     let out = last_text(&app);
     assert!(out.contains("`evening`"), "ID should be evening: {out}");
     let row = app
         .storage
         .app_job("evening")
         .expect("query")
-        .expect("event should exist");
+        .expect("job should exist");
     assert_eq!(row.schedule, "from 5pm every 1h");
 }
 
 #[tokio::test]
-async fn test_cron_add_natural_time_5pm_tomorrow() {
+async fn test_scheduled_add_natural_time_5pm_tomorrow() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add evening general at 5pm tomorrow \"Run tests\"")
+    app.execute_slash_command("/scheduled add evening general at 5pm tomorrow \"Run tests\"")
         .await;
-    assert_eq!(app.status, "cron: added");
+    assert_eq!(app.status, "scheduled: added");
     let row = app
         .storage
         .app_job("evening")
         .expect("query")
-        .expect("event should exist");
+        .expect("job should exist");
     assert_eq!(row.schedule, "at 5pm tomorrow");
 }
 
 #[tokio::test]
-async fn test_cron_add_natural_time_invalid_time() {
+async fn test_scheduled_add_natural_time_invalid_time() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add evening general at 13pm \"Run tests\"")
+    app.execute_slash_command("/scheduled add evening general at 13pm \"Run tests\"")
         .await;
-    assert_eq!(app.status, "cron: add parse error");
+    assert_eq!(app.status, "scheduled: add parse error");
     let out = last_text(&app);
     assert!(
         out.contains("Failed to parse schedule"),
@@ -320,11 +320,11 @@ async fn test_cron_add_natural_time_invalid_time() {
 }
 
 #[tokio::test]
-async fn test_cron_help_shows_natural_language_timestamps() {
+async fn test_scheduled_help_shows_natural_language_timestamps() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron help").await;
-    assert_eq!(app.status, "cron: help");
+    app.execute_slash_command("/scheduled help").await;
+    assert_eq!(app.status, "scheduled: help");
     let out = last_text(&app);
     assert!(
         out.contains("natural-language shortcuts"),
@@ -332,19 +332,19 @@ async fn test_cron_help_shows_natural_language_timestamps() {
     );
 }
 #[tokio::test]
-async fn test_cron_detail_shows_full_prompt() {
+async fn test_scheduled_detail_shows_full_prompt() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
     let long_prompt =
         "This is a very long prompt that exceeds the 40 character preview limit used by list.";
     app.execute_slash_command(&format!(
-        "/cron add nightly general every 30m \"{long_prompt}\""
+        "/scheduled add nightly general every 30m \"{long_prompt}\""
     ))
     .await;
-    assert_eq!(app.status, "cron: added");
+    assert_eq!(app.status, "scheduled: added");
 
-    app.execute_slash_command("/cron detail nightly").await;
-    assert_eq!(app.status, "cron: detail");
+    app.execute_slash_command("/scheduled detail nightly").await;
+    assert_eq!(app.status, "scheduled: detail");
     let out = last_text(&app);
     assert!(out.contains("`nightly`"), "should show ID: {out}");
     assert!(out.contains("`general`"), "should show agent: {out}");
@@ -361,133 +361,142 @@ async fn test_cron_detail_shows_full_prompt() {
 }
 
 #[tokio::test]
-async fn test_cron_detail_not_found() {
+async fn test_scheduled_detail_not_found() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron detail nonexistent").await;
-    assert_eq!(app.status, "cron: detail not found");
+    app.execute_slash_command("/scheduled detail nonexistent")
+        .await;
+    assert_eq!(app.status, "scheduled: detail refused");
     let out = last_text(&app);
-    assert!(out.contains("not found"), "should report not found: {out}");
+    assert!(out.contains("no scheduled job `nonexistent`"), "{out}");
 }
 
 #[tokio::test]
-async fn test_cron_detail_no_id_shows_usage() {
+async fn test_scheduled_detail_no_id_shows_usage() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron detail").await;
-    assert_eq!(app.status, "cron: detail usage");
+    app.execute_slash_command("/scheduled detail").await;
+    assert_eq!(app.status, "scheduled: detail usage");
     let out = last_text(&app);
     assert!(
-        out.contains("Usage: `/cron detail <event_id>`"),
+        out.contains("Usage: `/scheduled detail <id>`"),
         "should show usage: {out}"
     );
 }
 
 #[tokio::test]
-async fn test_cron_help_lists_detail_subcommand() {
+async fn test_scheduled_help_lists_detail_subcommand() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron help").await;
+    app.execute_slash_command("/scheduled help").await;
     let out = last_text(&app);
     assert!(
         out.contains("`detail`"),
         "help should list the detail sub-command: {out}"
     );
     assert!(
-        out.contains("/cron detail <event_id>"),
+        out.contains("/scheduled detail <id>"),
         "help should show detail usage: {out}"
     );
 }
 
 #[tokio::test]
-async fn test_cron_disable_then_enable() {
+async fn test_scheduled_disable_then_enable() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add nightly general every 30m \"Run tests\"")
+    app.execute_slash_command("/scheduled add nightly general every 30m \"Run tests\"")
         .await;
-    assert_eq!(app.status, "cron: added");
+    assert_eq!(app.status, "scheduled: added");
 
     // Should start enabled.
     let row = app
         .storage
         .app_job("nightly")
         .expect("query")
-        .expect("event should exist");
-    assert!(row.enabled, "new event should be enabled by default");
+        .expect("job should exist");
+    assert!(row.enabled, "new job should be enabled by default");
 
     // Disable it.
-    app.execute_slash_command("/cron disable nightly").await;
-    assert_eq!(app.status, "cron: disabled");
+    app.execute_slash_command("/scheduled disable nightly")
+        .await;
+    assert_eq!(app.status, "scheduled: disabled");
     let out = last_text(&app);
-    assert!(out.contains("disabled"), "should say disabled: {out}");
+    assert!(out.contains("`nightly` paused"), "should say paused: {out}");
     let row = app
         .storage
         .app_job("nightly")
         .expect("query")
-        .expect("event should exist");
-    assert!(!row.enabled, "event should be disabled after /cron disable");
+        .expect("job should exist");
+    assert!(
+        !row.enabled,
+        "job should be disabled after /scheduled disable"
+    );
 
     // Re-enable it.
-    app.execute_slash_command("/cron enable nightly").await;
-    assert_eq!(app.status, "cron: enabled");
+    app.execute_slash_command("/scheduled enable nightly").await;
+    assert_eq!(app.status, "scheduled: enabled");
     let out = last_text(&app);
-    assert!(out.contains("enabled"), "should say enabled: {out}");
+    assert!(
+        out.contains("`nightly` resumed"),
+        "should say resumed: {out}"
+    );
     let row = app
         .storage
         .app_job("nightly")
         .expect("query")
-        .expect("event should exist");
-    assert!(row.enabled, "event should be enabled after /cron enable");
+        .expect("job should exist");
+    assert!(row.enabled, "job should be enabled after /scheduled enable");
 }
 
 #[tokio::test]
-async fn test_cron_enable_not_found() {
+async fn test_scheduled_enable_not_found() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron enable nonexistent").await;
-    assert_eq!(app.status, "cron: not found");
+    app.execute_slash_command("/scheduled enable nonexistent")
+        .await;
+    assert_eq!(app.status, "scheduled: enable refused");
     let out = last_text(&app);
-    assert!(out.contains("not found"), "should report not found: {out}");
+    assert!(out.contains("no scheduled job `nonexistent`"), "{out}");
 }
 
 #[tokio::test]
-async fn test_cron_disable_no_id_shows_usage() {
+async fn test_scheduled_disable_no_id_shows_usage() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron disable").await;
-    assert_eq!(app.status, "cron: disable usage");
+    app.execute_slash_command("/scheduled disable").await;
+    assert_eq!(app.status, "scheduled: disable usage");
     let out = last_text(&app);
     assert!(
-        out.contains("Usage: `/cron disable <event_id>`"),
+        out.contains("Usage: `/scheduled disable <id>`"),
         "should show usage: {out}"
     );
 }
 
 #[tokio::test]
-async fn test_cron_enable_no_id_shows_usage() {
+async fn test_scheduled_enable_no_id_shows_usage() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron enable").await;
-    assert_eq!(app.status, "cron: enable usage");
+    app.execute_slash_command("/scheduled enable").await;
+    assert_eq!(app.status, "scheduled: enable usage");
     let out = last_text(&app);
     assert!(
-        out.contains("Usage: `/cron enable <event_id>`"),
+        out.contains("Usage: `/scheduled enable <id>`"),
         "should show usage: {out}"
     );
 }
 
 #[tokio::test]
-async fn test_cron_help_lists_enable_disable() {
+async fn test_scheduled_help_lists_enable_disable() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron help").await;
+    app.execute_slash_command("/scheduled help").await;
     let out = last_text(&app);
     assert!(
         out.contains("`enable`"),
         "help should list the enable sub-command: {out}"
     );
     assert!(
-        out.contains("/cron enable <event_id>"),
+        out.contains("/scheduled enable <id>"),
         "help should show enable usage: {out}"
     );
     assert!(
@@ -495,7 +504,7 @@ async fn test_cron_help_lists_enable_disable() {
         "help should list the disable sub-command: {out}"
     );
     assert!(
-        out.contains("/cron disable <event_id>"),
+        out.contains("/scheduled disable <id>"),
         "help should show disable usage: {out}"
     );
 }
@@ -505,17 +514,17 @@ async fn test_cron_help_lists_enable_disable() {
 /// This is what every schedule did before the option existed, so it is the
 /// default a typed command and a stored row must both keep.
 #[tokio::test]
-async fn test_cron_add_restarts_its_session_by_default() {
+async fn test_scheduled_add_restarts_its_session_by_default() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add nightly general every 30m \"Run tests\"")
+    app.execute_slash_command("/scheduled add nightly general every 30m \"Run tests\"")
         .await;
-    assert_eq!(app.status, "cron: added");
+    assert_eq!(app.status, "scheduled: added");
     let row = app
         .storage
         .app_job("nightly")
         .expect("query")
-        .expect("event should exist");
+        .expect("job should exist");
     assert!(
         row.reset_session,
         "a run created without --keep-session restarts its session each run"
@@ -530,17 +539,19 @@ async fn test_cron_add_restarts_its_session_by_default() {
 /// `--keep-session` stores the other choice: each run continues the history its
 /// last run left.
 #[tokio::test]
-async fn test_cron_add_keep_session_flag_keeps_the_history() {
+async fn test_scheduled_add_keep_session_flag_keeps_the_history() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add --keep-session digest general every 1h \"Summarise\"")
-        .await;
-    assert_eq!(app.status, "cron: added");
+    app.execute_slash_command(
+        "/scheduled add --keep-session digest general every 1h \"Summarise\"",
+    )
+    .await;
+    assert_eq!(app.status, "scheduled: added");
     let row = app
         .storage
         .app_job("digest")
         .expect("query")
-        .expect("event should exist");
+        .expect("job should exist");
     assert!(
         !row.reset_session,
         "--keep-session stores reset_session = false"
@@ -559,14 +570,16 @@ async fn test_cron_add_keep_session_flag_keeps_the_history() {
 
 /// The flag may sit anywhere among the words before the prompt.
 #[tokio::test]
-async fn test_cron_add_keep_session_flag_is_read_between_the_positions() {
+async fn test_scheduled_add_keep_session_flag_is_read_between_the_positions() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
-    app.execute_slash_command("/cron add digest general --keep-session every 1h \"Summarise\"")
-        .await;
+    app.execute_slash_command(
+        "/scheduled add digest general --keep-session every 1h \"Summarise\"",
+    )
+    .await;
     assert_eq!(
         app.status,
-        "cron: added",
+        "scheduled: added",
         "the flag between the agent and the schedule is still a flag: {}",
         last_text(&app)
     );
@@ -574,7 +587,7 @@ async fn test_cron_add_keep_session_flag_is_read_between_the_positions() {
         .storage
         .app_job("digest")
         .expect("query")
-        .expect("event should exist");
+        .expect("job should exist");
     assert!(!row.reset_session, "the flag was read wherever it sat");
     assert_eq!(row.schedule, "every 1h");
 }

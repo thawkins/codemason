@@ -4052,7 +4052,7 @@ impl TeamManager {
     ///
     /// [`Self::record_progress`] used to be fed only by the TUI, which saw a
     /// teammate's work second-hand through the events it consumed. A teammate
-    /// driven by a headless server, an automation run, or a lead whose panel is
+    /// driven by a headless server, a scheduled run, or a lead whose panel is
     /// not open produced no such events at all, so its `last_progress` stayed
     /// where the spawn put it and the watchdog failed it after the no-progress
     /// window - while its agent loop was in the middle of a turn. The turn's own

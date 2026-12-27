@@ -192,7 +192,7 @@ impl App {
             }
             // Deliberately unguarded: the reset is applied to whichever view holds
             // the session (focused or background) and is a no-op when none does,
-            // and the session need not be this window's - a cron session's history
+            // and the session need not be this window's - a job session's history
             // is cleared on the scheduler's thread, which is why it arrives as an
             // event at all. It is published before the run's own events, so the
             // turn draws into the emptied transcript.

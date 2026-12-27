@@ -268,7 +268,7 @@ async fn test_slash_central_help_lists_new_commands() {
         .map(|m| m.text_content())
         .unwrap_or_default();
     for trigger in [
-        "cron",
+        "scheduled",
         "triggers",
         "inbox",
         "loop",

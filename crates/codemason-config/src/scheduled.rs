@@ -1,19 +1,19 @@
-//! Automation service configuration (spec `openhands` T-016; FR-013, FR-014,
-//! FR-033).
+//! The `scheduled` block: jobs that run an agent on a schedule or on a webhook
+//! (spec `openhands` T-016; FR-013, FR-014, FR-033).
 //!
-//! Loaded from the optional `"automation"` block in `codemason.json`. The block
-//! declares each automation (a named, schedulable or webhook-triggered agent
-//! run), its selected execution backend, and optional third-party dispatch
-//! targets. `enabled: false` makes the whole subsystem inert: no scheduler tick,
-//! no webhook ingress, no run history.
+//! Loaded from the optional `"scheduled"` block in `codemason.json`. The block
+//! declares each job (a named, schedulable or webhook-triggered agent run), its
+//! execution backend, and optional third-party dispatch targets. It switches
+//! these config jobs only: with `enabled: false` none of them ticks or accepts
+//! a webhook, and one started by hand is refused.
 //!
 //! ```jsonc
 //! {
-//!   "automation": {
-//!     "enabled": true,             // master switch; default true
-//!     "run_history_cap": 500,      // per-automation run records retained
+//!   "scheduled": {
+//!     "enabled": true,             // switch for the config jobs; default true
+//!     "run_history_cap": 500,      // per-job run records retained
 //!     "scheduler_tick_secs": 30,   // scheduler tick interval
-//!     "automations": [
+//!     "jobs": [
 //!       {
 //!         "id": "on-issue",        // unique id (also the webhook URL segment)
 //!         "agent": "general",      // agent to run
@@ -23,7 +23,12 @@
 //!         "backend": "local",      // where the agent's commands run; default local
 //!         "directory": "~/Projects/site", // folder the run works in; optional
 //!         "dispatch": [
-//!           { "kind": "slack", "channel": "alerts", "token_env": "SLACK_BOT_TOKEN" }
+//!           {
+//!             "kind": "slack",
+//!             "url": "https://hooks.slack.com/...", // without it nobody is told
+//!             "target": "alerts",                   // channel, repository or project
+//!             "token_env": "SLACK_BOT_TOKEN"        // optional
+//!           }
 //!         ]
 //!       }
 //!     ]
@@ -34,83 +39,82 @@
 //! # Secret safety
 //!
 //! A dispatch target names the environment variable its credential is read from
-//! (`token_env`), and an automation names the one holding its webhook secret
+//! (`token_env`), and a job names the one holding its webhook secret
 //! (`webhook_secret_env`); neither value is ever stored in the config file
-//! (FR-035). A `slack`/`linear`/`notion` target without a `token_env` (or a
-//! `github`/`webhook` target without a `url`) is inert, not an error.
+//! (FR-035). A target of any kind without a `url` is inert, not an error.
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-/// Automation service configuration (FR-013, FR-014, FR-018, FR-033).
+/// The `scheduled` block (FR-013, FR-014, FR-018, FR-033).
 ///
-/// Every field uses `serde(default)` so a partial `automation` block overlays
+/// Every field uses `serde(default)` so a partial `scheduled` block overlays
 /// the compiled defaults; the whole section is omitted from serialisation when
 /// the value is `None` on the parent [`Config`](crate::Config).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct AutomationConfig {
-    /// Master switch for the automation service. When `false`, the scheduler
-    /// does not tick, the webhook ingress refuses every request, and no run
-    /// history is written. Default: `true`.
+pub struct ScheduledConfig {
+    /// Switch for the jobs of this block. When `false`, none of them is run by
+    /// the scheduler or accepts a webhook, and one started by hand is refused.
+    /// Default: `true`.
     #[serde(default = "crate::config::default_true")]
     pub enabled: bool,
-    /// Maximum number of run-history records retained per automation. Older
+    /// Maximum number of run-history records retained per job. Older
     /// records are pruned when the cap is exceeded. Default: 500.
     #[serde(default = "default_run_history_cap")]
     pub run_history_cap: usize,
-    /// Scheduler tick interval in seconds. Due automations are evaluated once
+    /// Scheduler tick interval in seconds. Due jobs are evaluated once
     /// per tick. Default: 30.
     #[serde(default = "default_scheduler_tick_secs")]
     pub scheduler_tick_secs: u64,
-    /// The registered automations, in declaration order. Of several with
+    /// The declared jobs, in declaration order. Of several with
     /// one id, ignoring case, the first is used.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub automations: Vec<AutomationDefinition>,
-    /// Optional override of the directory holding per-automation run output.
-    /// When `None`, output is written under `log/automation/` in the folder the
+    pub jobs: Vec<ConfigJob>,
+    /// Optional override of the directory holding per-job run output.
+    /// When `None`, output is written under `log/scheduled/` in the folder the
     /// job runs in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_dir: Option<PathBuf>,
+    /// The absolute path of the file this block was read from, so that file can
+    /// be named to the user as the one to edit. `None` for a block that comes
+    /// from no file, such as `CODEMASON_CONFIG_CONTENT`.
+    #[serde(skip)]
+    pub file: Option<PathBuf>,
 }
 
-impl Default for AutomationConfig {
+impl Default for ScheduledConfig {
     fn default() -> Self {
         Self {
             enabled: crate::config::default_true(),
             run_history_cap: default_run_history_cap(),
             scheduler_tick_secs: default_scheduler_tick_secs(),
-            automations: Vec::new(),
+            jobs: Vec::new(),
             output_dir: None,
+            file: None,
         }
     }
 }
 
-impl AutomationConfig {
-    /// Returns `true` when the automation service is enabled (FR-013, FR-014).
+impl ScheduledConfig {
+    /// Returns `true` when the jobs of the block are enabled (FR-013, FR-014).
     #[must_use]
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
-    /// Look up an automation definition by id (case-insensitive).
+    /// Look up a job by id (case-insensitive).
     #[must_use]
-    pub fn get(&self, id: &str) -> Option<&AutomationDefinition> {
-        self.automations
-            .iter()
-            .find(|a| a.id.eq_ignore_ascii_case(id))
-    }
-
-    /// Every enabled automation definition.
-    pub fn enabled_definitions(&self) -> impl Iterator<Item = &AutomationDefinition> {
-        self.automations.iter().filter(|a| a.enabled)
+    pub fn get(&self, id: &str) -> Option<&ConfigJob> {
+        self.jobs.iter().find(|a| a.id.eq_ignore_ascii_case(id))
     }
 }
 
 /// A named, schedulable or webhook-triggered agent run (FR-013, FR-014).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct AutomationDefinition {
-    /// Unique identifier; also the webhook URL segment (`/auto/<id>`).
+pub struct ConfigJob {
+    /// Unique identifier; also the `<id>` of the webhook route
+    /// `/scheduled/<id>/webhook`.
     pub id: String,
     /// Display name (defaults to the id when omitted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -124,7 +128,7 @@ pub struct AutomationDefinition {
     #[serde(default)]
     pub prompt: String,
     /// How the run is triggered.
-    pub trigger: AutomationTriggerKind,
+    pub trigger: JobTrigger,
     /// The execution backend of the run's agent (FR-033): a kind or the id of
     /// a `backends` entry. Any other value fails the run. `None` means `local`,
     /// the host, also when `execution_backend` names a sandbox. Sub-agents of a
@@ -136,12 +140,12 @@ pub struct AutomationDefinition {
     /// state. Empty means no dispatch.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dispatch: Vec<DispatchTarget>,
-    /// Whether the automation is active. Default: `true`.
+    /// Whether the job is active. Default: `true`.
     #[serde(default = "crate::config::default_true")]
     pub enabled: bool,
-    /// The environment variable holding this automation's webhook secret.
+    /// The environment variable holding this job's webhook secret.
     ///
-    /// `POST /auto/<id>` is public, so it is accepted only with
+    /// `POST /scheduled/<id>/webhook` is public, so it is accepted only with
     /// `Authorization: Bearer <secret>` or a GitHub-style
     /// `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the body>`. Without a
     /// configured, non-empty secret every webhook request is refused. Like a
@@ -154,7 +158,7 @@ pub struct AutomationDefinition {
     pub directory: Option<PathBuf>,
 }
 
-impl AutomationDefinition {
+impl ConfigJob {
     /// The display name (`name`, falling back to the id).
     #[must_use]
     pub fn display_name(&self) -> &str {
@@ -169,21 +173,21 @@ impl AutomationDefinition {
     }
 }
 
-/// How an [`AutomationDefinition`] is triggered (FR-013, FR-014).
+/// How a [`ConfigJob`] is triggered (FR-013, FR-014).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum AutomationTriggerKind {
-    /// Fired by an inbound webhook POST to `/auto/<id>` (FR-013).
+pub enum JobTrigger {
+    /// Fired by an inbound webhook POST to `/scheduled/<id>/webhook` (FR-013).
     Webhook,
     /// Fired when the scheduler reaches the due time (FR-014). Uses the same
-    /// schedule grammar as the cron tool (`every 2m`, `at <ts>`, ...).
+    /// schedule grammar as `scheduled_add` (`every 2m`, `at <ts>`, ...).
     Schedule {
         /// The schedule expression, parsed with `codemason_types::parse_schedule`.
         schedule: String,
     },
 }
 
-impl AutomationTriggerKind {
+impl JobTrigger {
     /// The stable trigger label used in run-history records (`webhook` /
     /// `schedule`) (FR-018).
     #[must_use]
@@ -213,8 +217,8 @@ pub struct DispatchTarget {
     /// The dispatch kind (`slack`, `github`, `linear`, `notion`, or `webhook`
     /// for a generic JSON POST).
     pub kind: String,
-    /// An explicit endpoint URL. Required for `webhook` and an override for
-    /// `github` (a repository issues endpoint).
+    /// The endpoint the payload is posted to. A target without one is inert,
+    /// whatever its kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// The name of the environment variable holding the bearer token. The value
@@ -235,7 +239,7 @@ impl DispatchTarget {
     }
 }
 
-/// Default per-automation run-history cap.
+/// Default per-job run-history cap.
 const fn default_run_history_cap() -> usize {
     500
 }

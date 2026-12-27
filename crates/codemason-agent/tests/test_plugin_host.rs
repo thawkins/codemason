@@ -543,7 +543,7 @@ async fn test_plugin_host_uses_the_store_of_the_working_directory() {
     assert!(!offers(&processor, &project, "plugin_greeter_greet"));
 }
 
-/// A turn in a project no open session shows (a sub-agent's, an automation's)
+/// A turn in a project no open session shows (a sub-agent's, a scheduled job's)
 /// keeps its plugins while the app closes unused projects.
 #[tokio::test]
 async fn test_plugin_host_stays_open_while_a_turn_uses_it() {

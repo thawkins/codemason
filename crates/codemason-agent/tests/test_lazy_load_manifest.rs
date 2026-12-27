@@ -60,7 +60,12 @@ fn test_manifest_lists_bundles_and_counts_without_any_tool_name() {
             }
         }
     }
-    for name in ["git_status", "github_list_issues", "cron_add", "TaskList"] {
+    for name in [
+        "git_status",
+        "github_list_issues",
+        "scheduled_add",
+        "TaskList",
+    ] {
         assert!(
             !manifest.contains(name),
             "manifest must name bundles only, found tool `{name}`"

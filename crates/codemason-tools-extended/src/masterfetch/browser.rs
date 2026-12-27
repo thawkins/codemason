@@ -460,7 +460,7 @@ fn arguments(profile: &Path, sink: u16) -> Vec<std::ffi::OsString> {
         "--headless=new".to_string(),
         "--remote-debugging-pipe".to_string(),
         // The page can see that a program reads it.
-        "--enable-automation".to_string(),
+        "--enable-automation".to_string(), // old-name-ok: a switch of the browser
         format!("--user-agent={USER_AGENT}"),
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),

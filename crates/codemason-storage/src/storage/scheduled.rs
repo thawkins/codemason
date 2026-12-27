@@ -417,9 +417,36 @@ impl Storage {
         job_id: &str,
         limit: usize,
     ) -> Result<Vec<ScheduledRun>> {
+        self.newest_runs("job_id = ?2", source, job_id, limit)
+    }
+
+    /// [`Self::list_scheduled_runs`] of a config job, whose id is matched in
+    /// any ASCII letter case, as the ids of config jobs are.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn list_config_runs_any_case(
+        &self,
+        job_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ScheduledRun>> {
+        let job = "job_id = ?2 COLLATE NOCASE";
+        self.newest_runs(job, JobSource::Config, job_id, limit)
+    }
+
+    /// The `limit` newest runs of `source` whose job id, as `?2`, meets the SQL
+    /// condition `job`, newest first.
+    fn newest_runs(
+        &self,
+        job: &'static str,
+        source: JobSource,
+        job_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ScheduledRun>> {
         let conn = lock_conn_read!(self)?;
         let mut stmt = conn.prepare_cached(&format!(
-            "SELECT {RUN_COLUMNS} FROM scheduled_runs WHERE source = ?1 AND job_id = ?2 \
+            "SELECT {RUN_COLUMNS} FROM scheduled_runs WHERE source = ?1 AND {job} \
              ORDER BY started_at DESC, rowid DESC LIMIT ?3"
         ))?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
@@ -429,26 +456,67 @@ impl Storage {
         Ok(runs)
     }
 
-    /// The `limit` most recently started runs of all jobs of `source`, newest
-    /// first.
+    /// When the newest run of a job, over all folders, started; `None` when it
+    /// has none. Skipped runs do not count. The id of a config job is matched in
+    /// any ASCII letter case, as in [`Self::list_config_runs_any_case`].
     ///
     /// # Errors
     ///
     /// Returns an error if the query fails.
-    pub fn list_runs_of_source(
+    pub fn last_scheduled_start(
         &self,
         source: JobSource,
+        job_id: &str,
+    ) -> Result<Option<DateTime<Utc>>> {
+        let job = match source {
+            JobSource::App => "job_id = ?2",
+            JobSource::Config => "job_id = ?2 COLLATE NOCASE",
+        };
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT started_at FROM scheduled_runs WHERE source = ?1 AND {job} \
+             AND outcome IS NOT ?3 ORDER BY started_at DESC LIMIT 1"
+        ))?;
+        let skipped = RunOutcome::Skipped.as_str();
+        let started = stmt
+            .query_row(params![source.as_str(), job_id, skipped], |row| {
+                time_column(row, "started_at")
+            })
+            .optional()?;
+        Ok(started.flatten())
+    }
+
+    /// The `limit` most recently started runs of all jobs, or of those of
+    /// `source`, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn list_recent_runs(
+        &self,
+        source: Option<JobSource>,
         limit: usize,
     ) -> Result<Vec<ScheduledRun>> {
         let conn = lock_conn_read!(self)?;
-        let mut stmt = conn.prepare_cached(&format!(
-            "SELECT {RUN_COLUMNS} FROM scheduled_runs WHERE source = ?1 \
-             ORDER BY started_at DESC, rowid DESC LIMIT ?2"
-        ))?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let runs = stmt
-            .query_map(params![source.as_str(), limit], run_from_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        // Two texts: a filter that also allows "any source" keeps SQLite from
+        // using an index for the source.
+        let runs = match source {
+            Some(source) => conn
+                .prepare_cached(&format!(
+                    "SELECT {RUN_COLUMNS} FROM scheduled_runs WHERE source = ?1 \
+                     ORDER BY started_at DESC, rowid DESC LIMIT ?2"
+                ))?
+                .query_map(params![source.as_str(), limit], run_from_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+            None => conn
+                .prepare_cached(&format!(
+                    "SELECT {RUN_COLUMNS} FROM scheduled_runs \
+                     ORDER BY started_at DESC, rowid DESC LIMIT ?1"
+                ))?
+                .query_map(params![limit], run_from_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+        };
         Ok(runs)
     }
 

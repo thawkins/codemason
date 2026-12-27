@@ -485,7 +485,7 @@ pub struct TaskEntry {
     /// Fire-and-forget flag: a detached task runs in the background but is
     /// never waited on (`wait_agents`), never listed (`list_agents`), and
     /// never announced to the session as a run-completion injection target -
-    /// it belongs to a fire-and-forget consumer (`/spawn`, future cron paths)
+    /// it belongs to a fire-and-forget consumer (`/spawn`, future scheduled paths)
     /// rather than to the agent delegation pipeline.
     #[serde(default)]
     pub detached: bool,
@@ -735,7 +735,7 @@ impl Drop for AgentManager {
 /// exists, so nothing about the launch itself keeps a second run out: the
 /// session is not created, and `spawn_background_mode` only records the run's
 /// suspension flag once the task is registered. A caller that has to decide
-/// whether the session is free, do something to it (a cron fire resets its
+/// whether the session is free, do something to it (a scheduled run resets its
 /// history) and *then* launch cannot do that with a check followed by a spawn -
 /// the gap spans an await, and another fire, a resume or a send can pass the
 /// same check and start a concurrent turn in the one session, interleaving its
@@ -2177,7 +2177,7 @@ impl AgentManager {
     /// thread, where it cannot `await` the registry. It must read the live
     /// registry rather than only the app's event-driven `active_tasks` mirror,
     /// because that mirror only learns about runs whose start event named a
-    /// session it tracks - a cron run is addressed to the scheduler, so a cron
+    /// session it tracks - a scheduled run is addressed to the scheduler, so a scheduled
     /// session deleted before the periodic reconciliation would otherwise have
     /// its run left executing against a session that no longer exists.
     #[must_use]

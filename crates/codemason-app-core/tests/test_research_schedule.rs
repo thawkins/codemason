@@ -1,17 +1,18 @@
-//! Tests for scheduled research updates (`app::research_schedule`): the cron
+//! Tests for scheduled research updates (`app::research_schedule`): the job
 //! prompt encoding, the findings diff behind the change alert, the alert's
 //! event-bus round trip, and the `/research schedule` / `unschedule` App
-//! methods built on the cron table.
+//! methods built on the scheduled jobs.
 
 mod support;
 
 use std::path::{Path, PathBuf};
 
+use codemason_agent::scheduled::ListedJob;
 use codemason_agent::scheduled::handler::RESEARCH_AGENT;
 use codemason_app_core::app::research_schedule::{
     BeforeRun, NOTIFY_ALWAYS_FLAG, RESEARCH_ALERT_PREFIX, ResearchAlert, changes_file,
-    diff_findings, form_span_warning, parse_research_cron_prompt, research_cron_id,
-    research_cron_prompt, schedule_for, schedule_preview, span_warning,
+    diff_findings, form_span_warning, parse_research_job_prompt, research_job_id,
+    research_job_prompt, schedule_for, schedule_preview, span_warning,
 };
 use codemason_research::ResearchName;
 use codemason_research::recipe::ResearchKind;
@@ -31,34 +32,34 @@ fn report(headlines: &[&str]) -> String {
 
 #[test]
 fn test_research_schedule_prompt_round_trips() {
-    let plain = research_cron_prompt("ai-tools", false);
+    let plain = research_job_prompt("ai-tools", false);
     assert_eq!(plain, "/research update ai-tools");
     assert_eq!(
-        parse_research_cron_prompt(&plain),
+        parse_research_job_prompt(&plain),
         Some(("ai-tools".to_string(), false))
     );
-    let always = research_cron_prompt("ai-tools", true);
+    let always = research_job_prompt("ai-tools", true);
     assert!(always.ends_with(NOTIFY_ALWAYS_FLAG));
     assert_eq!(
-        parse_research_cron_prompt(&always),
+        parse_research_job_prompt(&always),
         Some(("ai-tools".to_string(), true))
     );
-    assert_eq!(research_cron_id("ai-tools"), "research-ai-tools");
+    assert_eq!(research_job_id("ai-tools"), "research-ai-tools");
 }
 
 #[test]
 fn test_research_schedule_prompt_rejects_other_commands() {
-    assert_eq!(parse_research_cron_prompt("/research open ai-tools"), None);
-    assert_eq!(parse_research_cron_prompt("/research update"), None);
+    assert_eq!(parse_research_job_prompt("/research open ai-tools"), None);
+    assert_eq!(parse_research_job_prompt("/research update"), None);
     assert_eq!(
-        parse_research_cron_prompt("/research update ai-tools --force"),
+        parse_research_job_prompt("/research update ai-tools --force"),
         None
     );
-    assert_eq!(parse_research_cron_prompt("summarise the repo"), None);
+    assert_eq!(parse_research_job_prompt("summarise the repo"), None);
 }
 
 #[test]
-fn test_research_schedule_cadence_words_map_to_cron_schedules() {
+fn test_research_schedule_cadence_words_map_to_schedules() {
     assert_eq!(schedule_for("daily"), "every 1d");
     assert_eq!(schedule_for("Weekly"), "every 7d");
     assert_eq!(schedule_for("monthly"), "every 30d");
@@ -131,7 +132,7 @@ fn app_with_item(name: &str) -> (codemason_app_core::app::App, tempfile::TempDir
 }
 
 #[test]
-fn test_research_schedule_creates_a_research_cron_event() {
+fn test_research_schedule_creates_a_research_job() {
     let (mut app, _dir) = app_with_item("ai-tools");
     let line = app
         .research_schedule("ai-tools", "weekly", false)
@@ -213,7 +214,7 @@ async fn test_research_schedule_run_now_refuses_a_busy_item() {
     )
     .expect("claim");
     let refused = app
-        .cron_run_now(&research_cron_id("ai-tools"))
+        .scheduled_run_now(&research_job_id("ai-tools"))
         .await
         .expect_err("busy item");
     assert!(refused.contains("already being run"), "{refused}");
@@ -221,13 +222,51 @@ async fn test_research_schedule_run_now_refuses_a_busy_item() {
 }
 
 #[test]
-fn test_research_unschedule_removes_the_event() {
+fn test_research_unschedule_removes_the_job() {
     let (mut app, _dir) = app_with_item("ai-tools");
     app.research_schedule("ai-tools", "daily", false)
         .expect("scheduled");
     app.research_unschedule("ai-tools").expect("removed");
     assert_eq!(app.research_schedules(), Vec::<(String, String)>::new());
-    assert!(app.research_unschedule("ai-tools").is_err());
+    assert_eq!(
+        app.research_unschedule("ai-tools"),
+        Err("research/ai-tools is not scheduled".to_string())
+    );
+}
+
+/// A job of the config may have the id that a research schedule takes.
+#[test]
+fn a_config_job_of_the_same_name_is_not_in_the_way() {
+    let (mut app, _dir) = app_with_item("tides");
+    let config = r#"{ "scheduled": { "jobs": [
+        { "id": "research-tides", "trigger": { "kind": "webhook" } }
+    ] } }"#;
+    *app.session_processor.cached_config.lock() =
+        Some(codemason_agent::session::processor::CachedConfig {
+            config: std::sync::Arc::new(serde_json::from_str(config).expect("a valid config")),
+            file_mtimes: Vec::new(),
+            env_overrides_present: false,
+            load_error: None,
+        });
+    let sources = |app: &codemason_app_core::app::App| -> Vec<String> {
+        let jobs = app.scheduled_jobs().expect("read");
+        jobs.iter().map(ListedJob::key).collect()
+    };
+    let config_only = ["config:research-tides"];
+    assert_eq!(sources(&app), config_only);
+
+    app.research_unschedule("tides")
+        .expect_err("only the config has such a job");
+    app.research_schedule("tides", "weekly", false)
+        .expect("scheduled");
+    app.research_schedule("tides", "daily", false)
+        .expect("rescheduled");
+    assert_eq!(sources(&app), ["app:research-tides", config_only[0]]);
+    let job = app.storage.app_job("research-tides").expect("read");
+    assert_eq!(job.expect("stored").schedule, "every 1d");
+
+    app.research_unschedule("tides").expect("unscheduled");
+    assert_eq!(sources(&app), config_only);
 }
 
 /// An App in project B, whose item `tides` project A of the same database has

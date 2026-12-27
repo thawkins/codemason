@@ -368,18 +368,8 @@ async fn goal_help_set_clear_show_test_and_unknown() {
 }
 
 // ---------------------------------------------------------------------------
-// automation / alog / resume / reload / tools / dirs / bash / github / gitlab
+// alog / resume / reload / tools / dirs / bash / github / gitlab
 // ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn automation_help_and_unknown() {
-    let mut app = app();
-    app.execute_slash_command("/automation help").await;
-    assert_eq!(app.status, "automation: help");
-
-    app.execute_slash_command("/automation frobnicate").await;
-    assert_eq!(app.status, "automation: unknown");
-}
 
 #[tokio::test]
 async fn alog_help_and_unknown() {

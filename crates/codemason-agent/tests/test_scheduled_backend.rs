@@ -24,7 +24,7 @@ fn descriptor(id: &str, kind: &str) -> BackendConfig {
 
 #[test]
 fn session_backend_override_round_trips() {
-    let session = "automation-override-session";
+    let session = "scheduled-override-session";
     clear_session_backend(session);
     assert!(session_backend_override(session).is_none());
 

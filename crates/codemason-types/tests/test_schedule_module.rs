@@ -1,41 +1,45 @@
-//! Cron unit tests relocated out of the inline `#[cfg(test)]` block in
-//! `src/cron.rs` (ANTIPAT M2.5/F1). All tested items are public API -
+//! Schedule unit tests relocated out of the inline `#[cfg(test)]` block in
+//! `src/schedule.rs` (ANTIPAT M2.5/F1). All tested items are public API -
 //! the inline block is deleted from library source.
 
 use chrono::{DateTime, Utc};
 
-use codemason_types::cron::*;
+use codemason_types::schedule::*;
 
 #[test]
-fn test_cron_form_serde_roundtrip() {
-    for form in [CronForm::OneShot, CronForm::RepeatFrom, CronForm::RepeatNow] {
+fn test_schedule_form_serde_roundtrip() {
+    for form in [
+        ScheduleForm::OneShot,
+        ScheduleForm::RepeatFrom,
+        ScheduleForm::RepeatNow,
+    ] {
         let json = serde_json::to_string(&form).unwrap();
-        let back: CronForm = serde_json::from_str(&json).unwrap();
+        let back: ScheduleForm = serde_json::from_str(&json).unwrap();
         assert_eq!(form, back);
     }
 }
 
 #[test]
-fn test_cron_form_serde_snake_case() {
+fn test_schedule_form_serde_snake_case() {
     assert_eq!(
-        serde_json::to_string(&CronForm::OneShot).unwrap(),
+        serde_json::to_string(&ScheduleForm::OneShot).unwrap(),
         "\"one_shot\""
     );
     assert_eq!(
-        serde_json::to_string(&CronForm::RepeatFrom).unwrap(),
+        serde_json::to_string(&ScheduleForm::RepeatFrom).unwrap(),
         "\"repeat_from\""
     );
     assert_eq!(
-        serde_json::to_string(&CronForm::RepeatNow).unwrap(),
+        serde_json::to_string(&ScheduleForm::RepeatNow).unwrap(),
         "\"repeat_now\""
     );
 }
 
 #[test]
-fn test_cron_schedule_one_shot() {
+fn test_schedule_one_shot() {
     let ts = Utc::now();
-    let s = CronSchedule::one_shot(ts);
-    assert_eq!(s.form, CronForm::OneShot);
+    let s = Schedule::one_shot(ts);
+    assert_eq!(s.form, ScheduleForm::OneShot);
     assert_eq!(s.start_at, Some(ts));
     assert_eq!(s.duration_secs, None);
     assert!(s.is_one_shot());
@@ -43,10 +47,10 @@ fn test_cron_schedule_one_shot() {
 }
 
 #[test]
-fn test_cron_schedule_repeat_from() {
+fn test_schedule_repeat_from() {
     let ts = Utc::now();
-    let s = CronSchedule::repeat_from(ts, 1800);
-    assert_eq!(s.form, CronForm::RepeatFrom);
+    let s = Schedule::repeat_from(ts, 1800);
+    assert_eq!(s.form, ScheduleForm::RepeatFrom);
     assert_eq!(s.start_at, Some(ts));
     assert_eq!(s.duration_secs, Some(1800));
     assert!(!s.is_one_shot());
@@ -54,9 +58,9 @@ fn test_cron_schedule_repeat_from() {
 }
 
 #[test]
-fn test_cron_schedule_repeat_now() {
-    let s = CronSchedule::repeat_now(3600);
-    assert_eq!(s.form, CronForm::RepeatNow);
+fn test_schedule_repeat_now() {
+    let s = Schedule::repeat_now(3600);
+    assert_eq!(s.form, ScheduleForm::RepeatNow);
     assert_eq!(s.start_at, None);
     assert_eq!(s.duration_secs, Some(3600));
     assert!(!s.is_one_shot());
@@ -64,15 +68,15 @@ fn test_cron_schedule_repeat_now() {
 }
 
 #[test]
-fn test_cron_schedule_serde_roundtrip() {
+fn test_schedule_serde_roundtrip() {
     let ts = Utc::now();
     for s in [
-        CronSchedule::one_shot(ts),
-        CronSchedule::repeat_from(ts, 1800),
-        CronSchedule::repeat_now(3600),
+        Schedule::one_shot(ts),
+        Schedule::repeat_from(ts, 1800),
+        Schedule::repeat_now(3600),
     ] {
         let json = serde_json::to_string(&s).unwrap();
-        let back: CronSchedule = serde_json::from_str(&json).unwrap();
+        let back: Schedule = serde_json::from_str(&json).unwrap();
         assert_eq!(s, back);
     }
 }
@@ -240,7 +244,7 @@ fn test_parse_duration_unknown_unit_error_lists_supported() {
 fn test_parse_schedule_at_one_shot() {
     let now = Utc::now();
     let parsed = parse_schedule("at 2025-01-15T09:00:00Z", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::OneShot);
+    assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
     assert_eq!(
         parsed.schedule.start_at,
         Some(
@@ -257,7 +261,7 @@ fn test_parse_schedule_at_one_shot() {
 fn test_parse_schedule_every_repeat_now() {
     let now = Utc::now();
     let parsed = parse_schedule("every 30m", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::RepeatNow);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatNow);
     assert_eq!(parsed.schedule.start_at, None);
     assert_eq!(parsed.schedule.duration_secs, Some(1800));
     // next_due = now + 30m
@@ -269,7 +273,7 @@ fn test_parse_schedule_every_repeat_now() {
 fn test_parse_schedule_from_every_repeat_from() {
     let now = Utc::now();
     let parsed = parse_schedule("from 2025-01-15T09:00:00Z every 1h", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::RepeatFrom);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatFrom);
     let start = DateTime::parse_from_rfc3339("2025-01-15T09:00:00Z")
         .unwrap()
         .with_timezone(&Utc);
@@ -285,7 +289,7 @@ fn test_parse_schedule_from_future_start() {
     let future_ts = now + chrono::Duration::days(7);
     let expr = format!("from {} every 1h", future_ts.to_rfc3339());
     let parsed = parse_schedule(&expr, now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::RepeatFrom);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatFrom);
     assert_eq!(parsed.schedule.start_at, Some(future_ts));
     // Start is in the future, so next_due = start unchanged
     assert_eq!(parsed.next_due, future_ts);
@@ -308,7 +312,7 @@ fn test_parse_schedule_from_past_start_advances() {
 fn test_parse_schedule_whitespace_trimmed() {
     let now = Utc::now();
     let parsed = parse_schedule("  every  30m  ", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::RepeatNow);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatNow);
     assert_eq!(parsed.schedule.duration_secs, Some(1800));
 }
 
@@ -316,7 +320,7 @@ fn test_parse_schedule_whitespace_trimmed() {
 fn test_parse_schedule_case_insensitive_keyword() {
     let now = Utc::now();
     let parsed = parse_schedule("EVERY 30m", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::RepeatNow);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatNow);
 }
 
 #[test]
@@ -401,7 +405,7 @@ fn test_parse_schedule_naive_timestamp_assumed_utc() {
     let now = Utc::now();
     // Without timezone suffix - should be assumed UTC
     let parsed = parse_schedule("at 2025-01-15T09:00:00", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::OneShot);
+    assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
     let expected =
         chrono::NaiveDateTime::parse_from_str("2025-01-15T09:00:00", "%Y-%m-%dT%H:%M:%S")
             .unwrap()
@@ -413,7 +417,7 @@ fn test_parse_schedule_naive_timestamp_assumed_utc() {
 fn test_parse_schedule_timestamp_with_offset() {
     let now = Utc::now();
     let parsed = parse_schedule("at 2025-01-15T09:00:00+02:00", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::OneShot);
+    assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
     // The stored timestamp should be converted to UTC
     let expected = DateTime::parse_from_rfc3339("2025-01-15T09:00:00+02:00")
         .unwrap()
@@ -428,7 +432,7 @@ fn test_parse_schedule_timestamp_with_offset() {
 fn test_parse_natural_time_5pm() {
     let now = Utc::now();
     let parsed = parse_schedule("at 5pm", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::OneShot);
+    assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
     assert!(parsed.next_due > now, "5pm should be in the future");
 }
 
@@ -436,7 +440,7 @@ fn test_parse_natural_time_5pm() {
 fn test_parse_natural_time_5pm_case_insensitive() {
     let now = Utc::now();
     let parsed = parse_schedule("at 5PM", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::OneShot);
+    assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
     assert!(parsed.next_due > now);
 }
 
@@ -444,7 +448,7 @@ fn test_parse_natural_time_5pm_case_insensitive() {
 fn test_parse_natural_time_5_30pm() {
     let now = Utc::now();
     let parsed = parse_schedule("at 5:30pm", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::OneShot);
+    assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
     assert!(parsed.next_due > now);
     // Verify minute is 30
     assert_eq!(parsed.next_due.format("%M").to_string(), "30");
@@ -455,7 +459,7 @@ fn test_parse_natural_time_24_hour() {
     use chrono::Offset;
     let now = Utc::now();
     let parsed = parse_schedule("at 17:00", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::OneShot);
+    assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
     assert!(parsed.next_due > now);
     // 17:00 local should produce a UTC time whose hour accounts for offset.
     let local_offset_secs: i64 = i64::from(chrono::Local::now().offset().fix().local_minus_utc());
@@ -475,7 +479,7 @@ fn test_parse_natural_time_24_hour() {
 fn test_parse_natural_time_5pm_tomorrow() {
     let now = Utc::now();
     let parsed = parse_schedule("at 5pm tomorrow", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::OneShot);
+    assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
     // "tomorrow" always resolves to the next calendar day, so the
     // result must be in the future and on a later date than today.
     assert!(parsed.next_due > now);
@@ -486,7 +490,7 @@ fn test_parse_natural_time_5pm_tomorrow() {
 fn test_parse_natural_time_5am() {
     let now = Utc::now();
     let parsed = parse_schedule("at 5am", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::OneShot);
+    assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
     assert!(parsed.next_due > now);
 }
 
@@ -494,7 +498,7 @@ fn test_parse_natural_time_5am() {
 fn test_parse_natural_time_12pm_noon() {
     let now = Utc::now();
     let parsed = parse_schedule("at 12pm", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::OneShot);
+    assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
     // 12pm = noon, should be resolved to the next noon
     assert!(parsed.next_due > now);
 }
@@ -503,7 +507,7 @@ fn test_parse_natural_time_12pm_noon() {
 fn test_parse_natural_time_12am_midnight() {
     let now = Utc::now();
     let parsed = parse_schedule("at 12am", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::OneShot);
+    assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
     // 12am = midnight, should be resolved to the next midnight
     assert!(parsed.next_due > now);
 }
@@ -512,7 +516,7 @@ fn test_parse_natural_time_12am_midnight() {
 fn test_parse_natural_time_from_5pm_every_1h() {
     let now = Utc::now();
     let parsed = parse_schedule("from 5pm every 1h", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::RepeatFrom);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatFrom);
     assert!(parsed.next_due > now);
 }
 
@@ -539,14 +543,14 @@ fn test_parse_natural_time_invalid() {
 fn test_initial_next_due_one_shot() {
     let now = Utc::now();
     let ts = now + chrono::Duration::days(1);
-    let sched = CronSchedule::one_shot(ts);
+    let sched = Schedule::one_shot(ts);
     assert_eq!(sched.initial_next_due(now), ts);
 }
 
 #[test]
 fn test_initial_next_due_repeat_now() {
     let now = Utc::now();
-    let sched = CronSchedule::repeat_now(1800);
+    let sched = Schedule::repeat_now(1800);
     assert_eq!(
         sched.initial_next_due(now),
         now + chrono::Duration::seconds(1800)
@@ -557,7 +561,7 @@ fn test_initial_next_due_repeat_now() {
 fn test_initial_next_due_repeat_from_future() {
     let now = Utc::now();
     let start = now + chrono::Duration::days(1);
-    let sched = CronSchedule::repeat_from(start, 3600);
+    let sched = Schedule::repeat_from(start, 3600);
     // Start is in the future -> next_due = start
     assert_eq!(sched.initial_next_due(now), start);
 }
@@ -566,7 +570,7 @@ fn test_initial_next_due_repeat_from_future() {
 fn test_initial_next_due_repeat_from_past() {
     let now = Utc::now();
     let start = now - chrono::Duration::hours(5);
-    let sched = CronSchedule::repeat_from(start, 3600);
+    let sched = Schedule::repeat_from(start, 3600);
     let next = sched.initial_next_due(now);
     // Should be advanced into the future
     assert!(next > now);
@@ -579,7 +583,7 @@ fn test_initial_next_due_repeat_from_past() {
 fn test_advance_next_due_one_shot_returns_none() {
     let now = Utc::now();
     let ts = now + chrono::Duration::days(1);
-    let sched = CronSchedule::one_shot(ts);
+    let sched = Schedule::one_shot(ts);
     assert_eq!(sched.advance_next_due(ts, now), None);
 }
 
@@ -588,7 +592,7 @@ fn test_advance_next_due_repeat_from_simple() {
     let now = Utc::now();
     let start = now - chrono::Duration::hours(1);
     let duration = 3600;
-    let sched = CronSchedule::repeat_from(start, duration);
+    let sched = Schedule::repeat_from(start, duration);
     let current = sched.initial_next_due(now);
     let next = sched.advance_next_due(current, now).unwrap();
     // Should be exactly one duration after current
@@ -600,7 +604,7 @@ fn test_advance_next_due_repeat_from_simple() {
 fn test_advance_next_due_repeat_now_simple() {
     let now = Utc::now();
     let duration = 1800;
-    let sched = CronSchedule::repeat_now(duration);
+    let sched = Schedule::repeat_now(duration);
     let current = sched.initial_next_due(now);
     let next = sched.advance_next_due(current, now).unwrap();
     assert_eq!(next, current + chrono::Duration::seconds(duration));
@@ -611,7 +615,7 @@ fn test_advance_next_due_repeat_now_simple() {
 fn test_advance_next_due_catches_up_after_gap() {
     let now = Utc::now();
     let duration = 60; // 1 minute
-    let sched = CronSchedule::repeat_now(duration);
+    let sched = Schedule::repeat_now(duration);
     // Simulate the scheduler being down for 10 minutes:
     // current next_due was 10 minutes ago
     let current = now - chrono::Duration::minutes(10);
@@ -633,8 +637,8 @@ fn test_advance_next_due_repeating_zero_duration_returns_none() {
     // returns `None` so the caller can disable the event instead of the
     // process aborting.
     let now = Utc::now();
-    let sched = CronSchedule {
-        form: CronForm::RepeatNow,
+    let sched = Schedule {
+        form: ScheduleForm::RepeatNow,
         start_at: None,
         duration_secs: Some(0),
     };
@@ -649,8 +653,8 @@ fn test_advance_next_due_missing_duration_returns_none() {
     // SEC-codemason-types-003: `duration_secs: None` on a repeating form was
     // an `expect` panic reachable from a deserialised row.
     let now = Utc::now();
-    let sched = CronSchedule {
-        form: CronForm::RepeatFrom,
+    let sched = Schedule {
+        form: ScheduleForm::RepeatFrom,
         start_at: Some(now - chrono::Duration::hours(1)),
         duration_secs: None,
     };

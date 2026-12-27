@@ -1,7 +1,7 @@
 //! The schedule grammar of scheduled jobs.
 //!
 //! A job runs once at a given time or repeats. The schedule is described by a
-//! [`CronSchedule`], which captures one of three forms:
+//! [`Schedule`], which captures one of three forms:
 //!
 //! - `OneShot` - fire once at a specific timestamp.
 //! - `RepeatFrom` - repeating, with an explicit start timestamp.
@@ -169,7 +169,7 @@ pub enum DurationParseError {
 /// # Examples
 ///
 /// ```
-/// use codemason_types::cron::parse_duration;
+/// use codemason_types::schedule::parse_duration;
 ///
 /// assert_eq!(parse_duration("30m").unwrap(), 1800);
 /// assert_eq!(parse_duration("2h").unwrap(), 7200);
@@ -240,18 +240,18 @@ pub fn parse_duration(s: &str) -> Result<i64, DurationParseError> {
     Ok(total)
 }
 
-/// The scheduling form of a [`CronSchedule`].
+/// The scheduling form of a [`Schedule`].
 ///
 /// Maps directly to the three schedule grammar forms defined in the spec:
 ///
-/// | Form                        | `CronForm`       |
+/// | Form                        | `ScheduleForm`       |
 /// |-----------------------------|------------------|
 /// | `at <timestamp>`            | `OneShot`        |
 /// | `from <timestamp> every <d>`| `RepeatFrom`     |
 /// | `every <duration>`          | `RepeatNow`      |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum CronForm {
+pub enum ScheduleForm {
     /// One-shot: fires exactly once at the specified timestamp.
     OneShot,
     /// Repeating with an explicit start timestamp (`from <ts> every <d>`).
@@ -260,9 +260,9 @@ pub enum CronForm {
     RepeatNow,
 }
 
-/// A parsed cron schedule.
+/// A parsed schedule.
 ///
-/// The schedule is one of three forms, distinguished by [`CronForm`].
+/// The schedule is one of three forms, distinguished by [`ScheduleForm`].
 /// For repeating schedules, `duration_secs` holds the interval between
 /// firings. A "month" duration is approximated as 30 days (2,592,000 seconds)
 /// per the spec's non-functional requirement.
@@ -276,9 +276,9 @@ pub enum CronForm {
 /// - `duration_secs` - the repeat interval in seconds. `None` for one-shot
 ///   events. For months, this is 2,592,000 (30 x 24 x 3600).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CronSchedule {
+pub struct Schedule {
     /// Which schedule grammar form this schedule uses.
-    pub form: CronForm,
+    pub form: ScheduleForm,
     /// Explicit start timestamp, if any. `None` for `RepeatNow`.
     pub start_at: Option<DateTime<Utc>>,
     /// Repeat interval in seconds. `None` for one-shot events.
@@ -286,7 +286,7 @@ pub struct CronSchedule {
     pub duration_secs: Option<i64>,
 }
 
-impl CronSchedule {
+impl Schedule {
     /// Create a one-shot schedule firing at the given timestamp.
     ///
     /// # Arguments
@@ -295,7 +295,7 @@ impl CronSchedule {
     #[must_use]
     pub fn one_shot(at: DateTime<Utc>) -> Self {
         Self {
-            form: CronForm::OneShot,
+            form: ScheduleForm::OneShot,
             start_at: Some(at),
             duration_secs: None,
         }
@@ -310,7 +310,7 @@ impl CronSchedule {
     #[must_use]
     pub fn repeat_from(start_at: DateTime<Utc>, duration_secs: i64) -> Self {
         Self {
-            form: CronForm::RepeatFrom,
+            form: ScheduleForm::RepeatFrom,
             start_at: Some(start_at),
             duration_secs: Some(duration_secs),
         }
@@ -325,7 +325,7 @@ impl CronSchedule {
     #[must_use]
     pub fn repeat_now(duration_secs: i64) -> Self {
         Self {
-            form: CronForm::RepeatNow,
+            form: ScheduleForm::RepeatNow,
             start_at: None,
             duration_secs: Some(duration_secs),
         }
@@ -334,13 +334,16 @@ impl CronSchedule {
     /// Returns `true` if this schedule is repeating (fires more than once).
     #[must_use]
     pub fn is_repeating(&self) -> bool {
-        matches!(self.form, CronForm::RepeatFrom | CronForm::RepeatNow)
+        matches!(
+            self.form,
+            ScheduleForm::RepeatFrom | ScheduleForm::RepeatNow
+        )
     }
 
     /// Returns `true` if this schedule is a one-shot (fires exactly once).
     #[must_use]
     pub fn is_one_shot(&self) -> bool {
-        self.form == CronForm::OneShot
+        self.form == ScheduleForm::OneShot
     }
 
     /// Return a human-readable description of this schedule (FR-015).
@@ -383,18 +386,18 @@ impl CronSchedule {
     /// `every 2h from 2026-01-02T09:00:00+01:00`.
     #[must_use]
     pub fn human_readable_at(&self, zone: FixedOffset) -> String {
-        // SEC-codemason-types-003 (SECTASKS T-035): `CronSchedule` derives
+        // SEC-codemason-types-003 (SECTASKS T-035): `Schedule` derives
         // `Deserialize` and is rebuilt from persisted rows and from archive
         // import, so a `form`/`start_at`/`duration_secs` combination that
         // violates the structural invariant is reachable input. Render it
         // instead of panicking the caller that is displaying it.
         let at = |ts: DateTime<Utc>| ts.with_timezone(&zone).to_rfc3339();
         match self.form {
-            CronForm::OneShot => match self.start_at {
+            ScheduleForm::OneShot => match self.start_at {
                 Some(ts) => format!("at {}", at(ts)),
                 None => "at <unspecified time> (invalid schedule)".to_string(),
             },
-            CronForm::RepeatFrom => {
+            ScheduleForm::RepeatFrom => {
                 let start = self
                     .start_at
                     .map(at)
@@ -405,7 +408,7 @@ impl CronSchedule {
                 };
                 format!("every {dur} from {start}")
             }
-            CronForm::RepeatNow => match self.positive_duration_secs() {
+            ScheduleForm::RepeatNow => match self.positive_duration_secs() {
                 Some(d) => format!("every {}", duration_to_string(d)),
                 None => "every <unspecified interval> (invalid schedule)".to_string(),
             },
@@ -461,8 +464,8 @@ impl CronSchedule {
         now: DateTime<Utc>,
     ) -> Option<DateTime<Utc>> {
         match self.form {
-            CronForm::OneShot => None,
-            CronForm::RepeatFrom | CronForm::RepeatNow => {
+            ScheduleForm::OneShot => None,
+            ScheduleForm::RepeatFrom | ScheduleForm::RepeatNow => {
                 // SEC-codemason-types-003 (SECTASKS T-035): no `expect`/`assert!`.
                 // A repeating schedule whose `duration_secs` is absent or
                 // non-positive cannot advance - return `None` so the caller's
@@ -503,8 +506,8 @@ impl CronSchedule {
         // (the event is immediately due and the caller disables it when it
         // cannot advance).
         match self.form {
-            CronForm::OneShot => self.start_at.unwrap_or(now),
-            CronForm::RepeatFrom => {
+            ScheduleForm::OneShot => self.start_at.unwrap_or(now),
+            ScheduleForm::RepeatFrom => {
                 let Some(start) = self.start_at else {
                     return now;
                 };
@@ -513,7 +516,7 @@ impl CronSchedule {
                 };
                 advance_to_future(start, duration, now)
             }
-            CronForm::RepeatNow => {
+            ScheduleForm::RepeatNow => {
                 let Some(duration) = self.positive_duration_secs() else {
                     return now;
                 };
@@ -523,8 +526,8 @@ impl CronSchedule {
     }
 }
 
-/// Longest scheduled-run name [`valid_cron_id`] accepts, in characters.
-pub const CRON_ID_MAX_LEN: usize = 64;
+/// Longest scheduled-run name [`valid_job_id`] accepts, in characters.
+pub const JOB_ID_MAX_LEN: usize = 64;
 
 /// Whether `id` is usable as the name of a scheduled run.
 ///
@@ -533,10 +536,10 @@ pub const CRON_ID_MAX_LEN: usize = 64;
 /// absolute paths. Surrounding whitespace is ignored, matching the stored
 /// trimmed name.
 #[must_use]
-pub fn valid_cron_id(id: &str) -> bool {
+pub fn valid_job_id(id: &str) -> bool {
     let id = id.trim();
     !id.is_empty()
-        && id.chars().count() <= CRON_ID_MAX_LEN
+        && id.chars().count() <= JOB_ID_MAX_LEN
         && id != "."
         && id != ".."
         && id
@@ -567,21 +570,21 @@ pub enum ScheduleParseError {
     Duration(#[from] DurationParseError),
 }
 
-/// The result of parsing a schedule expression: the parsed [`CronSchedule`]
+/// The result of parsing a schedule expression: the parsed [`Schedule`]
 /// plus the computed initial `next_due` timestamp.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedSchedule {
     /// The parsed schedule.
-    pub schedule: CronSchedule,
+    pub schedule: Schedule,
     /// The computed next-due timestamp.
     pub next_due: DateTime<Utc>,
 }
 
-/// Parse a cron schedule expression into a [`ParsedSchedule`].
+/// Parse a schedule expression into a [`ParsedSchedule`].
 ///
 /// Supports the three schedule grammar forms defined in the spec:
 ///
-/// | Form                            | `CronForm`  | `next_due` computation                     |
+/// | Form                            | `ScheduleForm`  | `next_due` computation                     |
 /// |---------------------------------|-------------|--------------------------------------------|
 /// | `at <ISO-8601>`                 | `OneShot`   | = the given timestamp                      |
 /// | `from <ISO-8601> every <dur>`   | `RepeatFrom`| = start (or advanced to next future multiple if past) |
@@ -601,22 +604,22 @@ pub struct ParsedSchedule {
 /// # Examples
 ///
 /// ```
-/// use codemason_types::cron::{parse_schedule, CronForm};
+/// use codemason_types::schedule::{parse_schedule, ScheduleForm};
 /// use chrono::Utc;
 ///
 /// let now = Utc::now();
 ///
 /// // One-shot
 /// let parsed = parse_schedule("at 2025-01-15T09:00:00Z", now).unwrap();
-/// assert_eq!(parsed.schedule.form, CronForm::OneShot);
+/// assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
 ///
 /// // Repeat from now
 /// let parsed = parse_schedule("every 30m", now).unwrap();
-/// assert_eq!(parsed.schedule.form, CronForm::RepeatNow);
+/// assert_eq!(parsed.schedule.form, ScheduleForm::RepeatNow);
 ///
 /// // Repeat from explicit start
 /// let parsed = parse_schedule("from 2025-01-15T09:00:00Z every 1h", now).unwrap();
-/// assert_eq!(parsed.schedule.form, CronForm::RepeatFrom);
+/// assert_eq!(parsed.schedule.form, ScheduleForm::RepeatFrom);
 /// ```
 pub fn parse_schedule(
     expr: &str,
@@ -644,7 +647,7 @@ pub fn parse_schedule(
 fn parse_at(rest: &str) -> Result<ParsedSchedule, ScheduleParseError> {
     let ts = parse_timestamp(rest)?;
     Ok(ParsedSchedule {
-        schedule: CronSchedule::one_shot(ts),
+        schedule: Schedule::one_shot(ts),
         next_due: ts,
     })
 }
@@ -677,7 +680,7 @@ fn parse_from(rest: &str, now: DateTime<Utc>) -> Result<ParsedSchedule, Schedule
     let next_due = advance_to_future(start, duration_secs, now);
 
     Ok(ParsedSchedule {
-        schedule: CronSchedule::repeat_from(start, duration_secs),
+        schedule: Schedule::repeat_from(start, duration_secs),
         next_due,
     })
 }
@@ -688,7 +691,7 @@ fn parse_every(rest: &str, now: DateTime<Utc>) -> Result<ParsedSchedule, Schedul
     let next_due = now + chrono::Duration::seconds(duration_secs);
 
     Ok(ParsedSchedule {
-        schedule: CronSchedule::repeat_now(duration_secs),
+        schedule: Schedule::repeat_now(duration_secs),
         next_due,
     })
 }

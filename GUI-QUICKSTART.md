@@ -1473,11 +1473,11 @@ project (`D`). Greyed items cannot run right now.
 Delete project asks first, and asks a second time when the project has active
 sessions, because they are deleted with it. The dialog lists by name everything
 that is deleted: the sessions, archived ones too, and the project's scheduled
-runs, paused ones too. `PageUp` and `PageDown` scroll a long list. If something is
+jobs, paused ones too. `PageUp` and `PageDown` scroll a long list. If something is
 added or changed while it is open, it shows the new list and asks again. Cancel at
 either question keeps everything. The last lines say what stays, such as the
 project's folder, the worktrees of its sessions, its workflow sessions and the run
-history (in `/cron log`, for config jobs in `/automation runs <id>`).
+history (in `/scheduled log`).
 
 **Files of sessions on Kubernetes are deleted too**, 7 days later unless you set
 another time. The dialog says for how many sessions. That includes files a session

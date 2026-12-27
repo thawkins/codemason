@@ -44,7 +44,7 @@ impl Fixture {
         for dir in ["home", "config/codemason", "data"] {
             std::fs::create_dir_all(root.path().join(dir)).expect("fixture folder");
         }
-        let config = serde_json::json!({ "automation": { "enabled": true, "automations": [{
+        let config = serde_json::json!({ "scheduled": { "enabled": true, "jobs": [{
             "id": "launch",
             "prompt": "p",
             "trigger": { "kind": "schedule", "schedule": SCHEDULE }

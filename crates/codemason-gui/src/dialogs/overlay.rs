@@ -4,9 +4,10 @@
 //! Dependencies: `egui`, whose memory holds the state of each, and the dialogs.
 
 use super::{
-    about, cleanup, cleanup_progress, code_index, cron, diff_view, dirs, image_view, memory_edit,
-    research_create, research_list, research_plan, review_it, reviews, spec_create, spec_implement,
-    swarm, template, trust_folder, websearch, websearch_test, workflow_cancel, wrap_it,
+    about, cleanup, cleanup_progress, code_index, diff_view, dirs, image_view, memory_edit,
+    research_create, research_list, research_plan, review_it, reviews, scheduled, spec_create,
+    spec_implement, swarm, template, trust_folder, websearch, websearch_test, workflow_cancel,
+    wrap_it,
 };
 
 /// A dialog of the frontend that stops every window but the one that shows it.
@@ -22,7 +23,7 @@ pub(super) enum Overlay {
     ResearchCreate,
     ResearchPlan,
     ResearchList,
-    Cron,
+    Scheduled,
     DiffView,
     ImageView,
     Template,
@@ -51,7 +52,7 @@ impl Overlay {
             (Self::ResearchCreate, research_create::is_open(ctx)),
             (Self::ResearchPlan, research_plan::is_open(ctx)),
             (Self::ResearchList, research_list::is_open(ctx)),
-            (Self::Cron, cron::is_open(ctx)),
+            (Self::Scheduled, scheduled::is_open(ctx)),
             (Self::DiffView, diff_view::is_open(ctx)),
             (Self::ImageView, image_view::shown(ctx).is_some()),
             (Self::Template, template::is_open(ctx)),
@@ -86,7 +87,7 @@ impl Overlay {
             Self::ResearchCreate => Some(research_create::close),
             Self::ResearchList => Some(research_list::close),
             // It offers the agents of the session's project, and runs and opens there.
-            Self::Cron => Some(cron::close),
+            Self::Scheduled => Some(scheduled::close),
             Self::Template => Some(template::close),
             Self::WrapIt => Some(wrap_it::close),
             Self::ReviewIt => Some(review_it::close),

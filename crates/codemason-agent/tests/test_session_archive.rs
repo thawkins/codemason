@@ -92,6 +92,11 @@ async fn export_then_import_round_trips_messages() {
     .expect("export");
     assert_eq!(written, archive_path);
     assert!(archive_path.exists(), "archive file must be written");
+    let entries = archive_entries(&archive_path);
+    assert!(
+        entries.iter().any(|name| name == "scheduled_jobs.json"),
+        "{entries:?}"
+    );
 
     let import_config = ImportConfig {
         verify_checksums: true,
@@ -121,7 +126,7 @@ async fn export_config_flags_omit_optional_files() {
     let _xdg = EnvGuard::set("XDG_CONFIG_HOME", config_root.path());
     let (storage, session_id) = seeded_storage();
 
-    // Seed every optional sidecar: a trigger rule, a stateful cron job bound to
+    // Seed every optional sidecar: a trigger rule, a stateful scheduled job bound to
     // the session, and the job's loop-state file. Exporting with the flags off
     // must omit all three from the archive; without them the omission would be
     // unobservable.
@@ -129,7 +134,7 @@ async fn export_config_flags_omit_optional_files() {
     let loop_state_dir = folder.path().join("loop-state");
     std::fs::create_dir_all(&loop_state_dir).expect("loop-state dir");
     let mut job = AppJob::new(
-        "cron-optional".to_string(),
+        "job-optional".to_string(),
         "general".to_string(),
         "scheduled work".to_string(),
         folder.path().display().to_string(),
@@ -140,7 +145,7 @@ async fn export_config_flags_omit_optional_files() {
     job.stateful = true;
     job.session_id = Some(session_id.clone());
     assert!(storage.insert_app_job(&job).expect("insert job"));
-    std::fs::write(loop_state_dir.join("cron-optional.txt"), "loop state body")
+    std::fs::write(loop_state_dir.join("job-optional.txt"), "loop state body")
         .expect("loop state file");
     storage
         .insert_trigger_rule(
@@ -154,7 +159,7 @@ async fn export_config_flags_omit_optional_files() {
 
     let config = ArchiveConfig {
         include_triggers: false,
-        include_cron: false,
+        include_jobs: false,
         include_loop_state: false,
         include_cost: false,
     };
@@ -166,8 +171,8 @@ async fn export_config_flags_omit_optional_files() {
         "include_triggers=false must omit triggers.json: {entries:?}"
     );
     assert!(
-        !entries.iter().any(|name| name == "cron_jobs.json"),
-        "include_cron=false must omit cron_jobs.json: {entries:?}"
+        !entries.iter().any(|name| name == "scheduled_jobs.json"),
+        "include_jobs=false must omit scheduled_jobs.json: {entries:?}"
     );
     assert!(
         !entries.iter().any(|name| name.starts_with("loop-state/")),
@@ -181,7 +186,7 @@ async fn export_config_flags_omit_optional_files() {
     // Re-import with all optional import features off to cover those branches.
     let import_config = ImportConfig {
         activate_triggers: false,
-        activate_cron: false,
+        activate_jobs: false,
         restore_loop_state: false,
         verify_checksums: true,
         import_triggers: false,
@@ -190,7 +195,7 @@ async fn export_config_flags_omit_optional_files() {
         .await
         .expect("import");
     assert_eq!(result.triggers_imported, 0);
-    assert_eq!(result.cron_jobs_imported, 0);
+    assert_eq!(result.jobs_imported, 0);
     assert_eq!(result.loop_state_files_restored, 0);
 }
 
@@ -256,10 +261,10 @@ async fn import_missing_archive_file_errors() {
 }
 
 #[test]
-fn archive_config_defaults_enable_trigger_cron_and_loop_state() {
+fn archive_config_defaults_enable_trigger_jobs_and_loop_state() {
     let config = ArchiveConfig::default();
     assert!(config.include_triggers);
-    assert!(config.include_cron);
+    assert!(config.include_jobs);
     assert!(config.include_loop_state);
     assert!(!config.include_cost);
 }
@@ -268,7 +273,7 @@ fn archive_config_defaults_enable_trigger_cron_and_loop_state() {
 fn import_config_defaults_restore_loop_state_with_verification() {
     let config = ImportConfig::default();
     assert!(!config.activate_triggers);
-    assert!(!config.activate_cron);
+    assert!(!config.activate_jobs);
     assert!(config.restore_loop_state);
     assert!(config.verify_checksums);
     assert!(!config.import_triggers);

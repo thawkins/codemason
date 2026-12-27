@@ -470,15 +470,15 @@ pub const TABS: &[RibbonTab] = &[
                     tooltip: "Remove leftover worktrees, swarm folders and team folders.",
                 }],
             },
-            // Last on the tab: the scheduled agent runs are managed on their
+            // Last on the tab: the scheduled jobs are managed on their
             // own, after the tools that build and tidy the session.
             RibbonGroup {
                 label: "Schedule",
                 items: &[RibbonItem {
-                    label: "Cron",
+                    label: "Scheduled",
                     icon: Icon::Loop,
-                    action: RibbonAction::Menu(MenuAction::Cron),
-                    tooltip: "Schedule agent runs and manage the scheduled ones.",
+                    action: RibbonAction::Menu(MenuAction::Scheduled),
+                    tooltip: "Add, run and manage scheduled jobs.",
                 }],
             },
         ],

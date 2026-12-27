@@ -47,6 +47,9 @@ mod test_screenshots_research_review;
 #[cfg(feature = "screenshots")]
 #[path = "test_screenshots_research_view.rs"]
 mod test_screenshots_research_view;
+#[cfg(feature = "screenshots")]
+#[path = "test_screenshots_scheduled.rs"]
+mod test_screenshots_scheduled;
 
 /// Disable, in `storage`, every provider the app would auto-detect from the
 /// host environment (a credential env var, the Bedrock `AWS_*` pair, or
@@ -136,8 +139,6 @@ mod test_clipboard;
 mod test_code_index_dialog_gui;
 #[path = "test_command_palette.rs"]
 mod test_command_palette;
-#[path = "test_cron_dialog_gui.rs"]
-mod test_cron_dialog_gui;
 #[path = "test_dialog_bounds_gui.rs"]
 mod test_dialog_bounds_gui;
 #[path = "test_dialogs.rs"]
@@ -264,6 +265,8 @@ mod test_prompt;
 mod test_provider_credentials_gui;
 #[path = "test_provider_dialog_masking_gui.rs"]
 mod test_provider_dialog_masking_gui;
+#[path = "test_scheduled_dialog_gui.rs"]
+mod test_scheduled_dialog_gui;
 
 #[path = "test_provider_dialog_reveal_gui.rs"]
 mod test_provider_dialog_reveal_gui;

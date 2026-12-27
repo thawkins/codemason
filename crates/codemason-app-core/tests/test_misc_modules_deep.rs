@@ -2,7 +2,7 @@
 //! that routes log records to the TUI log panel, the markdown worker, the `/toolchain` report engine, the team
 //! blueprint helpers, the clipboard temp-file lifecycle, the layout utilities,
 //! the execution-backend switcher panel, the graphify skill generator, the
-//! goal-loop setup dialog, the cron scheduler, and the layout render branches
+//! goal-loop setup dialog, scheduled jobs, and the layout render branches
 //! for the agents/teams/status-bar panels.
 //!
 //! Tests only - no production logic is touched. Writes are confined to

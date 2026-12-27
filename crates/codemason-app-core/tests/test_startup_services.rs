@@ -99,14 +99,14 @@ fn offline_app() -> App {
     app
 }
 
-/// Make the processor's cached config enable or disable automation, with one
+/// Make the processor's cached config switch scheduled jobs on or off, with one
 /// job that is due.
-fn set_automation(app: &App, enabled: bool) {
+fn set_scheduled(app: &App, enabled: bool) {
     let mut config = codemason_config::Config::default();
-    config.automation = Some(codemason_config::automation::AutomationConfig {
+    config.scheduled = Some(codemason_config::scheduled::ScheduledConfig {
         enabled,
         scheduler_tick_secs: 1,
-        automations: vec![
+        jobs: vec![
             serde_json::from_str(
                 r#"{ "id": "launch", "prompt": "p",
                      "trigger": { "kind": "schedule", "schedule": "at 2020-01-01T00:00:00Z" } }"#,
@@ -148,7 +148,7 @@ async fn test_startup_services_install_the_spec_manager() {
     assert_eq!(on_processor.root(), root.as_path());
 }
 
-/// The runs of the job [`set_automation`] configures.
+/// The runs of the job [`set_scheduled`] configures.
 fn runs(app: &App) -> Vec<codemason_types::ScheduledRun> {
     let runs = app
         .storage
@@ -170,7 +170,7 @@ async fn wait_for_a_run(app: &App) {
 async fn the_engine_starts_with_the_app() {
     let _env = scratch_env("engine");
     let mut app = offline_app();
-    set_automation(&app, true);
+    set_scheduled(&app, true);
     assert!(app.job_engine_handle.is_none(), "not before the services");
 
     app.start_background_services();
@@ -230,7 +230,7 @@ async fn quitting_empties_the_code_index_log() {
 async fn a_switched_off_service_starts_no_run() {
     let _env = scratch_env("engine-off");
     let mut app = offline_app();
-    set_automation(&app, false);
+    set_scheduled(&app, false);
 
     app.start_background_services();
     assert!(app.job_engine_handle.is_some(), "it waits for a change");
@@ -241,7 +241,7 @@ async fn a_switched_off_service_starts_no_run() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
-async fn test_startup_services_skip_automation_without_a_block() {
+async fn test_startup_services_skip_scheduled_jobs_without_a_block() {
     let env = scratch_env("auto-absent");
     let mut app = offline_app();
     set_config(&app, codemason_config::Config::default());
@@ -267,7 +267,7 @@ async fn test_startup_services_skip_automation_without_a_block() {
     tokio::time::sleep(Duration::from_millis(1500)).await;
 
     let runs = runs(&app);
-    assert_eq!(runs.len(), 1, "no `automation` block means no run");
+    assert_eq!(runs.len(), 1, "no `scheduled` block means no run");
     assert!(!runs[0].is_terminal(), "and no access to the database");
     let refused = app.job_engine.run_manual("launch", &env.dir).await;
     assert!(
@@ -281,11 +281,11 @@ async fn test_startup_services_skip_automation_without_a_block() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
-async fn test_startup_services_start_automation_when_enabled_is_omitted() {
+async fn test_startup_services_start_scheduled_jobs_when_enabled_is_omitted() {
     let _env = scratch_env("auto-omitted");
     let mut app = offline_app();
     let config = serde_json::from_str(
-        r#"{ "automation": { "automations": [{
+        r#"{ "scheduled": { "jobs": [{
             "id": "launch", "prompt": "p",
             "trigger": { "kind": "schedule", "schedule": "at 2020-01-01T00:00:00Z" }
         }] } }"#,

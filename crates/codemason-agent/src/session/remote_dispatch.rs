@@ -165,9 +165,9 @@ fn finish_reason_for(label: &str) -> FinishReason {
 impl SessionProcessor {
     /// Whether the active session should be driven against a remote backend.
     ///
-    /// The session's execution-backend override is applied first (FR-033), so an
-    /// automation run confined to a `remote` backend relays its turn even when
-    /// the global configuration does not select `remote`.
+    /// The session's execution-backend override is applied first (FR-033), so a
+    /// run of a config job confined to a `remote` backend relays its turn even
+    /// when the global configuration does not select `remote`.
     ///
     /// # Errors
     ///

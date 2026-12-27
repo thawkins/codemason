@@ -88,7 +88,7 @@ fn test_ribbon_commands_are_ones_the_window_has() {
                 | MenuAction::ResearchCreate
                 | MenuAction::ResearchList
                 | MenuAction::ResearchCancel
-                | MenuAction::Cron
+                | MenuAction::Scheduled
                 | MenuAction::Websearch
                 | MenuAction::Dirs
                 | MenuAction::WebsearchTest

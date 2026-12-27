@@ -113,7 +113,7 @@ fn team_entry(name: &str) -> CleanupEntry {
 }
 
 #[test]
-fn test_cron_is_the_last_item_of_the_agent_tab() {
+fn test_scheduled_is_the_last_item_of_the_agent_tab() {
     let agent = TABS
         .iter()
         .find(|tab| tab.label == "Agent")
@@ -123,9 +123,12 @@ fn test_cron_is_the_last_item_of_the_agent_tab() {
         .last()
         .and_then(|group| group.items.last())
         .expect("an item");
-    assert_eq!(last.label, "Cron");
-    assert!(matches!(last.action, RibbonAction::Menu(MenuAction::Cron)));
-    // Cleanup still ends the group it belongs to: Cron was added after it,
+    assert_eq!(last.label, "Scheduled");
+    assert!(matches!(
+        last.action,
+        RibbonAction::Menu(MenuAction::Scheduled)
+    ));
+    // Cleanup still ends the group it belongs to: Scheduled was added after it,
     // not in front of it.
     let maintenance = agent
         .groups

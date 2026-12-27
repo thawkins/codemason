@@ -237,6 +237,10 @@ jobs:
         run: bash scripts/check-tool-rename.sh --self-test
       - name: Verify no retired tool spelling survives as a literal (FR-027, NFR-008(e))
         run: bash scripts/check-tool-rename.sh
+      - name: Verify self-test fails on a seeded old name of scheduled jobs
+        run: bash scripts/check-old-names.sh --self-test
+      - name: Verify no old name of scheduled jobs is left
+        run: bash scripts/check-old-names.sh
       # The shared-guard and redaction suites run in `ms0-regression` (and in
       # the full nextest run); a third copy here added nothing (RS-23).
 

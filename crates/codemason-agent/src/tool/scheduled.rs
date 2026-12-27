@@ -1,4 +1,4 @@
-//! Scheduled job tools - LLM-callable equivalents of the `/cron` slash commands.
+//! Scheduled job tools - LLM-callable counterparts of `/scheduled`.
 //!
 //! These tools give the model direct access to the scheduled jobs so it can
 //! create, list, remove, enable, and disable scheduled agent runs without
@@ -6,16 +6,17 @@
 //!
 //! # Tools
 //!
-//! - `cron_add`     - create a new scheduled event
-//! - `cron_remove`  - delete an event by id
-//! - `cron_list`    - list all events
-//! - `cron_enable`  - enable an event
-//! - `cron_disable` - disable an event
+//! - `scheduled_add`     - create a new scheduled job
+//! - `scheduled_remove`  - delete a job by id
+//! - `scheduled_list`    - list all jobs
+//! - `scheduled_enable`  - enable a job
+//! - `scheduled_disable` - disable a job
 //!
 //! All tools read/write through [`codemason_storage::Storage`] via the
 //! [`ToolContext::storage`] handle, by the rules of [`crate::scheduled`] that
-//! `/cron` and the Cron dialog follow too. A new event belongs to the folder of
-//! the session that adds it. Config jobs are neither listed nor changed.
+//! `/scheduled` and the Scheduled dialog follow too. A new job belongs to the
+//! folder of the session that adds it. Config jobs are neither listed nor
+//! changed.
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -28,21 +29,21 @@ use super::{Tool, ToolContext, ToolOutput};
 use crate::scheduled::{AppJobError, NewAppJob, add_app_job, set_app_job_enabled};
 use crate::storage::Storage;
 
-/// What a scheduled run's runs do with the session they share, in words.
+/// What a job's runs do with the session they share, in words.
 ///
-/// A schedule keeps one session (titled with the event id), so this option is
-/// what that session's history means from one run to the next. The same two
-/// sentences are the ones `codemason_app_core::cron_panel` writes on the Cron
-/// dialog's cards and in `/cron list`; this crate is below that one, so the
-/// words are spelled here rather than reached for.
+/// A job keeps one session (titled with the job id), so this option is what
+/// that session's history means from one run to the next. The same two
+/// sentences are the ones `codemason_app_core::scheduled_panel` writes on the
+/// Scheduled dialog's cards and in `/scheduled list`; this crate is below that
+/// one, so the words are spelled here rather than reached for.
 ///
 /// # Arguments
 ///
-/// * `reset_session` - the event's stored option.
+/// * `reset_session` - the job's stored option.
 ///
 /// # Returns
 ///
-/// The line the `cron_add` and `cron_list` tables show.
+/// The line the `scheduled_add` and `scheduled_list` tables show.
 fn session_behaviour(reset_session: bool) -> &'static str {
     if reset_session {
         "restarts its session each run"
@@ -51,27 +52,27 @@ fn session_behaviour(reset_session: bool) -> &'static str {
     }
 }
 
-// -- cron_add -------------------------------------------------------------
+// -- scheduled_add -------------------------------------------------------------
 
-/// Create a new scheduled cron event.
-pub struct CronAddTool;
+/// Create a new scheduled job.
+pub struct ScheduledAddTool;
 
 #[async_trait::async_trait]
-impl Tool for CronAddTool {
+impl Tool for ScheduledAddTool {
     fn name(&self) -> &'static str {
-        "cron_add"
+        "scheduled_add"
     }
 
     fn description(&self) -> &'static str {
-        "Create a new scheduled agent run (cron event). REQUIRED parameters: 'id' \
-         (unique event name), 'agent' (agent type to run, e.g. 'general' or 'coder'), \
+        "Create a new scheduled job (a scheduled agent run). REQUIRED parameters: 'id' \
+         (unique job name), 'agent' (agent type to run, e.g. 'general' or 'coder'), \
          'schedule' (schedule expression), and 'prompt' (the prompt the agent executes). \
          Schedule grammar supports three forms: 'at <timestamp>' (one-shot), \
          'from <timestamp> every <duration>' (repeating from a start time), and \
          'every <duration>' (repeating from now). Timestamps accept ISO-8601 \
-         ('2025-01-15T09:00:00Z') or natural-language ('5pm', '5:30pm', '17:00', \
+         ('2027-01-15T09:00:00Z') or natural-language ('5pm', '5:30pm', '17:00', \
          '5am tomorrow'). Durations use <int><unit> where unit is m, h, d, w, or mo. \
-         New events are enabled by default. Common gotcha: the 'id' must be unique; \
+         New jobs are enabled by default. Common gotcha: the 'id' must be unique; \
          inserting a duplicate id fails."
     }
 
@@ -81,11 +82,11 @@ impl Tool for CronAddTool {
             "properties": {
                 "id": {
                     "type": "string",
-                    "description": "Unique event identifier (cronname). Used as the primary key."
+                    "description": "Unique job identifier. Used as the primary key."
                 },
                 "agent": {
                     "type": "string",
-                    "description": "Agent type to run when the event fires, e.g. 'general', 'coder'."
+                    "description": "Agent type to run when the job is due, e.g. 'general', 'coder'."
                 },
                 "schedule": {
                     "type": "string",
@@ -93,11 +94,11 @@ impl Tool for CronAddTool {
                 },
                 "prompt": {
                     "type": "string",
-                    "description": "The prompt the agent executes when the event fires."
+                    "description": "The prompt the agent executes when the job is due."
                 },
                 "reset_session": {
                     "type": "boolean",
-                    "description": "Whether each run restarts the event's session with an empty history (default true). false keeps the session's history, so each run continues the conversation the previous one left: what a job that builds on its own earlier findings wants, at the cost of a session that grows with every run."
+                    "description": "Whether each run restarts the job's session with an empty history (default true). false keeps the session's history, so each run continues the conversation the previous one left: what a job that builds on its own earlier findings wants, at the cost of a session that grows with every run."
                 }
             },
             "required": ["id", "agent", "schedule", "prompt"],
@@ -106,7 +107,7 @@ impl Tool for CronAddTool {
     }
 
     fn permission_category(&self) -> &'static str {
-        "cron:write"
+        "scheduled:write"
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
@@ -121,13 +122,13 @@ impl Tool for CronAddTool {
         let schedule = text("schedule")?;
         let prompt = text("prompt")?;
         // Omitted means the session restarts each run, which is the behaviour
-        // every event had before the option existed.
+        // every job had before the option existed.
         let reset_session = input["reset_session"].as_bool().unwrap_or(true);
 
         let storage = ctx
             .storage
             .as_ref()
-            .context("cron_add requires storage (SQLite) but none is available")?;
+            .context("scheduled_add requires storage (SQLite) but none is available")?;
         let storage = Arc::clone(storage);
         let folder = ctx.working_dir.clone();
 
@@ -143,7 +144,7 @@ impl Tool for CronAddTool {
             add_app_job(&storage, &new, Utc::now())
         })
         .await
-        .context("cron_add storage task join error")?
+        .context("scheduled_add storage task join error")?
         .map_err(|e| match e {
             AppJobError::BadSchedule { text, reason } => {
                 anyhow::anyhow!("Failed to parse schedule '{text}': {reason}")
@@ -158,7 +159,7 @@ impl Tool for CronAddTool {
         let prompt_preview = codemason_types::strutil::truncate_bytes(&job.prompt, 80);
 
         let content = format!(
-            "[ok] Scheduled event created.\n\n\
+            "[ok] Scheduled job created.\n\n\
              | Field | Value |\n|---|---|\n\
              | ID | `{}` |\n\
              | Agent | `{}` |\n\
@@ -187,20 +188,20 @@ impl Tool for CronAddTool {
     }
 }
 
-// -- cron_remove ----------------------------------------------------------
+// -- scheduled_remove ----------------------------------------------------------
 
-/// Delete a scheduled cron event by id.
-pub struct CronRemoveTool;
+/// Delete a scheduled job by id.
+pub struct ScheduledRemoveTool;
 
 #[async_trait::async_trait]
-impl Tool for CronRemoveTool {
+impl Tool for ScheduledRemoveTool {
     fn name(&self) -> &'static str {
-        "cron_remove"
+        "scheduled_remove"
     }
 
     fn description(&self) -> &'static str {
-        "Delete a scheduled cron event by its id. REQUIRED parameter: 'id' (string). \
-         Returns success if the event was removed, or a not-found message if no event \
+        "Delete a scheduled job by its id. REQUIRED parameter: 'id' (string). \
+         Returns success if the job was removed, or a not-found message if no job \
          with that id exists. Common gotcha: deletion is permanent and cannot be undone."
     }
 
@@ -210,7 +211,7 @@ impl Tool for CronRemoveTool {
             "properties": {
                 "id": {
                     "type": "string",
-                    "description": "The event id to delete."
+                    "description": "The job id to delete."
                 }
             },
             "required": ["id"],
@@ -219,7 +220,7 @@ impl Tool for CronRemoveTool {
     }
 
     fn permission_category(&self) -> &'static str {
-        "cron:write"
+        "scheduled:write"
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
@@ -231,17 +232,17 @@ impl Tool for CronRemoveTool {
         let storage = ctx
             .storage
             .as_ref()
-            .context("cron_remove requires storage (SQLite) but none is available")?;
+            .context("scheduled_remove requires storage (SQLite) but none is available")?;
         let storage = Arc::clone(storage);
 
         let removed = tokio::task::spawn_blocking(move || storage.delete_app_job(&id))
             .await
-            .context("cron_remove storage task join error")??;
+            .context("scheduled_remove storage task join error")??;
 
         if removed {
             Ok(ToolOutput {
                 content: format!(
-                    "[ok] Event `{}` removed.",
+                    "[ok] Scheduled job `{}` removed.",
                     input["id"].as_str().unwrap_or("")
                 ),
                 metadata: Some(json!({ "id": input["id"], "removed": true })),
@@ -249,7 +250,7 @@ impl Tool for CronRemoveTool {
         } else {
             Ok(ToolOutput {
                 content: format!(
-                    "[!] Event `{}` not found.",
+                    "[!] Scheduled job `{}` not found.",
                     input["id"].as_str().unwrap_or("")
                 ),
                 metadata: Some(json!({ "id": input["id"], "removed": false })),
@@ -258,21 +259,21 @@ impl Tool for CronRemoveTool {
     }
 }
 
-// -- cron_list ------------------------------------------------------------
+// -- scheduled_list ------------------------------------------------------------
 
-/// List all scheduled cron events.
-pub struct CronListTool;
+/// List all scheduled jobs.
+pub struct ScheduledListTool;
 
 #[async_trait::async_trait]
-impl Tool for CronListTool {
+impl Tool for ScheduledListTool {
     fn name(&self) -> &'static str {
-        "cron_list"
+        "scheduled_list"
     }
 
     fn description(&self) -> &'static str {
-        "List all scheduled cron events. No required parameters. Returns a table of \
-         all events with their id, agent, schedule, enabled status, next-due timestamp, \
-         and prompt preview. Use this to discover existing scheduled runs before \
+        "List all scheduled jobs. No required parameters. Returns a table of \
+         all jobs with their id, agent, schedule, enabled status, next-due timestamp, \
+         and prompt preview. Use this to discover existing scheduled jobs before \
          modifying them."
     }
 
@@ -281,30 +282,30 @@ impl Tool for CronListTool {
     }
 
     fn permission_category(&self) -> &'static str {
-        "cron:read"
+        "scheduled:read"
     }
 
     async fn execute(&self, _input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
         let storage = ctx
             .storage
             .as_ref()
-            .context("cron_list requires storage (SQLite) but none is available")?;
+            .context("scheduled_list requires storage (SQLite) but none is available")?;
         let storage = Arc::clone(storage);
 
         let rows = tokio::task::spawn_blocking(move || storage.list_app_jobs())
             .await
-            .context("cron_list storage task join error")??;
+            .context("scheduled_list storage task join error")??;
 
         if rows.is_empty() {
             return Ok(ToolOutput {
-                content: "[i]  No scheduled events.".to_string(),
+                content: "[i]  No scheduled jobs.".to_string(),
                 metadata: Some(json!({ "count": 0 })),
             });
         }
 
         let count = rows.len();
         let mut lines = vec![
-            format!("Found {count} scheduled event(s):\n"),
+            format!("Found {count} scheduled job(s):\n"),
             "| ID | Agent | Schedule | Enabled | Session | Next Due | Prompt |".to_string(),
             "|---|---|---|---|---|---|---|".to_string(),
         ];
@@ -332,33 +333,36 @@ impl Tool for CronListTool {
     }
 }
 
-// -- cron_enable / cron_disable -------------------------------------------
+// -- scheduled_enable / scheduled_disable -------------------------------------------
 
-/// Switches event `id` on or off. Returns `false` when there is none.
+/// Switches job `id` on or off. Returns `false` when there is none.
 async fn switch(storage: Arc<Storage>, id: String, enabled: bool) -> Result<bool> {
     let switched = tokio::task::spawn_blocking(move || {
         set_app_job_enabled(&storage, &id, enabled, Utc::now())
     });
-    match switched.await.context("cron storage task join error")? {
+    match switched
+        .await
+        .context("scheduled job storage task join error")?
+    {
         Ok(_) => Ok(true),
         Err(AppJobError::Unknown(_)) => Ok(false),
         Err(refused) => Err(refused.into()),
     }
 }
 
-/// Enable a scheduled cron event.
-pub struct CronEnableTool;
+/// Enable a scheduled job.
+pub struct ScheduledEnableTool;
 
 #[async_trait::async_trait]
-impl Tool for CronEnableTool {
+impl Tool for ScheduledEnableTool {
     fn name(&self) -> &'static str {
-        "cron_enable"
+        "scheduled_enable"
     }
 
     fn description(&self) -> &'static str {
-        "Enable a scheduled cron event so the scheduler will fire it. REQUIRED \
-         parameter: 'id' (string). Returns success if the event was enabled, or a \
-         not-found message if no event with that id exists."
+        "Enable a scheduled job so the scheduler will fire it. REQUIRED \
+         parameter: 'id' (string). Returns success if the job was enabled, or a \
+         not-found message if no job with that id exists."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -367,7 +371,7 @@ impl Tool for CronEnableTool {
             "properties": {
                 "id": {
                     "type": "string",
-                    "description": "The event id to enable."
+                    "description": "The job id to enable."
                 }
             },
             "required": ["id"],
@@ -376,7 +380,7 @@ impl Tool for CronEnableTool {
     }
 
     fn permission_category(&self) -> &'static str {
-        "cron:write"
+        "scheduled:write"
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
@@ -388,7 +392,7 @@ impl Tool for CronEnableTool {
         let storage = ctx
             .storage
             .as_ref()
-            .context("cron_enable requires storage (SQLite) but none is available")?;
+            .context("scheduled_enable requires storage (SQLite) but none is available")?;
         let storage = Arc::clone(storage);
 
         let updated = switch(storage, id, true).await?;
@@ -396,7 +400,7 @@ impl Tool for CronEnableTool {
         if updated {
             Ok(ToolOutput {
                 content: format!(
-                    "[ok] Event `{}` enabled.",
+                    "[ok] Scheduled job `{}` enabled.",
                     input["id"].as_str().unwrap_or("")
                 ),
                 metadata: Some(json!({ "id": input["id"], "enabled": true })),
@@ -404,7 +408,7 @@ impl Tool for CronEnableTool {
         } else {
             Ok(ToolOutput {
                 content: format!(
-                    "[!] Event `{}` not found.",
+                    "[!] Scheduled job `{}` not found.",
                     input["id"].as_str().unwrap_or("")
                 ),
                 metadata: Some(json!({ "id": input["id"], "enabled": false })),
@@ -413,19 +417,19 @@ impl Tool for CronEnableTool {
     }
 }
 
-/// Disable a scheduled cron event.
-pub struct CronDisableTool;
+/// Disable a scheduled job.
+pub struct ScheduledDisableTool;
 
 #[async_trait::async_trait]
-impl Tool for CronDisableTool {
+impl Tool for ScheduledDisableTool {
     fn name(&self) -> &'static str {
-        "cron_disable"
+        "scheduled_disable"
     }
 
     fn description(&self) -> &'static str {
-        "Disable a scheduled cron event so the scheduler skips it. REQUIRED \
-         parameter: 'id' (string). Returns success if the event was disabled, or a \
-         not-found message if no event with that id exists."
+        "Disable a scheduled job so the scheduler skips it. REQUIRED \
+         parameter: 'id' (string). Returns success if the job was disabled, or a \
+         not-found message if no job with that id exists."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -434,7 +438,7 @@ impl Tool for CronDisableTool {
             "properties": {
                 "id": {
                     "type": "string",
-                    "description": "The event id to disable."
+                    "description": "The job id to disable."
                 }
             },
             "required": ["id"],
@@ -443,7 +447,7 @@ impl Tool for CronDisableTool {
     }
 
     fn permission_category(&self) -> &'static str {
-        "cron:write"
+        "scheduled:write"
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
@@ -455,7 +459,7 @@ impl Tool for CronDisableTool {
         let storage = ctx
             .storage
             .as_ref()
-            .context("cron_disable requires storage (SQLite) but none is available")?;
+            .context("scheduled_disable requires storage (SQLite) but none is available")?;
         let storage = Arc::clone(storage);
 
         let updated = switch(storage, id, false).await?;
@@ -463,7 +467,7 @@ impl Tool for CronDisableTool {
         if updated {
             Ok(ToolOutput {
                 content: format!(
-                    "[||]  Event `{}` disabled.",
+                    "[||]  Scheduled job `{}` disabled.",
                     input["id"].as_str().unwrap_or("")
                 ),
                 metadata: Some(json!({ "id": input["id"], "enabled": false })),
@@ -471,7 +475,7 @@ impl Tool for CronDisableTool {
         } else {
             Ok(ToolOutput {
                 content: format!(
-                    "[!] Event `{}` not found.",
+                    "[!] Scheduled job `{}` not found.",
                     input["id"].as_str().unwrap_or("")
                 ),
                 metadata: Some(json!({ "id": input["id"], "enabled": true })),

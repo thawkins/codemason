@@ -10,7 +10,6 @@
 #![deny(unsafe_code)]
 
 pub mod activity_log;
-pub mod automation;
 pub mod bash_lists;
 pub mod compaction;
 pub mod config;
@@ -30,6 +29,7 @@ pub mod permission;
 pub mod plugins;
 pub mod retention;
 pub mod runtime_flag;
+pub mod scheduled;
 pub mod security_analyzer;
 pub mod tools;
 pub mod tools_lazy_load;
@@ -39,9 +39,6 @@ pub mod websearch;
 pub mod yolo;
 
 // Re-export commonly used types
-pub use automation::{
-    AutomationConfig, AutomationDefinition, AutomationTriggerKind, DispatchTarget,
-};
 pub use compaction::{CompactionConfig, CompactionModelRef, KeepConfig};
 pub use config::{
     AcpAgentConfig, AcpConfig, AgentConfig, AgentPerfConfig, AgentsConfig, AutoExtractConfig,
@@ -69,6 +66,7 @@ pub use permission::{
     PermissionRule,
 };
 pub use plugins::{MarketplaceEntry, PluginStoreEndpoint, PluginStoresConfig, PluginsConfig};
+pub use scheduled::{ConfigJob, DispatchTarget, JobTrigger, ScheduledConfig};
 pub use security_analyzer::{AnalyzerModelRef, SecurityAnalyzerConfig};
 pub use tools::{AliasesConfig, RetiredAliasSpelling, TOOLS_ALIASES_KEY, ToolsConfig};
 pub use tools_lazy_load::{CORE_BUNDLE_NAME, LazyLoadMode, ToolsLazyLoadConfig};

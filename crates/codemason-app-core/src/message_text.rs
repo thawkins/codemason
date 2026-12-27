@@ -303,7 +303,8 @@ pub fn make_relative_path(path: &str, cwd: &str) -> String {
 ///   github_comment_issue, github_close_issue, github_list_prs,
 ///   github_get_pr, github_create_pr, github_merge_pr, github_review_pr
 /// - Utility: format, metadata, truncate, read_line_range
-/// - Cron Scheduler: cron_add, cron_remove, cron_list, cron_enable, cron_disable
+/// - Scheduled jobs: scheduled_add, scheduled_remove, scheduled_list,
+///   scheduled_enable, scheduled_disable
 ///
 /// Summarise a tool's input for display in the TUI log panel.
 pub fn tool_input_summary(tool: &str, input: &serde_json::Value, cwd: &str) -> String {
@@ -1517,7 +1518,7 @@ fn forge_input_summary(tool: &str, input: &serde_json::Value) -> Option<String> 
     Some(summary)
 }
 
-/// Input summary for the utility, memory, cron and model-info tools.
+/// Input summary for the utility, memory, scheduled job and model-info tools.
 ///
 /// One family of [`tool_input_summary`]; `tool` is already canonical.
 ///
@@ -1554,23 +1555,23 @@ fn utility_input_summary(tool: &str, input: &serde_json::Value) -> Option<String
         }
 
         // ===================================================================
-        //  CRON SCHEDULER
+        //  SCHEDULED JOBS
         // ===================================================================
-        "cron_add" => {
+        "scheduled_add" => {
             let id = input_str(input, &["id"]).unwrap_or_default();
             let schedule = input_str(input, &["schedule"]).unwrap_or_default();
             format!("add `{}` {}", trunc120(&id), trunc120(&schedule))
         }
-        "cron_remove" => {
+        "scheduled_remove" => {
             let id = input_str(input, &["id"]).unwrap_or_default();
             format!("remove `{}`", trunc120(&id))
         }
-        "cron_list" => "list events".to_string(),
-        "cron_enable" => {
+        "scheduled_list" => "list jobs".to_string(),
+        "scheduled_enable" => {
             let id = input_str(input, &["id"]).unwrap_or_default();
             format!("enable `{}`", trunc120(&id))
         }
-        "cron_disable" => {
+        "scheduled_disable" => {
             let id = input_str(input, &["id"]).unwrap_or_default();
             format!("disable `{}`", trunc120(&id))
         }
@@ -1718,7 +1719,7 @@ pub fn tool_result_summary(
         t if t.starts_with("lsp_") => lsp_result_summary(t, &ctx),
         t if t.starts_with("codeindex_") => codeindex_result_summary(t, &ctx),
         t if t.starts_with("spec_") => spec_result_summary(t, &ctx),
-        t if t.starts_with("cron_") => cron_result_summary(t, &ctx),
+        t if t.starts_with("scheduled_") => scheduled_result_summary(t, &ctx),
         // Every remaining tool name belongs to exactly one family, so the chain
         // order only mirrors the original arm order and a family's `None` falls
         // through the rest unchanged to the unknown-tool default.
@@ -3261,21 +3262,21 @@ fn github_result_summary(tool: &str, ctx: &ResultCtx<'_>) -> Option<String> {
     }
 }
 
-/// Result summary for the cron-scheduler tools (`cron_*`).
+/// Result summary for the scheduled job tools (`scheduled_*`).
 ///
 /// One family of [`tool_result_summary`]; `tool` is already canonical.
 /// An unknown tool in this family has no summary.
-fn cron_result_summary(tool: &str, ctx: &ResultCtx<'_>) -> Option<String> {
+fn scheduled_result_summary(tool: &str, ctx: &ResultCtx<'_>) -> Option<String> {
     let out = ctx.out;
     match tool {
         // ===================================================================
-        //  CRON SCHEDULER
+        //  SCHEDULED JOBS
         // ===================================================================
-        "cron_add" => {
+        "scheduled_add" => {
             let id = out.get("id").and_then(|v| v.as_str()).unwrap_or("?");
             Some(format!("`{}` scheduled", trunc120(id)))
         }
-        "cron_remove" => {
+        "scheduled_remove" => {
             let removed = out
                 .get("removed")
                 .and_then(|v| v.as_bool())
@@ -3287,11 +3288,11 @@ fn cron_result_summary(tool: &str, ctx: &ResultCtx<'_>) -> Option<String> {
                 format!("`{}` not found", trunc120(id))
             })
         }
-        "cron_list" => {
+        "scheduled_list" => {
             let count = out.get("count").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-            Some(format!("{} listed", pluralize(count, "event", "events")))
+            Some(format!("{} listed", pluralize(count, "job", "jobs")))
         }
-        "cron_enable" | "cron_disable" => {
+        "scheduled_enable" | "scheduled_disable" => {
             let enabled = out
                 .get("enabled")
                 .and_then(|v| v.as_bool())

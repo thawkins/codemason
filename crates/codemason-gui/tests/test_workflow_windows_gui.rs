@@ -302,8 +302,17 @@ fn a_window_comes_to_the_front_for_a_file_that_it_has() {
         rig.windows.commands(id);
     }
     rig.act(|app| app.edit_workflow("flow".to_string()));
+    // Which window has the file is known once the file was read in the background.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut raised = 0;
+    while raised == 0 {
+        assert!(Instant::now() < deadline, "never: a window is raised");
+        std::thread::sleep(Duration::from_millis(5));
+        rig.steps(1);
+        raised = rig.times_raised(ids[0]);
+    }
     rig.steps(10);
-    assert_eq!(rig.times_raised(ids[0]), 1);
+    assert_eq!(raised + rig.times_raised(ids[0]), 1);
     assert_eq!(rig.times_raised(ids[1]), 0);
     assert_eq!(name_in_main(&rig), None, "it is open once");
     assert!(rig.windows.is_focused(ids[0], STEPS_LABEL));

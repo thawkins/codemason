@@ -53,7 +53,7 @@ fn test_permission_from_namespaced_nonstandard_stays_custom() {
         "github:write",
         "gitlab:write",
         "trigger:write",
-        "cron:write",
+        "scheduled:write",
         "storage:write",
         "spec:write",
         "codeindex:write",

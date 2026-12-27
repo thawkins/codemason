@@ -3,9 +3,9 @@
 //!
 //! The focused per-command suites (`test_slash_commands.rs`,
 //! `test_slash_config_write.rs`, `test_slash_session.rs`, ...) exercise the
-//! empty / no-data paths of `/cron`, `/alog`, `/editlog`, `/triggers`,
+//! empty / no-data paths of `/scheduled`, `/alog`, `/editlog`, `/triggers`,
 //! `/bug-report`, `/doctor`, `/github`, `/gitlab` and `/i18n`.
-//! This target seeds real state (cron rows, an activity-log run, edit-log
+//! This target seeds real state (scheduled jobs, an activity-log run, edit-log
 //! JSONL, trigger rules) into an isolated tempdir project and drives the
 //! populated render branches through the public
 //! `App::execute_slash_command` entry point.
@@ -62,8 +62,8 @@ fn write_jsonl(temp: &tempfile::TempDir, rel: &str, lines: &[&str]) {
     std::fs::write(&path, body).expect("write jsonl");
 }
 
-/// An in-memory cron event with the given id / enabled flag.
-fn cron_event(id: &str, enabled: bool) -> AppJob {
+/// A job of the app with the given id / enabled flag.
+fn app_job(id: &str, enabled: bool) -> AppJob {
     AppJob {
         enabled,
         ..AppJob::new(
@@ -78,7 +78,7 @@ fn cron_event(id: &str, enabled: bool) -> AppJob {
     }
 }
 
-/// Stores an ended run of each event id in `runs`.
+/// Stores an ended run of each job id in `runs`.
 fn store_runs(app: &App, runs: &[(&str, RunOutcome)]) {
     let owner = codemason_storage::RunOwner {
         token: "engine",
@@ -241,38 +241,38 @@ async fn editlog_analyse_no_failures_reports_clean() {
 }
 
 // ---------------------------------------------------------------------------
-// /cron list + /cron log
+// /scheduled list + /scheduled log
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn cron_list_with_events_renders_table() {
+async fn scheduled_list_with_jobs_renders_table() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.storage
-        .insert_app_job(&cron_event("nightly", true))
-        .expect("insert event");
+        .insert_app_job(&app_job("nightly", true))
+        .expect("insert job");
     app.storage
-        .insert_app_job(&cron_event("paused", false))
-        .expect("insert event");
+        .insert_app_job(&app_job("paused", false))
+        .expect("insert job");
 
-    app.execute_slash_command("/cron list").await;
+    app.execute_slash_command("/scheduled list").await;
 
-    assert_eq!(app.status, "cron: list");
+    assert_eq!(app.status, "scheduled: list");
     let msg = last_message(&app);
-    assert!(msg.contains("Scheduled Events"), "header: {msg}");
+    assert!(msg.contains("Scheduled Jobs"), "header: {msg}");
     assert!(msg.contains("nightly"), "id column: {msg}");
     assert!(msg.contains("paused"), "second row: {msg}");
 }
 
 #[tokio::test]
-async fn cron_list_empty_reports_empty() {
+async fn scheduled_list_empty_reports_empty() {
     let (_g, _e, _t, mut app) = isolated_app();
-    app.execute_slash_command("/cron list").await;
-    assert_eq!(app.status, "cron: list empty");
-    assert!(last_message(&app).contains("No scheduled events"));
+    app.execute_slash_command("/scheduled list").await;
+    assert_eq!(app.status, "scheduled: list empty");
+    assert!(last_message(&app).contains("No scheduled jobs"));
 }
 
 #[tokio::test]
-async fn cron_log_with_entries_renders_log_table() {
+async fn scheduled_log_with_entries_renders_log_table() {
     let (_g, _e, _t, mut app) = isolated_app();
     store_runs(
         &app,
@@ -284,38 +284,35 @@ async fn cron_log_with_entries_renders_log_table() {
         ],
     );
 
-    app.execute_slash_command("/cron log").await;
+    app.execute_slash_command("/scheduled log").await;
 
-    assert_eq!(app.status, "cron: log");
+    assert_eq!(app.status, "scheduled: log");
     let msg = last_message(&app);
     assert!(msg.contains("Execution Log"), "header: {msg}");
     assert!(msg.contains("evt1") && msg.contains("evt4"), "rows: {msg}");
 }
 
 #[tokio::test]
-async fn cron_log_filtered_by_event_id() {
+async fn scheduled_log_filtered_by_job_id() {
     let (_g, _e, _t, mut app) = isolated_app();
     store_runs(
         &app,
         &[("keep", RunOutcome::Success), ("drop", RunOutcome::Success)],
     );
 
-    app.execute_slash_command("/cron log keep").await;
+    app.execute_slash_command("/scheduled log keep").await;
 
-    assert_eq!(app.status, "cron: log");
+    assert_eq!(app.status, "scheduled: log");
     let msg = last_message(&app);
-    assert!(msg.contains("keep"), "kept event: {msg}");
-    assert!(
-        !msg.contains("drop"),
-        "filtered event must be absent: {msg}"
-    );
+    assert!(msg.contains("keep"), "kept job: {msg}");
+    assert!(!msg.contains("drop"), "filtered job must be absent: {msg}");
 }
 
 #[tokio::test]
-async fn cron_log_empty_reports_empty() {
+async fn scheduled_log_empty_reports_empty() {
     let (_g, _e, _t, mut app) = isolated_app();
-    app.execute_slash_command("/cron log").await;
-    assert_eq!(app.status, "cron: log empty");
+    app.execute_slash_command("/scheduled log").await;
+    assert_eq!(app.status, "scheduled: log empty");
     assert!(last_message(&app).contains("No execution log entries"));
 }
 

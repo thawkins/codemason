@@ -19,7 +19,7 @@ use codemason_agent::scheduled::{
 };
 use codemason_agent::storage::Storage;
 use codemason_agent::task::TaskStatus;
-use codemason_config::{AutomationConfig, Config};
+use codemason_config::{Config, ScheduledConfig};
 use codemason_storage::{AppJobClaim, ClaimOutcome, RunOwner, SessionCheckout, SessionKind};
 use codemason_types::{AppJob, JobSource, RunOutcome, RunTrigger, ScheduledRun};
 
@@ -64,7 +64,7 @@ impl World {
 
     /// A new process in `folder` with the JSON config `config`.
     fn process_with(&self, folder: &Path, config: &str) -> Process {
-        let source = ConfigSource::Fixed(AutomationConfig::default());
+        let source = ConfigSource::Fixed(ScheduledConfig::default());
         let config = serde_json::from_str(config).expect("config JSON");
         self.process_from(folder, source, config)
     }
@@ -234,7 +234,7 @@ fn a_job_that_breaks_a_rule_is_refused() {
         (
             taken,
             format!(
-                "A scheduled run named `taken` already exists (in {}).",
+                "A scheduled job named `taken` already exists (in {}).",
                 stored(world.a.path())
             ),
         ),
@@ -276,7 +276,7 @@ async fn two_engines_start_a_due_app_job_once() {
 
 #[tokio::test]
 async fn app_jobs_run_while_config_jobs_are_off() {
-    let off = AutomationConfig {
+    let off = ScheduledConfig {
         enabled: false,
         ..config_with(vec![scheduled_fixture::definition("hook")])
     };
@@ -550,7 +550,7 @@ async fn a_finished_one_shot_cannot_be_resumed() {
     let unknown = set_app_job_enabled(&world.storage, "nope", true, now);
     assert_eq!(
         unknown.expect_err("unknown").to_string(),
-        "No scheduled run is named `nope`."
+        "No scheduled job is named `nope`."
     );
 }
 
@@ -817,7 +817,11 @@ async fn a_restarting_job_starts_empty() {
     assert!(requests[0].contains("prompt of report"));
     assert!(requests[1].contains("second prompt"));
     assert!(!requests[1].contains("prompt of report"), "{}", requests[1]);
-    assert!(!requests[1].contains("automation done"), "{}", requests[1]);
+    assert!(
+        !requests[1].contains("scheduled work done"),
+        "{}",
+        requests[1]
+    );
     let unread = world.storage.unread_session_ids().expect("unread");
     assert!(!unread.contains(&session));
     let mut of_the_run = Vec::new();
@@ -846,7 +850,11 @@ async fn a_continuing_job_keeps_its_history() {
 
     assert_eq!(outcomes(&runs), [SUCCESS, SUCCESS]);
     let requests = world.script.requests();
-    assert!(requests[1].contains("automation done"), "{}", requests[1]);
+    assert!(
+        requests[1].contains("scheduled work done"),
+        "{}",
+        requests[1]
+    );
 }
 
 #[tokio::test]

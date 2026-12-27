@@ -1,6 +1,6 @@
-//! Stateful loop cron mode - cross-run state and triage inbox tag protocol.
+//! Stateful mode of scheduled jobs - cross-run state and triage inbox tag protocol.
 //!
-//! Implements FR-004 of the pie-gap spec: when a cron job is created with the
+//! Implements FR-004 of the pie-gap spec: when a scheduled job is created with the
 //! `--stateful` flag, the system maintains a cross-run state file and parses
 //! `<loop-state>` / `<inbox>` output protocol tags from the sub-agent's
 //! response.
@@ -28,7 +28,7 @@
 //! ```text
 //! <data_dir>/log/inbox/inbox.jsonl
 //! ```
-//! This file is shared across all sessions and all stateful cron events.
+//! This file is shared across all sessions and all stateful scheduled jobs.
 //!
 //! [`InboxEntry::MAX_PER_RUN`]: crate::loop_state::InboxEntry::MAX_PER_RUN
 //! [`InboxEntry::MAX_CHARS`]: crate::loop_state::InboxEntry::MAX_CHARS
@@ -57,7 +57,7 @@ pub const INBOX_MAX_PER_RUN: usize = 16;
 
 // -- Types -------------------------------------------------------------
 
-/// The cross-run state for a stateful cron event.
+/// The cross-run state for a stateful scheduled job.
 ///
 /// Stored as plain text at `<data_dir>/loop-state/<event_id>.txt`.
 /// Content is capped at [`LOOP_STATE_MAX_CHARS`] characters.
@@ -116,7 +116,7 @@ impl LoopState {
 pub struct InboxEntry {
     /// Unique identifier (UUID).
     pub id: String,
-    /// The cron event ID that produced this finding.
+    /// The ID of the scheduled job that produced this finding.
     pub source_event_id: String,
     /// The finding content (capped at [`INBOX_ENTRY_MAX_CHARS`] chars).
     pub content: String,
@@ -437,7 +437,7 @@ pub fn strip_tags(output: &str) -> String {
 
 // -- Helpers ------------------------------------------------------------
 
-/// Compute the file path for a cron event's loop state.
+/// Compute the file path for a scheduled job's loop state.
 fn loop_state_path(data_dir: &Path, event_id: &str) -> PathBuf {
     data_dir.join("loop-state").join(format!("{event_id}.txt"))
 }
@@ -445,7 +445,7 @@ fn loop_state_path(data_dir: &Path, event_id: &str) -> PathBuf {
 /// Compute the file path for the global inbox JSONL file.
 ///
 /// The inbox lives at `<data_dir>/log/inbox/inbox.jsonl`, keeping it separate
-/// from the cron execution logs in `<data_dir>/log/`.
+/// from the execution logs of scheduled jobs in `<data_dir>/log/`.
 fn inbox_path(data_dir: &Path) -> PathBuf {
     data_dir.join("log").join("inbox").join("inbox.jsonl")
 }
@@ -453,7 +453,7 @@ fn inbox_path(data_dir: &Path) -> PathBuf {
 /// Acquire an exclusive advisory `flock` on the inbox's companion lock file.
 ///
 /// Every inbox mutation (append, status update, clear) holds this lock, so a
-/// read-modify-write cannot drop an entry appended by another session or cron
+/// read-modify-write cannot drop an entry appended by another session or scheduled
 /// run. The lock lives beside the inbox and is created with its directory.
 fn acquire_inbox_lock(data_dir: &Path) -> std::io::Result<File> {
     let path = inbox_path(data_dir);

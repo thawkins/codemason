@@ -13,7 +13,7 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use codemason_storage::Storage;
 use codemason_types::AppJob;
-use codemason_types::cron::{CRON_ID_MAX_LEN, ScheduleParseError, valid_cron_id};
+use codemason_types::schedule::{JOB_ID_MAX_LEN, ScheduleParseError, valid_job_id};
 
 use super::job::canonical;
 
@@ -39,7 +39,7 @@ pub struct NewAppJob<'a> {
 pub enum AppJobError {
     /// The id cannot be used.
     #[error(
-        "`{0}` is not a usable name: use letters, digits, - _ or . (at most {CRON_ID_MAX_LEN} \
+        "`{0}` is not a usable name: use letters, digits, - _ or . (at most {JOB_ID_MAX_LEN} \
          characters)"
     )]
     BadId(String),
@@ -58,7 +58,7 @@ pub enum AppJobError {
         reason: String,
     },
     /// Another job has this id.
-    #[error("A scheduled run named `{id}` already exists (in {folder}).")]
+    #[error("A scheduled job named `{id}` already exists (in {folder}).")]
     Taken {
         /// The id.
         id: String,
@@ -66,7 +66,7 @@ pub enum AppJobError {
         folder: String,
     },
     /// No job has this id.
-    #[error("No scheduled run is named `{0}`.")]
+    #[error("No scheduled job is named `{0}`.")]
     Unknown(String),
     /// The only time of this one-shot has passed.
     #[error("The time of `{0}` has passed. Add it again with a new time.")]
@@ -87,7 +87,7 @@ pub fn add_app_job(
     now: DateTime<Utc>,
 ) -> Result<AppJob, AppJobError> {
     let id = new.id.trim();
-    if !valid_cron_id(id) {
+    if !valid_job_id(id) {
         return Err(AppJobError::BadId(id.to_string()));
     }
     let prompt = new.prompt.trim();

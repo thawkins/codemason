@@ -460,3 +460,26 @@ fn version_28_database_gains_the_tables() {
         .unwrap();
     assert!(start(&storage, "r1", RunTrigger::Manual));
 }
+
+#[test]
+fn the_newest_runs_are_listed_of_one_source_or_of_both() {
+    let storage = Storage::open_in_memory().unwrap();
+    for (id, source, seconds) in [
+        ("old", JobSource::App, 1),
+        ("config", JobSource::Config, 2),
+        ("new", JobSource::App, 3),
+    ] {
+        let mut run = run(id, RunTrigger::Webhook);
+        run.source = source;
+        run.started_at = at(seconds);
+        assert!(storage.start_scheduled_run(&run, owner("a")).unwrap());
+    }
+    let ids = |source, limit| -> Vec<String> {
+        let runs = storage.list_recent_runs(source, limit).unwrap();
+        runs.into_iter().map(|run| run.id).collect()
+    };
+    assert_eq!(ids(None, 10), ["new", "config", "old"]);
+    assert_eq!(ids(None, 2), ["new", "config"]);
+    assert_eq!(ids(Some(JobSource::App), 10), ["new", "old"]);
+    assert_eq!(ids(Some(JobSource::Config), 10), ["config"]);
+}
