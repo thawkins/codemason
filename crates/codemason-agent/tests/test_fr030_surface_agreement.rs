@@ -354,8 +354,14 @@ fn test_the_registry_names_match_the_recorded_after_rename_digest() {
     //
     // Recomputed for the 159-name surface with `load_tools` (spec
     // `metatoolspec` FR-006); `220d6995...` was the 158-name digest.
+    //
+    // Recomputed when the five tools of scheduled jobs got their new names:
+    // `scheduled_add`, `scheduled_disable`, `scheduled_enable`, `scheduled_list`
+    // and `scheduled_remove`. `2d94cb66...` was the digest before. With the
+    // former prefix put back the list still gives that value, so no other name
+    // changed.
     const AFTER_RENAME_DIGEST: &str =
-        "2d94cb666b43a8a87b58e112016469a8efcc2e725724603959eb5a1b4c55c261";
+        "6cc61c997a33b4103ec8dd4fbbb19ce2ee199a58df5d252462474d3a75881878";
     assert_eq!(
         names_digest(&names),
         AFTER_RENAME_DIGEST,

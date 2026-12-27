@@ -258,6 +258,11 @@ in-process SHA-256 written into the probe, and Python's `hashlib` over the
 probe's own output) and the two agree, so the list and the digest are not each
 other's only witness.
 
+**Note added 2026-12-27:** the values above are for the 148 names of that time. Tools
+were added since, and the five `cron_*` tools are now named `scheduled_*`. The current
+digest and the reason for each change are in
+`crates/codemason-agent/tests/test_fr030_surface_agreement.rs`.
+
 ### 3.2 Properties of the before-list T-037 can assert cheaply
 
 Measured, not assumed:
