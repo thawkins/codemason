@@ -626,6 +626,40 @@ async fn no_run_starts_while_another_file_is_opened() {
     assert_eq!(f.app.storage.workflow_runs(9).expect("runs").len(), 1);
 }
 
+/// Nothing is opened any more, but why a save failed still counts.
+#[tokio::test]
+async fn the_main_tab_does_not_say_that_a_dropped_file_is_being_opened() {
+    for save_fails in [false, true] {
+        let mut f = Fixture::new();
+        f.save(&named("third"));
+        let id = f.window_with("flow").await;
+        if save_fails {
+            std::fs::remove_file(f.path("flow")).expect("remove");
+            std::fs::create_dir(f.path("flow")).expect("folder");
+            within(&mut f.app, id, App::save_workflow);
+            f.finish(Some(id)).await;
+        }
+        within(&mut f.app, id, |app| {
+            app.edit_workflow("third".to_string());
+            if !save_fails {
+                app.run_edited_workflow();
+            }
+            let error = app.workflow_editor.error.as_deref().unwrap_or_default();
+            assert_eq!(error == "Another workflow is being opened", !save_fails);
+        });
+        let closing = f.app.close_workflow_window(id);
+        assert_eq!(closing, WorkflowClosing::BackInMain);
+        f.settle().await;
+        assert_eq!(name(&f.app), Some("flow"));
+        let error = f.app.workflow_editor.error.as_deref();
+        if save_fails {
+            assert!(error.is_some_and(|why| why.contains("not a regular file")));
+        } else {
+            assert_eq!(error, None);
+        }
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_new_file_in_a_linked_folder_is_the_same_file() {

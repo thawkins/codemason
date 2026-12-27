@@ -382,6 +382,8 @@ impl WorkflowEditor {
             self.work = None;
             // That was agreed to for the file that is not opened now.
             self.discarded = None;
+            // It would be cleared when the file is there.
+            self.error.take_if(|why| why == OPENING);
         }
         // It comes into view there, which starts what is due.
         self.shown = false;
