@@ -947,7 +947,8 @@ impl KeyRouter {
     ///   typed a character is left to the prompt instead, as a terminal does
     ///   unless Option is set to act as Meta.
     /// - Off macOS, any other Alt press without Ctrl that typed text has its
-    ///   text dropped and is not forwarded (a `Text` that is not the press's
+    ///   text dropped, runs the action it is bound to, if any, and is not
+    ///   forwarded (a `Text` that is not the press's
     ///   own is never dropped): app-core ignores an unbound
     ///   Alt+character, so the prompt does not type it either. Ctrl+Alt
     ///   (AltGr on Windows) and Linux AltGr (reported without Alt) still type.
@@ -1008,6 +1009,9 @@ impl KeyRouter {
             typing,
             ..Active::NONE
         };
+        if typing && !platform.is_mac() {
+            drop_alt_text(&mut input.events);
+        }
         let hits = self.dispatcher.dispatch(input, &self.keymap, &active);
         let mut keys: Vec<KeyInput> = leader_keys;
         for hit in &hits {
@@ -1133,18 +1137,7 @@ impl KeyRouter {
                 if platform.is_mac() && next_text.is_some() {
                     continue;
                 }
-                if typed_text {
-                    drop[i + 1] = true;
-                }
                 keys.push(key);
-                continue;
-            }
-            // App-core ignores an unbound Alt+character, so off macOS the
-            // prompt does not type it either. It is not forwarded (app-core
-            // would drop it). Ctrl+Alt (AltGr on Windows) and Linux AltGr
-            // (reported without Alt) still type.
-            if typing && typed_text && !platform.is_mac() && is_plain_alt(key) {
-                drop[i + 1] = true;
                 continue;
             }
             if typing && (typed_text || !forwards_while_typing(key)) {
@@ -1170,6 +1163,23 @@ impl KeyRouter {
         keys.extend(raw.into_iter().filter(|k| !self.moved_keys.contains(k)));
         keys
     }
+}
+
+/// Drop the text that the Alt presses in `events` typed, for a focused text field off macOS.
+///
+/// Before the dispatcher sees them: it leaves a press with text of its own to the field, so
+/// an Alt chord would not run its action. App-core ignores an unbound Alt+character, so the
+/// field does not type that either. Ctrl+Alt (AltGr on Windows) and Linux AltGr (reported
+/// without Alt) still type.
+fn drop_alt_text(events: &mut Vec<egui::Event>) {
+    let mut alt_key = None;
+    events.retain(|event| {
+        let pressed = std::mem::replace(
+            &mut alt_key,
+            to_key_input(event).filter(|key| is_plain_alt(*key)),
+        );
+        !matches!((pressed, event), (Some(key), egui::Event::Text(text)) if is_key_text(key, text))
+    });
 }
 
 /// Whether an event is a key press or text. (A pointer event has already

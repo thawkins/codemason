@@ -58,6 +58,9 @@
   stays visible; the next one starts the blinking again.
 - The GUI quick start and the page of `/autopilot` give the time limit of `Alt+O` as it is:
   5000 seconds, not 1800.
+- On Linux, `Alt+1` and `Alt+2` go to the transcript and the workflow while the prompt has the
+  keyboard, and so does every other `Alt` key with a character that `gui-keys.json` binds.
+  They did nothing there, because the character counted as typed.
 - When the X display goes away, the app ends as when its window is closed: it saves the
   input history and the layout, stops the MCP servers and says in one line that the
   connection to the display was lost. Before, it ended with a panic report or without
