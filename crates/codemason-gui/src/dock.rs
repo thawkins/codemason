@@ -22,6 +22,8 @@
 //! beside the sessions sidebar ([`PaneId::LEFT_TABS`], pinned by
 //! [`pin_left_tabs`]): the dock's chrome neither closes, moves nor floats
 //! them, and [`pane_wanted`] keeps them present whenever the sidebar is.
+//! The sidebar's own tab stays too: moving it would take the whole column along. A
+//! column that an older version let float is docked again when the layout is loaded.
 //! Their flags pick the group's front tab rather than its membership, so
 //! `Alt+C`, `Alt+L`, `Alt+I`, `Alt+M` and `Alt+X` bring one to the
 //! front instead of displacing the others, and the shell turns the panel they
@@ -54,7 +56,7 @@ use anyhow::Context;
 use codemason_app_core::app::App;
 use codemason_app_core::input_event::KeyInput;
 use craft_ui::docking::{
-    Action, DockError, Layout, Location, Node, PanelState, Permissions, Placement,
+    Action, DockError, Layout, Location, Node, PanelState, Permissions, Placement, Target, Zone,
 };
 use craft_ui::layout::{SplitAxis, SplitSize};
 use serde::{Deserialize, Serialize};
@@ -142,7 +144,8 @@ impl PaneId {
     /// The workflow cannot be closed either, but moved. The Context, log, tasks,
     /// memory and Auto-fix panes are fixed tabs beside the sessions sidebar
     /// ([`Self::LEFT_TABS`]): they stay in their group and cannot be closed,
-    /// moved or floated, but they take tabs and splits. Every other pane takes
+    /// moved or floated, but they take tabs and splits. The sidebar cannot be moved or
+    /// floated either, because those tabs would follow it. Every other pane takes
     /// craft-ui's defaults.
     ///
     /// # Returns
@@ -171,7 +174,12 @@ impl PaneId {
                 accepts_tabs: true,
                 accepts_splits: true,
             },
-            Self::Sessions | Self::Queue | Self::Diff => Permissions::default(),
+            Self::Sessions => Permissions {
+                movable: false,
+                floatable: false,
+                ..Permissions::default()
+            },
+            Self::Queue | Self::Diff => Permissions::default(),
         }
     }
 
@@ -197,14 +205,18 @@ impl PaneId {
     ///
     /// # Returns
     ///
-    /// `true` for the diff and the fixed tabs of the left column.
+    /// `true` for the diff and the tabs of the left column.
     #[must_use]
     pub const fn can_tear_off(self) -> bool {
         match self {
-            Self::Diff | Self::Context | Self::Autofix | Self::Log | Self::Tasks | Self::Memory => {
-                true
-            }
-            Self::Messages | Self::Workflow | Self::Prompt | Self::Sessions | Self::Queue => false,
+            Self::Diff
+            | Self::Sessions
+            | Self::Context
+            | Self::Autofix
+            | Self::Log
+            | Self::Tasks
+            | Self::Memory => true,
+            Self::Messages | Self::Workflow | Self::Prompt | Self::Queue => false,
         }
     }
 
@@ -222,14 +234,14 @@ impl PaneId {
     }
 
     /// Whether the pane has a tab that cannot be moved in the main window: the
-    /// transcript and the fixed tabs of the left column.
+    /// transcript, the sessions sidebar and the fixed tabs beside it.
     ///
     /// # Returns
     ///
     /// `true` for a tab that can only be let go outside.
     #[must_use]
     pub const fn is_fixed_tab(self) -> bool {
-        matches!(self, Self::Messages) || self.is_left_tab()
+        matches!(self, Self::Messages | Self::Sessions) || self.is_left_tab()
     }
 
     /// The fixed tabs of the left column, after the sessions sidebar, in tab
@@ -559,6 +571,10 @@ fn split(
     }
 }
 
+/// The width of the left column in the default layout: enough for its tabs at
+/// craft-ui's minimum width.
+const LEFT_COLUMN: SplitSize = SplitSize::Ratio(0.28);
+
 /// Build the layout a first launch (or an unreadable layout file) uses.
 ///
 /// The sessions sidebar and the six fixed tabs beside it
@@ -586,14 +602,47 @@ pub fn default_layout() -> Layout<PaneId> {
     let right = tabs(vec![PaneId::Queue, PaneId::Diff]);
     let main = split(SplitAxis::Horizontal, SplitSize::Ratio(0.75), centre, right);
     Layout {
-        root: Some(split(
-            SplitAxis::Horizontal,
-            SplitSize::Ratio(0.28),
-            left,
-            main,
-        )),
+        root: Some(split(SplitAxis::Horizontal, LEFT_COLUMN, left, main)),
         floating: Vec::new(),
     }
+}
+
+/// Put a floating sessions sidebar back at the left edge, with the tabs beside it.
+/// Older versions let it float, and nothing there could dock it again. A hidden pane
+/// of the left column forgets a floating place.
+///
+/// # Arguments
+///
+/// * `layout` - the layout to change.
+/// * `hidden` - the remembered locations of hidden panes.
+///
+/// # Errors
+///
+/// Returns the [`DockError`] craft-ui reports for the move.
+fn dock_floating_sidebar(
+    layout: &mut Layout<PaneId>,
+    hidden: &mut HiddenPanes,
+) -> Result<(), DockError> {
+    const SIDEBAR: PaneId = PaneId::Sessions;
+    hidden.retain(|pane, place| {
+        !(*pane == SIDEBAR || pane.is_left_tab()) || place.floating.is_none()
+    });
+    let mut windows = layout.floating.iter();
+    if !windows.any(|window| window.contains(&SIDEBAR)) {
+        return Ok(());
+    }
+    layout.apply(Action::MoveGroup {
+        panel: SIDEBAR,
+        to: Target::At {
+            anchor: PaneId::Messages,
+            placement: Placement::Edge(Zone::Left),
+        },
+    })?;
+    // The move has split the root, with the column first.
+    if let Some(Node::Split { size, .. }) = &mut layout.root {
+        *size = LEFT_COLUMN;
+    }
+    Ok(())
 }
 
 /// Pin the fixed tabs of the left column into the sessions sidebar's tab
@@ -841,6 +890,54 @@ pub fn toggle_pane(
         }
     }
     open_default(layout, pane)
+}
+
+/// Whether `pane` floats over the others in the main window.
+///
+/// # Arguments
+///
+/// * `layout` - the layout.
+/// * `pane` - the pane.
+#[must_use]
+pub fn is_floating(layout: &Layout<PaneId>, pane: PaneId) -> bool {
+    layout.floating.iter().any(|window| window.contains(&pane))
+}
+
+/// Dock a floating pane again, in front of its tab group. Nothing happens for one that
+/// does not float.
+///
+/// # Arguments
+///
+/// * `layout` - the layout to change.
+/// * `pane` - the pane.
+/// * `place` - where it was docked before. Without it, or when what was beside it is
+///   not docked any more, the pane goes where [`default_layout`] has it.
+///
+/// # Returns
+///
+/// Whether the layout changed.
+///
+/// # Errors
+///
+/// Returns the [`DockError`] craft-ui reports; `layout` is then unchanged.
+pub fn dock_floating(
+    layout: &mut Layout<PaneId>,
+    pane: PaneId,
+    place: Option<Location<PaneId>>,
+) -> Result<bool, DockError> {
+    if !is_floating(layout, pane) {
+        return Ok(false);
+    }
+    let is_docked = |other: &PaneId| !is_floating(layout, *other);
+    let place = place
+        .filter(|it| it.floating.is_none() && it.anchor.iter().chain(&it.sibling).all(is_docked));
+    let mut docked = layout.clone();
+    docked.apply(Action::Close { panel: pane })?;
+    let mut hidden: HiddenPanes = place.map(|it| (pane, it)).into_iter().collect();
+    toggle_pane(&mut docked, &mut hidden, pane)?;
+    docked.apply(Action::Activate { panel: pane })?;
+    *layout = docked;
+    Ok(true)
 }
 
 /// The layout and the hidden places as they are once `away`, panes in windows of
@@ -1091,6 +1188,10 @@ pub fn load_dock(path: &Path) -> (Layout<PaneId>, HiddenPanes) {
                 && let Err(err) = place_workflow_tab(&mut layout, &mut hidden)
             {
                 tracing::warn!(%err, "cannot place the workflow tab; using default");
+                return (default_layout(), HiddenPanes::new());
+            }
+            if let Err(err) = dock_floating_sidebar(&mut layout, &mut hidden) {
+                tracing::warn!(%err, "cannot dock the floating sidebar; using default");
                 return (default_layout(), HiddenPanes::new());
             }
             if let Err(err) = pin_left_tabs(&mut layout, &mut hidden) {

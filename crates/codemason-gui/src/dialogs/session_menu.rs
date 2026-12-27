@@ -27,7 +27,7 @@
 use codemason_app_core::app::App;
 use codemason_app_core::input_event::Key;
 use codemason_app_core::session_menu::SessionMenu;
-use egui::{Color32, CornerRadius, Id, Pos2, Rect, Role, Sense, Vec2, WidgetInfo};
+use egui::{Color32, CornerRadius, Id, Pos2, Rect, Role, Sense, Vec2, ViewportId, WidgetInfo};
 
 use super::{plain, send_key};
 use crate::icons::Icon;
@@ -69,6 +69,23 @@ fn anchor_id() -> Id {
 /// keyboard opens.
 fn row_anchor_id() -> Id {
     Id::unique("codemason_session_menu_row_anchor")
+}
+
+/// The window that has drawn the session list last.
+fn home_id() -> Id {
+    Id::unique("codemason_session_menu_home")
+}
+
+/// Record that the window being drawn has the session list, whose menu opens there.
+pub(crate) fn note_home(ctx: &egui::Context) {
+    let window = ctx.viewport_id();
+    ctx.data_mut(|d| d.insert_temp(home_id(), window));
+}
+
+/// The window with the session list: the main one, unless the list has its own.
+pub(crate) fn home(ctx: &egui::Context) -> ViewportId {
+    ctx.data(|d| d.get_temp(home_id()))
+        .unwrap_or(ViewportId::ROOT)
 }
 
 /// Record that the menu was opened by a right-click at `pos`.

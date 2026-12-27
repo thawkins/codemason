@@ -113,7 +113,7 @@ fn the_menu_moves_what_the_workflow_tab_shows_out() {
 #[test]
 fn a_fixed_tab_has_a_menu_with_one_entry() {
     let mut rig = rig();
-    for pane in PaneId::LEFT_TABS {
+    for pane in std::iter::once(PaneId::Sessions).chain(PaneId::LEFT_TABS) {
         right_click(&mut rig, pane);
         assert_eq!(menu_items(&rig), 1, "{pane:?}");
         assert!(!has_stock_menu(&rig), "{pane:?}");
@@ -123,15 +123,6 @@ fn a_fixed_tab_has_a_menu_with_one_entry() {
         assert!(!is_open(&rig), "{pane:?}: the menu is closed");
         rig.close_window(pane);
     }
-}
-
-#[test]
-fn sessions_have_no_such_entry() {
-    let mut rig = rig();
-    right_click(&mut rig, PaneId::Sessions);
-    assert!(!is_open(&rig));
-    assert_eq!(menu_items(&rig), 0);
-    assert!(!has_stock_menu(&rig));
 }
 
 #[test]
@@ -278,11 +269,6 @@ fn a_press_elsewhere_closes_the_menu() {
     focus_prompt(&mut rig);
     assert!(!is_open(&rig), "a press in the prompt");
 
-    // A right-click on the strip never reaches egui.
-    right_click(&mut rig, PaneId::Log);
-    right_click(&mut rig, PaneId::Sessions);
-    assert!(!is_open(&rig), "a right-click on a tab without a menu");
-
     // On another tab it opens the menu of that one. The menu covers those to
     // the right.
     right_click(&mut rig, PaneId::Log);
@@ -318,7 +304,7 @@ fn only_one_menu_is_open() {
         assert!(has_stock_menu(&rig));
         right_click(&mut rig, other);
         assert!(!has_stock_menu(&rig), "{other:?}");
-        assert_eq!(is_open(&rig), other == PaneId::Log, "{other:?}");
+        assert!(is_open(&rig), "{other:?}");
     }
 }
 
@@ -568,11 +554,6 @@ fn the_label_shows_only_outside() {
         frame(&mut rig, [Event::PointerMoved(inside)]);
         assert!(!has_drag_label(&rig), "{pane:?}");
     }
-
-    // A tab that must stay in the main window.
-    let mut rig = rig();
-    drag(&mut rig, PaneId::Sessions, OUTSIDE);
-    assert!(!has_drag_label(&rig));
 }
 
 #[test]
@@ -890,9 +871,30 @@ fn a_fixed_group_has_no_entry_to_move_it() {
 }
 
 #[test]
-fn a_floating_sidebar_stays_fixed() {
-    let mut layout_before = beside();
-    layout_before
+fn the_sidebar_cannot_be_floated() {
+    let mut rig = rig();
+    let before = layout(&rig);
+    let to = pos2(700.0, 300.0);
+    for modifiers in [Modifiers::NONE, CTRL] {
+        frame(&mut rig, [Event::ModifiersChanged(modifiers)]);
+        drag(&mut rig, PaneId::Sessions, to);
+        let release = Event::PointerButton {
+            pos: to,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers,
+        };
+        frame(&mut rig, [release]);
+        rig.steps(3);
+        assert_eq!(layout(&rig), before, "{modifiers:?}");
+        assert_eq!(rig.windows.open(), [], "{modifiers:?}");
+    }
+}
+
+#[test]
+fn a_sidebar_that_was_saved_floating_is_docked() {
+    let mut floating = default_layout();
+    floating
         .apply(Action::MoveGroup {
             panel: PaneId::Sessions,
             to: craft_ui::docking::Target::Float {
@@ -900,16 +902,81 @@ fn a_floating_sidebar_stays_fixed() {
             },
         })
         .expect("float");
-    let mut rig = rig_with(&layout_before);
+    let docked = layout(&rig());
+    assert_eq!(layout(&rig_with(&floating)), docked);
+}
+
+#[test]
+fn sessions_can_be_dragged_out_and_the_others_stay() {
+    let mut rig = rig();
     let before = layout(&rig);
-    assert_eq!(before.floating.len(), 1);
-    // By its title bar, and by its corner.
-    for from in [pos2(500.0, 210.0), pos2(799.0, 599.0)] {
-        let to = from + vec2(60.0, 60.0);
-        drag_from(&mut rig, from, to);
-        frame(&mut rig, [button(to, false)]);
-        assert_eq!(layout(&rig), before, "{from}");
+    drag(&mut rig, PaneId::Sessions, OUTSIDE);
+    assert!(has_drag_label(&rig));
+    frame(&mut rig, [button(OUTSIDE, false)]);
+    rig.steps(3);
+    assert_eq!(rig.windows.open(), [viewport_id(PaneId::Sessions)]);
+    assert!(!rig.is_docked(PaneId::Sessions));
+    for pane in PaneId::LEFT_TABS {
+        assert!(rig.is_docked(pane), "{pane:?}");
     }
+    assert_eq!(layout(&rig).floating, []);
+    rig.close_window(PaneId::Sessions);
+    assert_eq!(layout(&rig), before);
+}
+
+// ------------------------------------------------- a pane that floats inside
+
+/// The close button of a floating pane window.
+const CLOSE_FLOATING: &str = "Close panel window";
+
+#[test]
+fn closing_a_floating_window_docks_what_is_in_it() {
+    for start in [default_layout(), beside()] {
+        for pane in [PaneId::Workflow, PaneId::Diff] {
+            let mut rig = rig_with(&start);
+            frame(&mut rig, [Event::ModifiersChanged(CTRL)]);
+            let to = pos2(700.0, 400.0);
+            drag(&mut rig, pane, to);
+            let place = rig.place_of(pane);
+            let release = Event::PointerButton {
+                pos: to,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: CTRL,
+            };
+            frame(&mut rig, [release]);
+            frame(&mut rig, [Event::ModifiersChanged(Modifiers::NONE)]);
+            rig.steps(3);
+            assert_eq!(layout(&rig).floating.len(), 1, "{pane:?}");
+
+            rig.harness.get_by_label(CLOSE_FLOATING).click();
+            rig.steps(5);
+            assert_eq!(layout(&rig).floating, [], "{pane:?}");
+            assert_eq!(rig.place_of(pane), place, "{pane:?}");
+            assert_eq!(rig.state_of(pane), PanelState::Front, "{pane:?}");
+        }
+    }
+}
+
+#[test]
+fn a_window_that_was_saved_floating_can_be_closed_too() {
+    let mut both = default_layout();
+    let rect = [300.0, 200.0, 500.0, 400.0];
+    let panel = PaneId::Workflow;
+    both.apply(Action::Float { panel, rect }).expect("float");
+    both.apply(Action::Move {
+        panel: PaneId::Diff,
+        anchor: panel,
+        placement: craft_ui::docking::Placement::Tab { before: None },
+    })
+    .expect("join");
+    let mut rig = rig_with(&both);
+    assert_eq!(layout(&rig).floating.len(), 1);
+    rig.harness.get_by_label(CLOSE_FLOATING).click();
+    rig.steps(5);
+    assert_eq!(layout(&rig).floating, []);
+    assert!(rig.is_docked(PaneId::Workflow) && rig.is_docked(PaneId::Diff));
+    assert!(rig.app().diff_pane.shown, "the diff stays open");
 }
 
 // ------------------------------------------------------------- the transcript

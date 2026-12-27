@@ -15,6 +15,7 @@ use codemason_app_core::app::{
     App, PERMISSION_ANSWER_DELAY, RollbackOfferState, workflow_work_is_done_for_tests,
 };
 use codemason_app_core::diff_view::DiffLayout;
+use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows};
 use codemason_app_core::workflow_editor::Edit;
 use codemason_config::permission::PermissionRequest;
 use codemason_gui::dialogs::research_plan::START_RESEARCH;
@@ -30,7 +31,7 @@ use craft_ui::docking::PanelState;
 use egui::accesskit::Role;
 use egui::{Event, ImeEvent, Key, Modifiers, ViewportCommand, ViewportId};
 use egui_kittest::kittest::Queryable;
-use rig::{CTRL, Rig, press, rig};
+use rig::{CTRL, Rig, open_sessions, press, rig, selected};
 
 /// A request to run a command.
 fn permission_request() -> PermissionRequest {
@@ -893,4 +894,106 @@ fn the_queue_menu_of_a_panel_window_opens_in_the_main_one() {
     assert!(!rig.windows.has_label(log, WAITING));
     rig.press_in(PaneId::Log, Modifiers::ALT, Key::I);
     assert!(rig.app().show_tasks_panel);
+}
+
+// ------------------------------------------------------------- the session list
+
+const LIST: PaneId = PaneId::Sessions;
+
+/// A rig with two sessions and the list in its own window.
+fn rig_with_list() -> (Rig, [String; 2]) {
+    let mut rig = rig();
+    let ids = open_sessions(&mut rig, ["a", "b"]);
+    rig.tear_off(LIST);
+    rig.steps(3);
+    assert_eq!(rig.windows.open(), [viewport_id(LIST)]);
+    (rig, ids)
+}
+
+#[test]
+fn keys_in_its_window_move_in_the_session_list() {
+    let (mut rig, _) = rig_with_list();
+    let before = rig.app().sidebar.cursor;
+    rig.press_in(LIST, Modifiers::NONE, Key::ArrowDown);
+    rig.press_in(LIST, Modifiers::NONE, Key::ArrowDown);
+    assert_ne!(rig.app().sidebar.cursor, before);
+    assert!(rig.app().sidebar.focused);
+
+    // The filter takes text, and the prompt gets none of it.
+    rig.press_in(LIST, Modifiers::NONE, Key::Slash);
+    rig.type_in(LIST, "zz");
+    assert!(rig.app().sidebar.filter_editing);
+    assert_eq!(rig.app().session.input, "");
+}
+
+#[test]
+fn typing_in_the_main_window_goes_to_the_prompt_again() {
+    let (mut rig, _) = rig_with_list();
+    rig.press_in(LIST, Modifiers::NONE, Key::ArrowDown);
+    assert!(rig.app().sidebar.focused);
+    rig.type_text("hello");
+    assert!(!rig.app().sidebar.focused);
+    assert_eq!(rig.app().session.input, "hello");
+}
+
+#[test]
+fn a_session_chosen_in_the_list_window_opens_in_the_main_one() {
+    let (mut rig, [first, last]) = rig_with_list();
+    assert_eq!(selected(&rig), Some(last));
+    let rows = build_rows(&rig.app());
+    let is_first = |row: &SidebarRow| matches!(row, SidebarRow::Session { id, .. } if *id == first);
+    let at = rows.iter().position(is_first).expect("its row");
+    rig.app_mut().sidebar.cursor = at;
+    rig.press_in(LIST, Modifiers::NONE, Key::Enter);
+    rig.steps(5);
+    assert_eq!(selected(&rig), Some(first));
+    assert!(!rig.app().sidebar.focused, "the prompt has the keyboard");
+    assert_eq!(rig.windows.open(), [viewport_id(LIST)]);
+    assert!(rig.times_raised(ViewportId::ROOT) > 0);
+}
+
+#[test]
+fn alt_s_raises_the_window_of_the_list_and_never_hides_it() {
+    let (mut rig, _) = rig_with_list();
+    let id = viewport_id(LIST);
+    rig.times_raised(id);
+    for _ in 0..3 {
+        rig.press_with(Modifiers::ALT, Key::S);
+        assert_eq!(rig.times_raised(id), 1);
+        assert!(rig.app().sidebar.visible && rig.app().sidebar.focused);
+        assert!(rig.is_docked(PaneId::Log), "the column stays");
+    }
+    rig.press_in(LIST, Modifiers::ALT, Key::S);
+    assert!(rig.app().sidebar.visible);
+    assert_eq!(rig.windows.open(), [id]);
+
+    // The tab that has taken its place is turned on, and off when the list is back.
+    assert_eq!(rig.state_of(PaneId::Context), PanelState::Front);
+    assert!(rig.app().show_context_panel);
+    rig.close_window(LIST);
+    assert_eq!(rig.state_of(LIST), PanelState::Front);
+    assert!(!rig.app().show_context_panel);
+}
+
+#[test]
+fn the_menu_of_a_row_opens_in_the_window_of_the_list() {
+    use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
+    let (mut rig, _) = rig_with_list();
+    let id = viewport_id(LIST);
+    rig.windows
+        .right_click(id, |label| label.contains("untitled"));
+    rig.steps(3);
+    assert!(rig.app().sidebar.menu.is_some());
+    assert!(rig.windows.has_label(id, SESSION_MENU_TITLE));
+    assert!(rig.harness.query_by_label(SESSION_MENU_TITLE).is_none());
+    rig.press_in(LIST, Modifiers::NONE, Key::Escape);
+    assert!(rig.app().sidebar.menu.is_none());
+
+    // A press in the main window closes it too.
+    rig.windows
+        .right_click(id, |label| label.contains("untitled"));
+    rig.steps(3);
+    assert!(rig.app().sidebar.menu.is_some());
+    rig.type_text("x");
+    assert!(rig.app().sidebar.menu.is_none());
 }
