@@ -95,6 +95,7 @@ impl App {
         self.session_map.requests_checked = WatcherHeartbeat::load(&self.storage)
             .and_then(|beat| chrono::DateTime::parse_from_rfc3339(&beat.last_tick_at).ok())
             .map(|at| at.with_timezone(&chrono::Utc));
+        self.session_map.keep_wait_starts(&map);
         self.session_map.snapshot = Some(Arc::new(map));
         self.session_map.read_at = Some(now);
     }

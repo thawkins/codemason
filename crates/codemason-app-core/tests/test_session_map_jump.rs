@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use codemason_app_core::session_map::{Snapshot, Waiting};
 
-use crate::test_session_map::{app_with, edit, permission, question, task};
+use crate::test_session_map::{app_with, edit, fresh, permission, question, task};
 
 /// Sessions `a` and `b`, open in the background.
 fn open_app() -> (tempfile::TempDir, App) {
@@ -140,4 +140,43 @@ fn every_kind_of_wait_leads_to_its_session() {
     app.session_map.snapshot = Some(Arc::new(map));
     let round = [(); 4].map(|()| next(&mut app));
     assert_eq!(round, ["b", "a", "b", "a"]);
+}
+
+/// One that was answered and asks again waits since then, behind the others.
+#[test]
+fn next_does_not_go_on_after_one_that_asks_again() {
+    let (_temp, mut app) = app_with(&["a", "b", "c", "d"]);
+    let ask = |app: &mut App, id: &str| {
+        edit(app, id, |view| view.questions.push(question(id)));
+        app.read_session_map(Instant::now());
+    };
+    for id in ["a", "b", "c"] {
+        ask(&mut app, id);
+    }
+    assert_eq!([next(&mut app), next(&mut app)], ["a", "b"]);
+    for id in ["a", "b"] {
+        edit(&mut app, id, |view| view.questions.clear());
+    }
+    app.read_session_map(Instant::now());
+    ask(&mut app, "a");
+    ask(&mut app, "d");
+    let round = [(); 3].map(|()| next(&mut app));
+    assert_eq!(round, ["c", "a", "d"]);
+}
+
+/// A paused map keeps its list, so its order counts, not what has changed since.
+#[test]
+fn next_goes_on_in_a_paused_map_after_one_that_was_answered() {
+    let (_temp, mut app) = app_with(&["a", "b", "c"]);
+    for id in ["a", "b", "c"] {
+        edit(&mut app, id, |view| view.questions.push(question(id)));
+        app.read_session_map(Instant::now());
+    }
+    assert_eq!([next(&mut app), next(&mut app)], ["a", "b"]);
+    app.session_map.is_paused = true;
+    edit(&mut app, "b", |view| view.questions.clear());
+    // The clock goes on, as in every housekeeping pass.
+    let filters = app.session_map.filters;
+    assert_eq!(fresh(&mut app, filters).waiting.len(), 2);
+    assert_eq!(next(&mut app), "c");
 }

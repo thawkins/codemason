@@ -414,9 +414,12 @@ pub struct SessionMapState {
     wait_sources: Option<u64>,
     /// The session to show, until [`App::take_reveal_request`].
     reveal: Option<String>,
+    /// Since when what is in the snapshot waits. The clock goes on while the map is
+    /// paused, so it can be ahead of the snapshot.
+    wait_starts: HashMap<ClockKey, Instant>,
     /// What waited when [`App::reveal_next_waiting`] was last asked, up to and with
-    /// what it went to.
-    gone_to: Vec<Waiting>,
+    /// what it went to, and since when.
+    gone_to: Vec<(ClockKey, Option<Instant>)>,
 }
 
 impl SessionMapState {
