@@ -1008,9 +1008,7 @@ struct JobExport {
     /// Whether each run restarts the job's session from an empty history.
     ///
     /// Consumed on import so a `--keep-session` schedule keeps its history
-    /// across the round trip. An archive written before the option existed has
-    /// no such key and defaults to `true`, which is what those runs did.
-    #[serde(default = "reset_session_default")]
+    /// across the round trip.
     reset_session: bool,
 }
 
@@ -1083,11 +1081,6 @@ impl JobExport {
         job.reset_session = self.reset_session;
         Ok(job)
     }
-}
-
-/// Default for [`JobExport::reset_session`] when the key is absent.
-const fn reset_session_default() -> bool {
-    true
 }
 
 /// Compute SHA-256 hash of a file.

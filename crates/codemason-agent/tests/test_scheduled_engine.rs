@@ -172,7 +172,11 @@ async fn a_foreground_run_returns_its_reply() {
     let script = Script::replying();
     let f = fixture(config_with(vec![definition("writer")]), Some(&script));
 
-    let finished = f.engine.run_to_end("writer", f.path()).await.expect("run");
+    let finished = f
+        .engine
+        .run_by_name_to_end("writer", f.path())
+        .await
+        .expect("run");
 
     assert_eq!(finished.reply.as_deref(), Some("automation done"));
     assert_eq!(finished.run.outcome, Some(RunOutcome::Success));
@@ -184,7 +188,11 @@ async fn a_foreground_run_returns_its_reply() {
 async fn a_failed_agent_is_an_error_with_a_reason() {
     let f = fixture(config_with(vec![definition("broken")]), None);
 
-    let finished = f.engine.run_to_end("broken", f.path()).await.expect("run");
+    let finished = f
+        .engine
+        .run_by_name_to_end("broken", f.path())
+        .await
+        .expect("run");
 
     let run = f.run(&finished.run.id);
     assert_eq!(finished.reply, None);
@@ -201,7 +209,11 @@ async fn an_unknown_agent_is_an_error() {
     job.agent = Some("no-such-agent".to_string());
     let f = fixture(config_with(vec![job]), Some(&script));
 
-    let finished = f.engine.run_to_end("lost", f.path()).await.expect("run");
+    let finished = f
+        .engine
+        .run_by_name_to_end("lost", f.path())
+        .await
+        .expect("run");
 
     let run = f.run(&finished.run.id);
     assert_eq!(run.outcome, Some(RunOutcome::Error));
@@ -234,7 +246,7 @@ async fn an_enabled_acp_agent_is_known_by_its_id() {
 
         let finished = f
             .engine
-            .run_to_end("external", f.path())
+            .run_by_name_to_end("external", f.path())
             .await
             .expect("run");
 
@@ -255,7 +267,11 @@ async fn a_cut_off_reply_is_an_error() {
     };
     let f = fixture(config_with(vec![definition("long")]), Some(&script));
 
-    let finished = f.engine.run_to_end("long", f.path()).await.expect("run");
+    let finished = f
+        .engine
+        .run_by_name_to_end("long", f.path())
+        .await
+        .expect("run");
 
     let run = f.run(&finished.run.id);
     assert_eq!(run.outcome, Some(RunOutcome::Error));
@@ -291,10 +307,14 @@ async fn a_missing_folder_is_an_error_and_the_job_stays() {
     );
     let missing = f.path().join("missing");
 
-    let gone = f.engine.run_to_end("gone", &missing).await.expect("run");
+    let gone = f
+        .engine
+        .run_by_name_to_end("gone", &missing)
+        .await
+        .expect("run");
     let relative = f
         .engine
-        .run_to_end("relative", f.path())
+        .run_by_name_to_end("relative", f.path())
         .await
         .expect("run");
 
@@ -350,7 +370,11 @@ async fn a_failed_output_write_leaves_no_output_reference() {
     config.output_dir = Some(blocker);
     let f = fixture(config, Some(&Script::replying()));
 
-    let finished = f.engine.run_to_end("writer", f.path()).await.expect("run");
+    let finished = f
+        .engine
+        .run_by_name_to_end("writer", f.path())
+        .await
+        .expect("run");
 
     let run = f.run(&finished.run.id);
     assert_eq!(run.outcome, Some(RunOutcome::Success));
@@ -363,7 +387,7 @@ async fn a_foreground_run_gives_up_on_a_broken_database() {
     let f = fixture(config_with(vec![definition("job")]), Some(&script));
     let foreground = {
         let (engine, folder) = (Arc::clone(&f.engine), f.path().to_path_buf());
-        tokio::spawn(async move { engine.run_to_end("job", &folder).await })
+        tokio::spawn(async move { engine.run_by_name_to_end("job", &folder).await })
     };
     script.wait_for_requests(1).await;
     break_runs_table(&f.storage, true);
@@ -513,7 +537,10 @@ async fn a_start_ends_the_run_of_a_dead_owner() {
     };
     assert!(f.storage.start_scheduled_run(&dead, owner).expect("seed"));
 
-    f.engine.run_to_end("job", f.path()).await.expect("run");
+    f.engine
+        .run_by_name_to_end("job", f.path())
+        .await
+        .expect("run");
 
     let run = f.run("dead-run");
     assert_eq!(run.outcome, Some(RunOutcome::Error));
@@ -563,7 +590,7 @@ async fn take_over(script: Script, status: TaskStatus) {
     let f = fixture(config_with(vec![job]), Some(&script));
     let foreground = {
         let (engine, folder) = (Arc::clone(&f.engine), f.path().to_path_buf());
-        tokio::spawn(async move { engine.run_to_end("slow", &folder).await })
+        tokio::spawn(async move { engine.run_by_name_to_end("slow", &folder).await })
     };
     script.wait_for_requests(1).await;
     let task = f.task();
@@ -797,7 +824,11 @@ async fn the_backend_setting_is_removed_on_every_way_out() {
         (Some(panicking), RunOutcome::Error),
     ] {
         let f = fixture(jobs(), script.as_ref());
-        let finished = f.engine.run_to_end("job", f.path()).await.expect("run");
+        let finished = f
+            .engine
+            .run_by_name_to_end("job", f.path())
+            .await
+            .expect("run");
         assert_eq!(finished.run.outcome, Some(outcome));
         let session = finished.run.session_id.expect("session");
         assert!(session_backend_override(&session).is_none());
@@ -833,7 +864,7 @@ async fn a_local_run_uses_its_tools_on_the_host() {
     // The control for the next test: the scripted `Bash` call does run.
     let (f, _dir, marker) = confined("local", "{}");
 
-    let finished = f.engine.run_to_end("confined", f.path()).await;
+    let finished = f.engine.run_by_name_to_end("confined", f.path()).await;
 
     let run = finished.expect("run").run;
     assert_eq!(run.outcome, Some(RunOutcome::Success), "{:?}", run.detail);
@@ -863,7 +894,7 @@ async fn a_backend_id_routes_the_run_to_that_entry() {
         drop(connection);
         drop(listener);
     };
-    let (finished, ()) = tokio::join!(f.engine.run_to_end("confined", f.path()), relayed);
+    let (finished, ()) = tokio::join!(f.engine.run_by_name_to_end("confined", f.path()), relayed);
 
     assert_eq!(finished.expect("run").run.outcome, Some(RunOutcome::Error));
     assert!(!marker.exists(), "a tool ran on the host");
@@ -900,7 +931,7 @@ async fn a_sub_agent_works_in_the_backend_of_the_job() {
     // `studio` cannot be reached, so whatever works in it fails. The run has
     // ended here, so this holds for a sub-agent that outlives it too.
     let (f, _dir, marker) = confined("studio", STUDIO);
-    let run = f.engine.run_to_end("confined", f.path()).await;
+    let run = f.engine.run_by_name_to_end("confined", f.path()).await;
     let run = run.expect("run").run;
 
     let task = sub_agent(&f, &run, "general").await;
@@ -920,7 +951,7 @@ async fn a_sub_agent_of_a_local_job_works_on_the_host_too() {
             .replacen('{', &format!(r#"{{ "execution_backend": "{setting}","#), 1)
             .replacen('[', r#"[ { "id": "here", "kind": "local" },"#, 1);
         let (f, _dir, marker) = confined(backend, &config);
-        let run = f.engine.run_to_end("confined", f.path()).await;
+        let run = f.engine.run_by_name_to_end("confined", f.path()).await;
         let run = run.expect("run").run;
         assert_eq!(run.outcome, Some(RunOutcome::Success), "{:?}", run.detail);
         std::fs::remove_file(&marker).expect("the run itself works on the host");
@@ -944,7 +975,7 @@ async fn a_sub_agent_fails_when_the_backend_of_the_job_is_gone() {
         r#"{ "backends": [{ "id": "studio", "kind": "local" }] }"#,
     ] {
         let (f, _dir, marker) = confined("studio", STUDIO);
-        let run = f.engine.run_to_end("confined", f.path()).await;
+        let run = f.engine.run_by_name_to_end("confined", f.path()).await;
         let run = run.expect("run").run;
         let mut cached = f.processor.cached_config.lock().take().expect("config");
         cached.config = Arc::new(serde_json::from_str(edited).expect("config JSON"));
@@ -962,7 +993,7 @@ async fn a_sub_agent_fails_when_the_backend_of_the_job_is_gone() {
 async fn a_sub_agent_of_a_deleted_session_is_refused() {
     // The backend of the job was stored with the session that is gone.
     let (f, _dir, marker) = confined("studio", STUDIO);
-    let run = f.engine.run_to_end("confined", f.path()).await;
+    let run = f.engine.run_by_name_to_end("confined", f.path()).await;
     let session = run.expect("run").run.session_id.expect("session");
     f.storage.delete_session(&session).expect("delete");
 
@@ -1009,7 +1040,7 @@ async fn a_sub_agent_works_in_the_same_entry_as_the_job() {
         }
     });
     let (f, _dir, _marker) = confined("remote", &config.to_string());
-    let run = f.engine.run_to_end("confined", f.path()).await;
+    let run = f.engine.run_by_name_to_end("confined", f.path()).await;
     let run = run.expect("run").run;
     let of_the_run = calls.load(Ordering::SeqCst);
     assert!(of_the_run > 0, "the run contacts its backend");
@@ -1026,14 +1057,14 @@ async fn a_local_job_may_use_an_acp_agent_in_a_project_with_a_backend() {
     def.agent = Some("acp-agent".to_string());
     let script = Script::replying();
     let f = fixture_in(config_with(vec![def]), Some(&script), STUDIO);
-    let run = f.engine.run_to_end("external", f.path()).await;
+    let run = f.engine.run_by_name_to_end("external", f.path()).await;
     let session = run.expect("run").run.session_id.expect("session");
     let session = f.storage.get_session(&session).expect("read");
     let project = session.expect("session").project_id;
     let set = f.storage.set_project_backend(&project, Some("docker"));
     set.expect("set the backend of the project");
 
-    let run = f.engine.run_to_end("external", f.path()).await;
+    let run = f.engine.run_by_name_to_end("external", f.path()).await;
     let run = run.expect("run").run;
     let id = run.session_id.as_deref().expect("session");
     let stored = f.storage.session_backend(id).expect("read");
@@ -1052,7 +1083,7 @@ async fn a_local_job_may_use_an_acp_agent_in_a_project_with_a_backend() {
 async fn an_acp_sub_agent_of_a_confined_job_is_refused() {
     for (backend, refused) in [("studio", true), ("local", false)] {
         let (f, _dir, _marker) = confined(backend, STUDIO);
-        let run = f.engine.run_to_end("confined", f.path()).await;
+        let run = f.engine.run_by_name_to_end("confined", f.path()).await;
         let run = run.expect("run").run;
 
         let task = sub_agent(&f, &run, "acp-agent").await;
@@ -1071,7 +1102,11 @@ async fn an_unusable_backend_fails_the_run_instead_of_using_the_host() {
         job.backend = Some(backend.to_string());
         let f = fixture_in(config_with(vec![job]), Some(&script), backends);
 
-        let finished = f.engine.run_to_end("job", f.path()).await.expect("run");
+        let finished = f
+            .engine
+            .run_by_name_to_end("job", f.path())
+            .await
+            .expect("run");
 
         assert_eq!(finished.run.outcome, Some(RunOutcome::Error), "{backend}");
         let detail = finished.run.detail.unwrap_or_default();
@@ -1143,7 +1178,7 @@ async fn an_acp_agent_runs_only_on_the_host() {
         std::fs::create_dir(&own).expect(".codemason");
         std::fs::write(own.join("codemason.json"), folder_config).expect("folder config");
 
-        let finished = f.engine.run_to_end("external", f.path()).await;
+        let finished = f.engine.run_by_name_to_end("external", f.path()).await;
 
         let run = finished.expect("run").run;
         assert_eq!(run.outcome, Some(RunOutcome::Error), "{agent} {backend}");
@@ -1168,7 +1203,11 @@ async fn a_run_uses_a_session_that_is_not_listed() {
     let script = Script::replying();
     let f = fixture(config_with(vec![definition("job")]), Some(&script));
 
-    let finished = f.engine.run_to_end("job", f.path()).await.expect("run");
+    let finished = f
+        .engine
+        .run_by_name_to_end("job", f.path())
+        .await
+        .expect("run");
 
     let session = finished.run.session_id.expect("session");
     assert_eq!(
@@ -1209,7 +1248,11 @@ async fn history_is_pruned_to_the_cap() {
 
     let mut ids = Vec::new();
     for _ in 0..5 {
-        let finished = f.engine.run_to_end("job", f.path()).await.expect("run");
+        let finished = f
+            .engine
+            .run_by_name_to_end("job", f.path())
+            .await
+            .expect("run");
         ids.insert(0, finished.run.id);
     }
 

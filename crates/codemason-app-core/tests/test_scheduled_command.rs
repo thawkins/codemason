@@ -12,7 +12,7 @@
 
 use std::sync::MutexGuard;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Local, TimeDelta, Utc};
 use codemason_agent::storage::RunOwner;
 use codemason_app_core::app::App;
 use codemason_app_core::scheduled_panel::local_zone;
@@ -353,17 +353,28 @@ async fn a_prompt_cannot_break_a_table() {
 async fn times_are_local() {
     let (_guard, _env, _temp) = enter_project(FACTS);
     // No daylight saving time, and half an hour off, so no other zone fits.
+    // chrono reads `TZ` only on Unix; elsewhere the test takes the zone of the
+    // system.
     unsafe { std::env::set_var("TZ", "Asia/Kolkata") };
     let mut app = make_app();
     let due: DateTime<Utc> = "2099-01-02T09:00:00Z".parse().expect("an instant");
     // chrono looks at `TZ` again after a second at most.
     for _ in 0..40 {
-        if local_zone(due).local_minus_utc() == 19_800 {
+        if !cfg!(unix) || local_zone(due).local_minus_utc() == 19_800 {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    assert_eq!(local_zone(due).local_minus_utc(), 19_800);
+    let local_due = due.with_timezone(&Local);
+    let next_due = local_due.format("%Y-%m-%d %H:%M %:z").to_string();
+    let starts = format!("at {}", local_due.to_rfc3339());
+    let offset_now = Local::now().format(" %:z").to_string();
+    #[cfg(unix)]
+    {
+        assert_eq!(next_due, "2099-01-02 14:30 +05:30");
+        assert_eq!(starts, "at 2099-01-02T14:30:00+05:30");
+        assert_eq!(offset_now, " +05:30");
+    }
     store_job(&app, "tests", due);
     seed_run_of(&app, "run-1", JobSource::App, "tests", RunTrigger::Manual);
     let once = "/scheduled add once general at 2099-01-02T09:00:00Z \"Run\"";
@@ -372,18 +383,19 @@ async fn times_are_local() {
     let detail = answer(&mut app, "/scheduled detail once").await;
     let log = answer(&mut app, "/scheduled log").await;
 
-    assert_eq!(field(&added, "Next due"), "2099-01-02 14:30 +05:30");
-    let shown = "2099-01-02 14:30 +05:30 (in ";
-    assert!(row_with(&list, "`tests`")[5].starts_with(shown), "{list}");
+    assert_eq!(field(&added, "Next due"), next_due);
+    let shown = format!("{next_due} (in ");
+    assert!(row_with(&list, "`tests`")[5].starts_with(&shown), "{list}");
     let once = row_with(&list, "`once`");
-    assert_eq!(once[3], "at 2099-01-02T14:30:00+05:30");
-    assert!(field(&detail, "Next due").starts_with(shown), "{detail}");
-    assert!(field(&detail, "Created").ends_with(" +05:30"), "{detail}");
+    assert_eq!(once[3], starts);
+    assert!(field(&detail, "Next due").starts_with(&shown), "{detail}");
+    assert!(field(&detail, "Created").ends_with(&offset_now), "{detail}");
     let started = row_with(&log, "`tests`").remove(0);
     assert!(
-        started.trim_start_matches("| ").ends_with(" +05:30"),
+        started.trim_start_matches("| ").ends_with(&offset_now),
         "{log}"
     );
+    #[cfg(unix)]
     for text in [added, list, detail, log] {
         assert!(!text.contains("+00:00"), "{text}");
     }

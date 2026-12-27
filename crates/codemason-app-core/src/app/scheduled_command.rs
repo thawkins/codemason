@@ -20,8 +20,8 @@ use crate::scheduled_panel::{
     card_zone, display_instant, local_zone, schedule_summary, session_summary,
 };
 use crate::scheduled_tables::{
-    JOB_COLUMNS, LOG_SHOWN, RUN_COLUMNS, agent, empty_log, job_cells, next_due, notes, run_cells,
-    zone_of,
+    JOB_COLUMNS, JOB_ID_COLUMN, LOG_SHOWN, RUN_COLUMNS, RUN_JOB_COLUMN, agent, empty_log,
+    job_cells, next_due, notes, run_cells, zone_of,
 };
 
 /// The `/scheduled add` flag that keeps a job's session history.
@@ -336,7 +336,7 @@ fn added_table(job: &AppJob) -> String {
 fn jobs_table(jobs: &[ListedJob], now: DateTime<Utc>) -> String {
     let rows = jobs.iter().map(|job| {
         let mut cells = job_cells(job, now);
-        cells[0] = code(&cells[0]);
+        cells[JOB_ID_COLUMN] = code(&cells[JOB_ID_COLUMN]);
         cells.to_vec()
     });
     table(&JOB_COLUMNS, rows)
@@ -398,7 +398,7 @@ fn secret_text(secret: &WebhookSecret) -> String {
 fn runs_table(runs: &[ScheduledRun]) -> String {
     let rows = runs.iter().map(|run| {
         let mut cells = run_cells(run);
-        cells[1] = code(&cells[1]);
+        cells[RUN_JOB_COLUMN] = code(&cells[RUN_JOB_COLUMN]);
         cells.to_vec()
     });
     table(&RUN_COLUMNS, rows)

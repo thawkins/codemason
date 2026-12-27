@@ -120,7 +120,7 @@ fn test_session_archive_project_manifest_without_a_project_still_parses() {
         "created_at": "2026-01-01T00:00:00Z",
         "message_count": 0,
         "trigger_count": 0,
-        "job_count": 0,
+        "cron_job_count": 0,
         "loop_state_count": 0,
         "files": {},
         "sensitivity_warning": "w"

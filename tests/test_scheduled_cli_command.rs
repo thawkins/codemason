@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::process::Output;
 
-use chrono::Utc;
+use chrono::{DateTime, FixedOffset, Local, Utc};
 use codemason_agent::storage::{RunOwner, Storage};
 use codemason_types::{AppJob, JobSource, RunOutcome, RunTrigger, ScheduledRun};
 use serde_json::{Value, json};
@@ -101,6 +101,19 @@ impl Profile {
     }
 }
 
+/// `at` as `cdmn` shows it on the clock of its reader. chrono reads the `TZ`
+/// that [`Profile::cdmn_with`] sets only on Unix; elsewhere `cdmn` takes the
+/// zone of the system, as this process does.
+fn shown(at: DateTime<Utc>) -> String {
+    let zone = if cfg!(unix) {
+        FixedOffset::east_opt(19_800).expect("the offset of Kolkata")
+    } else {
+        *at.with_timezone(&Local).offset()
+    };
+    let local = at.with_timezone(&zone);
+    local.format("%Y-%m-%d %H:%M %:z").to_string()
+}
+
 fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
@@ -139,6 +152,9 @@ fn list_shows_app_and_config_jobs() {
         let report = row(&text, "report");
         assert!(report.contains(" app "), "{report}");
         assert!(report.contains(&profile.project()), "{report}");
+        let due = shown("2020-01-01T00:00:00Z".parse().expect("time"));
+        assert!(report.contains(&due), "{report}");
+        #[cfg(unix)]
         assert!(report.contains("2020-01-01 05:30 +05:30"), "{report}");
         let hook = row(&text, "hook");
         assert!(hook.contains(" config "), "{hook}");
@@ -240,7 +256,6 @@ fn run_exit_codes() {
     for id in ["twin", "broken", "busy"] {
         profile.add(id, "general", "write it");
     }
-    profile.seed_run("busy");
 
     for (args, code, reason) in [
         (&["run"][..], 2, "missing job id"),
@@ -252,6 +267,10 @@ fn run_exit_codes() {
         (&["log", "twin"], 2, "use `app:twin` or `config:twin`"),
         (&["add", "x"], 2, "unknown sub-command `add`"),
     ] {
+        if args == ["run", "busy"] {
+            // Only now: a run whose owner is silent for a minute is over.
+            profile.seed_run("busy");
+        }
         let out = profile.cdmn(&[&["scheduled"], args].concat());
         let told = stderr(&out);
         assert_eq!(out.status.code(), Some(code), "{args:?}: {told}");
@@ -265,6 +284,7 @@ fn log_shows_a_run_that_is_going() {
     let profile = Profile::new("ollama/none", json!([]));
     profile.add("busy", "general", "write it");
     profile.seed_run("busy");
+    let started = shown(profile.runs(JobSource::App, "busy")[0].started_at);
 
     for args in [&["scheduled", "log"][..], &["scheduled", "log", "busy"]] {
         let out = profile.cdmn(args);
@@ -272,6 +292,8 @@ fn log_shows_a_run_that_is_going() {
         let text = stdout(&out);
         let run = text.lines().find(|line| line.contains(" busy "));
         let run = run.unwrap_or_else(|| panic!("the run is listed: {text}"));
+        assert!(run.contains(&started), "{run}");
+        #[cfg(unix)]
         assert!(run.contains("+05:30"), "{run}");
         assert!(run.contains(" app "), "{run}");
         assert!(run.contains(" schedule "), "{run}");

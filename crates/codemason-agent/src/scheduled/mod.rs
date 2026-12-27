@@ -471,24 +471,6 @@ impl JobEngine {
         Ok(self.run_in_background(started, None))
     }
 
-    /// Starts job `id` by hand, as [`Self::run_manual`], and waits for its end.
-    ///
-    /// # Errors
-    ///
-    /// See [`StartError`]. A run that fails is not an error: its record tells.
-    /// When the database stays broken after the agent has ended, this gives up
-    /// with [`StartError::Storage`]; the run then counts as interrupted. Two
-    /// writes end a run, and each is tried again for [`EngineTiming::stale`], so
-    /// the wait can be about twice as long.
-    pub async fn run_to_end(
-        self: &Arc<Self>,
-        id: &str,
-        folder: &Path,
-    ) -> Result<FinishedRun, StartError> {
-        let started = self.start_run(id, folder, RunTrigger::Manual, "").await?;
-        self.wait_for(started, None).await
-    }
-
     /// Starts the job of either source that `name` means, as [`find_job`] finds
     /// it, by hand, and returns its run, which goes on in the background. An app
     /// job runs in its own folder, also when it is paused. A config job without
@@ -513,8 +495,11 @@ impl JobEngine {
     ///
     /// # Errors
     ///
-    /// As [`Self::run_by_name`], and when the wait is given up, as
-    /// [`Self::run_to_end`].
+    /// As [`Self::run_by_name`]. A run that fails is not an error: its record
+    /// tells. When the database stays broken after the work has ended, this
+    /// gives up with [`StartError::Storage`]; the run then counts as
+    /// interrupted. Two writes end a run, and each is tried again for
+    /// [`EngineTiming::stale`], so the wait can be about twice as long.
     pub async fn run_by_name_to_end(
         self: &Arc<Self>,
         name: &str,

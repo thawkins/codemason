@@ -363,56 +363,6 @@ async fn export_and_import_preserves_a_keep_session_job() {
     );
 }
 
-/// An archive written before the `reset_session` key existed carries no such
-/// field; importing it must keep the old restart-each-run behaviour.
-#[tokio::test]
-async fn import_defaults_a_job_without_a_reset_session_key_to_restart() {
-    let dir = crate::test_temp_dir().expect("dir");
-    let archive_path = dir.path().join("legacy-jobs.tar.gz");
-    let jobs = serde_json::to_vec(&json!([{
-        "id": "job-legacy",
-        "agent_type": "general",
-        "prompt": "old archive entry",
-        "schedule_form": "repeat_now",
-        "start_at": null,
-        "duration_secs": 300,
-        "schedule_raw": "every 5m",
-        "enabled": true,
-        "next_due": "2024-01-01T00:00:00Z",
-        "created_at": "2024-01-01T00:00:00Z",
-        "last_fired": null,
-        "stateful": false,
-    }]))
-    .expect("jobs json");
-
-    write_crafted_archive(
-        &archive_path,
-        &[
-            ("manifest.json", &manifest_json("/tmp", json!({}))),
-            ("transcript.json", b"[]"),
-            ("scheduled_jobs.json", &jobs[..]),
-        ],
-    );
-
-    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
-    let config = ImportConfig {
-        activate_jobs: true,
-        verify_checksums: false,
-        ..Default::default()
-    };
-    let result = import_session_archive(&storage, &archive_path, &config)
-        .await
-        .expect("import");
-    assert_eq!(result.jobs_imported, 1, "the scheduled job is imported");
-
-    let imported = storage.list_app_jobs().expect("list jobs");
-    assert_eq!(imported.len(), 1);
-    assert!(
-        imported[0].reset_session,
-        "an archive with no reset_session key must keep the restart behaviour"
-    );
-}
-
 #[tokio::test]
 async fn export_triggers_without_an_engine_yields_no_rules() {
     // `include_triggers` with `None` for the engine maps to an empty list.
@@ -664,6 +614,7 @@ fn job_export(id: &str, raw: &str, enabled: bool, stateful: bool) -> serde_json:
         "created_at": "2024-01-01T00:00:00Z",
         "last_fired": null,
         "stateful": stateful,
+        "reset_session": true,
     })
 }
 

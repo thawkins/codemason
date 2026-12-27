@@ -22,10 +22,16 @@ pub const JOB_COLUMNS: [&str; 8] = [
     "Id", "Source", "Agent", "Starts", "State", "Next due", "Folder", "Notes",
 ];
 
+/// The place of the job's id in [`JOB_COLUMNS`].
+pub(crate) const JOB_ID_COLUMN: usize = 0;
+
 /// The columns of a list of runs, in the order of [`run_cells`].
 pub const RUN_COLUMNS: [&str; 7] = [
     "Started", "Job", "Source", "Trigger", "Outcome", "Backend", "Reason",
 ];
+
+/// The place of the job's id in [`RUN_COLUMNS`].
+pub(crate) const RUN_JOB_COLUMN: usize = 1;
 
 /// The cells of `job` under [`JOB_COLUMNS`], with waits measured from `now`.
 #[must_use]
