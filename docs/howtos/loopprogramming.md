@@ -301,6 +301,10 @@ When present, the message window also appends `Verification: {outcome}` and
 `Reason: {why}`; the log panel records one line
 `loop terminated · {status} · {N} iteration(s)`.
 
+The `Session map` tab shows a loop while it runs. When it ends, a card says how, and
+stays, also after a restart, until you press `Acknowledged` or start a new loop in the
+session.
+
 ---
 
 ## 8. The verification gate

@@ -2587,6 +2587,7 @@ key press that runs it, if any). The actions and their default keys
 (`Ctrl+N` | `Cmd+N`), `teammate.next` (`Alt+Down` | `Cmd+Alt+Down`),
 `teammate.prev` (`Alt+Up` | `Cmd+Alt+Up`), `app.quit` (`Ctrl+D` | `Cmd+Q`),
 `view.transcript` (`Alt+1` | `Cmd+1`), `view.workflow` (`Alt+2` | `Cmd+2`),
+`view.session_map` (no default chord),
 `palette.show` (`Ctrl+P` | `Cmd+P`), `model.cycle_recent` (`F2`),
 `picker.model`, `picker.agent`, `picker.session`, `session.undo`,
 `session.redo`, `prompt.editor` and `help.shortcuts` (no default chord; all
@@ -3551,7 +3552,7 @@ reason it failed (FR-014).
 
 ### 6.1d Tabs in windows of their own
 
-`Workflow`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory`
+`Workflow`, `Session map`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory`
 (`PaneId::can_tear_off`) can each be shown in a window of the desktop, one window per
 tab. `Sessions`, `Prompt` and `Queue` cannot; for `Transcript` see 6.1e. The window shows what the
 tab would show, so it follows the session selected in the main window, and its title is
@@ -3566,8 +3567,8 @@ the tab's title.
 - `Move to own window` in the tab's right-click menu. For the fixed tabs of the left
   column, except `Sessions`, it is the only entry (`dock_tabs`).
 - `Move <tab> to Own Window` in the command palette (`window.workflow`, `window.diff`,
-  `window.context`, `window.autofix`, `window.log`, `window.tasks`, `window.memory`; no
-  default keys). `Diff` needs an open diff.
+  `window.context`, `window.autofix`, `window.log`, `window.tasks`, `window.memory`,
+  `window.session_map`; no default keys). `Diff` needs an open diff.
 
 The window opens where the tab was let go, or beside the main window. On Wayland the
 desktop chooses the place.
@@ -3721,6 +3722,68 @@ status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`
   `benches/bench_session_windows.rs` measures it.
 - **Not included.** The windows are not opened again after a restart; the sessions are. A
   window cannot be dragged back into the main one, and the terminal frontend has none.
+
+### 6.1f Session map
+
+The `Session map` tab shows all active sessions, their agents, pull requests, loops and
+spec runs as one picture, says what waits for the person, and goes there. Design:
+`docs/superpowers/specs/2026-12-26-session-map-design.md`. The state is
+`codemason_app_core::session_map`, the pane `panels/session_map.rs`.
+
+- **The tab.** Beside `Workflow`; it can be moved but not closed, and a saved layout gets it
+  once. `view.session_map` brings it to the front and `window.session_map` gives it a
+  window (6.1d); neither has a default key. Its title is `Session map`, or
+  `Session map (N waiting)`, and stays current while the map is hidden or paused
+  (`App::count_changed_waits`).
+- **Cards.** One box for each project, in the order of the sidebar, or `No project`. A
+  session has its title, branch and state: `working`, `working in a loop`, `working on a
+  spec`, `needs you: ...`, `waits for Auto-fix on #N`, `finished, unread`, `failed` or
+  `idle`. Below it are its agents and teammates, of the finished ones the 3 newest. To the
+  right are its open requests: `Auto-fix paused`, `conflict with its base`, `checks failed`,
+  `checks running`, `ready to merge`, `open` or `state unavailable`. The checks and
+  `ready to merge` are known only for a request that Auto-fix watches.
+- **Jobs.** The session of a job that was made in the app (19F.6) is a card like any other.
+  Runs of jobs from the config file are not shown.
+- **Lines.** `opened` (session to request), session to agent, `forked from` (dashed) and
+  `waits for`: a request waits for another open one of the same repository when its target
+  is the branch the other comes from, unless that is the default branch. A fork
+  made by an older version has no line.
+- **Colours and motion.** Blue is work going on, yellow waits for the person, cyan is
+  Auto-fix, red is a failure, green is ready to merge, purple is done and grey is at rest;
+  an icon and words always say the same. Dots run along the lines of work in progress, the
+  icons of work turn, and cards that wait pulse. There are at most 30 frames a second, and
+  none for the map while nothing moves, or while it is hidden or paused.
+- **Filters.** `Working`, `Needs you`, `Waiting for Auto-fix`, `Open PR` and `Idle`, each
+  with its number. All but `Idle` are on at first. A failed session is always shown.
+- **Updates.** `Update every` 1, 2 (default), 5, 10 or 30 s, kept as the setting
+  `session_map_update_secs`. Requests keep the schedule of the forge refresh. `Pause` stops
+  the reading and the motion until `Resume`; `Fit` shows the whole map. An update never
+  moves the view. Drawing reads no file and no database.
+- **Loops and spec runs.** A running `/loop` has a card with its goal, what ends it
+  (`Done when <command> passes`, or the agent says so), steps, tokens and limits. A
+  `/spec impl` run has one with its present task, `N of M tasks done` and the next task; a
+  paused one says so and counts as waiting. The tooltip has the rest.
+- **Completion cards.** When a run ends, its card says how (`Loop finished: goal reached`,
+  `Spec stopped: <name>`, ...) and counts as waiting until `Acknowledged` is pressed, or a
+  new run of its kind starts in that session. It is stored (`session_run_ends`, schema 32),
+  so it is there after a restart. A run that still goes on when codemason is closed leaves
+  no card. `Check coverage`, on an ended spec run, shows the report of `/spec coverage` over the map;
+  no agent runs and nothing is written to the session.
+- **Events.** What Auto-fix, loops and spec runs report is marked on the map for 5 seconds
+  when it happens and listed under `Events`: the last 50 since the start. A press on a line
+  goes to its session.
+- **Going there.** `Answer` is on a session or agent that asks for a permission, an answer
+  or a plan, `Open session` on a request with a paused Auto-fix and on a paused spec run.
+  `Go to next waiting (N)` goes through all that waits, the longest wait first. A press on
+  a session or an agent goes there too, and one on a request opens it in the browser. A
+  session with a window of its own is shown there and the main window stays as it is; any
+  other is selected in the main window, with its transcript in front. For an agent it is
+  the session in which its question can be answered. While a dialog waits for an answer,
+  only its window comes to the front. A jump answers, resumes and acknowledges nothing.
+- **Older versions.** `gui-layout.json` names the new pane. A version without the map
+  cannot read that layout and starts with the default one.
+- **Not included.** Repeats of `/cron`, and what sessions of another codemason process do:
+  these are shown as idle.
 
 ### 6.2 Slash Commands
 

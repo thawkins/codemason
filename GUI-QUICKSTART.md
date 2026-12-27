@@ -357,7 +357,7 @@ it calls `task_complete`, hits a user-defined limit, or you run `/autopilot off`
 
 `Alt+O` (Linux/Windows) toggles autopilot without leaving the keyboard: it drives the same
 state machine as `/autopilot on|off`, but because a key chord cannot carry flags
-it applies a default 1800-second (`--max-time`) limit — a stray keystroke cannot
+it applies a default 5000-second (`--max-time`) limit — a stray keystroke cannot
 start an unbounded run. Use `/autopilot on` with no flags when you want a run
 with no time limit. Pressing `Alt+O` again stops the run.
 
@@ -1576,12 +1576,13 @@ project's), with the token in `GH_ENTERPRISE_TOKEN`:
 
 ## Panes and layout
 
-Every panel is a dockable pane: Transcript, Workflow, Prompt, Sessions, Log,
+Every panel is a dockable pane: Transcript, Workflow, Session map, Prompt, Sessions, Log,
 Tasks, Memory, Context, Queue and Diff. The Transcript and Prompt panes are
 the window's canvas: they cannot be closed or moved, but other panes can be
 split beside them, and a session can have a window of its own. Workflow is a tab
 beside the transcript; it can be moved, but not closed. Its `Edit` side makes and changes workflows, its `Run` side shows a run;
-see "Workflows" in [QUICKSTART.md](QUICKSTART.md).
+see "Workflows" in [QUICKSTART.md](QUICKSTART.md). The Session map is a tab beside it,
+which can be moved but not closed either; see "Session map" below.
 
 - **Drag a tab** to move a pane: next to another pane or into another pane's tab
   group. Hold `Ctrl` | `Cmd` while you let go to float it over the other panes.
@@ -1601,6 +1602,7 @@ The panes and their shortcuts:
 | ------------- | ------------- | --------- | ------------------------------------------------- |
 | `Alt+1`       | `Cmd+1`       | Transcript | The conversation; typing goes to the prompt      |
 | `Alt+2`       | `Cmd+2`       | Workflow  | Workflow editor and live view of runs             |
+| -             | -             | Session map | All active sessions and what waits for you      |
 | `Alt+L`       | `Cmd+Shift+L` | Log       | Runtime events, tool calls, warnings, errors      |
 | `Alt+I`       | `Cmd+Shift+I` | TASKS     | Session tasks and status                          |
 | `Alt+M`       | `Cmd+Shift+M` | Memory    | Project/user memory and structured-memory summary |
@@ -1611,8 +1613,8 @@ The panes and their shortcuts:
 
 ### Tabs in windows of their own
 
-`Workflow`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can each have
-a window of their own, for example on a second monitor. There are three ways to open
+`Workflow`, `Session map`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can
+each have a window of their own, for example on a second monitor. There are three ways to open
 one:
 
 - **Drag the tab** out of the codemason window. When
@@ -1710,6 +1712,55 @@ Not included: the windows are not opened again after a restart, although the ses
 are. A window cannot be dragged back into the main one. `Sessions`, `Prompt` and `Queue`
 have no window of their own.
 
+### Session map
+
+The `Session map` tab, beside `Workflow`, shows what all your active sessions do, and which
+of them need you. The tab says how many wait, such as `Session map (3 waiting)`, also while
+you look at something else.
+
+- **What you see.** Each project is a box. In it are its sessions with their agents, the
+  pull requests they opened, and the `/loop` or `/spec impl` they run, with its progress.
+  Lines show which session opened a request, which one was `forked from` another, and which
+  request `waits for` another one to be merged.
+- **Colours.** Blue works, yellow needs you, cyan waits for Auto-fix, red has failed, green
+  is ready to merge, purple is done, grey rests. Moving dots mean that work is going on.
+- **Choose what is shown** with `Working`, `Needs you`, `Waiting for Auto-fix`, `Open PR`
+  and `Idle`. Idle sessions are hidden at first.
+- **Look around:** drag to move the map, zoom with `Ctrl` | `Cmd` and the wheel, and press `Fit` to
+  see all of it. Rest the pointer on a loop or a spec run for its details.
+- **`Update every`** sets how often the map looks at the sessions, from 1 to 30 seconds.
+  `Pause` stops it until you press `Resume`; the number in the tab goes on.
+- **`Events`** lists what Auto-fix, loops and spec runs have reported since the start, such
+  as failed checks or a finished task. Press a line to go to its session.
+
+To go where you are needed:
+
+- `Answer` goes to the session with the permission request, the question or the plan.
+- `Open session` goes to a session whose Auto-fix or spec run is paused.
+- `Go to next waiting (N)` goes to the one that waits longest, and then to the next.
+- A press on a session or an agent goes there, and one on a pull request opens it in the
+  browser.
+
+A session with a window of its own comes to the front there; any other is selected in the
+main window. The map only goes there: it answers and resumes nothing.
+
+When a loop or a spec run ends, its card stays and counts as waiting until you press
+`Acknowledged` or start another one in that session. It is still there after a restart.
+`Check coverage`, on an ended spec run, shows which requirement is covered by which finished
+task.
+
+The sessions of scheduled jobs that you made in the app are on the map. Runs of jobs from
+the config file are not.
+
+For a key of its own, or one that opens it in a window, add this to `gui-keys.json`:
+
+```json
+{ "view.session_map": "Alt+3", "window.session_map": "Alt+4" }
+```
+
+If you go back to a version without the map, the panel layout is reset once, because that
+version cannot read the saved one.
+
 ## Window and layout reset
 
 The window geometry and the dock layout are plain JSON files in the codemason
@@ -1775,7 +1826,9 @@ The ids are `panel.log`, `panel.tasks`, `panel.memory`,
 `session.new`, `teammate.next`, `teammate.prev`, `app.quit`, `palette.show`,
 `model.cycle_recent`, `picker.model`, `picker.agent`, `picker.session`,
 `session.undo`, `session.redo`, `prompt.editor`, `workflow.edit`, `workflow.view`,
-`view.transcript`, `view.workflow` and `help.shortcuts`. Write `"<leader> x"` to bind a key after the leader, e.g.
+`view.transcript`, `view.workflow`, `view.session_map` and `help.shortcuts`. `view.session_map` has no
+key until you give it one, and so have the `window.` ids, such as `window.session_map`, which
+move a tab to a window of its own. Write `"<leader> x"` to bind a key after the leader, e.g.
 `{ "panel.log": "<leader> l" }`; `leader` in `codemason.json` changes the
 leader itself (`"none"` turns it off). A key another action uses by default moves to yours; the Log
 pane says so at startup, and lists any id or key it could not use. The `?`

@@ -190,6 +190,18 @@
   offers `Show window` and `Bring it back`. Closing the window keeps the session, its
   draft, attachments and queue. The windows are not opened again after a restart. See
   SPEC.md section 6.1e and "Sessions in windows of their own" in GUI-QUICKSTART.md.
+- Session map: a tab beside `Workflow` that shows all active sessions with their agents,
+  pull requests, loops and spec runs, and what waits for you. Lines show which session
+  opened a request, was forked from another, and which request waits for another one. The
+  title has the number, such as `Session map (3 waiting)`, also while the map is hidden or
+  paused. `Answer`, `Open session` and `Go to next waiting` go to the session in the window
+  that shows it, and answer nothing by themselves. Filters choose what is shown, and
+  `Update every` how often. The tab can have a window of its own, and the actions
+  `view.session_map` and `window.session_map` can get a key in `gui-keys.json`. See SPEC.md
+  section 6.1f and "Session map" in GUI-QUICKSTART.md.
+- A loop or a `/spec impl` run that has ended leaves a card on the session map until you
+  press `Acknowledged`, also after a restart. `Check coverage` on the card of a spec run
+  shows the report of `/spec coverage`.
 - A session in a window of its own asks its questions there, such as a permission
   request, and only that window waits. Its title then ends with `(answer needed)`, also
   while the window is minimized. A dialog, such as the model picker, opens in the window
@@ -236,6 +248,8 @@
 
 ### Changed
 
+- The saved panel layout has the new `Session map` tab. An older version of codemason cannot
+  read it and starts with the default layout, so going back resets yours.
 - `/editor` locks only the prompt of its session, so you can write in another one
   meanwhile. One editor can be open at a time; a second `/editor` says so.
 - **Old scheduled jobs are deleted.** At the first start, codemason deletes every job
@@ -366,6 +380,10 @@
 
 ### Fixed
 
+- An agent that has finished is listed once. When it ended while the list of agents was
+  being compared, it came back as running for a moment and was then listed twice.
+- The GUI quick start and the page of `/autopilot` give the time limit of `Alt+O` as it is:
+  5000 seconds, not 1800.
 - `/spec impl` no longer marks a task as completed when its turn failed because the model
   client could not be created, or the remote backend or the ACP agent failed. It did so for
   every task that was left and then reported the spec as implemented, with no work done.
