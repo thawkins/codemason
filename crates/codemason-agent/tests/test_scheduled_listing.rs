@@ -244,6 +244,58 @@ impl EnvVar {
         unsafe { std::env::set_var(name, value) };
         Self(name, old)
     }
+
+    /// As [`Self::set`], for a variable that is to be unset.
+    fn unset(name: &'static str) -> Self {
+        let old = std::env::var_os(name);
+        // SAFETY: the caller holds the lock.
+        unsafe { std::env::remove_var(name) };
+        Self(name, old)
+    }
+}
+
+/// Makes a folder the current one, and goes back at the end.
+struct Cwd(std::path::PathBuf);
+
+impl Cwd {
+    /// The caller holds the lock of the environment for as long as this lives.
+    fn set(folder: &Path) -> Self {
+        let old = std::env::current_dir().expect("current folder");
+        std::env::set_current_dir(folder).expect("folder");
+        Self(old)
+    }
+}
+
+impl Drop for Cwd {
+    fn drop(&mut self) {
+        // env-isolation: the test that made this holds the lock.
+        let back = std::env::set_current_dir(&self.0);
+        back.expect("folder");
+    }
+}
+
+/// A config with one webhook job named `id`.
+fn one_job_config(id: &str) -> String {
+    format!(
+        r#"{{ "scheduled": {{ "jobs": [
+            {{ "id": "{id}", "prompt": "x", "trigger": {{ "kind": "webhook" }} }}
+        ] }} }}"#
+    )
+}
+
+/// Writes text of `good`'s length to `file`, which then keeps that length and
+/// the time it has now.
+fn stamped_file<'a>(file: &'a Path, good: &'a str) -> impl Fn(&str) + 'a {
+    std::fs::write(file, "{".repeat(good.len())).expect("config");
+    let written = std::fs::metadata(file).and_then(|meta| meta.modified());
+    let written = written.expect("time of the config");
+    move |text: &str| {
+        assert_eq!(text.len(), good.len(), "the length stays");
+        std::fs::write(file, text).expect("config");
+        let opened = std::fs::File::options().write(true).open(file);
+        let kept = opened.and_then(|opened| opened.set_modified(written));
+        kept.expect("time of the config");
+    }
 }
 
 impl Drop for EnvVar {
@@ -327,26 +379,9 @@ fn a_failed_load_of_the_named_config_is_tried_again_after_a_while() {
     std::fs::write(user.join("codemason.json"), "{}").expect("config");
     let _user = EnvVar::set("XDG_CONFIG_HOME", world.a.path());
 
-    let jobs = |id: &str| {
-        format!(
-            r#"{{ "scheduled": {{ "jobs": [
-                {{ "id": "{id}", "prompt": "x", "trigger": {{ "kind": "webhook" }} }}
-            ] }} }}"#
-        )
-    };
     let file = world.b.path().join("named.json");
-    let good = jobs("hook");
-    std::fs::write(&file, "{".repeat(good.len())).expect("config");
-    let written = std::fs::metadata(&file).and_then(|meta| meta.modified());
-    let written = written.expect("time of the config");
-    // Writes `text` so that the file keeps its time and length.
-    let rewrite = |text: &str| {
-        assert_eq!(text.len(), good.len(), "the length stays");
-        std::fs::write(&file, text).expect("config");
-        let opened = std::fs::File::options().write(true).open(&file);
-        let kept = opened.and_then(|opened| opened.set_modified(written));
-        kept.expect("time of the config");
-    };
+    let good = one_job_config("hook");
+    let rewrite = stamped_file(&file, &good);
     let _named = EnvVar::set("CODEMASON_CONFIG", &file);
     let process = process(
         Arc::clone(&world.storage),
@@ -366,7 +401,57 @@ fn a_failed_load_of_the_named_config_is_tried_again_after_a_while() {
     }));
 
     // A load that worked is not made again while the file looks the same.
-    rewrite(&jobs("more"));
+    rewrite(&one_job_config("more"));
+    let since = std::time::Instant::now();
+    // Twice the time that the engine of the fixture keeps a folder's backend.
+    let longer = std::time::Duration::from_secs(6);
+    runtime.block_on(wait_until("the time to try again is over twice", || {
+        assert_eq!(listed(), ["config:hook"]);
+        since.elapsed() > longer
+    }));
+}
+
+/// The cache of the configs keeps a failed load while the times of the files
+/// stay.
+#[test]
+fn a_failed_load_of_the_cached_config_is_tried_again_after_a_while() {
+    let _env = crate::global_env_lock();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let _entered = runtime.enter();
+    let world = World::new();
+    let _unnamed = EnvVar::unset("CODEMASON_CONFIG");
+    let _no_content = EnvVar::unset("CODEMASON_CONFIG_CONTENT");
+    let _home = EnvVar::set("HOME", world.a.path());
+    let _user = EnvVar::set("XDG_CONFIG_HOME", world.a.path());
+    let _cwd = Cwd::set(world.b.path());
+    let user = world.a.path().join("codemason");
+    std::fs::create_dir(&user).expect("config folder");
+    let file = user.join("codemason.json");
+    let good = one_job_config("hook");
+    let rewrite = stamped_file(&file, &good);
+    let process = process(
+        Arc::clone(&world.storage),
+        ConfigSource::Live,
+        world.b.path(),
+        None,
+        Config::default(),
+    );
+    // The fixture pins its config there.
+    process.processor.invalidate_config_cache();
+    let (log, _logging) = Log::start();
+    let loads = || log.count("config load failed");
+    let listed = || keys(&world.list(&process));
+
+    assert!(listed().is_empty(), "the load fails");
+    rewrite(&good);
+    assert!(listed().is_empty(), "the fallback is kept for a while");
+    assert_eq!(loads(), 1);
+    runtime.block_on(wait_until("the config is read again", || {
+        listed() == ["config:hook"]
+    }));
+
+    // A load that worked is not made again while the file looks the same.
+    rewrite(&one_job_config("more"));
     let since = std::time::Instant::now();
     // Twice the time that the engine of the fixture keeps a folder's backend.
     let longer = std::time::Duration::from_secs(6);

@@ -226,7 +226,7 @@ async fn test_scheduled_list_shows_jobs() {
     assert_eq!(out.metadata.unwrap()["count"].as_u64(), Some(2));
 }
 
-// -- scheduled_remove ------------------���----------------------------------------
+// -- scheduled_remove ----------------------------------------------------
 
 #[tokio::test]
 async fn test_scheduled_remove_existing() {
@@ -263,7 +263,7 @@ async fn test_scheduled_remove_not_found() {
     assert!(out.content.contains("not found"));
 }
 
-// -- scheduled_enable / scheduled_disable ----------------------------------���--------
+// -- scheduled_enable / scheduled_disable --------------------------------
 
 #[tokio::test]
 async fn test_scheduled_disable_then_enable() {
