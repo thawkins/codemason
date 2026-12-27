@@ -3740,10 +3740,13 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   spec`, `needs you: ...`, `waits for Auto-fix on #N`, `finished, unread`, `failed` or
   `idle`. Below it are its agents and teammates, of the finished ones the 3 newest. To the
   right are its open requests: `Auto-fix paused`, `conflict with its base`, `checks failed`,
-  `checks running`, `ready to merge`, `open` or `state unavailable`. The checks and
-  `ready to merge` are known only for a request that Auto-fix watches.
-- **Jobs.** The session of a job that was made in the app (19F.6) is a card like any other.
-  Runs of jobs from the config file are not shown.
+  `checks running`, `ready to merge`, `open` or `state unavailable`. `checks running` and
+  `ready to merge` are known only for a request that Auto-fix watches; any other without a
+  problem is `open`.
+- **Jobs.** The session of a job that was made in the app (19F.6, `/cron`) has a card. It is
+  `working` while this process runs the job, also when the session is not open; that can
+  take an update or two to appear (`App::poll_active_tasks_reconcile`). Runs of jobs from
+  the config file are not shown.
 - **Lines.** `opened` (session to request), session to agent, `forked from` (dashed) and
   `waits for`: a request waits for another open one of the same repository when its target
   is the branch the other comes from, unless that is the default branch. A fork
@@ -3751,10 +3754,14 @@ spec runs as one picture, says what waits for the person, and goes there. Design
 - **Colours and motion.** Blue is work going on, yellow waits for the person, cyan is
   Auto-fix, red is a failure, green is ready to merge, purple is done and grey is at rest;
   an icon and words always say the same. Dots run along the lines of work in progress, the
-  icons of work turn, and cards that wait pulse. There are at most 30 frames a second, and
-  none for the map while nothing moves, or while it is hidden or paused.
+  icons of work turn, and the cards of sessions that wait pulse. There are at most 30
+  frames a second. While nothing moves the map asks for one frame at each update, which the
+  shell's housekeeping follows with another, and for none while it is hidden or paused. The
+  blinking cursor of the prompt still draws the window, and the map in it, twice a second.
 - **Filters.** `Working`, `Needs you`, `Waiting for Auto-fix`, `Open PR` and `Idle`, each
-  with its number. All but `Idle` are on at first. A failed session is always shown.
+  with its number. All but `Idle` are on at first. `finished, unread` is in the `Idle`
+  group, so such a session is hidden at first; a failed one is always shown. The filters
+  and `Pause` are not kept after a restart, only the rate of the updates is.
 - **Updates.** `Update every` 1, 2 (default), 5, 10 or 30 s, kept as the setting
   `session_map_update_secs`. Requests keep the schedule of the forge refresh. `Pause` stops
   the reading and the motion until `Resume`; `Fit` shows the whole map. An update never
@@ -3767,7 +3774,8 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   `Spec stopped: <name>`, ...) and counts as waiting until `Acknowledged` is pressed, or a
   new run of its kind starts in that session. It is stored (`session_run_ends`, schema 32),
   so it is there after a restart. A run that still goes on when codemason is closed leaves
-  no card. `Check coverage`, on an ended spec run, shows the report of `/spec coverage` over the map;
+  no card. Deleting a session removes its completion cards, and archiving it hides them.
+  `Check coverage`, on an ended spec run, shows the report of `/spec coverage` over the map;
   no agent runs and nothing is written to the session.
 - **Events.** What Auto-fix, loops and spec runs report is marked on the map for 5 seconds
   when it happens and listed under `Events`: the last 50 since the start. A press on a line
@@ -3782,8 +3790,8 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   only its window comes to the front. A jump answers, resumes and acknowledges nothing.
 - **Older versions.** `gui-layout.json` names the new pane. A version without the map
   cannot read that layout and starts with the default one.
-- **Not included.** Repeats of `/cron`, and what sessions of another codemason process do:
-  these are shown as idle.
+- **Not included.** What sessions and jobs of another codemason process do: these are shown
+  as idle.
 
 ### 6.2 Slash Commands
 

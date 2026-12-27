@@ -1723,9 +1723,13 @@ you look at something else.
   Lines show which session opened a request, which one was `forked from` another, and which
   request `waits for` another one to be merged.
 - **Colours.** Blue works, yellow needs you, cyan waits for Auto-fix, red has failed, green
-  is ready to merge, purple is done, grey rests. Moving dots mean that work is going on.
+  is ready to merge, purple is done, grey rests. These are the colours of the default
+  theme; another theme can have others. Moving dots mean that work is going on.
 - **Choose what is shown** with `Working`, `Needs you`, `Waiting for Auto-fix`, `Open PR`
-  and `Idle`. Idle sessions are hidden at first.
+  and `Idle`. Idle sessions are hidden at first, also one that has finished and that you
+  have not read yet. The choice is not kept after a restart.
+- **Jobs** made with `/cron` have a card for their session. It works while the job runs,
+  also when you have not opened the session.
 - **Look around:** drag to move the map, zoom with `Ctrl` | `Cmd` and the wheel, and press `Fit` to
   see all of it. Rest the pointer on a loop or a spec run for its details.
 - **`Update every`** sets how often the map looks at the sessions, from 1 to 30 seconds.
@@ -1746,6 +1750,7 @@ main window. The map only goes there: it answers and resumes nothing.
 
 When a loop or a spec run ends, its card stays and counts as waiting until you press
 `Acknowledged` or start another one in that session. It is still there after a restart.
+Deleting the session removes the card, and archiving hides it.
 `Check coverage`, on an ended spec run, shows which requirement is covered by which finished
 task.
 

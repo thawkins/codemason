@@ -16,7 +16,7 @@ presses its button, and is in front of the question, in whichever window shows i
 - Answering a question, resuming Auto-fix or merging from the map: it only goes there.
 - Moving cards by hand.
 - Dependencies that are only written in a pull request's description.
-- Scheduled repeats (`/cron`): only a running `/loop` is shown.
+- A card for the schedule of a job (`/cron`): only the session it runs in is shown.
 - Work done by another CodeMason process: its sessions are listed, but as idle, because
   only the process that runs a session knows its state.
 
@@ -52,8 +52,8 @@ presses its button, and is in front of the question, in whichever window shows i
 - **Sessions** are cards: title, branch, state. States: `working`, `needs you:
   permission` / `question` / `plan`, `waits for Auto-fix on #N`, `finished, unread`, `failed`, `idle`. A working or
   waiting card says since when.
-  The session of a job that was created in the app is a card like any other, since it can
-  wait for you too. Runs of jobs from the config file are not shown.
+  The session of a job that was created in the app is shown, since it can
+  wait for you too, and is working while the job runs, open or not. Runs of jobs from the config file are not shown.
 - **Agents** are small cards below their session: running, paused and waiting ones,
   teammates (`waits for <names>` when blocked), and the 3 newest finished ones. A leader
   that is collapsed in the sidebar is open here, so that nothing that waits is hidden.
@@ -137,9 +137,10 @@ group on and off; a session is shown while one of its groups is on.
 - `Update every`: 1, 2, 5, 10 or 30 seconds, 2 at first, remembered. It sets how often the
   map reads the state of the sessions. Requests keep the schedule of the forge refresh.
 - Pause stops both the reading and all motion. The footer then says `Paused`.
-- Dots run along the lines of work in progress; icons turn; cards that wait pulse. Cards
-  slide to a new place in 0.2 s. 30 frames a second at most, and none while nothing moves,
-  the map is not visible, or the app's animations are off.
+- Dots run along the lines of work in progress; icons turn; the cards of sessions that
+  wait pulse. Cards slide to a new place in 0.2 s. 30 frames a second at most. While nothing moves or
+  the app's animations are off, there is one frame for each update, and none for the map
+  while it is not visible or paused.
 - The view is fitted when the map is first shown and with `Fit`, never by an update. A
   person can pan and zoom.
 - Drawing reads no files and no database; only an update does.
