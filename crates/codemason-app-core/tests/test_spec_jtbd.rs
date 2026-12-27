@@ -157,7 +157,7 @@ async fn test_spec_jtbd_unknown_spec_not_found() {
         app.status,
         status_text::spec_failed(status_text::spec_missing(
             "nonexistent-spec",
-            &app.cwd_path.join("specs/nonexistent-spec")
+            &app.cwd_path.join("specs").join("nonexistent-spec")
         )),
         "status should report spec not found: {}",
         app.status
@@ -195,7 +195,7 @@ async fn test_spec_jtbd_empty_spec_md_rejected() {
     assert_eq!(
         app.status,
         status_text::spec_failed(status_text::spec_md_empty(
-            &app.cwd_path.join("specs/emptyspec/SPEC.md")
+            &app.cwd_path.join("specs").join("emptyspec").join("SPEC.md")
         )),
         "status should report empty SPEC.md: {}",
         app.status
