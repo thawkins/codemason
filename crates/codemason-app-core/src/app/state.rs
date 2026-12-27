@@ -6424,7 +6424,11 @@ impl App {
                 // refresh that only copied the status would leave the Agents
                 // panel showing a stale count.
                 existing.waiter_count = entry.waiter_count;
-            } else if entry.status == TaskStatus::Running {
+            } else if entry.status == TaskStatus::Running
+                // The snapshot can be older than the completion: a finished
+                // task never runs again under its id, so it is not added.
+                && self.agents_history.iter().all(|done| &done.id != id)
+            {
                 self.active_tasks.push(entry.clone());
                 added.push(entry);
             }
