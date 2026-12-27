@@ -8,7 +8,8 @@ measured against this repository's own live databases (see
 Analysed at `fba05a8e` (2026-10-27). Status (re-checked at `7e1d91e6`): T-01, T-03 (resolved by
 dropping `memories_fts`), T-05, T-06, T-11 and T-14 have landed in
 `crates/codemason-storage/src/storage.rs` (each marked `SQLITE T-NN` in the code).
-T-04 has landed in `crates/codemason-codeindex`. T-07, T-08, T-10 and T-12 are open;
+T-04 and T-08 have landed in `crates/codemason-codeindex`, T-07 in `crates/codemason-storage`
+(opt-in) and T-12 in `SourceVault` and `ContentCache`. T-10 is dropped: its index is used.
 T-02, T-09 and T-13 have not been re-verified. Each remediation item is a separate, independently verifiable task.
 
 ---
@@ -31,7 +32,7 @@ set of index and retention gaps.
 | P-06 | `todos` list queries sort in a temp b-tree (`ORDER BY created_at` is not a prefix of `(session_id, status)`). | Medium | `USE TEMP B-TREE FOR ORDER BY` on both list variants |
 | P-07 | Activity log has no retention: 259 runs / 65 783 events / 90 MiB, growing forever. `expire_runs_older_than` exists and has **no production caller**. | Medium | test-only call sites; file size |
 | P-08 | The code-index WAL is never checkpointed (`wal_autocheckpoint` unset). 204 MB WAL against a 468 MB db. | Medium | `ls .codemason/codeindex/`: `index.db-wal` 204 MB |
-| P-09 | `graph_edges` carries `idx_edges_kind`, which no query can use (single-column, low cardinality, never the sole predicate). Writes pay for it on every edge upsert. | Low | no `WHERE kind = ?` without a symbol predicate |
+| P-09 | (Wrong, see T-10.) `graph_edges` carries `idx_edges_kind`, which no query can use (single-column, low cardinality, never the sole predicate). Writes pay for it on every edge upsert. | Low | no `WHERE kind = ?` without a symbol predicate |
 | P-10 | `storage.rs` never sets `PRAGMA foreign_keys = ON`, so its nine `FOREIGN KEY`/`ON DELETE CASCADE` declarations are inert. | Low | 9 `FOREIGN KEY` declarations, 0 `foreign_keys` pragmas |
 | P-11 | `SourceVault` and `ContentCache` use `conn.prepare(..)` (not `prepare_cached`) on their hot paths; `ContentCache` also runs the full eviction query after **every** insert. | Low | 0 `prepare_cached` in both files |
 | P-12 | Dead schema: `snapshots` and `mcp_servers` tables have no CRUD anywhere in the tree. | Low | grep: zero `FROM snapshots` / `FROM mcp_servers` |
@@ -305,6 +306,8 @@ never truncated. `Storage::checkpoint_wal` exists and is also never called in
 production (only `tests/test_settings_and_file_storage.rs:112`).
 
 ### P-09 - `idx_edges_kind` is write-only
+
+This finding is wrong: `edge_count_by_kind` reads the index. See T-10.
 
 `graph_edges` has `idx_edges_source`, `idx_edges_target`, `idx_edges_kind` and
 the `UNIQUE(source_sym, target_sym, kind)` autoindex. No query filters on
@@ -695,6 +698,9 @@ with both plans below.
 
 #### T-07 - Wire up activity-log retention
 
+**Status:** landed. Runs expire only when a retention period is configured, so
+nothing is deleted by default, unlike the 30 days proposed below.
+
 **Size:** half a day. **Depends on:** nothing.
 
 1. Add a config knob (`activity_log.retention_days`, default 30; `0` = keep
@@ -724,6 +730,12 @@ with both plans below.
 ---
 
 #### T-08 - Checkpoint the code-index WAL and set the missing pragmas
+
+**Status:** landed. The pragmas below would not have been enough: SQLite already
+checkpoints every 1000 pages and `rusqlite` already waits 5 s, but a checkpoint
+does not shrink the file (1.0 GB beside a 0.9 GB database here). The store sets
+`journal_size_limit` to 32 MiB, as `Storage` does, and quitting empties the log
+(`CodeIndex::try_checkpoint_wal`). Tests: `test_index_wal.rs`.
 
 **Size:** 1 hour. **Depends on:** nothing.
 
@@ -770,6 +782,12 @@ must issue no `CREATE TABLE` statement (assert via a counting authorizer).
 
 #### T-10 - Drop `idx_edges_kind`
 
+**Status:** dropped, keep the index. `IndexStore::edge_count_by_kind`, which the
+index status calls six times with the store locked, filters on `kind` alone.
+Measured on a copy of this repository's index (378 285 edges): without the index
+the six counts take 283 ms instead of 57 ms, and writing all edges takes 8.2 s
+instead of 9.0 s.
+
 **Size:** 30 minutes + one graph rebuild. **Depends on:** nothing.
 
 ```sql
@@ -812,6 +830,12 @@ assert the count, assert no `memories_fts` orphans, assert statement count is
 ---
 
 #### T-12 - Cache the remaining prepared statements and skip the redundant eviction
+
+**Status:** landed for the statements that run repeatedly; those that run once
+per open (migration, pruning) stay as they were. The size check below was not
+served by `idx_fetch_cache_created`, which does not hold the sizes, so it read
+every stored page. The index is now `idx_fetch_cache_created_size`, and eviction
+reads only the entries it removes. Tests: `test_mf_cache.rs`.
 
 **Size:** 3 hours. **Depends on:** nothing.
 
@@ -904,7 +928,7 @@ T-05 + T-06 + T-09 + T-14   -- one schema-version bump, one migration test
 T-04 (graph incremental)    -- independent, highest CPU win
 T-07 (activity retention)   -- independent
 T-08 (codeindex pragmas)    -- independent
-T-10 (drop idx_edges_kind)  -- needs a graph rebuild to see the win
+T-10 (drop idx_edges_kind)  -- dropped, the index is used
 T-12 (prepare_cached)       -- independent, small
 T-13 (foreign_keys)         -- decide after T-01/T-03
 ```

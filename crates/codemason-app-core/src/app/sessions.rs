@@ -58,7 +58,7 @@ const HALTED_STATUS: &str = "halted - /resume to continue";
 /// other action and is not the focus change's to clear.
 fn is_progress_status(status: &str) -> bool {
     let status = status.trim();
-    status.eq_ignore_ascii_case("ready")
+    status.eq_ignore_ascii_case(crate::status_text::READY)
         || status.starts_with("running: ")
         || status.starts_with(crate::status::ICON_RUNNING.trim())
         || status.starts_with("compacting")
@@ -958,7 +958,7 @@ impl App {
         // The turn of a session with a window is reported there, so its line
         // would stay here for good.
         let next = if !self.in_session_window() && self.selected_has_window() {
-            "ready".to_string()
+            crate::status_text::READY.to_string()
         } else {
             Self::progress_status(&self.session)
         };
@@ -983,7 +983,7 @@ impl App {
         } else if view.agent_halted {
             HALTED_STATUS.to_string()
         } else {
-            "ready".to_string()
+            crate::status_text::READY.to_string()
         }
     }
 
@@ -1927,10 +1927,10 @@ impl App {
         let opened = if dir.is_dir() {
             self.open_directory_in(dir, crate::open_in::OpenTarget::FileManager)
         } else {
-            Err("it does not exist".to_string())
+            Err(crate::status_text::FOLDER_MISSING.to_string())
         };
         if let Err(e) = opened {
-            self.status = format!("Could not open the folder {}: {e}", dir.display());
+            self.status = crate::status_text::cannot_open_folder(dir, &e);
         }
     }
 

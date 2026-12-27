@@ -307,11 +307,10 @@ fn save(app: &mut App) {
         Ok(()) => {
             app.sidebar.properties = None;
             app.sidebar.dirty = true;
-            app.status = format!(
-                "{}: backend {}, model {}",
-                dialog.project_name,
-                dialog.backends[dialog.backend].label,
-                dialog.models[dialog.model].label
+            app.status = crate::status_text::project_saved(
+                &dialog.project_name,
+                &dialog.backends[dialog.backend].label,
+                &dialog.models[dialog.model].label,
             );
         }
         Err(e) => {

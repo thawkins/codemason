@@ -387,7 +387,7 @@ impl App {
             .chain(main.map(|main| &mut main.state))
         {
             if state.status.starts_with(wait) {
-                state.status = "ready".to_string();
+                state.status = crate::status_text::READY.to_string();
             }
         }
     }
@@ -793,7 +793,7 @@ impl App {
                 }
                 // Closed meanwhile, by something that ran inside it.
                 None => (
-                    WindowState::new("ready".to_string()),
+                    WindowState::new(crate::status_text::READY.to_string()),
                     Place {
                         cwd_path: self.session.directory.clone(),
                         ..Place::default()

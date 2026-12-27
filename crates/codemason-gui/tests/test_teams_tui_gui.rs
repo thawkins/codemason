@@ -127,10 +127,10 @@ async fn test_team_focus_does_not_retitle_or_route_the_input() {
         "writer",
         "please check the logs",
     );
-    assert!(
-        app.status.contains("message sent to writer") || app.status.contains("writer"),
-        "the routed send must report the teammate, got: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        codemason_app_core::status_text::message_sent("writer"),
+        "the routed send must report the teammate"
     );
 
     let _ = std::env::set_current_dir(original_dir);

@@ -52,6 +52,20 @@ impl ProjectServices {
             index.request_stop();
         }
         drop(self.watch_session);
+        if let Some(index) = &self.code_index {
+            empty_index_log(index);
+        }
+    }
+}
+
+/// Empties the write-ahead log of a code index that is no longer used. Call it
+/// once the index's watcher has stopped. A failure only leaves the log on disk,
+/// so it is logged.
+pub(super) fn empty_index_log(index: &codemason_codeindex::CodeIndex) {
+    match index.try_checkpoint_wal() {
+        Ok(true) => {}
+        Ok(false) => tracing::debug!("code index in use; its write-ahead log is kept"),
+        Err(e) => tracing::warn!(error = %e, "cannot empty the code index's write-ahead log"),
     }
 }
 
