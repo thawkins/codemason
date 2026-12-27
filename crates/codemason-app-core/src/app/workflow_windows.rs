@@ -12,13 +12,19 @@
 //! folder that it had when it got the window ([`Home`]): its files are found and
 //! its runs work in that folder, and its runs ask in that session.
 //!
+//! What happens in the background reaches every workflow: the housekeeping pass
+//! adopts the results of each ([`App::poll_workflows`]), and an event about a run
+//! is told to all of them.
+//!
 //! Dependencies: [`SessionOrigin`], which finds the session of a window.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use super::session_origin::SessionOrigin;
 use super::state::App;
 use super::workflow_editor::WorkflowEditor;
+use super::workflow_tab::WorkflowTabRequest;
 use crate::workflow_pane::{WorkflowPane, WorkflowSide};
 
 /// Why a run does not start once the session of its window is closed.
@@ -60,13 +66,57 @@ impl Parked {
             side: WorkflowSide::default(),
         }
     }
+
+    /// Whether it has a save, a start or an action that must not be lost.
+    fn has_work_to_adopt(&self) -> bool {
+        self.editor.is_committed() || self.pane.action.is_some()
+    }
+
+    fn as_any(&self) -> AnyWorkflow<'_> {
+        AnyWorkflow {
+            id: self.id,
+            home: self.home.as_ref(),
+            editor: &self.editor,
+            pane: &self.pane,
+            side: self.side,
+        }
+    }
+}
+
+/// A workflow to look at, whether it is the current one or not.
+pub(super) struct AnyWorkflow<'a> {
+    id: WorkflowId,
+    /// `None` for the one of the main tab.
+    home: Option<&'a Home>,
+    editor: &'a WorkflowEditor,
+    pub(super) pane: &'a WorkflowPane,
+    side: WorkflowSide,
+}
+
+impl AnyWorkflow<'_> {
+    /// Whether the housekeeping pass has something to do for it, in its `folder`.
+    fn is_pending(&self, folder: &Path) -> bool {
+        let shown = (self.editor.shown, self.pane.shown);
+        let has_new_side = match self.side {
+            WorkflowSide::Edit => shown != (true, false),
+            WorkflowSide::Run => shown != (false, true),
+        };
+        // A run that an action continued is followed only once adopted.
+        self.pane.action.is_some()
+            || self.editor.is_pending(folder)
+            // Nobody sees the read of a hidden workflow pane.
+            || (self.pane.shown && self.pane.is_reading())
+            // The pass notes which side a window shows.
+            || (self.home.is_some() && has_new_side)
+    }
 }
 
 /// Which workflow is current, and all the others.
 ///
 /// Exactly one workflow has no home: that of the main tab. The current one is in
 /// the fields of the [`App`] and every other one in `parked`, so the two together
-/// are all workflows, also while one is entered.
+/// are all workflows, also while one is entered. What is in `leaving` is none any
+/// more: only its work is waited for.
 #[derive(Debug)]
 pub(super) struct WorkflowWindows {
     /// The id of the current workflow.
@@ -76,6 +126,9 @@ pub(super) struct WorkflowWindows {
     /// In the order in which they got their windows. While one is entered, the main
     /// tab's is in its place.
     parked: Vec<Parked>,
+    /// Those whose window was taken away while a save, a start or an action ran,
+    /// until that is adopted. Nothing else is done for them.
+    leaving: Vec<Parked>,
     /// The number of the next id. None is used again.
     next: u64,
 }
@@ -87,6 +140,7 @@ impl Default for WorkflowWindows {
             current: WorkflowId(0),
             home: None,
             parked: Vec::new(),
+            leaving: Vec::new(),
             next: 1,
         }
     }
@@ -234,7 +288,10 @@ impl App {
     /// The folder of the current workflow: its window's, or that of the current
     /// session ([`Self::branch_directory`]) for the workflow of the main tab.
     pub(super) fn workflow_folder(&self) -> PathBuf {
-        let home = self.workflow_windows.home.as_ref();
+        self.folder_of(self.workflow_windows.home.as_ref())
+    }
+
+    fn folder_of(&self, home: Option<&Home>) -> PathBuf {
         home.map_or_else(|| self.branch_directory(), |home| home.folder.clone())
     }
 
@@ -267,5 +324,174 @@ impl App {
             return self.ensure_workflow_session().unwrap_or_default();
         }
         self.session.session_id.clone().unwrap_or_default()
+    }
+
+    /// Take the request of a workflow with a window to come to the front, if there
+    /// is one, and choose the side that it is about. Call it when none is entered.
+    ///
+    /// # Returns
+    ///
+    /// The workflow and its request, once. With several of them, one at a time.
+    pub fn take_workflow_window_request(&mut self) -> Option<(WorkflowId, WorkflowTabRequest)> {
+        self.workflow_windows().into_iter().find_map(|id| {
+            let entered = self.enter_workflow(id)?;
+            let request = self.take_workflow_tab_request();
+            self.exit_workflow(entered);
+            Some((id, request?))
+        })
+    }
+
+    /// The title of the window of a workflow. Cheap enough for every frame.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the workflow.
+    ///
+    /// # Returns
+    ///
+    /// `codemason - <workflow>`: the open file, with `*` for unsaved changes, or the
+    /// workflow of the run, whichever side is shown, or `Workflow` when nothing is
+    /// open. `(answer needed)` follows while the workflow asks something.
+    #[must_use]
+    pub fn workflow_window_title(&self, id: WorkflowId) -> String {
+        let mut title = "codemason - ".to_string();
+        let Some(workflow) = self.every_workflow().find(|it| it.id == id) else {
+            return title + "Workflow";
+        };
+        let (editor, pane) = (workflow.editor, workflow.pane);
+        let name = match workflow.side {
+            WorkflowSide::Edit => editor.document.as_ref().map(|it| &it.file().name),
+            WorkflowSide::Run => pane.run.as_ref().map(|view| &view.report.run.name),
+        };
+        title.push_str(name.map_or("Workflow", |name| name));
+        if workflow.side == WorkflowSide::Edit && editor.has_unsaved_changes() {
+            title.push('*');
+        }
+        if editor.question.is_some() {
+            title.push_str(" (answer needed)");
+        }
+        title
+    }
+
+    /// Take the window of the workflow `id` away. The workflow is gone with it, but
+    /// for a save, a start or an action that runs: that ends, and is adopted.
+    ///
+    /// Nothing is asked, and what the workflow would ask or show later is lost.
+    /// Does nothing while this workflow is entered.
+    pub(super) fn remove_workflow_window(&mut self, id: WorkflowId) {
+        let parked = &mut self.workflow_windows.parked;
+        let is_it = |it: &Parked| it.id == id && it.home.is_some();
+        let Some(at) = parked.iter().position(is_it) else {
+            return;
+        };
+        let mut removed = parked.remove(at);
+        // So that it does not look up which file a run would use.
+        removed.editor.shown = false;
+        if removed.has_work_to_adopt() {
+            self.workflow_windows.leaving.push(removed);
+        }
+    }
+
+    /// The workflows of the main tab and of all windows, also while one is entered.
+    pub(super) fn every_workflow(&self) -> impl Iterator<Item = AnyWorkflow<'_>> {
+        let windows = &self.workflow_windows;
+        let current = AnyWorkflow {
+            id: windows.current,
+            home: windows.home.as_ref(),
+            editor: &self.workflow_editor,
+            pane: &self.workflow_pane,
+            side: self.workflow_side,
+        };
+        std::iter::once(current).chain(windows.parked.iter().map(Parked::as_any))
+    }
+
+    /// [`Self::every_workflow`], and those that only wait for their work.
+    fn every_workflow_and_leaving(&self) -> impl Iterator<Item = AnyWorkflow<'_>> {
+        let leaving = self.workflow_windows.leaving.iter();
+        self.every_workflow().chain(leaving.map(Parked::as_any))
+    }
+
+    /// Adopt what every workflow did in the background, and start the reads that
+    /// are due. Called from the housekeeping pass, when no workflow is entered.
+    ///
+    /// Each one is entered for it, so that its result finds the folder and session
+    /// that it was made for. That also notes the id of a session that was stored
+    /// since ([`Self::note_home_session_ids`]).
+    pub(super) async fn poll_workflows(&mut self) {
+        self.poll_workflow_editor().await;
+        self.poll_workflow_action().await;
+        self.refresh_workflow_pane();
+        for id in self.workflow_windows() {
+            let Some(entered) = self.enter_workflow(id) else {
+                continue;
+            };
+            self.poll_workflow_editor().await;
+            self.poll_workflow_action().await;
+            // A window is always on screen, so nobody has to say so, and what was
+            // asked for is shown there at once.
+            if let Some(side) = self.requested_workflow_side() {
+                self.workflow_side = side;
+            }
+            self.note_workflow_tab_front(true);
+            self.refresh_workflow_pane();
+            self.exit_workflow(entered);
+        }
+        for mut leaving in std::mem::take(&mut self.workflow_windows.leaving) {
+            self.exchange_workflow(&mut leaving);
+            self.poll_workflow_editor().await;
+            self.poll_workflow_action().await;
+            self.exchange_workflow(&mut leaving);
+            if leaving.has_work_to_adopt() {
+                self.workflow_windows.leaving.push(leaving);
+            }
+        }
+    }
+
+    /// Whether the housekeeping pass has something to do for a workflow.
+    pub(super) fn workflows_pending(&self) -> bool {
+        !self.workflow_windows.leaving.is_empty()
+            || self
+                .every_workflow()
+                .any(|it| it.is_pending(&self.folder_of(it.home)))
+    }
+
+    /// When a run that is shown is read next.
+    pub(super) fn next_workflow_read(&self) -> Option<Instant> {
+        self.every_workflow()
+            .filter_map(|it| it.pane.next_read(&self.folder_of(it.home)))
+            .min()
+    }
+
+    /// Whether the task of a workflow editor has ended and waits to be adopted.
+    pub(super) fn workflow_work_is_done(&self) -> bool {
+        self.every_workflow_and_leaving()
+            .any(|it| it.editor.work_is_done())
+    }
+
+    /// The session in which an action, of whichever workflow, continues the run in
+    /// `run_session`. See [`WorkflowPane::continuing_viewer`].
+    pub(super) fn continuing_viewer<'a>(&'a self, run_session: &str) -> Option<&'a str> {
+        self.every_workflow_and_leaving()
+            .find_map(|it| it.pane.continuing_viewer(run_session))
+    }
+
+    /// Have every shown run read again, because a run has changed.
+    pub(super) fn read_workflow_runs_again(&mut self) {
+        self.workflow_pane.read_again = true;
+        for it in &mut self.workflow_windows.parked {
+            it.pane.read_again = true;
+        }
+    }
+
+    /// Tell every workflow that the run in `run_session` has ended, so that none
+    /// follows it any more.
+    pub(super) fn note_workflow_run_end(&mut self, run_session: &str) {
+        self.workflow_pane.note_run_end(run_session);
+        self.workflow_editor.note_run_end(run_session);
+        let windows = &mut self.workflow_windows;
+        for it in windows.parked.iter_mut().chain(&mut windows.leaving) {
+            it.pane.note_run_end(run_session);
+            it.editor.note_run_end(run_session);
+        }
     }
 }

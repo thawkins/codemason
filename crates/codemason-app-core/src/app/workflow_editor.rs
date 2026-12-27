@@ -15,7 +15,7 @@
 //! `codemason_agent::workflow` (files and runs), [`crate::diff_view`].
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use codemason_agent::workflow::{
@@ -362,6 +362,23 @@ impl WorkflowEditor {
         self.work
             .as_ref()
             .is_some_and(|work| work.task.is_finished())
+    }
+
+    /// Whether to look up which file a run would use: it is not known for `folder`,
+    /// that of this workflow, or can have changed, and nothing else runs.
+    fn lookup_due(&self, folder: &Path) -> bool {
+        let on_disk = self.document.as_ref().and_then(Document::saved_text);
+        let is_known = |lookup: &Lookup| lookup.folder == folder;
+        self.shown
+            && on_disk.is_some()
+            && self.work.is_none()
+            && (self.lookup_again || !self.lookup.as_ref().is_some_and(is_known))
+    }
+
+    /// Whether the housekeeping pass has something to do for the editor of a
+    /// workflow in `folder`.
+    pub(super) fn is_pending(&self, folder: &Path) -> bool {
+        self.work.is_some() || self.lookup_due(folder)
     }
 
     /// Say why something did not happen, which also ends what was to follow. It
@@ -933,26 +950,6 @@ impl App {
         self.workflow_editor.work = Some(Work { kind, task });
     }
 
-    /// Whether to look up which file a run would use: it is not known for the
-    /// folder of this workflow or can have changed, and nothing else runs.
-    fn workflow_lookup_due(&self) -> bool {
-        let editor = &self.workflow_editor;
-        let on_disk = editor.document.as_ref().and_then(Document::saved_text);
-        editor.shown
-            && on_disk.is_some()
-            && editor.work.is_none()
-            && (editor.lookup_again
-                || editor
-                    .lookup
-                    .as_ref()
-                    .is_none_or(|lookup| lookup.folder != self.workflow_folder()))
-    }
-
-    /// Whether the housekeeping pass has something to do for the editor.
-    pub(super) fn workflow_editor_pending(&self) -> bool {
-        self.workflow_editor.work.is_some() || self.workflow_lookup_due()
-    }
-
     /// Adopt what the editor's task did, and look up which file a run would use
     /// when that is not known. Called from the housekeeping pass.
     pub(super) async fn poll_workflow_editor(&mut self) {
@@ -973,7 +970,9 @@ impl App {
                 self.quit_confirm_cancel();
             }
         }
-        if !self.workflow_lookup_due() || tokio::runtime::Handle::try_current().is_err() {
+        if !self.workflow_editor.lookup_due(&self.workflow_folder())
+            || tokio::runtime::Handle::try_current().is_err()
+        {
             return;
         }
         let Some(document) = self.workflow_editor.document.as_ref() else {

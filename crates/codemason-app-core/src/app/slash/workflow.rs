@@ -486,12 +486,11 @@ impl App {
 
     /// The session that shows the run in `run_session`: where someone last
     /// started or continued it here, or its `starter` when that session is not
-    /// open. While the workflow pane continues the run, the session where that
+    /// open. While an action of a workflow continues the run, the session where that
     /// was requested.
     pub(crate) fn workflow_viewer<'a>(&'a self, run_session: &str, starter: &'a str) -> &'a str {
         let linked = || Some(self.workflow_runs.get(run_session)?.viewer.as_str());
-        self.workflow_pane
-            .continuing_viewer(run_session)
+        self.continuing_viewer(run_session)
             .or_else(linked)
             .filter(|viewer| self.is_open_session(viewer))
             .unwrap_or(starter)
@@ -515,7 +514,7 @@ impl App {
         status: &str,
         message: Option<&str>,
     ) {
-        self.workflow_pane.read_again = true;
+        self.read_workflow_runs_again();
         let viewer = self.workflow_viewer(run_session, session_id).to_string();
         let run = render::short_run_id(run_id);
         if let Some(step) = step {
@@ -552,8 +551,7 @@ impl App {
             (None, _) => {
                 // An interrupted run can go on.
                 if status != DisplayStatus::Interrupted.as_str() {
-                    self.workflow_pane.note_run_end(run_session);
-                    self.workflow_editor.note_run_end(run_session);
+                    self.note_workflow_run_end(run_session);
                 }
                 self.forget_workflow_run(run_session);
             }

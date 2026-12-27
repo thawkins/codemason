@@ -128,18 +128,9 @@ impl App {
             // Re-read the Auto-fix panel's watched requests and watcher state.
             self.refresh_autofix_panel();
 
-            // Before a session of a workflow window can be closed.
-            self.note_home_session_ids();
-
-            // Adopt what the workflow editor did in the background. A run that
-            // it started asks the workflow pane for a read.
-            self.poll_workflow_editor().await;
-
-            // Adopt the workflow pane's action, which asks for a read.
-            self.poll_workflow_action().await;
-
-            // Adopt the workflow pane's read, and start the next when due.
-            self.refresh_workflow_pane();
+            // Adopt what each workflow did in the background, that of the main tab
+            // and those of the windows, and read the runs that are shown.
+            self.poll_workflows().await;
 
             // Check for completed /swarm LLM decomposition results.
             if !self.selected_has_window() {

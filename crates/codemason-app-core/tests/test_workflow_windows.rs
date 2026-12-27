@@ -12,8 +12,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use codemason_agent::event::Event;
 use codemason_app_core::app::workflow_editor::{Answer, Question};
-use codemason_app_core::app::{App, WorkflowId};
+use codemason_app_core::app::{
+    App, WorkflowId, WorkflowTabRequest, remove_workflow_window_for_tests,
+    workflow_work_is_done_for_tests,
+};
 use codemason_app_core::workflow_editor::Selection;
 use codemason_app_core::workflow_pane::{WorkflowPaneAction, WorkflowSide};
 use codemason_storage::{WorkflowRunRow, WorkflowRunStatus};
@@ -67,26 +71,72 @@ fn named(name: &str) -> Value {
 }
 
 impl Fixture {
-    /// Runs housekeeping passes with the workflow `window` as the current one, or
-    /// that of the main tab, until it has nothing left to do.
+    /// Runs housekeeping passes, with the workflow of the main tab as the current
+    /// one, until that of `window`, or of the main tab, has nothing left to do.
     async fn finish(&mut self, window: Option<WorkflowId>) {
-        let entered = window.map(|id| self.app.enter_workflow(id).expect("it has a window"));
+        let is_finished = |app: &mut App| {
+            let looking = app.edited_workflow_can_run();
+            let looking = looking.is_err_and(|why| why.contains("Looking up"));
+            let is_busy = app.workflow_editor_busy()
+                || app.workflow_action_running()
+                || app.workflow_pane.is_reading();
+            !looking && !is_busy
+        };
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             self.pass().await;
-            let looking = self.app.edited_workflow_can_run();
-            let looking = looking.is_err_and(|why| why.contains("Looking up"));
-            let is_busy = self.app.workflow_editor_busy()
-                || self.app.workflow_action_running()
-                || self.app.workflow_pane.is_reading();
-            if !looking && !is_busy {
-                break;
+            let is_done = match window {
+                Some(id) => within(&mut self.app, id, is_finished),
+                None => is_finished(&mut self.app),
+            };
+            if is_done {
+                return;
             }
             assert!(Instant::now() < deadline, "the workflow never finished");
         }
-        if let Some(entered) = entered {
-            self.app.exit_workflow(entered);
+    }
+
+    /// Runs housekeeping passes until nothing is left to do for any workflow.
+    async fn settle(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            self.pass().await;
+            if !self.app.has_pending_work() {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the app never got idle");
         }
+    }
+
+    /// Tells the app that the whole run `run` has this `status`, in the name of a
+    /// session that is not open.
+    async fn report(&mut self, run: &WorkflowRunRow, status: &str) {
+        let event = Event::WorkflowRunUpdated {
+            session_id: "not-open".to_string(),
+            run_id: run.id.clone(),
+            run_session_id: run.run_session_id.clone(),
+            workflow: run.name.clone(),
+            step_id: None,
+            step_session_id: None,
+            status: status.to_string(),
+            message: None,
+        };
+        self.app.handle_event(event).await;
+    }
+
+    /// A window whose workflow has a run that waits for an approval, which nothing
+    /// links to a session, while a session in another folder is selected.
+    async fn window_with_unlinked_run(&mut self) -> (WorkflowId, WorkflowRunRow) {
+        self.app.sidebar.visible = false;
+        self.open("flow").await;
+        let id = self.app.open_workflow_window();
+        self.run_in(id).await;
+        let run = self.stored_run();
+        self.wait_for_approval(&run).await;
+        self.app.workflow_runs.clear();
+        let other = self.other_folder();
+        self.select_new_session_in(&other);
+        (id, run)
     }
 
     /// Runs one housekeeping pass.
@@ -463,4 +513,248 @@ async fn a_pass_notes_the_session_of_an_idle_window() {
     f.app.switch_to_session(&home).expect("open it again");
     f.run_in(id).await;
     assert_eq!(f.stored_run().starter_session_id, Some(home));
+}
+
+#[tokio::test]
+async fn a_save_in_a_window_is_adopted_while_the_main_tab_is_current() {
+    let mut f = Fixture::new();
+    f.open("flow").await;
+    let id = f.app.open_workflow_window();
+    within(&mut f.app, id, |app| {
+        describe(app, "mine");
+        app.save_workflow();
+        assert!(app.workflow_editor_busy());
+    });
+    assert!(f.app.has_pending_work(), "a pass has to adopt it");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !workflow_work_is_done_for_tests(&f.app) {
+        assert!(Instant::now() < deadline, "the save never ended");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    f.finish(Some(id)).await;
+    within(&mut f.app, id, |app| {
+        assert_eq!(app.workflow_editor.error, None);
+        assert!(!app.workflow_editor.has_unsaved_changes());
+    });
+    assert_eq!(name(&f.app), None);
+    let file = f.temp.path().join(".codemason/workflows/flow.json");
+    let on_disk = std::fs::read_to_string(file).expect("the file");
+    assert!(on_disk.contains("mine"), "{on_disk}");
+}
+
+#[tokio::test]
+async fn a_window_wakes_the_app_only_for_work_and_a_shown_run() {
+    let mut f = Fixture::new();
+    f.app.sidebar.visible = false;
+    f.open("flow").await;
+    let id = f.app.open_workflow_window();
+    // As the frontend does in each frame. Else it would bring the editor back.
+    f.app.take_workflow_window_request();
+    f.settle().await;
+    assert_eq!(f.app.next_periodic_due(), None, "an editor reads nothing");
+
+    // Its other side is on screen at once, without anyone saying so.
+    within(&mut f.app, id, |app| app.workflow_side = WorkflowSide::Run);
+    assert!(f.app.has_pending_work(), "it has to be read");
+    f.settle().await;
+    let (read_at, looked) = within(&mut f.app, id, |app| {
+        (app.workflow_pane.read_at, app.workflow_pane.has_looked())
+    });
+    assert!(looked);
+    let next = read_at.expect("a read") + Duration::from_secs(3);
+    assert_eq!(f.app.next_periodic_due(), Some(next));
+
+    within(&mut f.app, id, |app| app.workflow_side = WorkflowSide::Edit);
+    f.settle().await;
+    assert_eq!(f.app.next_periodic_due(), None, "it is covered");
+}
+
+#[tokio::test]
+async fn an_event_refreshes_every_window_that_shows_the_run() {
+    let mut f = Fixture::new();
+    f.open("flow").await;
+    let one = f.app.open_workflow_window();
+    f.run_in(one).await;
+    let run = f.stored_run();
+    f.app.open_workflow_pane(Some(run.id.clone()));
+    let two = f.app.open_workflow_window();
+    for id in [one, two] {
+        f.finish(Some(id)).await;
+    }
+
+    // So that the next read is due only in 3 seconds.
+    let before = Instant::now();
+    for id in [one, two] {
+        within(&mut f.app, id, |app| {
+            assert!(app.workflow_pane.run.is_some());
+            app.workflow_pane.read_at = Some(before);
+        });
+    }
+    f.report(&run, "running").await;
+    f.pass().await;
+    for id in [one, two] {
+        let read_at = within(&mut f.app, id, |app| app.workflow_pane.read_at);
+        assert!(read_at > Some(before), "{id:?} is read again");
+    }
+}
+
+#[tokio::test]
+async fn an_action_of_a_window_that_was_closed_still_links_its_run() {
+    let mut f = Fixture::new();
+    let (id, run) = f.window_with_unlinked_run().await;
+    f.approve_in(id).await;
+    remove_workflow_window_for_tests(&mut f.app, id);
+    assert_eq!(f.app.workflow_windows(), []);
+    assert!(f.app.has_pending_work(), "the action has to be adopted");
+    assert_eq!(f.app.next_periodic_due(), None, "nothing is shown");
+
+    // The run can report before that.
+    f.report(&run, "running").await;
+    assert_eq!(f.viewer_of(&run), Some(SESSION));
+    f.app.workflow_runs.clear();
+
+    f.settle().await;
+    assert_eq!(f.viewer_of(&run), Some(SESSION));
+    assert_eq!(f.app.next_periodic_due(), None);
+    assert_eq!(f.app.workflow_pane.selected_run, None, "the tab shows none");
+}
+
+#[tokio::test]
+async fn a_start_and_a_save_of_a_window_that_was_closed_are_finished() {
+    let mut f = Fixture::new();
+    f.app.sidebar.visible = false;
+    f.open("flow").await;
+    let id = f.app.open_workflow_window();
+    within(&mut f.app, id, App::run_edited_workflow);
+    f.finish(Some(id)).await;
+    within(&mut f.app, id, |app| {
+        app.answer_workflow_question(Answer::Start);
+        // It is done after the start.
+        describe(app, "mine");
+        app.save_workflow();
+    });
+    remove_workflow_window_for_tests(&mut f.app, id);
+    f.settle().await;
+
+    let run = f.stored_run();
+    assert_eq!(f.viewer_of(&run), Some(SESSION));
+    let file = f.temp.path().join(".codemason/workflows/flow.json");
+    let on_disk = std::fs::read_to_string(file).expect("the file");
+    assert!(on_disk.contains("mine"), "{on_disk}");
+    assert_eq!(f.app.next_periodic_due(), None, "nothing is shown");
+    assert_eq!(f.app.take_workflow_tab_request(), None);
+}
+
+#[tokio::test]
+async fn a_run_that_ended_before_its_action_is_adopted_is_not_linked() {
+    for is_closed in [false, true] {
+        let mut f = Fixture::new();
+        let (id, run) = f.window_with_unlinked_run().await;
+        f.approve_in(id).await;
+        if is_closed {
+            remove_workflow_window_for_tests(&mut f.app, id);
+        }
+        f.report(&run, "completed").await;
+        f.settle().await;
+        assert_eq!(f.viewer_of(&run), None, "closed: {is_closed}");
+    }
+}
+
+#[tokio::test]
+async fn the_title_names_the_workflow_and_its_state() {
+    let mut f = Fixture::new();
+    let empty = f.app.open_workflow_window();
+    assert_eq!(f.app.workflow_window_title(empty), "codemason - Workflow");
+
+    f.open("flow").await;
+    let id = f.app.open_workflow_window();
+    f.run_in(id).await;
+    let run = f.newest_run();
+    f.open("mine").await;
+    let id = f.app.open_workflow_window();
+    let title = |f: &Fixture| f.app.workflow_window_title(id);
+    assert_eq!(title(&f), "codemason - mine");
+    within(&mut f.app, id, |app| describe(app, "changed"));
+    assert_eq!(title(&f), "codemason - mine*");
+    within(&mut f.app, id, |app| {
+        app.close_workflow_editor();
+        let entered = app.workflow_window_title(id);
+        assert_eq!(entered, "codemason - mine* (answer needed)");
+    });
+    assert_eq!(title(&f), "codemason - mine* (answer needed)");
+    within(&mut f.app, id, |app| {
+        app.answer_workflow_question(Answer::Cancel);
+        app.open_workflow_pane(Some(run));
+    });
+    f.finish(Some(id)).await;
+    assert_eq!(title(&f), "codemason - flow", "the side that is shown");
+}
+
+#[tokio::test]
+async fn an_approval_shown_in_a_window_is_not_announced_in_the_tab() {
+    let mut f = Fixture::new();
+    let run = f.start_and_park(&approvals(&["accept"])).await;
+    f.app.open_workflow_pane(Some(run));
+    let id = f.app.open_workflow_window();
+    f.finish(Some(id)).await;
+    assert_eq!(f.app.workflow_tab_notice(), None);
+
+    f.app.take_workflow_window_request();
+    within(&mut f.app, id, |app| app.workflow_side = WorkflowSide::Edit);
+    f.finish(Some(id)).await;
+    assert_eq!(f.app.workflow_tab_notice(), Some("approval waiting"));
+}
+
+#[tokio::test]
+async fn a_started_run_opens_in_the_window_of_its_editor() {
+    let mut f = Fixture::new();
+    f.open("flow").await;
+    f.app.take_workflow_tab_request();
+    let id = f.app.open_workflow_window();
+    f.run_in(id).await;
+    let run = f.newest_run();
+    within(&mut f.app, id, |app| {
+        assert_eq!(app.workflow_side, WorkflowSide::Run);
+        assert_eq!(app.workflow_pane.selected_run, Some(run));
+    });
+    assert_eq!(f.app.workflow_side, WorkflowSide::Edit);
+    assert_eq!(f.app.workflow_pane.selected_run, None);
+
+    assert_eq!(f.app.take_workflow_tab_request(), None);
+    let by_itself = WorkflowTabRequest {
+        gets_keyboard: false,
+    };
+    let request = f.app.take_workflow_window_request();
+    assert_eq!(request, Some((id, by_itself)));
+    assert_eq!(f.app.take_workflow_window_request(), None, "once");
+
+    // One that a person makes, and one of the main tab.
+    let asked = WorkflowTabRequest {
+        gets_keyboard: true,
+    };
+    within(&mut f.app, id, App::open_workflow_editor);
+    f.app.open_workflow_editor();
+    let request = f.app.take_workflow_window_request();
+    assert_eq!(request, Some((id, asked)));
+    assert_eq!(f.app.take_workflow_window_request(), None);
+    assert_eq!(f.app.take_workflow_tab_request(), Some(asked));
+    within(&mut f.app, id, |app| {
+        assert_eq!(app.workflow_side, WorkflowSide::Edit);
+    });
+}
+
+#[tokio::test]
+async fn a_hidden_main_tab_reads_nothing() {
+    let mut f = Fixture::new();
+    f.open("flow").await;
+    let id = f.app.open_workflow_window();
+    f.run_in(id).await;
+    let run = f.stored_run();
+    f.app.workflow_side = WorkflowSide::Run;
+    f.app.note_workflow_tab_front(false);
+    f.report(&run, "running").await;
+    f.pass().await;
+    f.pass().await;
+    assert!(f.app.workflow_pane.read_at.is_none());
+    assert!(!f.app.workflow_pane.is_reading());
 }

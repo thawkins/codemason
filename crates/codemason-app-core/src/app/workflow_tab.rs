@@ -8,7 +8,10 @@
 //! nobody sees reads nothing. [`App::take_transcript_request`] is the way back to
 //! the transcript, beside which the tab is.
 //!
-//! Dependencies: the state of the two sides.
+//! A workflow with a window of its own has its own request
+//! ([`App::take_workflow_window_request`]).
+//!
+//! Dependencies: the state of the two sides, and `workflow_windows.rs`.
 
 use super::App;
 use crate::workflow_pane::WorkflowSide;
@@ -74,22 +77,31 @@ impl App {
     ///
     /// The request, once.
     pub fn take_workflow_tab_request(&mut self) -> Option<WorkflowTabRequest> {
+        let side = self.requested_workflow_side();
         let (editor, pane) = (&mut self.workflow_editor, &mut self.workflow_pane);
-        let edit = std::mem::take(&mut editor.raise);
-        let run = std::mem::take(&mut pane.raise);
+        editor.raise = false;
+        pane.raise = false;
         let asked_to_edit = std::mem::take(&mut editor.asked_for);
         let asked_to_run = std::mem::take(&mut pane.asked_for);
+        let side = side?;
+        self.workflow_side = side;
+        Some(WorkflowTabRequest {
+            gets_keyboard: match side {
+                WorkflowSide::Edit => asked_to_edit,
+                WorkflowSide::Run => asked_to_run,
+            },
+        })
+    }
+
+    /// The side that the current workflow is asked to show, if any.
+    pub(super) fn requested_workflow_side(&self) -> Option<WorkflowSide> {
         // Opening a run clears a request of the editor, so with both of them the
         // editor's is the later one.
-        let (side, gets_keyboard) = if edit {
-            (WorkflowSide::Edit, asked_to_edit)
-        } else if run {
-            (WorkflowSide::Run, asked_to_run)
+        if self.workflow_editor.raise {
+            Some(WorkflowSide::Edit)
         } else {
-            return None;
-        };
-        self.workflow_side = side;
-        Some(WorkflowTabRequest { gets_keyboard })
+            self.workflow_pane.raise.then_some(WorkflowSide::Run)
+        }
     }
 
     /// Say whether the Workflow tab can be seen. Call it in every frame, after
@@ -118,10 +130,14 @@ impl App {
     #[must_use]
     pub fn workflow_tab_notice(&self) -> Option<&'static str> {
         let editor = &self.workflow_editor;
-        let pane = &self.workflow_pane;
-        let run = pane.run.as_ref().filter(|_| pane.shown);
-        let run_on_screen = run.map(|view| &view.report.run.run_session_id);
-        let is_unseen = |(run, _): &(String, String)| Some(run) != run_on_screen;
+        // The run can be on screen in a window too.
+        let is_unseen = |(run, _): &(String, String)| {
+            let mut shown = self.every_workflow().filter(|it| it.pane.shown);
+            !shown.any(|it| {
+                let view = it.pane.run.as_ref();
+                view.is_some_and(|view| view.report.run.run_session_id == *run)
+            })
+        };
         if editor.question.is_some() && !editor.shown {
             Some("answer needed")
         } else if self.workflow_approvals.iter().any(is_unseen) {
