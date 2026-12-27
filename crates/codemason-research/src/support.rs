@@ -1024,6 +1024,9 @@ fn statement(finding: &str) -> String {
 #[doc(hidden)]
 #[must_use]
 pub fn without_support_lines(text: &str) -> String {
+    if !can_name_support(text) {
+        return text.to_string();
+    }
     let words = ClaimWords::get();
     let lines: Vec<&str> = text.split('\n').collect();
     let mut kept: Vec<Cow<'_, str>> = Vec::with_capacity(lines.len());
@@ -1094,6 +1097,22 @@ enum Claim {
     /// A made-up rating from this place of the sentence on.
     From(usize),
 }
+
+/// Whether the word "support" can be in `text` once [`ClaimWords::plain`] has
+/// taken the markup out, which can stand between its letters. Most findings do
+/// not have it, and to look for it alone is much faster than to read each line.
+fn can_name_support(text: &str) -> bool {
+    static WORD: OnceLock<Regex> = OnceLock::new();
+    let word = WORD.get_or_init(|| {
+        let letters = ["s", "u", "p", "p", "o", "r", "t"];
+        let pattern = letters.join(&format!("(?:{MARKUP})*"));
+        Regex::new(&format!("(?i){pattern}")).expect("valid regex") // no-panic-ok: constant regex
+    });
+    word.is_match(text)
+}
+
+/// Tags and signs of emphasis, as a pattern.
+const MARKUP: &str = r"</?[a-z][^<>]*>|[*~`\\]";
 
 /// The patterns that [`without_support_lines`] reads a finding with. Those for
 /// plain text are for the result of [`ClaimWords::plain`].
@@ -1176,7 +1195,7 @@ impl ClaimWords {
             regex.expect("valid regex") // no-panic-ok: constant regex
         };
         WORDS.get_or_init(|| Self {
-            markup: regex(r"</?[a-z][^<>]*>|[*~`\\]"),
+            markup: regex(MARKUP),
             lead: regex(concat!(
                 r"^\s*(?:(?:[-+*\x{2022}]|\[[ x]\]|#{1,6}|\d+\\?[.)]|\(\d+\)|[a-z][.)])\s+",
                 r"|>\s*)*(?:\*\*[^*]+(?::\*\*|\*\*:)\s*)?"
