@@ -399,6 +399,9 @@
   every task that was left and then reported the spec as implemented, with no work done.
   The run now stays at its task until you go on. The HTTP event stream has a new
   `turn_failed` event before the `message_end` of such a turn.
+- The reply of a trigger's run that is shown in the chat (`promote_to_chat`) is not lost when
+  the run ends at once, as it does when its model is not available. The chat then said that
+  the result was no longer available.
 - `/spec impl` no longer marks a task as completed when its turn was cut off, by the maximum
   number of steps or by the length of the reply. The run pauses at the task and says why in
   the transcript; a prompt continues it. The HTTP event stream has a new `turn_cut_off`

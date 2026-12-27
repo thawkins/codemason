@@ -283,12 +283,16 @@ async fn fire_edge(
                 let bus = Arc::clone(&session_processor.event_bus);
                 let session_id = row.session_id.clone();
                 let rule_id = rule_id.to_string();
-                tokio::spawn(async move {
-                    promote_result(&agent_manager, &task.id, &bus, &session_id, &rule_id).await;
-                    if waiting {
+                if waiting {
+                    tokio::spawn(async move {
+                        promote_result(&agent_manager, &task.id, &bus, &session_id, &rule_id).await;
                         agent_manager.decrement_waiter(&task.id).await;
-                    }
-                });
+                    });
+                } else {
+                    // The run has finished already, so nobody can wait on it any
+                    // more. Read its reply now, before a drain drops it.
+                    promote_result(&agent_manager, &task.id, &bus, &session_id, &rule_id).await;
+                }
             }
         }
         Err(e) => notify(format!(
@@ -317,7 +321,6 @@ async fn promote_result(
     rule_id: &str,
 ) {
     loop {
-        tokio::time::sleep(PROMOTE_POLL).await;
         let Some(task) = agent_manager.get_task(task_id).await else {
             // Only reachable if the run finished and was reaped in the instant
             // before the waiter was registered; say so rather than go quiet.
@@ -328,6 +331,7 @@ async fn promote_result(
             return;
         };
         if !task.status.is_terminal() {
+            tokio::time::sleep(PROMOTE_POLL).await;
             continue;
         }
         let reply = task
