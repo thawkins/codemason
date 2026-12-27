@@ -366,6 +366,8 @@
 
 ### Fixed
 
+- `/connectors help`: the `/connectors add` row is shown in the right columns with its
+  description. The bar in `<id|source>` was read as a column divider.
 - Code index: the graph links a name to the one definition it most likely means, and to
   none when that is unclear. It linked every use of a name to up to 32 definitions that
   share it, so most links were wrong, and `codeindex_explain`, `codeindex_path`,
