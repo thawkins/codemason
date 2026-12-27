@@ -25,6 +25,8 @@ use codemason_gui::dialogs::confirm::{
     QUEUE_CLEAR_ACTION, ROLL_BACK,
 };
 use codemason_gui::dialogs::provider::CONFIRM_CLEAR;
+use codemason_gui::dialogs::review_it;
+use codemason_gui::dialogs::wrap_it::{self, CANCEL_WRAP_IT, CONFIRM_WRAP_IT};
 use codemason_gui::dialogs::{cron, memory_edit, research_list};
 use codemason_gui::keys::default_keymap;
 use codemason_storage::storage::MemoryIdentity;
@@ -461,4 +463,53 @@ fn a_double_click_does_not_discard_a_memory_edit() {
         },
     );
     assert!(!memory_edit::is_open(&harness.ctx));
+}
+
+/// The questions of Wrap it, Review it and Cancel run are one dialog
+/// (`dialogs::command_confirm`), so Wrap it stands for its buttons here.
+#[test]
+fn a_double_click_does_not_answer_a_command_question() {
+    for button in [CONFIRM_WRAP_IT, CANCEL_WRAP_IT] {
+        let scratch = support::Scratch::new();
+        let (_runtime, mut harness) = window(scratch.dir(), |_| {});
+        check(
+            &mut harness,
+            button,
+            (Role::Button, button),
+            |harness| wrap_it::open(&harness.ctx),
+            |harness| harness.key_press(egui::Key::Escape),
+            |harness| wrap_it::is_open(&harness.ctx),
+        );
+    }
+}
+
+/// The second click of a double click on the ribbon lands beside the question,
+/// which must not close it before anybody has read it.
+#[test]
+fn a_double_click_on_the_ribbon_keeps_the_question() {
+    for entry in ["Wrap it", "Review it"] {
+        let is_open = |harness: &Window| match entry {
+            "Wrap it" => wrap_it::is_open(&harness.ctx),
+            _ => review_it::is_open(&harness.ctx),
+        };
+        let scratch = support::Scratch::new();
+        let (_runtime, mut harness) = window(scratch.dir(), |_| {});
+        harness.get_by_label("Agent").click();
+        harness.run_steps(4);
+        let at = harness.get_by_label(entry).rect().center();
+        let status = harness.state().app().status.clone();
+        let now = harness.ctx.input(|i| i.time) + 2.0;
+        harness.input_mut().time = Some(now);
+        for click in ["first", "second", "third"] {
+            click_at(&mut harness, at);
+            assert!(is_open(&harness), "{entry}: open after the {click} click");
+        }
+        assert_eq!(harness.state().app().status, status, "{entry}: it ran");
+
+        harness.input_mut().time = Some(now + 2.0);
+        harness.run_steps(2);
+        click_at(&mut harness, at);
+        assert!(!is_open(&harness), "{entry}: a new click beside it cancels");
+        assert_eq!(harness.state().app().status, status, "{entry}: it ran");
+    }
 }

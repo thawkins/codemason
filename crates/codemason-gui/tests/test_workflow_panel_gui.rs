@@ -838,6 +838,45 @@ fn cancel_asks_first() {
     assert!(!rig.cancel_requested("run-b"));
 }
 
+/// The second click of a double click must not cancel the run, nor close the
+/// question unread.
+#[test]
+fn a_double_click_on_cancel_run_only_asks() {
+    let mut rig = rig();
+    let entry = rig.harness.get_by_label(CANCEL_RUN).rect().center();
+    rig.click(CANCEL_RUN);
+    let confirm = rig.harness.get_by_label(CONFIRM_CANCEL_RUN).rect().center();
+    rig.press(Key::Escape);
+    // On the button of the pane, and where the question puts its own.
+    for at in [entry, confirm] {
+        // Frames of the test are too long for a double click, so time stands still.
+        let now = rig.harness.ctx.input(|i| i.time) + 2.0;
+        rig.harness.input_mut().time = Some(now);
+        for click in ["first", "second"] {
+            for pressed in [true, false] {
+                rig.harness.event(egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            rig.harness.run_steps(3);
+            if at == confirm && click == "first" {
+                workflow_cancel::open(&rig.harness.ctx, "run-a");
+                rig.harness.run_steps(3);
+            }
+            let is_open = workflow_cancel::is_open(&rig.harness.ctx);
+            assert!(is_open, "at {at:?}: open after the {click} click");
+        }
+        rig.harness.input_mut().time = Some(now + 2.0);
+        rig.press(Key::Escape);
+        assert!(!workflow_cancel::is_open(&rig.harness.ctx));
+        assert!(!rig.app().workflow_action_running());
+        assert!(!rig.cancel_requested("run-a"));
+    }
+}
+
 #[test]
 fn cancel_question_is_only_about_its_run() {
     let mut rig = rig();
