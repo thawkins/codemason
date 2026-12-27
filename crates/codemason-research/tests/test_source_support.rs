@@ -2077,3 +2077,21 @@ async fn test_stopping_the_run_stops_the_ask() {
         assert_eq!(model.asked.lock().unwrap().len(), 1);
     }
 }
+
+#[test]
+fn a_support_line_goes_also_when_marks_part_its_letters() {
+    for label in [
+        "Source sup**port**",
+        "Source s<b>upport</b>",
+        r"Source sup\port",
+        "SOURCE SU`PP`ORT",
+        "source \u{17f}upport",
+    ] {
+        let text = format!("Wind is cheap.\n\n{label}: 9/10");
+        assert_eq!(
+            without_support_lines(&text).trim_end(),
+            "Wind is cheap.",
+            "{label}"
+        );
+    }
+}

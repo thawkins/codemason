@@ -66,6 +66,8 @@ fn harness(app: App) -> Harness<'static, State> {
 fn app() -> App {
     let mut app = support::make_app();
     app.session.session_id = Some(SESSION.to_string());
+    // The answer delay passes only when a test says so: on a busy machine the
+    // frames alone can take longer than it.
     app.advance_permission_clock_for_tests(std::time::Duration::ZERO);
     app
 }

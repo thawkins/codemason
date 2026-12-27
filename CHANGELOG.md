@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.197] - 2026-12-27
 
 ### Added
 
@@ -360,9 +360,23 @@
   `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, so a broken
   intra-doc link or a public doc linking to a private item fails the build
   (#69).
+- Code index: saving a file updates the graph about two to three times as fast, and
+  searches no longer wait for the whole update. It loads only the symbols that the
+  changed names can mean, and writes only the links that differ.
+- Research: the deck of two large reports is ready in less than half the time.
 
 ### Fixed
 
+- Code index: the graph links a name to the one definition it most likely means, and to
+  none when that is unclear. It linked every use of a name to up to 32 definitions that
+  share it, so most links were wrong, and `codeindex_explain`, `codeindex_path`,
+  `codeindex_godnodes` and `codeindex_communities` answered from them. Run
+  `/codeindex graph build` once to replace the old links.
+- Code index: saving a file keeps the graph's links into it from other files. They were
+  lost until the next full graph build. Adding or removing a file also updates the links
+  of the names it defines.
+- Code index: saving a file while the graph is being built no longer fails the build. The
+  old links stayed until the next one.
 - What you choose in a file dialog goes to the session that asked for it, also when you
   select another one before you choose. It went to the one that was selected then. If the
   session was closed, nothing is attached and the log names the files.
@@ -394,6 +408,9 @@
   It applies to deleting a session, agent, memory, scheduled run or research, clearing the
   memory, the queue or a stored credential, pruning, forced team cleanup, rolling back and
   discarding a memory edit.
+- The questions of **Wrap it**, **Review it** and a workflow's **Cancel run** ignore the
+  second click of a double click too. It closed the question unread or, where a button lay
+  under the pointer, answered it.
 - The empty Sandboxes dialog says when a session gets a sandbox, and no longer says that
   there are none when those of another installation are only hidden.
 - The Context panel, its tab and the status bar show the window of the model you picked.

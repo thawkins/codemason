@@ -241,9 +241,13 @@ fn test_derive_for_language_filters_to_target_set() {
 #[test]
 fn test_ref_kind_type_and_field_access_map_to_references() {
     let mut inputs = build_inputs();
+    // Each use names a definition of its own kind.
+    inputs
+        .all_symbols
+        .push(sym(5, 2, "size", SymbolKind::Field, 9, 9));
     inputs.all_refs = vec![
-        refs("callee", 1, 2, "type"),
-        refs("callee", 1, 3, "field_access"),
+        refs("Greeter", 1, 2, "type"),
+        refs("size", 1, 3, "field_access"),
     ];
     inputs.imports_by_file.clear();
     let edges = derive_edges_from_inputs(&inputs, None);

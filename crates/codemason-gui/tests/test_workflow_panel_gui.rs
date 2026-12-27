@@ -14,7 +14,6 @@ use codemason_agent::workflow::{DisplayStatus, RunHead, RunReport, WaitingApprov
 use codemason_app_core::app::App;
 use codemason_app_core::workflow_pane::{RunView, WorkflowPaneAction};
 use codemason_gui::Shell;
-use codemason_gui::dialogs::command_confirm::Confirmation;
 use codemason_gui::dialogs::workflow_cancel::{self, CONFIRM_CANCEL_RUN, KEEP_RUN};
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::default_keymap;
@@ -861,72 +860,43 @@ fn a_held_enter_does_not_confirm_the_cancel_question() {
     assert!(rig.cancel_requested("run-a"));
 }
 
-/// Nor does the second click of a double click on what opens a confirmation, when that
-/// has its button in the same place.
+/// The second click of a double click must not cancel the run, nor close the
+/// question unread.
 #[test]
-fn a_double_click_does_not_confirm_what_the_first_click_opened() {
-    #[derive(Default)]
-    struct State {
-        /// Where the button that opens it is.
-        place: Option<egui::Rect>,
-        confirmed: usize,
-    }
-    const OPEN: &str = "Open it";
-    const QUESTION: Confirmation = Confirmation::new(
-        "test_confirmation",
-        "test_confirmation_modal",
-        "Really?",
-        "It cannot be undone.",
-        "Do it",
-        "Keep it",
-        "Enter does it  Esc keeps it",
-    );
-    let palette = palette();
-    let mut harness = Harness::new_ui_state(
-        move |ui, state: &mut State| {
-            if let Some(place) = state.place
-                && ui.put(place, egui::Button::new(OPEN)).clicked()
-            {
-                QUESTION.open(ui.ctx());
+fn a_double_click_on_cancel_run_only_asks() {
+    let mut rig = rig();
+    let entry = rig.harness.get_by_label(CANCEL_RUN).rect().center();
+    rig.click(CANCEL_RUN);
+    let confirm = rig.harness.get_by_label(CONFIRM_CANCEL_RUN).rect().center();
+    rig.press(Key::Escape);
+    // On the button of the pane, and where the question puts its own.
+    for at in [entry, confirm] {
+        // Frames of the test are too long for a double click, so time stands still.
+        let now = rig.harness.ctx.input(|i| i.time) + 2.0;
+        rig.harness.input_mut().time = Some(now);
+        for click in ["first", "second"] {
+            for pressed in [true, false] {
+                rig.harness.event(egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
             }
-            state.confirmed += usize::from(QUESTION.show(ui.ctx(), &palette));
-        },
-        State::default(),
-    );
-    QUESTION.open(&harness.ctx);
-    harness.run_steps(20);
-    let place = harness.get_by_label("Do it").rect();
-    QUESTION.close(&harness.ctx);
-    harness.state_mut().place = Some(place);
-    harness.run_steps(20);
-
-    // The time stands still during the clicks.
-    let now = harness.ctx.input(|i| i.time);
-    let click = |harness: &mut Harness<'_, State>| {
-        harness.event(egui::Event::PointerMoved(place.center()));
-        for pressed in [true, false] {
-            harness.event(egui::Event::PointerButton {
-                pos: place.center(),
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            });
+            rig.harness.run_steps(3);
+            if at == confirm && click == "first" {
+                workflow_cancel::open(&rig.harness.ctx, "run-a");
+                rig.harness.run_steps(3);
+            }
+            let is_open = workflow_cancel::is_open(&rig.harness.ctx);
+            assert!(is_open, "at {at:?}: open after the {click} click");
         }
-        harness.step();
-    };
-    for _ in 0..3 {
-        harness.input_mut().time = Some(now);
-        click(&mut harness);
-        harness.input_mut().time = Some(now);
-        harness.step();
-        assert!(QUESTION.is_open(&harness.ctx), "it waits for an answer");
-        assert_eq!(harness.state().confirmed, 0);
+        rig.harness.input_mut().time = Some(now + 2.0);
+        rig.press(Key::Escape);
+        assert!(!workflow_cancel::is_open(&rig.harness.ctx));
+        assert!(!rig.app().workflow_action_running());
+        assert!(!rig.cancel_requested("run-a"));
     }
-    // A click of its own is an answer.
-    harness.input_mut().time = Some(now + 5.0);
-    click(&mut harness);
-    assert_eq!(harness.state().confirmed, 1);
-    assert!(!QUESTION.is_open(&harness.ctx));
 }
 
 #[test]

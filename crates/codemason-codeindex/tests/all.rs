@@ -53,6 +53,8 @@ mod test_graph_edges_derive_extra;
 mod test_graph_export;
 #[path = "test_graph_readonly.rs"]
 mod test_graph_readonly;
+#[path = "test_graph_refresh.rs"]
+mod test_graph_refresh;
 #[path = "test_graph_resolve.rs"]
 mod test_graph_resolve;
 #[path = "test_graph_resolve_regression.rs"]
