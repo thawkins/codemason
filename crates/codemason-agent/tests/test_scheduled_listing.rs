@@ -366,7 +366,9 @@ fn a_config_named_by_a_variable_is_read_once_until_it_changes() {
     ] } }"#;
     std::fs::write(&file, jobs).expect("config");
     let both = vec!["app:tides".to_string(), "config:hook".to_string()];
-    let read = (both, Some(file.clone()));
+    // As the config names it: Windows takes the `..` out of the path.
+    let place = std::path::absolute(&file).expect("absolute");
+    let read = (both, Some(place));
     assert_eq!(beat(), read, "an edit shows at once");
 
     std::fs::write(&file, "{ broken again").expect("config");

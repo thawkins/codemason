@@ -454,6 +454,8 @@ async fn a_config_job_cannot_be_changed_here() {
     let (_guard, _env, temp) = enter_project(FACTS);
     let mut app = make_app();
     let file = temp.path().join(".config/codemason/codemason.json");
+    // As the config names it: Windows takes the `..` out of the path.
+    let place = std::path::absolute(&file).expect("absolute");
 
     for (command, status) in [
         ("remove", "scheduled: remove refused"),
@@ -463,7 +465,7 @@ async fn a_config_job_cannot_be_changed_here() {
         let text = answer(&mut app, &format!("/scheduled {command} weekly")).await;
         let refusal = format!(
             "From: /scheduled {command}\n\n[warn] `weekly` is set up in `{}`: change it there",
-            file.display()
+            place.display()
         );
         assert_eq!(text, refusal);
         assert_eq!(app.status, status);

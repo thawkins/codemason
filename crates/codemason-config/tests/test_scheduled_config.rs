@@ -226,25 +226,27 @@ fn the_block_knows_its_file() {
         std::env::remove_var("CODEMASON_CONFIG");
         std::env::remove_var("CODEMASON_CONFIG_CONTENT");
     }
+    // Windows takes the `..` out of a path that is made absolute.
+    let place = |path: &std::path::Path| std::path::absolute(path).expect("absolute");
     let file = || {
         let config = Config::load().expect("load");
         config.scheduled.expect("block").file
     };
 
-    assert_eq!(file(), Some(global.clone()));
+    assert_eq!(file(), Some(place(&global)));
 
     // SAFETY: as above.
     unsafe { std::env::set_var("CODEMASON_CONFIG", &second) };
     std::fs::write(&second, r#"{"scheduled": {}}"#).expect("second config");
-    assert_eq!(file(), Some(second.clone()));
+    assert_eq!(file(), Some(place(&second)));
 
     // A relative path would name another file once the folder changes.
     let cwd = std::env::current_dir().expect("cwd");
     let relative = second.strip_prefix(&cwd).expect("a path below the cwd");
     let loaded = Config::load_file(relative).expect("load the relative path");
     let named = loaded.scheduled.expect("block").file.expect("a file");
-    assert_eq!(named, second);
+    assert_eq!(named, place(&second));
 
     std::fs::write(&second, "{}").expect("second config");
-    assert_eq!(file(), Some(global.clone()));
+    assert_eq!(file(), Some(place(&global)));
 }
