@@ -1,6 +1,6 @@
 # Project Statistics
 
-**Version:** 1.0.197
+**Version:** 1.0.196
 
 **Change history:** this file records project statistics only. Release notes,
 per-version change summaries and the commits behind the figures below live in
@@ -11,10 +11,10 @@ per-version change summaries and the commits behind the figures below live in
 
 | Metric | Value |
 |---|---|
-| Total Rust lines | 1,214,668 (1,201,674 in `crates/` + 12,994 in root `src/`/`tests/`) |
-| Total Rust files | 2,897 (2,865 under `crates/` + 32 in root `src/`/`tests/`) |
-| Tests defined | 21,922 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
-| Test files | 1,615 consolidated `tests/test_*.rs` files (1,601 under the crate `tests/` trees + 14 in the root `tests/` tree), plus 123 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
+| Total Rust lines | 1,213,870 (1,200,876 in `crates/` + 12,994 in root `src/`/`tests/`) |
+| Total Rust files | 2,893 (2,861 under `crates/` + 32 in root `src/`/`tests/`) |
+| Tests defined | 21,904 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
+| Test files | 1,612 consolidated `tests/test_*.rs` files (1,598 under the crate `tests/` trees + 14 in the root `tests/` tree), plus 123 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
 | Test binaries | 20 consolidated `[[test]] name = "all"` integration targets (one per crate, plus the root `codemason` package) plus the crate lib targets and the root bin |
 | Tests executed | 21,844 run and passed by `cargo nextest run --workspace` on 2026-12-27 (29 more skipped, 10 of them the tests against a Kubernetes cluster) |
 | Line coverage | 87.32% (181,353 of 207,677 instrumented lines; measured 2026-12-13, not re-measured this pass) |
@@ -26,7 +26,7 @@ per-version change summaries and the commits behind the figures below live in
 | Research output formats | 6 (`report`, `executive-summary`, `comparison-table`, `source-bibliography`, `imrad`, `newsletter`) |
 | Documentation | 25 top-level how-tos (+ 49 generated PDFs), 23 files in `docs/howtos/tools/` (22 per-category tool how-tos + `INDEX.md`, + 46 generated PDFs), 85 files in `docs/howtos/slashcommands/` (command pages + `INDEX.md`, + 178 generated PDFs) |
 | Authors | 1 |
-| Version | 1.0.197 |
+| Version | 1.0.196 |
 
 The registry stands at **156 tools across 21 families** at `1.0.191`: the GitHub
 and GitLab review follow-through added four tools (`github_reply_review_thread`
