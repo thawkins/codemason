@@ -59,7 +59,7 @@ impl App {
                     self.session.auto_compact_in_progress = false;
                     self.push_log_no_agent(LogLevel::Info, "Auto-compaction completed".to_string());
                 }
-                self.status = "ready".to_string();
+                self.status = crate::status_text::READY.to_string();
                 self.status_set_at = None;
             }
             Err(err) => {

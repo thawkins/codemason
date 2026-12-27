@@ -223,7 +223,7 @@ impl App {
             (format!("review {sub}"), sub.as_str())
         };
         self.append_assistant_text(&from_cmd(&header, &body));
-        self.status = format!("review: {shown}");
+        self.status = crate::status_text::review(shown);
     }
 
     /// The ribbon's **Review it**: turn reviews on when they are off, then

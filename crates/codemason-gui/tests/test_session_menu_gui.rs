@@ -15,6 +15,7 @@ use crate::term_events::CrosstermAppExt;
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use codemason_app_core::app::App;
 use codemason_app_core::session_menu::{MenuAction, MenuTarget};
+use codemason_app_core::status_text;
 
 #[path = "../../codemason-app-core/tests/support/mod.rs"]
 mod support;
@@ -580,7 +581,7 @@ async fn test_session_menu_autofix_toggle_and_sidebar_glyphs() {
             .enabled
     );
     assert!(
-        app.status.contains("Auto-fix on for MR !4"),
+        app.status.contains(&status_text::autofix_on("MR !4", "")),
         "{}",
         app.status
     );
@@ -631,7 +632,7 @@ async fn test_session_menu_autofix_toggle_and_sidebar_glyphs() {
     assert!(state.automerge, "the row turns Auto-merge on");
     assert!(state.enabled, "and the watcher that decides it is ready");
     assert!(
-        app.status.contains("Auto-merge on for MR !4"),
+        app.status.contains(&status_text::automerge_on("MR !4", "")),
         "{}",
         app.status
     );

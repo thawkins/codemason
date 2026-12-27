@@ -909,7 +909,7 @@ impl App {
             .and_then(|s| s.split_once('/'))
             .map(|(p, m)| (p.to_string(), m.to_string()))
         else {
-            self.status = "[warn] /swarm requires a configured model - use /model".to_string();
+            self.status = crate::status_text::SWARM_NEEDS_MODEL.to_string();
             return false;
         };
 

@@ -196,7 +196,7 @@ impl App {
         match key.key {
             Key::Esc | Key::Char('q') => {
                 self.config_save_picker = None;
-                self.status = "config list: cancelled".to_string();
+                self.status = crate::status_text::CONFIG_LIST_CANCELLED.to_string();
             }
             Key::Up | Key::Char('k') if picker.selected > 0 => {
                 picker.selected -= 1;
@@ -212,7 +212,7 @@ impl App {
                 // and only closes the picker.
                 let Some(backup) = picker.entries.get(picker.selected).cloned() else {
                     self.config_save_picker = None;
-                    self.status = "config list: cancelled".to_string();
+                    self.status = crate::status_text::CONFIG_LIST_CANCELLED.to_string();
                     return;
                 };
                 let config_dir = picker.config_dir.clone();
@@ -309,18 +309,14 @@ impl App {
     pub fn toggle_yolo(&mut self) -> Option<bool> {
         match codemason_config::yolo::toggle_persist() {
             Ok(enabled) => {
-                self.status = if enabled {
-                    "YOLO mode enabled".to_string()
-                } else {
-                    "YOLO mode disabled".to_string()
-                };
+                self.status = crate::status_text::yolo_mode(enabled);
                 self.push_log_no_agent(
                     if enabled {
                         LogLevel::Warn
                     } else {
                         LogLevel::Info
                     },
-                    format!("YOLO mode {}", if enabled { "enabled" } else { "disabled" }),
+                    crate::status_text::yolo_mode(enabled),
                 );
                 Some(enabled)
             }
@@ -799,8 +795,11 @@ impl App {
                     self.append_assistant_text(
                         "From: /team forcecleanup\nForce-cleanup cancelled.",
                     );
-                    self.push_log_no_agent(LogLevel::Info, "forcecleanup cancelled".to_string());
-                    self.status = "forcecleanup cancelled".to_string();
+                    self.push_log_no_agent(
+                        LogLevel::Info,
+                        crate::status_text::FORCECLEANUP_CANCELLED.to_string(),
+                    );
+                    self.status = crate::status_text::FORCECLEANUP_CANCELLED.to_string();
                 }
             }
             InputAction::ConfirmRollback => self.confirm_pending_rollback(),
@@ -1256,15 +1255,8 @@ impl App {
     fn toggle_edit_log_from_key(&mut self) {
         match codemason_config::edit_log::toggle_persist() {
             Ok(enabled) => {
-                self.status = if enabled {
-                    "Edit log enabled".to_string()
-                } else {
-                    "Edit log disabled".to_string()
-                };
-                self.push_log_no_agent(
-                    LogLevel::Info,
-                    format!("Edit log {}", if enabled { "enabled" } else { "disabled" }),
-                );
+                self.status = crate::status_text::edit_log(enabled);
+                self.push_log_no_agent(LogLevel::Info, crate::status_text::edit_log(enabled));
             }
             Err(e) => {
                 self.status = format!("[!] failed to persist edit log state: {e}");
@@ -1281,18 +1273,8 @@ impl App {
         // flag directly, so it reflects the toggle immediately.
         match codemason_config::gcf::toggle_persist() {
             Ok(enabled) => {
-                self.status = if enabled {
-                    "GCF encoding enabled".to_string()
-                } else {
-                    "GCF encoding disabled".to_string()
-                };
-                self.push_log_no_agent(
-                    LogLevel::Info,
-                    format!(
-                        "GCF encoding {}",
-                        if enabled { "enabled" } else { "disabled" }
-                    ),
-                );
+                self.status = crate::status_text::gcf_encoding(enabled);
+                self.push_log_no_agent(LogLevel::Info, crate::status_text::gcf_encoding(enabled));
             }
             Err(e) => {
                 self.status = format!("[!] failed to persist GCF state: {e}");
@@ -1511,7 +1493,7 @@ impl App {
                 LogLevel::Info,
                 "rollback declined; changes kept".to_string(),
             );
-            self.status = "rollback declined - changes kept".to_string();
+            self.status = crate::status_text::ROLLBACK_DECLINED.to_string();
         }
     }
 
@@ -1542,7 +1524,7 @@ impl App {
     /// Drop the pending router-cluster draft (`CancelRouterSave`).
     pub(super) fn cancel_pending_router_save(&mut self) {
         if self.pending_router_save.take().is_some() {
-            self.status = "Router save cancelled".to_string();
+            self.status = crate::status_text::ROUTER_SAVE_CANCELLED.to_string();
         }
     }
 }

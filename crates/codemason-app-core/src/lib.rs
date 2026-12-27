@@ -44,6 +44,7 @@ pub mod session_menu;
 pub mod sessions_sidebar_state;
 pub mod shortcuts;
 pub mod status;
+pub mod status_text;
 pub mod styled;
 pub mod syntax_highlight;
 pub mod text_utils;
