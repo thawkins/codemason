@@ -1749,7 +1749,7 @@ impl App {
             self.push_log_no_agent(LogLevel::Warn, "Agent halted by user".to_string());
         } else {
             self.session.agent_halted = false;
-            self.status = "ready".to_string();
+            self.status = crate::status_text::READY.to_string();
             self.status_set_at = None;
         }
         self.session.force_new_message = true;
@@ -4283,7 +4283,7 @@ impl App {
                                     LogLevel::Info,
                                     format!("[msg] lead -> {teammate_name}: {text}"),
                                 );
-                                self.status = format!("message sent to {teammate_name}");
+                                self.status = crate::status_text::message_sent(teammate_name);
                             }
                             Err(e) => {
                                 self.status = format!("Failed to send message: {e}");

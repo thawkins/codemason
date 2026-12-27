@@ -318,13 +318,46 @@ fn alt_l_shows_the_log_of_the_main_window_for_this_session() {
 #[test]
 fn a_panel_with_a_window_is_raised_instead_of_the_main_one() {
     let (mut rig, [a, ..], window) = rig_with_window();
-    for (pane, command) in [(PaneId::Log, "/log"), (PaneId::Workflow, "/workflow view")] {
-        rig.tear_off(pane);
+    let (pane, command) = (PaneId::Log, "/log");
+    rig.tear_off(pane);
+    rig.windows.commands(ViewportId::ROOT);
+    rig.windows.commands(viewport_id(pane));
+    send(&mut rig, &window, command);
+    assert_eq!(rig.times_raised(viewport_id(pane)), 1, "{command}");
+    assert_eq!(count_in_main(&rig, &ViewportCommand::Focus), 0, "{command}");
+    assert_eq!(selected(&rig).as_ref(), Some(&a));
+}
+
+/// The Workflow tab is in the main window, also while a workflow has a window. A
+/// queued command only calls for it.
+#[test]
+fn workflow_view_goes_to_the_main_window_beside_a_workflow_window() {
+    for is_queued in [false, true] {
+        let (mut rig, [a, ..], window) = rig_with_window();
+        rig.open_flow();
+        let workflow = viewport_id(rig.tear_off_workflow());
+        rig.windows.set_focused(workflow, false);
+        rig.windows.set_focused(viewport_id(&window), true);
+        rig.steps(5);
         rig.windows.commands(ViewportId::ROOT);
-        rig.windows.commands(viewport_id(pane));
-        send(&mut rig, &window, command);
-        assert_eq!(rig.times_raised(viewport_id(pane)), 1, "{command}");
-        assert_eq!(count_in_main(&rig, &ViewportCommand::Focus), 0, "{command}");
+        rig.windows.commands(workflow);
+        if is_queued {
+            rig.run_in_window(&a, &["/workflow view"]);
+            rig.steps(5);
+        } else {
+            send(&mut rig, &window, "/workflow view");
+        }
+        let commands = rig.windows.commands(ViewportId::ROOT);
+        let count = |wanted| commands.iter().filter(|it| **it == wanted).count();
+        let raised = usize::from(!is_queued);
+        assert_eq!(count(ViewportCommand::Focus), raised, "{commands:?}");
+        if is_queued {
+            assert_eq!(count(ATTENTION), 1, "{commands:?}");
+        }
+        assert!(is_in_front(&rig, PaneId::Workflow));
+        let commands = rig.windows.commands(workflow);
+        assert!(!commands.contains(&ViewportCommand::Focus), "{commands:?}");
+        assert!(!commands.contains(&ATTENTION), "{commands:?}");
         assert_eq!(selected(&rig).as_ref(), Some(&a));
     }
 }
@@ -845,11 +878,15 @@ fn what_is_typed_in_the_frame_of_a_new_branch_session_does_not_go_into_it() {
 fn a_queued_switch_leaves_the_waiting_keys_of_another_window_alone() {
     let (mut rig, [a, b, _], _) = rig_with_window();
     rig.open_flow();
-    rig.tear_off(PaneId::Workflow);
-    let id = viewport_id(PaneId::Workflow);
-    let description = |rig: &Rig| rig.document().workflow().description.clone();
+    let workflow = rig.tear_off_workflow();
+    let id = viewport_id(&workflow);
+    let description = |rig: &Rig| {
+        rig.read_in(&workflow, |document| {
+            document.workflow().description.clone()
+        })
+    };
     let start = description(&rig);
-    rig.act(|app| {
+    rig.in_workflow(&workflow, |app| {
         let edit = Edit::SetDescription("changed".to_string());
         assert!(app.change_workflow(|document| document.edit(&edit, None)));
     });
@@ -912,7 +949,6 @@ fn a_queued_command_asks_for_attention_and_takes_no_focus() {
         ("/log", None),
         ("/log", Some(PaneId::Log)),
         ("/workflow view", None),
-        ("/workflow view", Some(PaneId::Workflow)),
         ("/session delete", None),
     ] {
         let (mut rig, [a, b, _], window) = rig_with_window();

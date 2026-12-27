@@ -468,6 +468,60 @@ fn test_size_cap_evicts_multiple_entries() {
 }
 
 #[test]
+fn test_size_cap_evicts_entries_of_the_same_second_in_insertion_order() {
+    let config = ContentCacheConfig { max_bytes: 500 };
+    let cache = ContentCache::open_in_memory_with_config(config).expect("open");
+    for n in 0..200 {
+        insert(&cache, &key(n), "aaaaaaaaaa", 3600); // 10 bytes
+    }
+    assert_eq!(cache.entry_count().expect("count"), 50);
+    for n in 0..200 {
+        let kept = cache.get_cached(&key(n)).expect("get").is_some();
+        assert_eq!(kept, n >= 150, "page {n}");
+    }
+}
+
+/// The size check runs after every insert, so it must not read the stored
+/// pages. A cache made before the index held the sizes gets the new index.
+#[test]
+fn test_size_check_reads_only_an_index() {
+    let dir = TempDir::new();
+    let path = dir.join("cache.db");
+    drop(ContentCache::open(&path).expect("open"));
+    let db = rusqlite::Connection::open(&path).expect("open db");
+    db.execute_batch(
+        "DROP INDEX IF EXISTS idx_fetch_cache_created_size;
+         CREATE INDEX IF NOT EXISTS idx_fetch_cache_created ON fetch_cache(created_at);",
+    )
+    .expect("the indexes of an older cache");
+    drop(db);
+    drop(ContentCache::open(&path).expect("reopen"));
+
+    // A new connection: EXPLAIN does not notice tables changed by another one.
+    let db = rusqlite::Connection::open(&path).expect("open db again");
+    for sql in [
+        "SELECT COALESCE(SUM(size_bytes), 0) FROM fetch_cache",
+        "SELECT rowid, size_bytes FROM fetch_cache ORDER BY created_at, rowid",
+    ] {
+        let plan: String = db
+            .query_row(&format!("EXPLAIN QUERY PLAN {sql}"), [], |row| row.get(3))
+            .expect("plan");
+        assert!(
+            plan.contains("COVERING INDEX idx_fetch_cache_created_size"),
+            "{sql}: {plan}"
+        );
+    }
+    let old: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_fetch_cache_created'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count");
+    assert_eq!(old, 0, "the index it replaces is removed");
+}
+
+#[test]
 fn test_size_cap_single_entry_exceeding_cap_kept() {
     // If a single entry exceeds max_bytes, it is inserted and then eviction
     // runs. Since it's the only entry, evict_to_cap removes it (it's the

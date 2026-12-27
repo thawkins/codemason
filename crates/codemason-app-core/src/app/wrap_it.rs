@@ -226,7 +226,7 @@ impl App {
     /// switch the checkout to a shared branch first.
     pub fn wrap_it(&mut self) {
         let Some(session_id) = self.session.session_id.clone() else {
-            self.status = "[warn] No active session".to_string();
+            self.status = crate::status_text::NO_ACTIVE_SESSION.to_string();
             return;
         };
         if self.wrap_it_check_outstanding() {

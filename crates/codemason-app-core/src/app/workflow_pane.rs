@@ -36,7 +36,7 @@ impl App {
     /// # Arguments
     ///
     /// * `run` - the run to show, by its id or enough of its start to be
-    ///   unique; `None` for the newest run of the focused session's folder.
+    ///   unique; `None` for the newest run of the workflow's folder.
     pub fn open_workflow_pane(&mut self, run: Option<String>) {
         self.note_main_outcome(MainOutcome::Shown);
         self.workflow_pane.shown = true;
@@ -73,7 +73,7 @@ impl App {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let folder = self.branch_directory();
+        let folder = self.workflow_folder();
         if let Some(read) = landed {
             self.workflow_pane.adopt(read, &folder);
         }
@@ -142,20 +142,17 @@ impl App {
         // A live runner keeps the run, and the session that shows it.
         let continues =
             action != WorkflowPaneAction::Cancel && view.report.status != DisplayStatus::Running;
-        // The service has the folder that is focused now, not the one that
-        // was when the view was read.
+        let run_folder = run.working_dir.clone();
+        let viewer = self.workflow_action_viewer();
+        // The service has the folder of now, not the one that the workflow had
+        // when the view was read: that of the main tab follows the selection.
         let service = self.workflow_service();
-        let task = runtime.spawn(act(
-            service,
-            run_id.clone(),
-            run.working_dir.clone(),
-            action,
-        ));
+        let task = runtime.spawn(act(service, run_id.clone(), run_folder, action));
         self.workflow_pane.action_error = None;
         self.workflow_pane.action = Some(RunningAction {
             run_id,
             run_session,
-            viewer: self.session.session_id.clone().unwrap_or_default(),
+            viewer,
             continues,
             run_ended: false,
             note,

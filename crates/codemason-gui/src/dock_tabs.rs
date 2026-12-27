@@ -17,7 +17,7 @@
 //! the fixed tabs of the left column and the transcript are drawn as if they could be
 //! moved (`permissions`), and a drop of one inside the window does nothing. The tab of
 //! the transcript stays also when it is let go outside: the selected session gets the
-//! window.
+//! window. So does that of the workflow, which gets the window and leaves an empty tab.
 //!
 //! # The menu of a tab
 //!

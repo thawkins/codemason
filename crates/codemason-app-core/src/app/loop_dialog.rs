@@ -599,7 +599,7 @@ impl App {
             return;
         }
         let Some(sid) = self.session.session_id.clone() else {
-            self.status = "[warn] No active session".to_string();
+            self.status = crate::status_text::NO_ACTIVE_SESSION.to_string();
             return;
         };
 

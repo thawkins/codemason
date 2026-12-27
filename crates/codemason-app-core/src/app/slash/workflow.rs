@@ -22,6 +22,7 @@ use codemason_agent::workflow::{
 use codemason_storage::{CancelOutcome, WorkflowRunRow};
 
 use crate::app::state::{App, LogLevel, WorkflowRunLink};
+use crate::workflow_pane::WorkflowSide;
 
 /// What a person types before a subcommand.
 const COMMAND: &str = "/workflow";
@@ -111,9 +112,11 @@ impl App {
         self.on_report_block(&format!("From: {COMMAND}\n\n{text}"));
     }
 
-    /// A service for the focused session's folder.
+    /// A service for the folder of the current workflow, which can be that of a
+    /// window. No command is typed while one is entered, so for a command it is the
+    /// folder of the session in which it is typed.
     pub(in crate::app) fn workflow_service(&self) -> WorkflowService {
-        WorkflowService::new(Arc::clone(&self.session_processor), self.branch_directory())
+        WorkflowService::new(Arc::clone(&self.session_processor), self.workflow_folder())
     }
 
     fn workflow_list(&self) -> Reply {
@@ -181,7 +184,7 @@ impl App {
             "See the Workflow tab.".to_string()
         } else {
             self.edit_workflow(name.to_string());
-            format!("See {} in the Workflow tab.", render::code(name))
+            format!("See {} in {}.", render::code(name), self.where_it_opens())
         };
         (text, "workflow: edit")
     }
@@ -192,10 +195,20 @@ impl App {
         }
         self.new_workflow(name.to_string());
         let text = format!(
-            "See {} in the Workflow tab. Nothing is written until you save it.",
-            render::code(name)
+            "See {} in {}. Nothing is written until you save it.",
+            render::code(name),
+            self.where_it_opens()
         );
         (text, "workflow: new")
+    }
+
+    /// Where a file that is being opened is shown. Which one it is comes out later.
+    const fn where_it_opens(&self) -> &'static str {
+        if self.has_several_workflows() {
+            "the Workflow tab, or in the window that has it already"
+        } else {
+            "the Workflow tab"
+        }
     }
 
     async fn workflow_runs_list(&self) -> Result<Reply, WorkflowError> {
@@ -209,8 +222,9 @@ impl App {
         Ok((render::status(&report, COMMAND), "workflow: status"))
     }
 
-    /// Show a run in the Workflow tab. Without a run the tab itself finds the newest
-    /// one of this folder, and says so when there is none.
+    /// Show a run in the window that shows it already, else in the Workflow tab.
+    /// Without a run the tab itself finds the newest one of this folder, and says so
+    /// when there is none.
     async fn workflow_view(&mut self, run: &str) -> Result<Reply, WorkflowError> {
         if run.is_empty() {
             self.open_workflow_pane(None);
@@ -219,6 +233,12 @@ impl App {
             return Ok((text.to_string(), "workflow: view"));
         }
         let id = self.workflow_service().status(Some(run)).await?.run.id;
+        if let Some(window) = self.workflow_window_with_run(&id) {
+            self.bring_workflow_to_front(window, WorkflowSide::Run);
+            let run = render::short_run_id(&id);
+            let text = format!("Run `{run}` is shown in a window of its own.");
+            return Ok((text, "workflow: view"));
+        }
         let text = format!(
             "The Workflow tab shows run `{}`.",
             render::short_run_id(&id)
@@ -484,12 +504,11 @@ impl App {
 
     /// The session that shows the run in `run_session`: where someone last
     /// started or continued it here, or its `starter` when that session is not
-    /// open. While the workflow pane continues the run, the session where that
+    /// open. While an action of a workflow continues the run, the session where that
     /// was requested.
     pub(crate) fn workflow_viewer<'a>(&'a self, run_session: &str, starter: &'a str) -> &'a str {
         let linked = || Some(self.workflow_runs.get(run_session)?.viewer.as_str());
-        self.workflow_pane
-            .continuing_viewer(run_session)
+        self.continuing_viewer(run_session)
             .or_else(linked)
             .filter(|viewer| self.is_open_session(viewer))
             .unwrap_or(starter)
@@ -513,16 +532,21 @@ impl App {
         status: &str,
         message: Option<&str>,
     ) {
-        self.workflow_pane.read_again = true;
+        self.read_workflow_runs_again();
         let viewer = self.workflow_viewer(run_session, session_id).to_string();
         let run = render::short_run_id(run_id);
         if let Some(step) = step {
             let approval = (run_session.to_string(), step.to_string());
             if status == DisplayStatus::Waiting.as_str() {
+                // Once for the run, however many of its steps wait.
+                if !self.workflow_run_waits(run_session) {
+                    self.call_for_waiting_run(run_session);
+                }
                 self.workflow_approvals.insert(approval);
             } else {
                 self.workflow_approvals.remove(&approval);
             }
+            self.note_whether_run_waits(run_session);
         }
         match (step, step_session) {
             // Only the report of a lost run has a message.
@@ -550,8 +574,7 @@ impl App {
             (None, _) => {
                 // An interrupted run can go on.
                 if status != DisplayStatus::Interrupted.as_str() {
-                    self.workflow_pane.note_run_end(run_session);
-                    self.workflow_editor.note_run_end(run_session);
+                    self.note_workflow_run_end(run_session);
                 }
                 self.forget_workflow_run(run_session);
             }

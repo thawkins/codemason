@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use codemason_agent::message::Message;
 use codemason_app_core::app::{App, HOUSEKEEPING_INTERVAL};
 use codemason_app_core::log_channel::tui_log_channel;
+use codemason_app_core::status_text;
 use codemason_gui::Shell;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -194,7 +195,7 @@ fn test_shell_logic_alone_runs_housekeeping_and_timers() {
     let app = shell.app();
     assert!(!app.session.compact_in_progress, "housekeeping ran");
     assert_eq!(app.session.messages.len(), 1);
-    assert_eq!(app.status, "ready", "the status timer ran");
+    assert_eq!(app.status, status_text::READY, "the status timer ran");
     assert!(
         ctx.has_requested_repaint(),
         "a wake is kept for the next pass, so logic keeps running while hidden"

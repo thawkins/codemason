@@ -63,6 +63,7 @@ pub mod pickers;
 pub mod progress;
 pub mod properties;
 pub mod provider;
+pub mod quit_workflows;
 pub mod rename;
 pub mod research_alert;
 pub mod research_collections;
@@ -117,6 +118,9 @@ pub(crate) use answer_guard::is_multiple_click;
 pub enum ActiveDialog {
     /// The quit confirmation (`App::quit_confirm_open`).
     QuitConfirm,
+    /// The question about all workflows with unsaved changes, before quitting
+    /// (`App::quit_workflows`).
+    QuitWorkflows,
     /// The `/config list` save picker (`App::config_save_picker`).
     ConfigSavePicker,
     /// The command palette (`App::palette`).
@@ -206,6 +210,7 @@ impl From<AppDialog> for ActiveDialog {
     fn from(dialog: AppDialog) -> Self {
         match dialog {
             AppDialog::QuitConfirm => Self::QuitConfirm,
+            AppDialog::QuitWorkflows => Self::QuitWorkflows,
             AppDialog::ConfigSavePicker => Self::ConfigSavePicker,
             AppDialog::Palette => Self::Palette,
             AppDialog::ThemeEditor => Self::ThemeEditor,
@@ -273,6 +278,20 @@ pub fn active(app: &App) -> Option<ActiveDialog> {
     let is_hidden = (has_queue && first > ActiveDialog::Sandboxes)
         || (has_completion && first > ActiveDialog::WorkflowQuestion);
     (!is_hidden).then_some(first)
+}
+
+/// Whether the dialog in front is a question made of egui's own widgets that has the
+/// keyboard to itself: one of the workflow editor, or the one about all workflows before
+/// quitting. The shell routes no key to the App then, and draws no overlay over it.
+///
+/// # Arguments
+///
+/// * `app` - the App whose dialogs are read.
+pub(crate) fn has_own_keyboard(app: &App) -> bool {
+    matches!(
+        active(app),
+        Some(ActiveDialog::WorkflowQuestion | ActiveDialog::QuitWorkflows)
+    )
 }
 
 /// The question of the current session: permission, rollback offer or force-cleanup.
@@ -467,7 +486,9 @@ pub fn blocks_panel_windows(ctx: &egui::Context, app: &App) -> bool {
 /// `true` while the other windows can only be looked at.
 #[must_use]
 pub fn blocks_other_windows(ctx: &egui::Context, app: &App) -> bool {
-    has_app_overlay(ctx) || app.has_app_dialog()
+    // The question of a workflow with a window is only seen here while that workflow is
+    // entered. The one of the main tab stops all windows, also then.
+    has_app_overlay(ctx) || app.has_app_dialog() || app.main_workflow_asks()
 }
 
 /// What is in front of the window being drawn, to tell whether a person has seen
@@ -489,6 +510,9 @@ impl Front {
     pub(crate) fn of(ctx: &egui::Context, app: &App) -> Option<Self> {
         let dialog = active_here(ctx, app);
         let subject = match dialog {
+            Some(ActiveDialog::QuitWorkflows) => {
+                app.quit_workflows().map(|it| it.number.to_string())
+            }
             Some(ActiveDialog::Permission) => {
                 app.session.permission_queue.front().map(|it| it.id.clone())
             }
@@ -592,6 +616,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     if dialog != Some(ActiveDialog::WorkflowQuestion) {
         workflow_editor::reset(ctx);
     }
+    if dialog != Some(ActiveDialog::QuitWorkflows) {
+        quit_workflows::reset(ctx);
+    }
     if dialog != Some(ActiveDialog::QuitConfirm) {
         confirm::reset_quit(ctx);
     }
@@ -636,12 +663,13 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     }
     // These wait: they would cover the question, or take a click meant for it.
     // They come up by themselves, so they are in the main window.
-    if is_main && dialog != Some(ActiveDialog::WorkflowQuestion) {
+    let has_own_keyboard = has_own_keyboard(app);
+    if is_main && !has_own_keyboard {
         research_alert::show(ctx, app);
         research_plan::show(ctx, app);
     }
     // This one is about one session, so it is in the window of that.
-    if dialog != Some(ActiveDialog::WorkflowQuestion) {
+    if !has_own_keyboard {
         research_review::show(ctx, app);
     }
     match dialog {
@@ -666,6 +694,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::Permission) => permission::show(ctx, app),
         Some(ActiveDialog::Notice) => confirm::show_notice(ctx, app),
         Some(ActiveDialog::QuitConfirm) => confirm::show_quit(ctx, app),
+        Some(ActiveDialog::QuitWorkflows) => quit_workflows::show(ctx, app),
         Some(ActiveDialog::DbPrune) => confirm::show_db_prune(ctx, app),
         Some(ActiveDialog::CompactPrune) => confirm::show_compact_prune(ctx, app),
         Some(ActiveDialog::ForceCleanup) => confirm::show_force_cleanup(ctx, app),
@@ -770,6 +799,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::Permission
             | ActiveDialog::Notice
             | ActiveDialog::QuitConfirm
+            | ActiveDialog::QuitWorkflows
             | ActiveDialog::DbPrune
             | ActiveDialog::CompactPrune
             | ActiveDialog::ForceCleanup
@@ -1067,6 +1097,7 @@ fn apply_caret_press(app: &mut App, press: &text_field::ValuePress) {
             | ActiveDialog::Permission
             | ActiveDialog::Notice
             | ActiveDialog::QuitConfirm
+            | ActiveDialog::QuitWorkflows
             | ActiveDialog::DbPrune
             | ActiveDialog::CompactPrune
             | ActiveDialog::ForceCleanup

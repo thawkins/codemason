@@ -1,16 +1,18 @@
-//! The panels and sessions that are shown in windows of their own.
+//! The panels, sessions and workflows that are shown in windows of their own.
 //!
 //! [`PanelWindows`] is the list of them, with what each needs to open: its id,
 //! its size and the place where it opens. The shell draws them
 //! (`crate::shell`), each in frames of its own. It keeps a pane out of the dock
-//! meanwhile, and shows a note ([`OWN_WINDOW_NOTE`]) in the place of a session.
+//! meanwhile, and shows a note ([`OWN_WINDOW_NOTE`]) in the place of a session. In the
+//! place of a workflow it shows an empty one.
 //!
-//! Dependencies: `egui` (viewports), `craft-window` (who draws the frame),
-//! [`crate::dock`] for the panes and [`crate::main_thread`] for the
-//! application id.
+//! Dependencies: `egui` (viewports), `codemason-app-core` for the number of a
+//! workflow, `craft-window` (who draws the frame), [`crate::dock`] for the panes and
+//! [`crate::main_thread`] for the application id.
 
 use std::time::Duration;
 
+use codemason_app_core::app::WorkflowId;
 use craft_window::policy::Frame;
 use egui::{Id, Pos2, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
 
@@ -54,7 +56,8 @@ const BESIDE: Vec2 = Vec2::new(40.0, 40.0);
 /// The request to show a pane in a window of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TearOff {
-    /// The pane. The transcript stands for the selected session.
+    /// The pane. The transcript stands for the selected session, and the workflow
+    /// tab for what is open in it.
     pub pane: PaneId,
     /// Where the pointer let go of its tab, in the main window's points.
     pub pointer: Option<Pos2>,
@@ -67,6 +70,8 @@ pub enum WindowKey {
     Panel(PaneId),
     /// The session with this id, with its transcript and prompt.
     Session(String),
+    /// This workflow, with its editor and its run.
+    Workflow(WorkflowId),
 }
 
 impl From<PaneId> for WindowKey {
@@ -98,6 +103,8 @@ struct Raised {
     window: ViewportId,
     /// When it is looked whether it has the focus, in egui's time.
     check_at: f64,
+    /// Whether it was asked to come to the front.
+    comes_to_front: bool,
 }
 
 /// The open windows, in the order in which they were opened.
@@ -178,7 +185,27 @@ impl PanelWindows {
     /// * `key` - what the window shows.
     pub fn call_for(&mut self, ctx: &egui::Context, key: &WindowKey) {
         if self.is_open(key) {
-            self.call_for_window(ctx, viewport_id(key));
+            self.call_for_window(ctx, viewport_id(key), 0.0);
+        }
+    }
+
+    /// [`Self::call_for`] when a person has just worked in the window. They may have
+    /// gone to another program since its last frame, which still had the focus. So one
+    /// that has it gets the time to say that it has lost it.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the context that all windows share.
+    /// * `key` - what the window shows.
+    pub fn call_for_unless_it_stays_focused(&mut self, ctx: &egui::Context, key: &WindowKey) {
+        if self.is_open(key) {
+            let window = viewport_id(key);
+            let wait = if is_focused(ctx, window) {
+                FOCUS_WAIT
+            } else {
+                0.0
+            };
+            self.call_for_window(ctx, window, wait);
         }
     }
 
@@ -188,17 +215,20 @@ impl PanelWindows {
     ///
     /// * `ctx` - the context that all windows share.
     pub fn call_for_main(&mut self, ctx: &egui::Context) {
-        self.call_for_window(ctx, ViewportId::ROOT);
+        self.call_for_window(ctx, ViewportId::ROOT, 0.0);
     }
 
-    /// Let `window` ask for attention, unless it has the focus.
-    fn call_for_window(&mut self, ctx: &egui::Context, window: ViewportId) {
+    /// Let `window` ask for attention, unless it has the focus in `wait` seconds.
+    fn call_for_window(&mut self, ctx: &egui::Context, window: ViewportId, wait: f64) {
         // One that may still get the focus asks by itself.
         if self.raised.iter().any(|raised| raised.window == window) {
             return;
         }
-        let check_at = self.now(ctx);
-        self.raised.push(Raised { window, check_at });
+        self.raised.push(Raised {
+            window,
+            check_at: self.now(ctx) + wait,
+            comes_to_front: false,
+        });
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
@@ -217,13 +247,17 @@ impl PanelWindows {
     fn raise_window(&mut self, ctx: &egui::Context, window: ViewportId) {
         let check_at = self.now(ctx) + FOCUS_WAIT;
         let mut raised = self.raised.iter();
-        if raised.any(|raised| raised.window == window && raised.check_at >= check_at) {
+        if raised.any(|it| it.window == window && it.comes_to_front && it.check_at >= check_at) {
             return;
         }
         ctx.send_viewport_cmd_to(window, ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd_to(window, ViewportCommand::Focus);
         self.raised.retain(|raised| raised.window != window);
-        self.raised.push(Raised { window, check_at });
+        self.raised.push(Raised {
+            window,
+            check_at,
+            comes_to_front: true,
+        });
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
@@ -237,7 +271,8 @@ impl PanelWindows {
     }
 
     /// Bring the main window to the front instead of the panel windows that may
-    /// still get the focus, because a dialog waits there.
+    /// still get the focus, because a dialog waits there. One that only calls for
+    /// attention goes on with that: nobody has asked for it.
     ///
     /// # Arguments
     ///
@@ -245,7 +280,7 @@ impl PanelWindows {
     pub fn raise_main_instead(&mut self, ctx: &egui::Context) {
         let count = self.raised.len();
         self.raised
-            .retain(|raised| raised.window == ViewportId::ROOT);
+            .retain(|raised| raised.window == ViewportId::ROOT || !raised.comes_to_front);
         if self.raised.len() < count {
             self.raise_main(ctx);
         }
@@ -382,7 +417,7 @@ impl PanelWindows {
     pub fn panes(&self) -> Vec<PaneId> {
         let panes = self.windows.iter().filter_map(|window| match window.key {
             WindowKey::Panel(pane) => Some(pane),
-            WindowKey::Session(_) => None,
+            WindowKey::Session(_) | WindowKey::Workflow(_) => None,
         });
         panes.collect()
     }
@@ -416,7 +451,7 @@ impl PanelWindows {
     pub fn builder(&self, key: &WindowKey, title: &str, frame: &Frame) -> Option<ViewportBuilder> {
         let window = self.windows.iter().find(|window| window.key == *key)?;
         let (size, least) = match key {
-            WindowKey::Panel(PaneId::Workflow | PaneId::SessionMap | PaneId::Diff) => {
+            WindowKey::Panel(PaneId::SessionMap | PaneId::Diff) | WindowKey::Workflow(_) => {
                 (LARGE, LEAST)
             }
             WindowKey::Panel(_) => (SMALL, LEAST),
@@ -464,14 +499,14 @@ struct Counts {
 }
 
 impl Counts {
-    /// The egui memory slot of the counts of the window being drawn.
-    fn slot(ctx: &egui::Context) -> Id {
-        Id::unique(("codemason_panel_window_counts", ctx.viewport_id()))
+    /// The egui memory slot of the counts of `window`.
+    fn slot(window: ViewportId) -> Id {
+        Id::unique(("codemason_panel_window_counts", window))
     }
 
     /// The counts of the window being drawn. The main window never starts again.
     fn of(ctx: &egui::Context) -> Self {
-        let slot = Self::slot(ctx);
+        let slot = Self::slot(ctx.viewport_id());
         ctx.data(|d| d.get_temp(slot)).unwrap_or_default()
     }
 }
@@ -498,8 +533,18 @@ pub fn forget_old_focus(ctx: &egui::Context) {
         counts.base.0 + ctx.cumulative_frame_nr(),
         counts.base.1 + ctx.cumulative_pass_nr(),
     );
-    let slot = Counts::slot(ctx);
+    let slot = Counts::slot(ctx.viewport_id());
     ctx.data_mut(|d| d.insert_temp(slot, counts));
+}
+
+/// Forget the counts of `window`, which never opens again.
+///
+/// # Arguments
+///
+/// * `ctx` - the context that all windows share.
+/// * `window` - the id of the closed window.
+pub(crate) fn forget_window(ctx: &egui::Context, window: ViewportId) {
+    ctx.data_mut(|d| d.remove::<Counts>(Counts::slot(window)));
 }
 
 /// The number of the frame of the window being drawn, for a record that is only good

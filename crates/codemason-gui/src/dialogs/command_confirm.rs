@@ -20,13 +20,14 @@
 //!
 //! Dependencies: `egui`, and this crate's Material components and palette.
 
-use egui::Id;
+use egui::{Id, ViewportId};
 
 use crate::dialogs::{is_multiple_click, material_modal_response};
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::{dialog_actions, dialog_body};
 use crate::metrics::space;
 use crate::palette::Palette;
+use crate::window_slot::slot_of;
 
 /// Width of the dialog, in points.
 const WIDTH: f32 = 480.0;
@@ -49,6 +50,8 @@ pub struct Confirmation<'a> {
     cancel: &'static str,
     /// The hint under the actions, naming the keys.
     hint: &'static str,
+    /// Whether each window has one of its own.
+    is_per_window: bool,
 }
 
 impl<'a> Confirmation<'a> {
@@ -81,19 +84,37 @@ impl<'a> Confirmation<'a> {
             confirm,
             cancel,
             hint,
+            is_per_window: false,
+        }
+    }
+
+    /// The same dialog, but each window has one of its own, which says nothing about
+    /// the others. It is drawn in the window in which it was opened.
+    #[must_use]
+    pub const fn in_each_window(mut self) -> Self {
+        self.is_per_window = true;
+        self
+    }
+
+    /// `id` for `window`, or for all windows.
+    fn slot(&self, window: ViewportId, id: Id) -> Id {
+        if self.is_per_window {
+            slot_of(window, id)
+        } else {
+            id
         }
     }
 
     /// The egui memory slot of the open flag; present while the dialog is open.
-    fn state_id(&self) -> Id {
-        Id::unique(self.id)
+    fn state_id(&self, window: ViewportId) -> Id {
+        self.slot(window, Id::unique(self.id))
     }
 
     /// The egui memory slot set by [`Self::open`] until [`Self::show`] has drawn
     /// one frame: the click (or Enter) that opened the dialog must not also
     /// answer it.
-    fn fresh_id(&self) -> Id {
-        Id::unique((self.id, "fresh"))
+    fn fresh_id(&self, window: ViewportId) -> Id {
+        self.slot(window, Id::unique((self.id, "fresh")))
     }
 
     /// Open the confirmation.
@@ -102,8 +123,9 @@ impl<'a> Confirmation<'a> {
     ///
     /// * `ctx` - the window's context.
     pub fn open(&self, ctx: &egui::Context) {
-        ctx.data_mut(|d| d.insert_temp(self.state_id(), true));
-        ctx.data_mut(|d| d.insert_temp(self.fresh_id(), true));
+        let window = ctx.viewport_id();
+        ctx.data_mut(|d| d.insert_temp(self.state_id(window), true));
+        ctx.data_mut(|d| d.insert_temp(self.fresh_id(window), true));
     }
 
     /// Whether the confirmation is open.
@@ -113,8 +135,31 @@ impl<'a> Confirmation<'a> {
     /// * `ctx` - the window's context.
     #[must_use]
     pub fn is_open(&self, ctx: &egui::Context) -> bool {
-        ctx.data(|d| d.get_temp::<bool>(self.state_id()))
+        self.is_open_in(ctx, ctx.viewport_id())
+    }
+
+    /// [`Self::is_open`] for `window`, whichever is being drawn.
+    #[must_use]
+    pub fn is_open_in(&self, ctx: &egui::Context, window: ViewportId) -> bool {
+        ctx.data(|d| d.get_temp::<bool>(self.state_id(window)))
             .unwrap_or(false)
+    }
+
+    /// Whether nobody has seen the open confirmation in the window being drawn: what is
+    /// typed and clicked is no answer to it.
+    #[must_use]
+    pub fn is_unseen(&self, ctx: &egui::Context) -> bool {
+        let fresh = self.fresh_id(ctx.viewport_id());
+        ctx.data(|d| d.get_temp::<bool>(fresh)).unwrap_or(false)
+    }
+
+    /// Note that the confirmation is not drawn in this frame, though it may be open:
+    /// something else is in front of it.
+    pub fn hide(&self, ctx: &egui::Context) {
+        if self.is_open(ctx) {
+            let fresh = self.fresh_id(ctx.viewport_id());
+            ctx.data_mut(|d| d.insert_temp(fresh, true));
+        }
     }
 
     /// Close the confirmation without an answer, when what it asks about is
@@ -124,8 +169,13 @@ impl<'a> Confirmation<'a> {
     ///
     /// * `ctx` - the window's context.
     pub fn close(&self, ctx: &egui::Context) {
-        ctx.data_mut(|d| d.remove::<bool>(self.state_id()));
-        ctx.data_mut(|d| d.remove::<bool>(self.fresh_id()));
+        self.close_in(ctx, ctx.viewport_id());
+    }
+
+    /// [`Self::close`] for `window`, whichever is being drawn.
+    pub fn close_in(&self, ctx: &egui::Context, window: ViewportId) {
+        ctx.data_mut(|d| d.remove::<bool>(self.state_id(window)));
+        ctx.data_mut(|d| d.remove::<bool>(self.fresh_id(window)));
     }
 
     /// Draw the confirmation while it is open.
@@ -145,8 +195,9 @@ impl<'a> Confirmation<'a> {
         }
         // The first frame only draws: the press that opened the dialog is not an
         // answer to it.
+        let window = ctx.viewport_id();
         let fresh = ctx
-            .data_mut(|d| d.remove_temp::<bool>(self.fresh_id()))
+            .data_mut(|d| d.remove_temp::<bool>(self.fresh_id(window)))
             .is_some();
         let mut confirm = false;
         let mut cancel = false;
@@ -177,7 +228,7 @@ impl<'a> Confirmation<'a> {
         let cancelled = (cancel && !repeated) || dismissed;
         let confirmed = (confirm && !repeated) || entered;
         if cancelled || confirmed {
-            ctx.data_mut(|d| d.remove::<bool>(self.state_id()));
+            ctx.data_mut(|d| d.remove::<bool>(self.state_id(window)));
             // Cancel wins when both arrive: egui answers a keyboard-focused
             // button on Enter without consuming the key, so Enter on a focused
             // Cancel clicks Cancel *and* sets `entered`. The answer the person

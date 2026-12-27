@@ -57,7 +57,8 @@ pub const META_TOOLS: &[&str] = &["load_tools", "tool_search"];
 /// The everyday file/shell/search tools a session needs before it can decide
 /// anything else - `read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`, `list` -
 /// plus `AskUserQuestion`, which the agent uses to clarify a request instead of
-/// guessing. Sorted by name (ASCII order, the same order a bundle's tool list
+/// guessing, and `Skill`, which the system prompt's skill list tells it to call.
+/// Sorted by name (ASCII order, the same order a bundle's tool list
 /// uses). A tool named here that is not registered simply contributes nothing.
 pub const CORE_TOOLS: &[&str] = &[
     "AskUserQuestion",
@@ -65,6 +66,7 @@ pub const CORE_TOOLS: &[&str] = &[
     "Edit",
     "Glob",
     "Grep",
+    "Skill",
     "Write",
     "list",
     "read",

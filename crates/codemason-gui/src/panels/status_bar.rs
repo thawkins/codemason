@@ -69,6 +69,9 @@ pub const STATUS_LINE_LABEL: &str = "Status";
 /// Accessible label of the spinner shown while a turn is running.
 pub const BUSY_LABEL: &str = "Working";
 
+/// The status line while a quit waits for a save or a start of a workflow.
+pub const QUIT_WAITS: &str = "Quitting once the workflows are saved or started";
+
 /// A progress spinner one line of body text high: Material's circular
 /// progress indicator at that size, labelled `label` for assistive
 /// technology.
@@ -296,13 +299,17 @@ fn quota_color(percent: u32, palette: &Palette) -> Color32 {
     }
 }
 
-/// The turn's progress line's text, and whether it is the idle `Ready` state.
+/// The turn's progress line's text, and whether it is the idle `Ready` state. A quit
+/// that waits is said instead, as no dialog is open then.
 ///
 /// The status text is passed through [`drawable`], as it is drawn.
 fn status_line_text(ui: &egui::Ui, app: &App) -> (String, bool) {
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let idle = app.status.is_empty() || app.status.eq_ignore_ascii_case("Ready");
-    let text = if idle {
+    let is_quitting = app.is_quit_waiting();
+    let idle = !is_quitting && (app.status.is_empty() || app.status.eq_ignore_ascii_case("Ready"));
+    let text = if is_quitting {
+        QUIT_WAITS.to_string()
+    } else if idle {
         t(MessageKey::StatusReady).trim_end().to_string()
     } else {
         app.status.clone()

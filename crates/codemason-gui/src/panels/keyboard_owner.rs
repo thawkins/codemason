@@ -23,11 +23,11 @@
 //! worked in for longer, as the workflow editor, calls `register_all_keys`
 //! instead: then nothing that is typed or pasted reaches the prompt.
 
-use egui::{Id, IdSet};
+use egui::{Id, IdSet, ViewportId};
 
 use crate::panel_windows::frame_nr;
 
-/// The temporary-memory id of the record of the window being drawn.
+/// The temporary-memory id of the record of `window`.
 ///
 /// All windows share that memory, but each has a focus of its own, and is drawn
 /// after the others in the same frame.
@@ -35,8 +35,13 @@ use crate::panel_windows::frame_nr;
 /// # Returns
 ///
 /// The id [`holds_keyboard`] reads and [`register`] writes.
-fn record_id(ctx: &egui::Context) -> Id {
-    Id::unique(("codemason_panel_keyboard_controls", ctx.viewport_id()))
+fn record_id(window: ViewportId) -> Id {
+    Id::unique(("codemason_panel_keyboard_controls", window))
+}
+
+/// Forget the controls of `window`, which is closed for good.
+pub(super) fn forget_window(ctx: &egui::Context, window: ViewportId) {
+    ctx.data_mut(|d| d.remove::<Controls>(record_id(window)));
 }
 
 /// The controls the panels had on the frame that last drew them.
@@ -84,7 +89,7 @@ pub(crate) fn register_all_keys(ctx: &egui::Context, id: Id) {
 /// Put `id` in the record of this frame.
 fn record(ctx: &egui::Context, id: Id, all_keys: bool) {
     let frame = frame_nr(ctx);
-    let slot = record_id(ctx);
+    let slot = record_id(ctx.viewport_id());
     ctx.data_mut(|d| {
         let mut record = d
             .get_temp::<Controls>(slot)
@@ -116,7 +121,7 @@ pub fn holds_keyboard(ctx: &egui::Context) -> bool {
     let Some(focused) = ctx.memory(|m| m.focused()) else {
         return false;
     };
-    let slot = record_id(ctx);
+    let slot = record_id(ctx.viewport_id());
     ctx.data(|d| d.get_temp::<Controls>(slot))
         .is_some_and(|record| record.ids.contains(&focused))
 }
@@ -136,7 +141,7 @@ pub(crate) fn holds_all_keys(ctx: &egui::Context) -> bool {
     let Some(focused) = ctx.memory(|m| m.focused()) else {
         return false;
     };
-    let slot = record_id(ctx);
+    let slot = record_id(ctx.viewport_id());
     ctx.data(|d| d.get_temp::<Controls>(slot))
         .is_some_and(|record| record.all_keys.contains(&focused))
 }
@@ -174,7 +179,7 @@ pub(crate) fn drag_only_focused(ctx: &egui::Context) -> bool {
 /// `true` when the control was drawn in this frame and can hold the focus.
 pub(crate) fn registered_now(ctx: &egui::Context, id: Id) -> bool {
     let frame = frame_nr(ctx);
-    let slot = record_id(ctx);
+    let slot = record_id(ctx.viewport_id());
     ctx.data(|d| d.get_temp::<Controls>(slot))
         .is_some_and(|record| record.frame == frame && record.ids.contains(&id))
 }

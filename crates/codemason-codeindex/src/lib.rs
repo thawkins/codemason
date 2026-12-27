@@ -1391,6 +1391,20 @@ impl CodeIndex {
         result.edges_inferred = edges_inferred;
         let graph_ms = graph_start.elapsed().as_millis();
 
+        // Not while quitting, which can wait for this run. The next start does it.
+        if !stop.load(Ordering::Relaxed) {
+            let reclaim_start = Instant::now();
+            let reclaimed = self.store_guard().reclaim_free_space();
+            match reclaimed {
+                Ok(true) => debug!(
+                    "full_reindex: compacted the index db ({}ms)",
+                    reclaim_start.elapsed().as_millis()
+                ),
+                Ok(false) => {}
+                Err(e) => warn!("full_reindex: cannot compact the index db: {e:#}"),
+            }
+        }
+
         result.elapsed_ms = start.elapsed().as_millis() as u64;
         debug!(
             "full_reindex: scan={}ms, diff={}ms, apply={}ms, fts_sync={}ms, graph={}ms, total={}ms",
@@ -1495,6 +1509,28 @@ impl CodeIndex {
         tc.remove(path);
 
         Ok(())
+    }
+
+    /// Empty the database's write-ahead log, for a graceful shutdown.
+    ///
+    /// Does not wait for an index run or a graph build that holds the store:
+    /// the log is then left for the next open, which reads it as usual.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the log was emptied, `false` when the store was in use.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the checkpoint fails.
+    pub fn try_checkpoint_wal(&self) -> Result<bool> {
+        let store = match self.store.try_lock() {
+            Ok(store) => store,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
+        };
+        store.checkpoint_wal()?;
+        Ok(true)
     }
 
     /// The project root this index is bound to.

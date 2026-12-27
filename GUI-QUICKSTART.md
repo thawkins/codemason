@@ -441,8 +441,9 @@ Add unit tests for the bash permission command-name extraction logic
 - **Drop files** from your file manager anywhere on the main window or on the window
   of a session. An image is attached, and any other file or folder is mentioned with
   `@`. It goes to the session which that window shows. Nothing happens while a dialog
-  or a right-click menu is open there, in a window that shows only a tab such as `Log`,
-  or in the main window while its session is in a window of its own. Only files and
+  or a right-click menu is open there, in a window that shows only a
+  workflow or a tab such as `Log`, or in the main window while its session is in a
+  window of its own. Only files and
   folders can be dropped, not text or a picture from a web page.
 
 The ribbon's **File** tab has **Open** (register a project folder, as
@@ -1061,6 +1062,7 @@ Every one of them asks `Quit codemason?` with **Quit** and **Cancel** buttons
 running an agent turn right now. **Quit** closes the app and cancels those
 turns; **Cancel** leaves every session and turn exactly as it was. **Cancel** is
 selected when the dialog opens, so a stray `Enter` quits nothing.
+If a workflow has unsaved changes, you are asked about those first.
 You can also press **`Ctrl+C`** to arm quit mode, then **`Ctrl+D`** to ask.
 
 On X11, codemason also ends when the display goes away, for example when the X server is
@@ -1589,15 +1591,17 @@ Every panel is a dockable pane: Transcript, Workflow, Session map, Prompt, Sessi
 Tasks, Memory, Context, Queue and Diff. The Transcript and Prompt panes are
 the window's canvas: they cannot be closed or moved, but other panes can be
 split beside them, and a session can have a window of its own. Workflow is a tab
-beside the transcript; it can be moved, but not closed. Its `Edit` side makes and changes workflows, its `Run` side shows a run;
-see "Workflows" in [QUICKSTART.md](QUICKSTART.md). The Session map is a tab beside it,
+beside the transcript; it can be moved, but not closed. Its `Edit` side makes and
+changes workflows, its `Run` side shows a run; see "Workflows" in [QUICKSTART.md](QUICKSTART.md).
+A workflow can have a window of its own too. The Session map is a tab beside it,
 which can be moved but not closed either; see "Session map" below.
 
 - **Drag a tab** to move a pane: next to another pane or into another pane's tab
   group. Hold `Ctrl` | `Cmd` while you let go to float it over the other panes.
   The tabs beside **Sessions** in the left column keep their place.
 - **Drag a tab out of the window** to give it a window of its own (see "Tabs in
-  windows of their own" and "Sessions in windows of their own" below).
+  windows of their own", "Sessions in windows of their own" and "Workflows in windows of
+  their own" below).
 - Close **Diff** from its tab or with its `Close diff` button. The tabs beside
   **Sessions** cannot be closed: their shortcuts (`Alt+L` | `Cmd+Shift+L` for Log, and
   so on) bring them to the front, and give the front back to **Sessions** when
@@ -1622,9 +1626,10 @@ The panes and their shortcuts:
 
 ### Tabs in windows of their own
 
-`Workflow`, `Session map`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can
-each have a window of their own, for example on a second monitor. There are three ways to open
-one:
+`Session map`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can each have a
+window of their own, for example on a second monitor. (`Transcript` and `Workflow` stay in
+the main window and open windows for sessions and workflows; see the next two sections.)
+There are three ways to open one:
 
 - **Drag the tab** out of the codemason window. When
   `Let go to open in its own window` appears, let go. On Windows and on Linux with X11
@@ -1634,12 +1639,12 @@ one:
   the other tabs. `Diff` needs an open diff.
 
 **Close the window** to put the tab back where it was. `Bring All Tabs Back` in the
-command palette does that for all of them. The windows are not opened again after a
-restart: the tabs are then back in the main window.
+command palette does that for all of them, except that only one workflow can come back.
+The windows are not opened again after a restart: the tabs are then back in the main window.
 
 What is different in such a window:
 
-- The tab's shortcut (`Alt+2`, `Alt+L` and so on) brings the window to the front. On
+- The tab's shortcut (`Alt+L`, `Alt+C` and so on) brings the window to the front. On
   Wayland the desktop may only mark the window as wanting attention.
 - What you type there never goes into the prompt. Shortcuts such as `Ctrl+P` still
   work, except while a question (such as a permission request) or a right-click menu is
@@ -1710,7 +1715,8 @@ What to expect in such a window:
   the panels. `/session new`, `switch` and `fork` show the other session there, and
   `/session delete` asks there first. `/log`, `/memory`, `/task`, `/workflow run`,
   `new`, `edit` and `view`, and the shortcuts of the panels, select your session there
-  and show the panel or the workflow. Your window keeps its session.
+  and show the panel or the workflow. A workflow that has a window already comes up there.
+  Your window keeps its session.
 - **Settings of the whole app**, such as `/theme` or `/yolo`, apply to all windows.
 - You can minimize the main window and go on. When a command needs it, it comes to the
   front or asks for attention. A window that you close meanwhile is only minimized, and
@@ -1720,6 +1726,63 @@ What to expect in such a window:
 Not included: the windows are not opened again after a restart, although the sessions
 are. A window cannot be dragged back into the main one. `Sessions`, `Prompt` and `Queue`
 have no window of their own.
+
+### Workflows in windows of their own
+
+You can have several workflows open at once, and edit, run and watch each in a window of
+its own. Open a workflow in the `Workflow` tab first. Then there are three ways:
+
+- **Drag the `Workflow` tab** out of the codemason window and let go when
+  `Let go to open in its own window` appears. On Windows and on Linux with X11 the
+  window opens as soon as the pointer leaves the main one. `Esc` cancels the drag.
+- **Right-click the `Workflow` tab** and choose `Move to own window`.
+- **Command palette** (`Ctrl+P` | `Cmd+P`): `Move Workflow to Own Window`.
+
+The tab stays in the main window and is empty now, so you can open the next workflow there
+and move that one out too. Each keeps its own undo history, zoom and selection.
+
+**The title** is `codemason - <workflow>`, with `*` after the name for unsaved changes. When
+the workflow asks you something, or the window shows a run that waits for your approval,
+`(answer needed)` follows. You see that in the task bar too, when the window is minimized.
+
+**Close the window** to have the workflow in the `Workflow` tab again, if nothing is open
+there. If something is, the workflow is closed; with unsaved changes you are asked first. A
+run goes on. A run that you opened in the tab counts as open there while you look at its
+`Run` side, also when it has ended. A note you are typing for an approval always counts.
+
+What to expect:
+
+- **Session and folder:** the window keeps the session and folder that were selected when
+  you moved the workflow out. A run you start there asks for permissions in that session,
+  also when you have selected another one since. If you close that session, you can still
+  edit and save, but not start a run. `Start` then says
+  `The session of this workflow is closed, so nothing was started.` Open the session again
+  to run the workflow.
+- **Questions** of a workflow, such as `Start this workflow?`, unsaved changes or
+  `Cancel run`, appear in its window and stop only that window.
+- **A file is open once.** If you open one that has a window already, that window comes to
+  the front; on Wayland the desktop may only mark it as wanting attention. A run can be
+  shown in several windows. `/workflow view <run>` goes to a window only if that shows the
+  run at the moment, and else to the tab.
+- **`Alt+2` | `Cmd+2`** always goes to the `Workflow` tab in the main window.
+- **From the window of a session,** `/workflow edit <name>` selects that session in the main
+  window, also when the workflow has a window of its own.
+- **`Bring All Tabs Back`** brings back only the workflow that you moved out last, and only
+  if the tab is empty. The others stay in their windows, and the status line says how many.
+- **Quitting:** if a workflow in a window has unsaved changes, one question,
+  `Save your workflows before you quit?`, names every workflow that has some.
+  Choose `Save all`, `Discard all` or `Cancel`. If a workflow cannot be saved, codemason
+  stays open and that workflow comes to the front and says why. If you quit from the window of a workflow or
+  of a tab such as `Log`, the main window asks.
+
+Good to know:
+
+- The windows are not opened again after a restart, and a window cannot be dragged back
+  into the main one. Close it instead.
+- **A note you typed for an approval is lost without a question** when you close its window
+  while something is open in the `Workflow` tab. Choose `Approve` or `Reject` first.
+- If the same file has two names on the disk (a hard link), codemason takes it for two
+  files. Do not edit both.
 
 ### Session map
 

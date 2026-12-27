@@ -838,6 +838,79 @@ fn cancel_asks_first() {
     assert!(!rig.cancel_requested("run-b"));
 }
 
+/// A key that is held down on `Cancel run` opens the question, and answers nothing.
+#[test]
+fn a_held_enter_does_not_confirm_the_cancel_question() {
+    let mut rig = rig();
+    rig.tab_to(Role::Button, CANCEL_RUN);
+    // egui takes each press without a release between them for a repeated one.
+    for _ in 0..6 {
+        rig.harness.key_down(Key::Enter);
+        rig.harness.step();
+        assert!(!rig.app().workflow_action_running());
+    }
+    rig.harness.get_by_label(CONFIRM_CANCEL_RUN);
+    rig.harness.key_up(Key::Enter);
+    rig.harness.run_steps(3);
+    assert!(!rig.cancel_requested("run-a"));
+
+    // A new press is an answer.
+    rig.press(Key::Enter);
+    rig.finish_action();
+    assert!(rig.cancel_requested("run-a"));
+}
+
+/// The key has decided about one attempt. When the step asks again, it is the same step
+/// in the same place, and only a new press decides.
+#[test]
+fn a_held_enter_does_not_decide_when_the_step_asks_again() {
+    for (button, exit) in [(APPROVE, "approved"), (REJECT, "rejected")] {
+        let mut rig = rig();
+        rig.tab_to(Role::Button, button);
+        let hold = |rig: &mut Rig| {
+            // egui takes each press without a release between them for a repeated one.
+            rig.harness.key_down(Key::Enter);
+            rig.harness.step();
+        };
+        hold(&mut rig);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while rig.stored_exit("run-a", "accept").is_none() {
+            assert!(Instant::now() < deadline, "never decided");
+            std::thread::sleep(Duration::from_millis(5));
+            hold(&mut rig);
+        }
+        assert_eq!(rig.stored_exit("run-a", "accept").as_deref(), Some(exit));
+        let waiting = WorkflowStepStatus::Waiting;
+        let storage = &rig.app().storage;
+        let again = storage.start_workflow_step("run-a", OWNER, "accept", waiting, false, 4);
+        assert_eq!(again.expect("step"), Some(2));
+        let asks_again = |app: &App| {
+            let run = app.workflow_pane.run.as_ref().expect("a run");
+            let step = run.steps.iter().find(|s| s.id == "accept").expect("step");
+            step.attempts.len() == 2 && !app.workflow_actions_blocked()
+        };
+        rig.harness.state_mut().app_mut().workflow_pane.read_at = None;
+        while !asks_again(rig.app()) {
+            assert!(Instant::now() < deadline, "never asked again");
+            std::thread::sleep(Duration::from_millis(5));
+            hold(&mut rig);
+        }
+        assert_eq!(rig.selected(), Some("accept"));
+        for _ in 0..10 {
+            hold(&mut rig);
+            assert!(!rig.app().workflow_action_running(), "{button}");
+        }
+        rig.harness.get_by_role_and_label(Role::Button, button);
+        let steps = rig.app().storage.workflow_steps("run-a").expect("steps");
+        let second = steps
+            .iter()
+            .find(|s| s.step == "accept" && s.attempt == 2)
+            .expect("attempt 2");
+        assert_eq!(second.exit, None, "{button}");
+        assert_eq!(rig.stored_exit("run-a", "ship"), None, "{button}");
+    }
+}
+
 /// The second click of a double click must not cancel the run, nor close the
 /// question unread.
 #[test]

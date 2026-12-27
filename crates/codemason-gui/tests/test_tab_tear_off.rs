@@ -76,7 +76,7 @@ fn focus_prompt(rig: &mut Rig) {
 
 #[test]
 fn the_menu_moves_a_tab_out() {
-    for pane in [PaneId::Workflow, PaneId::SessionMap, PaneId::Diff] {
+    for pane in [PaneId::SessionMap, PaneId::Diff] {
         let mut rig = rig();
         right_click(&mut rig, pane);
         let entry = rig.harness.get_by_label(MOVE_TO_WINDOW).rect();
@@ -89,6 +89,26 @@ fn the_menu_moves_a_tab_out() {
         assert!(!rig.is_docked(pane), "{pane:?}");
         assert!(!is_open(&rig), "{pane:?}: the menu is closed");
     }
+}
+
+/// The window of what the Workflow tab shows. The tab itself stays.
+fn workflow_window(rig: &Rig) -> egui::ViewportId {
+    viewport_id(rig.last_workflow_window())
+}
+
+#[test]
+fn the_menu_moves_what_the_workflow_tab_shows_out() {
+    let mut rig = rig();
+    right_click(&mut rig, PaneId::Workflow);
+    let entry = rig.harness.get_by_label(MOVE_TO_WINDOW).rect();
+    let stock = rig.harness.get_by_label(STOCK_ENTRY).rect();
+    assert!(entry.bottom() <= stock.top(), "above the others");
+    let before = layout(&rig);
+
+    choose(&mut rig);
+    assert_eq!(rig.windows.open(), [workflow_window(&rig)]);
+    assert_eq!(layout(&rig), before, "the tab stays");
+    assert!(!is_open(&rig), "the menu is closed");
 }
 
 #[test]
@@ -420,7 +440,7 @@ fn has_drag_label(rig: &Rig) -> bool {
 
 #[test]
 fn a_drop_outside_opens_a_window() {
-    for pane in [PaneId::Workflow, PaneId::SessionMap, PaneId::Log] {
+    for pane in [PaneId::SessionMap, PaneId::Log] {
         let mut rig = rig();
         let root = rig.harness.input_mut().viewports.entry(ViewportId::ROOT);
         let screen = egui::Rect::from_min_size(pos2(500.0, 200.0), vec2(1400.0, 900.0));
@@ -446,7 +466,7 @@ fn a_drop_outside_opens_a_window() {
 
 #[test]
 fn leaving_the_window_opens_one() {
-    for pane in [PaneId::Workflow, PaneId::SessionMap, PaneId::Log] {
+    for pane in [PaneId::SessionMap, PaneId::Log] {
         let mut rig = rig();
         // The release is never seen.
         drag(&mut rig, pane, pos2(2.0, 40.0));
@@ -460,6 +480,47 @@ fn leaving_the_window_opens_one() {
         frame(&mut rig, [Event::PointerGone]);
         assert_eq!(rig.windows.open(), [viewport_id(pane)], "{pane:?}");
     }
+}
+
+#[test]
+fn a_drop_outside_opens_a_window_for_the_workflow() {
+    let mut rig = rig();
+    let root = rig.harness.input_mut().viewports.entry(ViewportId::ROOT);
+    let screen = egui::Rect::from_min_size(pos2(500.0, 200.0), vec2(1400.0, 900.0));
+    root.or_default().inner_rect = Some(screen);
+    let place = rig.place_of(PaneId::Workflow);
+    drag(&mut rig, PaneId::Workflow, OUTSIDE);
+    assert!(rig.windows.open().is_empty(), "not yet let go");
+    frame(&mut rig, [button(OUTSIDE, false)]);
+    rig.steps(3);
+    let id = workflow_window(&rig);
+    assert_eq!(rig.windows.open(), [id]);
+    assert_eq!(rig.place_of(PaneId::Workflow), place, "the tab stays");
+    assert_eq!(rig.windows.position(id), Some(pos2(420.0, 240.0)));
+    assert!(layout(&rig).floating.is_empty(), "nothing floats");
+    assert!(!has_drag_label(&rig));
+
+    // Closing the window opens no other one.
+    rig.close_window(rig.last_workflow_window());
+    rig.steps(5);
+    assert_eq!(rig.windows.open(), []);
+    assert_eq!(rig.place_of(PaneId::Workflow), place);
+}
+
+#[test]
+fn leaving_the_window_opens_one_for_the_workflow() {
+    let mut rig = rig();
+    // The release is never seen.
+    drag(&mut rig, PaneId::Workflow, pos2(2.0, 40.0));
+    assert_eq!(rig.windows.open(), []);
+    frame(&mut rig, [Event::PointerGone]);
+    rig.steps(3);
+    assert_eq!(rig.windows.open(), [workflow_window(&rig)]);
+
+    // The pointer comes back with the button still down for egui.
+    frame(&mut rig, [Event::PointerMoved(pos2(700.0, 300.0))]);
+    frame(&mut rig, [Event::PointerGone]);
+    assert_eq!(rig.windows.open(), [workflow_window(&rig)]);
 }
 
 #[test]

@@ -4,6 +4,116 @@
 
 ### Added
 
+- Workflows in windows of their own: edit, run and watch several workflows at once. Drag
+  the `Workflow` tab out, or use `Move to own window` in its right-click menu, or
+  `Move Workflow to Own Window` in the command palette. Each window keeps its own undo
+  history, zoom and selection, and the session and folder it was opened with, also when you
+  select another session. It asks its questions itself. Its title shows unsaved changes
+  with `*`, and `(answer needed)` while it asks something or its run waits for an approval.
+  Closing it puts the workflow back in the `Workflow` tab, with a typed approval note, if
+  nothing is open there; otherwise the workflow is closed, after a question about unsaved
+  changes. The windows are not opened again after a restart. See SPEC.md section 6.1f and
+  "Workflows in windows of their own" in GUI-QUICKSTART.md.
+- Session map: a tab beside `Workflow` that shows all active sessions with their agents,
+  pull requests, loops and spec runs, and what waits for you. Lines show which session
+  opened a request, was forked from another, and which request waits for another one. The
+  title has the number, such as `Session map (3 waiting)`, also while the map is hidden or
+  paused. `Answer`, `Open session` and `Go to next waiting` go to the session in the window
+  that shows it, and answer nothing by themselves. Filters choose what is shown, and
+  `Update every` how often. The tab can have a window of its own, and the actions
+  `view.session_map` and `window.session_map` can get a key in `gui-keys.json`. See SPEC.md
+  section 6.1g and "Session map" in GUI-QUICKSTART.md.
+- A loop or a `/spec impl` run that has ended leaves a card on the session map until you
+  press `Acknowledged`, also after a restart. `Check coverage` on the card of a spec run
+  shows the report of `/spec coverage`.
+
+### Changed
+
+- The `Workflow` tab stays in the main window when you move a workflow out, and is empty
+  for the next one. `Alt+2` (`Cmd+2` on macOS) always goes to that tab, and no longer to a
+  window. `Bring All Tabs Back` brings back one workflow, if the tab is empty.
+- What a workflow in a window asks, such as before a run starts, is asked in that window
+  and no longer in the main one, and stops only that window.
+- Quitting asks one question about all workflows with unsaved changes, with `Save all`,
+  `Discard all` and `Cancel`, once a workflow in a window has some.
+- The saved panel layout has the new `Session map` tab. An older version of codemason cannot
+  read it and starts with the default layout, so going back resets yours.
+
+### Fixed
+
+- Holding Enter on a workflow's `Cancel run` no longer confirms the question that it
+  brings up. A cancelled run cannot be resumed.
+- Code index: the database (`.codemason/codeindex/index.db`) gives unused space back to
+  the disk. It kept the size of the largest index it ever held, here 939 MB of which
+  770 MB was empty. The next full reindex, which also runs when a project opens,
+  compacts it when at least 64 MB and half of the file is unused. That takes a few
+  seconds in the background.
+- The first character typed over the dialog `Provider configured` is not lost. Any key still
+  closes it, and text also goes to the prompt: a character, a paste, or what an input
+  method composes. `Enter`, `Esc`, a typed space, arrows and shortcuts only close it.
+- An agent that has finished is listed once. When it ended while the list of agents was
+  being compared, it came back as running for a moment and was then listed twice.
+- An idle window is no longer drawn twice a second for the blinking cursor of a text field.
+  10 seconds after the last key, text or click in a window its cursor stops blinking and
+  stays visible; the next one starts the blinking again.
+- The GUI quick start and the page of `/autopilot` give the time limit of `Alt+O` as it is:
+  5000 seconds, not 1800.
+- When the X display goes away, the app ends as when its window is closed: it saves the
+  input history and the layout, stops the MCP servers and says in one line that the
+  connection to the display was lost. Before, it ended with a panic report or without
+  saving, and the next start could warn of a crash. A real panic is reported as before,
+  also over `ssh -X`. If the display goes away while the app is drawing, nothing is saved;
+  it says so, and the next start reports it. On Wayland nothing has changed.
+- `/spec impl` no longer marks a task as completed when its turn failed because the model
+  client could not be created, or the remote backend or the ACP agent failed. It did so for
+  every task that was left and then reported the spec as implemented, with no work done.
+  The run now stays at its task until you go on. The HTTP event stream has a new
+  `turn_failed` event before the `message_end` of such a turn.
+- The reply of a trigger's run that is shown in the chat (`promote_to_chat`) is not lost when
+  the run ends at once, as it does when its model is not available. The chat then said that
+  the result was no longer available. The run now has its reader before it starts.
+- `/spec impl` no longer marks a task as completed when its turn was cut off, by the maximum
+  number of steps or by the length of the reply. The run pauses at the task and says why in
+  the transcript; a prompt continues it. The HTTP event stream has a new `turn_cut_off`
+  event for a turn whose `message_end` does not give that reason.
+- `/spec impl` no longer marks a task as completed when the reply was blocked by the content
+  filter of the provider or refused by an external ACP agent. The run pauses at the task and
+  says why, as it does for a turn that was cut off. The `turn_cut_off` event has the new
+  cause `blocked` for a refusal of an ACP agent. The line in the transcript names only the
+  tasks that are still open, and no longer says that a prompt continues the run when a task
+  is marked as `blocked`.
+- A reply that Claude refused, that an Amazon Bedrock filter or guardrail stopped, or that
+  Gemini blocked for any of its reasons is recorded as `content_filter`, not as a normal end.
+  The session says that the reply may be incomplete, a `/spec impl` run pauses, the report of
+  a sub-agent is marked as truncated, and a workflow step or a scheduled job fails instead of
+  using the reply. The text received before the block is kept.
+- Autopilot no longer restarts a paused `/spec impl` run with a prompt of its own. The run
+  waits for your prompt; after that autopilot works as before. It stays on during the pause,
+  and its time limit still counts.
+- Auto-fix no longer starts a turn in a session whose `/spec impl` run is paused. Its
+  wake-ups wait in the input queue, your own prompts go past them, and they are sent when the
+  run no longer holds the session: once it has gone on and ended, or was ended in the pause.
+- A skill command or `/resume` in the input queue no longer lets the next entry start a second
+  turn beside it. The entries behind it wait until its turn has ended, also after a skill that
+  runs in a session of its own or that cannot start.
+- Stop now reaches the turn of `/plan`, also when the agent asked for the plan or you rejected
+  one, and a queued message no longer runs beside that turn. If the turn cannot start, the
+  session says so and the queue goes on.
+- `/spec add` starts its second turn, which writes the plan anew, as soon as the first one has
+  ended. Queued messages wait for it and Stop reaches it. If an error ended the first turn,
+  the session names the `/spec update` that is left to do.
+- When the model request of a message that a client of the web API sent to an open session
+  fails, two queued messages no longer run at the same time, and Stop reaches the one that
+  was sent.
+- `Next` in the queue menu no longer stops a running `/spec impl` turn when only Auto-fix
+  wake-ups are queued. The turn goes on and the status bar says why.
+- Stopping a turn of an external ACP agent ends it as cancelled, like any other turn, and
+  no longer reports an error. `/resume` continues it.
+
+## [1.0.197] - 2026-12-27
+
+### Added
+
 - Claude Code project setup for contributors, in `.claude/`: a hook that runs `rustfmt`
   on each edited `.rs` file, a hook that blocks hand edits to `Cargo.lock` and `.env`
   files and `git checkout` used to rewind files, a `/guards` skill that runs the format,
@@ -190,18 +300,6 @@
   offers `Show window` and `Bring it back`. Closing the window keeps the session, its
   draft, attachments and queue. The windows are not opened again after a restart. See
   SPEC.md section 6.1e and "Sessions in windows of their own" in GUI-QUICKSTART.md.
-- Session map: a tab beside `Workflow` that shows all active sessions with their agents,
-  pull requests, loops and spec runs, and what waits for you. Lines show which session
-  opened a request, was forked from another, and which request waits for another one. The
-  title has the number, such as `Session map (3 waiting)`, also while the map is hidden or
-  paused. `Answer`, `Open session` and `Go to next waiting` go to the session in the window
-  that shows it, and answer nothing by themselves. Filters choose what is shown, and
-  `Update every` how often. The tab can have a window of its own, and the actions
-  `view.session_map` and `window.session_map` can get a key in `gui-keys.json`. See SPEC.md
-  section 6.1f and "Session map" in GUI-QUICKSTART.md.
-- A loop or a `/spec impl` run that has ended leaves a card on the session map until you
-  press `Acknowledged`, also after a restart. `Check coverage` on the card of a spec run
-  shows the report of `/spec coverage`.
 - A session in a window of its own asks its questions there, such as a permission
   request, and only that window waits. Its title then ends with `(answer needed)`, also
   while the window is minimized. A dialog, such as the model picker, opens in the window
@@ -248,8 +346,9 @@
 
 ### Changed
 
-- The saved panel layout has the new `Session map` tab. An older version of codemason cannot
-  read it and starts with the default layout, so going back resets yours.
+- The cache of fetched pages no longer reads every stored page each time it stores one,
+  which took longer the fuller it was (from about 330 ms to under 1 ms per page in a
+  100 MB cache).
 - `/editor` locks only the prompt of its session, so you can write in another one
   meanwhile. One editor can be open at a time; a second `/editor` says so.
 - **Old scheduled jobs are deleted.** At the first start, codemason deletes every job
@@ -377,70 +476,17 @@
 - Code index: saving a file updates the graph about two to three times as fast, and
   searches no longer wait for the whole update. It loads only the symbols that the
   changed names can mean, and writes only the links that differ.
+- Research: the deck of two large reports is ready in less than half the time.
 
 ### Fixed
 
-- The first character typed over the dialog `Provider configured` is not lost. Any key still
-  closes it, and text also goes to the prompt: a character, a paste, or what an input
-  method composes. `Enter`, `Esc`, a typed space, arrows and shortcuts only close it.
-- An agent that has finished is listed once. When it ended while the list of agents was
-  being compared, it came back as running for a moment and was then listed twice.
-- An idle window is no longer drawn twice a second for the blinking cursor of a text field.
-  10 seconds after the last key, text or click in a window its cursor stops blinking and
-  stays visible; the next one starts the blinking again.
-- The GUI quick start and the page of `/autopilot` give the time limit of `Alt+O` as it is:
-  5000 seconds, not 1800.
-- When the X display goes away, the app ends as when its window is closed: it saves the
-  input history and the layout, stops the MCP servers and says in one line that the
-  connection to the display was lost. Before, it ended with a panic report or without
-  saving, and the next start could warn of a crash. A real panic is reported as before,
-  also over `ssh -X`. If the display goes away while the app is drawing, nothing is saved;
-  it says so, and the next start reports it. On Wayland nothing has changed.
-- `/spec impl` no longer marks a task as completed when its turn failed because the model
-  client could not be created, or the remote backend or the ACP agent failed. It did so for
-  every task that was left and then reported the spec as implemented, with no work done.
-  The run now stays at its task until you go on. The HTTP event stream has a new
-  `turn_failed` event before the `message_end` of such a turn.
-- The reply of a trigger's run that is shown in the chat (`promote_to_chat`) is not lost when
-  the run ends at once, as it does when its model is not available. The chat then said that
-  the result was no longer available. The run now has its reader before it starts.
-- `/spec impl` no longer marks a task as completed when its turn was cut off, by the maximum
-  number of steps or by the length of the reply. The run pauses at the task and says why in
-  the transcript; a prompt continues it. The HTTP event stream has a new `turn_cut_off`
-  event for a turn whose `message_end` does not give that reason.
-- `/spec impl` no longer marks a task as completed when the reply was blocked by the content
-  filter of the provider or refused by an external ACP agent. The run pauses at the task and
-  says why, as it does for a turn that was cut off. The `turn_cut_off` event has the new
-  cause `blocked` for a refusal of an ACP agent. The line in the transcript names only the
-  tasks that are still open, and no longer says that a prompt continues the run when a task
-  is marked as `blocked`.
-- A reply that Claude refused, that an Amazon Bedrock filter or guardrail stopped, or that
-  Gemini blocked for any of its reasons is recorded as `content_filter`, not as a normal end.
-  The session says that the reply may be incomplete, a `/spec impl` run pauses, the report of
-  a sub-agent is marked as truncated, and a workflow step or a scheduled job fails instead of
-  using the reply. The text received before the block is kept.
-- Autopilot no longer restarts a paused `/spec impl` run with a prompt of its own. The run
-  waits for your prompt; after that autopilot works as before. It stays on during the pause,
-  and its time limit still counts.
-- Auto-fix no longer starts a turn in a session whose `/spec impl` run is paused. Its
-  wake-ups wait in the input queue, your own prompts go past them, and they are sent when the
-  run no longer holds the session: once it has gone on and ended, or was ended in the pause.
-- A skill command or `/resume` in the input queue no longer lets the next entry start a second
-  turn beside it. The entries behind it wait until its turn has ended, also after a skill that
-  runs in a session of its own or that cannot start.
-- Stop now reaches the turn of `/plan`, also when the agent asked for the plan or you rejected
-  one, and a queued message no longer runs beside that turn. If the turn cannot start, the
-  session says so and the queue goes on.
-- `/spec add` starts its second turn, which writes the plan anew, as soon as the first one has
-  ended. Queued messages wait for it and Stop reaches it. If an error ended the first turn,
-  the session names the `/spec update` that is left to do.
-- When the model request of a message that a client of the web API sent to an open session
-  fails, two queued messages no longer run at the same time, and Stop reaches the one that
-  was sent.
-- `Next` in the queue menu no longer stops a running `/spec impl` turn when only Auto-fix
-  wake-ups are queued. The turn goes on and the status bar says why.
-- Stopping a turn of an external ACP agent ends it as cancelled, like any other turn, and
-  no longer reports an error. `/resume` continues it.
+- `/connectors help` and `/tools help`: the `/connectors add` and `/tools lazy` rows are
+  shown in the right columns with their full text. The bars in `<id|source>` and
+  `on|off|...` were read as column dividers.
+- The agent now uses installed skills on its own. The system prompt told it to write
+  `/skillname` in its reply, which nothing acts on, and with lazy tool loading on the
+  `Skill` tool was not sent. The prompt now names the tool, the tool is always sent,
+  and a loaded skill states its directory so its scripts can be found.
 - Code index: the graph links a name to the one definition it most likely means, and to
   none when that is unclear. It linked every use of a name to up to 32 definitions that
   share it, so most links were wrong, and `codeindex_explain`, `codeindex_path`,
@@ -451,6 +497,9 @@
   of the names it defines.
 - Code index: saving a file while the graph is being built no longer fails the build. The
   old links stayed until the next one.
+- Code index: the database's log file (`.codemason/codeindex/index.db-wal`) stays under
+  32 MB, and quitting empties it. It kept the size of the largest graph build, which
+  could be more than the database itself.
 - What you choose in a file dialog goes to the session that asked for it, also when you
   select another one before you choose. It went to the one that was selected then. If the
   session was closed, nothing is attached and the log names the files.

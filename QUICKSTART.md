@@ -1086,9 +1086,9 @@ User: "Deploy to production"
   ↓
 Agent: "I'll use the /deploy skill for this."
   ↓
-Agent runs: /deploy production
+Agent calls the Skill tool: action=load, name=deploy, arguments=production
   ↓
-Skill executes (possibly in isolated subagent context)
+Agent follows the skill's instructions
   ↓
 Result returned to agent
 ```
@@ -2581,8 +2581,8 @@ The GUI supports mouse interaction:
 - **Drag a pane tab** — move, split or float a dockable pane; the layout is
   saved and restored on the next start (see `GUI-QUICKSTART.md`, "Panes and
   layout").
-- **Drag a tab out of the window** — `Workflow`, `Session map`, `Diff`, `Context`,
-  `Auto-fix`, `Log`, `Tasks` and `Memory` open in a window of their own. `Move to own window` in
+- **Drag a tab out of the window** — `Session map`, `Diff`, `Context`, `Auto-fix`, `Log`,
+  `Tasks` and `Memory` open in a window of their own. `Move to own window` in
   the tab's right-click menu does the same. Close the window to put the tab back (see
   `GUI-QUICKSTART.md`, "Tabs in windows of their own").
 - **Drag the `Transcript` tab out of the window** — the selected session opens in a
@@ -2593,6 +2593,11 @@ The GUI supports mouse interaction:
 - **Look at the `Session map` tab** — all active sessions with their agents, pull
   requests, loops and spec runs. `Go to next waiting` takes you to what needs you (see
   `GUI-QUICKSTART.md`, "Session map").
+- **Drag the `Workflow` tab out of the window** - the open workflow gets a window of its
+  own, and the tab is empty for the next one. `Move to own window` in the tab's
+  right-click menu and `Move Workflow to Own Window` in the command palette do the same.
+  Close the window to have the workflow in the tab again, if nothing is open there (see
+  `GUI-QUICKSTART.md`, "Workflows in windows of their own").
 - **Drop files on a window** — an image is attached to the next message of the session
   shown there, and any other file or folder is mentioned with `@` (see
   `GUI-QUICKSTART.md`, "Attaching files").
@@ -3337,8 +3342,9 @@ cdmn workflow resume <run>        # after a crash or Ctrl+C
 Both show the `Run` side of the Workflow tab, beside the Transcript tab. Starting a
 run does so too. `Alt+1` goes back to the transcript and `Alt+2` to the workflow
 (`Cmd+1` and `Cmd+2` on macOS). Opening a session goes back to the transcript too.
-The tab can have a window of its own, beside the main one; `Alt+2` then brings that
-window to the front.
+What the tab shows can have a window of its own: drag the tab out. The tab stays in the
+main window, empty for the next workflow, and `Alt+2` always goes there. If a window shows
+the run already, `/workflow view <run>` brings that window to the front.
 When an approval waits that you do not see, the tab says so. From top to bottom it
 has:
 
@@ -3375,7 +3381,9 @@ again every 3 seconds. Two limits:
 These work while the model is answering. `Edit Workflow` in the command palette does the
 same as the last one. While a workflow is open, both show that one; press `Close` or type
 `/workflow edit <name>` for another. The completion of `/workflow` does not offer `edit`;
-type it in full. All of them open the `Edit` side of the Workflow tab.
+type it in full. All of them open the `Edit` side of the Workflow tab, except for a
+workflow that is open in a window of its own: that window comes to the front. To work on
+several workflows at once, give each a window.
 
 A new workflow is saved in the project's `.codemason/workflows`, which is made in the
 session's folder if there is none. It hides a workflow of the same name in the user
@@ -3407,6 +3415,7 @@ wrong, press `Use the file name` in the settings of the workflow.
 - **Someone else changed the file?** Nothing is written. You see the difference and
   choose `Load from disk`, `Overwrite` or `Cancel`.
 - **Unsaved changes?** Closing the workflow, opening another one and quitting ask first.
+  If one in a window of its own has some, quitting asks once and names all of them.
   Ctrl+C in the terminal that started the app, a stop signal, logging out of the system
   and a crash cannot ask, so the changes are lost.
 - **Not in the editor:** a dry run, drafting by an agent, renaming, copying or deleting

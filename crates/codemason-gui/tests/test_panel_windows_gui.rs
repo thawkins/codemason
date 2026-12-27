@@ -11,7 +11,7 @@ use std::time::Duration;
 use codemason_app_core::workflow_editor::Selection;
 use codemason_app_core::workflow_pane::WorkflowSide;
 use codemason_gui::dock::{PaneId, default_layout, load_dock};
-use codemason_gui::panel_windows::{PanelWindows, viewport_id};
+use codemason_gui::panel_windows::{PanelWindows, WindowKey, viewport_id};
 use codemason_gui::panels::diff::CLOSE_DIFF;
 use codemason_gui::panels::workflow_editor::{ADD_AGENT, NAME_LABEL, STEPS_LABEL, settings};
 use codemason_gui::shell::PROMPT_LABEL;
@@ -57,6 +57,7 @@ fn other_panes_cannot_be_torn_off() {
         PaneId::Prompt,
         PaneId::Sessions,
         PaneId::Queue,
+        PaneId::Workflow,
     ] {
         rig.tear_off(pane);
         assert_eq!(rig.windows.open(), [], "{pane:?}");
@@ -144,9 +145,9 @@ fn a_restart_has_every_tab_back() {
         let mut rig = rig_with(&layout);
         let torn = [PaneId::Workflow, PaneId::SessionMap, PaneId::Log];
         let places = torn.map(|pane| rig.place_of(pane));
-        for pane in torn {
-            rig.tear_off(pane);
-        }
+        rig.tear_off_workflow();
+        rig.tear_off(PaneId::SessionMap);
+        rig.tear_off(PaneId::Log);
         assert_eq!(rig.windows.open().len(), torn.len());
         // Only what was saved with the windows open counts.
         std::fs::remove_file(layout_file(rig.dir.path())).expect("remove");
@@ -211,9 +212,10 @@ fn panels_in_windows_are_kept_fresh() {
     assert_ne!(rig.app().autofix_panel_read_at, read_at, "it is read again");
 
     rig.run("window.workflow");
-    rig.act(|app| app.workflow_side = WorkflowSide::Run);
-    rig.steps(2);
-    assert!(rig.app().workflow_pane.shown, "it is in sight");
+    let workflow = rig.last_workflow_window();
+    rig.in_workflow(&workflow, |app| app.workflow_side = WorkflowSide::Run);
+    rig.harness.ctx.request_repaint();
+    rig.step_until_in(&workflow, "it is in sight", |app| app.workflow_pane.shown);
 
     rig.run("window.context");
     assert!(!rig.app().show_context_panel);
@@ -257,17 +259,31 @@ fn an_unsaved_workflow_survives_both_ways() {
     assert_eq!(description(&rig), format!("{start}dock"));
 
     rig.run("window.workflow");
-    assert_eq!(rig.windows.open(), [viewport_id(PaneId::Workflow)]);
-    assert_eq!(description(&rig), format!("{start}dock"));
-    rig.click_in(PaneId::Workflow, settings::DESCRIPTION);
+    let window = rig.last_workflow_window();
+    assert_eq!(rig.windows.open(), [viewport_id(&window)]);
+    assert_eq!(description_in(&rig, &window), format!("{start}dock"));
+    // The settings are scrolled as they were in the dock.
+    let at = (rig.windows).rect(viewport_id(&window), Role::Button, settings::ADD_INPUT);
+    let up = Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, 2000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    };
+    for event in [Event::PointerMoved(at.center()), up] {
+        rig.windows.push(viewport_id(&window), event);
+        rig.steps(5);
+    }
+    rig.click_in(&window, settings::DESCRIPTION);
     rig.windows
-        .push(viewport_id(PaneId::Workflow), press(CTRL, Key::End));
+        .push(viewport_id(&window), press(CTRL, Key::End));
     rig.steps(2);
-    rig.type_in(PaneId::Workflow, " window");
-    assert_eq!(description(&rig), format!("{start}dock window"));
+    rig.type_in(&window, " window");
+    assert_eq!(description_in(&rig, &window), format!("{start}dock window"));
     assert_eq!(rig.app().session.input, "", "the prompt gets nothing");
 
-    rig.close_window(PaneId::Workflow);
+    rig.close_window(&window);
     assert!(rig.app().workflow_question().is_none(), "it asks nothing");
     assert!(rig.app().workflow_editor.has_unsaved_changes());
     assert_eq!(description(&rig), format!("{start}dock window"));
@@ -284,12 +300,11 @@ fn an_unsaved_workflow_survives_both_ways() {
 
 #[test]
 fn input_that_waits_in_a_closing_window_does_not_reach_the_prompt() {
-    let workflow = PaneId::Workflow;
-    let id = viewport_id(workflow);
     for text in [Event::Text("x".into()), Event::Paste("x".into())] {
         let mut rig = rig();
         rig.open_flow();
-        rig.tear_off(workflow);
+        let workflow = rig.tear_off_workflow();
+        let id = viewport_id(&workflow);
         rig.harness
             .get_by_role_and_label(Role::MultilineTextInput, PROMPT_LABEL)
             .focus();
@@ -309,13 +324,13 @@ fn input_that_waits_in_a_closing_window_does_not_reach_the_prompt() {
             },
         );
         rig.windows.push(id, text);
-        rig.close_window(workflow);
+        rig.close_window(&workflow);
         assert_eq!(rig.windows.open(), []);
         assert_eq!(rig.app().session.input, "draft");
 
         // Nor does it come up in the next window of the workflow.
-        rig.tear_off(workflow);
-        rig.close_window(workflow);
+        let workflow = rig.tear_off_workflow();
+        rig.close_window(&workflow);
         assert_eq!(rig.app().session.input, "draft");
     }
 }
@@ -325,15 +340,18 @@ fn description(rig: &Rig) -> String {
     rig.document().workflow().description.clone()
 }
 
+/// The description of the workflow in `window`.
+fn description_in(rig: &Rig, window: &WindowKey) -> String {
+    rig.read_in(window, |document| document.workflow().description.clone())
+}
+
 #[test]
 fn the_window_of_the_workflow_has_a_keyboard_of_its_own() {
-    let workflow = PaneId::Workflow;
     let mut rig = rig();
     rig.run("window.workflow");
-    rig.step_until("the workflows are listed", |app| {
-        !app.workflow_editor_reading()
-    });
-    let is_focused = |rig: &Rig| rig.windows.is_focused(viewport_id(workflow), NAME_LABEL);
+    let workflow = rig.last_workflow_window();
+    rig.wait_for_list_in(&workflow);
+    let is_focused = |rig: &Rig| rig.windows.is_focused(viewport_id(&workflow), NAME_LABEL);
     assert!(is_focused(&rig), "the window that was opened");
     rig.type_text("a");
     assert_eq!(rig.app().session.input, "a", "the prompt has the main one");
@@ -341,18 +359,18 @@ fn the_window_of_the_workflow_has_a_keyboard_of_its_own() {
     // What a command opens gets the keyboard of the window that shows it, also
     // when nothing there has it any more.
     rig.windows
-        .push(viewport_id(workflow), press(Modifiers::NONE, Key::Escape));
+        .push(viewport_id(&workflow), press(Modifiers::NONE, Key::Escape));
     rig.steps(3);
     assert!(!is_focused(&rig));
-    rig.open_flow();
+    rig.open_flow_in(&workflow);
     let list = STEPS_LABEL;
-    assert!(rig.windows.is_focused(viewport_id(workflow), list));
+    assert!(rig.windows.is_focused(viewport_id(&workflow), list));
     rig.type_text("b");
     assert_eq!(rig.app().session.input, "ab");
 
     // Going to the transcript is about the main window only.
     rig.press_with(Modifiers::ALT, Key::Num1);
-    assert!(rig.windows.is_focused(viewport_id(workflow), list));
+    assert!(rig.windows.is_focused(viewport_id(&workflow), list));
     rig.type_text("c");
     assert_eq!(rig.app().session.input, "abc");
     let prompt = rig
@@ -363,9 +381,9 @@ fn the_window_of_the_workflow_has_a_keyboard_of_its_own() {
 
 #[test]
 fn the_focused_sidebar_does_not_take_the_keyboard_of_the_window() {
-    let workflow = PaneId::Workflow;
     let mut rig = rig();
     rig.run("window.workflow");
+    let workflow = rig.last_workflow_window();
     if !rig.app().sidebar.focused {
         rig.press_with(Modifiers::ALT, Key::S);
     }
@@ -373,11 +391,9 @@ fn the_focused_sidebar_does_not_take_the_keyboard_of_the_window() {
         rig.press_with(Modifiers::ALT, Key::S);
     }
     assert!(rig.app().sidebar.focused);
-    rig.step_until("the workflows are listed", |app| {
-        !app.workflow_editor_reading()
-    });
-    rig.click_in(workflow, NAME_LABEL);
-    assert!(rig.windows.is_focused(viewport_id(workflow), NAME_LABEL));
+    rig.wait_for_list_in(&workflow);
+    rig.click_in(&workflow, NAME_LABEL);
+    assert!(rig.windows.is_focused(viewport_id(&workflow), NAME_LABEL));
     assert!(rig.app().sidebar.focused);
 }
 
@@ -385,21 +401,25 @@ fn the_focused_sidebar_does_not_take_the_keyboard_of_the_window() {
 fn a_press_in_the_window_changes_the_workflow() {
     let mut rig = rig();
     rig.open_flow();
-    rig.run("window.workflow");
     let before = rig.document().workflow().steps.len();
-    rig.click_in(PaneId::Workflow, ADD_AGENT);
-    assert_eq!(rig.document().workflow().steps.len(), before + 1);
-    assert!(matches!(rig.document().selection(), Selection::Step(_)));
+    rig.run("window.workflow");
+    let window = rig.last_workflow_window();
+    rig.click_in(&window, ADD_AGENT);
+    rig.read_in(&window, |document| {
+        assert_eq!(document.workflow().steps.len(), before + 1);
+        assert!(matches!(document.selection(), Selection::Step(_)));
+    });
 }
 
 #[test]
 fn escape_ends_a_drag_in_the_window_and_leaves_its_keyboard() {
-    let id = viewport_id(PaneId::Workflow);
     let mut rig = rig();
     rig.open_flow();
-    rig.run("window.workflow");
-    assert!(rig.windows.is_focused(id, STEPS_LABEL));
     let text = rig.document().text().to_string();
+    rig.run("window.workflow");
+    let window = rig.last_workflow_window();
+    let id = viewport_id(&window);
+    assert!(rig.windows.is_focused(id, STEPS_LABEL));
 
     let from = rig
         .windows
@@ -425,7 +445,8 @@ fn escape_ends_a_drag_in_the_window_and_leaves_its_keyboard() {
         rig.steps(1);
     }
     rig.steps(3);
-    assert_eq!(rig.document().text(), text, "the step is where it was");
+    let after = rig.read_in(&window, |document| document.text().to_string());
+    assert_eq!(after, text, "the step is where it was");
     assert!(rig.windows.is_focused(id, STEPS_LABEL));
 }
 

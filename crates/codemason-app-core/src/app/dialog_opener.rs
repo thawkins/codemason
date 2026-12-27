@@ -90,6 +90,15 @@ impl App {
         self.session_windows.dialog_opener = Some(opener);
     }
 
+    /// The window in which the person quits now: that of the current session, or the main
+    /// one when it has none.
+    pub(super) fn quit_opener(&self) -> DialogOpener {
+        match &self.session_windows.screen {
+            Screen::Window(id) => DialogOpener::Window(id.clone()),
+            Screen::Main | Screen::Hidden => DialogOpener::Main,
+        }
+    }
+
     /// Whether the next queued command of `view` waits until the open dialog is
     /// closed. It could open one itself, and that would take the place of the other
     /// one, in the window of another session.

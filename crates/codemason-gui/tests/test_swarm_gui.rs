@@ -12,6 +12,7 @@ mod support;
 mod support_material;
 
 use codemason_app_core::log_channel::tui_log_channel;
+use codemason_app_core::status_text;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::swarm::{
     CANCEL_SWARM, OK_SWARM, PROMPT_LABEL, SWARM_TITLE, goal, is_open, open, show,
@@ -147,10 +148,10 @@ fn test_swarm_ok_without_a_model_reports_and_arms_nothing() {
         app.session.swarm_state.is_none(),
         "a swarm with no model cannot decompose"
     );
-    assert!(
-        app.status.contains("requires a configured model"),
-        "the refusal is reported: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::SWARM_NEEDS_MODEL,
+        "the refusal is reported"
     );
 }
 

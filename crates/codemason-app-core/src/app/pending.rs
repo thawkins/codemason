@@ -147,11 +147,7 @@ impl App {
             // its table.
             || self.research_list_scan_outstanding()
             || self.autofix_panel_reading()
-            // A run that an action continued is followed only once adopted.
-            || self.workflow_action_running()
-            || self.workflow_editor_pending()
-            // Nobody sees the read of a hidden workflow pane.
-            || (self.workflow_pane.shown && self.workflow_pane.is_reading());
+            || self.workflows_pending();
         let sessions = std::iter::once(&self.session)
             .chain(self.background.iter())
             .any(|view| session_outstanding(view) || self.queue_can_go_on(view));
@@ -178,8 +174,8 @@ impl App {
 
     /// When a periodic housekeeping step is next due while nothing is
     /// pending: the sidebar's pull/merge request count sweep (every
-    /// `REQUEST_SWEEP_INTERVAL` while the sidebar is shown), or the workflow
-    /// pane's next read while that pane is shown.
+    /// `REQUEST_SWEEP_INTERVAL` while the sidebar is shown), or the next read of
+    /// a workflow run that is shown, in the Workflow tab or in a window.
     ///
     /// # Returns
     ///
@@ -194,7 +190,7 @@ impl App {
             })
         });
         // The step runs inside a pass, which runs no sooner than its gate.
-        let pane_read = self.workflow_pane.next_read(&self.branch_directory());
+        let pane_read = self.next_workflow_read();
         [sweep, pane_read]
             .into_iter()
             .flatten()

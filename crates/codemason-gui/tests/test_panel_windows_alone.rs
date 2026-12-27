@@ -128,23 +128,25 @@ fn a_window_can_be_moved() {
 
 #[test]
 fn a_workflow_is_loaded_in_its_window() {
-    let mut rig = rig_without_main(PaneId::Workflow);
-    rig.act(|app| app.edit_workflow("flow".to_string()));
+    let mut rig = rig();
+    let window = rig.tear_off_workflow();
+    rig.wait_without_main();
+    rig.in_workflow(&window, |app| app.edit_workflow("flow".to_string()));
     rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while rig.app().workflow_editor.document.is_none() {
+    while rig.in_workflow(&window, |app| app.workflow_editor.document.is_none()) {
         assert!(std::time::Instant::now() < deadline, "never loaded");
         std::thread::sleep(std::time::Duration::from_millis(5));
         rig.wait_without_main();
     }
     rig.wait_without_main();
-    let id = viewport_id(PaneId::Workflow);
+    let id = viewport_id(&window);
     assert!(rig.windows.has_label(id, STEPS_LABEL));
 }
 
 #[test]
 fn a_closed_window_gets_out_of_sight_and_its_tab_comes_back() {
-    for pane in [PaneId::Log, PaneId::Diff, PaneId::Workflow] {
+    for pane in [PaneId::Log, PaneId::Diff] {
         let mut rig = rig_without_main(pane);
         let id = viewport_id(pane);
         rig.windows.commands(id);
@@ -228,15 +230,15 @@ fn a_session_opened_in_a_window_calls_for_the_main_one() {
 #[test]
 fn a_workflow_calls_for_its_window() {
     let mut rig = rig();
-    rig.tear_off(PaneId::Workflow);
+    let window = rig.tear_off_workflow();
     rig.tear_off(PaneId::Log);
     rig.wait_without_main();
-    let workflow = viewport_id(PaneId::Workflow);
+    let workflow = viewport_id(&window);
     rig.windows.set_focused(workflow, false);
     rig.wait_without_main();
     rig.windows.commands(workflow);
     // It comes up by itself.
-    rig.app_mut().workflow_pane.raise = true;
+    rig.in_workflow(&window, |app| app.workflow_pane.raise = true);
     rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
     rig.wait_without_main();
     let commands = rig.windows.commands(workflow);

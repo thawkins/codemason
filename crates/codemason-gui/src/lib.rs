@@ -69,6 +69,7 @@ pub mod text_cursor;
 pub mod theme;
 pub mod title_bar;
 mod window_slot;
+mod workflow_slot;
 pub mod written_out;
 
 use std::path::PathBuf;

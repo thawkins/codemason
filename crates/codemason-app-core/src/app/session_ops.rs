@@ -1186,7 +1186,7 @@ impl App {
 
         self.session.auto_compact_failed = false;
         let Some(sid) = self.session.session_id.clone() else {
-            self.status = "[warn] No active session".to_string();
+            self.status = crate::status_text::NO_ACTIVE_SESSION.to_string();
             return;
         };
 
@@ -1301,7 +1301,7 @@ impl App {
             return;
         }
         let Some(sid) = self.session.session_id.clone() else {
-            self.status = "[warn] No active session".to_string();
+            self.status = crate::status_text::NO_ACTIVE_SESSION.to_string();
             return;
         };
 
@@ -1887,7 +1887,7 @@ impl App {
             self.set_status_working("processing");
         } else {
             // A progress line, which a turn or compaction replaces.
-            self.status = "ready".to_string();
+            self.status = crate::status_text::READY.to_string();
             self.refresh_progress_status();
         }
     }
@@ -1979,6 +1979,8 @@ impl App {
             // key while it asks, so no character may reach the input buffer
             // behind it.
             || self.quit_confirm_open
+            // So is the question about all workflows that comes before it.
+            || self.quit_workflows().is_some()
             // A question of the workflow editor is a dialog too, also while its
             // answer is carried out.
             || self.workflow_question().is_some()
@@ -4642,7 +4644,7 @@ impl App {
                     LogLevel::Info,
                     format!("db: pruned {deleted} message(s) older than {days} day(s)"),
                 );
-                self.status = format!("db: pruned {deleted}");
+                self.status = crate::status_text::db_pruned(deleted);
             }
             Err(e) => {
                 self.append_assistant_text(&format!(
@@ -4764,7 +4766,7 @@ impl App {
                     LogLevel::Info,
                     format!("compact: pruned {deleted} summary(ies), keeping {keep}"),
                 );
-                self.status = format!("compact: pruned {deleted}");
+                self.status = crate::status_text::compact_pruned(deleted);
             }
             Err(e) => {
                 self.append_assistant_text(&format!(

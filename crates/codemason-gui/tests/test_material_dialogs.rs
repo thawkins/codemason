@@ -20,6 +20,7 @@ mod support;
 
 use std::time::Duration;
 
+use codemason_agent::workflow::{Scope, WorkflowFile};
 use codemason_app_core::app::workflow_editor::{Next, Question};
 use codemason_app_core::app::{
     App, BackendPanelRow, BackendPanelState, ConfigSavePickerState, DeleteWorktree,
@@ -35,6 +36,7 @@ use codemason_app_core::palette::{PaletteScope, PaletteState};
 use codemason_app_core::project_properties::{Choice, Field, ProjectProperties};
 use codemason_app_core::session_menu::{MenuAction, MenuItem, MenuTarget, SessionMenu};
 use codemason_app_core::theme_tokens::ThemeCatalog;
+use codemason_app_core::workflow_editor::Document;
 use codemason_config::permission::PermissionRequest;
 use codemason_connectors::CatalogueBrowser;
 use codemason_gui::Shell;
@@ -54,6 +56,7 @@ use codemason_gui::dialogs::permission::PERMISSION_TITLE;
 use codemason_gui::dialogs::pickers::{CONFIG_SAVES_TITLE, HISTORY_TITLE, THEME_TITLE};
 use codemason_gui::dialogs::properties::properties_title;
 use codemason_gui::dialogs::provider::SELECT_PROVIDER_TITLE;
+use codemason_gui::dialogs::quit_workflows::{DISCARD_ALL, QUIT_WORKFLOWS_TITLE, SAVE_ALL};
 use codemason_gui::dialogs::research_view::RESEARCH_VIEW_TITLE;
 use codemason_gui::dialogs::router::ROUTER_TITLE;
 use codemason_gui::dialogs::sandboxes::SANDBOXES_TITLE;
@@ -61,7 +64,7 @@ use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::dialogs::shortcuts::SHORTCUTS_TITLE;
 use codemason_gui::dialogs::stores::{CONNECTORS_TITLE, PLUGIN_STORE_TITLE};
 use codemason_gui::dialogs::theme_editor::editor_title;
-use codemason_gui::dialogs::workflow_editor::UNSAVED_TITLE;
+use codemason_gui::dialogs::workflow_editor::{CANCEL, UNSAVED_TITLE};
 use codemason_gui::keys::default_keymap;
 use codemason_llm::providers::router_config::{RouterConfig, Tier};
 use codemason_plugins::{PluginListRow, PluginListView, StoreKind};
@@ -131,6 +134,7 @@ fn case(dialog: ActiveDialog) -> Case {
         ActiveDialog::Permission => row(Surface::Dialog, open_permission),
         ActiveDialog::Notice => row(Surface::Dialog, open_notice),
         ActiveDialog::QuitConfirm => row(Surface::Dialog, open_quit_confirm),
+        ActiveDialog::QuitWorkflows => row(Surface::Dialog, open_quit_workflows),
         ActiveDialog::DbPrune => row(Surface::Dialog, open_db_prune),
         ActiveDialog::CompactPrune => row(Surface::Dialog, open_compact_prune),
         ActiveDialog::ForceCleanup => row(Surface::Dialog, open_force_cleanup),
@@ -178,6 +182,7 @@ const VARIANTS: &[ActiveDialog] = &[
     ActiveDialog::Permission,
     ActiveDialog::Notice,
     ActiveDialog::QuitConfirm,
+    ActiveDialog::QuitWorkflows,
     ActiveDialog::DbPrune,
     ActiveDialog::CompactPrune,
     ActiveDialog::ForceCleanup,
@@ -494,6 +499,53 @@ fn open_notice(app: &mut App) -> String {
 fn open_quit_confirm(app: &mut App) -> String {
     app.request_quit();
     QUIT_CONFIRM_TITLE.to_string()
+}
+
+/// The question about unsaved workflows, of which one is in a window.
+fn open_quit_workflows(app: &mut App) -> String {
+    tear_off_unsaved(app, "flow");
+    app.request_quit();
+    QUIT_WORKFLOWS_TITLE.to_string()
+}
+
+/// Gives a new workflow `name`, which is not saved, a window.
+fn tear_off_unsaved(app: &mut App, name: &str) {
+    let file = WorkflowFile {
+        name: name.to_string(),
+        path: format!("/project/.codemason/workflows/{name}.json").into(),
+        scope: Scope::Project,
+    };
+    app.workflow_editor.document = Some(Document::create(file, Vec::new()));
+    app.open_workflow_window();
+}
+
+/// Many names scroll, so that the answers stay in sight, and none is read as markup.
+#[test]
+fn test_quit_workflows_names_scroll_beside_the_answers() {
+    let (_runtime, mut harness, _) = rig(|app| {
+        for index in 0..60 {
+            tear_off_unsaved(app, &format!("**flow** {index}"));
+        }
+        app.request_quit();
+        String::new()
+    });
+    harness.run_steps(STEPS);
+    let window = harness.ctx.content_rect();
+    for answer in [SAVE_ALL, DISCARD_ALL, CANCEL] {
+        let button = harness.get_by_role_and_label(Role::Button, answer);
+        assert!(window.contains_rect(button.rect()), "{answer}");
+    }
+    let last = harness.get_by_label("**flow** 59").rect();
+    let first = harness.get_by_label("**flow** 0").rect();
+    assert!(window.contains_rect(first), "{first}");
+    assert!(!window.contains_rect(last), "{last}");
+    // The names have no control that could get the focus.
+    for _ in 0..20 {
+        harness.key_press(egui::Key::PageDown);
+        harness.run_steps(STEPS);
+    }
+    let last = harness.get_by_label("**flow** 59").rect();
+    assert!(window.contains_rect(last), "{last}");
 }
 
 /// The `/db prune` confirmation.
