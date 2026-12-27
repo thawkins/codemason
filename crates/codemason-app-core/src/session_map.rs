@@ -40,7 +40,9 @@ mod jump;
 mod requests;
 mod updates;
 
-use approvals::{WaitingRun, all_waits, approvals_of, sessions_with_runs, waits_since};
+use approvals::{
+    WaitingRun, all_waits, approvals_of, runs_command, sessions_with_runs, waits_since,
+};
 use ends::RunEnds;
 pub(crate) use ends::read_coverage;
 pub(crate) use events::autofix_text;
@@ -865,6 +867,8 @@ fn session_work(app: &App, id: &str) -> Work {
         Work::Working
     } else if let Some(work) = task_work(app, id) {
         work
+    } else if runs_command(app, id) {
+        Work::Working
     } else if !approvals_of(app, id).is_empty() {
         Work::NeedsApproval
     } else if app.session_map.run_ends.spec_run(id).is_some() {

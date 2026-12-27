@@ -1,4 +1,5 @@
-//! Workflow runs that wait for an approval.
+//! Workflow runs that wait for an approval, and which session steps of workflows
+//! work for.
 //!
 //! What waits is read from storage and not taken from the events of the runs: a run
 //! goes on waiting after a restart, without an open session, and when another process
@@ -110,14 +111,32 @@ pub(super) fn all_waits(app: &App) -> Vec<Waiting> {
     .collect()
 }
 
-/// The sessions with a run that waits for an approval; one can be named more than once.
+/// The sessions with a run that waits for an approval or with a command step that
+/// runs; one can be named more than once.
 pub(super) fn sessions_with_runs(app: &App) -> impl Iterator<Item = &str> {
     let waiting = app.session_map.waiting_runs.iter();
-    waiting.map(|run| app.session_of_waiting(run))
+    let waiting = waiting.map(|run| app.session_of_waiting(run));
+    waiting.chain(sessions_of_commands(app))
 }
 
 /// Since when the run `run_id` waits for an approval.
 pub(super) fn waits_since(app: &App, run_id: &str) -> Option<Instant> {
     let mut runs = app.session_map.waiting_runs.iter();
     runs.find(|run| run.row.id == run_id).map(|run| run.since)
+}
+
+/// Whether a workflow of session `id` runs a command.
+pub(super) fn runs_command(app: &App, id: &str) -> bool {
+    sessions_of_commands(app).any(|session| session == id)
+}
+
+/// The session of each workflow step that runs and is no agent: a command. An agent has
+/// a card of its own, which says that it works.
+fn sessions_of_commands(app: &App) -> impl Iterator<Item = &str> {
+    let steps = app.workflow_steps.iter();
+    let commands = steps.filter(|(step, _)| app.active_subagent_task(step).is_none());
+    commands.filter_map(|(_, (run, _))| {
+        let link = app.workflow_runs.get(run)?;
+        Some(app.workflow_viewer(run, &link.starter))
+    })
 }

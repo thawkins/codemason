@@ -231,6 +231,21 @@ fn stored_run(app: &App, id: &str, starter: Option<&str>, ago: Duration) {
     assert_eq!(step.expect("step"), Some(1));
 }
 
+/// The status event of a step in the session `step` of the run in `run-session`, which
+/// session [`SESSION`] has started.
+fn step_event(step: Option<&str>, status: &str) -> Event {
+    Event::WorkflowRunUpdated {
+        session_id: SESSION.to_string(),
+        run_id: "run".to_string(),
+        run_session_id: "run-session".to_string(),
+        workflow: "flow".to_string(),
+        step_id: step.map(|_| "build".to_string()),
+        step_session_id: step.map(ToString::to_string),
+        status: status.to_string(),
+        message: None,
+    }
+}
+
 #[tokio::test]
 async fn a_run_waits_once_until_all_is_approved() {
     let mut f = Fixture::new();
@@ -466,4 +481,47 @@ async fn a_session_that_works_can_wait_too() {
     assert_eq!(session(&map, SESSION).work, Work::Working);
     assert_eq!(approvals_on_card(&map, SESSION), ["run"]);
     assert_eq!((map.counts.working, map.counts.needs_you), (1, 1));
+}
+
+#[tokio::test]
+async fn a_command_that_runs_is_work_of_the_session() {
+    let mut f = Fixture::new();
+    let work = |app: &mut App| session(&updated(app), SESSION).work;
+    f.app.handle_event(step_event(None, "running")).await;
+    assert_eq!(work(&mut f.app), Work::Idle, "no step runs");
+    let step = Some("command");
+    f.app.handle_event(step_event(step, "running")).await;
+    let map = updated(&mut f.app);
+    assert_eq!(session(&map, SESSION).work, Work::Working);
+    assert!(session(&map, SESSION).since.is_some());
+    assert_eq!((map.counts.working, map.counts.idle), (1, 0));
+    f.app.handle_event(step_event(step, "done")).await;
+    assert_eq!(work(&mut f.app), Work::Idle);
+
+    // An agent has a card, which says so.
+    f.app.handle_event(step_event(step, "running")).await;
+    let agent = Event::SubagentStart {
+        session_id: "run-session".to_string(),
+        task_id: "task".to_string(),
+        child_session_id: "command".to_string(),
+        agent: "general".to_string(),
+        task: "build it".to_string(),
+        background: false,
+        detached: false,
+    };
+    f.app.handle_event(agent).await;
+    assert_eq!(work(&mut f.app), Work::Idle);
+
+    // The time goes on when the session is no longer open.
+    let step = Some("another command");
+    f.app.handle_event(step_event(step, "running")).await;
+    let since = session(&updated(&mut f.app), SESSION).since;
+    assert!(since.is_some());
+    let folder = f.app.cwd_path.clone();
+    f.select_new_session_in(&folder);
+    let at = f.app.background.position(SESSION).expect("open");
+    f.app.background.remove(at);
+    let map = updated(&mut f.app);
+    assert_eq!(session(&map, SESSION).work, Work::Working);
+    assert_eq!(session(&map, SESSION).since, since);
 }
