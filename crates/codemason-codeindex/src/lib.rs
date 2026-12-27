@@ -754,28 +754,16 @@ impl CodeIndex {
     /// once to snapshot the derivation inputs (read-only) and once to persist
     /// the derived edges in a single transaction.  The CPU-heavy derivation
     /// runs with no locks held, so FTS search and the other store readers
-    /// stay available for the whole build.  Does not touch `graph_busy`; the
-    /// caller owns that flag.
+    /// stay available for the whole build.  A build that finds the index
+    /// changed starts over, and after a few attempts keeps the lock.  Does not
+    /// touch `graph_busy`; the caller owns that flag.
     fn graph_build_phased(&self, language: Option<&str>) -> Result<graph::BuildResult> {
-        // Phase 1: brief store lock - snapshot the derivation inputs.
-        let inputs = {
-            let store = self.store_guard();
-            graph::edges::load_graph_inputs(&store)?
-        };
-        self.graph_total
-            .store(inputs.files.len() as u32, Ordering::Relaxed);
-        // Phase 2: derive with NO lock held (store + FTS stay available).
-        let edges = match language {
-            Some(lang) => graph::edges::derive_edges_from_inputs_for_language(
-                &inputs,
-                lang,
-                Some(&self.graph_done),
-            ),
-            None => graph::edges::derive_edges_from_inputs(&inputs, Some(&self.graph_done)),
-        };
-        // Phase 3: brief store lock - persist in one transaction.
-        let store = self.store_guard();
-        graph::edges::persist_edges(&store, &edges)
+        graph::edges::build_edges(
+            || self.store_guard(),
+            language,
+            &self.graph_total,
+            &self.graph_done,
+        )
     }
 
     /// Spawn the graph build on a dedicated OS thread.

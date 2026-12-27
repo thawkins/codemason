@@ -1,19 +1,22 @@
-//! Tests for `graph::edges::refresh_edges`, the incremental graph update:
-//! what it writes, when it lets go of the store, and what happens when the
-//! index changes while it runs.
+//! Tests for `graph::edges::refresh_edges`, the incremental graph update, and
+//! `graph::edges::build_edges`, the full build: what they write, when they let
+//! go of the store, and what happens when the index changes while they run.
 
 // These tests use the system temp dir on purpose: indexing honours the
 // workspace .gitignore, which ignores target/, so a project under
 // target/temp would index nothing.
 
 use codemason_codeindex::CodeIndex;
-use codemason_codeindex::graph::edges::{EdgeChanges, derive_and_store, refresh_edges};
+use codemason_codeindex::graph::edges::{
+    EdgeChanges, build_edges, derive_and_store, refresh_edges,
+};
 use codemason_codeindex::store::IndexStore;
 use codemason_codeindex::types::{CodeIndexConfig, GraphEdge, ScanConfig};
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use tempfile::TempDir;
 
 const TARGET: &str = "src/x/target.rs";
@@ -133,5 +136,41 @@ fn test_refresh_finishes_when_the_index_keeps_changing() {
         &store
     };
     refresh_edges(lock, &changes).unwrap();
+    assert_matches_full_build(&store);
+}
+
+#[test]
+fn test_full_build_starts_over_when_the_index_changes_under_it() {
+    let (_dir, store, _) = indexed_project();
+    let holds = Cell::new(0);
+    let lock = || {
+        holds.set(holds.get() + 1);
+        // The second hold stores the edges.
+        if holds.get() == 2 {
+            replace_symbols(&store);
+        }
+        &store
+    };
+    let (total, done) = (AtomicU32::new(0), AtomicU32::new(0));
+    let result = build_edges(lock, None, &total, &done).unwrap();
+    assert_eq!(holds.get(), 4, "one attempt wasted, one stored");
+    assert_eq!(result.edges_total as u64, store.edge_count().unwrap());
+    assert_eq!(
+        done.load(Ordering::Relaxed),
+        total.load(Ordering::Relaxed),
+        "the wasted attempt must not count as progress"
+    );
+    assert_matches_full_build(&store);
+}
+
+#[test]
+fn test_full_build_finishes_when_the_index_keeps_changing() {
+    let (_dir, store, _) = indexed_project();
+    let lock = || {
+        replace_symbols(&store);
+        &store
+    };
+    let (total, done) = (AtomicU32::new(0), AtomicU32::new(0));
+    build_edges(lock, None, &total, &done).unwrap();
     assert_matches_full_build(&store);
 }

@@ -11,7 +11,7 @@ use crate::types::{
     Confidence, EdgeKind, FileEntry, GraphEdge, ImportEntry, Symbol, SymbolFilter, SymbolKind,
     SymbolRef,
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 use std::sync::atomic::Ordering as AtomicOrdering;
@@ -260,9 +260,9 @@ pub struct EdgeChanges {
     pub names: HashSet<String>,
 }
 
-/// How often [`refresh_edges`] starts over because the index changed under it,
-/// before it keeps the store to itself.
-const MAX_REFRESH_ATTEMPTS: usize = 3;
+/// How often [`refresh_edges`] and [`build_edges`] try to work without keeping
+/// the store, when the index changes under them, before they keep it.
+const MAX_SHARED_ATTEMPTS: usize = 3;
 
 /// Bring the edges up to date after files changed (incremental update).
 ///
@@ -283,7 +283,7 @@ pub fn refresh_edges<S: Deref<Target = IndexStore>>(
     if changes.file_ids.is_empty() && changes.names.is_empty() {
         return Ok(());
     }
-    for _ in 0..MAX_REFRESH_ATTEMPTS {
+    for _ in 0..MAX_SHARED_ATTEMPTS {
         if try_refresh_edges(&lock_store, changes)? {
             return Ok(());
         }
@@ -439,7 +439,7 @@ impl RefreshInputs {
 /// Progress counter shared by `full_reindex` with [`derive_and_store`] so the
 /// per-file loop can report incremental progress to lock-free atomics polled
 /// by the UI.
-type ProgressCounter = std::sync::atomic::AtomicU32;
+pub type ProgressCounter = std::sync::atomic::AtomicU32;
 
 /// A consistent read-snapshot of everything full-graph edge derivation needs.
 ///
@@ -602,6 +602,60 @@ pub fn persist_edges(store: &IndexStore, edges: &[GraphEdge]) -> Result<BuildRes
         edges_inferred,
         elapsed_ms: start.elapsed().as_millis() as u64,
     })
+}
+
+/// Build the graph in steps that hold the store only briefly (FR-026).
+///
+/// `lock_store` is called once to snapshot the inputs and once to store the
+/// edges; the derivation between them runs without the store, so FTS search
+/// and the other store readers stay available. With `language` the graph holds
+/// only the edges out of files in that language. `graph_total` and
+/// `graph_done` report the progress in files.
+///
+/// When the index changed before the edges could be stored, the build starts
+/// over, as in [`refresh_edges`]: edges to symbols that are gone cannot be
+/// stored, so one saved file would fail the whole build.
+pub fn build_edges<S: Deref<Target = IndexStore>>(
+    lock_store: impl Fn() -> S,
+    language: Option<&str>,
+    graph_total: &ProgressCounter,
+    graph_done: &ProgressCounter,
+) -> Result<BuildResult> {
+    for _ in 0..MAX_SHARED_ATTEMPTS {
+        if let Some(result) = try_build_edges(&lock_store, language, graph_total, graph_done)? {
+            return Ok(result);
+        }
+    }
+    let store = lock_store();
+    try_build_edges(|| &*store, language, graph_total, graph_done)?
+        .context("the index changed while the graph build held it")
+}
+
+/// One attempt of [`build_edges`]. Returns `None`, with nothing stored, when
+/// the store changed before the edges could be stored.
+fn try_build_edges<S: Deref<Target = IndexStore>>(
+    lock_store: impl Fn() -> S,
+    language: Option<&str>,
+    graph_total: &ProgressCounter,
+    graph_done: &ProgressCounter,
+) -> Result<Option<BuildResult>> {
+    graph_total.store(0, AtomicOrdering::Relaxed);
+    graph_done.store(0, AtomicOrdering::Relaxed);
+    let (inputs, version) = {
+        let store = lock_store();
+        (load_graph_inputs(&store)?, store.change_count())
+    };
+    graph_total.store(inputs.files.len() as u32, AtomicOrdering::Relaxed);
+    let edges = match language {
+        Some(lang) => derive_edges_from_inputs_for_language(&inputs, lang, Some(graph_done)),
+        None => derive_edges_from_inputs(&inputs, Some(graph_done)),
+    };
+    let store = lock_store();
+    if store.change_count() != version {
+        debug!("build_edges: the index changed during the build; starting over");
+        return Ok(None);
+    }
+    persist_edges(&store, &edges).map(Some)
 }
 
 /// Rebuild the entire semantic edge graph for all indexed files.
