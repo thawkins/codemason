@@ -678,6 +678,9 @@ fn wait_sources(app: &App) -> Option<u64> {
         return None;
     }
     // An agent counts below a listed session only, and can ask before it is there.
+    // How many run comes first: the newest one goes from the end of this list to the
+    // start of the next when it ends, and the two together stay the same.
+    app.active_tasks.len().hash(&mut hasher);
     for task in &app.active_tasks {
         (&task.child_session_id, &task.parent_session_id).hash(&mut hasher);
     }

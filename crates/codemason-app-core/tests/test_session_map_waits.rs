@@ -149,6 +149,27 @@ async fn an_agent_counts_once_it_is_listed() {
     assert_waits(&mut app, 0, "it is gone");
 }
 
+/// An agent that ends goes from the end of the running ones to the start of the
+/// finished ones, so all agents one after the other are the same as before.
+#[tokio::test]
+async fn an_agent_that_ends_with_its_request_queued_waits_no_more() {
+    let (_temp, mut app) = listed_app();
+    for child in ["first", "newest"] {
+        let agent = task("a", child, "explore", TaskStatus::Running);
+        app.active_tasks.push(agent);
+    }
+    edit(&mut app, "a", |view| {
+        view.permission_queue.push_back(permission("newest"));
+    });
+    tick(&mut app).await;
+    assert_waits(&mut app, 1, "it asks");
+    app.active_tasks.pop();
+    let done = finished("a", "newest", "explore", TaskStatus::Completed);
+    app.agents_history.push_front(done);
+    tick(&mut app).await;
+    assert_waits(&mut app, 0, "it has ended");
+}
+
 #[tokio::test]
 async fn runs_that_wait_are_counted_as_on_the_map() {
     let (temp, mut app) = listed_app();
