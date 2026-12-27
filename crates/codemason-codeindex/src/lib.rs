@@ -937,8 +937,7 @@ impl CodeIndex {
     /// Update the graph edges after files changed. A failure is logged: the
     /// index itself is up to date, and the next graph build repairs the edges.
     fn refresh_graph_edges(&self, changes: &EdgeChanges) {
-        let store = self.store_guard();
-        if let Err(e) = graph::edges::refresh_edges(&store, changes) {
+        if let Err(e) = graph::edges::refresh_edges(|| self.store_guard(), changes) {
             warn!("graph edge update failed: {e}");
         }
     }

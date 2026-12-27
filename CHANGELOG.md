@@ -360,6 +360,9 @@
   `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, so a broken
   intra-doc link or a public doc linking to a private item fails the build
   (#69).
+- Code index: saving a file updates the graph about two to three times as fast, and
+  searches no longer wait for the whole update. It loads only the symbols that the
+  changed names can mean, and writes only the links that differ.
 
 ### Fixed
 

@@ -649,6 +649,12 @@ impl IndexStore {
         }
     }
 
+    /// How many rows this connection has changed since it was opened. An equal
+    /// count at two moments means that nothing was written in between.
+    pub fn change_count(&self) -> u64 {
+        self.conn.total_changes()
+    }
+
     /// Insert symbols for a file, replacing any existing symbols for that file.
     ///
     /// The `file_id` field on each `Symbol` must be set correctly before calling.
@@ -881,6 +887,19 @@ impl IndexStore {
             symbols.push(raw_to_symbol(r?)?);
         }
         Ok(symbols)
+    }
+
+    /// Find every symbol named exactly `name`, in any file.
+    pub fn find_symbols(&self, name: &str) -> Result<Vec<Symbol>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT s.id, s.file_id, s.name, s.qualified_name, s.kind, s.visibility,
+                    s.start_line, s.end_line, s.start_col, s.end_col,
+                    s.parent_id, s.signature, s.doc_comment, s.body_hash
+             FROM symbols s
+             WHERE s.name = ?1",
+        )?;
+        let rows = stmt.query_map([name], RawSymbolRow::read)?;
+        rows.map(|row| raw_to_symbol(row?)).collect()
     }
 
     /// Count total symbols in the index.
@@ -1275,13 +1294,18 @@ impl IndexStore {
         Ok(())
     }
 
-    /// Delete every edge that ends at one of the given symbols.
-    pub fn delete_edges_into(&self, symbol_ids: &[i64]) -> Result<()> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("DELETE FROM graph_edges WHERE target_sym = ?1")?;
-        for id in symbol_ids {
-            stmt.execute([id])?;
+    /// Delete the given edges. Call this inside a transaction, like
+    /// [`Self::upsert_edges_batch`].
+    pub fn delete_edges_batch(&self, edges: &[GraphEdge]) -> Result<()> {
+        let mut stmt = self.conn.prepare_cached(
+            "DELETE FROM graph_edges WHERE source_sym = ?1 AND target_sym = ?2 AND kind = ?3",
+        )?;
+        for edge in edges {
+            stmt.execute(params![
+                edge.source_sym,
+                edge.target_sym,
+                edge.kind.to_string()
+            ])?;
         }
         Ok(())
     }
@@ -1387,6 +1411,13 @@ impl IndexStore {
             });
         }
         Ok(out)
+    }
+
+    /// Query all edges that end at the given symbol.
+    pub fn query_edges_into(&self, symbol_id: i64) -> Result<Vec<GraphEdge>> {
+        let mut edges = self.query_edges_for_symbol_typed(symbol_id)?;
+        edges.retain(|edge| edge.target_sym == symbol_id);
+        Ok(edges)
     }
 
     /// Query all edges in the graph.  Returns typed [`GraphEdge`] values.

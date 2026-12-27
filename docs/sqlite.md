@@ -8,8 +8,8 @@ measured against this repository's own live databases (see
 Analysed at `fba05a8e` (2026-10-27). Status (re-checked at `7e1d91e6`): T-01, T-03 (resolved by
 dropping `memories_fts`), T-05, T-06, T-11 and T-14 have landed in
 `crates/codemason-storage/src/storage.rs` (each marked `SQLITE T-NN` in the code).
-T-04, T-07, T-08, T-10 and T-12 are open; T-02, T-09 and T-13 have not been
-re-verified. Each remediation item is a separate, independently verifiable task.
+T-04 has landed in `crates/codemason-codeindex`. T-07, T-08, T-10 and T-12 are open;
+T-02, T-09 and T-13 have not been re-verified. Each remediation item is a separate, independently verifiable task.
 
 ---
 
@@ -592,7 +592,15 @@ INSERT INTO memories_fts(memories_fts) VALUES('rebuild');
 
 **Status (2026-12-27):** change 1 is done in another form. `index_files` and
 `remove_files` collect what changed and call `graph::edges::refresh_edges` once per
-batch, which replaced `derive_edges_for_file`. Changes 2 and 3 are open.
+batch, which replaced `derive_edges_for_file`. Change 2 went further than a cheaper
+whole-table load: `refresh_edges` loads only the definitions of the names in play and
+the symbols of the files that link to them, and writes only the edges that differ.
+Change 3 is done too: the store lock is held for three short steps, and the update
+starts over when the index changed between them. On this repository (78,782 symbols,
+debug build) the graph update for one file takes 190 to 480 ms instead of 610 to
+1,180 ms, and the longest hold is 100 to 220 ms instead of the whole update. The tests are in
+`tests/test_graph_refresh.rs`; the timing test described below was not added, because
+a wall-clock ceiling fails on a busy machine.
 
 Three complementary changes, in order:
 
