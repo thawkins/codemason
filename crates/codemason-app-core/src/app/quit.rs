@@ -321,6 +321,9 @@ impl App {
         }
         // The watch session's Drop stops the watcher.
         drop(self.code_index_watch_session.take());
+        if let Some(ref index) = self.code_index {
+            super::project_services::empty_index_log(index);
+        }
         // ...and the parked indexes of other open projects (MULTISESSION M8).
         self.stop_project_services();
         // Detach the fallback reindex thread rather than join it: it observes

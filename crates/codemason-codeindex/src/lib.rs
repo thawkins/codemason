@@ -1497,6 +1497,28 @@ impl CodeIndex {
         Ok(())
     }
 
+    /// Empty the database's write-ahead log, for a graceful shutdown.
+    ///
+    /// Does not wait for an index run or a graph build that holds the store:
+    /// the log is then left for the next open, which reads it as usual.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the log was emptied, `false` when the store was in use.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the checkpoint fails.
+    pub fn try_checkpoint_wal(&self) -> Result<bool> {
+        let store = match self.store.try_lock() {
+            Ok(store) => store,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
+        };
+        store.checkpoint_wal()?;
+        Ok(true)
+    }
+
     /// The project root this index is bound to.
     pub fn project_root(&self) -> &Path {
         &self.project_root

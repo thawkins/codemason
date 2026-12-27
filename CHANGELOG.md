@@ -236,6 +236,9 @@
 
 ### Changed
 
+- The cache of fetched pages no longer reads every stored page each time it stores one,
+  which took longer the fuller it was (from about 330 ms to under 1 ms per page in a
+  100 MB cache).
 - `/editor` locks only the prompt of its session, so you can write in another one
   meanwhile. One editor can be open at a time; a second `/editor` says so.
 - **Old scheduled jobs are deleted.** At the first start, codemason deletes every job
@@ -376,6 +379,9 @@
   of the names it defines.
 - Code index: saving a file while the graph is being built no longer fails the build. The
   old links stayed until the next one.
+- Code index: the database's log file (`.codemason/codeindex/index.db-wal`) stays under
+  32 MB, and quitting empties it. It kept the size of the largest graph build, which
+  could be more than the database itself.
 - What you choose in a file dialog goes to the session that asked for it, also when you
   select another one before you choose. It went to the one that was selected then. If the
   session was closed, nothing is attached and the log names the files.
