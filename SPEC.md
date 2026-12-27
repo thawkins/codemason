@@ -1130,6 +1130,19 @@ list/info/debug <pid>` when `/proc/sys/kernel/core_pattern` pipes into a helper
 (typical `systemd-coredump` hosts), otherwise the `core_pattern` file path or
 the macOS `/cores` convention. A clean or forced exit never reports.
 
+**The loss of the X display is neither.** When the X server goes away, libX11 calls the C
+function `exit` on the thread of the window, or winit panics where it unwraps the error of a
+request. `codemason_gui::display_loss` catches both and does what closing the window does: it
+saves, stops the services, lets the program return (marker `clean exit`) and prints
+`codemason: the connection to the display was lost`. The first is caught by a thread-local value,
+which glibc drops in `exit`; libX11 has then printed its own line, and the exit code stays 1.
+The second is caught by the panic hook, before it reports anything, and the exit code is 0. A
+panic counts as a lost display only on the thread of an X11 window, outside of the app's own
+code, when no other panic came before it and the server that `DISPLAY` names does not answer
+the greeting of a client. Every other panic is reported as before; so is one that comes when
+the server has only dropped this client, or is back at once. If the display goes away while the
+app itself is drawing, nothing is saved.
+
 **GUI clipboard reads never use `arboard` on the UI thread.** On Wayland the
 window serves its own clipboard selection from the UI thread, so an `arboard`
 read there (through XWayland) waited on itself and froze the window. While the

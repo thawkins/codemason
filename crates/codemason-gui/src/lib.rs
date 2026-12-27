@@ -20,6 +20,7 @@
 //!   [`styled_text`] layout.
 //! - [`fonts`] builds the font stack (block and status glyphs, a bold
 //!   face, system fonts for CJK and the rest) the window installs at start.
+//! - [`display_loss`] ends the program in an orderly way when the X server goes away.
 //! - [`platform`] holds the native file dialogs ([`platform::files`]) and
 //!   the clipboard paste and copy wiring ([`platform::clipboard`]).
 //! - [`text_cursor`] stops the blinking of the text cursor when nothing is typed.
@@ -42,6 +43,7 @@
 
 pub mod bridge;
 pub mod dialogs;
+pub mod display_loss;
 pub mod dock;
 pub mod dock_tabs;
 pub mod external_edit;
@@ -97,6 +99,10 @@ pub enum GuiLaunchError {
     /// The windowing or rendering backend failed to start or run.
     #[error("GUI backend error: {0}")]
     Backend(String),
+    /// The connection to the display was lost while the window was open. The app has
+    /// done what it does when the window is closed.
+    #[error("the connection to the display was lost")]
+    DisplayLost,
 }
 
 /// Everything [`run_gui`] needs, gathered in one struct.
@@ -192,7 +198,8 @@ pub fn check_display() -> Result<(), GuiLaunchError> {
 ///
 /// Returns [`GuiLaunchError::NoDisplay`] when no display is reachable and
 /// [`GuiLaunchError::Backend`] when the main-thread host is not serving or
-/// eframe fails to start or run.
+/// eframe fails to start or run, and [`GuiLaunchError::DisplayLost`] when the display
+/// went away under the window.
 pub async fn run_gui(opts: GuiOptions) -> anyhow::Result<()> {
     check_display()?;
 

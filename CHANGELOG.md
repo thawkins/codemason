@@ -390,6 +390,10 @@
   stays visible; the next one starts the blinking again.
 - The GUI quick start and the page of `/autopilot` give the time limit of `Alt+O` as it is:
   5000 seconds, not 1800.
+- When the X display goes away, the app ends as when its window is closed: it saves the
+  input history and the layout, stops the MCP servers and says in one line that the
+  connection to the display was lost. Before, it ended with a panic report or without
+  saving, and the next start could warn of a crash. A real panic is reported as before.
 - `/spec impl` no longer marks a task as completed when its turn failed because the model
   client could not be created, or the remote backend or the ACP agent failed. It did so for
   every task that was left and then reported the spec as implemented, with no work done.

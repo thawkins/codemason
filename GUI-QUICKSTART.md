@@ -1063,6 +1063,10 @@ turns; **Cancel** leaves every session and turn exactly as it was. **Cancel** is
 selected when the dialog opens, so a stray `Enter` quits nothing.
 You can also press **`Ctrl+C`** to arm quit mode, then **`Ctrl+D`** to ask.
 
+On X11, codemason also ends when the display goes away, for example when the X server is
+stopped or an `ssh -X` connection breaks. It then saves and stops the same things, without
+a question, and says in the terminal that the connection to the display was lost.
+
 ---
 
 ## 10. Log panel — `Alt+L` | `Cmd+Shift+L`

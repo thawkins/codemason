@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use super::Shell;
+use crate::display_loss;
 use crate::panel_windows::{WindowKey, viewport_id};
 
 thread_local! {
@@ -20,10 +21,33 @@ thread_local! {
     static SHOWN: RefCell<Weak<RefCell<Shell>>> = const { RefCell::new(Weak::new()) };
 }
 
+/// Dropped before the shell: what it does while it is dropped is the app's own code.
+#[derive(Debug)]
+struct DropBegins;
+
+impl Drop for DropBegins {
+    fn drop(&mut self) {
+        display_loss::begin_app_code();
+    }
+}
+
+/// Dropped after the shell.
+#[derive(Debug)]
+struct DropEnds;
+
+impl Drop for DropEnds {
+    fn drop(&mut self) {
+        display_loss::end_app_code();
+    }
+}
+
 /// The shell with its panel windows: what eframe runs.
 #[derive(Debug)]
 pub struct SharedShell {
+    /// First, as fields are dropped in their order.
+    _drop_begins: DropBegins,
     shell: Rc<RefCell<Shell>>,
+    _drop_ends: DropEnds,
     /// How many events eframe keeps for the next frame of the main window, because
     /// the desktop does not draw it.
     kept: usize,
@@ -46,7 +70,9 @@ impl SharedShell {
         let shell = Rc::new(RefCell::new(shell));
         SHOWN.set(Rc::downgrade(&shell));
         Self {
+            _drop_begins: DropBegins,
             shell,
+            _drop_ends: DropEnds,
             kept: 0,
             misled: Vec::new(),
         }
@@ -61,6 +87,16 @@ impl SharedShell {
     #[must_use]
     pub fn shell(&self) -> &RefCell<Shell> {
         &self.shell
+    }
+
+    /// The shell, for what may outlive the window.
+    ///
+    /// # Returns
+    ///
+    /// A reference that does not keep it alive.
+    #[must_use]
+    pub fn downgrade(&self) -> Weak<RefCell<Shell>> {
+        Rc::downgrade(&self.shell)
     }
 
     /// Run one whole frame of the main window, as [`Shell::update`], and open the
@@ -89,6 +125,7 @@ impl SharedShell {
 
 /// Run `f` on the shell, unless a frame of another window is using it.
 fn with<R>(shell: &RefCell<Shell>, f: impl FnOnce(&mut Shell) -> R) -> Option<R> {
+    let _app = display_loss::app_code();
     match shell.try_borrow_mut() {
         Ok(mut shell) => Some(f(&mut shell)),
         Err(err) => {

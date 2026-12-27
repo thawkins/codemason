@@ -2226,7 +2226,7 @@ async fn launch_gui(
     // `run_gui`'s future is large; box it so it is heap-allocated
     // rather than inlined into this caller's future
     // (clippy::large_futures).
-    Box::pin(codemason_gui::run_gui(codemason_gui::GuiOptions {
+    let result = Box::pin(codemason_gui::run_gui(codemason_gui::GuiOptions {
         event_bus,
         storage,
         provider_registry,
@@ -2240,8 +2240,21 @@ async fn launch_gui(
         timings,
         launcher,
     }))
-    .await?;
-    Ok(())
+    .await;
+    match result {
+        // The window is gone, and the app has saved and stopped what it does when it is
+        // closed. That is no failure of the program.
+        Err(e)
+            if matches!(
+                e.downcast_ref(),
+                Some(codemason_gui::GuiLaunchError::DisplayLost)
+            ) =>
+        {
+            cliprintln_err!("codemason: {e}");
+            Ok(())
+        }
+        result => result,
+    }
 }
 
 /// Run one headless agent turn for `prompt` and print the reply.
@@ -3068,13 +3081,14 @@ fn main() -> Result<()> {
 /// the process alive burning CPU after the TUI had already exited. Arming a
 /// `shutdown_timeout` bounds that wait so the prompt returns promptly.
 ///
-/// `gui_launcher` reaches the main thread's GUI host; it is dropped when
-/// `async_main` returns, which lets the main thread stop serving.
+/// `gui_launcher` reaches the main thread's GUI host; it is dropped at the very end,
+/// which lets the main thread stop serving. After the loss of the display that thread
+/// waits for it before it ends the process, so that the crash marker is written.
 fn main_body(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
     let working_dir = crate::working_dir();
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|e| anyhow::anyhow!("failed to create tokio runtime: {e}"))?;
-    let result = runtime.block_on(async_main(gui_launcher));
+    let result = runtime.block_on(async_main(gui_launcher.clone()));
     // A normal return (including an error propagated out of `async_main`)
     // clears the crash marker so the next start does not report a phantom
     // abort. Process-wide state only; failure to mark is not worth failing on.

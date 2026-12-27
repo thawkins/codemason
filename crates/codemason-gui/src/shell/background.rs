@@ -8,12 +8,14 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use codemason_app_core::app::{LogLevel, OriginPlace};
+use codemason_app_core::app::{App, LogLevel, OriginPlace};
 use tokio::runtime::Handle;
 
 use super::Shell;
+use super::dock_sync::SavedLayout;
 use crate::panels::question_widget;
 use crate::platform::clipboard;
+use crate::platform::window::WindowGeometry;
 
 /// Most log records moved into the app per frame, so a burst cannot stall
 /// a frame (the terminal frontend uses the same limit).
@@ -35,6 +37,43 @@ const SHORTEST_WAIT: Duration = Duration::from_millis(1);
 /// * `wait` - how long until the work is due.
 pub fn wake_after(ctx: &egui::Context, id: egui::ViewportId, wait: Duration) {
     ctx.request_repaint_after_for(wait.max(SHORTEST_WAIT), id);
+}
+
+/// What is done once when the app quits, see [`Shell::finish_quit`].
+pub struct ExitSteps<'a> {
+    app: &'a mut App,
+    /// The layout, if it has changed.
+    layout: Option<SavedLayout>,
+    geometry: Option<&'a mut WindowGeometry>,
+    force_exit: bool,
+    runtime: Option<Handle>,
+    mcp_timeout: std::time::Duration,
+}
+
+impl ExitSteps<'_> {
+    /// Save everything, then stop the services.
+    pub fn run(self) {
+        let _context = self.runtime.as_ref().map(Handle::enter);
+        self.app.save_on_quit();
+        if let Some(layout) = self.layout {
+            layout.write();
+        }
+        if let Some(geometry) = self.geometry {
+            geometry.save();
+        }
+        if self.force_exit {
+            codemason_app_core::app::quit::arm_force_exit(
+                codemason_app_core::app::quit::FORCE_EXIT_AFTER,
+            );
+        }
+        if let Some(runtime) = self.runtime.as_ref() {
+            let processor = std::sync::Arc::clone(&self.app.session_processor);
+            runtime.block_on(
+                self.app
+                    .stop_services_on_quit_within(&processor, self.mcp_timeout),
+            );
+        }
+    }
 }
 
 impl Shell {
@@ -139,29 +178,30 @@ impl Shell {
     /// are stopped, the MCP shutdown bounded. Without attached sources there
     /// is no runtime, so the services step does not run.
     pub(super) fn finish_quit(&mut self) {
+        if let Some(steps) = self.exit_steps() {
+            steps.run();
+        }
+    }
+
+    /// The exit steps of [`Self::finish_quit`], to run them on any thread.
+    ///
+    /// # Returns
+    ///
+    /// The steps, or `None` when they were handed out before.
+    pub(crate) fn exit_steps(&mut self) -> Option<ExitSteps<'_>> {
         if self.quit_finished {
-            return;
+            return None;
         }
         self.quit_finished = true;
-        self.app.save_on_quit();
-        if self.layout_dirty {
-            self.save_layout();
-        }
-        if let Some(geometry) = self.geometry.as_mut() {
-            geometry.save();
-        }
-        if self.force_exit {
-            codemason_app_core::app::quit::arm_force_exit(
-                codemason_app_core::app::quit::FORCE_EXIT_AFTER,
-            );
-        }
-        if let Some(sources) = self.sources.as_ref() {
-            let processor = std::sync::Arc::clone(&self.app.session_processor);
-            sources.runtime.block_on(
-                self.app
-                    .stop_services_on_quit_within(&processor, self.quit_mcp_timeout),
-            );
-        }
+        let layout = self.layout_dirty.then(|| self.layout_to_save()).flatten();
+        Some(ExitSteps {
+            app: &mut self.app,
+            layout,
+            geometry: self.geometry.as_mut(),
+            force_exit: self.force_exit,
+            runtime: self.sources.as_ref().map(|sources| sources.runtime.clone()),
+            mcp_timeout: self.quit_mcp_timeout,
+        })
     }
 
     /// Run app-core's background housekeeping pass (`App::housekeeping`):

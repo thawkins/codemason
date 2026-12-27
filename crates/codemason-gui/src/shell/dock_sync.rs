@@ -6,15 +6,32 @@
 //! [`crate::panel_windows`] for the panes that are in windows of their own.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use codemason_app_core::app::PanelsInWindows;
 use codemason_app_core::sessions_sidebar_state;
-use craft_ui::docking::PanelState;
+use craft_ui::docking::{Layout, PanelState};
 
 use super::Shell;
 use crate::dialogs;
 use crate::dock::{self, PaneId};
 use crate::panels::workflow_tab;
+
+/// The layout as it goes to its file.
+pub(super) struct SavedLayout {
+    path: PathBuf,
+    layout: Layout<PaneId>,
+    hidden: dock::HiddenPanes,
+}
+
+impl SavedLayout {
+    /// Write the file. A failure is only logged.
+    pub(super) fn write(&self) {
+        if let Err(err) = dock::save_dock(&self.path, &self.layout, &self.hidden) {
+            tracing::warn!(path = %self.path.display(), %err, "cannot save GUI layout");
+        }
+    }
+}
 
 impl Shell {
     /// Hide or show the dock's panes to match the App's flags. A pane that has a
@@ -272,16 +289,23 @@ impl Shell {
 
     /// Save the layout to the layout file, if there is one.
     pub(super) fn save_layout(&mut self) {
-        let Some(path) = self.layout_file.as_ref() else {
-            return;
-        };
+        if let Some(layout) = self.layout_to_save() {
+            layout.write();
+        }
+    }
+
+    /// The layout as it is saved, if there is a file for it. It counts as saved then.
+    pub(super) fn layout_to_save(&mut self) -> Option<SavedLayout> {
+        let path = self.layout_file.clone()?;
         // The windows are not opened again, so their tabs are saved as docked.
         let mut away = self.windows.panes();
         away.retain(|pane| dock::pane_wanted(&self.app, *pane));
         let (layout, hidden) = dock::with_panes_back(&self.layout, &self.hidden, &away);
-        if let Err(err) = dock::save_dock(path, &layout, &hidden) {
-            tracing::warn!(path = %path.display(), %err, "cannot save GUI layout");
-        }
         self.layout_dirty = false;
+        Some(SavedLayout {
+            path,
+            layout,
+            hidden,
+        })
     }
 }

@@ -153,6 +153,8 @@ mod test_dialogs_more;
 mod test_diff_pane;
 #[path = "test_dirs_dialog_gui.rs"]
 mod test_dirs_dialog_gui;
+#[path = "test_display_loss.rs"]
+mod test_display_loss;
 #[path = "test_dock.rs"]
 mod test_dock;
 #[path = "test_dock_tab_counts.rs"]
