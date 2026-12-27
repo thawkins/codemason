@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "kind": "compare",
+  "ranked_by": "most often recommended",
+  "alternatives": [
+    {
+      "name": "ASUS ProArt PX13 with AMD Ryzen AI MAX+ 395",
+      "sites": 1,
+      "yours": false,
+      "named_by": [
+        "digitalreg.net"
+      ]
+    },
+    {
+      "name": "Beelink GTR9 Pro",
+      "sites": 1,
+      "yours": false,
+      "named_by": [
+        "myminingrig.com"
+      ]
+    },
+    {
+      "name": "GMKtec EVO-X2",
+      "sites": 1,
+      "yours": false,
+      "named_by": [
+        "myminingrig.com"
+      ]
+    },
+    {
+      "name": "MSI PRO MAX EDGE AI+",
+      "sites": 1,
+      "yours": false,
+      "named_by": [
+        "myminingrig.com"
+      ]
+    },
+    {
+      "name": "Framework Desktop",
+      "sites": 1,
+      "yours": false,
+      "named_by": [
+        "myminingrig.com"
+      ]
+    }
+  ],
+  "also_seen": [],
+  "item_kind": "AI PC or laptop AMD AI 9 395 0r 495",
+  "properties": [
+    {
+      "name": "NPU performance",
+      "look_for": "NPU TOPS on the spec sheet; look for 50+ TOPS (INT8) and Copilot+ PC support",
+      "better": "higher",
+      "weight": 5
+    },
+    {
+      "name": "RAM capacity",
+      "look_for": "Installed RAM in GB; look for 32 GB or more, with 64 GB for heavier local AI",
+      "better": "higher",
+      "weight": 5
+    },
+    {
+      "name": "Price",
+      "look_for": "Configured price in local currency; compare like-for-like RAM/storage/display",
+      "better": "lower",
+      "weight": 5
+    },
+    {
+      "name": "Battery life",
+      "look_for": "Runtime in hours from reviews; look for 10+ hours in light use",
+      "better": "higher",
+      "weight": 4
+    },
+    {
+      "name": "GPU performance",
+      "look_for": "Integrated GPU model and compute units (CU); higher CU count and newer Radeon generation",
+      "better": "judgement",
+      "weight": 4
+    },
+    {
+      "name": "CPU cores and threads",
+      "look_for": "Core/thread count on the spec sheet; look for 12 cores/24 threads or more",
+      "better": "higher",
+      "weight": 4
+    },
+    {
+      "name": "Sustained performance",
+      "look_for": "Sustained package power in W and benchmark stability from reviews; look for 30 W+ sustained",
+      "better": "higher",
+      "weight": 4
+    },
+    {
+      "name": "Display quality",
+      "look_for": "Resolution in pixels and refresh rate in Hz; look for high resolution and 120 Hz or better",
+      "better": "judgement",
+      "weight": 4
+    },
+    {
+      "name": "Weight",
+      "look_for": "Weight in kg; look for under 1.5 kg for portability",
+      "better": "lower",
+      "weight": 4
+    },
+    {
+      "name": "RAM speed and type",
+      "look_for": "Memory type and speed in MT/s; look for LPDDR5X-7500 or faster",
+      "better": "higher",
+      "weight": 3
+    },
+    {
+      "name": "Storage capacity",
+      "look_for": "SSD capacity in GB; look for 1 TB or more",
+      "better": "higher",
+      "weight": 3
+    },
+    {
+      "name": "Ports and connectivity",
+      "look_for": "USB4/Thunderbolt, HDMI, SD card, Wi-Fi 7, and Ethernet; more capable ports are better",
+      "better": "judgement",
+      "weight": 3
+    }
+  ]
+}
