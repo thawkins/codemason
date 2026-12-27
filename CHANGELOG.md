@@ -407,6 +407,9 @@
   It applies to deleting a session, agent, memory, scheduled run or research, clearing the
   memory, the queue or a stored credential, pruning, forced team cleanup, rolling back and
   discarding a memory edit.
+- The questions of **Wrap it**, **Review it** and a workflow's **Cancel run** ignore the
+  second click of a double click too. It closed the question unread or, where a button lay
+  under the pointer, answered it.
 - The empty Sandboxes dialog says when a session gets a sandbox, and no longer says that
   there are none when those of another installation are only hidden.
 - The Context panel, its tab and the status bar show the window of the model you picked.
