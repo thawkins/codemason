@@ -1,11 +1,12 @@
 # codemason demo video script
 
-- **Length:** 7:55 (12 scenes). For a 3-minute version keep scenes 1, 2, 5, 7, 11 and 12
-  and trim scene 11 to the session map.
+- **Length:** 7:55 (14 scenes). For a version of about 3:45 keep scenes 1, 2, 5, 7, 13
+  and 14.
 - **Audience:** developers who already use, or have tried, an AI coding agent.
 - **Message:** codemason runs many agents at once and shows you where you are needed.
-- **Checked against:** `main` at `c24e536` and the open work, 2026-12-26. Scenes 2 to 10
-  show features that are in `main`. Scene 11 shows features that are not finished, and says so.
+- **Checked against:** the code and documents of `main` at `ee6365cb`, 2026-12-27; no scene
+  was tried out in the app. Scenes 2 to 12 show features that are in `main`. Scene 13 shows
+  the session map, which is not in `main` yet, and says so.
 
 Quoted text is the voice-over, timed at about 145 words a minute; the rest of
 each scene is for the action on screen. **Type** is entered
@@ -14,15 +15,17 @@ exactly as written. Shortcuts are for Linux and Windows.
 ## Before recording
 
 1. **Build from `main`** (`cargo build --release`). Release 1.0.196 lacks workflows, tabs
-   in their own windows and research comparisons.
+   and sessions in their own windows, scheduled jobs and research comparisons. The first
+   start deletes the scheduled jobs of older versions for good; "Scheduled jobs have new
+   names" in `CHANGELOG.md` says how to keep a copy.
 2. **Make the demo project:** a small Rust web service named `parcel-tracker`, in git, with
    passing tests, a `GET /parcels/{id}` route and a private GitHub repository. The name
    matches the README pictures; the project itself does not exist yet.
 3. **Save the workflow** from step 1 of "Workflows" in `QUICKSTART.md` as
    `.codemason/workflows/build-and-review.json`.
 4. **Set up in advance:** a model, `/github login`, a `docker` entry with an image in
-   `backends`, a second machine running `cdmn serve` as a `remote` entry, and a finished
-   run of the scene 8 comparison.
+   `backends`, a second machine running `cdmn serve` as a `remote` entry, a finished
+   run of the scene 8 comparison, and the job of scene 12 with a few runs in its history.
 5. **Set the screen:** two monitors, Linux with X11 or Windows, main window not maximized,
    YOLO off, notifications off. Use a test account and check every shot for keys, email
    addresses and private repository names.
@@ -107,9 +110,10 @@ returns on `/redo`.
 
 ## Scene 6 - Use the whole desk (3:15 - 3:40)
 
-**Screen:** Drag the `Workflow` tab out of the window. `Let go to open in its own window`
-appears; let go on the second monitor. Do the same with `Log`. Then use
-`Bring All Tabs Back` from the command palette (`Ctrl+P`).
+**Screen:** Drag the `Workflow` tab out of the window. Its window opens as soon as the
+pointer leaves the main one; let go on the second monitor. The tab stays behind, empty for
+the next workflow: open none there, or this one cannot come back. Do the same with `Log`.
+Then use `Bring All Tabs Back` from the command palette (`Ctrl+P`).
 
 > Have a second monitor? Drag the workflow out and watch it there. The log, the diff, the
 > tasks and other panels move the same way. One command brings them all back.
@@ -182,35 +186,49 @@ formatting check.
 > room, turn on lazy loading. The agent then starts with a small set and loads the rest
 > when it needs them.
 
-## Scene 11 - In development (6:15 - 7:35)
+## Scene 11 - A window for each session (6:15 - 6:40)
 
-**Label on screen for the whole scene:** `In development - design preview, may change`
+**Preparation:** two sessions of the project. The first has a prompt ready that needs a
+permission.
 
 **Screen:**
 
-1. **Session map** (0:30). Animate the approved mockup: projects as boxes, sessions,
-   agents and pull requests as cards. One card pulses: `needs you: permission`. Dots move
-   along the line from a session to its pull request.
-2. **Session windows** (0:25). Mockup: two conversations side by side on two monitors.
-   One title reads `codemason - Fix login timeout (answer needed)`.
-3. **Scheduled jobs** (0:20). Title card: `Scheduled` - one engine, one list, one history.
+1. Select the first session and drag its `Transcript` tab to the second monitor. Send its
+   prompt.
+2. Select the other session in the main window and type there.
+3. The permission request appears in the first session's window, whose title now ends with
+   `(answer needed)`. Typing in the main window goes on. Then press `y` in the first one.
 
-> Everything so far works today. This part is still being built.
->
-> First, the session map: one window with every active session, its agents, and its pull
-> requests. You see what is working, which request depends on another, and what is
-> waiting for you. Loops and spec runs show their progress. When one ends, its card
-> stays until you acknowledge it.
->
-> Next, a window for each conversation. Drag a transcript out and it takes its prompt, its
-> queue and its questions along. A permission request appears in the window it belongs to,
-> and blocks only that one.
->
-> And scheduled jobs. Today there are two ways to run an agent on a schedule. They are
-> becoming one, with one history, and each job runs in its own project. Even with
-> several windows open, a due job starts only once.
+> A session can have its own window too. Drag the transcript out, and its prompt, its queue
+> and its questions go along. When it needs a permission, it asks in its own window, and
+> only that window waits. The title tells you, even when it is minimized.
 
-## Scene 12 - Close (7:35 - 7:55)
+## Scene 12 - Work on a schedule (6:40 - 7:00)
+
+**Type:** `/scheduled add morning-check explore from 8am every 1d "Find outdated docs and open TODOs, and report them."`
+
+**Screen:** Ribbon, `Agent` tab, `Scheduled`. Show the card of the job, press `Run now`, then
+open `History`.
+
+> Some work should start without you. Give an agent a schedule, and it runs in its own
+> project while codemason is open. Every run is kept in one history. Even with several
+> windows open, a due job starts only once.
+
+## Scene 13 - In development (7:00 - 7:35)
+
+**Label on screen for the whole scene:** `In development - preview, may change`
+
+**Screen:** The session map: projects as boxes, sessions, agents and pull requests as cards.
+One card says `needs you: permission`. Dots move along the line from a working session to its
+pull request. Press `Answer`: the session that waits comes to the front.
+
+> Everything so far works today. This part is still being built: the session map. One view
+> with your active sessions, their agents, and their pull requests. You see what is
+> working, which request waits for another, and what is waiting for you. One press takes
+> you there. Loops and spec runs show their progress, and when one ends, its card stays
+> until you acknowledge it.
+
+## Scene 14 - Close (7:35 - 7:55)
 
 **Screen:** Back to the opening shot. All four sessions are finished. End card:
 `github.com/thawkins/codemason`, `Linux - Windows - macOS`, `MIT licence`.
@@ -222,18 +240,12 @@ formatting check.
 
 ## Features still in development
 
-Check this table on the day of recording. When a feature is in `main`, film the app
-instead of the mockup and remove the label. The states come from the other sessions'
-own reports on 2026-12-26.
+Check this table on the day of recording. When the feature is in `main`, remove the label
+and the sentence "This part is still being built" from scene 13.
 
-| Feature | State | Can be filmed when |
+| Feature | State on 2026-12-27 | Can be filmed when |
 | --- | --- | --- |
-| Session map | Design approved. Task 1 of 7 in progress, on branch `worktree-session-work`. Jumping to a waiting session is a later part | Its tab works. Film the jump only after session windows are in `main` |
-| Session windows | Window built and in review, task 8 of 13. Not yet possible to open one in the app | Tearing off a transcript works (task 12) |
-| Scheduled jobs | 2 of 6 tasks finished; the third in progress | The app uses the new engine (task 4) |
-| Context window of the picked model | Fix in pull request 353 | It is merged. Until then, use a built-in model in scene 10, because others can show the wrong size |
+| Session map | Built and documented on branch `worktree-session-work`, with the jump to a waiting session. No pull request yet | It is in `main`. Until then, film a build of that branch, or the mockup |
 
-- **Not filmed on purpose:** `/cron` and `/automation` work today, but scheduled jobs
-  replace both.
 - **Left out for length:** `/loop`, `/spec`, plugins, MCP servers, connectors, custom
   agents, memory, the HTTP server and editor support over ACP.
