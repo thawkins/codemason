@@ -1333,7 +1333,7 @@ impl App {
             self.session.input_cursor = 0;
             self.file_menu = None;
         }
-        self.set_status_working("processing");
+        self.set_status_working(crate::status_text::PROCESSING);
         self.session.stream_in_bytes = 0;
         self.session.stream_out_bytes = 0;
         // R-10: trim messages to bound memory.
@@ -1875,7 +1875,7 @@ impl App {
     /// * `goes_on` - whether the session itself asked, and now works on.
     pub(super) fn status_after_permissions(&mut self, goes_on: bool) {
         if goes_on {
-            self.set_status_working("processing");
+            self.set_status_working(crate::status_text::PROCESSING);
         } else {
             // A progress line, which a turn or compaction replaces.
             self.status = crate::status_text::READY.to_string();
@@ -4396,7 +4396,7 @@ impl App {
         self.session
             .messages
             .push(Message::user_text(&sid, resume_text));
-        self.set_status_working("processing");
+        self.set_status_working(crate::status_text::PROCESSING);
         self.push_log_no_agent(LogLevel::Info, "Resuming halted agent".to_string());
 
         let mut agent = self.session.agent_info.clone();

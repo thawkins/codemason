@@ -210,12 +210,11 @@ async fn start_error_server() -> (String, tokio::task::JoinHandle<()>) {
     (format!("http://{addr}"), handle)
 }
 
-/// Reserve then release a loopback port, so nothing is listening on it.
+/// A URL that nothing listens on. The system never hands out port 1, so unlike a
+/// port that was reserved and released, no server of a test running at the same
+/// time can be given it.
 fn dead_url() -> String {
-    let reserved = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve port");
-    let addr = reserved.local_addr().expect("addr");
-    drop(reserved);
-    format!("http://{addr}")
+    "http://127.0.0.1:1".to_string()
 }
 
 fn has_text_delta(events: &[Event], text: &str) -> bool {

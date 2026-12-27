@@ -70,3 +70,158 @@ fn test_status_text_requests_and_messages() {
          conflicts and every review thread is resolved. Note."
     );
 }
+
+#[test]
+fn test_status_text_run_constants() {
+    assert_eq!(PROCESSING, "processing");
+    assert_eq!(AUTOPILOT, " autopilot");
+    assert_eq!(AUTOPILOT_TIME_LIMIT, "autopilot: time limit reached");
+    assert_eq!(
+        NO_PROVIDER,
+        "[!] No provider configured - use /provider to set up"
+    );
+    assert_eq!(SWARM_CANCELLED, "swarm: cancelled");
+    assert_eq!(
+        SWARM_ALREADY_ACTIVE,
+        "[warn] A swarm is already active - use /swarm cancel first"
+    );
+    assert_eq!(SWARM_DECOMPOSING, "[wait] swarm: decomposing goal...");
+    assert_eq!(RESEARCH_HELP, "research: help");
+    assert_eq!(SERVICE_NOT_STARTED, "failed to start");
+}
+
+#[test]
+fn test_status_text_team_constants() {
+    assert_eq!(TEAM_HELP, "team: help");
+    assert_eq!(TEAM_STATUS, "team: status");
+    assert_eq!(TEAM_SHOW_ALL, "team: show all");
+    assert_eq!(TEAM_CLOSED, "team closed");
+    assert_eq!(TEAM_DELETED, "team deleted");
+    assert_eq!(TEAM_CLEANED_UP, "team cleaned up");
+    assert_eq!(TEAM_TASKS_CLEARED, "team tasks cleared");
+    assert_eq!(TEAM_FOCUS_CLEARED, "team: focus cleared");
+    assert_eq!(NO_ACTIVE_TEAM, "No active team");
+    assert_eq!(NO_TEAM_FOR_TASKS, "no active team");
+    assert_eq!(NO_TEAM_TO_CLOSE, "No active team to close");
+    assert_eq!(NO_TEAM_TO_CLEAN_UP, "No active team to clean up");
+    assert_eq!(TEAM_CREATE_USAGE, "Usage: /team create <blueprint> [name]");
+    assert_eq!(TEAM_DELETE_USAGE, "Usage: /team delete <name> [--force]");
+    assert_eq!(
+        TEAM_MESSAGE_USAGE,
+        "Usage: /team message <teammate-name> <text>"
+    );
+    assert_eq!(TEAM_LOAD_FAILED, "Failed to load team");
+    assert_eq!(
+        TEAMMATE_TEAM_ENDED,
+        "[error] this teammate's team has ended"
+    );
+}
+
+#[test]
+fn test_status_text_agents_hooks_and_services() {
+    assert_eq!(
+        hook_warning("Write", "short"),
+        "hook warning: Write - short"
+    );
+    assert_eq!(tool_flagged("Bash"), "[warn] Bash flagged");
+    assert_eq!(agent_prompt_failed("gone"), "[error] gone");
+    assert_eq!(
+        leader_still_starting("boss"),
+        "[warn] boss is still starting; send again in a moment"
+    );
+    assert_eq!(sent_to("boss"), "sent to boss");
+    assert_eq!(
+        service_not_started("ollama serve"),
+        "ollama serve failed to start"
+    );
+}
+
+#[test]
+fn test_status_text_research_commands() {
+    assert_eq!(research_viewing("a"), "research: viewing a");
+    assert_eq!(research_listing(false), "research: listing items...");
+    assert_eq!(
+        research_listing(true),
+        "research: listing items (including archived)..."
+    );
+    assert_eq!(research_opening("a"), "research: opening 'a'...");
+    assert_eq!(research_showing("a"), "research: showing 'a'...");
+    assert_eq!(research_archiving("a"), "research: archiving 'a'...");
+}
+
+#[test]
+fn test_status_text_spec() {
+    let path = std::path::Path::new("gone");
+    assert_eq!(spec_failed("why"), "spec: why");
+    assert_eq!(spec_usage("jtbd"), "Usage: /spec jtbd - try /spec help");
+    assert_eq!(spec_invalid_id("a!"), "spec: invalid spec ID: a!");
+    assert_eq!(spec_missing("a", path), "spec `a` not found at gone");
+    assert_eq!(spec_md_empty(path), "SPEC.md is empty: gone");
+    assert_eq!(spec_jtbd_exists("a"), "spec jtbd: a already has JTBD.md");
+    assert_eq!(spec_agent_not_found("b"), "spec: agent 'b' not found");
+    assert_eq!(spec_deferred("/spec impl"), "spec: /spec impl deferred");
+    assert_eq!(specs_listed(2), "spec: 2 spec(s) listed");
+    assert_eq!(
+        spec_implementing("a", 2, 3),
+        "spec: implementing a - task 2/3"
+    );
+    assert_eq!(
+        spec_implementing_parallel("a", 1, 2, 3),
+        "spec: implementing a - tasks 1-2/3 in parallel"
+    );
+    assert_eq!(spec_implemented("a"), "spec: a implemented");
+    assert_eq!(
+        spec_status_update_failed("a"),
+        "spec: a status update failed"
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_jtbd_status("a"),
+        "spec jtbd: a"
+    );
+}
+
+#[test]
+fn test_status_text_team() {
+    assert_eq!(team_created("a"), "team: a");
+    assert_eq!(team_show("a"), "team: show a");
+    assert_eq!(team_load_failed("why"), "Failed to load team: why");
+    assert_eq!(team_delete_refused("a", "why"), "team delete a: why");
+    assert_eq!(
+        team_members_active(2),
+        "2 teammate(s) still active - shut them down first"
+    );
+    assert_eq!(
+        team_unknown_command("x"),
+        "Unknown /team subcommand 'x'. Usage: /team [help|status|show|create|close|delete|message|tasks|clear|cleanup|focus|approve|reject|test]"
+    );
+    assert_eq!(teammate_not_found("a"), "Teammate 'a' not found");
+    assert_eq!(team_focused("a"), "team: focused -> a");
+    assert_eq!(team_focus_failed("why"), "team focus: why");
+    assert_eq!(no_teammate_matching("a"), "No teammate matching 'a'");
+    assert_eq!(ambiguous_teammate(&["a", "b"]), "Ambiguous: matches a, b");
+}
+
+/// The texts of `codemason_agent::team` that a status of the app shows.
+#[test]
+fn test_status_text_from_the_team_module() {
+    use codemason_agent::team::{
+        MemberStatus, cleanup_refusal, teammate_exited, validate_team_name,
+    };
+    assert_eq!(teammate_exited("a"), "teammate a has exited");
+    assert_eq!(
+        cleanup_refusal("t", [("worker", MemberStatus::Working)]).as_deref(),
+        Some(
+            "Cannot clean up team 't': 1 teammate(s) are still live or shutting down: \
+             worker [working].\nShut them down with team_shutdown_teammate on each, then \
+             retry; `/team forcecleanup` deactivates and removes them regardless."
+        )
+    );
+    assert_eq!(
+        validate_team_name("..")
+            .expect_err("an invalid name")
+            .to_string(),
+        "invalid team name \"..\": a team name must match ^[a-z0-9][a-z0-9-]{0,63}$ \
+         (lowercase alphanumerics and hyphens only, starting with an alphanumeric, \
+         at most 64 characters)"
+    );
+}

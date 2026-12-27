@@ -8,6 +8,7 @@
 mod support;
 
 use codemason_app_core::app::spec_menu::{SpecEntry, spec_index, valid_spec_id};
+use codemason_app_core::status_text;
 use codemason_specs::spec::SpecStatus;
 
 /// A scratch `specs/` root under `target/temp`, removed on drop.
@@ -202,7 +203,7 @@ async fn test_spec_list_from_menu_reports_the_table() {
     assert!(text.contains("websocket"), "{text}");
     assert!(text.contains("Real-time collaboration"), "{text}");
     assert!(text.contains("draft"), "{text}");
-    assert!(app.status.contains("spec:"), "status: {}", app.status);
+    assert_eq!(app.status, status_text::specs_listed(1));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -281,7 +282,7 @@ async fn test_spec_create_from_menu_is_refused_while_a_turn_runs() {
         "the generation started anyway: {}",
         added[0]
     );
-    assert!(app.status.contains("deferred"), "status: {}", app.status);
+    assert_eq!(app.status, status_text::spec_deferred("/spec create"));
 }
 
 // The same guard for `/spec impl`: its completion advances `spec_impl_state`,
@@ -310,7 +311,7 @@ async fn test_spec_impl_from_menu_is_refused_while_a_turn_runs() {
     assert_eq!(added.len(), 1, "one refusal message expected: {added:?}");
     assert!(added[0].starts_with("From: /spec impl"), "{}", added[0]);
     assert!(added[0].contains("still executing"), "{}", added[0]);
-    assert!(app.status.contains("deferred"), "status: {}", app.status);
+    assert_eq!(app.status, status_text::spec_deferred("/spec impl"));
 }
 
 // The refusal is only for a busy session: an idle one runs the action.

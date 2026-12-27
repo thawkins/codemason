@@ -995,7 +995,7 @@ impl App {
         }
         // Block sending if no provider/model is configured
         if self.configured_provider.is_none() {
-            self.status = "[!] No provider configured - use /provider to set up".to_string();
+            self.status = crate::status_text::NO_PROVIDER.to_string();
             return KeyRoute::Handled;
         }
         if self.session.selected_model.is_none() {

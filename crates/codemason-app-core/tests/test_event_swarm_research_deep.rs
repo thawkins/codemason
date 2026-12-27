@@ -29,6 +29,8 @@ use codemason_agent::message::{Message, MessagePart, Role};
 use codemason_agent::team::{Mailbox, MemberStatus, SwarmState, TeamConfig, TeamMember, TeamStore};
 use codemason_app_core::app::App;
 use codemason_app_core::app::{ProviderSetupStep, SpecImplState, SpecOutcome};
+use codemason_app_core::status::StatusCategory;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -211,7 +213,7 @@ async fn message_end_autopilot_schedules_a_continuation() {
     .await;
 
     assert!(app.session.autopilot_pending_continue.is_some());
-    assert_eq!(app.status, " autopilot");
+    assert_eq!(app.status, status_text::AUTOPILOT);
 }
 
 #[tokio::test]
@@ -236,7 +238,7 @@ async fn message_end_autopilot_time_limit_stops_the_run() {
     assert!(!app.session.autopilot_enabled);
     assert_eq!(app.session.autopilot_started_at, None);
     assert_eq!(app.session.autopilot_pending_continue, None);
-    assert_eq!(app.status, "autopilot: time limit reached");
+    assert_eq!(app.status, status_text::AUTOPILOT_TIME_LIMIT);
     assert!(joined_text(&app).contains("Autopilot stopped"));
 }
 
@@ -257,7 +259,7 @@ async fn hook_warning_truncates_a_long_stderr_and_arms_expiry() {
     .await;
     assert_eq!(
         app.status,
-        format!("hook warning: Write - {}...", &long[..80]),
+        status_text::hook_warning("Write", &format!("{}...", &long[..80])),
         "stderr over 80 chars is truncated"
     );
     assert!(app.status_set_at.is_some(), "the toast arms status expiry");
@@ -271,7 +273,7 @@ async fn hook_warning_truncates_a_long_stderr_and_arms_expiry() {
             stderr: "short".to_string(),
         })
         .await;
-    assert_eq!(short.status, "hook warning: read - short");
+    assert_eq!(short.status, status_text::hook_warning("read", "short"));
 }
 
 #[tokio::test]
@@ -284,7 +286,7 @@ async fn tool_result_flagged_sets_a_warn_status_and_error_log() {
         reason: "secret detected".to_string(),
     })
     .await;
-    assert_eq!(app.status, "[warn] Bash flagged");
+    assert_eq!(app.status, status_text::tool_flagged("Bash"));
     assert!(logged(
         &app,
         "[flag] tool Bash flagged by guard.sh: secret detected"
@@ -398,7 +400,7 @@ async fn service_start_error_for_another_session_skips_the_chat_panel() {
     );
     assert!(logged(&app, "ollama serve failed to start"));
     assert!(
-        !app.status.contains("failed to start"),
+        !app.status.contains(status_text::SERVICE_NOT_STARTED),
         "status: {}",
         app.status
     );
@@ -530,7 +532,10 @@ async fn shell_cwd_changed_and_user_input_update_state() {
         response: "typed".to_string(),
     })
     .await;
-    assert!(app.status.contains("processing"), "got: {}", app.status);
+    assert_eq!(
+        app.status,
+        StatusCategory::Working.format(status_text::PROCESSING)
+    );
 }
 
 #[tokio::test]
@@ -576,7 +581,7 @@ async fn open_research_view_populates_the_viewer() {
     let view = app.research_view.as_ref().expect("viewer is open");
     assert_eq!(view.name, "viewable");
     assert_eq!(view.markdown, "# Body");
-    assert_eq!(app.status, "research: viewing viewable");
+    assert_eq!(app.status, status_text::research_viewing("viewable"));
 }
 
 #[tokio::test]
@@ -702,7 +707,7 @@ async fn advance_spec_impl_auto_completes_and_dispatches_the_next_task() {
     })
     .await;
 
-    assert_eq!(app.status, "spec: implementing sample - task 2/2");
+    assert_eq!(app.status, status_text::spec_implementing("sample", 2, 2));
     assert!(app.session.is_processing, "the next task is dispatched");
     assert_eq!(
         app.session.spec_impl_state.as_ref().map(|s| s.current_rank),
@@ -762,7 +767,7 @@ async fn advance_spec_impl_finishes_the_run_and_transitions_the_spec() {
     .await;
 
     assert!(app.session.spec_impl_state.is_none(), "the run stops");
-    assert_eq!(app.status, "spec: sample implemented");
+    assert_eq!(app.status, status_text::spec_implemented("sample"));
     // The run leaves one settled record, in place of the progress card, rather
     // than a closing message restating it.
     let settled = app
@@ -833,7 +838,7 @@ async fn advance_spec_impl_reports_a_failed_implemented_write() {
     .await;
     std::fs::set_permissions(&spec_dir, std::fs::Permissions::from_mode(0o755)).ok();
 
-    assert_eq!(app.status, "spec: sample status update failed");
+    assert_eq!(app.status, status_text::spec_status_update_failed("sample"));
     // The failure is carried by the settled record, so the transcript does not
     // claim the status was set.
     let settled = app
@@ -968,7 +973,7 @@ async fn alt_down_and_alt_up_cycle_teammate_focus() {
             .map(|(_, id)| id.as_str()),
         Some("tm-001")
     );
-    assert_eq!(app.status, "team: focused -> swarm-s1");
+    assert_eq!(app.status, status_text::team_focused("swarm-s1"));
 
     app.handle_key_event(alt_key(KeyCode::Down)).await;
     assert_eq!(
@@ -983,7 +988,7 @@ async fn alt_down_and_alt_up_cycle_teammate_focus() {
     app.handle_key_event(alt_key(KeyCode::Down)).await;
     assert_eq!(app.session.focused_teammate, None);
     assert!(app.output_view.is_none());
-    assert_eq!(app.status, "team: focus cleared");
+    assert_eq!(app.status, status_text::TEAM_FOCUS_CLEARED);
 
     // Backward from "no focus" lands on the last member.
     app.handle_key_event(alt_key(KeyCode::Up)).await;
@@ -1036,13 +1041,15 @@ async fn team_focus_by_name_resolves_ambiguity_and_misses() {
     assert!(joined_text(&app).contains("Focused on **swarm-s1**"));
 
     app.execute_slash_command("/team focus swarm").await;
-    assert!(app.status.contains("Ambiguous"), "got: {}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::team_focus_failed(&status_text::ambiguous_teammate(&["swarm-s1", "swarm-s2"]))
+    );
 
     app.execute_slash_command("/team focus nope").await;
-    assert!(
-        app.status.contains("No teammate matching"),
-        "got: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::team_focus_failed(&status_text::no_teammate_matching("nope"))
     );
     assert!(joined_text(&app).contains("Available teammates"));
 }
@@ -1063,12 +1070,13 @@ async fn enter_with_a_focused_teammate_still_addresses_the_lead_session() {
     // FR-058 (amended): teammate focus no longer redirects the input box, so
     // Enter takes the ordinary send path - which refuses here because this
     // fixture configures no provider. Nothing reaches the teammate's mailbox.
-    assert!(
-        app.status.contains("No provider configured"),
+    assert_eq!(
+        app.status,
+        status_text::NO_PROVIDER,
         "Enter must address the lead session, got: {}",
         app.status
     );
-    assert_ne!(app.status, "message sent to swarm-s1");
+    assert_ne!(app.status, status_text::message_sent("swarm-s1"));
     let store = TeamStore::load_by_name("team-a", temp.path()).expect("load team");
     let mail = Mailbox::open(&store.dir, "tm-001")
         .and_then(|mb| mb.read_all())
@@ -1092,11 +1100,7 @@ async fn focused_message_without_a_team_or_member_reports_the_reason() {
     app.session.input = "hello".to_string();
     app.session.input_cursor = 5;
     app.handle_key_event(key(KeyCode::Enter)).await;
-    assert!(
-        app.status.contains("No provider configured"),
-        "got: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::NO_PROVIDER);
 
     let mut app = new_app("s1");
     crate::without_host_providers(&mut app);
@@ -1106,11 +1110,7 @@ async fn focused_message_without_a_team_or_member_reports_the_reason() {
     app.session.input = "hello".to_string();
     app.session.input_cursor = 5;
     app.handle_key_event(key(KeyCode::Enter)).await;
-    assert!(
-        app.status.contains("No provider configured"),
-        "got: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::NO_PROVIDER);
 }
 
 #[tokio::test]
@@ -1127,15 +1127,11 @@ async fn focused_message_for_a_missing_team_store_reports_the_load_failure() {
     app.handle_key_event(key(KeyCode::Enter)).await;
 
     assert!(
-        !app.status.starts_with("Failed to load team"),
+        !app.status.starts_with(status_text::TEAM_LOAD_FAILED),
         "Enter must not touch a team store, got: {}",
         app.status
     );
-    assert!(
-        app.status.contains("No provider configured"),
-        "got: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::NO_PROVIDER);
 }
 
 // ===========================================================================
@@ -1198,7 +1194,7 @@ async fn swarm_cancel_after_completion_clears_the_state() {
 
     app.execute_slash_command("/swarm cancel").await;
     assert!(app.session.swarm_state.is_none());
-    assert_eq!(app.status, "swarm: cancelled");
+    assert_eq!(app.status, status_text::SWARM_CANCELLED);
 }
 
 // ===========================================================================
@@ -1209,7 +1205,7 @@ async fn swarm_cancel_after_completion_clears_the_state() {
 async fn research_help_renders_the_usage_block() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/research help").await;
-    assert_eq!(app.status, "research: help");
+    assert_eq!(app.status, status_text::RESEARCH_HELP);
     assert!(last_message(&app).to_lowercase().contains("research"));
 }
 
@@ -1316,17 +1312,13 @@ async fn research_continue_and_show_and_archive_reach_their_arms() {
     );
 
     app.execute_slash_command("/research show topic-a").await;
-    assert!(app.status.contains("showing"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::research_showing("topic-a"));
 
     app.execute_slash_command("/research archive topic-a").await;
-    assert!(app.status.contains("archiving"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::research_archiving("topic-a"));
 
     app.execute_slash_command("/research list --all").await;
-    assert!(
-        app.status.contains("including archived"),
-        "got: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::research_listing(true));
 }
 
 /// Wait for the first matching event on `rx`, giving the spawned task a bounded

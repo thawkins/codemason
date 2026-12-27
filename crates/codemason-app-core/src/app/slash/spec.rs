@@ -195,7 +195,7 @@ impl App {
                         ));
                     }
                 }
-                self.status = format!("Usage: /spec {sub} - try /spec help");
+                self.status = crate::status_text::spec_usage(&sub);
             }
             SpecCommand::Add { spec_id, feature } => {
                 self.spec_add(&spec_manager, spec_id, feature).await;
@@ -462,7 +462,7 @@ impl App {
         // the running turn's next delta would be appended into the refusal
         // instead of starting a message of its own.
         self.session.force_new_message = true;
-        self.status = format!("spec: {action} deferred");
+        self.status = crate::status_text::spec_deferred(action);
         true
     }
 
@@ -484,7 +484,7 @@ impl App {
     ) -> Option<codemason_specs::spec::SpecId> {
         let id = codemason_specs::spec::SpecId::new(spec_id);
         if id.is_none() {
-            self.status = format!("spec: invalid spec ID: {spec_id}");
+            self.status = crate::status_text::spec_invalid_id(spec_id);
             self.append_assistant_text(&format!(
                 "From: /spec {command}\n\n**Error:** Invalid spec ID `{spec_id}`. Spec IDs \
                  must be alphanumeric with hyphens or underscores only."
@@ -594,16 +594,12 @@ impl App {
             rt.block_on(async {
                 // FR-008: confirm spec directory exists
                 if !spec_dir.is_dir() {
-                    return Err(format!(
-                        "spec `{}` not found at {}",
-                        spec_id_owned,
-                        spec_dir.display()
-                    ));
+                    return Err(crate::status_text::spec_missing(&spec_id_owned, &spec_dir));
                 }
                 // FR-009: confirm SPEC.md exists and is readable
                 match tokio::fs::read_to_string(&spec_md_path).await {
                     Ok(content) if content.trim().is_empty() => {
-                        return Err(format!("SPEC.md is empty: {}", spec_md_path.display()));
+                        return Err(crate::status_text::spec_md_empty(&spec_md_path));
                     }
                     Ok(_) => {}
                     Err(e) => {
@@ -622,7 +618,7 @@ impl App {
         let jtbd_exists = match validation {
             Ok(exists) => exists,
             Err(e) => {
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec jtbd\n\n**Error:** {}", e));
                 return std::ops::ControlFlow::Break(());
             }
@@ -630,7 +626,7 @@ impl App {
 
         // FR-003: refuse if JTBD.md exists and --force not given
         if jtbd_exists && !force {
-            self.status = format!("spec jtbd: {} already has JTBD.md", spec_id);
+            self.status = crate::status_text::spec_jtbd_exists(&spec_id);
             self.append_assistant_text(&format!(
                 "From: /spec jtbd\n\n\
                                  **JTBD.md already exists** at `specs/{}/JTBD.md`.\n\
@@ -661,7 +657,7 @@ impl App {
             {
                 Some(a) => a,
                 None => {
-                    self.status = format!("spec: agent '{}' not found", agent_name);
+                    self.status = crate::status_text::spec_agent_not_found(agent_name);
                     self.append_assistant_text(&format!(
                         "From: /spec jtbd\n\n**Error:** Agent \
                                          `{}` not found. No task was spawned.",
@@ -802,7 +798,7 @@ impl App {
                 self.status = "spec: validation complete".to_string();
             }
             Err(e) => {
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec validate\n\n**Error:** {}", e));
             }
         }
@@ -875,7 +871,7 @@ impl App {
         }
         if let Some(e) = arg_error {
             self.append_assistant_text(&format!("From: /spec list\n\n**Error:** {e}"));
-            self.status = format!("spec: {e}");
+            self.status = crate::status_text::spec_failed(&e);
             return std::ops::ControlFlow::Break(());
         }
         let rt = tokio::runtime::Handle::current();
@@ -921,10 +917,10 @@ impl App {
         match result {
             Ok((count, output)) => {
                 self.append_assistant_text(&output);
-                self.status = format!("spec: {count} spec(s) listed");
+                self.status = crate::status_text::specs_listed(count);
             }
             Err(e) => {
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
             }
         }
         std::ops::ControlFlow::Continue(())
@@ -969,7 +965,7 @@ impl App {
                 self.status = format!("spec: search complete");
             }
             Err(e) => {
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
             }
         }
     }
@@ -1056,7 +1052,7 @@ impl App {
                 self.status = "spec: status updated".to_string();
             }
             Err(e) => {
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec status\n\n**Error:** {}", e));
             }
         }
@@ -1182,7 +1178,7 @@ impl App {
                 self.status = "spec: task complete".to_string();
             }
             Err(e) => {
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec task\n\n**Error:** {}", e));
             }
         }
@@ -1261,7 +1257,7 @@ impl App {
                 self.status = format!("spec: {} activated", spec_id);
             }
             Err(e) => {
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec activate\n\n**Error:** {}", e));
             }
         }
@@ -1362,7 +1358,7 @@ impl App {
                 self.status = "spec: coverage complete".to_string();
             }
             Err(e) => {
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec coverage\n\n**Error:** {}", e));
             }
         }
@@ -1390,7 +1386,7 @@ impl App {
 
         // Validate spec exists
         let Some(sid) = codemason_specs::spec::SpecId::new(&spec_id) else {
-            self.status = format!("spec: invalid spec ID: {}", spec_id);
+            self.status = crate::status_text::spec_invalid_id(&spec_id);
             return std::ops::ControlFlow::Break(());
         };
 
@@ -1635,13 +1631,13 @@ impl App {
                             "From: /spec impl\n\n**Error:** {}",
                             e
                         ));
-                        self.status = format!("spec: {}", e);
+                        self.status = crate::status_text::spec_failed(&e);
                     }
                 }
             }
             Err(e) => {
                 self.append_assistant_text(&format!("From: /spec impl\n\n**Error:** {}", e));
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
             }
         }
         std::ops::ControlFlow::Continue(())
@@ -1793,7 +1789,7 @@ impl App {
                 });
             }
             Err(e) => {
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec add\n\n**Error:** {}", e));
             }
         }
@@ -1845,7 +1841,7 @@ impl App {
         let plan_md = match result {
             Ok(p) => p,
             Err(e) => {
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec update\n\n**Error:** {}", e));
                 return std::ops::ControlFlow::Break(());
             }
@@ -1998,7 +1994,7 @@ impl App {
         let (spec_md, plan_md, feedback_md) = match result {
             Ok(v) => v,
             Err(e) => {
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec plan\n\n**Error:** {}", e));
                 return std::ops::ControlFlow::Break(());
             }
@@ -2138,7 +2134,7 @@ impl App {
         let (spec_md, plan_md, title, _status) = match result {
             Ok(v) => v,
             Err(e) => {
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec tasks\n\n**Error:** {}", e));
                 return std::ops::ControlFlow::Break(());
             }
@@ -2293,7 +2289,7 @@ impl App {
         let (title, existing_feedback) = match result {
             Ok(v) => v,
             Err(e) => {
-                self.status = format!("spec: {}", e);
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec feedback\n\n**Error:** {}", e));
                 return std::ops::ControlFlow::Break(());
             }
@@ -2406,7 +2402,7 @@ impl App {
         let (spec, findings) = match analysis {
             Ok(v) => v,
             Err(e) => {
-                self.status = format!("spec: {e}");
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec analyze\n\n**Error:** {e}"));
                 return std::ops::ControlFlow::Break(());
             }
@@ -2500,7 +2496,7 @@ impl App {
         let spec = match result {
             Ok(v) => v,
             Err(e) => {
-                self.status = format!("spec: {e}");
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec converge\n\n**Error:** {e}"));
                 return std::ops::ControlFlow::Break(());
             }
@@ -2607,7 +2603,7 @@ impl App {
         let (spec_md, plan_md, existing) = match result {
             Ok(v) => v,
             Err(e) => {
-                self.status = format!("spec: {e}");
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec checklist\n\n**Error:** {e}"));
                 return std::ops::ControlFlow::Break(());
             }
@@ -2698,7 +2694,7 @@ impl App {
         let spec_md = match result {
             Ok(v) => v,
             Err(e) => {
-                self.status = format!("spec: {e}");
+                self.status = crate::status_text::spec_failed(&e);
                 self.append_assistant_text(&format!("From: /spec clarify\n\n**Error:** {e}"));
                 return std::ops::ControlFlow::Break(());
             }
