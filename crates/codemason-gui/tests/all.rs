@@ -328,6 +328,8 @@ mod test_session_map_gui;
 mod test_session_map_layout;
 #[path = "test_session_map_motion.rs"]
 mod test_session_map_motion;
+#[path = "test_session_map_window.rs"]
+mod test_session_map_window;
 #[path = "test_session_windows_dialogs.rs"]
 mod test_session_windows_dialogs;
 #[path = "test_session_windows_files.rs"]

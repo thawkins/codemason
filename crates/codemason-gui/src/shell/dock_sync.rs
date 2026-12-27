@@ -171,8 +171,10 @@ impl Shell {
         }
     }
 
-    /// Go to the transcript or to the workflow: its tab comes to the front, and
-    /// what is typed goes to the prompt or to the workflow.
+    /// Go to the transcript, the workflow or the session map: its tab or its window
+    /// comes to the front, and what is typed goes to the workflow, or for the other
+    /// two to the prompt. A map in a window of its own leaves the keyboard of the main
+    /// window where it is.
     pub(super) fn go_to_tab(&mut self, ctx: &egui::Context, tab: PaneId) {
         self.bring_to_front(ctx, tab);
         if !self.windows.has_pane(tab) {
@@ -180,7 +182,7 @@ impl Shell {
         }
         if tab == PaneId::Workflow {
             self.in_workflow_window(ctx, workflow_tab::keyboard::take);
-        } else {
+        } else if !self.windows.has_pane(tab) {
             self.in_main_window(ctx, workflow_tab::keyboard::give_up);
         }
         ctx.request_repaint();

@@ -27,7 +27,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use super::support::{self, windows::FakeWindows};
 
 /// The panes that can have a window, with the actions that give them one.
-pub const PANES: [(PaneId, &str); 7] = [
+pub const PANES: [(PaneId, &str); 8] = [
     (PaneId::Workflow, "window.workflow"),
     (PaneId::Diff, "window.diff"),
     (PaneId::Context, "window.context"),
@@ -35,6 +35,7 @@ pub const PANES: [(PaneId, &str); 7] = [
     (PaneId::Log, "window.log"),
     (PaneId::Tasks, "window.tasks"),
     (PaneId::Memory, "window.memory"),
+    (PaneId::SessionMap, "window.session_map"),
 ];
 
 pub const CTRL: Modifiers = Modifiers {

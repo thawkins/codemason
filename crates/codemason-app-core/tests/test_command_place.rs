@@ -250,7 +250,8 @@ fn every_action_has_a_place() {
             CommandPlace::Panel,
             "panel.log panel.tasks panel.memory panel.context panel.autofix workflow.edit \
              workflow.view view.workflow window.workflow window.diff window.context \
-             window.autofix window.log window.tasks window.memory",
+             window.autofix window.log window.tasks window.memory \
+             view.session_map window.session_map",
         ),
         (
             CommandPlace::App,

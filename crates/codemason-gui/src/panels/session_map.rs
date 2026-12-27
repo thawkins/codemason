@@ -25,6 +25,7 @@ use egui::{
 };
 
 use crate::dialogs::spec_coverage;
+use crate::dock::PaneId;
 use crate::icons::Icon;
 use crate::material::button::{ButtonKind, button};
 use crate::material::chip::{self, ChipKind, chip};
@@ -128,6 +129,26 @@ struct Seen {
     nr: u64,
     /// Those that are still drawn, newest first.
     shown: Vec<ShownEvent>,
+}
+
+/// The title of the map's tab and window: its name, with how many sessions wait for
+/// a person. That is as of the last update, so a hidden map reads nothing for it.
+///
+/// # Arguments
+///
+/// * `app` - the App with the last snapshot.
+///
+/// # Returns
+///
+/// E.g. `Session map (3 waiting)`; the bare name when none waits or nothing was read.
+#[must_use]
+pub fn tab_title(app: &App) -> String {
+    let name = PaneId::SessionMap.label();
+    let snapshot = app.session_map.snapshot.as_ref();
+    match snapshot.map_or(0, |map| map.counts.needs_you) {
+        0 => name.to_string(),
+        waiting => format!("{name} ({waiting} waiting)"),
+    }
 }
 
 /// Draw the session map, filling `ui`.

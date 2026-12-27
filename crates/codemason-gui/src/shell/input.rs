@@ -106,8 +106,11 @@ impl Shell {
             Focus::Elsewhere
         };
         self.waiting_for_tab = ctx.input_mut(|input| {
-            self.keys
-                .split_after(input, focus, &["view.transcript", "view.workflow"])
+            self.keys.split_after(
+                input,
+                focus,
+                &["view.transcript", "view.workflow", "view.session_map"],
+            )
         });
         if !self.waiting_for_tab.is_empty() {
             ctx.request_repaint();

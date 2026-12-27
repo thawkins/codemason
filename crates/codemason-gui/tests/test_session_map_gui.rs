@@ -173,7 +173,7 @@ fn agent(name: &str, work: Work, waits_for: &[&str]) -> MapAgent {
     }
 }
 
-fn tasks(states: &[SpecTaskState]) -> Vec<SpecTaskRow> {
+pub fn tasks(states: &[SpecTaskState]) -> Vec<SpecTaskRow> {
     let rows = states.iter().enumerate().map(|(n, state)| SpecTaskRow {
         id: format!("T-{:03}", n + 1),
         title: format!("Task {}", n + 1),
@@ -182,7 +182,7 @@ fn tasks(states: &[SpecTaskState]) -> Vec<SpecTaskRow> {
     rows.collect()
 }
 
-fn a_spec(state: SpecRunState, tasks: Vec<SpecTaskRow>) -> MapSpec {
+pub fn a_spec(state: SpecRunState, tasks: Vec<SpecTaskRow>) -> MapSpec {
     MapSpec {
         spec_id: "sample".to_string(),
         specs_root: std::path::PathBuf::from("specs"),
@@ -192,7 +192,7 @@ fn a_spec(state: SpecRunState, tasks: Vec<SpecTaskRow>) -> MapSpec {
 }
 
 /// A session that works on `run`.
-fn with_spec(work: Work, run: MapSpec) -> Snapshot {
+pub fn with_spec(work: Work, run: MapSpec) -> Snapshot {
     let mut s = session("s", work);
     s.spec_run = Some(run);
     map(vec![s], Vec::new())

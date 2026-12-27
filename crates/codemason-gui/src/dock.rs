@@ -88,11 +88,13 @@ pub enum PaneId {
     Diff,
     /// The workflow editor or a workflow run: a tab beside the transcript.
     Workflow,
+    /// The map of all active sessions: a tab beside the workflow.
+    SessionMap,
 }
 
 impl PaneId {
     /// Every pane, in declaration order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Messages,
         Self::Prompt,
         Self::Sessions,
@@ -104,6 +106,7 @@ impl PaneId {
         Self::Queue,
         Self::Diff,
         Self::Workflow,
+        Self::SessionMap,
     ];
 
     /// The pane's name, and the accessible label of its panel.
@@ -130,19 +133,19 @@ impl PaneId {
             Self::Queue => "Queue",
             Self::Diff => "Diff",
             Self::Workflow => "Workflow",
+            Self::SessionMap => "Session map",
         }
     }
 
     /// What the dock's chrome may do with the pane.
     ///
-    /// The transcript and the prompt are the window's canvas: they can
-    /// neither move nor close. The transcript takes tabs, of which the workflow
-    /// is one; the prompt takes none, so craft-ui draws it without a tab strip.
-    /// The workflow cannot be closed either, but moved. The Context, log, tasks,
-    /// memory and Auto-fix panes are fixed tabs beside the sessions sidebar
-    /// ([`Self::LEFT_TABS`]): they stay in their group and cannot be closed,
-    /// moved or floated, but they take tabs and splits. Every other pane takes
-    /// craft-ui's defaults.
+    /// The transcript and the prompt are the window's canvas: they can neither move nor
+    /// close. The transcript takes tabs, of which the workflow and the session map are
+    /// two; the prompt takes none, so craft-ui draws it without a tab strip. The two tabs
+    /// cannot be closed either, but moved. The Context, log, tasks, memory and Auto-fix
+    /// panes are fixed tabs beside the sessions sidebar ([`Self::LEFT_TABS`]): they
+    /// stay in their group and cannot be closed, moved or floated, but they take tabs
+    /// and splits. Every other pane takes craft-ui's defaults.
     ///
     /// # Returns
     ///
@@ -159,7 +162,7 @@ impl PaneId {
                 accepts_splits: true,
                 ..Permissions::PROTECTED
             },
-            Self::Workflow => Permissions {
+            Self::Workflow | Self::SessionMap => Permissions {
                 closable: false,
                 ..Permissions::default()
             },
@@ -196,7 +199,8 @@ impl PaneId {
     ///
     /// # Returns
     ///
-    /// `true` for the workflow, the diff and the fixed tabs of the left column.
+    /// `true` for the workflow, the session map, the diff and the fixed tabs of the
+    /// left column.
     #[must_use]
     pub const fn can_tear_off(self) -> bool {
         match self {
@@ -206,7 +210,8 @@ impl PaneId {
             | Self::Autofix
             | Self::Log
             | Self::Tasks
-            | Self::Memory => true,
+            | Self::Memory
+            | Self::SessionMap => true,
             Self::Messages | Self::Prompt | Self::Sessions | Self::Queue => false,
         }
     }
@@ -268,16 +273,14 @@ pub fn drawn_permissions(pane: PaneId) -> Permissions {
 
 /// Whether the App wants `pane` shown, read from the App's own flags.
 ///
-/// The transcript, the workflow and the prompt are always shown. The fixed tabs beside the
-/// sessions sidebar ([`PaneId::LEFT_TABS`]) go with the sidebar, so hiding the
-/// sidebar still collapses the left column: they are shown while
-/// `App::sidebar.visible` is, and one of them is shown on its own while its
-/// flag says it is in front (`Alt+C`, `Alt+L`, `Alt+I`, `Alt+M`,
-/// `Alt+X`), so
-/// a panel turned on with the sidebar hidden still appears. Their flags pick
-/// the group's front tab rather than its membership, so the six coexist as
-/// tabs instead of displacing each other. The input queue is drawn above the
-/// prompt (as in the TUI), so its pane stays closed.
+/// The transcript, the workflow, the session map and the prompt are always shown. The
+/// fixed tabs beside the sessions sidebar ([`PaneId::LEFT_TABS`]) go with the sidebar,
+/// so hiding the sidebar still collapses the left column: they are shown while
+/// `App::sidebar.visible` is, and one of them is shown on its own while its flag says
+/// it is in front (`Alt+C`, `Alt+L`, `Alt+I`, `Alt+M`, `Alt+X`), so a panel turned on
+/// with the sidebar hidden still appears. Their flags pick the group's front tab rather
+/// than its membership, so the six coexist as tabs instead of displacing each other.
+/// The input queue is drawn above the prompt (as in the TUI), so its pane stays closed.
 ///
 /// # Arguments
 ///
@@ -290,7 +293,7 @@ pub fn drawn_permissions(pane: PaneId) -> Permissions {
 #[must_use]
 pub fn pane_wanted(app: &App, pane: PaneId) -> bool {
     match pane {
-        PaneId::Messages | PaneId::Workflow | PaneId::Prompt => true,
+        PaneId::Messages | PaneId::Workflow | PaneId::SessionMap | PaneId::Prompt => true,
         PaneId::Context => app.sidebar.visible || app.show_context_panel,
         PaneId::Autofix => app.sidebar.visible || app.show_autofix_panel,
         PaneId::Log => app.sidebar.visible || app.show_log,
@@ -344,7 +347,8 @@ pub fn pane_is_flag_set(app: &App, pane: PaneId) -> bool {
         | PaneId::Sessions
         | PaneId::Queue
         | PaneId::Diff
-        | PaneId::Workflow => false,
+        | PaneId::Workflow
+        | PaneId::SessionMap => false,
     }
 }
 
@@ -369,7 +373,8 @@ pub fn set_flag(app: &mut App, pane: PaneId, shown: bool) {
         | PaneId::Sessions
         | PaneId::Queue
         | PaneId::Diff
-        | PaneId::Workflow => return,
+        | PaneId::Workflow
+        | PaneId::SessionMap => return,
     };
     *flag = shown;
 }
@@ -381,13 +386,12 @@ pub fn set_flag(app: &mut App, pane: PaneId, shown: bool) {
 /// [`sync_visibility`] then hides the pane, keeping its place.
 ///
 /// The sessions sidebar is hidden by app-core's own action here
-/// (`sessions_sidebar_state::hide`). The log,
-/// tasks and memory panels are hidden by their toggle chord, which the
-/// caller sends through `App::handle_key` exactly as the keyboard shortcut
-/// does: this function returns it. The Diff pane (whose own `Close diff`
-/// button hides it as well) has no toggle chord, so its flag hides it here. The
-/// Workflow tab and the pinned Context tab cannot be closed, so they are left
-/// alone.
+/// (`sessions_sidebar_state::hide`). The log, tasks and memory panels are hidden by
+/// their toggle chord, which the caller sends through `App::handle_key` exactly as the
+/// keyboard shortcut does: this function returns it. The Diff pane (whose own `Close
+/// diff` button hides it as well) has no toggle chord, so its flag hides it here. The
+/// Workflow and Session map tabs and the pinned Context tab cannot be closed, so they
+/// are left alone.
 ///
 /// # Arguments
 ///
@@ -404,7 +408,12 @@ pub fn close_in_app(app: &mut App, pane: PaneId) -> Option<KeyInput> {
         return None;
     }
     let command = match pane {
-        PaneId::Messages | PaneId::Workflow | PaneId::Prompt | PaneId::Queue | PaneId::Context => {
+        PaneId::Messages
+        | PaneId::Workflow
+        | PaneId::SessionMap
+        | PaneId::Prompt
+        | PaneId::Queue
+        | PaneId::Context => {
             return None;
         }
         PaneId::Sessions => {
@@ -444,7 +453,8 @@ pub const fn panel_command(pane: PaneId) -> Option<&'static str> {
         | PaneId::Sessions
         | PaneId::Queue
         | PaneId::Diff
-        | PaneId::Workflow => None,
+        | PaneId::Workflow
+        | PaneId::SessionMap => None,
     }
 }
 
@@ -472,7 +482,8 @@ pub fn pane_takes_keys(app: &App, pane: PaneId) -> bool {
         | PaneId::Autofix
         | PaneId::Queue
         | PaneId::Diff
-        | PaneId::Workflow => false,
+        | PaneId::Workflow
+        | PaneId::SessionMap => false,
     }
 }
 
@@ -528,7 +539,7 @@ pub fn sync_visibility(
             changed = true;
         }
     }
-    // The workflow, which is added after it, would cover it.
+    // The other tabs beside it, which are added after it, would cover it.
     if !had_transcript && layout.contains(&PaneId::Messages) {
         layout.apply(Action::Activate {
             panel: PaneId::Messages,
@@ -563,13 +574,12 @@ fn split(
 
 /// Build the layout a first launch (or an unreadable layout file) uses.
 ///
-/// The sessions sidebar and the six fixed tabs beside it
-/// ([`PaneId::LEFT_TABS`]) form the left column, sized wide enough for seven
-/// tabs at craft-ui's minimum width; the transcript and the workflow are two tabs
-/// above the prompt in the centre, with the transcript in front; the queue and
-/// diff panes share the right column. Every [`PaneId`] is placed;
-/// [`sync_visibility`] then hides the ones the App does not want, keeping their
-/// place.
+/// The sessions sidebar and the six fixed tabs beside it ([`PaneId::LEFT_TABS`]) form
+/// the left column, sized wide enough for seven tabs at craft-ui's minimum width; the
+/// transcript, the workflow and the session map are tabs above the prompt in the
+/// centre, with the transcript in front; the queue and diff panes share the right
+/// column. Every [`PaneId`] is placed; [`sync_visibility`] then hides the ones the App
+/// does not want, keeping their place.
 ///
 /// # Returns
 ///
@@ -578,7 +588,7 @@ pub fn default_layout() -> Layout<PaneId> {
     let mut left_tabs = vec![PaneId::Sessions];
     left_tabs.extend(PaneId::LEFT_TABS);
     let left = tabs(left_tabs);
-    let chat = tabs(vec![PaneId::Messages, PaneId::Workflow]);
+    let chat = tabs(vec![PaneId::Messages, PaneId::Workflow, PaneId::SessionMap]);
     let centre = split(
         SplitAxis::Vertical,
         SplitSize::FixedSecond(120.0),
@@ -700,60 +710,98 @@ pub fn pin_left_tabs_except(
     Ok(changed)
 }
 
-/// Put the workflow in the transcript's tab group, right after the transcript,
-/// which stays in front.
+/// Put `pane` in the transcript's tab group, right after `after`, or after the
+/// transcript when a person has moved `after` out of that group. What is in front of
+/// each group stays there.
 ///
-/// Older versions had the live view of a run in the right column, or hidden. The
-/// place of a hidden pane that was described by the workflow's old one is
+/// The place of a hidden pane that was described by the old one of `pane` is
 /// forgotten, because it would now lead beside the transcript.
 ///
 /// # Arguments
 ///
 /// * `layout` - the layout to change.
 /// * `hidden` - the remembered locations of hidden panes.
+/// * `pane` - the pane to put there.
+/// * `after` - the tab before it.
 ///
 /// # Errors
 ///
 /// Returns the [`DockError`] craft-ui reports for the move.
-fn place_workflow_tab(
+fn place_chat_tab(
     layout: &mut Layout<PaneId>,
     hidden: &mut HiddenPanes,
+    pane: PaneId,
+    after: PaneId,
 ) -> Result<(), DockError> {
-    const WORKFLOW: PaneId = PaneId::Workflow;
-    hidden.remove(&WORKFLOW);
+    hidden.remove(&pane);
     hidden.retain(|_, place| {
-        let is_before = matches!(
-            place.placement,
-            Placement::Tab {
-                before: Some(WORKFLOW)
-            }
-        );
-        !is_before && place.anchor != Some(WORKFLOW) && !place.sibling.contains(&WORKFLOW)
+        let before = Placement::Tab { before: Some(pane) };
+        place.placement != before && place.anchor != Some(pane) && !place.sibling.contains(&pane)
     });
-    let anchor = PaneId::Messages;
-    if !layout.contains(&anchor) {
-        // Both are shown where they belong with the first frame.
+    if !layout.contains(&PaneId::Messages) {
+        // They are shown where they belong with the first frame.
         return Ok(());
     }
-    let next = match layout.location(&anchor)?.placement {
-        Placement::Tab { before } => before.filter(|next| *next != WORKFLOW),
-        _ => None,
+    let next_tab = |tab| match layout.location(&tab).map(|at| at.placement) {
+        Ok(Placement::Tab { before }) => before,
+        Ok(_) | Err(_) => None,
     };
-    let placement = Placement::Tab { before: next };
-    layout.apply(if layout.contains(&WORKFLOW) {
+    let mut group = std::iter::successors(Some(PaneId::Messages), |tab| next_tab(*tab));
+    let anchor = group.find(|tab| *tab == after);
+    let anchor = anchor.unwrap_or(PaneId::Messages);
+    let placement = Placement::Tab {
+        before: next_tab(anchor).filter(|next| *next != pane),
+    };
+    let is_front = |it: &PaneId| *it != pane && layout.panel_state(it) == PanelState::Front;
+    let front: Vec<PaneId> = PaneId::ALL.into_iter().filter(is_front).collect();
+    layout.apply(if layout.contains(&pane) {
         Action::Move {
-            panel: WORKFLOW,
+            panel: pane,
             anchor,
             placement,
         }
     } else {
         Action::OpenAt {
-            panel: WORKFLOW,
+            panel: pane,
             anchor,
             placement,
         }
     })?;
-    layout.apply(Action::Activate { panel: anchor })?;
+    for tab in front {
+        bring_to_front(layout, tab)?;
+    }
+    Ok(())
+}
+
+/// Give a layout that an older version has saved the tabs that this one has beside
+/// the transcript. That version had the live view of a run in the right column, or
+/// hidden, and no session map.
+///
+/// # Arguments
+///
+/// * `layout` - the layout to change.
+/// * `hidden` - the remembered locations of hidden panes.
+/// * `has_workflow` - whether the file says that the workflow is where a person
+///   wants it ([`DockFile::workflow_tab`]).
+/// * `has_map` - the same for the session map.
+///
+/// # Errors
+///
+/// Returns the [`DockError`] craft-ui reports for a move.
+fn place_new_chat_tabs(
+    layout: &mut Layout<PaneId>,
+    hidden: &mut HiddenPanes,
+    has_workflow: bool,
+    has_map: bool,
+) -> Result<(), DockError> {
+    let (transcript, workflow, map) = (PaneId::Messages, PaneId::Workflow, PaneId::SessionMap);
+    if !(has_workflow && layout.contains(&workflow)) {
+        place_chat_tab(layout, hidden, workflow, transcript)?;
+        bring_to_front(layout, transcript)?;
+    }
+    if !(has_map && layout.contains(&map)) {
+        place_chat_tab(layout, hidden, map, workflow)?;
+    }
     Ok(())
 }
 
@@ -938,6 +986,8 @@ struct DockFile<'a> {
     /// older version had it. Such a version leaves this out when it writes the
     /// file again.
     workflow_tab: bool,
+    /// The same for the session map, which older versions do not have.
+    session_map_tab: bool,
 }
 
 /// A layout file as read: the current format, or the older one holding the
@@ -953,6 +1003,9 @@ enum StoredDock {
         /// See [`DockFile::workflow_tab`].
         #[serde(default)]
         workflow_tab: bool,
+        /// See [`DockFile::session_map_tab`].
+        #[serde(default)]
+        session_map_tab: bool,
     },
     /// The bare layout.
     Bare(Layout<PaneId>),
@@ -1069,10 +1122,11 @@ pub fn load_dock(path: &Path) -> (Layout<PaneId>, HiddenPanes) {
                 layout,
                 hidden,
                 workflow_tab,
-            } => (layout, hidden, workflow_tab),
-            StoredDock::Bare(layout) => (layout, HiddenPanes::new(), false),
+                session_map_tab,
+            } => (layout, hidden, (workflow_tab, session_map_tab)),
+            StoredDock::Bare(layout) => (layout, HiddenPanes::new(), (false, false)),
         })
-        .and_then(|(mut layout, hidden, workflow_tab)| {
+        .and_then(|(mut layout, hidden, has_tabs)| {
             layout.root = layout.root.and_then(without_empty_groups);
             layout.floating = std::mem::take(&mut layout.floating)
                 .into_iter()
@@ -1083,16 +1137,14 @@ pub fn load_dock(path: &Path) -> (Layout<PaneId>, HiddenPanes) {
                 .collect();
             layout
                 .validate()
-                .map(|()| (layout, hidden, workflow_tab))
+                .map(|()| (layout, hidden, has_tabs))
                 .map_err(|err| err.to_string())
         });
     match parsed {
-        Ok((mut layout, mut hidden, workflow_tab)) => {
+        Ok((mut layout, mut hidden, (has_workflow, has_map))) => {
             hidden.retain(|pane, _| !layout.contains(pane));
-            if !(workflow_tab && layout.contains(&PaneId::Workflow))
-                && let Err(err) = place_workflow_tab(&mut layout, &mut hidden)
-            {
-                tracing::warn!(%err, "cannot place the workflow tab; using default");
+            if let Err(err) = place_new_chat_tabs(&mut layout, &mut hidden, has_workflow, has_map) {
+                tracing::warn!(%err, "cannot place the tabs beside the transcript; using default");
                 return (default_layout(), HiddenPanes::new());
             }
             if let Err(err) = pin_left_tabs(&mut layout, &mut hidden) {
@@ -1145,6 +1197,7 @@ pub fn save_dock(path: &Path, layout: &Layout<PaneId>, hidden: &HiddenPanes) -> 
         layout,
         hidden,
         workflow_tab: true,
+        session_map_tab: true,
     })
     .context("serializing GUI layout")?;
     std::fs::write(path, json).with_context(|| format!("writing {}", path.display()))

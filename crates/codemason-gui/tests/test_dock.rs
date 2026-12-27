@@ -365,7 +365,7 @@ fn tabs_beside(layout: &Layout<PaneId>, pane: PaneId) -> Option<Vec<PaneId>> {
     roots.find_map(|root| group_of(root, pane))
 }
 
-const CHAT_TABS: [PaneId; 2] = [PaneId::Messages, PaneId::Workflow];
+const CHAT_TABS: [PaneId; 3] = [PaneId::Messages, PaneId::Workflow, PaneId::SessionMap];
 
 /// Writes `layout` as an older version did, with `hidden` as JSON.
 fn write_older(name: &str, layout: &serde_json::Value, hidden: &str) -> PathBuf {
@@ -399,7 +399,10 @@ fn has_own_width(layout: &Layout<PaneId>) -> bool {
 fn older_layout(chat: &str, right: &str) -> serde_json::Value {
     let current = serde_json::to_string(&with_own_width(default_layout())).expect("encode layout");
     let tabs = |panels: &str| format!(r#"{{"Tabs":{{"panels":[{panels}],"active":0}}}}"#);
-    let (now_chat, now_right) = (tabs(r#""Messages","Workflow""#), tabs(r#""Queue","Diff""#));
+    let (now_chat, now_right) = (
+        tabs(r#""Messages","Workflow","SessionMap""#),
+        tabs(r#""Queue","Diff""#),
+    );
     assert!(
         current.contains(&now_chat) && current.contains(&now_right),
         "{current}"
@@ -547,8 +550,19 @@ fn a_window_that_held_only_a_removed_pane_is_gone() {
 
 #[test]
 fn the_place_that_a_person_gave_the_workflow_is_kept() {
+    its_place_is_kept(PaneId::Workflow);
+}
+
+#[test]
+fn the_place_that_a_person_gave_the_map_is_kept() {
+    its_place_is_kept(PaneId::SessionMap);
+}
+
+/// Checks that `panel` is after a restart where a person has put it.
+#[track_caller]
+fn its_place_is_kept(panel: PaneId) {
     use craft_ui::docking::{Action, Placement, Zone};
-    let (panel, anchor) = (PaneId::Workflow, PaneId::Messages);
+    let anchor = PaneId::Messages;
     let rect = [50.0, 50.0, 600.0, 400.0];
     let placement = Placement::Split(Zone::Right);
     for (name, action) in [
@@ -563,19 +577,108 @@ fn the_place_that_a_person_gave_the_workflow_is_kept() {
         ),
         ("window", Action::Float { panel, rect }),
     ] {
-        let path = scratch_dir(&format!("workflow_{name}")).join("gui-layout.json");
+        let path = scratch_dir(&format!("{panel:?}_{name}")).join("gui-layout.json");
         let mut layout = default_layout();
         layout.apply(action).expect("move");
         for _ in 0..2 {
             codemason_gui::dock::save_dock(&path, &layout, &HiddenPanes::new()).expect("save");
             let (loaded, _) = codemason_gui::dock::load_dock(&path);
-            assert_eq!(loaded, layout, "{name}");
+            assert_eq!(loaded, layout, "{panel:?} {name}");
             assert_eq!(
                 loaded.panel_state(&panel),
                 PanelState::Front,
-                "{name}: also what is in front"
+                "{panel:?} {name}: also what is in front"
             );
         }
+    }
+}
+
+#[test]
+fn the_session_map_is_a_tab_beside_the_workflow() {
+    let pane = PaneId::SessionMap;
+    let layout = default_layout();
+    assert_eq!(tabs_beside(&layout, pane), Some(CHAT_TABS.to_vec()));
+    assert_eq!(layout.panel_state(&pane), PanelState::Open, "not in front");
+    assert_eq!(pane.label(), "Session map");
+    assert_eq!(pane.permissions(), PaneId::Workflow.permissions());
+    assert!(pane.can_tear_off());
+    assert!(!pane.is_fixed_tab());
+}
+
+/// A file of the version before the session map, whose layout has these tabs in the
+/// group of the transcript and in the right column.
+fn before_the_map(name: &str, chat: &str, right: &str) -> PathBuf {
+    let path = scratch_dir(&format!("before_the_map_{name}")).join("gui-layout.json");
+    let layout = older_layout(chat, right);
+    let file = format!(r#"{{"layout":{layout},"hidden":{{}},"workflow_tab":true}}"#);
+    std::fs::write(&path, file).expect("write layout");
+    path
+}
+
+#[test]
+fn an_older_layout_gets_the_map_tab_once() {
+    use codemason_gui::dock::{load_dock, save_dock};
+    use craft_ui::docking::{Action, Placement, Zone};
+    let tabs = |panels: &str, active: usize| {
+        format!(r#"{{"Tabs":{{"panels":[{panels}],"active":{active}}}}}"#)
+    };
+    let right = tabs(r#""Queue","Diff""#, 0);
+    let both = r#""Messages","Workflow""#;
+    let map = PaneId::SessionMap;
+    let (transcript, workflow) = (PaneId::Messages, PaneId::Workflow);
+    for (name, chat, right, wanted, front) in [
+        (
+            "plain",
+            tabs(both, 0),
+            &right,
+            CHAT_TABS.to_vec(),
+            transcript,
+        ),
+        // What the person had in front stays there.
+        (
+            "workflow",
+            tabs(both, 1),
+            &right,
+            CHAT_TABS.to_vec(),
+            workflow,
+        ),
+        (
+            "diff_last",
+            tabs(r#""Messages","Workflow","Diff""#, 0),
+            &tabs(r#""Queue""#, 0),
+            vec![transcript, workflow, map, PaneId::Diff],
+            transcript,
+        ),
+        // Where the workflow was moved away, the map is beside the transcript.
+        (
+            "moved",
+            tabs(r#""Messages""#, 0),
+            &tabs(r#""Queue","Diff","Workflow""#, 2),
+            vec![transcript, map],
+            transcript,
+        ),
+    ] {
+        let path = before_the_map(name, &chat, right);
+        let (mut layout, hidden) = load_dock(&path);
+        assert!(has_own_width(&layout), "{name}: the file was used");
+        assert_eq!(layout.validate(), Ok(()), "{name}");
+        assert_eq!(tabs_beside(&layout, map), Some(wanted), "{name}");
+        assert_eq!(layout.panel_state(&front), PanelState::Front, "{name}");
+        // The workflow stays where it was, and in front there.
+        if name == "moved" {
+            assert_eq!(layout.panel_state(&workflow), PanelState::Front);
+        }
+
+        // Only once: it is not put back there.
+        layout
+            .apply(Action::Move {
+                panel: map,
+                anchor: PaneId::Queue,
+                placement: Placement::Split(Zone::Bottom),
+            })
+            .expect("move");
+        save_dock(&path, &layout, &hidden).expect("save");
+        assert_eq!(load_dock(&path).0, layout, "{name}");
     }
 }
 

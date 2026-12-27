@@ -29,7 +29,7 @@ pub const SHOW_WINDOW: &str = "Show window";
 /// The button beside [`OWN_WINDOW_NOTE`] that closes the window.
 pub const BRING_BACK: &str = "Bring it back";
 
-/// The first size of a window with a workflow or a diff, in points.
+/// The first size of a window with a workflow, the session map or a diff, in points.
 const LARGE: Vec2 = Vec2::new(900.0, 700.0);
 
 /// The first size of the other windows, in points.
@@ -416,7 +416,9 @@ impl PanelWindows {
     pub fn builder(&self, key: &WindowKey, title: &str, frame: &Frame) -> Option<ViewportBuilder> {
         let window = self.windows.iter().find(|window| window.key == *key)?;
         let (size, least) = match key {
-            WindowKey::Panel(PaneId::Workflow | PaneId::Diff) => (LARGE, LEAST),
+            WindowKey::Panel(PaneId::Workflow | PaneId::SessionMap | PaneId::Diff) => {
+                (LARGE, LEAST)
+            }
             WindowKey::Panel(_) => (SMALL, LEAST),
             WindowKey::Session(_) => (SESSION, LEAST_SESSION),
         };

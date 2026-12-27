@@ -34,8 +34,9 @@ pub(super) struct View {
     columns: usize,
     /// The part of the map that is shown.
     pub scene: Rect,
-    /// The size of the pane.
-    pane: Vec2,
+    /// The size of the pane; `None` until it is known. A window can have none at
+    /// first, and that is a size too.
+    pane: Option<Vec2>,
     /// The area of the pane in which the map is shown, from its corner.
     area: Rect,
     /// Whether nobody has moved the view since it was fitted.
@@ -82,7 +83,7 @@ impl View {
             layout: Arc::new(lay_out(snapshot, columns)),
             columns,
             scene: Rect::ZERO,
-            pane: Vec2::ZERO,
+            pane: None,
             area: Rect::ZERO,
             is_fitted: true,
             is_settling: false,
@@ -151,7 +152,7 @@ impl View {
             (area.min - pane.min).to_pos2(),
             area.size().max(Vec2::splat(1.0)),
         );
-        let is_resized = self.pane != pane.size();
+        let is_resized = self.pane != Some(pane.size());
         if fit || (self.is_fitted && (is_resized || (self.is_settling && self.area != area))) {
             self.fit(area.size(), ctx, moment);
         } else if self.area != area {
@@ -168,7 +169,7 @@ impl View {
             ctx.request_repaint();
         }
         self.is_settling = is_resized;
-        self.pane = pane.size();
+        self.pane = Some(pane.size());
         self.area = area;
     }
 

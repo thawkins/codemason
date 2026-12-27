@@ -290,6 +290,13 @@ impl FakeWindows {
         self.windows.lock().open.keys().copied().collect()
     }
 
+    /// What draws the deferred window `id`, for a picture of it.
+    #[allow(dead_code)]
+    pub fn drawing(&self, id: ViewportId) -> Arc<egui::DeferredViewportUiCallback> {
+        let windows = self.windows.lock();
+        Arc::clone(&windows.deferred.get(&id).expect("the window is open").draw)
+    }
+
     /// The title that window `id` was last drawn with.
     #[track_caller]
     pub fn title(&self, id: ViewportId) -> String {

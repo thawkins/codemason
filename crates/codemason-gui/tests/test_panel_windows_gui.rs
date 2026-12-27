@@ -142,12 +142,12 @@ fn a_restart_has_every_tab_back() {
     // In the default layout, and where the person has put the workflow.
     for layout in [default_layout(), beside()] {
         let mut rig = rig_with(&layout);
-        let torn = [PaneId::Workflow, PaneId::Log];
+        let torn = [PaneId::Workflow, PaneId::SessionMap, PaneId::Log];
         let places = torn.map(|pane| rig.place_of(pane));
         for pane in torn {
             rig.tear_off(pane);
         }
-        assert_eq!(rig.windows.open().len(), 2);
+        assert_eq!(rig.windows.open().len(), torn.len());
         // Only what was saved with the windows open counts.
         std::fs::remove_file(layout_file(rig.dir.path())).expect("remove");
         rig.tear_off(PaneId::Tasks);

@@ -20,18 +20,19 @@ use craft_window::policy::Frame;
 use egui::{Align2, Event, Sense, ViewportBuilder, ViewportCommand, ViewportId};
 
 use super::Shell;
+use super::actions::pane_to_show;
 use super::input::KeysFrom;
 use super::main_requests::MainCall;
 use crate::dialogs;
 use crate::dock::{self, PaneId};
 use crate::dock_tabs;
 use crate::keys::{Focus, take_keyboard_input};
-use crate::metrics::text_size;
+use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 use crate::panel_windows::{TearOff, WindowKey, forget_old_focus};
 use crate::panels::workflow_tab::{keyboard, workflow_tab_ui};
 use crate::panels::{
-    autofix, context, diff, log, memory, prompt, sessions, tasks, workflow_editor,
+    autofix, context, diff, log, memory, prompt, session_map, sessions, tasks, workflow_editor,
 };
 use crate::platform::clipboard;
 use crate::ribbon::window_strip_ui;
@@ -390,8 +391,10 @@ impl Shell {
             });
             if is_done {
                 ctx.request_repaint_of(ViewportId::ROOT);
-            } else if action == "view.workflow" && self.windows.has_pane(PaneId::Workflow) {
-                self.go_to_tab(ctx, PaneId::Workflow);
+            } else if let Some(pane) =
+                pane_to_show(&action).filter(|pane| self.windows.has_pane(*pane))
+            {
+                self.go_to_tab(ctx, pane);
             } else {
                 self.window_actions.push(action);
             }
@@ -443,11 +446,19 @@ impl Shell {
         }
         self.note_focused_window(&ctx);
         let is_first = ctx.cumulative_pass_nr() == 0;
-        let title = self.title_of(key);
+        let mut title = self.title_of(key);
         match key {
             WindowKey::Panel(pane) => {
                 self.panel_window_ui(ui, *pane, &title, &palette);
                 self.run_dialog_keys(&ctx);
+                // What the pane has just read can change its title, and the main
+                // window, which gives it otherwise, may not be drawn for a while.
+                let now = self.title_of(key);
+                if now != title {
+                    title = now;
+                    self.windows.retitle(&ctx, key, &title);
+                    ctx.request_repaint();
+                }
             }
             WindowKey::Session(id) => self.session_window_ui(ui, id, &title, &palette),
         }
@@ -704,6 +715,12 @@ pub(super) fn panel_body(ui: &mut egui::Ui, app: &mut App, pane: PaneId, palette
         PaneId::Log => log::log_ui(ui, app, palette),
         PaneId::Tasks => tasks::tasks_ui(ui, app, palette),
         PaneId::Memory => memory::memory_ui(ui, app, palette),
+        PaneId::SessionMap => {
+            // The map draws up to the edges of its ui, and those are lines here.
+            let margin = egui::Margin::symmetric(space::SM as i8, 0);
+            let frame = egui::Frame::NONE.inner_margin(margin);
+            frame.show(ui, |ui| session_map::session_map_ui(ui, app, palette));
+        }
         PaneId::Messages | PaneId::Prompt | PaneId::Sessions | PaneId::Queue => {
             tracing::debug!(?pane, "the pane is only drawn in the dock");
         }
@@ -711,7 +728,8 @@ pub(super) fn panel_body(ui: &mut egui::Ui, app: &mut App, pane: PaneId, palette
 }
 
 /// The title of a pane's tab, and of its window: its name with what it holds
-/// (`Context (42%)`, `Auto-fix (2)`, `Tasks (4)`, `Memory (12)`) or with what
+/// (`Context (42%)`, `Auto-fix (2)`, `Tasks (4)`, `Memory (12)`,
+/// `Session map (3 waiting)`) or with what
 /// waits for a person, as the tab can be covered by another one.
 ///
 /// # Arguments
@@ -727,6 +745,7 @@ pub(super) fn tab_title(app: &mut App, pane: PaneId, is_transcript_covered: bool
         PaneId::Autofix => return autofix::tab_title(app),
         PaneId::Tasks => return tasks::tab_title(app),
         PaneId::Memory => return memory::tab_title(app),
+        PaneId::SessionMap => return session_map::tab_title(app),
         PaneId::Messages => {
             let asks =
                 !app.session.questions.is_empty() || app.session.plan_approval_pending.is_some();

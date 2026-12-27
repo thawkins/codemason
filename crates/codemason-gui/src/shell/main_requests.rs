@@ -8,7 +8,7 @@ use codemason_app_core::app::MainOutcome;
 use egui::ViewportId;
 
 use super::Shell;
-use super::actions::pane_to_tear_off;
+use super::actions::{pane_to_show, pane_to_tear_off};
 use crate::dialogs;
 use crate::dock::PaneId;
 
@@ -99,10 +99,7 @@ impl Shell {
         self.follow_workflow_request(ctx);
         while let Some(action) = self.app.take_frontend_action() {
             self.run_action(ctx, &action);
-            let pane = match action.as_str() {
-                "view.workflow" => Some(PaneId::Workflow),
-                action => pane_to_tear_off(action),
-            };
+            let pane = pane_to_show(&action).or_else(|| pane_to_tear_off(&action));
             is_in_window |= pane.is_some_and(|pane| self.windows.has_pane(pane));
         }
         is_in_window

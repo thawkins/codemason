@@ -76,7 +76,7 @@ fn focus_prompt(rig: &mut Rig) {
 
 #[test]
 fn the_menu_moves_a_tab_out() {
-    for pane in [PaneId::Workflow, PaneId::Diff] {
+    for pane in [PaneId::Workflow, PaneId::SessionMap, PaneId::Diff] {
         let mut rig = rig();
         right_click(&mut rig, pane);
         let entry = rig.harness.get_by_label(MOVE_TO_WINDOW).rect();
@@ -420,7 +420,7 @@ fn has_drag_label(rig: &Rig) -> bool {
 
 #[test]
 fn a_drop_outside_opens_a_window() {
-    for pane in [PaneId::Workflow, PaneId::Log] {
+    for pane in [PaneId::Workflow, PaneId::SessionMap, PaneId::Log] {
         let mut rig = rig();
         let root = rig.harness.input_mut().viewports.entry(ViewportId::ROOT);
         let screen = egui::Rect::from_min_size(pos2(500.0, 200.0), vec2(1400.0, 900.0));
@@ -446,7 +446,7 @@ fn a_drop_outside_opens_a_window() {
 
 #[test]
 fn leaving_the_window_opens_one() {
-    for pane in [PaneId::Workflow, PaneId::Log] {
+    for pane in [PaneId::Workflow, PaneId::SessionMap, PaneId::Log] {
         let mut rig = rig();
         // The release is never seen.
         drag(&mut rig, pane, pos2(2.0, 40.0));

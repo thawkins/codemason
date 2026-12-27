@@ -4,6 +4,8 @@
 //!
 //! The scenes and helpers are those of `test_session_map_gui`.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -545,4 +547,38 @@ async fn the_strip_has_its_columns_in_every_theme() {
     let expected = columns(palette);
     assert_eq!(expected[2].0, "CI failed");
     assert_eq!(columns(plain), expected);
+}
+
+/// A window can have no size at first, as on Windows while it is minimized.
+#[tokio::test]
+async fn a_pane_without_a_size_does_not_break_the_map() {
+    let full = vec2(1400.0, 1000.0);
+    let sessions = || map(vec![session("s", Work::Working)], Vec::new());
+    let of_size = |first: Vec2| {
+        let (temp, mut app) = app_with(&[]);
+        app.session_map.snapshot = Some(Arc::new(sessions()));
+        app.session_map.read_at = Some(Instant::now() + Duration::from_secs(3600));
+        let palette = support_material::palette();
+        let size = Rc::new(Cell::new(first));
+        let shown = Rc::clone(&size);
+        let mut harness = support_material::builder().with_size(full).build_ui_state(
+            move |ui, app: &mut App| {
+                let pane = Rect::from_min_size(Pos2::ZERO, shown.get());
+                let pane = egui::UiBuilder::new().max_rect(pane);
+                ui.scope_builder(pane, |ui| session_map_ui(ui, app, &palette));
+            },
+            app,
+        );
+        harness.run_steps(3);
+        size.set(full);
+        harness.run_steps(8);
+        (temp, harness)
+    };
+    let (_temp, wanted) = of_size(full);
+    let wanted = place(&wanted, "s, working");
+    for first in [Vec2::ZERO, vec2(0.0, 600.0), vec2(600.0, 0.0)] {
+        let (_temp, harness) = of_size(first);
+        let card = place(&harness, "s, working");
+        assert_eq!(card, wanted, "first {first}: it is fitted by itself");
+    }
 }

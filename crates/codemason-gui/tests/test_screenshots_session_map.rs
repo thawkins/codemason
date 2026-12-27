@@ -1,5 +1,6 @@
 //! Pictures of the session map: the scene of the design's mockup, an empty map,
-//! and a hundred sessions after `Fit` (see `screenshots.rs`).
+//! a hundred sessions after `Fit`, and the map in the app, as a tab and in its own
+//! window (see `screenshots.rs`).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,9 +12,16 @@ use codemason_app_core::session_map::{
     Counts, Filters, LoopEnd, MapAgent, MapEvent, MapLoop, MapProject, MapRequest, MapSession,
     MapSpec, Outcome, RequestStatus, Snapshot, SpecRunState, Work, snapshot,
 };
+use codemason_app_core::theme_tokens::ThemeSelection;
+use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
+use codemason_gui::panel_windows::{TearOff, viewport_id};
 use codemason_gui::panels::session_map::session_map_ui;
+use codemason_gui::{SharedShell, Shell};
 use codemason_storage::{RequestKey, SessionRequest};
+use craft_ui::docking::Action;
+use craft_window::policy::{CaptionFamily, Captions, Frame};
 use egui::vec2;
+use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
 use crate::screenshots::{Theme, picture};
@@ -497,4 +505,111 @@ async fn session_map_coverage() {
         |harness| harness.run_steps(4),
     );
     keep(&path);
+}
+
+/// Draws the app with the map of the mockup as the tab in front, or in a window of its
+/// own, and has `draw` make a picture of it. The app draws its own title bars.
+fn in_the_app(
+    size: egui::Vec2,
+    has_window: bool,
+    draw: impl FnOnce(&mut Harness<'static, SharedShell>, &support::windows::FakeWindows),
+) {
+    let _config = support::scratch_global_config("{}");
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let _enter = runtime.enter();
+    let scratch = support::Scratch::new();
+    let mut app = app_with(mockup());
+    app.cwd_path = scratch.dir().to_path_buf();
+    app.cwd = "~/codemason".to_string();
+    add_events(&mut app);
+    app.sidebar.visible = true;
+    app.theme = ThemeSelection::Named("document-dark".to_string());
+    let mut layout = default_layout();
+    let panel = PaneId::SessionMap;
+    layout.apply(Action::Activate { panel }).expect("in front");
+    let file = scratch.dir().join("gui-layout.json");
+    save_dock(&file, &layout, &HiddenPanes::new()).expect("layout");
+    let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
+    let captions = Captions {
+        family: CaptionFamily::Generic,
+        layout: craft_window::Layout {
+            left: Vec::new(),
+            right: vec![
+                craft_window::Button::Minimize,
+                craft_window::Button::Maximize,
+                craft_window::Button::Close,
+            ],
+        },
+    };
+    let shell = Shell::new(app)
+        .with_layout_file(file)
+        .with_title_bar(Frame::Integrated(captions))
+        .with_sources(events, logs, runtime.handle().clone());
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_pixels_per_point(2.0)
+        .allow_missing_glyphs()
+        .with_context_setup(|ctx| {
+            // As the app's window does it (`main_thread`).
+            codemason_gui::fonts::install(ctx, craft_ui::fonts::SystemFonts::AfterCraft);
+        })
+        .wgpu()
+        .build_ui_state(
+            |ui, shell: &mut SharedShell| shell.update(ui),
+            SharedShell::new(shell),
+        );
+    let windows = support::windows::FakeWindows::install(&harness.ctx);
+    harness.run_steps(8);
+    if has_window {
+        let pointer = None;
+        let tear = TearOff {
+            pane: panel,
+            pointer,
+        };
+        let ctx = harness.ctx.clone();
+        let shell = harness.state().shell();
+        shell.borrow_mut().tear_off(&ctx, tear);
+        harness.run_steps(4);
+    }
+    harness.event(egui::Event::PointerGone);
+    harness.run_steps(8);
+    draw(&mut harness, &windows);
+}
+
+#[test]
+fn session_map_tab() {
+    for (name, size) in [
+        ("session-map-tab-dark.png", vec2(1400.0, 900.0)),
+        (
+            "session-map-tab-first-size-dark.png",
+            crate::screenshots::NORMAL,
+        ),
+    ] {
+        in_the_app(size, false, |harness, _| {
+            let image = harness.render().expect("the window is rendered");
+            let path = crate::test_temp_root().join(name);
+            image.save(&path).expect("the picture is written");
+            keep(&path);
+            std::fs::remove_file(&path).expect("it was copied");
+        });
+    }
+}
+
+#[test]
+fn session_map_window() {
+    in_the_app(vec2(1400.0, 900.0), true, |harness, windows| {
+        let window = windows.drawing(viewport_id(PaneId::SessionMap));
+        let size = vec2(900.0, 700.0);
+        let draw = move |ui: &mut egui::Ui, _: &_| window(ui);
+        let path = picture(6, "session-map-window", size, Theme::Dark, draw, |window| {
+            window.run_steps(8);
+        });
+        keep(&path);
+        // The main window meanwhile.
+        let image = harness.render().expect("the window is rendered");
+        let folder = crate::test_temp_root().join("session-map-shots");
+        let path = folder.join("session-map-window-main-dark.png");
+        image.save(path).expect("the picture is written");
+    });
 }
