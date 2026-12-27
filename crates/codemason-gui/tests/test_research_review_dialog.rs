@@ -1151,7 +1151,7 @@ fn test_esc_does_not_stop_the_run() {
 #[test]
 fn test_it_does_not_take_the_keyboard_from_a_message_being_typed() {
     let (_runtime, mut harness) = shell();
-    let prompt = codemason_gui::panels::prompt::prompt_id();
+    let prompt = codemason_gui::panels::prompt::prompt_id(&harness.ctx);
     harness.ctx.memory_mut(|m| m.request_focus(prompt));
     harness.run_steps(2);
     let write = |harness: &mut Harness<'static, Shell>, text: &str| {

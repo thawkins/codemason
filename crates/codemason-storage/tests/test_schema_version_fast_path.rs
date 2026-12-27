@@ -344,3 +344,68 @@ fn test_a_version_30_database_gains_the_map_columns() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A version-31 database, which has the jobs created in the app but nothing of
+/// the session map, gains what the map stores and keeps its jobs and their
+/// sessions. A version-30 one, which has neither, gains both.
+#[test]
+fn test_a_version_31_database_gains_the_map_columns_and_keeps_its_jobs() {
+    use codemason_storage::{AppJob, SessionKind};
+
+    let job = |id: &str| {
+        AppJob::new(
+            id.into(),
+            "general".into(),
+            "check the tides".into(),
+            "/nonexistent/p".into(),
+            "every 1h",
+            chrono::DateTime::from_timestamp(1_800_000_000, 0).expect("time"),
+        )
+        .expect("job")
+    };
+    for version in ["30", "31"] {
+        let dir = crate::test_temp_dir().expect("temp dir");
+        let path = dir.path().join("codemason.db");
+        {
+            let storage = Storage::open(&path).expect("first open");
+            storage
+                .create_session("src", "/nonexistent/p")
+                .expect("session");
+            storage
+                .create_session_with("tides", "/nonexistent/p", None, SessionKind::Scheduled)
+                .expect("session of the job");
+            assert!(storage.insert_app_job(&job("tides")).expect("insert"));
+            let guard = storage.conn_lock_for_test().expect("lock");
+            guard
+                .execute_batch(&format!(
+                    "ALTER TABLE sessions DROP COLUMN forked_from;
+                     ALTER TABLE session_request_history DROP COLUMN base_branch;
+                     DROP TABLE session_run_ends;
+                     UPDATE settings SET value = '{version}' WHERE key = 'schema_version';"
+                ))
+                .expect("rewind to the shape of main");
+            if version == "30" {
+                guard
+                    .execute_batch("DROP TABLE scheduled_jobs;")
+                    .expect("no jobs yet");
+            }
+        }
+
+        let storage = Storage::open(&path).expect("reopen");
+        assert_eq!(
+            storage.get_setting("schema_version").expect("setting"),
+            Some(SCHEMA_VERSION.to_string()),
+            "{version}"
+        );
+        storage.fork_session("src", "copy", "copy").expect("fork");
+        assert_eq!(storage.session_forks().expect("forks")["copy"], "src");
+        assert!(storage.request_bases().expect("bases").is_empty());
+        assert_eq!(storage.run_ends().expect("ends"), []);
+        storage.delete_session("src").expect("delete");
+        let kept = storage.app_job("tides").expect("jobs");
+        assert_eq!(kept.is_some(), version == "31", "{version}");
+        let sessions = storage.scheduled_session_ids().expect("ids");
+        assert!(sessions.contains("tides"), "{version}: its session stays");
+        assert!(storage.insert_app_job(&job("new")).expect("insert"));
+    }
+}

@@ -1177,7 +1177,6 @@ fn a_command_that_fills_the_prompt_gets_the_keyboard() {
 
 #[test]
 fn a_dialog_that_focuses_the_prompt_as_it_closes_gives_it_the_keyboard() {
-    let prompt = codemason_gui::panels::prompt::prompt_id();
     let palette = palette("document-light");
     let app = open_document();
     // The window's prompt cannot be used while a dialog is open, and egui drops
@@ -1187,12 +1186,14 @@ fn a_dialog_that_focuses_the_prompt_as_it_closes_gives_it_the_keyboard() {
         .build_ui_state(
             move |ui, app: &mut App| {
                 let label = ui.label("Prompt");
+                let prompt = codemason_gui::panels::prompt::prompt_id(ui.ctx());
                 ui.add(egui::TextEdit::singleline(&mut String::new()).id(prompt))
                     .labelled_by(label.id);
                 workflow_editor_ui(ui, app, &palette);
             },
             app,
         );
+    let prompt = codemason_gui::panels::prompt::prompt_id(&harness.ctx);
     let focused = |harness: &Harness<'_, App>| harness.ctx.memory(|m| m.focused());
     harness.run_steps(3);
     for leads_to_prompt in [false, true] {

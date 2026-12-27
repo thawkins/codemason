@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use codemason_agent::backend::BackendRegistry;
 use codemason_config::ExecutionBackendKind;
+use codemason_storage::SessionKind;
 
 use crate::app::state::{App, LogLevel};
 
@@ -242,6 +243,20 @@ impl App {
         codemason_config::job_sandbox(&stored).map(str::to_string)
     }
 
+    /// Whether the focused session is the one a scheduled job of the app runs in.
+    fn is_scheduled_job_session(&self) -> bool {
+        let Some(id) = self.session.session_id.as_deref() else {
+            return false;
+        };
+        match self.storage.session_kind(id) {
+            Ok(kind) => kind == Some(SessionKind::Scheduled),
+            Err(e) => {
+                tracing::warn!(error = %e, "session kind not read");
+                false
+            }
+        }
+    }
+
     /// Dismiss the `/backend` panel (`Esc`).
     pub fn close_backend_panel(&mut self) {
         self.backend_panel = None;
@@ -372,6 +387,17 @@ impl App {
                  `{backend}` and stays there; nothing was changed."
             ));
             self.status = "backend: set by the job".to_string();
+            return;
+        }
+        // Each run sets the session of a scheduled job to the backend of its
+        // project, so a sandbox chosen here would be gone at the next run.
+        if self.is_scheduled_job_session() {
+            self.append_assistant_text(
+                "From: /backend\n[warn] This session belongs to a scheduled job, whose runs use \
+                 the backend of the project; nothing was changed. Use `/project backend` to \
+                 change it.",
+            );
+            self.status = "backend: set by the project".to_string();
             return;
         }
         // A session created in a project with its own backend keeps that

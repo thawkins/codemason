@@ -750,6 +750,13 @@ fn test_autofix_panel_card_shows_auto_merge() {
     assert!(!description.contains(AUTOMERGE_FACT), "{description}");
 }
 
+/// A time of the last read that keeps the pane from reading its rows again
+/// during a test, also when a busy machine draws a frame slower than the two
+/// seconds between two reads.
+fn refresh_held_off() -> Option<std::time::Instant> {
+    std::time::Instant::now().checked_add(std::time::Duration::from_secs(3600))
+}
+
 /// Right-click on `pos`: press the secondary button, then release it a frame
 /// later. egui only registers a click when the release lands within its click
 /// window of the press, so the gap between the two is one step, not several.
@@ -932,7 +939,7 @@ fn test_autofix_panel_card_menu_stays_with_its_request_when_cards_reorder() {
             .expect("PR #1 is listed");
         let destination = rows.len() - 1;
         rows.swap(at, destination);
-        app.autofix_panel_read_at = Some(std::time::Instant::now());
+        app.autofix_panel_read_at = refresh_held_off();
     }
     rig.harness.run_steps(2);
     assert!(
@@ -1656,14 +1663,14 @@ fn test_autofix_panel_states_a_read_it_could_not_make() {
     rig.harness.get_by_label_contains(EMPTY_TEXT);
 
     // The next read fails. The housekeeping pass would re-read and succeed, so
-    // the read is pinned as just done: the pane is drawing an unreadable view,
+    // the next read is held off: the pane is drawing an unreadable view,
     // which is what this test is about.
     let app = rig.harness.state_mut().app_mut();
     app.autofix_panel = AutofixPanelView::unreadable(
         AutofixWatcherView::default(),
         "database is locked".to_string(),
     );
-    app.autofix_panel_read_at = Some(std::time::Instant::now());
+    app.autofix_panel_read_at = refresh_held_off();
     rig.harness.run_steps(2);
 
     rig.harness.get_by_label_contains(READ_ERROR_TEXT);

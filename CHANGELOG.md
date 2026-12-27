@@ -4,6 +4,11 @@
 
 ### Added
 
+- Claude Code project setup for contributors, in `.claude/`: a hook that runs `rustfmt`
+  on each edited `.rs` file, a hook that blocks hand edits to `Cargo.lock` and `.env`
+  files and `git checkout` used to rewind files, a `/guards` skill that runs the format,
+  guard and clippy checks for a branch, and a `/push-remote` skill for the documented
+  push and release steps. The hooks need `python3` and `jq`.
 - Kubernetes backend: a session's tools can run in a pod on a cluster you name, with a
   volume that keeps its files. Set `context` and `namespace` in the new `kubernetes`
   block of a `backends` entry and select it with `/backend`, for a project or for a
@@ -27,7 +32,7 @@
   Runs are stored in the session database, so they survive a restart. Run them
   with `/workflow [list]|show|validate|run|runs|status|approve|reject|cancel|resume`
   in the app or `cdmn workflow ...` in a shell. Only a person can approve, from
-  the app or a real terminal, and there is no timeout. `cdmn workflow` exits
+  the app or a terminal they opened, and there is no timeout. `cdmn workflow` exits
   with 0 (completed), 1 (failed or cancelled), 2 (usage or validation error),
   3 (waiting for approval) or 130 (Ctrl+C). Agent steps can edit files and run
   commands without asking, as every sub-agent does; command steps ask in the
@@ -177,6 +182,21 @@
   another window goes into the prompt. The windows are not opened again after a restart.
   They go on while the main window is minimized.
   See SPEC.md section 6.1d and "Tabs in windows of their own" in GUI-QUICKSTART.md.
+- Sessions in windows of their own: put several sessions side by side, on several
+  monitors, and work in each. Select a session and drag its `Transcript` tab out, or use
+  `Move to own window` in the tab's right-click menu, or `Move Transcript to Own Window`
+  in the command palette. The window has the transcript, the queue, a full prompt and a
+  short status line. The main window goes on with the other sessions, and for this one it
+  offers `Show window` and `Bring it back`. Closing the window keeps the session, its
+  draft, attachments and queue. The windows are not opened again after a restart. See
+  SPEC.md section 6.1e and "Sessions in windows of their own" in GUI-QUICKSTART.md.
+- A session in a window of its own asks its questions there, such as a permission
+  request, and only that window waits. Its title then ends with `(answer needed)`, also
+  while the window is minimized. A dialog, such as the model picker, opens in the window
+  where you asked for it; the other windows are dimmed and name that window.
+- Drop files and folders from your file manager on the main window or on the window of a
+  session. An image is attached to the next message, and anything else is mentioned with
+  `@`.
 - Workflow tab: watch a workflow run as a graph while it happens. Open it with
   `/workflow view [run]` (also while the model is answering) or `Show Workflow
   Run` in the command palette. It shows each step's state, question, reason,
@@ -216,6 +236,41 @@
 
 ### Changed
 
+- `/editor` locks only the prompt of its session, so you can write in another one
+  meanwhile. One editor can be open at a time; a second `/editor` says so.
+- **Old scheduled jobs are deleted.** At the first start, codemason deletes every job
+  made with `/cron`, the Cron dialog, the `cron_*` tools or `/research schedule`,
+  and their sessions, scheduled research updates included, and `/cron log` no longer
+  shows their earlier runs. Archived sessions of these jobs are deleted too. **This
+  cannot be undone, and nothing is carried over.** Before you upgrade, run
+  `/cron list` and `/cron detail <name>` in the old version and copy what you want to
+  keep; afterwards create the jobs again. Close every running codemason (app,
+  `cdmn serve`) before you start the new version. Log and loop-state files stay on
+  disk, and `log/cron-*.jsonl` is no longer written.
+- Jobs made in the app run on the same engine as automations. Each runs in the
+  project it was added in, under the app and under `cdmn serve`, also with no window
+  open. A due time starts one run however many of them are open, and a time missed
+  while none was is made up for by one run. A job name is unique over all projects.
+  Its runs use the backend of the project, so `/backend` is refused in a job's
+  session: use `/project backend`.
+- A job whose run was interrupted and waits to be resumed now skips its next
+  scheduled time. It used to start a new run.
+- To stop a job, pause it. A paused repeating job does not start when resumed, and a
+  one-shot that has run or whose time has passed must be added again.
+- `/cron log` shows for each run when it started, what started it, how it ended and
+  why it failed or was skipped.
+- HTTP: `POST /auto/{id}` and `POST /automation/{id}/run` answer `200` instead of `202`
+  when a run has started. The OpenAPI document now names the four fields they send:
+  `run_id`, `job_id`, `trigger` and `backend`. Change a script that checks for `202`.
+- The project menu has **Delete project** instead of **Delete all sessions**. It asks
+  first, and a second time when the project has active sessions, which are deleted with
+  it, as are its archived sessions and its scheduled runs (`/cron`). The dialog lists
+  everything that is deleted by name, and what stays: the project's folder, the worktrees
+  of its sessions, the run history, Docker and Podman volumes, copies on a remote server
+  and workflow sessions. Files of its sessions on Kubernetes are deleted after
+  `keep_workspace_days`, also those left there by a session that was moved to another
+  backend, and the dialog says so. It is refused while one of the sessions or scheduled
+  runs is running, and for the only project in the list.
 - README.md is a short presentation of codemason with new screenshots of the current
   window. The detail it repeated is in QUICKSTART.md, SPEC.md and `docs/howtos/`. The
   pictures are drawn from made-up content by `test_screenshots_readme.rs`, so they can
@@ -234,8 +289,8 @@
   nothing, and are gone from the help, completion and the Create screen.
 - **Old automation runs are deleted.** At the first start of this version, the run
   history of automations and the sessions of those runs, archived ones included, are
-  removed and cannot be brought back. All other sessions stay, and so do the
-  automations in your config.
+  removed and cannot be brought back. Apart from the sessions of scheduled jobs
+  (above), all other sessions stay, and so do the automations in your config.
   - Close every older app and server before the first start. An older one that is
     still open can no longer record automation runs, and an older version that opens
     the database again creates the old table again. It also has its own schedule, so it
@@ -350,6 +405,43 @@
   wake-ups are queued. The turn goes on and the status bar says why.
 - Stopping a turn of an external ACP agent ends it as cancelled, like any other turn, and
   no longer reports an error. `/resume` continues it.
+- What you choose in a file dialog goes to the session that asked for it, also when you
+  select another one before you choose. It went to the one that was selected then. If the
+  session was closed, nothing is attached and the log names the files.
+- A permission request that waited in a session you were not looking at is no longer
+  answered by a key that you happen to press when it appears. The half second in which it
+  takes no answer now starts when you first see it, not when it arrived.
+- A dialog that is about a session, such as the model picker or the question whether to
+  clear the memory, closes when another session is selected under it. It would have
+  changed that one.
+- When you close a session while its prompt is in the external editor, the file with the
+  text is kept and the log names it.
+- Research: `/research search` finds an edit that was made in the same instant in which
+  the index was written.
+- Creating an initiative with an id that another project already uses says so and asks for
+  a different id. It showed a raw database error.
+- `cdmn workflow approve` and `reject` also refuse when codemason started the shell they
+  run in. An agent's shell could approve a waiting step by borrowing your terminal or by
+  making one of its own. A terminal opened from codemason is usually refused too: decide
+  in the app, or in a terminal you opened yourself. On Linux and macOS they also refuse
+  outside the foreground of the terminal, which stops a command that an agent's shell left
+  in the background. A program that detaches itself from codemason and makes a terminal of
+  its own still gets past this (#299).
+- A second Ctrl+C in `cdmn workflow` also ends the programs of the running command step.
+  They went on after codemason had exited (#308).
+- Windows: Ctrl+C in `cdmn workflow` no longer reaches the programs of a step, which could
+  store the step as failed instead of interrupted (#307).
+- A double click no longer answers a question it has just brought up. The second click
+  could confirm it unread: a double click on a scheduled run's **Delete** deleted the run.
+  It applies to deleting a session, agent, memory, scheduled run or research, clearing the
+  memory, the queue or a stored credential, pruning, forced team cleanup, rolling back and
+  discarding a memory edit.
+- The empty Sandboxes dialog says when a session gets a sandbox, and no longer says that
+  there are none when those of another installation are only hidden.
+- The Context panel, its tab and the status bar show the window of the model you picked.
+  For a model that is not in the built-in list, such as a discovered one, they could show
+  the window of the agent's default model or of the model picked before. When the size is
+  not known, the panel now says `unknown`.
 - What a command reports goes to the session it was started in, also when you selected
   another one meanwhile. It applies to `/new`, `/spec govcreate`, `/bench run`,
   `/websearch`, `/codeindex`, `/github login`, plugin and connector installs, sub-agents
@@ -381,6 +473,17 @@
 - `/github login` opens the dialog of a login that still runs again, after you closed it
   with `Esc`. The end of a login closes only its own dialog, and no longer another setup
   dialog with what you typed in it. The same goes for the check of a GitLab token.
+- The queue of a session that is selected after its turn has ended goes on by itself when
+  its next entry is a command. It could wait until something else woke the app.
+- A queued `/session switch` no longer puts the draft of one session into another.
+- `/session new --branch` gives the new session the model and agent of the session you
+  asked in, also when you select another one while the worktree is made. When it fails,
+  that session says so. Both went by the session that was selected at the end.
+- An answer that you began to type in a question, such as a password, is forgotten when
+  the question is over or its session is closed. It stayed in memory.
+- The `@` menu reads a folder when you open it, and not again at every key.
+- `/reload skills` also refreshes the skills in the `/` menu, and a broken agent file is
+  reported once when you select a session in another folder, not twice.
 - In a session whose tools run in a sandbox (Docker, Podman or Kubernetes), the agent can
   ask you a question again: `AskUserQuestion` was refused there. Every other tool without
   a sandbox version is still refused.
@@ -390,8 +493,10 @@
 - `/prompt` and the Context panel show the prompt of the session's own backend. For a
   session with a backend of its own they described the general setting, such as your
   project folder while the tools ran in a sandbox. When that backend is no longer
-  usable, `/prompt` says so. Before the first message of a new session, the panel uses
-  the backend of the project.
+  usable, `/prompt` says so. While no session is open, such as after one could not be
+  created or loaded, the panel uses the backend of the project.
+- The window no longer draws two frames at once when background work falls due while it is
+  being drawn. It wakes a millisecond later instead.
 - `Bash` results from a Docker or Podman container whose `sh` is `dash`, such as Debian,
   no longer end with `[stderr] Terminated` after a command that worked.
 - With `--log-level debug`, `trace` or `all` the log no longer contains the address of an
@@ -683,6 +788,11 @@
   it; a finished initiative is closed, which keeps its history.
 - Removed the unused parts of the system-prompt cache from `codemason-agent`.
   Nothing in the app called them, so prompts are unchanged.
+- Removed four unused helpers: `SessionProcessor::announce_instruction_files`,
+  `history::detect_incomplete_file_task` and `file_ops::ConcurrentFileReader`
+  from `codemason-agent`, with its `num_cpus` dependency, and
+  `ActivityLog::run_last_activity` from `codemason-storage`. Nothing in the app
+  called them, so nothing behaves differently.
 
 ### Security
 

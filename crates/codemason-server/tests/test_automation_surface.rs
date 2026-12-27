@@ -197,7 +197,7 @@ async fn a_second_manual_run_answers_409() {
     assert_eq!(runs.as_array().map(Vec::len), Some(1), "nothing started");
 
     let other = send(&app, "POST", "/automation/nightly/run").await;
-    assert_eq!(other.status(), StatusCode::ACCEPTED);
+    assert_eq!(other.status(), StatusCode::OK);
     assert_eq!(body_json(other).await["job_id"], "nightly");
 }
 
@@ -359,17 +359,63 @@ async fn webhook_ingress_enqueues_a_run() {
     let _secret = SecretEnv::set(Some(WEBHOOK_SECRET));
     let bearer = format!("Bearer {WEBHOOK_SECRET}");
     let resp = post_on_issue(&[("Authorization", bearer.as_str())]).await;
-    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
     assert_eq!(body["job_id"], "on-issue");
     assert_eq!(body["trigger"], "webhook");
     assert_eq!(body["backend"], "local");
 }
 
+/// Asserts that the OpenAPI document gives `resp` as the only success answer of
+/// `POST <path>`, with the same fields.
+async fn assert_documented(path: &str, resp: axum::response::Response) {
+    let document = codemason_server::routes::openapi::document();
+    let responses = document["paths"][path]["post"]["responses"]
+        .as_object()
+        .expect("responses");
+    let successes: Vec<_> = responses.keys().filter(|s| s.starts_with('2')).collect();
+    assert_eq!(successes, [resp.status().as_str()], "{path}");
+    let schema = &responses[resp.status().as_str()]["content"]["application/json"]["schema"];
+    let name = schema["$ref"].as_str().expect("a named schema");
+    let name = name.trim_start_matches("#/components/schemas/");
+    let schema = &document["components"]["schemas"][name];
+
+    let body = body_json(resp).await;
+    let mut answered: Vec<_> = body.as_object().expect("an object").keys().collect();
+    let mut documented: Vec<_> = schema["properties"]
+        .as_object()
+        .expect("properties")
+        .keys()
+        .collect();
+    answered.sort();
+    documented.sort();
+    assert_eq!(answered, documented, "{path}");
+    let triggers = schema["properties"]["trigger"]["enum"].as_array();
+    assert!(triggers.expect("triggers").contains(&body["trigger"]));
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_document_describes_the_answer_to_a_started_run() {
+    let _secret = SecretEnv::set(Some(WEBHOOK_SECRET));
+    let bearer = format!("Bearer {WEBHOOK_SECRET}");
+    let by_webhook = post_on_issue(&[("Authorization", bearer.as_str())]).await;
+    assert_documented("/auto/{id}", by_webhook).await;
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/automation/on-issue/run")
+        .header("Authorization", "Bearer tok")
+        .body(Body::empty())
+        .unwrap();
+    let by_hand = router(automation_state("tok")).oneshot(request).await;
+    assert_documented("/automation/{id}/run", by_hand.expect("oneshot")).await;
+}
+
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn webhook_run_with_an_unknown_backend_is_recorded_as_failed() {
-    // FR-031, FR-033: the sender gets the usual 202, and the run history says
+    // FR-031, FR-033: the sender gets the usual 200, and the run history says
     // that the run was refused rather than moved to the host.
     let _secret = SecretEnv::set(Some(WEBHOOK_SECRET));
     let mut config = config_with_automations();
@@ -388,7 +434,7 @@ async fn webhook_run_with_an_unknown_backend_is_recorded_as_failed() {
         )
         .await
         .expect("oneshot");
-    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+    assert_eq!(accepted.status(), StatusCode::OK);
 
     let mut run = serde_json::Value::Null;
     for _ in 0..200 {
@@ -422,7 +468,7 @@ async fn webhook_ingress_accepts_a_valid_hmac_signature() {
     let _secret = SecretEnv::set(Some(WEBHOOK_SECRET));
     let signature = format!("sha256={WEBHOOK_BODY_HMAC}");
     let resp = post_on_issue(&[("X-Hub-Signature-256", signature.as_str())]).await;
-    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    assert_eq!(resp.status(), StatusCode::OK);
 }
 
 #[tokio::test]
@@ -488,7 +534,7 @@ async fn webhook_ingress_accepts_the_bearer_scheme_in_any_case() {
     for scheme in ["bearer", "BEARER", "BeArEr"] {
         let header = format!("{scheme} {WEBHOOK_SECRET}");
         let resp = post_on_issue(&[("Authorization", header.as_str())]).await;
-        assert_eq!(resp.status(), StatusCode::ACCEPTED, "scheme {scheme}");
+        assert_eq!(resp.status(), StatusCode::OK, "scheme {scheme}");
     }
     let wrong_case_secret = format!("Bearer {}", WEBHOOK_SECRET.to_uppercase());
     let resp = post_on_issue(&[("Authorization", wrong_case_secret.as_str())]).await;

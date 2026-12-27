@@ -79,7 +79,8 @@ pub enum MenuAction {
     Reset,
     /// Archive the session (same as `a`).
     Archive,
-    /// Delete the session after a confirmation (same as `D`).
+    /// Delete the session (same as `D`), the selection or the project after a
+    /// confirmation.
     Delete,
     /// Open the session's directory in a program (`Open in` submenu).
     Launch(OpenTarget),
@@ -678,13 +679,7 @@ fn project_items(app: &App, project_id: &str) -> Vec<MenuItem> {
             MenuAction::Archive,
             3,
         ),
-        item_if(
-            listed > 0,
-            &format!("Delete all sessions ({listed})"),
-            Some('d'),
-            MenuAction::Delete,
-            3,
-        ),
+        item("Delete project", Some('d'), MenuAction::Delete, 3),
     ]);
     items
 }
@@ -864,10 +859,7 @@ fn dispatch_project(app: &mut App, project_id: &str, action: MenuAction) -> Resu
             let ids = listed();
             app.archive_sessions_by_id(&ids)?;
         }
-        MenuAction::Delete => {
-            let ids = listed();
-            app.request_delete_sessions(ids, &project.name)?;
-        }
+        MenuAction::Delete => app.request_delete_project(project_id, &project.name)?,
         MenuAction::Launch(open) => {
             let dir = PathBuf::from(&project.worktree);
             app.open_directory_in(&dir, open)?;

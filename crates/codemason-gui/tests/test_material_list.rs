@@ -10,8 +10,8 @@ mod support_material;
 
 use codemason_gui::material::list::{
     DENSE_HEIGHT, ListColors, ONE_LINE_HEIGHT, ROOMY_HEIGHT, TABLE_INDENT, TWO_LINE_HEIGHT,
-    TableOption, dense_group_heading, dense_item_option, dense_table_option, list_item,
-    list_item_inked, table_lead_width,
+    TableOption, dense_detail_item, dense_group_heading, dense_item_option, dense_table_option,
+    list_item, list_item_inked, table_lead_width,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -318,4 +318,35 @@ fn test_material_dense_group_heading_is_one_row_high_with_its_label_and_ink() {
         (painted_x(harness.output(), heading) - node.rect().left() - 16.0).abs() < 0.5,
         "the heading is indented by the requested amount"
     );
+}
+
+#[test]
+fn test_material_dense_detail_item_keeps_its_detail_beside_a_long_headline() {
+    let palette = support_material::palette();
+    let long = "a headline that is much too long for the row ".repeat(3);
+    let long = long.trim().to_string();
+    let headline = long.clone();
+    let harness = support_material::builder()
+        .with_size(egui::vec2(300.0, 200.0))
+        .build_ui(move |ui| {
+            dense_detail_item(ui, &palette, 8.0, &headline, "paused");
+            dense_detail_item(ui, &palette, 8.0, "plain", "");
+        });
+    let name = format!("{long}  paused");
+    let row = harness.get_by_role_and_label(Role::ListItem, &name);
+    assert_eq!(row.rect().height(), DENSE_HEIGHT);
+    harness.get_by_role_and_label(Role::ListItem, "plain");
+    let ends = |text: &str| {
+        let shapes = &harness.output().shapes;
+        let found = shapes.iter().find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) if shape.galley.job.text == text => {
+                Some((shape.pos.x, shape.pos.x + shape.galley.size().x))
+            }
+            _ => None,
+        });
+        found.unwrap_or_else(|| panic!("{text} was not painted"))
+    };
+    let (headline, detail) = (ends(&long), ends("paused"));
+    assert!(headline.1 <= detail.0, "{headline:?} runs into {detail:?}");
+    assert!(detail.1 <= row.rect().right());
 }

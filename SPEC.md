@@ -2791,12 +2791,13 @@ space.
 
 **External editor.** `/editor` and the action `prompt.editor` (leader `e`)
 edit the prompt in `$VISUAL`, else `$EDITOR`
-(`external_editor::edit_in_external_editor`): the prompt is written to a
+(`external_editor::edit_prompt_file`): the prompt is written to a
 temporary file, the editor command runs through the shell with the file as
 its last argument, and the saved text (less one trailing newline) replaces the
-prompt of the session it was started in, focused or not. App-core locks the
-prompt meanwhile (`App::begin_external_edit` / `finish_external_edit`,
-`external_editor_open`): no key edits or submits it, Esc still stops a running
+prompt of the session it was started in, focused or not. If that session was
+closed, the file stays and the log names its path. App-core locks the
+prompt of that session meanwhile (`App::begin_external_edit` /
+`finish_external_edit_of_file`, `external_editor_open`): no key edits or submits it, Esc still stops a running
 agent, and dialogs keep their keys. A draft in the prompt survives `/editor`
 run from the palette or the queue; a failure or a missing editor
 is reported in the status line and keeps the prompt. `/editor` asks the
@@ -2857,7 +2858,7 @@ reasoning only when the provider's wire profile replays it (`echo_reasoning`). A
 | Merge it entry | The **Merge it** entry sits directly after **Check it** in the ribbon's **Agent > Run** group (`MenuAction::Command(UiCommand::MergeIt)`), drawn with the `call_merge` icon (two streams joining into one; ASCII stand-in `mrg`). It merges the pull request (or merge request) the focused session is bound to, and only when there is something to merge. Unlike **Wrap it**, the merge is performed by the press itself rather than handed to the session, on the path Auto-merge already uses (`codemason_agent::autofix::merge_request`), because two of that path's properties are what make the merge safe and the tools a session could be told to call instead (`github_merge_pr`, `gitlab_merge_mr`) have neither: it names the repository and host from the **binding** - so a session bound to a request in another repository cannot merge that repository's same-numbered request, and a GitHub Enterprise binding is reached through its configured API URL and token instead of failing on a public-GitHub-only detection path, which is all those tools can resolve (`git remote get-url origin`, parsed for `github.com` and any host configured in `vcs.github.hosts`) - and it passes the head commit the check approved as the forge's `sha` precondition, so a commit pushed while the check was in flight is refused rather than merged unlooked-at - a precondition the tools send only when the caller supplies one, which an injected instruction cannot guarantee. The press reads the session's binding first (`App::session_request_of`), and a session bound to nothing is answered before any request is made. A bound request is then read from its own forge (`fetch_snapshot`, on the remote the binding names - host, repository and forge - and with that host's credentials from `PullRequestCounts::source_for`, so a project record re-pointed at another remote cannot redirect the press), and `merge_verdict` allows the merge only for a request that is `open` **and** `Snapshot::ready` - the same verdict Auto-fix's "ready to merge" notice and Auto-merge act on, which is fail-closed: a running check, a failing check, a conflict, an unresolved review thread, a reviewer still asking for changes, or a picture the poll could not read is never ready. A request that is merged, closed or not ready is refused, and nothing is sent to the forge. Every refusal raises the single-button Material alert box (`App::open_notice`, title `Can't merge`) rather than only setting the status line, because the press is a request for an answer and a click that appears to do nothing is the one answer it must never give; the body names the request and what holds it - `PR #12 cannot be merged: a check is failing`, `it conflicts with its target branch`, `a review thread is unresolved`, the forge's own structural reason when it gave one (`Snapshot::not_ready_reason`, e.g. a GitLab head commit with no pipeline), or, when nothing was found and nothing has finished, that its checks have not finished; a forge that answered without merging is reported the same way with its reason, and a session with no request is told to use **Wrap it** to open and bind one. Reading the request and merging it are network round trips, so they run on the runtime and the result is applied by a later `App::poll_merge_it_result` from housekeeping: it belongs to the session that pressed it, so when the reader moved to another session meanwhile a refusal goes into the transcript of the first one instead of a box over the other, and the report turn starts there (a merge that already happened is named in the status line too, and a closed session shows it when it is opened again), and a slow forge cannot freeze the window. A press that is still running counts as outstanding work (`Arc::strong_count` on its slot, which the worker holds from the spawn until it deposits), so a second press reports `still working on the request` instead of starting a competing check and the window keeps waking for the pass that applies the result. Once the forge reports the merge, `codemason_app_core::app::merge_it::merge_report` is injected as an app turn (`MessageOrigin::MergeIt`, so it is sent verbatim, expands no `@` reference and never joins the input history `Up`/`Down` recall walks) naming the request, its URL and the commit that landed, and saying the merge is already done so the session neither merges again nor hunts for a tool; it carries any clean-up the merge could not finish, such as a source branch that was not deleted. A turn already running takes the report onto the input queue instead of being overlapped, and a full queue reports so without injecting |
 | Cleanup dialog | The ribbon's **Agent** tab ends with a **Maintenance** group holding **Cleanup** (`MenuAction::Cleanup`), which opens a Material dialog (`dialogs::cleanup`) listing what codemason has left on disk, in three tabs - **Worktrees**, **Swarm folders** and **Team folders** - each labelled with how many items it holds. **Worktrees** is `App::cleanup_inventory`'s `CleanupKind::Worktree`: every session worktree git reports for every listed project (`codemason_agent::project::worktree::list_worktrees` reads `git worktree list --porcelain` and leaves out the project's own checkout), compared with `Storage::session_worktrees_all`, so a checkout no session on record mentions is listed as an orphan beside the worktrees a live or archived session owns, and a worktree an open session view of this process is sitting in *or below* is drawn as protected (`cleanup::path_is_within` compares `Path::components`, so a view at `<worktree>/src` protects `<worktree>` even when the view's stored row still names the worktree). **Swarm folders** and **Team folders** are the directories `TeamStore::list_teams_checked` finds under the project-local and the global team roots - and under the main checkout of every project the focused and parked sessions work in, because a session on a branch worktree has no `.codemason/` above it and `cwd_path` follows it onto that worktree - that no live team manager drives and no open session view has as its active team - except that `App::cleanup_inventory` lists those too, each with the reason it is protected (`a live team manager still drives it`, `an open session has this team active`, or `teammate(s) still live or shutting down: <name> [<status>]` from `App::team_protection`), while the conservative `App::cleanup_entries` the prune paths use still leaves the driven and open ones out; a swarm is an ordinary team whose name starts `swarm-`, so the two are told apart by name and removed the same way). Each row is a Material checkbox (`material::checkbox::checkbox_row`, or `checkbox_row_toned` with a `Tone` for the two worktree colours): its label names the item (`<project> / <branch>` for a worktree, the team's name otherwise) and its second line is the folder - which is also the control's accessible description - or, for a worktree, what is attached to it (`a live session is using it`, `has uncommitted changes`, `no session on record`). A worktree a session owns (`WorktreeLink::Session`) is drawn in the theme's error colour, because removing it takes that session's working directory with it, and one nothing owns (`WorktreeLink::Orphan`) in its success colour. `CleanupEntry::protection` carries the reason a row is protected, and such a row is removed only when the dialog's **Force** checkbox (`FORCE_LABEL`) is ticked - it is drawn on every tab, under `FORCE_SUPPORTING` on the worktree tab and `FORCE_TEAM_SUPPORTING` on the other two, and it is one state rather than one per tab, because **Delete** removes the ticked rows of every tab in a single pass and a flag narrower than that Delete would promise less than it does. **Select all** / **Select none** tick or clear every row, **Delete** is disabled until something is ticked, and **Cancel**, `Esc` or a click outside removes nothing. Delete closes the dialog and hands the shell the ticked entries as values (`CleanupChoice`), which starts the pass as a `CleanupRun` (`App::cleanup_run`) and removes one entry per frame (`App::cleanup_run_step`), so the window keeps drawing while it works: a **Cleaning up** modal (`dialogs::cleanup_progress`) shows a progress bar, `2 of 5` and the entry being removed and takes no input - `Esc` and a backdrop click leave it up, because the removals are already underway - and when the last entry has been looked at a **Cleanup complete** modal reports the pass (`CleanupReport::summary`, one `Removed <entry>` line per entry taken off disk and one `Kept <entry: reason>` line per entry kept), dismissed by **OK**, `Esc` or a click outside, while `App::report_cleanup` still writes the same report to the transcript as a `/cleanup` reply. Both modals hold the keyboard through `dialogs::overlay_open`. `App::cleanup_selected_with(entries, force)` is that pass driven to the end, which is what the prune paths and the tests call. A worktree goes through `project::worktree::remove_unused_worktree`, which refuses one with uncommitted changes (the same clean check `/project prune` makes) unless the pass is forced, in which case it routes through `remove_worktree(.., force)` and `git worktree remove --force` - discarding the checkout and the work in it - while still refusing a path that is no longer a session worktree of its project, so the **Force** checkbox cannot be turned into arbitrary directory deletion; a team folder is re-checked with `blocking_members` - the guard `/team cleanup` and `/team delete` share - so a roster with a live or shutting-down teammate is kept and named unless the pass is forced, in which case that roster guard, the live-manager guard and the open-view guard are all dropped; a team folder's own writers are stopped in `remove_team_folder`'s order before its directory goes - the swarm auto-complete job (`App::stop_swarm_autocomplete_in`), the team-leader sub-agent found by the folder's recorded `lead_session_id` (`cancel_leader_for_session`, so a forced pass does not leave a leader running model and tool calls against a folder that is gone), the `Disbanded` write through `TeamStore::update` under the exclusive lock (which is what refuses a concurrent `spawn_teammate`, and a config that cannot be read is still refused, with or without force), and then the manager's own runtime through `TeamManager::shutdown_all` and the unbind - and every one of those lookups is scoped by the folder rather than by the team name, because a team name is unique per project and not per machine, so removing one project's `alpha` leaves another's manager, swarm job and leader alone; `codemason_agent::team::try_record_status_transition` never creates a team directory either, so a status-history append that loses the race with a removal ends that team's history instead of re-creating the folder that was just reported removed. The removal publishes `Event::TeamCleanedUp`, and the removed team is dropped from the open session views with its manager unbound, so nothing in the window keeps pointing at a folder that is gone. Every entry is re-checked at removal, so a folder that became busy after the dialog listed it is kept with the reason rather than removed: a worktree re-reads `prunable_session_worktrees` per entry - not once per project, because an earlier removal in the same pass calls `Storage::forget_removed_worktree` and another codemason window can unarchive a later entry's owner at any moment - so an unarchived owner takes its worktree back out of the unused set, and it re-reads the focused and parked directories, including descendants, and a team folder repeats the live-manager and open-view guards and runs `blocking_members` *inside* `TeamStore::update`'s exclusive lock, so a roster that went live cannot slip between the check and the `Disbanded` write, and a failed write aborts the removal instead of deleting a directory whose config was not the one just checked. That `Disbanded` write is also what stops new work: `spawn_teammate_internal` refuses a team that is not `Active` under the same lock, and `ensure_team_manager` will not bind a manager for one, so a teammate cannot be spawned into a folder that is about to be removed. Whether it is open, what it listed and which rows are ticked are egui memory, not App state, and the scan runs when the dialog opens, so the list is never stale. The scan also reports what it could not read: `App::cleanup_scan` returns the entries *and* one line per group that failed (the project list, one project's worktree scan, a project's team root), each logged at `warn`, and the dialog draws those lines under its `SCAN_INCOMPLETE` heading with `NOTHING_TO_CLEAN` withheld - so an empty inventory that is empty because nothing could be looked at is never drawn as a clean tree |
 | Template dialog | The ribbon's **Insert** tab has a **Template** entry (`UiCommand::Template`), which the shell turns into `dialogs::template::open` because applying a template needs two things a click cannot carry: which template, and the text substituted for its `{{arguments}}` placeholder. It draws a Material dialog (`dialogs::template`) with a list of the templates found for the focused session's directory (personal and project, read once when the dialog opens; reopening it picks up a file added since), an outlined arguments field and **Cancel** / **Apply** actions. Apply with a template highlighted closes it and hands the name, the rendered text and the declared placeholders to `App::apply_template` - the backend `/template <name> [args]` reaches - so the message window gets the same report and the prompt is filled with the rendered text, cursor at the end, ready to edit or send. Apply is disabled while no template is listed. Cancel, `Esc` or a click outside closes it changing nothing. Whether it is open, the highlight and the typed arguments are egui memory, not App state |
-| Prompt | Multi-line editor with slash-command completion and an `@` file browser rooted at the project (see "`@` file browser" above; it opens on the `@` keystroke and is at most half the field's width). It has no visible label; it starts one row tall, grows with its text, and scrolls once the text is taller than eight rows or half the window. Its outlined field sits on the dock's bottom edge, level with the Sessions panel, with 8 points of padding; the prompt pane is fitted to the field's height each frame (`dock::fit_prompt`), so it grows and shrinks at its top only. `Enter` sends; `Shift+Enter` or `Alt+Enter` inserts a new line. A click places the caret where it landed: the App's `session.input_cursor` follows the editor's own caret after egui has applied the pointer interaction (`TextEditOutput::state.cursor`), not the keyboard-event cursor range, so `push_app_cursor` does not push the old index back on the next frame. The input queue is listed above it. Images staged for the next message (`pending_attachments`, from a paste, `Alt+V` or the file dialog) are drawn above it as **removable thumbnails** (`panels/prompt.rs::attachments_row` over `material/thumbnail.rs`): one 64-point picture per image in a `outline_variant` frame, with a filled `Icon::Cross` close mark (a 32-point `icon_button_dense` hit target, labelled `Remove image`) over its top-right corner. The mark calls `App::remove_pending_attachment`, which drops that one list entry and leaves the file on disk, because an attachment is usually the user's own image; an index past the end removes nothing and is not an error, since a click can outrun the list by a frame. A **double click** on a loaded picture opens it at full size through `dialogs/image_view::open` - the entry point the transcript's images already use, so Close, Actual size and Fit to window behave identically - and the attachment stays staged. The picture senses with `Sense::CLICK` rather than `Sense::click()`, so it reports a double click without becoming focusable and `Tab` never lands on a thumbnail. An image the window cannot decode is drawn as its file name in the same frame, so a broken attachment can still be seen and removed, and it reports no double click. The strip is one horizontally scrolling row, so many attachments stay above the prompt instead of pushing the editor off the pane. At the left end of the field sits a `+` button (`ATTACH_MENU_LABEL`, drawn whether or not the prompt is editable so the field never shifts) that opens the attach menu above itself (`panels/prompt.rs::attach_menu`, a foreground `Area` so the pane cannot clip it): **Add files or pictures** opens the native file dialog and **Add folder** the folder dialog, both through `files::request`, the same dialogs the ribbon's **Insert > Images** uses. A chosen image is staged as an image part (`App::attach_file_path` -> `attach_image_path`); any other file or folder is named in the prompt as an `@` mention at the cursor (`App::attach_folder_path`, `mention_path`), never inlined, so a huge log or a binary is not read until the turn is sent. A path holding a space is written in the quoted form the parser reads (`@"my notes/a b.md"`) and a folder keeps its trailing separator, which is what makes it classify as a folder. A click outside the menu or Esc closes it without choosing, and the prompt keeps its keyboard while it is open. At the right end of the field, last in the same row, a **Clear** button (`CLEAR_LABEL`, a dense Material assist chip, drawn whether or not there is anything to clear so the field never shifts) empties the draft: it clears `session.input` through `App::input_edited(0)`, which moves the caret to the start and closes the `/` and `@` completion menus opened for the text that is gone. The field is laid out the row's width less the button's slot (`chip_dense_width`), so the button is never pushed past the pane's right edge, and the click is acted on after `apply_editor_output` has carried the editor's own caret back, so that caret cannot restore the position of the text it just cleared. The chip is click-only (`Sense::CLICK`), so it never shares the prompt's `Enter`. |
+| Prompt | Multi-line editor with slash-command completion and an `@` file browser rooted at the project (see "`@` file browser" above; it opens on the `@` keystroke and is at most half the field's width). It has no visible label; it starts one row tall, grows with its text, and scrolls once the text is taller than eight rows or half the window. Its outlined field sits on the dock's bottom edge, level with the Sessions panel, with 8 points of padding; the prompt pane is fitted to the field's height each frame (`dock::fit_prompt`), so it grows and shrinks at its top only. `Enter` sends; `Shift+Enter` or `Alt+Enter` inserts a new line. A click places the caret where it landed: the App's `session.input_cursor` follows the editor's own caret after egui has applied the pointer interaction (`TextEditOutput::state.cursor`), not the keyboard-event cursor range, so `push_app_cursor` does not push the old index back on the next frame. The input queue is listed above it. Images staged for the next message (`pending_attachments`, from a paste, `Alt+V` or the file dialog) are drawn above it as **removable thumbnails** (`panels/prompt.rs::attachments_row` over `material/thumbnail.rs`): one 64-point picture per image in a `outline_variant` frame, with a filled `Icon::Cross` close mark (a 32-point `icon_button_dense` hit target, labelled `Remove image`) over its top-right corner. The mark calls `App::remove_pending_attachment`, which drops that one list entry and leaves the file on disk, because an attachment is usually the user's own image; an index past the end removes nothing and is not an error, since a click can outrun the list by a frame. A **double click** on a loaded picture opens it at full size through `dialogs/image_view::open` - the entry point the transcript's images already use, so Close, Actual size and Fit to window behave identically - and the attachment stays staged. The picture senses with `Sense::CLICK` rather than `Sense::click()`, so it reports a double click without becoming focusable and `Tab` never lands on a thumbnail. An image the window cannot decode is drawn as its file name in the same frame, so a broken attachment can still be seen and removed, and it reports no double click. The strip is one horizontally scrolling row, so many attachments stay above the prompt instead of pushing the editor off the pane. At the left end of the field sits a `+` button (`ATTACH_MENU_LABEL`, drawn whether or not the prompt is editable so the field never shifts) that opens the attach menu above itself (`panels/prompt.rs::attach_menu`, a foreground `Area` so the pane cannot clip it): **Add files or pictures** opens the native file dialog and **Add folder** the folder dialog, both through `files::request`, the same dialogs the ribbon's **Insert > Images** uses. A chosen image is staged as an image part (`App::attach_file_path` -> `attach_image_path`); any other file or folder is named in the prompt as an `@` mention at the cursor (`App::attach_folder_path`, `mention_path`), never inlined, so a huge log or a binary is not read until the turn is sent. A path holding a space is written in the quoted form the parser reads (`@"my notes/a b.md"`) and a folder keeps its trailing separator, which is what makes it classify as a folder. Files dropped anywhere on the window are attached in the same way (`files::take_dropped`), each of them: an image as an image, another file as an `@` mention, a folder by its name; nothing is attached under a dialog, or beside the note that the session is in its own window. During a compaction they are attached as from the menu, and while the prompt is out in the external editor they wait for its text. This works on Windows, macOS, X11 and Wayland for local files from a file manager; a picture dragged out of a browser that offers no local file, and a file on a remote location, are not taken. A click outside the menu or Esc closes it without choosing, and the prompt keeps its keyboard while it is open. At the right end of the field, last in the same row, a **Clear** button (`CLEAR_LABEL`, a dense Material assist chip, drawn whether or not there is anything to clear so the field never shifts) empties the draft: it clears `session.input` through `App::input_edited(0)`, which moves the caret to the start and closes the `/` and `@` completion menus opened for the text that is gone. The field is laid out the row's width less the button's slot (`chip_dense_width`), so the button is never pushed past the pane's right edge, and the click is acted on after `apply_editor_output` has carried the editor's own caret back, so that caret cannot restore the position of the text it just cleared. The chip is click-only (`Sense::CLICK`), so it never shares the prompt's `Enter`. |
 | Queue | Not shown. The `Queue` dock pane is always closed (`dock::pane_wanted`); the input queue is listed above the prompt and `Alt+Q` opens queue control. Each queued row (`panels/queue.rs::queue_entry_row`) is one horizontal row that leads with its inline `Icon::Cross` icon button (`material::icon_button::icon_button_inline`), labelled `Delete queued entry <n>` (`delete_entry_label`), followed by the numbered preview label truncated at the pane's edge. The button is drawn first so it reads as belonging to the entry beside it rather than to the entry below, and so it keeps its place when a narrow pane makes the label give way. A click calls `App::queue_remove_entry(index)` after the list has been read, so the list is never mutated while it is being drawn; that is the same removal path the `Show` panel's `Del` takes through `queue_show_delete_selected`, so the log line, the highlight clamp and the panel closing on an emptied queue hold for both |
 | Permission dialog | Modal approval dialog with live countdown (120 s) |
 | Question block | `AskUserQuestion` is an inline card in the asking session's transcript (options or free text, per-question draft and selection, masked for a secret question, countdown when timed) plus a settled record once it is answered, dismissed or timed out; the anchor message ends at the call, so the reply the model writes after the answer is drawn below the record instead of pushing it down the transcript; there is no window-modal question dialog (spec `userquestion`) |
@@ -2872,7 +2873,7 @@ to the session that owns them (its own id, a sub-agent's parent, or a
 teammate's lead); work for a background session runs the normal handlers
 with that session swapped into focus, so background sessions keep running
 and their permission requests queue on them rather than opening a dialog.
-The swap (`App::enter_background`/`leave_background`) points `cwd_path` at
+The swap (`App::swap_in`/`swap_out`) points `cwd_path` at
 the parked session's directory while its handlers run, and restores the
 focused view's status line and expiry timer, `/` and `@` menus and Teams
 popup afterwards, so parked work never changes what the user is looking at.
@@ -2956,7 +2957,8 @@ on first use. Design and tasks: `specs/projects/PLAN.md`.
   `/session new <path>` (SEC-062); the check is on the checkout, so an
   allowed subdirectory does not open the repository above it. The worktree
   is created on a blocking task, because it may fetch from the remote; the session is
-  focused when that finishes and a failure is reported on the status line.
+  focused when that finishes. It takes the model and agent of the session it was
+  asked in, whichever is selected by then, and a failure is reported there.
   Archiving a session leaves its worktree on disk; `/project prune` removes
   the worktrees of archived sessions that have no uncommitted changes,
   without `--force`. A worktree is kept while any live session owns it or
@@ -3026,7 +3028,7 @@ the project's menu. Greyed items cannot run now and do nothing.
 | Select all | `S` | Selects every session listed under the heading |
 | Collapse all / Expand all | `C` / `E` | Collapses or expands every section |
 | Archive all (N) | `A` | Archives the N sessions listed under the heading (pinned and sectioned ones are not listed there); a running one is skipped and reported |
-| Delete all sessions (N) | `D` | One Yes/No question (default No) for all N, then deletes them as `Delete` does |
+| Delete project | `D` | Asks first (default Cancel). The dialog lists by name all that is deleted, in groups with their number: active sessions, archived sessions, sessions of config jobs, other sessions (a sub-agent session without its parent), and the project's scheduled runs (`/cron`), paused ones and research updates included; the sub-sessions of a session are given as a number, and a long list scrolls, also with `PageUp` / `PageDown`. When the project has active sessions - every one the sidebar lists for it, pinned, sectioned and filtered-out ones included - a second question (default Cancel) says how many; declining either keeps everything. Both questions name the sessions and the scheduled runs. What is listed is what is deleted: something added while a question is open, or a scheduled run that was replaced, changed or resumed, brings the dialog up again with the new list. Then the scheduled runs are deleted in one transaction, every session of the project is deleted as `Delete` does, and the project leaves the list (`App::request_delete_project`, `Storage::delete_idle_app_jobs`, `ProjectManager::remove`). A scheduled run belongs to the project of its session, or without one to the project its folder is in (`Storage::list_app_jobs_of_project`). Its folder, its sessions' worktrees, the run history (in `/cron log`, for config jobs in `/automation runs`), its Docker and Podman volumes, the copies of its sessions on a remote server and its workflow sessions stay (a workflow session below another session goes with that one); the dialog names those that the project has. The workspace files of sessions on Kubernetes do not stay: the cleanup deletes them `keep_workspace_days` after their session (7 by default, 0 = at once), and the dialog says for how many sessions and when, by the backend each session has now. A session that was moved off Kubernetes (`/backend`) may have left a workspace there, which is deleted likewise: when a configured Kubernetes entry is not the backend of one of the sessions, one more line says that any files left there go too, and when. The cluster is not asked. While the config cannot be read the deletion is refused, because that cannot be told. The project is listed again, with its settings and memories, when a session is next created in the folder. If the focused session is in the project, the focus first moves to another project. Refused while one of its sessions or scheduled runs, or a config job in one of its sessions, is running, the latter two also in another process, and for the only project |
 
 **Project Properties.** A modal dialog (`crates/codemason-app-core/src/project_properties.rs`)
 with three settings; a setting left unset follows the global configuration.
@@ -3091,7 +3093,8 @@ global one. If the stored value cannot be read, or its entry is not in
 every tool dispatch in the turn read that one result, and the status bar
 shows it. Availability and the `Global (...)` label are read from the
 project's own configuration. `/backend <kind|id>` on such a session switches that session
-only (one below a sandboxed job cannot be switched, 19F.3) and leaves the global
+only (one below a sandboxed job, 19F.3, or of an app job, 19F.6, cannot be switched)
+and leaves the global
 backend as it is. It stores the id of the entry
 picked, so a later global switch does not move the session. The same settings are
 available as `/project describe`, `/project backend` and `/project model`,
@@ -3550,7 +3553,7 @@ reason it failed (FR-014).
 
 `Workflow`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory`
 (`PaneId::can_tear_off`) can each be shown in a window of the desktop, one window per
-tab. `Sessions`, `Transcript`, `Prompt` and `Queue` cannot. The window shows what the
+tab. `Sessions`, `Prompt` and `Queue` cannot; for `Transcript` see 6.1e. The window shows what the
 tab would show, so it follows the session selected in the main window, and its title is
 the tab's title.
 
@@ -3570,7 +3573,8 @@ The window opens where the tab was let go, or beside the main window. On Wayland
 desktop chooses the place.
 
 **Bringing back** (`Shell::bring_back`): closing the window puts the tab back where it
-was, in front. `Bring All Tabs Back` (`window.bring_back`) closes all of them. Closing
+was, in front. `Bring All Tabs Back` (`window.bring_back`) closes all of them, and the
+windows of sessions (6.1e). Closing
 the diff closes its window. The windows are not opened again after a restart:
 `gui-layout.json` holds their tabs in the main window. Hiding the sessions sidebar leaves
 the windows open; closing the main window ends the app and closes them.
@@ -3585,8 +3589,9 @@ tab menu is open in the main window, or while a compaction or the external edito
 the prompt (`dialogs::is_in_front`). `Esc` stops no turn there, but `Ctrl+X` without a
 selection stops a running one, as in the main window.
 
-**Dialogs** open in the main window, which is raised. Meanwhile the panel windows are
-dimmed, take no input and say `Waiting for an answer in the main window`
+**Dialogs** open in the main window, which is raised, or in the window of the session where
+they were asked for (6.1e). Meanwhile the panel windows are dimmed, take no input and say
+where the answer is wanted, such as `Waiting for an answer in the main window`
 (`dialogs::blocks_panel_windows`). Permission requests, rollback offers and context menus
 do not dim them.
 
@@ -3612,6 +3617,110 @@ They show what is new, take input, change their titles and run the App's own sho
 to let go. A fixed tab cannot be dragged out while the sidebar floats. The top edge of a
 tab strip drags the whole group, and the group of the left column stays. The menu and
 the palette work in all three cases.
+
+### 6.1e Sessions in windows of their own
+
+A session can have a window of its own with its transcript, queue, prompt and a short
+status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 2.
+
+- **Opening** (`Shell::open_own_window`). As for the tabs of 6.1d: drag the `Transcript`
+  tab and let go outside the main window, `Move to own window` in its right-click menu,
+  where it is the only entry, or `Move Transcript to Own Window` in the command palette
+  (`window.transcript`, no default key). The selected session gets the window. The tab
+  stays in its place (`PaneId::can_ask_for_window`, `is_fixed_tab`), and cannot be moved
+  inside the main window. In the window of a session, the entry of the palette goes to
+  the prompt there. A session that is not stored yet is stored first and keeps its draft and
+  attachments; if that fails, no window opens and the status line says why. A session
+  that has a window gets no second one: its window is raised. No window opens while a
+  dialog or a question is in front; one that comes up ends the drag and closes the menu, and
+  so does the selection of another session.
+- **The title** is `codemason - <session name>`, with `(answer needed)` while a permission
+  request, a question, a plan, a rollback offer, a force-cleanup or the list of a research
+  waits in that session. It changes also while the window is minimized, or the main one is
+  (`Shell::logic`).
+
+- **The session of a window** (`app/session_windows.rs`). `App::open_session_window` and
+  `close_session_window` keep the list of sessions that have one. `App::enter_session`
+  makes the session of a window the current one while the window draws or takes input, and
+  `leave_session` puts the selected one back, which it finds by its id, so the selection
+  may change in between. Events and polls of parked sessions use the same swap. Each
+  window has its own status line, `/` and `@` menus, context menu, text selection and
+  queue menu. What the menus offer is kept per folder, so that typing reads no files,
+  except the folder that the `@` menu opens. A command borrows the services of the
+  session's project (code index, specs, agents) and gives them back at its end.
+- **The queue and the unread mark.** A session with a window counts as selected for its
+  queue: a queued command runs at its turn. It is read, and sends no notification, while
+  its window has the keyboard (`App::note_focused_window`). A queue that stopped for a
+  request to the main window, for an open dialog, or because nothing showed its session
+  goes on by itself once that is over (`App::queue_can_go_on`).
+- **Where a command acts** (`app/command_place.rs`). `App::command_place` and
+  `action_place` give every command, subcommand and action a place. `Session` and `App`
+  run at once in the window. `Selects` (such as `/session new`) and `Panel` (such as
+  `/log`) become a request: the main window selects the session of the window and runs the
+  command there (`take_main_requests`, `run_main_request`). A request that changes nothing
+  leaves the main window as it was, and its message is in the window. A panel asked for
+  from a window is shown, never hidden. Tests fail when a command has no place.
+- **The window** (`shell/session_windows.rs`). `Shell::tear_off_session`,
+  `tear_off_transcript` and `bring_session_back`. While the selected session has a window,
+  the main transcript says `This session is open in its own window`, with `Show window`
+  and `Bring it back`, and what is typed there changes no draft. Closing the window keeps
+  draft, attachments and queue, and does not change the selection. The window closes when
+  its session is closed, archived or deleted. egui state of the prompt and the transcript
+  is kept per window (`window_slot`).
+
+- **Questions and dialogs** (`shell/dialog_home.rs`, `app/dialog_opener.rs`,
+  `app/app_dialog.rs`). A permission request, a rollback offer, a force-cleanup and the list
+  of a research to be checked (`dialogs/research_review.rs`) are shown in the window of
+  their session and block only that. A dialog that exists once in the app opens in the
+  window where it was asked for, its home, and its choice is for the session there. Every
+  other window is dimmed, takes no key, and says
+  `Waiting for an answer in "<title of the home>"`; a click raises the home. A dialog that
+  comes up by itself opens in the main window. The dialog of a queued command opens where
+  its session is shown, and that window asks for attention but takes no focus; while a
+  dialog is open, a queued command waits.
+- **Dialogs bound to a session.** A dialog that acts on the current session or its folder
+  (such as the model picker, `/memory clear`, the plugin store, the connector store, whose
+  connectors install into or remove from its project, or the swarm dialog) is open only while
+  its window shows the session it was opened for. When the home closes, or another session is selected under it, it closes
+  and does nothing. It moves to the main window if
+  that shows the same session. The others, such as the question before quitting, move there
+  always; so does the palette, whose choice runs in the session that its window shows
+  then. `App::closer_of_bound` and `Overlay::closer_of_bound` say which are bound.
+- **Unseen input.** No key and no click of the frame in which a question or a dialog comes
+  up answers it, also when it takes the place of another one. The answer delay of a
+  permission request starts when it is drawn.
+
+- **Files** (`shell/file_answers.rs`, `platform/files.rs`). A file dialog starts in the
+  folder of the session that asks for it, and the answer goes to that session
+  (`app/session_origin.rs`), also when another one is selected meanwhile, when its window
+  opens or closes, or when it is stored only then. If the session was closed, nothing is
+  attached and the log names the files. `Open` and `New` stay with the main window. The
+  question whether to trust a folder is bound to the session that has chosen it: it is
+  asked where that session is shown, and waits while it is not shown (the log names the
+  session) or another dialog is open. A dialog that a session's window asks for has no parent window, and opens also
+  while the main window is minimized.
+- **The clipboard.** `Ctrl+V`, `Ctrl+Shift+V`, `Alt+V`, `Paste` in the context menu, and
+  copying act in the window where they were asked for.
+- **`/editor`** locks only the prompt of its session. There is one editor for all windows:
+  a second request says `[warn] the external editor is already open` until it closes. The text goes to the
+  draft of its session, wherever that is by then; a file that was chosen or dropped for the
+  session meanwhile is attached after it. If the session was closed, the prompt file stays and the
+  log names its path.
+- **Dropped files** (`files::take_dropped`). Files and folders that are dropped on the main
+  window or on a session's window are attached to its session as the prompt's `+` menu does.
+  Nothing happens under a dialog, a right-click menu or the menu of the queue, or in the
+  main window while its session has a window. The `/`, `@` and `+` menus do not stop it.
+- **Drawing.** A session's window asks for no frame while nothing changes in it, except for
+  its blinking cursor while it has the keyboard. But each frame of the main window, and each
+  pass of its `logic` without one, redraws every session's window (`wake_panel_windows`),
+  whether something has changed there or not. An idle app has such frames too: twice a second
+  while the cursor blinks in the main window, every 20 seconds while the session list is
+  shown (its look for pull requests), and every 3 seconds while the workflow pane shows a
+  run (`App::next_periodic_due`). Each window draws its transcript from its own cache, so
+  that only a streamed reply is rendered again, as a whole.
+  `benches/bench_session_windows.rs` measures it.
+- **Not included.** The windows are not opened again after a restart; the sessions are. A
+  window cannot be dragged back into the main one, and the terminal frontend has none.
 
 ### 6.2 Slash Commands
 
@@ -5066,7 +5175,7 @@ in-memory strings; the implementation contains no `unsafe` code and no
 | `/research unarchive <name>` | Return an archived item to the list |
 | `/research config` | Print the effective `research` settings as JSON: `codemason.json` with each unset knob and `clarify` filled in from the built-in defaults (a knob with no built-in value, such as `max_search_calls`, stays out) |
 | `/research export <name> [--format pdf\|docx\|html\|bib\|ris] [--update]` | Export the newest report (`export.rs`) to `research/<name>/export/RESEARCH-<date>.<ext>`; `pdf` is the default. `--update` exports the newest newsletter of a tracker to `export/UPDATE-<edition>.<ext>`. HTML is one self-contained page rendered by `pulldown-cmark` with raw HTML escaped, never passed through; only `http`, `https` and `mailto` links and those to a file beside it are links, and of others the words stay. PDF (`codemason_tools_extended::pdf_write::write_pdf_file`) and DOCX (a minimal WordprocessingML package written with `zip`) share a block model of headings, paragraphs, list items, code and tables; a link keeps its URL in parentheses. BibTeX (`@online`/`@misc`) and RIS (`ELEC`/`GEN`) read the numbered source table (`References Index`, or the `CORPA` companion's `Sources Reference`) and list only the sources the report cites as `[#N]`, or all when it cites none; a document without such a table is an error, and no file is written. CLI `cdmn research export <name> --format <fmt>`; HTTP `GET /research/{name}/export?format=&update=` returns the file as an attachment (`400` unknown format, `404` unknown item, no newsletter or no list of sources). GUI: the viewer's **Export** menu, which writes the document that is open, and the List row menu's **Export as ...** entries. |
-| `/research schedule <name> <daily\|weekly\|monthly\|every <dur>> [--notify-always]`, `/research unschedule <name>` | Re-run an item on the cron scheduler (`research_schedule.rs`). The schedule is the cron event `research-<name>` with the reserved agent `research` and the prompt `/research update <name> [--notify-always]` (no schema change); the scheduler runs that update in its own task instead of spawning an agent, with its own no-double-fire record. What counts as a change depends on the type. For a report, the report before and after the run is diffed with `parse_report`/`diff_reports`. For a comparison, `comparison_changes` compares the saved comparisons: changed values, alternatives added or removed, and a changed ranking; a last comparison that cannot be read always alerts. For both, when something changed (or with `--notify-always`) the summary is written to `research/<name>/CHANGES-<date>.md`. For a tracker, the alert has the counts of the run's own newsletter and opens `UPDATE-<edition>.md`; no `CHANGES` file is written, and its first run alerts only with `--notify-always`. The person is warned when a tracker's `--age` is shorter than the time between runs. A `ResearchAlert` is published as a sentinel-prefixed `AgentNotice`, which sets `App::research_alert` whatever session is focused. Rescheduling replaces the event. GUI: List row menu **Schedule updates...** (Daily/Weekly/Monthly/Custom segmented buttons - Custom takes a schedule expression with a live **Next run** preview from `research_schedule::schedule_preview`, the parser `cron_add` uses, and cannot be confirmed while it does not parse - and an "Only notify when something changes" checkbox) and **Remove schedule**, next run under the row's status badge, Cron dialog cards with a **Research** badge, "Updates research/<name>" in place of the prompt and an **Open report** action (closes the dialog and opens the item), and a snackbar with **View changes**. The CLI refuses these verbs: schedules fire only while the app runs. |
+| `/research schedule <name> <daily\|weekly\|monthly\|every <dur>> [--notify-always]`, `/research unschedule <name>` | Re-run an item on the job engine (`research_schedule.rs`). The schedule is the app job `research-<name>` (19F.6) with the reserved agent `research` and the prompt `/research update <name> [--notify-always]`; the engine runs that update through the `ResearchUpdates` handler instead of starting an agent. Job ids are unique over all projects, so a second project cannot schedule an item of the same name. What counts as a change depends on the type. For a report, the report before and after the run is diffed with `parse_report`/`diff_reports`. For a comparison, `comparison_changes` compares the saved comparisons: changed values, alternatives added or removed, and a changed ranking; a last comparison that cannot be read always alerts. For both, when something changed (or with `--notify-always`) the summary is written to `research/<name>/CHANGES-<date>.md`. For a tracker, the alert has the counts of the run's own newsletter and opens `UPDATE-<edition>.md`; no `CHANGES` file is written, and its first run alerts only with `--notify-always`. The person is warned when a tracker's `--age` is shorter than the time between runs. A `ResearchAlert` is published as a sentinel-prefixed `AgentNotice`, which sets `App::research_alert` whatever session is focused. Rescheduling replaces the job. GUI: List row menu **Schedule updates...** (Daily/Weekly/Monthly/Custom segmented buttons - Custom takes a schedule expression with a live **Next run** preview from `research_schedule::schedule_preview`, the parser `cron_add` uses, and cannot be confirmed while it does not parse - and an "Only notify when something changes" checkbox) and **Remove schedule**, next run under the row's status badge, Cron dialog cards with a **Research** badge, "Updates research/<name>" in place of the prompt and an **Open report** action (closes the dialog and opens the item), and a snackbar with **View changes**. The CLI refuses these verbs. Schedules run while the app or `cdmn serve` is open; under `cdmn serve` no alert is shown and the run history records it. |
 | `/research ask <name> <question>` | Answer a question from the item's own sources (`ask.rs`). The `sources/web-NN.md` bodies (NN is the report's `[#N]`) are split into ~3,200-character passages and ranked against the question plus the last two questions by term overlap weighted by rarity (no embeddings); the top 12 go to the model with a system prompt to answer only from them, cite `[#N]`, and begin with `NOT COVERED:` when they do not cover the question. Cited sources not among the passages are recorded in `unknown_citations`. Each `AskTurn` (question, answer, cited, unknown_citations, covered, asked_at) is appended to `research/<name>/ASK.jsonl`. The app uses the session's selected model (`OneShotAskModel` over `send_one_shot`) and publishes the result as a sentinel-prefixed `AgentNotice` that updates `App::research_ask`; a typed command also reports it in the transcript. HTTP `POST /research/{name}/ask` `{question}` returns the turn (`400` empty question or no sources, `404` unknown item, `503` no model, `502` model failure). The CLI refuses the verb. GUI: research viewer tabs **Report / Sources / Ask** (`research_view_tabs.rs`): a source list with the selected source's text; a chat thread (`material::card::chat_bubble`) with citation chips that open the source, a caution chip for an unknown citation, an error banner for a not-covered answer, **Research this further** (continue with the question), and a composer with **Send question**. |
 | `--review-plan` / `/research plan approve\|cancel <name>` | Plan review before searching (`plan_review.rs`). A single-pass run whose `SessionConfig::review_plan` is set and whose session has a `PlanGate` (`with_plan_gate`) decomposes the topic with the web gatherer's decomposer and calls `PlanGate::review(PlanProposal{name, topic, queries})` before any search; `PlanDecision::Approve(queries)` (trimmed, deduplicated; empty = as proposed) is searched through `FixedQueries` with no second decomposition, `Cancel` ends the run as `ResearchError::Cancelled`, and no answer within `review_plan_timeout_secs` (0 = 300) approves the proposal. Iterative and supervisor runs skip review. The app attaches `AppPlanGate`, which keeps the run's oneshot in `App::research_plan_gates` and publishes a sentinel `AgentNotice`; the App shows `App::research_plan` and `research_plan_decide` sends the answer. Further plans wait behind the one on screen, oldest first, and the next is shown when it is decided or its run stops waiting; a plan belongs to its project folder and item name (`PlanKey`), and the command answers the run of the current session's project, so the status line offers it only for those and names the project of another. The timeout also runs while a plan waits behind another one, which is then searched as proposed. For half a second after a plan appears the dialog takes no answer. GUI: modal **Review the research plan** (the queries as a `material::editable` list - one field per query with a remove button, and an add field - **Start research**, **Cancel run**). The CLI, HTTP runs and scheduled updates attach no gate and never pause. |
 | `--no-review` | The check of a comparison's or tracker's list before its research (`research_review.rs`). Interactive create, update and continue runs attach `AppRecipeGate` (`ResearchSession::with_recipe_gate`), which leaves the `RecipePlan` on the App's `ReviewDesk`, wakes the App with a sentinel `AgentNotice` and waits; the App lists it in `App::research_reviews` (`PendingReview{name, topic, plan, deadline, session_id}`), one per waiting run and tagged with the session that started it. The gate owns the clock: with no answer in 5 minutes (`REVIEW_TIME`) it approves the plan unchanged, and `research_review_edited` stops the clock for good. `research_review_decide` refuses a list the run could not work from (`recipe::plan_problem`) and keeps the review open; `Cancel` stops the run as the card's Stop does. Any end of the run closes its review. When the owning session is closed the run goes on with the list as it stands, and closing the app stops the run. GUI: the screen **Check the comparison** / **Check what to track** (`dialogs::research_review`; changes to the list in `research_review_edit.rs`, which uses the run's own name rules and limits). It opens by itself for the oldest review of the session in front once the prompt is empty, no other dialog is open and nothing was pressed for 2 seconds; one review after the other. Any change of the list, a character in an add field, an opened **Better is** menu or a refused addition counts as an edit; looking and focusing do not. A removed alternative that a site named goes to **Also seen**, a typed one is dropped; a removed property or detail is offered under **Removed** and comes back with its direction, weight and what it looks for. An add field takes one name per Enter, commas included. Names typed and not added count when **Continue** is pressed, which is disabled with the reason beside it while the list cannot be used. Esc, the close button or a click outside hide the screen; the card's **Review list** opens it again. For half a second after the screen opens the pointer does nothing on it, hiding included, and as long where a row or chip was just taken away. When the time runs out the screen stays inert for 3 seconds, says so and closes; Esc or the close button take it away at once. `--no-review`, the CLI, HTTP runs and scheduled updates never pause. |
@@ -6162,7 +6271,7 @@ queued, takes up the run, and autopilot with it.
 
 The wake-ups of Auto-fix wait too: while the run is paused they are queued, and
 one that was queued before the pause stays in its place
-(`App::next_queued`). The user's own entries go past them, also with `Next` and
+(`SessionView::next_queued`). The user's own entries go past them, also with `Next` and
 `/queue next`. If the turn that continues the run fails or is cut off, they go
 on waiting. Once the run goes on, the queue is sent at the end of a turn as
 usual. If the run ends in the pause, the next housekeeping pass sends them.
@@ -6576,8 +6685,8 @@ token counters.
 
 Codemason supports scheduling agent runs with a cron-like system. Users can
 schedule one-shot or repeating events, each with a designated agent type and an
-initial prompt. Events are persisted to SQLite and evaluated by a background
-scheduler while the GUI session is running.
+initial prompt. These are the jobs created in the app: the job engine (19F) stores
+and runs them. This section holds their schedule grammar, commands and dialog.
 
 ### 16A.1 Schedule Grammar
 
@@ -6633,7 +6742,8 @@ The model can also manage cron events directly via the LLM-callable tools
 
 The ribbon's **Agent** tab ends with a **Schedule** group carrying **Cron**,
 which opens a Material modal (`codemason_gui::dialogs::cron`) over the same
-`cron_events` rows `/cron list` reports, read through `App::cron_events`:
+`scheduled_jobs` rows `/cron list` reports (the jobs of all projects), read through
+`App::cron_events`:
 
 - one card per event, naming its state as a badge (`Live` or `Paused`), its
   schedule and agent, when it next runs (or, for a paused event, when it
@@ -6649,9 +6759,8 @@ which opens a Material modal (`codemason_gui::dialogs::cron`) over the same
   transcript that is being read;
 - **Run now** asks first, then starts one background agent run through
   `App::cron_run_now`. A manual run does not move the schedule: `next_due` is
-  unchanged, a one-shot event is not disabled, and the scheduler's
-  no-double-fire set is untouched. A stateful event carries its cross-run loop
-  state, as a scheduled fire does;
+  unchanged and a one-shot is not disabled. A stateful job carries its cross-run
+  loop state, as a scheduled run does;
 - **Delete** asks first (Enter confirms, Esc returns), then removes the row
   through `App::cron_delete`, the backend `/cron remove` reaches;
 - **New run** opens the same modal on a form of the four `/cron add` options,
@@ -6672,13 +6781,13 @@ which opens a Material modal (`codemason_gui::dialogs::cron`) over the same
 
 Every action writes the stored row, so the entries and their state (enabled,
 next due, last fired) are persistent with nothing extra to save: they are the
-columns the scheduler keeps current. The dialog's own state (the rows it
+columns the job engine keeps current. The dialog's own state (the rows it
 shows, the form, which view is up) is window state, and the dialog is part of
 `dialogs::overlay_open`, so app shortcuts do not fire behind it.
 
 **Times are local to read and write, UTC to store.** The stored columns
 (`start_at`, `next_due`, `last_fired`) are RFC 3339 instants at UTC and the
-scheduler orders runs by them, but everything the dialog accepts and shows is
+job engine orders runs by them, but everything the dialog accepts and shows is
 the reader's own clock (`codemason_app_core::cron_panel`):
 
 - a start time that names no zone - `2026-01-02 09:00`, `2026-01-02T09:00:00` -
@@ -6697,79 +6806,13 @@ the reader's own clock (`codemason_app_core::cron_panel`):
 `/cron add` itself is unchanged: a timestamp typed there with no zone is still
 UTC, as its grammar documents.
 
-### 16A.3 Scheduler
+### 16A.3 Running, logging and guards
 
-A background scheduler task runs while the GUI session is active, ticking every
-30 seconds. On each tick, it queries all enabled events whose `next_due` has
-passed and spawns a background agent run for each. For repeating events,
-`next_due` is advanced by one duration interval. For one-shot events, the event
-is marked as fired.
+See 19F. It covers when a job runs, its folder and session, what holds a run back,
+pausing, the run history that `/cron log` shows, and `cdmn serve`. No
+`log/cron-*.jsonl` file is written.
 
-**A scheduled run keeps one session of its own** - kind `cron`, titled with the
-event id, with no parent so the Sessions pane lists it - and a fire reuses it
-rather than opening a row per run. Whether the history of the previous run
-survives into the next one is the event's stored option
-(`cron_events.reset_session`, default on, settable at creation by
-`/cron add --keep-session`, `cron_add`'s `reset_session: false` and the Cron
-dialog's tick box, and changeable afterwards through
-`App::cron_set_reset_session`):
-
-- **on** (the default): the fire deletes the session's history before spawning
-  the run - every message, the processor's cached conversation and its token
-  figures, and the cached remote conversation - so the hour's job starts from an
-  empty transcript and pays for none of the earlier ones;
-- **off**: the run continues the history its predecessor left, which is what a
-  job that builds on its own earlier findings wants, at the cost of a session
-  that grows with every run.
-
-Which session an event uses is **recorded on the event**
-(`cron_events.session_id`, schema 21) and is not looked up by the session's title:
-the title is display only (the row and the Sessions pane read it), and matching on
-it let a session renamed after another run - `nightly` renamed to `digest` - be
-adopted by that run's event, whose next fire then deleted, or for a keep-session
-event continued, another schedule's transcript. An event stored before the column
-existed adopts the session an earlier build titled with its id once, and only one
-no event has claimed; the binding is written from then on and the title never
-decides again.
-
-A fire holds the session's reservation from the free/busy decision through the
-launch (`codemason_agent::task::SessionReservation`, an entry in the same map the
-resume path and the agent loop's suspension checks read), so a scheduled fire and
-a manual **Run now** cannot both decide the session is free and then start a turn
-in it. A session in which a run is still executing is not restarted: that
-transcript is being written, so the fire reports the reason instead of overwriting
-it, which the double-fire guard keeps from being the ordinary case. A
-keep-session event resets nothing, so before the reservation existed that event
-had no check at all and two fires could interleave turns in one transcript.
-`App::cron_run_now` takes the same path.
-
-A run the fire restarts, or continues, is drawn into a view the reader may be
-looking at, so the reset is published as `Event::SessionHistoryReset` **before**
-the run's own events: the app empties that session's open view, focused or
-background (`App::reset_open_view_history`), ahead of the turn that draws into it
-instead of leaving the deleted transcript on screen.
-
-### 16A.4 Execution Logging
-
-Every execution is logged as a single JSON line appended to
-`<working_dir>/log/cron-<timestamp>.jsonl`, mirroring the edit-log convention.
-Each entry records:
-
-- Event id
-- Agent type
-- Prompt
-- Outcome (`"success"`, `"error"`, or `"skipped"`)
-- Error message (if any)
-- Completion timestamp
-
-### 16A.5 Guards
-
-- **Disabled events** are skipped with a `"skipped"` outcome.
-- **Unknown agent types** are logged with an `"error"` outcome.
-- **Double-fire prevention**: if a repeating event's previous execution is
-  still running, the current due cycle is skipped and logged as `"skipped"`.
-
-### 16A.6 Past-Start Advancement
+### 16A.4 Past-Start Advancement
 
 When a `from <timestamp> every <duration>` event has a start timestamp in the
 past, `next_due` is advanced by whole duration intervals until it is strictly in
@@ -6811,7 +6854,7 @@ friends), together with its last observed state and an edge sequence number.
   while the rule is still enabled. The `trigger_rules` table arrived with
   schema version 23.
 - **Poller** (`codemason_app_core::app::trigger_poller`): started beside the
-  cron scheduler and stopped on quit; every `trigger.poll_interval_secs`
+  job engine and stopped on quit; every `trigger.poll_interval_secs`
   (default 30, at least 5) it evaluates each enabled rule. A rule whose
   session no longer exists is deleted, and deleting a session deletes its
   rules. On a false-to-true edge (including a condition already
@@ -8024,11 +8067,14 @@ cdmn acp-server
 
 ## 19F. Scheduled Jobs (`codemason-agent/src/scheduled/`)
 
-A job of the user config runs an agent on a schedule, for a webhook or by hand
-(spec `openhands` T-016; FR-013, FR-014, FR-018, FR-033). Design:
+The job engine runs two kinds of job. A job of the user config runs an agent on a
+schedule, for a webhook or by hand (spec `openhands` T-016; FR-013, FR-014, FR-018,
+FR-033). A job created in the app (`/cron`, the Cron dialog, the `cron_*` tools,
+`/research schedule`) runs on a schedule or by hand (19F.6). 19F.1 to 19F.5
+describe config jobs unless they say otherwise. Design:
 `docs/superpowers/specs/2026-12-23-scheduled-jobs-design.md`. The config block and
-the commands call a job an automation. It uses the schedule grammar of cron
-(16A.1), but nothing else of it: cron events have their own scheduler and table.
+the commands call a config job an automation. Both kinds use the schedule grammar of
+16A.1.
 
 ### 19F.1 Definitions and triggers
 
@@ -8074,17 +8120,20 @@ the agents, the model and the `backends` entries of a run come from the normal c
 files. The shell command builds an engine that never ticks.
 
 A tick runs every `scheduler_tick_secs`. It closes interrupted runs, then claims and
-starts each due job. While the config has no jobs, a tick only reads the config and
-leaves the database alone. Two tables hold the state (`codemason-storage`,
-`storage/scheduled.rs`, schema version 29):
+starts each due job. While there are no jobs of either kind, a tick only reads the
+config and the list of app jobs. Three tables hold the state (`codemason-storage`,
+`storage/scheduled.rs` and `storage/scheduled_jobs.rs`):
 
 | Table | Holds |
 | ----- | ----- |
+| `scheduled_jobs` | The app jobs (19F.6); schema version 31 |
 | `scheduled_timers` | `id`, `directory` (empty for a one-shot), the `schedule` text, `next_due`, `done`, `last_fired`; key `(id, directory)` |
 | `scheduled_runs` | Job source and id, folder, trigger, start, end, outcome, backend, output, session, `detail` (the reason), `owner`, `heartbeat_ms`, `suspended` |
 
 The upgrade to version 29 drops the `automation_runs` table that held the earlier
-history, and deletes the sessions of those runs with their sub-agent sessions.
+history, and deletes the sessions of those runs with their sub-agent sessions. The
+upgrade to version 31 does the same for the `cron_events` table of the earlier cron
+scheduler and the sessions of kind `cron`. Its jobs are not carried over.
 
 **Timers.** A due time is computed when the timer is created or its text changes, so
 `at 5pm` means one 5pm. An engine writes a timer only when the schedule changes in
@@ -8198,7 +8247,7 @@ The override covers the session of the run. The rest follows from these rules:
 The reply of a successful run is written to `<run id>.md` in `output_dir`, by default
 `log/automation/` in the job's folder. Then the outcome is stored, the dispatch
 targets are told and the history is pruned to `run_history_cap` runs per job, skipped
-ones included.
+ones included. A skipped run prunes it too, since the live run may go on for long.
 
 ### 19F.4 Notifications (FR-013)
 
@@ -8225,6 +8274,58 @@ unknown id. The lists show the stored next time: `-` until an app or server has
 picked the job up in that folder.
 
 See `docs/howtos/slashcommands/automation.md` for the full manual.
+
+### 19F.6 Jobs created in the app
+
+**Table.** A row of `scheduled_jobs` holds the job's id (unique over all folders),
+agent, prompt, `directory`, schedule text, `start_at` (what a clock time such as
+`5pm` meant when the job was created), `session_id`, `enabled`, `stateful`,
+`reset_session`, `next_due`, `last_fired` and `created_at`. The rules for adding,
+pausing and resuming are in `scheduled/app_job.rs`; `/cron`, the dialog and the
+tools share them. A job has no webhook, notification target, token or backend of its
+own.
+
+**Claim and overlap.** `Storage::claim_app_job` records the run and moves `next_due`
+on in one transaction, or disables a one-shot, so each due time starts once across
+processes. A run of the job that is live in any folder, or suspended (interrupted
+and waiting to be resumed), skips the due time; a one-shot stays due. A manual run is
+refused then. `automation.enabled` does not apply to these jobs,
+`scheduler_tick_secs` does. A missed time starts one run at the next start.
+
+**Folder.** A run works in the job's `directory`, whatever folder its engine was
+launched in. A folder that does not exist ends the run as `error`; the job stays. An
+agent the folder does not have ends a scheduled run the same way, while a manual
+start is refused and records no run. A job added in a session's own worktree has that
+folder, so its runs end as `error` once the worktree is deleted.
+
+**Session.** All runs of a job use one session of kind `scheduled`, titled with the
+job id and listed with the person's sessions. A deleted or archived one is replaced
+at the next run. A research update has no session; its result is the `detail` of the
+run. When a run opens the session, after its claim, the session takes the backend its
+project has then, so `/backend` is refused in it. With `reset_session` the history is
+deleted first, under the session's reservation and in one transaction with the check
+that the engine still owns the run, and `Event::SessionHistoryReset` empties an open
+view. Only agent runs reserve a session,
+so a chat turn of the user in it does not hold a job back. A stateful job keeps its
+loop state and inbox in its folder. No reply file is written and no notification
+sent; the run's `output_ref` is its session.
+
+**Pausing.** An engine moves a paused repeating job to its next time without the
+grace of config jobs, because the switch is in the shared database. Resuming moves a
+passed time on, so the job never starts at once. A one-shot that has run is stored as
+disabled; it and one whose time passed while paused cannot be resumed. Deleting a job
+keeps its runs, and a run that is going ends normally.
+
+**Handler.** A job whose agent is `research` is not an agent turn. A process registers
+a `JobHandler` for it (`app/research_job.rs`); the app and `cdmn serve` do. An engine
+without one leaves the job to another. The handler claims the research item for the
+whole run.
+
+**`cdmn serve`** runs the app jobs of all projects, each in its own folder, with no
+window open.
+
+**Archives.** A session export includes the session's jobs
+(`cron_jobs.json`); `cdmn session import` leaves them out.
 
 ---
 
@@ -8469,10 +8570,17 @@ Closing the application interrupts its runs.
   not count.
 - **Approval steps** can only be answered by a person, in the app or at a real
   terminal: `cdmn workflow approve` and `reject` refuse (exit 2) when standard
-  input or output is not a terminal, which an agent's shell never has. There is
-  no timeout. The terminal rule stops scripts and ordinary agent commands; it
-  is not a security boundary against a program that deliberately uses or
-  imitates your terminal.
+  input or output is not a terminal, and when codemason is among the programs
+  that started them (the parent process, its parent, and so on). The second rule
+  covers an agent's shell that borrows your terminal or makes its own. It also
+  covers a terminal window that is a child process of codemason, as most opened
+  with "Open in" are: use the app or a terminal you opened yourself. On Unix they
+  also refuse outside the terminal's foreground job, which covers a command that
+  an agent's shell left in the background: it has lost its parents, but an
+  agent's shell is never in the foreground of your terminal. There is no
+  timeout. These rules are not a security boundary: a program that detaches
+  itself from codemason and makes its own terminal, or edits the session
+  database, gets past them.
 
 ### 19H.6 Storage, ownership and recovery
 
@@ -8490,7 +8598,9 @@ its steps. `status`, `runs` and `cancel` work from any folder.
 Run status: `running`, `waiting` (only approvals remain; nothing is held in
 memory), `interrupted`, `completed`, `failed`, `cancelled`. One runner owns a
 run and writes a heartbeat every 2 seconds. After Ctrl+C in `cdmn workflow`
-the run can be resumed at once (exit code 130). After a crash, a killed
+the run can be resumed at once (exit code 130). The commands of the steps do not
+get the Ctrl+C themselves, so none is stored as failed because of it; the runner
+stops them. A second Ctrl+C exits at once and kills the running commands. After a crash, a killed
 process or closing the app, which does not release its runs, it shows as
 `interrupted` once the heartbeat is 60 seconds old, so `resume` works about a
 minute later. `resume` repeats the unfinished steps,

@@ -1,14 +1,13 @@
-//! Tests-only coverage for the concurrent/batched file-operation API
+//! Tests-only coverage for the batched file-edit API
 //! (`codemason_agent::file_ops`).
 //!
-//! Exercises [`ConcurrentFileReader::read_paths`] (happy path plus the
-//! unreadable-file branch), the [`EditStaging`] dry-run short-circuit, the
-//! commit happy path, and the checksum-mismatch conflict branch. No
-//! production code is modified; all I/O stays inside a temp directory.
+//! Exercises the [`EditStaging`] dry-run short-circuit, the commit happy path,
+//! and the checksum-mismatch conflict branch. No production code is modified;
+//! all I/O stays inside a temp directory.
 
 use std::path::PathBuf;
 
-use codemason_agent::file_ops::{ConcurrentFileReader, EditStaging, apply_batch_edits};
+use codemason_agent::file_ops::{EditStaging, apply_batch_edits};
 
 fn write(dir: &std::path::Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
@@ -17,47 +16,6 @@ fn write(dir: &std::path::Path, name: &str, body: &str) -> PathBuf {
     }
     std::fs::write(&path, body).expect("write file");
     path
-}
-
-#[tokio::test]
-async fn concurrent_read_paths_preserves_order_and_reports_lines() {
-    let dir = crate::test_temp_dir().expect("tempdir");
-    let a = write(dir.path(), "a.txt", "one\ntwo\nthree\n");
-    let b = write(dir.path(), "b.txt", "single\n");
-
-    let reader = ConcurrentFileReader::new().with_concurrency(2);
-    let results = reader
-        .read_paths(vec![a.clone(), b.clone()])
-        .await
-        .expect("read_paths ok");
-
-    assert_eq!(results.len(), 2);
-    assert_eq!(results[0].path, a);
-    assert_eq!(results[0].content.as_deref(), Some("one\ntwo\nthree\n"));
-    assert_eq!(results[0].lines, Some(3));
-    assert!(results[0].err.is_none());
-    assert_eq!(results[1].path, b);
-    assert_eq!(results[1].lines, Some(1));
-}
-
-#[tokio::test]
-async fn concurrent_read_paths_records_missing_file_error() {
-    let dir = crate::test_temp_dir().expect("tempdir");
-    let missing = dir.path().join("does-not-exist.txt");
-
-    let reader = ConcurrentFileReader::new();
-    let results = reader
-        .read_paths(vec![missing.clone()])
-        .await
-        .expect("read_paths should not fail the batch");
-
-    assert_eq!(results.len(), 1);
-    assert!(results[0].content.is_none());
-    assert!(
-        results[0].err.is_some(),
-        "missing file must record an error"
-    );
-    assert!(results[0].lines.is_none());
 }
 
 #[tokio::test]

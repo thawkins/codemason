@@ -1285,13 +1285,13 @@ impl AgentManager {
     }
 
     /// Runs one background turn in a session that already exists and has no
-    /// parent, so a run of a scheduled job (cron or automation) is a session of
+    /// parent, so a run of a scheduled job (of the app or of the config) is a session of
     /// its own (one the user can open) instead of an invisible child of a
     /// session that does not exist. The job may live in another project, so the
     /// agent and model are resolved from the config of `working_dir`.
     ///
     /// No session is created: the reservation's session is the caller's own,
-    /// created with [`codemason_storage::SessionKind::Cron`], and the caller
+    /// created with [`codemason_storage::SessionKind::Scheduled`], and the caller
     /// holds the reservation for as long as it needs the session to itself - see
     /// [`SessionReservation`]. The task is registered and reported under
     /// `parent_session_id`, the population `list_agents` and `wait_agents` read,

@@ -14,7 +14,7 @@ use codemason_llm::providers::thinking::full_reasoning_levels;
 
 // State types from app/state.rs
 use crate::app::state::{
-    App, BACK_TO_FUZZY, ConfiguredProvider, FileMenuEntry, FileMenuState, LogLevel,
+    App, BACK_TO_FUZZY, ConfiguredProvider, FileListing, FileMenuEntry, FileMenuState, LogLevel,
     ModelPickerEntry, PROVIDER_LIST, ProviderSetupStep, ProviderSource,
 };
 
@@ -34,6 +34,41 @@ use crate::text_utils::is_ollama_family;
 #[must_use]
 pub fn model_part_from_selected_model(model_str: &str) -> Option<&str> {
     model_str.split_once('/').map(|(_, model)| model)
+}
+
+/// Reads `directory` for the `@` browser, with paths relative to `root`.
+fn read_folder(root: &std::path::Path, directory: std::path::PathBuf) -> FileListing {
+    if !directory.is_dir() {
+        return FileListing {
+            directory,
+            entries: None,
+        };
+    }
+    let mut found: Vec<_> = std::fs::read_dir(&directory)
+        .map(|entries| entries.filter_map(Result::ok).collect())
+        .unwrap_or_default();
+    found.sort_by_key(std::fs::DirEntry::file_name);
+    let entries = found
+        .iter()
+        .map(|entry| {
+            let path = entry.path();
+            let is_dir = path.is_dir();
+            let path = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+            let mut display = slash_path(&path);
+            if is_dir {
+                display.push('/');
+            }
+            FileMenuEntry {
+                display,
+                path,
+                is_dir,
+            }
+        })
+        .collect();
+    FileListing {
+        directory,
+        entries: Some(entries),
+    }
 }
 
 impl App {
@@ -2486,47 +2521,34 @@ impl App {
     ) {
         let wd = self.cwd_path.clone();
         let abs = wd.join(dir_rel);
-        let mut entries: Vec<FileMenuEntry> = Vec::new();
         let filter_lower = filter
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|s| s.to_lowercase());
 
-        if abs.is_dir() {
-            // Read the directory contents from disk (sorted)
-            if let Ok(rd) = std::fs::read_dir(&abs) {
-                let mut sorted: Vec<_> = rd.filter_map(|e| e.ok()).collect();
-                sorted.sort_by_key(|e| e.file_name());
-                for entry in sorted {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    // Skip hidden
-                    if name.starts_with('.') && !self.file_menu_show_hidden {
-                        continue;
-                    }
-                    if let Some(ref f) = filter_lower
-                        && !name.to_lowercase().contains(f)
-                    {
-                        continue;
-                    }
-                    let path_abs = entry.path();
-                    let is_dir = path_abs.is_dir();
-                    let rel = path_abs
-                        .strip_prefix(&wd)
-                        .unwrap_or(&path_abs)
-                        .to_path_buf();
-                    let display = if is_dir {
-                        format!("{}/", slash_path(&rel))
-                    } else {
-                        slash_path(&rel)
-                    };
-                    entries.push(FileMenuEntry {
-                        display,
-                        path: rel,
-                        is_dir,
-                    });
-                }
-            }
+        // Read when the folder is entered, and only filtered at each key.
+        let listing = match self.file_listing.take() {
+            Some(listing) if listing.directory == abs => listing,
+            _ => read_folder(&wd, abs),
+        };
+        let exists = listing.entries.is_some();
+        let mut entries: Vec<FileMenuEntry> = listing
+            .entries
+            .iter()
+            .flatten()
+            .filter(|entry| {
+                let name = entry.path.file_name().unwrap_or_default();
+                let name = name.to_string_lossy();
+                (self.file_menu_show_hidden || !name.starts_with('.'))
+                    && filter_lower
+                        .as_ref()
+                        .is_none_or(|filter| name.to_lowercase().contains(filter))
+            })
+            .cloned()
+            .collect();
+        self.file_listing = Some(listing);
 
+        if exists {
             // Add parent entry if not at project root
             if !dir_rel.as_os_str().is_empty() {
                 let parent = dir_rel.parent().unwrap_or(std::path::Path::new(""));
@@ -2559,7 +2581,7 @@ impl App {
             }
         }
 
-        if entries.is_empty() && !abs.is_dir() {
+        if !exists {
             // The folder this browser was showing is gone: there is nothing
             // left to browse, so the picker closes rather than offering rows
             // for a path that no longer exists.

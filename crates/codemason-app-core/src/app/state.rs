@@ -1511,12 +1511,26 @@ pub enum RowAction {
         worktree: Option<DeleteWorktree>,
     },
     /// Permanently delete several sessions and their sub-agent sessions
-    /// (the sidebar's project and selection menus).
+    /// (the sidebar's selection menu).
     DeleteSessions {
         /// The sessions the answer deletes.
         session_ids: Vec<String>,
-        /// Where they come from (a project name, `the selection`).
+        /// Where they come from (`the selection`).
         label: String,
+    },
+    /// Delete a project and every session in it; its folder stays on disk
+    /// (the project menu).
+    DeleteProject {
+        /// The project the answer deletes.
+        project_id: String,
+        /// Its name, for the questions.
+        name: String,
+        /// All that goes with it, as the dialog lists it.
+        contents: Arc<super::ProjectContents>,
+        /// Whether this is the second question, about the active sessions.
+        asks_sessions: bool,
+        /// How many questions came before this one; it tells them apart.
+        round: u64,
     },
     /// Remove every message of a session and leave the session itself in
     /// place, unused (the sidebar's `Reset`).
@@ -1621,6 +1635,16 @@ impl RowAction {
             Self::DeleteSessions { session_ids, .. } => {
                 format!(" Delete {} sessions? ", session_ids.len())
             }
+            Self::DeleteProject {
+                contents,
+                asks_sessions: true,
+                ..
+            } => {
+                let active = contents.active.len();
+                let sessions = if active == 1 { "session" } else { "sessions" };
+                format!(" Delete its {active} active {sessions} too? ")
+            }
+            Self::DeleteProject { .. } => " Delete project? ".to_string(),
             Self::ResetSession { .. } => " Reset session? ".to_string(),
             Self::Agent {
                 verb,
@@ -1645,10 +1669,26 @@ impl RowAction {
     #[must_use]
     pub fn confirm_label(&self) -> &'static str {
         match self {
-            Self::DeleteSession { .. } | Self::DeleteSessions { .. } => "Delete",
+            Self::DeleteSession { .. }
+            | Self::DeleteSessions { .. }
+            | Self::DeleteProject { .. } => "Delete",
             Self::ResetSession { .. } => "Reset",
             Self::Agent { verb, target, .. } => crate::agent_rows::confirm_label(*verb, target),
             Self::RemoveAutofix { .. } => "Remove",
+        }
+    }
+
+    /// What goes with a project, for the dialog to list; `None` for every
+    /// other action.
+    #[must_use]
+    pub fn project_contents(&self) -> Option<&super::ProjectContents> {
+        match self {
+            Self::DeleteProject { contents, .. } => Some(contents),
+            Self::DeleteSession { .. }
+            | Self::DeleteSessions { .. }
+            | Self::ResetSession { .. }
+            | Self::Agent { .. }
+            | Self::RemoveAutofix { .. } => None,
         }
     }
 
@@ -1683,6 +1723,40 @@ impl RowAction {
                 session_ids.len(),
                 short_suffix(label, 30)
             ),
+            Self::DeleteProject {
+                name,
+                contents,
+                asks_sessions: true,
+                ..
+            } => {
+                let name = short_suffix(name, 40);
+                let all = match contents.jobs.len() {
+                    0 => format!("{name} and all its sessions"),
+                    1 => format!("{name}, all its sessions and its 1 scheduled run"),
+                    n => format!("{name}, all its sessions and its {n} scheduled runs"),
+                };
+                format!("{all} are deleted; cannot be undone. Its folder is kept")
+            }
+            Self::DeleteProject { name, contents, .. } => {
+                let mut with = Vec::new();
+                match contents.sessions().count() {
+                    0 => {}
+                    1 => with.push("its 1 session".to_string()),
+                    n => with.push(format!("its {n} sessions")),
+                }
+                match contents.jobs.len() {
+                    0 => {}
+                    1 => with.push("its 1 scheduled run".to_string()),
+                    n => with.push(format!("its {n} scheduled runs")),
+                }
+                let with = if with.is_empty() {
+                    String::new()
+                } else {
+                    format!(" with {}, which cannot be undone", with.join(" and "))
+                };
+                let name = short_suffix(name, 40);
+                format!("{name} is removed from the list{with}. Its folder is kept")
+            }
             Self::ResetSession {
                 title, messages, ..
             } => {
@@ -1836,6 +1910,16 @@ pub struct FileMenuEntry {
 /// It is offered only inside a folder: the browser's root is the project
 /// itself, where a typed query already searches every folder.
 pub const BACK_TO_FUZZY: &str = "<back to fuzzy>";
+
+/// What a folder held when a person entered it in the `@` browser.
+#[derive(Debug, Clone)]
+pub(super) struct FileListing {
+    /// The folder, absolute.
+    pub(super) directory: std::path::PathBuf,
+    /// Its entries by name, the hidden ones included; `None` when it could not
+    /// be found.
+    pub(super) entries: Option<Vec<FileMenuEntry>>,
+}
 
 /// State of the `@` file reference autocomplete menu.
 #[derive(Debug, Clone)]
@@ -3898,7 +3982,7 @@ pub struct App {
     pub request_counts: Arc<codemason_agent::project::requests::PullRequestCounts>,
     /// Sessions whose worktrees were created on a background task and are
     /// waiting to be focused (spec `projects`).
-    pub pending_project_sessions:
+    pub(super) pending_project_sessions:
         Arc<std::sync::Mutex<Vec<crate::app::projects::PendingProjectSession>>>,
     /// The finished branch check of the last **Wrap it** press, waiting for
     /// [`App::poll_wrap_it_result`] to apply it (see [`crate::app::wrap_it`]).
@@ -4013,10 +4097,17 @@ pub struct App {
     /// snapshot - if anything else changed the status in the meantime the
     /// timer is silently cleared without overwriting the new status.
     pub status_snapshot: String,
-    /// True while a background session is swapped into `session` for its
-    /// events or polls (see `App::enter_background`). Work that would act on
+    /// True while a parked session without a window is swapped into `session`
+    /// for its events or polls (see `App::swap_in`). Work that would act on
     /// the focused view, such as a queued slash command, waits for focus.
     pub in_background_swap: bool,
+    /// The sessions with a window of their own. Boxed to keep `App` small.
+    pub(super) session_windows: Box<super::session_windows::SessionWindows>,
+    /// What the windows of sessions have asked the main window to do
+    /// ([`App::take_main_requests`]).
+    pub(super) main_requests: Vec<super::command_place::MainRequest>,
+    /// What the one of them that is being carried out has done so far.
+    pub(super) main_outcome: Option<super::command_place::MainOutcome>,
     /// Latest quota usage percentage from provider rate-limit headers (0.0-100.0).
     /// `None` if the provider has not returned rate-limit information yet.
     pub quota_percent: Option<f32>,
@@ -4083,6 +4174,8 @@ pub struct App {
     pub user_commands: Vec<codemason_agent::user_command::UserCommand>,
     /// File reference autocomplete menu, shown when `@` is typed.
     pub file_menu: Option<FileMenuState>,
+    /// What the open `@` browser shows, read once when its folder was entered.
+    pub(super) file_listing: Option<FileListing>,
     /// Optional spec manager for reading and updating specifications.
     /// Set when the user activates a spec via /spec activate.
     pub spec_manager: Option<Arc<codemason_specs::SpecManager>>,
@@ -4450,8 +4543,6 @@ pub struct App {
     /// Fallback one-shot reindex thread, when the code-index watcher could
     /// not start; detached on quit.
     pub(crate) code_index_fallback_thread: Option<std::thread::JoinHandle<()>>,
-    /// The cron scheduler started at launch; stopped on quit.
-    pub cron_scheduler: Option<super::cron::CronSchedulerHandle>,
     /// The receiving end of the processor's MCP notification queue, taken at
     /// startup and drained on the housekeeping tick (piegap FR-003).
     pub mcp_notification_rx:
@@ -4563,8 +4654,8 @@ pub struct App {
     pub bg_tasks: Vec<BgTaskView>,
     /// Whether the keybindings help panel is currently visible.
     pub show_shortcuts: bool,
-    /// Whether the prompt is out in an external editor (`/editor`); the
-    /// prompt is locked meanwhile.
+    /// Whether a prompt is out in an external editor (`/editor`): that of
+    /// `external_editor_owner`, which is locked meanwhile.
     pub external_editor_open: bool,
     /// Whether an Esc that reaches the input handler may stop a running
     /// turn. Always `true` in the TUI, where the prompt owns the keyboard.
@@ -4573,10 +4664,9 @@ pub struct App {
     /// Esc pressed elsewhere or sent by a dialog to close itself never
     /// cancels the turn.
     pub esc_stops_turn: bool,
-    /// The session whose prompt is out in the external editor (`None` for a
-    /// view with no session yet), so the result goes back to that session
-    /// even when another one is focused by then.
-    pub external_editor_owner: Option<String>,
+    /// The session whose prompt is out in the external editor, so the result
+    /// goes back to that session even when another one is focused by then.
+    pub(crate) external_editor_owner: Option<super::SessionOrigin>,
     /// Whether this frontend draws the keybindings help panel. When `false`,
     /// `?` on an empty prompt is typed like any other character instead of
     /// opening an invisible, input-locking panel. Defaults to `true`.
@@ -4614,8 +4704,9 @@ pub struct App {
     pub theme_editor: Option<ThemeEditorState>,
     /// The command palette, while it is open.
     pub palette: Option<crate::palette::PaletteState>,
-    /// An action a palette row asked the frontend to run.
-    pub frontend_action: Option<String>,
+    /// The actions that the frontend has been asked to run, and by which
+    /// session, oldest first ([`App::take_frontend_action`]).
+    pub(crate) frontend_actions: std::collections::VecDeque<(String, super::SessionOrigin)>,
     /// Active config-save picker dialog (`/config list`), if any.
     pub config_save_picker: Option<ConfigSavePickerState>,
     /// Custom agent definitions loaded from disk at startup.
@@ -5968,9 +6059,17 @@ impl App {
     ///
     /// The GUI calls it every frame, whatever is on screen, so a
     /// timed question hidden behind another modal still answers its default
-    /// and the agent waiting on it is never blocked.
+    /// and the agent waiting on it is never blocked. The timers of the session
+    /// windows run too, each in its window.
     pub fn poll_timers(&mut self) {
         self.poll_status_expiry();
+        for id in self.session_windows() {
+            self.with_entered_session(&id, |app| {
+                app.poll_status_expiry();
+                app.poll_run_cost_banner_expiry();
+                app.poll_question_expiry();
+            });
+        }
         self.poll_run_cost_banner_expiry();
         self.poll_question_expiry();
         self.poll_leader_resumes();
@@ -5983,11 +6082,11 @@ impl App {
     /// questions and run-cost banners count too (the housekeeping pass
     /// handles them).
     ///
-    /// A pending question in the focused session also arms
+    /// A pending question in the focused session, or in one with a window, arms
     /// [`QUESTION_COUNTDOWN_TICK`]: its widget paints a countdown that must
     /// refresh at least once a second (FR-019), and sleeping until the deadline
     /// would leave it frozen at whatever it read when the window last woke. Only
-    /// the focused session arms the tick, so a background session's question
+    /// a session on screen arms the tick, so a background session's question
     /// costs no render work while it is off-screen (NFR-001) and is still woken
     /// for its own deadline, when the sweep settles it.
     ///
@@ -5998,10 +6097,14 @@ impl App {
     #[must_use]
     pub fn next_timer_due(&self) -> Option<std::time::Duration> {
         let now = std::time::Instant::now();
-        let status = self.status_set_at.map(|set_at| {
-            (set_at + std::time::Duration::from_millis(STATUS_EXPIRY_MS))
-                .saturating_duration_since(now)
-        });
+        let status = self
+            .other_status_timers()
+            .chain(self.status_set_at)
+            .min()
+            .map(|set_at| {
+                (set_at + std::time::Duration::from_millis(STATUS_EXPIRY_MS))
+                    .saturating_duration_since(now)
+            });
         let banner = std::iter::once(&self.session)
             .chain(self.background.iter())
             .filter_map(|view| view.run_cost_banner_at)
@@ -6024,12 +6127,12 @@ impl App {
         // A countdown is on screen, so wake for its next refresh even when the
         // deadline itself is far away (FR-019). The deadline stays the outer
         // bound: a wake never happens after the question has already settled.
-        let question = if self.session.questions.is_empty() {
-            deadline_due
-        } else {
+        let question = if self.shows_a_question() {
             Some(deadline_due.map_or(QUESTION_COUNTDOWN_TICK, |due| {
                 due.min(QUESTION_COUNTDOWN_TICK)
             }))
+        } else {
+            deadline_due
         };
         [status, banner, question].into_iter().flatten().min()
     }

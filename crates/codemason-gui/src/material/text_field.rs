@@ -46,6 +46,7 @@ use super::{content_colour, icon_galley, paint_focus_ring, paint_state_layer, te
 use crate::icons::Icon;
 use crate::metrics::{radius, text_size};
 use crate::palette::{Palette, rgb};
+use crate::window_slot::window_slot;
 
 /// Height of the field, in points.
 pub const HEIGHT: f32 = 56.0;
@@ -95,9 +96,10 @@ pub fn field_id(label: &str) -> Id {
 /// Width of a text field's context menu, in points.
 const FIELD_MENU_WIDTH: f32 = 180.0;
 
-/// The egui memory slot of the id of the open text field context menu.
-fn open_menu_id() -> Id {
-    Id::unique("codemason_text_field_context_menu")
+/// The egui memory slot of the id of the open text field context menu, one for each
+/// window: each can have a menu open, and Escape is for that of its own window.
+fn open_menu_id(ctx: &egui::Context) -> Id {
+    window_slot(ctx, Id::unique("codemason_text_field_context_menu"))
 }
 
 /// The egui memory slot of an editor's state saved before a right-click.
@@ -271,9 +273,10 @@ fn editor_context_menu(
     let popup_id = egui::Popup::default_response_id(response);
     if response.secondary_clicked() {
         response.ctx.memory_mut(|memory| memory.request_focus(id));
+        let slot = open_menu_id(&response.ctx);
         response
             .ctx
-            .data_mut(|data| data.insert_temp(open_menu_id(), popup_id));
+            .data_mut(|data| data.insert_temp(slot, popup_id));
     }
     let mut cut = false;
     // INTENTIONAL: the popup's shown/closed value is UI state; each item acts when chosen.
@@ -332,7 +335,8 @@ fn editor_context_menu(
 ///
 /// `true` when an open menu took the Esc.
 pub(crate) fn close_menu_on_escape(ctx: &egui::Context) -> bool {
-    let Some(popup_id) = ctx.data(|data| data.get_temp::<Id>(open_menu_id())) else {
+    let slot = open_menu_id(ctx);
+    let Some(popup_id) = ctx.data(|data| data.get_temp::<Id>(slot)) else {
         return false;
     };
     if !egui::Popup::is_id_open(ctx, popup_id) {
@@ -380,8 +384,8 @@ fn value_context_menu(
 ) {
     let popup_id = Id::unique(("material_value_field_menu", label));
     if response.secondary_clicked() {
-        ui.ctx()
-            .data_mut(|data| data.insert_temp(open_menu_id(), popup_id));
+        let slot = open_menu_id(ui.ctx());
+        ui.ctx().data_mut(|data| data.insert_temp(slot, popup_id));
     }
     let has_selection = cursor.and_then(|cursor| cursor.selection).is_some();
     // INTENTIONAL: the popup's shown/closed value is UI state; each item acts when chosen.

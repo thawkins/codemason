@@ -603,7 +603,7 @@ async fn test_sessions_sidebar_flags_a_scheduled_runs_session() {
             run,
             "/nonexistent/sidebar",
             None,
-            codemason_storage::SessionKind::Cron,
+            codemason_storage::SessionKind::Scheduled,
         )
         .expect("cron session");
     codemason_app_core::sessions_sidebar_state::refresh_if_dirty(&mut app);

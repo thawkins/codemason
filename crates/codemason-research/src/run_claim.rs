@@ -3,7 +3,7 @@
 //! never run at once.
 //!
 //! The app's per-session `research_live_runs` set cannot do this alone: a
-//! scheduled update runs from the cron scheduler, which has no `App`, and the
+//! scheduled update runs from the job engine, which has no `App`, and the
 //! set is keyed by item name only. Claims here are keyed by the item's
 //! directory under the project root, so two projects' items of the same name
 //! do not exclude each other. A claim is released when its [`ItemRunClaim`]

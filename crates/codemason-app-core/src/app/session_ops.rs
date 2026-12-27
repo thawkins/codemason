@@ -35,6 +35,7 @@ use crate::app::state::{
     image_mime_type, is_image_path, percent_decode_path, save_clipboard_image_to_temp,
 };
 
+use crate::app::session_view::SessionView;
 use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
 
 // Helpers
@@ -43,9 +44,8 @@ use crate::app::check_it::stored_state_refusal;
 use crate::app::helpers::{MentionSpan, short_id, short_session_id};
 use crate::app::session_view::TurnError;
 use crate::app::wrap_it::branch_is_protected;
-use crate::session_map::spec_is_paused;
 
-/// How long a permission request must have been the front of the queue
+/// How long a permission request must have been on the screen
 /// before `y`, `a` or `n` answers it (see `App::permission_answerable`).
 /// Longer than a double-click or a key repeat, shorter than reading the
 /// request.
@@ -844,24 +844,16 @@ impl App {
     /// Return the context-window capacity (tokens) of the model that will
     /// serve the next request.
     ///
-    /// FR-010/FR-011: resolves the active model the same way as
-    /// `App::active_provider_id` (selected model, then agent model, then
-    /// the first registry default) and queries the provider registry's
-    /// static catalog for its context window. Falls back to the cached
-    /// context window recorded during model selection for dynamically
-    /// discovered models that the registry does not list. Returns `None`
-    /// when the provider does not advertise a limit - the panel shows
+    /// FR-010/FR-011: a picked model answers for itself, from the provider
+    /// registry's static catalog or, when the registry does not list it, from
+    /// the window recorded when it was picked
+    /// (`App::selected_model_context_window`). The agent's own model counts
+    /// only while nothing is picked: its window says nothing about another
+    /// model. Returns `None` when no window is known - the panel shows
     /// "unknown" percentages rather than guessing (FR-011).
     pub fn active_context_window_tokens(&self) -> Option<usize> {
-        if let Some(model_str) = self.session.selected_model.as_deref()
-            && let Some((provider_id, model_id)) = model_str.split_once('/')
-            && let Some(window) = self
-                .provider_registry
-                .resolve_model(provider_id, model_id)
-                .map(|m| m.context_window)
-                .filter(|w| *w > 0)
-        {
-            return Some(window);
+        if self.session.selected_model.is_some() {
+            return self.selected_model_context_window();
         }
         if let Some(model) = &self.session.agent_info.model
             && let Some(window) = self
@@ -929,7 +921,7 @@ impl App {
         // closed also keeps non-TUI code paths that poll without a tokio reactor
         // (unit tests, headless flows) from reaching `spawn_blocking` needlessly.
         if self.session.context_refresh_inflight
-            || self.in_background_swap
+            || !self.selected_is_current()
             || !self.context_panel_open()
         {
             return;
@@ -1084,9 +1076,8 @@ impl App {
             return self.context_partition_snapshot();
         };
         snapshot.last_input_tokens = self.session.last_input_tokens;
-        if let Some(window) = self.active_context_window_tokens() {
-            snapshot.context_window_tokens = Some(window);
-        }
+        // Also when it is unknown: the cached one can be of the model before.
+        snapshot.context_window_tokens = self.active_context_window_tokens();
         snapshot
     }
 
@@ -1175,7 +1166,17 @@ impl App {
     /// validation, obfuscation detection, and user allow/deny lists) and the
     /// default 120-second timeout used by the regular `Bash` tool. This keeps
     /// bang commands (`! ...`) from bypassing codemason's shell protections.
+    ///
+    /// A command of a session window runs with the services of its session's
+    /// project.
     pub(crate) fn dispatch_bang_command(&mut self, raw: String) {
+        let lent = self.lend_services();
+        self.start_bang_command(raw);
+        self.return_services(lent);
+    }
+
+    /// [`Self::dispatch_bang_command`] with the right services loaded.
+    fn start_bang_command(&mut self, raw: String) {
         // Strip the leading `!` and trim surrounding whitespace.
         let command = raw.strip_prefix('!').unwrap_or(&raw).trim().to_string();
         if command.is_empty() {
@@ -1544,8 +1545,8 @@ impl App {
     /// since the last call, starting its answer delay
     /// ([`PERMISSION_ANSWER_DELAY`]).
     ///
-    /// Called when a request arrives, when one is answered or removed, and
-    /// by a frontend when it draws the dialog.
+    /// Only for a frontend, when it draws the dialog. A request that arrives in a
+    /// session that is not on the screen has not been seen by anyone.
     pub fn note_permission_front(&mut self) {
         let front = self.session.permission_queue.front().map(|r| r.id.clone());
         let noted = self.session.permission_front.as_ref().map(|(id, _)| id);
@@ -1556,7 +1557,7 @@ impl App {
     }
 
     /// Whether the front permission request may be answered now: it has
-    /// been the front for [`PERMISSION_ANSWER_DELAY`], so a quick second
+    /// been drawn for [`PERMISSION_ANSWER_DELAY`], so a quick second
     /// answer (a double `y`, a double-click) cannot grant the request that
     /// replaced an answered one before the user saw it.
     ///
@@ -1866,7 +1867,6 @@ impl App {
                 allowed,
                 decision,
             });
-        self.note_permission_front();
         if self.session.permission_queue.is_empty() {
             self.status_after_permissions(self.is_current_session(&req.session_id));
         }
@@ -1906,7 +1906,30 @@ impl App {
     /// awaiting review is not a lock for the same reason.
     #[doc(hidden)]
     pub fn is_input_locked(&self) -> bool {
-        !self.session.permission_queue.is_empty()
+        self.is_prompt_held() || self.has_dialog_over_prompt()
+    }
+
+    /// Whether the input field is locked with nothing to answer: its text is out in
+    /// the external editor, or a compaction runs. What is attached meanwhile is for
+    /// the next message.
+    #[must_use]
+    pub fn is_prompt_held(&self) -> bool {
+        self.is_prompt_in_editor()
+            || self.session.compact_in_progress
+            || self.session.auto_compact_in_progress
+            || self.session.pending_send_after_compact.is_some()
+    }
+
+    /// Whether an overlay that takes the keystrokes locks the input field
+    /// ([`Self::is_input_locked`]).
+    #[must_use]
+    pub fn has_dialog_over_prompt(&self) -> bool {
+        // The questions of the session are answered in its own window, if it has one.
+        let is_asked = !self.is_shown_in_own_window()
+            && (!self.session.permission_queue.is_empty()
+                || self.session.pending_forcecleanup.is_some()
+                || self.session.pending_rollback.is_some());
+        is_asked
             || self.provider_setup.is_some()
             || self.mcp_discover.is_some()
             || self.plugins_list.is_some()
@@ -1919,8 +1942,6 @@ impl App {
             // key while open, so no character may reach the input buffer
             // behind it either.
             || self.sidebar.rename.is_some()
-            || self.session.pending_forcecleanup.is_some()
-            || self.session.pending_rollback.is_some()
             || self.pending_memory_delete.is_some()
             || self.pending_router_save.is_some()
             // The destructive row-action confirmation dialog (spec `agentui`
@@ -1937,10 +1958,6 @@ impl App {
             || self.palette.is_some()
             || self.context_menu.is_some()
             || self.show_shortcuts
-            || self.external_editor_open
-            || self.session.compact_in_progress
-            || self.session.auto_compact_in_progress
-            || self.session.pending_send_after_compact.is_some()
             // The queue-control menu (ALT-Q) is a modal overlay that swallows
             // every keystroke, so it must never let a character reach the input
             // buffer (spec `inputqueue` FR-031). The per-key interception lives
@@ -3113,7 +3130,9 @@ impl App {
         } in reports
         {
             self.report_to_origin(origin_session.as_deref(), &report);
-            self.status = "plugins: store check complete".to_string();
+            self.show_job_status(origin_session.as_deref(), "plugins", |app| {
+                app.status = "plugins: store check complete".to_string();
+            });
         }
     }
 
@@ -3991,7 +4010,7 @@ impl App {
     /// mutates the editable input buffer (FR-031).
     ///
     /// The wake-ups of Auto-fix stay in the queue while a `/spec impl` run is
-    /// paused, and the entries behind them go out (`App::next_queued`).
+    /// paused, and the entries behind them go out ([`SessionView::next_queued`]).
     pub async fn advance_input_queue(&mut self) {
         // FR-017 amendment: a queued *synchronous* slash command never sets
         // `is_processing`, so no `MessageEnd`/`AgentError` boundary follows it and
@@ -4001,12 +4020,7 @@ impl App {
         loop {
             let next_pending = self.session.queue_next_pending;
             self.session.queue_next_pending = false;
-            if self.session.session_id.is_none()
-                || self.session.is_processing
-                || self.session.compact_in_progress
-                || self.session.auto_compact_in_progress
-                || self.session.pending_send_after_compact.is_some()
-            {
+            if self.session.is_queue_held() {
                 // FR-030: a `Next` that cannot dispatch yet stays pending and is
                 // retried at the next safe turn boundary instead of being lost.
                 self.session.queue_next_pending = next_pending;
@@ -4023,19 +4037,26 @@ impl App {
             // still parked. Cleared here, not by `resume_queue_after_focus`, so
             // a compaction or turn that holds the boundary keeps it set.
             self.session.queue_awaits_focus = false;
-            let Some(next) = self.next_queued() else {
+            let Some(next) = self.session.next_queued() else {
                 return;
             };
+            // What was written after a command that the main window runs goes
+            // after it: `/session close` must not close over a turn that the next
+            // entry has started.
+            if self.waits_for_main_window(&self.session) {
+                self.session.queue_next_pending = next_pending;
+                self.session.queue_awaits_focus = true;
+                return;
+            }
             // A slash command acts on the focused view and project (its menus,
             // pickers, command and agent lists), so a parked session's queued
             // command waits until that session is focused (audit AC3-04).
-            if self.in_background_swap
-                && self
-                    .session
-                    .input_queue
-                    .get(next)
-                    .is_some_and(|e| e.origin == MessageOrigin::User && e.text.starts_with('/'))
-            {
+            if self.in_background_swap && self.session.next_queued_is_command() {
+                self.session.queue_next_pending = next_pending;
+                self.session.queue_awaits_focus = true;
+                return;
+            }
+            if self.queue_waits_for_dialog(&self.session) {
                 self.session.queue_next_pending = next_pending;
                 self.session.queue_awaits_focus = true;
                 return;
@@ -4043,9 +4064,11 @@ impl App {
             let Some(entry) = self.session.input_queue.remove(next) else {
                 return;
             };
+            let had_dialog = self.has_app_dialog();
+            let is_busy = self.dispatch_queued_input(entry).await;
+            self.note_dialog_opener(had_dialog);
             if next_pending {
                 // `Next` runs exactly one entry, so the drain ends here.
-                self.dispatch_queued_input(entry).await;
                 return;
             }
             // A plain message starts an asynchronous turn that sets `is_processing`,
@@ -4053,31 +4076,58 @@ impl App {
             // free and the loop continues with the next queued entry. A command that
             // starts a turn (a skill, `/resume`) has only set `cancel_flag` by now,
             // which the guard above does not read, so it ends the drain here.
-            if self.dispatch_queued_input(entry).await || self.session.turn_in_flight() {
+            if is_busy || self.session.turn_in_flight() {
                 return;
             }
         }
     }
 
-    /// The position of the queued entry that goes out next, or `None` when none
-    /// may. This is the oldest one, but while the `/spec impl` run of the session
-    /// is paused the wake-ups of Auto-fix keep their places and wait: only a
-    /// prompt of the user continues the run.
-    pub(super) fn next_queued(&self) -> Option<usize> {
-        let paused = spec_is_paused(&self.session);
-        let mut queue = self.session.input_queue.iter();
-        queue.position(|entry| !paused || entry.origin != MessageOrigin::Autofix)
+    /// Whether the next housekeeping pass gets the queue of `view` going, which
+    /// [`Self::advance_input_queue`] has left for something that is over now: a
+    /// request to the main window, an open dialog, or that nothing showed the
+    /// session. Those end after the pass or between two, so the frontend has to be
+    /// told that one is needed. It asks what that function asks: a queue that would
+    /// stop there again must not keep the app awake, nor one in which nothing may
+    /// go out ([`SessionView::next_queued`]).
+    ///
+    /// Only a turn that was dispatched and has not started yet does keep it awake
+    /// ([`SessionView::is_turn_dispatched`]): it can end without an event, and then
+    /// nothing else would come back for the queue.
+    pub(super) fn queue_can_go_on(&self, view: &SessionView) -> bool {
+        let id = view.session_id.as_deref();
+        let is_shown = || {
+            id == self.session.session_id.as_deref()
+                || id.is_some_and(|id| self.has_session_window(id))
+        };
+        view.queue_awaits_focus
+            && !view.is_queue_held()
+            && view.next_queued().is_some()
+            && (view.queue_next_pending || !view.returned_prompt_waits())
+            && !self.waits_for_main_window(view)
+            && (!view.next_queued_is_command() || is_shown())
+            && !self.queue_waits_for_dialog(view)
     }
 
     /// Resume a queue drain that stopped at a slash command while the focused
     /// session was parked (audit AC3-04). Called on every housekeeping pass;
     /// a no-op unless the drain is waiting for focus. The marker stays set
     /// until the drain gets past its boundary guards, so a compaction started
-    /// in between only postpones the command to a later pass.
+    /// in between only postpones the command to a later pass. So does a turn that
+    /// was dispatched and has not started yet: autopilot can start one just before
+    /// this, and a second one would run beside it.
+    ///
+    /// A turn that is over without a start may only not have been heard of yet: its
+    /// error would count for the next turn. So the queue goes on one pass later, when
+    /// what the turn has published is handled. One whose prompt could not be stored
+    /// has published nothing.
     pub async fn resume_queue_after_focus(&mut self) {
-        if self.session.queue_awaits_focus {
-            self.advance_input_queue().await;
+        if !self.session.queue_awaits_focus || self.session.is_turn_dispatched() {
+            return;
         }
+        if !self.session.is_processing && self.session.cancel_flag.take().is_some() {
+            return;
+        }
+        self.advance_input_queue().await;
     }
 
     /// Resume a queue drain that a completed compaction left waiting.
@@ -4233,9 +4283,7 @@ impl App {
         // queued entry must not clear or replace the draft the user is typing.
         // Snapshot it and restore it once the entry has been handed to the
         // (asynchronous) dispatch path, for the automatic drain and `Next` alike.
-        let saved_input = std::mem::take(&mut self.session.input);
-        let saved_cursor = self.session.input_cursor;
-        let saved_anchor = self.session.kb_select_anchor;
+        let draft = self.take_draft();
         // FR-003: the entry was added to history when it was queued.
         self.suppress_next_history_entry = true;
         // Only the user's own text can be a slash command: an Auto-fix prompt
@@ -4248,9 +4296,8 @@ impl App {
             true
         };
         self.suppress_next_history_entry = false;
-        self.session.input = saved_input;
-        self.session.input_cursor = saved_cursor;
-        self.session.kb_select_anchor = saved_anchor;
+        // The command may have selected another session, whose own draft stays.
+        self.return_draft(draft);
         started_turn
     }
 
@@ -4326,7 +4373,7 @@ impl App {
             // Nothing to stop, so the oldest entry runs straight away on the
             // shared asynchronous path (FR-024, NFR-006). The same pending flag
             // drives it so the editable draft is preserved (FR-031).
-            let Some(next) = self.next_queued() else {
+            let Some(next) = self.session.next_queued() else {
                 self.status = NEXT_WAITS_FOR_SPEC.to_string();
                 self.close_queue_menu();
                 return;
@@ -5569,13 +5616,17 @@ impl App {
                     "Finished /codeindex background task".to_string(),
                     &message,
                 );
-                self.status = status;
-                self.arm_status_expiry();
+                self.show_job_status(origin.as_deref(), "codeindex", |app| {
+                    app.status = status;
+                    app.arm_status_expiry();
+                });
             }
             Err(msg) => {
                 let text = format!("[err] {msg}");
                 self.report_outcome(origin.as_deref(), LogLevel::Error, msg, &text);
-                self.status = "[warn] codeindex: background task failed".to_string();
+                self.show_job_status(origin.as_deref(), "codeindex", |app| {
+                    app.status = "[warn] codeindex: background task failed".to_string();
+                });
             }
         }
     }
@@ -5636,8 +5687,11 @@ impl App {
             std::mem::take(&mut *guard)
         };
         for report in reports {
-            self.report_to_origin(report.origin_session.as_deref(), &report.report);
-            self.status = report.status.to_string();
+            let origin = report.origin_session.as_deref();
+            self.report_to_origin(origin, &report.report);
+            self.show_job_status(origin, "websearch", |app| {
+                app.status = report.status.to_string();
+            });
         }
     }
 
@@ -5794,7 +5848,20 @@ impl App {
         result
     }
 
-    pub(crate) fn ensure_session(&mut self) -> bool {
+    /// Store the current session if it is not stored yet, so that it has an id.
+    ///
+    /// The stored session is a new row in the session's folder, or in the App's
+    /// folder when it has none, with the model and backend of its project. The
+    /// draft and the attachments stay in the prompt; they are not stored.
+    ///
+    /// A frontend may call it only while no session is entered
+    /// ([`Self::enter_session`]): it is the current session that is stored.
+    ///
+    /// # Returns
+    ///
+    /// Whether the session has an id now. `false` when it could not be stored;
+    /// the status line and the transcript then say why.
+    pub fn ensure_session(&mut self) -> bool {
         if self.session.session_id.is_some() {
             return true;
         }
@@ -5976,6 +6043,18 @@ impl App {
     /// Load a session by id, replacing the current messages and updating the
     /// session_id mapping. Returns an error if the session cannot be found.
     pub fn load_session(&mut self, session_id: &str) -> anyhow::Result<()> {
+        let before = self.cwd_path.clone();
+        self.load_session_view(session_id)?;
+        if self.cwd_path != before {
+            self.follow_plugin_directory();
+        }
+        Ok(())
+    }
+
+    /// [`Self::load_session`] without what the menus offer in the session's
+    /// directory. For a focus change, which reads that with the project's
+    /// services.
+    pub(super) fn load_session_view(&mut self, session_id: &str) -> anyhow::Result<()> {
         let session = self
             .storage
             .get_session(session_id)?
@@ -6062,13 +6141,8 @@ impl App {
         // consumers (`cwd_path`, e.g. the research manager root) follow the
         // resumed session's directory.
         if !session.directory.is_empty() {
-            let directory = Self::expand_home_path(std::path::Path::new(&session.directory));
-            let moved = directory != self.cwd_path;
-            self.cwd_path = directory;
+            self.cwd_path = Self::expand_home_path(std::path::Path::new(&session.directory));
             self.cwd = Self::collapse_home_path(&self.cwd_path);
-            if moved {
-                self.follow_plugin_directory();
-            }
         }
         self.session.directory = self.cwd_path.clone();
 
@@ -6176,6 +6250,10 @@ impl App {
     /// opens it. A query typed with no browser open is fuzzy-matched against
     /// the cached project file list, which finds a file anywhere in the tree.
     pub fn update_file_menu(&mut self) {
+        if self.file_menu.is_none() {
+            // A menu that opens reads its folder again.
+            self.file_listing = None;
+        }
         let Some(active) = self.active_mention_span() else {
             self.file_menu = None;
             return;
@@ -6283,6 +6361,7 @@ impl App {
                     return false;
                 }
                 // Navigate into the directory instead of inserting it.
+                self.file_listing = None;
                 self.populate_directory_menu(&entry.path, None);
                 return false;
             } else {
@@ -6761,9 +6840,13 @@ impl App {
     ///
     /// # Returns
     ///
-    /// `true` when the action was run here; `false` for an action the
-    /// frontend runs, or an unknown id.
+    /// `true` when the action was run here, or the window of a session has left
+    /// it to the main one ([`Self::take_main_requests`]); `false` for an action
+    /// the frontend runs, or an unknown id.
     pub async fn run_action(&mut self, id: &str) -> bool {
+        if self.ask_for_action(id) {
+            return true;
+        }
         match id {
             "help.shortcuts" => {
                 self.show_shortcuts = true;

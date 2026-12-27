@@ -303,6 +303,32 @@ async fn a_one_shot_runs_once_across_restarts_and_folders() {
 }
 
 #[tokio::test]
+async fn history_is_pruned_after_a_skipped_run() {
+    let world = World::with_script(Script::gated());
+    let mut config = config_with(vec![job("report", "every 1h")]);
+    config.run_history_cap = 3;
+    let process = world.fixed(world.a.path(), config);
+    process.engine.tick(world.start).await;
+    let manual = process.engine.run_manual("report", world.a.path()).await;
+    let manual = manual.expect("run");
+
+    // The manual run goes on all the time.
+    for hour in 1..=6 {
+        process.engine.tick(Utc::now() + hours(hour)).await;
+    }
+
+    let runs = world.runs("report");
+    assert_eq!(
+        runs.len(),
+        4,
+        "the live run and three skipped ones: {runs:?}"
+    );
+    assert!(runs.iter().any(|run| run.id == manual.id));
+    world.script.open_gate();
+    world.ended("report").await;
+}
+
+#[tokio::test]
 async fn a_one_shot_waits_for_the_live_run() {
     let world = World::with_script(Script::gated());
     let due = world.start + hours(1);

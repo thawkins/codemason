@@ -13,13 +13,12 @@ use craft_ui::docking::{Action, DockArea, DockStyle, Layout, PanelLimits, PanelS
 
 use super::Shell;
 use super::panel_windows::{panel_body, tab_title};
+use super::session_windows::{main_messages_ui, main_prompt_ui};
 use crate::dialogs;
 use crate::dock::{self, PaneId};
 use crate::page::{PageStyle, page_ui};
 use crate::palette::Palette;
 use crate::panels::messages::MessagesView;
-use crate::panels::prompt::prompt_ui;
-use crate::panels::queue::queue_ui;
 
 impl Shell {
     /// Draw the dock and apply what the user did to it; returns the
@@ -31,13 +30,15 @@ impl Shell {
         let now = ui.input(|i| i.time);
         let fade = crate::material::motion_time(ui.ctx());
         // The left column's tabs do not get craft-ui's menu: their strip is
-        // recorded again below, from whichever of its panes draws a body.
+        // recorded again below, from whichever of its panes draws a body. Nor does
+        // the tab of the transcript, which is recorded when the dock is drawn.
         crate::dock_tabs::install(ui.ctx());
         crate::dock_tabs::clear_strip(ui.ctx());
         let raised = self.raised.take();
         // Under a dialog no tab gets a window.
         let can_tear_off = !dialogs::replaces_tab_menu(ui.ctx(), &self.app);
         let mut go_to = None;
+        let mut note_choice = None;
         let Self {
             app,
             messages,
@@ -85,15 +86,12 @@ impl Shell {
                 }
                 match pane {
                     PaneId::Messages => {
-                        page_ui(ui, palette, PageStyle::Page, |ui| {
-                            messages_body(ui, app, messages, palette);
+                        note_choice = page_ui(ui, palette, PageStyle::Page, |ui| {
+                            main_messages_ui(ui, app, messages, palette)
                         });
                     }
                     PaneId::Prompt => {
-                        page_ui(ui, palette, PageStyle::Field, |ui| {
-                            queue_ui(ui, app);
-                            prompt_ui(ui, app);
-                        });
+                        main_prompt_ui(ui, app, palette);
                     }
                     PaneId::Sessions => {
                         crate::material::sheet::drawer_style(ui.style_mut(), palette);
@@ -139,6 +137,7 @@ impl Shell {
         if let Some(err) = output.error {
             tracing::warn!(%err, "dock layout not drawn");
         }
+        crate::dock_tabs::note_transcript_tab(ui.ctx());
         // The prompt pane is as tall as its field, so the field's bottom
         // stays level with the panes beside it and only its top moves.
         if let Some(height) = crate::page::field_height(ui.ctx())
@@ -197,8 +196,11 @@ impl Shell {
         if let Some(tab) = go_to {
             self.go_to_tab(ui.ctx(), tab);
         }
+        if let Some(choice) = note_choice {
+            self.follow_note(ui.ctx(), choice);
+        }
         if let Some(tear) = asked.take() {
-            self.tear_off(ui.ctx(), tear);
+            self.open_own_window(ui.ctx(), tear);
         }
         sessions_rect
     }
@@ -277,7 +279,12 @@ fn m3_dock_style(style: &mut DockStyle, palette: &Palette) {
 
 /// The Messages pane: the transcript, whose right-click opens the context
 /// menu.
-fn messages_body(ui: &mut egui::Ui, app: &mut App, messages: &mut MessagesView, palette: &Palette) {
+pub(super) fn messages_body(
+    ui: &mut egui::Ui,
+    app: &mut App,
+    messages: &mut MessagesView,
+    palette: &Palette,
+) {
     dialogs::context_menu::install(ui.ctx());
     dialogs::context_menu::clear_selection_after_menu(ui.ctx(), app);
     if crate::panels::empty_state::is_empty_session(app) {
@@ -305,8 +312,9 @@ fn messages_body(ui: &mut egui::Ui, app: &mut App, messages: &mut MessagesView, 
     let right_click = ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Secondary));
     // `contains_pointer`, not `hovered`: the transcript's selectable text
     // sits on top of its hover-only node.
-    if (kept_click || (right_click && transcript.contains_pointer())) && !dialogs::locks_prompt(app)
-    {
+    // The overlays do not lock the prompt.
+    let is_covered = dialogs::locks_prompt(app) || dialogs::overlay_open(ui.ctx());
+    if (kept_click || (right_click && transcript.contains_pointer())) && !is_covered {
         let message = messages.message_at_pointer().map(str::to_string);
         dialogs::context_menu::open_transcript(ui.ctx(), app, message);
     }

@@ -1,4 +1,4 @@
-//! Concurrent and batched file operations (M1 prototype API)
+//! Staged, batched file edits (M1 prototype API)
 //!
 //! This module contains the API surface and lightweight prototypes prepared as
 //! the Milestone M1 deliverable for FASTFILE F17. The implementations are
@@ -154,100 +154,6 @@ async fn remove_backup(backup: Option<&Path>) {
         && let Err(e) = tokio::fs::remove_file(backup).await
     {
         tracing::warn!(backup = %backup.display(), error = %e, "failed to remove backup");
-    }
-}
-
-/// Result of reading a single file.
-pub struct FileReadResult {
-    /// Path to the file that was read.
-    pub path: PathBuf,
-    /// File contents if successful, None if read failed.
-    pub content: Option<String>,
-    /// Error if the read failed, None if successful.
-    pub err: Option<anyhow::Error>,
-    /// Number of lines in the file if successful, None if read failed.
-    pub lines: Option<usize>,
-}
-
-/// Concurrent file reader configuration and entry points.
-#[derive(Clone)]
-pub struct ConcurrentFileReader {
-    concurrency: usize,
-}
-
-impl ConcurrentFileReader {
-    /// Create a new reader with default concurrency (number of CPU threads).
-    #[must_use]
-    pub fn new() -> Self {
-        let n = num_cpus::get();
-        Self { concurrency: n }
-    }
-
-    /// Set concurrency limit.
-    #[must_use]
-    pub fn with_concurrency(mut self, n: usize) -> Self {
-        self.concurrency = n.max(1);
-        self
-    }
-
-    /// Read multiple paths concurrently and return a vector of results in the
-    /// same iteration order as the input.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if:
-    /// - Task spawn/join errors occur from tokio
-    /// - Any read task fails with context "task failed" or "join error"
-    pub async fn read_paths<I>(&self, paths: I) -> Result<Vec<FileReadResult>>
-    where
-        I: IntoIterator<Item = PathBuf>,
-    {
-        let sem = Arc::new(Semaphore::new(self.concurrency));
-        let mut handles: Vec<tokio::task::JoinHandle<anyhow::Result<FileReadResult>>> = Vec::new();
-
-        for p in paths {
-            let sem = sem.clone();
-            // acquire_owned only errors if the semaphore is closed; this one is
-            // never closed, but propagate instead of unwrap (no unwrap rule).
-            let permit = sem
-                .acquire_owned()
-                .await
-                .map_err(|e| anyhow::anyhow!("semaphore acquire failed: {e}"))?;
-            let path = p.clone();
-            let h = tokio::spawn(async move {
-                // permit dropped at the end of scope
-                let _permit = permit;
-                match tokio::fs::read_to_string(&path).await {
-                    Ok(s) => {
-                        let lines = s.lines().count();
-                        Ok(FileReadResult {
-                            path: path.clone(),
-                            content: Some(s),
-                            err: None,
-                            lines: Some(lines),
-                        })
-                    }
-                    Err(e) => Ok(FileReadResult {
-                        path: path.clone(),
-                        content: None,
-                        err: Some(anyhow::Error::new(e)),
-                        lines: None,
-                    }),
-                }
-            });
-            handles.push(h);
-        }
-
-        let mut results = Vec::new();
-        for h in handles {
-            match h.await {
-                Ok(Ok(r)) => results.push(r),
-                Ok(Err(e)) => return Err(e).context("task failed"),
-                Err(e) => return Err(anyhow::Error::new(e)).context("join error"),
-            }
-        }
-
-        Ok(results)
     }
 }
 

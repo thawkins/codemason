@@ -68,7 +68,7 @@ fn rig_with_run() -> (tokio::runtime::Runtime, Harness<'static, Shell>) {
 }
 
 /// The stored runs, as the App's own backend reads them.
-fn stored(harness: &Harness<'static, Shell>) -> Vec<codemason_storage::CronEventRow> {
+fn stored(harness: &Harness<'static, Shell>) -> Vec<codemason_types::AppJob> {
     harness
         .state()
         .app()
@@ -152,10 +152,7 @@ fn test_cron_dialog_draws_a_stored_instant_at_the_local_clock() {
         .into_iter()
         .next()
         .expect("the run is stored");
-    let start = row.start_at.expect("a one-shot run names its start");
-    let at = chrono::DateTime::parse_from_rfc3339(&start)
-        .expect("the stored start is an instant")
-        .with_timezone(&chrono::Utc);
+    let at = row.start_at.expect("a one-shot run names its start");
     assert_eq!(
         at.to_rfc3339(),
         "2030-01-02T09:00:00+00:00",
@@ -387,8 +384,8 @@ fn test_cron_dialog_create_form_adds_a_run() {
     let runs = stored(&harness);
     assert_eq!(runs.len(), 1, "the run is stored");
     assert_eq!(runs[0].id, "nightly");
-    assert_eq!(runs[0].agent_type, "general", "the default agent is used");
-    assert_eq!(runs[0].schedule_raw, "every 30m");
+    assert_eq!(runs[0].agent, "general", "the default agent is used");
+    assert_eq!(runs[0].schedule, "every 30m");
     assert_eq!(runs[0].prompt, "Run the tests");
     // Back on the list, with the new card drawn from storage.
     harness.get_by_label("nightly");
@@ -481,7 +478,7 @@ fn test_cron_dialog_create_from_a_start_asks_for_both_parts() {
     let runs = stored(&harness);
     assert_eq!(runs.len(), 1, "the run is stored");
     assert_eq!(
-        runs[0].schedule_raw, "from 2030-01-02T09:00:00Z every 2h",
+        runs[0].schedule, "from 2030-01-02T09:00:00Z every 2h",
         "the parts are composed into the expression the command takes"
     );
     harness.get_by_label("fortnightly");
@@ -541,22 +538,18 @@ fn test_cron_dialog_create_with_a_start_that_names_no_zone_uses_local_time() {
     let runs = stored(&harness);
     assert_eq!(runs.len(), 1, "the run is stored");
     assert!(
-        runs[0].schedule_raw.starts_with("at 2030-01-02T09:00:00+")
-            || runs[0].schedule_raw.starts_with("at 2030-01-02T09:00:00-"),
+        runs[0].schedule.starts_with("at 2030-01-02T09:00:00+")
+            || runs[0].schedule.starts_with("at 2030-01-02T09:00:00-"),
         "the stored schedule names the zone it meant: {}",
-        runs[0].schedule_raw
+        runs[0].schedule
     );
-    let start = runs[0]
-        .start_at
-        .as_deref()
-        .expect("a one-shot run names its start");
-    let at = chrono::DateTime::parse_from_rfc3339(start).expect("the start is an instant");
+    let at = runs[0].start_at.expect("a one-shot run names its start");
     assert_eq!(
         at.with_timezone(&chrono::Local).naive_local(),
         chrono::NaiveDate::from_ymd_opt(2030, 1, 2)
             .and_then(|date| date.and_hms_opt(9, 0, 0))
             .expect("a valid wall clock"),
-        "the run fires at the local nine in the morning it was asked for ({start})"
+        "the run fires at the local nine in the morning it was asked for ({at})"
     );
 }
 
@@ -620,8 +613,8 @@ fn test_cron_dialog_rereads_the_runs_on_its_own_tick() {
         "the card is listed when the dialog opens"
     );
 
-    // The row changes behind the dialog's back, as the scheduler firing it
-    // changes it: `next_due` and `last_fired` are moved by the scheduler, and the
+    // The row changes behind the dialog's back, as the engine starting it
+    // changes it: `next_due` and `last_fired` are moved by the engine, and the
     // dialog never sees a request of its own to answer. No click and no pointer
     // move follows, so the dialog's own tick is the only thing that can bring
     // the change on screen - without it the card kept the words it was opened
@@ -713,7 +706,7 @@ fn test_cron_dialog_create_form_carries_the_session_option() {
         !runs[0].reset_session,
         "the form's choice is the stored option, not the default"
     );
-    assert_eq!(runs[0].schedule_raw, "every 30m");
+    assert_eq!(runs[0].schedule, "every 30m");
 }
 
 #[test]
@@ -849,4 +842,27 @@ fn test_cron_dialog_research_card_opens_the_report() {
         harness.state().app().status,
         "research: opening 'topic-a'..."
     );
+}
+
+/// The research folder of another project cannot be opened from this one.
+#[test]
+fn a_research_card_of_another_project_offers_no_report() {
+    use codemason_gui::dialogs::cron::OPEN_REPORT;
+    let elsewhere = crate::test_temp_dir().expect("another project");
+    let (_runtime, mut harness) = rig_configured(|app| {
+        let open = std::mem::replace(&mut app.cwd_path, elsewhere.path().to_path_buf());
+        let prompt = "/research update topic-a";
+        app.cron_add("research-topic-a", "research", "every 1d", prompt, true)
+            .expect("the research schedule is stored");
+        app.cwd_path = open;
+    });
+    open(&harness.ctx.clone(), harness.state().app());
+    harness.run();
+    assert!(
+        harness
+            .query_by_label_contains("Updates research/topic-a")
+            .is_some(),
+        "the card is listed"
+    );
+    assert_eq!(harness.query_all_by_label(OPEN_REPORT).count(), 0);
 }

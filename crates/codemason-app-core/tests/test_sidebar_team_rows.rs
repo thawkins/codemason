@@ -511,6 +511,43 @@ async fn test_sidebar_team_rows_prompt_to_finished_leader_resumes_once() {
     );
 }
 
+/// A leader that is prompted in its own window answers there: the message, the
+/// emptied prompt and the status line.
+#[tokio::test]
+async fn test_sidebar_team_rows_leader_resumed_from_its_window() {
+    let ws = workspace("resume_window");
+    let (mut app, primary) = app_with_primary(&ws);
+    let a = add_leader(&mut app, &ws, &primary, "alpha", &[]);
+    let _agents = support::attach_leader_runtime(&mut app);
+    let main = app.session.session_id.clone().expect("the main session");
+    // The rows are what tells a leader's session from another one.
+    let _ = fresh_rows(&mut app);
+    app.switch_to_session(&a.session).expect("open the leader");
+    app.open_session_window(&a.session).expect("window");
+    app.switch_to_session(&main).expect("back");
+    app.status = "main".to_string();
+
+    let entered = app.enter_session(&a.session).expect("enter");
+    submit(&mut app, "status?").await;
+    app.leave_session(entered);
+    assert!(app.leader_resume_in_flight(&a.session));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while app.leader_resume_in_flight(&a.session) {
+        assert!(std::time::Instant::now() < deadline);
+        app.poll_timers();
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    assert_eq!(app.status, "main");
+    assert!(app.session.messages.is_empty(), "nothing in the main one");
+    let entered = app.enter_session(&a.session).expect("enter");
+    assert_eq!(app.status, "sent to team-leader");
+    assert_eq!(app.session.input, "");
+    let sent = app.session.messages.iter();
+    assert_eq!(sent.filter(|m| m.text_content() == "status?").count(), 1);
+    app.leave_session(entered);
+}
+
 /// Polls until no resume for `session` is in flight, then a little longer
 /// so a second, late launch would be seen too.
 async fn drain_resumes(app: &mut App, session: &str) {

@@ -30,6 +30,7 @@ use crate::material::label_large;
 use crate::material::menu::{menu_frame, menu_item, menu_item_selected};
 use crate::metrics::space;
 use crate::palette::{Palette, palette_for, rgb};
+use crate::window_slot::window_slot;
 
 /// Accessible label of the input queue list.
 pub const QUEUE_LABEL: &str = "Input queue";
@@ -160,7 +161,7 @@ fn queue_entry_row(ui: &mut egui::Ui, palette: &Palette, text: &str, index: usiz
 /// item, and a disabled row is drawn disabled.
 fn queue_menu(ctx: &egui::Context, app: &App) {
     let palette = palette_for(app, ctx);
-    egui::Area::new(Id::unique("codemason_queue_menu"))
+    egui::Area::new(window_slot(ctx, Id::unique("codemason_queue_menu")))
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .show(ctx, |ui| {

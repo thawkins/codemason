@@ -96,6 +96,7 @@ pub(crate) fn run_with_deadline(
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
+    codemason_tools_core::bash::shield_from_ctrl_c(cmd);
     let mut child = cmd.spawn()?;
 
     if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {

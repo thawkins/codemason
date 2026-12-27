@@ -79,7 +79,11 @@ impl App {
             self.poll_codeindex_bg_result();
 
             // Surface the loop-rollback outcome (status + message window).
-            self.poll_rollback_result();
+            // The selected session's own polls run in its window, when it has one
+            // (`poll_background_sessions`).
+            if !self.selected_has_window() {
+                self.poll_rollback_result();
+            }
 
             // Apply what the Sandboxes panel and `/sandboxes` read and did.
             self.poll_sandbox_result();
@@ -88,7 +92,9 @@ impl App {
             self.poll_websearch_test_result();
 
             // Check for completed compaction runs.
-            self.poll_compaction_result();
+            if !self.selected_has_window() {
+                self.poll_compaction_result();
+            }
 
             // Apply the branch check the Agent tab's **Wrap it** entry ran off
             // the UI thread: inject the instruction, or report the refusal.
@@ -115,7 +121,9 @@ impl App {
             self.poll_check_it_result();
 
             // Adopt background Context panel snapshot refreshes (T-013/FR-015).
-            self.poll_context_snapshot_refresh();
+            if !self.selected_has_window() {
+                self.poll_context_snapshot_refresh();
+            }
 
             // Re-read the Auto-fix panel's watched requests and watcher state.
             self.refresh_autofix_panel();
@@ -131,7 +139,9 @@ impl App {
             self.refresh_workflow_pane();
 
             // Check for completed /swarm LLM decomposition results.
-            self.poll_pending_swarm().await;
+            if !self.selected_has_window() {
+                self.poll_pending_swarm().await;
+            }
 
             // Check for completed /bench background runs.
             self.poll_pending_bench();
@@ -160,22 +170,24 @@ impl App {
             // default option once its deadline passes.
             self.poll_timers();
 
-            // Unblock swarm tasks whose dependencies are satisfied.
-            self.poll_swarm_unblock();
+            if !self.selected_has_window() {
+                // Unblock swarm tasks whose dependencies are satisfied.
+                self.poll_swarm_unblock();
 
-            // Check if active swarm has completed all tasks.
-            self.poll_swarm_completion().await;
+                // Check if active swarm has completed all tasks.
+                self.poll_swarm_completion().await;
 
-            // Fire any pending autopilot continuation.
-            self.poll_autopilot_continue();
+                // Fire any pending autopilot continuation.
+                self.poll_autopilot_continue();
 
-            // Run a queued slash command that waited for its session to be
-            // focused (audit AC3-04).
-            self.resume_queue_after_focus().await;
+                // Run a queued slash command that waited for its session to be
+                // focused (audit AC3-04).
+                self.resume_queue_after_focus().await;
 
-            // Run the entries a completed compaction left waiting: compaction
-            // emits no `MessageEnd`, so nothing else returns to the queue.
-            self.resume_queue_after_compaction().await;
+                // Run the entries a completed compaction left waiting: compaction
+                // emits no `MessageEnd`, so nothing else returns to the queue.
+                self.resume_queue_after_compaction().await;
+            }
 
             // Run the same session-scoped polls for background sessions so
             // their results land while they are not focused (MULTISESSION M3).

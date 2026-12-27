@@ -377,6 +377,32 @@ async fn rows_show_local_titles() {
     assert_eq!(panel(&app).visible_rows().count(), 4);
 }
 
+/// The window that ran the command waits for it, not the main one.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_answer_ends_the_status_of_its_window() {
+    let storage = storage();
+    let host = all(&storage);
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    app.open_session_window(OPEN).expect("window");
+    app.status = "main".to_string();
+    let entered = app.enter_session(OPEN).expect("enter");
+    app.execute_slash_command("/sandboxes list").await;
+    let working = app.status.clone();
+    let before = app.session.messages.len();
+    app.leave_session(entered);
+    until(&mut app, "the answer", |app| {
+        app.session.messages.len() > before
+    })
+    .await;
+    assert_eq!(app.status, "main");
+    let entered = app.enter_session(OPEN).expect("enter");
+    assert_ne!(app.status, working);
+    assert!(app.status.starts_with("sandboxes: "), "{}", app.status);
+    assert!(app.status_set_at.is_some(), "it expires");
+    app.leave_session(entered);
+}
+
 /// Titles and reasons come from people and clusters.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
@@ -1592,6 +1618,32 @@ async fn the_session_of_an_open_row_can_be_shown() {
     app.sandbox_open_session(&name(OPEN));
     let notice = panel(&app).notice.clone().unwrap();
     assert!(notice.contains("could not be opened"), "{notice}");
+}
+
+/// The main window goes there, as `/session switch` does. The window keeps its
+/// session.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_session_shown_from_a_window_changes_the_main_window() {
+    let storage = storage();
+    let Setup { mut app, _env, .. } = setup(Arc::clone(&storage), &all(&storage));
+    let folder = app.session.directory.clone();
+    app.open_new_session_in(folder).expect("session");
+    let own = app.session.session_id.clone().expect("id");
+    app.open_session_window(&own).expect("window");
+    opened(&mut app).await;
+
+    let entered = app.enter_session(&own).expect("enter");
+    app.sandbox_open_session(&name(OPEN));
+    assert_eq!(app.session.session_id.as_ref(), Some(&own));
+    assert!(app.sandbox_panel.is_none());
+    app.leave_session(entered);
+    assert_eq!(app.session.session_id.as_ref(), Some(&own), "not yet");
+    for request in app.take_main_requests() {
+        let outcome = app.run_main_request(request).await;
+        assert_eq!(outcome, codemason_app_core::app::MainOutcome::Shown);
+    }
+    assert_eq!(app.session.session_id.as_deref(), Some(OPEN));
 }
 
 /// Titles repeat, so the question before a deletion tells them apart.

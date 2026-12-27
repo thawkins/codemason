@@ -125,7 +125,9 @@ impl App {
         let origin = result.launch.origin_session;
         match result.outcome {
             Ok(task_id) => {
-                self.status = format!("spawn: detached task {} running", short_id(&task_id));
+                self.show_job_status(origin.as_deref(), "spawn", |app| {
+                    app.status = format!("spawn: detached task {} running", short_id(&task_id));
+                });
                 let text = format!(
                     "From: {label}\n## Detached sub-agent launched\n\n\
                      Task **{task_id}** is running in the background.\n\n\
@@ -143,7 +145,9 @@ impl App {
                 );
             }
             Err(msg) => {
-                self.status = format!("[warn] spawn failed: {msg}");
+                self.show_job_status(origin.as_deref(), "spawn", |app| {
+                    app.status = format!("[warn] spawn failed: {msg}");
+                });
                 let text = format!(
                     "From: {label}\n## [err] Could not launch detached sub-agent\n\n{msg}\n"
                 );

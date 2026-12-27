@@ -1174,39 +1174,6 @@ impl ActivityLog {
         .collect()
     }
 
-    /// Returns the timestamp of the last event for `run_id`, or `None` if the
-    /// run has no events. Used to determine run age for retention-limit
-    /// expiration (FR-016).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if storage is unavailable (FR-017).
-    pub fn run_last_activity(
-        &self,
-        run_id: &RunId,
-    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
-        let conn = self.lock()?;
-        let ts: Option<String> = conn
-            .query_row(
-                "SELECT timestamp FROM activity_events
-                 WHERE run_id = ?1
-                 ORDER BY seq DESC
-                 LIMIT 1",
-                params![run_id.as_str()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match ts {
-            None => Ok(None),
-            Some(s) => {
-                let dt = chrono::DateTime::<chrono::FixedOffset>::parse_from_rfc3339(&s)
-                    .map(|dt| dt.with_timezone(&chrono::Utc))
-                    .context("Failed to parse event timestamp")?;
-                Ok(Some(dt))
-            }
-        }
-    }
-
     /// Expires all runs whose last activity is older than `max_age` (FR-016),
     /// recording a lifecycle event for each before deletion.
     ///

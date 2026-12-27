@@ -498,13 +498,13 @@ async fn test_session_menu_delete_stops_a_cron_run_and_removes_its_session() {
             run,
             "/nonexistent/menu",
             None,
-            codemason_storage::SessionKind::Cron,
+            codemason_storage::SessionKind::Scheduled,
         )
         .expect("cron session");
     app.active_tasks.push(codemason_agent::task::TaskEntry {
         id: "t2".to_string(),
         // The scheduler started it; `run` is only where it runs.
-        parent_session_id: "cron-scheduler".to_string(),
+        parent_session_id: "scheduled-run-1".to_string(),
         child_session_id: run.to_string(),
         agent_name: "general".to_string(),
         task_prompt: "x".to_string(),
@@ -550,8 +550,8 @@ async fn test_session_menu_delete_stops_a_cron_run_and_removes_its_session() {
 /// is still deleted *and* its run is stopped.
 ///
 /// The mirror is event-driven, and a cron run's start event is addressed to the
-/// scheduler (`cron-scheduler`), which this window does not track as a session -
-/// so the mirror can be missing the task entirely until the periodic
+/// run's parent (`scheduled-<run>`), which this window does not track as a
+/// session - so the mirror can be missing the task entirely until the periodic
 /// reconciliation, which runs after the delete. The delete reads the live
 /// registry as well, which knows the run from the moment it is registered.
 #[tokio::test]
@@ -564,7 +564,7 @@ async fn test_session_menu_delete_cancels_a_cron_run_the_mirror_never_saw() {
             run,
             "/nonexistent/menu",
             None,
-            codemason_storage::SessionKind::Cron,
+            codemason_storage::SessionKind::Scheduled,
         )
         .expect("cron session");
     app.active_tasks.clear();
@@ -574,7 +574,7 @@ async fn test_session_menu_delete_cancels_a_cron_run_the_mirror_never_saw() {
     );
     let cancel_flag = manager.insert_task_for_test(codemason_agent::task::TaskEntry {
         id: "t3".to_string(),
-        parent_session_id: "cron-scheduler".to_string(),
+        parent_session_id: "scheduled-run-1".to_string(),
         child_session_id: run.to_string(),
         agent_name: "general".to_string(),
         task_prompt: "x".to_string(),
@@ -635,7 +635,7 @@ async fn test_session_menu_delete_closes_an_opened_cron_session_that_is_running(
             run,
             "/nonexistent/menu",
             None,
-            codemason_storage::SessionKind::Cron,
+            codemason_storage::SessionKind::Scheduled,
         )
         .expect("cron session");
     app.execute_slash_command(&format!("/session switch {run}"))
@@ -650,7 +650,7 @@ async fn test_session_menu_delete_closes_an_opened_cron_session_that_is_running(
     app.session.is_processing = true;
     app.active_tasks.push(codemason_agent::task::TaskEntry {
         id: "t4".to_string(),
-        parent_session_id: "cron-scheduler".to_string(),
+        parent_session_id: "scheduled-run-1".to_string(),
         child_session_id: run.to_string(),
         agent_name: "general".to_string(),
         task_prompt: "x".to_string(),
@@ -697,13 +697,13 @@ async fn test_session_menu_reset_refuses_a_run_in_a_closed_session() {
     let (mut app, _a, _b) = app_with_sidebar().await;
     let run = "test2-run-0100";
     app.storage
-        .create_session_with(run, "/nonexistent/menu", None, SessionKind::Cron)
+        .create_session_with(run, "/nonexistent/menu", None, SessionKind::Scheduled)
         .expect("cron session");
     app.storage
         .create_message(&codemason_agent::message::Message::user_text(run, "hello"))
         .expect("message");
     app.active_tasks
-        .push(running_task("t-reset", "cron-scheduler", run));
+        .push(running_task("t-reset", "scheduled-run-1", run));
 
     app.execute_slash_command(&format!("/session reset {run}"))
         .await;
@@ -732,10 +732,10 @@ async fn test_session_menu_reset_refuses_a_registry_run_in_a_closed_session() {
     let manager = support::attach_runtime(&mut app, 30);
     let run = "test2-run-0101";
     app.storage
-        .create_session_with(run, "/nonexistent/menu", None, SessionKind::Cron)
+        .create_session_with(run, "/nonexistent/menu", None, SessionKind::Scheduled)
         .expect("cron session");
     app.active_tasks.clear();
-    let _flag = manager.insert_task_for_test(running_task("t-reset-reg", "cron-scheduler", run));
+    let _flag = manager.insert_task_for_test(running_task("t-reset-reg", "scheduled-run-1", run));
 
     app.execute_slash_command(&format!("/session reset {run}"))
         .await;
@@ -754,7 +754,7 @@ async fn test_session_menu_delete_refuses_a_user_turn_beside_a_cron_run() {
     let (mut app, _a, _b) = app_with_sidebar().await;
     let run = "test2-run-0102";
     app.storage
-        .create_session_with(run, "/nonexistent/menu", None, SessionKind::Cron)
+        .create_session_with(run, "/nonexistent/menu", None, SessionKind::Scheduled)
         .expect("cron session");
     app.execute_slash_command(&format!("/session switch {run}"))
         .await;
@@ -764,7 +764,7 @@ async fn test_session_menu_delete_refuses_a_user_turn_beside_a_cron_run() {
     app.session.is_processing = true;
     app.session.cancel_flag = Some(Arc::new(AtomicBool::new(false)));
     app.active_tasks
-        .push(running_task("t4", "cron-scheduler", run));
+        .push(running_task("t4", "scheduled-run-1", run));
 
     app.execute_slash_command(&format!("/session delete {run}"))
         .await;
@@ -840,13 +840,13 @@ async fn test_session_menu_archive_stops_a_cron_run_in_the_focused_session() {
     let manager = support::attach_runtime(&mut app, 30);
     let run = "test2-run-0103";
     app.storage
-        .create_session_with(run, "/nonexistent/menu", None, SessionKind::Cron)
+        .create_session_with(run, "/nonexistent/menu", None, SessionKind::Scheduled)
         .expect("cron session");
     app.execute_slash_command(&format!("/session switch {run}"))
         .await;
     assert_eq!(app.session.session_id.as_deref(), Some(run));
     app.session.is_processing = true;
-    let cancel_flag = manager.insert_task_for_test(running_task("t-arch", "cron-scheduler", run));
+    let cancel_flag = manager.insert_task_for_test(running_task("t-arch", "scheduled-run-1", run));
 
     app.execute_slash_command("/session archive").await;
 

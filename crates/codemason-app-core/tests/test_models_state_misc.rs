@@ -6,7 +6,6 @@
 //! * `app::state` - the shared state helpers (snapshot maths, role modes, pane
 //!   cycles, the plugin-store browser navigators) and the pure `App` poll/
 //!   housekeeping helpers.
-//! * `app::cron` - the background scheduler handle lifecycle (`start`/`stop`).
 //! * `theme` - theme selection, colour/style lookup, spinner and progress-bar
 //!   helpers, status categories/messages/history.
 //! * `app::reverse` - the `/reverse` text grammar through the public test hooks.
@@ -1147,30 +1146,6 @@ async fn state_history_load_save_and_flush() {
     nofile.flush_history_if_due();
     assert!(!nofile.history_dirty);
     assert!(nofile.history_save_deadline.is_none());
-}
-
-// ===========================================================================
-// app/cron.rs - scheduler handle lifecycle
-// ===========================================================================
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cron_scheduler_start_stop_and_drop() {
-    // Every test in this file is gated on the binary-wide cwd/env lock: the
-    // `/slash` arms and the GitHub/GitLab credential chains read `cwd`,
-    // `XDG_CONFIG_HOME`, `PATH` and the token env vars, all process-global
-    // under one-binary-per-crate (AGENTS.md "Test Layout").
-    let _cwd_guard = crate::global_env_lock();
-    let app = support::make_app();
-    let workdir = crate::test_temp_dir().expect("tempdir");
-    let handle = codemason_app_core::app::cron::start_cron_scheduler(
-        app.storage.clone(),
-        app.session_processor.clone(),
-        workdir.path().to_path_buf(),
-    );
-    // Give the loop a moment to run one tick, then stop and drop it.
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    handle.stop();
-    drop(handle);
 }
 
 // ===========================================================================

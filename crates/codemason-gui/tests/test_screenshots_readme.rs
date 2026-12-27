@@ -182,9 +182,7 @@ fn picture(name: &str, set_up: impl FnOnce(&mut App), is_ready: fn(&App) -> bool
         source: ProviderSource::EnvVar,
     });
     app.session.selected_model = Some("anthropic/claude-sonnet-5-6".to_string());
-    // The registry does not list this model, and the agent's own default model
-    // differs from run to run: without these the Context panel does as well.
-    app.session.agent_info.model = None;
+    // The registry does not list this model, so the Context panel needs its size.
     app.session.selected_model_ctx_window = Some(1_000_000);
     app.session.provider_health.store(1, Ordering::Relaxed);
     app.status = "Ready".to_string();

@@ -709,7 +709,7 @@ async fn an_error_for_a_closed_session_is_kept() {
 
 /// What started a sub-agent, teammate or workflow reports its failure. Nobody
 /// opens the session of a scheduled run or a skill, so its error is logged
-/// only; a cron session is one a person can open, and shows it.
+/// only; the session of an app job is one a person can open, and shows it.
 #[tokio::test]
 async fn an_error_of_an_agent_session_is_not_kept() {
     let (mut app, a, _b) = app_in_a().await;
@@ -719,7 +719,7 @@ async fn an_error_of_an_agent_session_is_not_kept() {
         (SessionKind::Workflow, 0, 0),
         (SessionKind::Skill, 1, 0),
         (SessionKind::ScheduledRun, 1, 0),
-        (SessionKind::Cron, 1, 1),
+        (SessionKind::Scheduled, 1, 1),
         (SessionKind::Interactive, 1, 1),
     ] {
         let child = app
@@ -971,6 +971,69 @@ async fn a_branch_check_lands_in_its_session() {
             "{prompt}: a turn runs in A"
         );
     }
+}
+
+/// The status line in the window of the session `id`.
+fn window_status(app: &mut App, id: &str) -> String {
+    let entered = app.enter_session(id).expect("it has a window");
+    let status = app.status.clone();
+    app.leave_session(entered);
+    status
+}
+
+/// Sets the status line in the window of the session `id`.
+fn set_window_status(app: &mut App, id: &str, status: &str) {
+    let entered = app.enter_session(id).expect("it has a window");
+    app.status = status.to_string();
+    app.leave_session(entered);
+}
+
+/// A window that started a check does not show it as running for good, and the
+/// main window's line is left alone.
+#[tokio::test]
+async fn a_check_ends_in_the_window_that_started_it() {
+    // A refusal starts no turn, whose status would replace the line.
+    let refused = ACCEPTED
+        .into_iter()
+        .zip(REFUSED)
+        .map(|((prompt, _, checking), refuse)| (prompt, refuse, checking));
+    for (prompt, deliver, checking) in ACCEPTED.into_iter().chain(refused) {
+        for selected in [false, true] {
+            let (mut app, a, _b, _dir) = a_parked_in_its_project().await;
+            if selected {
+                app.switch_to_session(&a).expect("select A");
+            }
+            app.open_session_window(&a).expect("window");
+            set_window_status(&mut app, &a, checking);
+            app.status = "main".to_string();
+            deliver(&mut app, &a);
+            let shown = window_status(&mut app, &a);
+            assert_ne!(shown, checking, "{prompt}, selected: {selected}");
+            if selected {
+                assert_eq!(app.status, "main", "{prompt}");
+            }
+        }
+    }
+}
+
+/// What a check of the selected session says on the status line is said in its
+/// window.
+#[tokio::test]
+async fn the_outcome_of_a_check_is_shown_in_the_window() {
+    let (mut app, a, _b) = app_in_a().await;
+    app.open_session_window(&a).expect("window");
+    app.status = "main".to_string();
+    REFUSED[0](&mut app, &a);
+    let said = format!("[warn] wrap it: {REPORT}");
+    assert_eq!(window_status(&mut app, &a), said);
+    assert_eq!(app.status, "main");
+
+    app.input_queue_capacity = 0;
+    app.session.is_processing = true;
+    merged(&mut app, &a);
+    let shown = window_status(&mut app, &a);
+    assert!(shown.contains("PR #12 merged at abcdef0"), "{shown}");
+    assert_eq!(app.status, "main");
 }
 
 /// Records what a turn asks the model.
@@ -1395,6 +1458,117 @@ async fn autopilot_and_the_queue_start_one_turn() {
     app::poll_autopilot_continue_for_tests(&mut app);
     app.resume_queue_after_compaction().await;
     one_turn(&app.session);
+}
+
+/// One whole housekeeping pass, also right after another one.
+async fn whole_pass(app: &mut App) {
+    app.jobs_last_poll = Instant::now()
+        .checked_sub(app::HOUSEKEEPING_INTERVAL)
+        .expect("uptime");
+    let processor = std::sync::Arc::clone(&app.session_processor);
+    app.housekeeping(&processor).await;
+}
+
+/// Session A with autopilot and a window. `/log` and "hello" were queued behind its
+/// turn, which has ended, and the main window has shown the log.
+async fn autopilot_behind_a_request() -> (Box<App>, String, tempfile::TempDir) {
+    let (mut app, a, _b, dir) = a_parked_in_its_project().await;
+    app.open_session_window(&a).expect("window");
+    app::with_open_session_for_tests(&mut app, &a, |app| {
+        let view = &mut app.session;
+        view.is_processing = true;
+        view.autopilot_enabled = true;
+        for text in ["/log", "hello"] {
+            view.input_queue
+                .push_back(queued(text, MessageOrigin::User));
+        }
+    });
+    message_end(&mut app, &a, "m").await;
+    let requests = app.take_main_requests();
+    assert_eq!(requests.len(), 1);
+    for request in requests {
+        app.run_main_request(request).await;
+    }
+    assert!(app.is_current_session(&a), "the log of A is shown");
+    assert_eq!(app.session.input_queue.len(), 1);
+    (app, a, dir)
+}
+
+/// The pass that lets a stopped queue go on starts the turn of autopilot first. The
+/// queue waits for it, however it ends.
+#[tokio::test]
+async fn a_stopped_queue_waits_for_the_turn_of_autopilot() {
+    use codemason_agent::event::FinishReason;
+
+    for end in [
+        Some(FinishReason::Stop),
+        Some(FinishReason::Cancelled),
+        None,
+    ] {
+        let (mut app, a, _dir) = autopilot_behind_a_request().await;
+        whole_pass(&mut app).await;
+        let prompt = last_prompt(&app.session).expect("a prompt");
+        assert!(prompt.starts_with("Continue working"), "{prompt}");
+        assert_eq!(app.session.input_queue.len(), 1, "one turn");
+        app.handle_event(Event::MessageStart {
+            session_id: a.clone(),
+            message_id: "m2".to_string(),
+        })
+        .await;
+        whole_pass(&mut app).await;
+        assert_eq!(app.session.input_queue.len(), 1, "it runs");
+
+        match &end {
+            Some(reason) => {
+                app.handle_event(Event::MessageEnd {
+                    session_id: a.clone(),
+                    message_id: "m2".to_string(),
+                    reason: reason.clone(),
+                })
+                .await;
+            }
+            None => {
+                // An error ends a turn only once its task has let go of the flag.
+                let deadline = Instant::now() + Duration::from_secs(20);
+                let flag = app.session.cancel_flag.clone().expect("a turn");
+                while std::sync::Arc::strong_count(&flag) > 2 {
+                    assert!(Instant::now() < deadline, "the task ends");
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                drop(flag);
+                agent_error(&mut app, &a, "no answer").await;
+            }
+        }
+        if !app.session.input_queue.is_empty() {
+            app.history_dirty = false;
+            assert!(app.has_pending_work(), "{end:?}: a pass is asked for");
+            whole_pass(&mut app).await;
+        }
+        assert!(app.session.input_queue.is_empty(), "{end:?}");
+        assert_eq!(last_prompt(&app.session).as_deref(), Some("hello"));
+    }
+}
+
+/// A turn whose prompt cannot be stored ends without any event.
+#[tokio::test]
+async fn a_stopped_queue_goes_on_after_a_turn_that_never_started() {
+    let (mut app, _a, _dir) = autopilot_behind_a_request().await;
+    app.storage
+        .conn_lock_for_test()
+        .expect("connection")
+        .execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE messages;")
+        .expect("drop");
+    whole_pass(&mut app).await;
+    assert_eq!(app.session.input_queue.len(), 1, "one turn");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !app.session.input_queue.is_empty() {
+        assert!(Instant::now() < deadline, "the queue goes on");
+        app.history_dirty = false;
+        assert!(app.has_pending_work(), "no event wakes the app");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        whole_pass(&mut app).await;
+    }
+    assert_eq!(last_prompt(&app.session).as_deref(), Some("hello"));
 }
 
 /// How the automatic compaction before a prompt ends without a history.

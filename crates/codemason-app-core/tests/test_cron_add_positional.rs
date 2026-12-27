@@ -112,10 +112,10 @@ async fn test_cron_add_with_named_id_every_repeat() {
     // Stored event uses the cronname as id.
     let row = app
         .storage
-        .get_cron_event("nightly")
+        .app_job("nightly")
         .expect("query")
         .expect("event should exist");
-    assert_eq!(row.agent_type, "general");
+    assert_eq!(row.agent, "general");
     assert_eq!(row.prompt, "Run tests");
 }
 
@@ -133,10 +133,10 @@ async fn test_cron_add_with_named_id_from_repeat() {
     assert!(out.contains("2025-01-15T09:00:00Z"), "schedule: {out}");
     let row = app
         .storage
-        .get_cron_event("morning")
+        .app_job("morning")
         .expect("query")
         .expect("event should exist");
-    assert_eq!(row.schedule_raw, "from 2025-01-15T09:00:00Z every 30m");
+    assert_eq!(row.schedule, "from 2025-01-15T09:00:00Z every 30m");
 }
 
 #[tokio::test]
@@ -235,10 +235,10 @@ async fn test_cron_add_natural_time_5pm() {
     assert!(out.contains("`evening`"), "ID should be evening: {out}");
     let row = app
         .storage
-        .get_cron_event("evening")
+        .app_job("evening")
         .expect("query")
         .expect("event should exist");
-    assert_eq!(row.schedule_raw, "at 5pm");
+    assert_eq!(row.schedule, "at 5pm");
 }
 
 #[tokio::test]
@@ -252,10 +252,10 @@ async fn test_cron_add_natural_time_5_30pm() {
     assert!(out.contains("`evening`"), "ID should be evening: {out}");
     let row = app
         .storage
-        .get_cron_event("evening")
+        .app_job("evening")
         .expect("query")
         .expect("event should exist");
-    assert_eq!(row.schedule_raw, "at 5:30pm");
+    assert_eq!(row.schedule, "at 5:30pm");
 }
 
 #[tokio::test]
@@ -267,10 +267,10 @@ async fn test_cron_add_natural_time_24_hour() {
     assert_eq!(app.status, "cron: added");
     let row = app
         .storage
-        .get_cron_event("evening")
+        .app_job("evening")
         .expect("query")
         .expect("event should exist");
-    assert_eq!(row.schedule_raw, "at 17:00");
+    assert_eq!(row.schedule, "at 17:00");
 }
 
 #[tokio::test]
@@ -284,10 +284,10 @@ async fn test_cron_add_natural_time_from_5pm_every_1h() {
     assert!(out.contains("`evening`"), "ID should be evening: {out}");
     let row = app
         .storage
-        .get_cron_event("evening")
+        .app_job("evening")
         .expect("query")
         .expect("event should exist");
-    assert_eq!(row.schedule_raw, "from 5pm every 1h");
+    assert_eq!(row.schedule, "from 5pm every 1h");
 }
 
 #[tokio::test]
@@ -299,10 +299,10 @@ async fn test_cron_add_natural_time_5pm_tomorrow() {
     assert_eq!(app.status, "cron: added");
     let row = app
         .storage
-        .get_cron_event("evening")
+        .app_job("evening")
         .expect("query")
         .expect("event should exist");
-    assert_eq!(row.schedule_raw, "at 5pm tomorrow");
+    assert_eq!(row.schedule, "at 5pm tomorrow");
 }
 
 #[tokio::test]
@@ -410,7 +410,7 @@ async fn test_cron_disable_then_enable() {
     // Should start enabled.
     let row = app
         .storage
-        .get_cron_event("nightly")
+        .app_job("nightly")
         .expect("query")
         .expect("event should exist");
     assert!(row.enabled, "new event should be enabled by default");
@@ -422,7 +422,7 @@ async fn test_cron_disable_then_enable() {
     assert!(out.contains("disabled"), "should say disabled: {out}");
     let row = app
         .storage
-        .get_cron_event("nightly")
+        .app_job("nightly")
         .expect("query")
         .expect("event should exist");
     assert!(!row.enabled, "event should be disabled after /cron disable");
@@ -434,7 +434,7 @@ async fn test_cron_disable_then_enable() {
     assert!(out.contains("enabled"), "should say enabled: {out}");
     let row = app
         .storage
-        .get_cron_event("nightly")
+        .app_job("nightly")
         .expect("query")
         .expect("event should exist");
     assert!(row.enabled, "event should be enabled after /cron enable");
@@ -513,7 +513,7 @@ async fn test_cron_add_restarts_its_session_by_default() {
     assert_eq!(app.status, "cron: added");
     let row = app
         .storage
-        .get_cron_event("nightly")
+        .app_job("nightly")
         .expect("query")
         .expect("event should exist");
     assert!(
@@ -538,7 +538,7 @@ async fn test_cron_add_keep_session_flag_keeps_the_history() {
     assert_eq!(app.status, "cron: added");
     let row = app
         .storage
-        .get_cron_event("digest")
+        .app_job("digest")
         .expect("query")
         .expect("event should exist");
     assert!(
@@ -547,8 +547,8 @@ async fn test_cron_add_keep_session_flag_keeps_the_history() {
     );
     // The flag is an option, not a position: the name, the agent and the
     // schedule are still read from the words around it, and it is not the name.
-    assert_eq!(row.agent_type, "general");
-    assert_eq!(row.schedule_raw, "every 1h");
+    assert_eq!(row.agent, "general");
+    assert_eq!(row.schedule, "every 1h");
     assert_eq!(row.prompt, "Summarise");
     let out = last_text(&app);
     assert!(
@@ -572,9 +572,9 @@ async fn test_cron_add_keep_session_flag_is_read_between_the_positions() {
     );
     let row = app
         .storage
-        .get_cron_event("digest")
+        .app_job("digest")
         .expect("query")
         .expect("event should exist");
     assert!(!row.reset_session, "the flag was read wherever it sat");
-    assert_eq!(row.schedule_raw, "every 1h");
+    assert_eq!(row.schedule, "every 1h");
 }

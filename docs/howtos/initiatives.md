@@ -389,7 +389,7 @@ A goal that runs over three weeks:
 |--------------|-------|------------|
 | `Initiative '...' not found for this project` | Wrong id, or it was created in another folder | `List all initiatives`; check the session's folder (section 6) |
 | `Initiative '...' already exists for this project` | The id is taken here, perhaps by a closed one | Choose another id, or set the old one back to `active` |
-| `UNIQUE constraint failed: initiatives.id` | The id is taken in another project | Choose another id, with the project name in it |
+| `Initiative id '...' is already in use` | The id is taken in another project | Choose another id, with the project name in it |
 | `... checkpoints are only allowed on active initiatives` | It is paused or closed | Set it back to `active` first |
 | `Milestone '...' not found on initiative` | A title was given, not an id | Use the `ms-N` id; the error lists the valid ones |
 | `update requires at least one of: ...` | Nothing that can change was given. Milestones cannot | See "Change the milestones" in section 5 |

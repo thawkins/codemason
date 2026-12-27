@@ -59,6 +59,13 @@ pub const LOADING: &str = "Loading sandboxes...";
 /// What is shown when the list is empty.
 pub const NO_SANDBOXES: &str = "No sandboxes here";
 
+/// What is shown when the list has only hidden rows of other installations.
+pub const NONE_OF_OURS: &str = "No sandboxes of this installation here";
+
+/// The line under either, since a new session has none yet.
+pub const EMPTY_HINT: &str =
+    "A session gets a sandbox when its agent first runs a tool on this backend.";
+
 /// The button that ticks what nobody needs any more.
 pub const SELECT_UNUSED: &str = "Select unused";
 
@@ -707,7 +714,14 @@ fn content(ui: &mut egui::Ui, palette: &Palette, panel: &SandboxPanel, act: &mut
         SandboxLoad::Ready if panel.unreadable.is_empty() => {
             ui.vertical_centered(|ui| {
                 let colour = rgb(palette.m3.on_surface_variant);
-                paragraph(ui, NO_SANDBOXES, text_size::BODY, colour);
+                let text = if panel.others() > 0 {
+                    NONE_OF_OURS
+                } else {
+                    NO_SANDBOXES
+                };
+                paragraph(ui, text, text_size::BODY, colour);
+                ui.add_space(space::XS);
+                material_hint(ui, palette, EMPTY_HINT);
             });
         }
         SandboxLoad::Ready | SandboxLoad::Failed(_) => {}

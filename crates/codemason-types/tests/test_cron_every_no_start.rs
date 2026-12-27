@@ -5,17 +5,15 @@
 //! the current time and compute `next_due` as now + duration.
 //!
 //! This test exercises the full flow from schedule expression -> parsed
-//! schedule -> `CronEvent` construction, verifying that:
+//! schedule, verifying that:
 //!
 //! - `start_at` is `None` (no explicit start given).
 //! - `schedule.form` is `RepeatNow`.
 //! - `next_due` equals `now + duration` for each supported unit.
-//! - The `CronEvent` constructed from the parsed result carries the correct
-//!   `next_due` and schedule metadata.
 
 use chrono::{Duration, Utc};
 
-use codemason_types::{CronEvent, CronForm, parse_schedule};
+use codemason_types::{CronForm, parse_schedule};
 
 /// Verify the `every <d>` form sets `next_due = now + d` for each unit.
 #[test]
@@ -66,31 +64,16 @@ fn test_every_no_start_has_no_start_at_and_repeat_now_form() {
     assert!(!parsed.schedule.is_one_shot());
 }
 
-/// Verify the full flow: parse `every <d>` -> construct `CronEvent` -> check
-/// that the event's `next_due` matches `now + d`.
+/// Verify that `every 2h` yields the schedule and due time of a two hour job.
 #[test]
-fn test_every_no_start_cron_event_next_due() {
+fn test_every_no_start_two_hours() {
     let now = Utc::now();
     let parsed = parse_schedule("every 2h", now).unwrap();
 
-    let event = CronEvent::new(
-        "evt-every-2h".to_string(),
-        "general".to_string(),
-        "Run tests".to_string(),
-        parsed.schedule,
-        "every 2h".to_string(),
-        parsed.next_due,
-    );
-
-    assert_eq!(event.id, "evt-every-2h");
-    assert_eq!(event.agent_type, "general");
-    assert_eq!(event.prompt, "Run tests");
-    assert_eq!(event.schedule_raw, "every 2h");
-    assert!(event.enabled);
-    assert_eq!(event.next_due, now + Duration::seconds(7200));
-    assert_eq!(event.schedule.start_at, None);
-    assert_eq!(event.schedule.duration_secs, Some(7200));
-    assert_eq!(event.schedule.form, CronForm::RepeatNow);
+    assert_eq!(parsed.next_due, now + Duration::seconds(7200));
+    assert_eq!(parsed.schedule.start_at, None);
+    assert_eq!(parsed.schedule.duration_secs, Some(7200));
+    assert_eq!(parsed.schedule.form, CronForm::RepeatNow);
 }
 
 /// Verify that a large duration (e.g. `every 2w`) produces the correct

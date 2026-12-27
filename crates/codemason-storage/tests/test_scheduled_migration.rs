@@ -1,33 +1,34 @@
-//! The upgrade to version 29 removes the run history of the scheduler that
-//! came before the scheduled jobs, with the sessions of those runs, and leaves
-//! every other session alone. Two processes may start it at the same time.
+//! The upgrade removes what the schedulers before the scheduled jobs left (the
+//! run history of automations, the cron jobs, and the sessions of both) and
+//! leaves every other session alone. Two processes may start it at the same
+//! time.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Barrier;
 use std::time::{Duration, Instant};
 
-use codemason_storage::storage::{SessionKind, SessionSearchParams, Storage};
+use codemason_storage::storage::{SessionKind, SessionPresence, SessionSearchParams, Storage};
 use codemason_types::message::Message;
 
 /// The sessions the upgrade must keep, each with one message.
-const KEPT: [(&str, Option<&str>, SessionKind); 8] = [
+const KEPT: [(&str, Option<&str>, SessionKind); 6] = [
     ("mine", None, SessionKind::Interactive),
     ("mine-archived", None, SessionKind::Interactive),
     ("mine-child", Some("mine"), SessionKind::Subagent),
     ("mine-mate", Some("mine"), SessionKind::Teammate),
     ("mine-skill", Some("mine"), SessionKind::Skill),
-    ("clock", None, SessionKind::Cron),
-    ("clock-child", Some("clock"), SessionKind::Subagent),
     ("flow", None, SessionKind::Workflow),
 ];
 
 /// The sessions of old runs: id, parent and stored kind.
-const OLD: [(&str, Option<&str>, &str); 4] = [
+const OLD: [(&str, Option<&str>, &str); 6] = [
     ("old", None, "automation"),
     ("old-child", Some("old"), "subagent"),
     ("old-grandchild", Some("old-child"), "subagent"),
     ("old-archived", None, "automation"),
+    ("clock", None, "cron"),
+    ("clock-child", Some("clock"), "subagent"),
 ];
 
 /// Ids of the sessions with a message that matches `word`, archived ones too.
@@ -49,6 +50,21 @@ fn column(storage: &Storage, sql: &str) -> BTreeSet<String> {
     let mut statement = guard.prepare(sql).unwrap();
     let rows = statement.query_map([], |row| row.get(0)).unwrap();
     rows.collect::<Result<_, _>>().unwrap()
+}
+
+/// Creates a session of a kind that may no longer exist, with one message.
+fn old_session(storage: &Storage, id: &str, parent: Option<&str>, kind: &str) {
+    storage
+        .create_session_with(id, "/work", parent, SessionKind::Subagent)
+        .unwrap();
+    let guard = storage.conn_lock_for_test().unwrap();
+    guard
+        .execute("UPDATE sessions SET kind = ?1 WHERE id = ?2", (kind, id))
+        .unwrap();
+    drop(guard);
+    storage
+        .create_message(&Message::user_text(id, "quokka"))
+        .unwrap();
 }
 
 fn kept_ids() -> BTreeSet<String> {
@@ -74,7 +90,7 @@ fn assert_upgraded(storage: &Storage) {
         [],
         |row| row.get::<_, i64>(0),
     );
-    assert_eq!(indexed.unwrap(), 8, "entries in the search index");
+    assert_eq!(indexed.unwrap(), 6, "entries in the search index");
     assert_eq!(hits(storage, "quokka"), BTreeSet::new());
     assert!(hits(storage, "wombat").contains("mine"));
 
@@ -98,17 +114,7 @@ fn the_upgrade_removes_old_runs_and_their_sessions() {
         // Old and kept sessions alternate, so that their rows do too.
         for step in 0..KEPT.len() {
             if let Some((id, parent, kind)) = OLD.get(step) {
-                storage
-                    .create_session_with(id, "/work", *parent, SessionKind::Subagent)
-                    .unwrap();
-                let guard = storage.conn_lock_for_test().unwrap();
-                guard
-                    .execute("UPDATE sessions SET kind = ?1 WHERE id = ?2", (kind, id))
-                    .unwrap();
-                drop(guard);
-                storage
-                    .create_message(&Message::user_text(*id, "quokka"))
-                    .unwrap();
+                old_session(&storage, id, *parent, kind);
             }
             let (id, parent, kind) = KEPT[step];
             storage
@@ -145,6 +151,102 @@ fn the_upgrade_removes_old_runs_and_their_sessions() {
     assert_upgraded(&Storage::open(&path).unwrap());
     // The second start finds nothing left to do.
     assert_upgraded(&Storage::open(&path).unwrap());
+}
+
+/// The sessions of cron jobs: id, parent and stored kind.
+const CRON: [(&str, Option<&str>, &str); 3] = [
+    ("job", None, "cron"),
+    ("job-child", Some("job"), "subagent"),
+    ("job-archived", None, "cron"),
+];
+
+/// Sessions beside them that stay; `mine` has the title of the job.
+const BESIDE: [(&str, SessionKind); 3] = [
+    ("mine", SessionKind::Interactive),
+    ("config-run", SessionKind::ScheduledRun),
+    ("flow", SessionKind::Workflow),
+];
+
+/// Asserts that the cron jobs and their sessions are gone, and only those.
+fn assert_cron_removed(storage: &Storage) {
+    let tables = "SELECT name FROM sqlite_master WHERE name LIKE '%cron%'";
+    assert_eq!(column(storage, tables), BTreeSet::new());
+    let jobs = column(storage, "SELECT id FROM scheduled_jobs");
+    assert_eq!(jobs, BTreeSet::new());
+
+    let beside: BTreeSet<String> = BESIDE.iter().map(|(id, _)| (*id).to_string()).collect();
+    for sql in [
+        "SELECT id FROM sessions",
+        "SELECT session_id FROM messages",
+        "SELECT session_id FROM message_fts_keys",
+    ] {
+        assert_eq!(column(storage, sql), beside, "{sql}");
+    }
+    assert_eq!(hits(storage, "quokka"), BTreeSet::new());
+    assert_eq!(hits(storage, "wombat"), beside);
+
+    let ids: Vec<String> = CRON.iter().map(|(id, ..)| (*id).to_string()).collect();
+    let presence = storage.session_presence(&ids).unwrap();
+    for id in &ids {
+        assert_eq!(presence.get(id), Some(&SessionPresence::Deleted), "{id}");
+    }
+    for (id, kind) in BESIDE {
+        assert_eq!(storage.session_kind(id).unwrap(), Some(kind), "{id}");
+        let messages = storage.get_messages(id).unwrap();
+        assert_eq!(messages.len(), 1, "{id}");
+        assert_eq!(messages[0].text_content(), format!("wombat {id}"));
+    }
+}
+
+#[test]
+fn the_upgrade_removes_cron_jobs_and_their_sessions() {
+    let dir = crate::test_temp_dir().unwrap();
+    let path = dir.path().join("codemason.db");
+    {
+        let storage = Storage::open(&path).unwrap();
+        for (id, parent, kind) in CRON {
+            old_session(&storage, id, parent, kind);
+        }
+        for (id, kind) in BESIDE {
+            storage
+                .create_session_with(id, "/work", None, kind)
+                .unwrap();
+            storage
+                .create_message(&Message::user_text(id, format!("wombat {id}")))
+                .unwrap();
+        }
+        storage.update_session("job", "nightly").unwrap();
+        storage.update_session("mine", "nightly").unwrap();
+        storage.archive_session("job-archived").unwrap();
+        assert!(hits(&storage, "quokka").contains("job"));
+
+        let guard = storage.conn_lock_for_test().unwrap();
+        guard
+            .execute_batch(
+                "DROP TABLE scheduled_jobs;
+                 CREATE TABLE IF NOT EXISTS cron_events (
+                     id TEXT PRIMARY KEY, agent_type TEXT NOT NULL,
+                     prompt TEXT NOT NULL, schedule_form TEXT NOT NULL,
+                     start_at TEXT, duration_secs INTEGER,
+                     schedule_raw TEXT NOT NULL DEFAULT '',
+                     enabled INTEGER NOT NULL DEFAULT 1, next_due TEXT NOT NULL,
+                     created_at TEXT NOT NULL, last_fired TEXT);
+                 CREATE INDEX IF NOT EXISTS idx_cron_events_next_due
+                     ON cron_events(enabled, next_due);
+                 INSERT INTO cron_events
+                     (id, agent_type, prompt, schedule_form, next_due, created_at)
+                     VALUES ('nightly', 'general', 'p', 'repeat_now',
+                             '2027-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+                            ('weekly', 'general', 'p', 'repeat_now',
+                             '2027-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+                 UPDATE settings SET value = '30' WHERE key = 'schema_version';",
+            )
+            .unwrap();
+    }
+
+    assert_cron_removed(&Storage::open(&path).unwrap());
+    // The second start finds nothing left to do.
+    assert_cron_removed(&Storage::open(&path).unwrap());
 }
 
 /// Makes the database at `path` one of version 28 again.

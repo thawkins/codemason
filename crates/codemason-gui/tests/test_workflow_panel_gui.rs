@@ -563,9 +563,8 @@ fn view_command_shows_its_run_without_more_input() {
         craft_ui::docking::PanelState::Front
     );
     rig.harness.state_mut().app_mut().session.input = "/workflow view run-b".to_string();
-    rig.harness.ctx.memory_mut(|m| {
-        m.request_focus(codemason_gui::panels::prompt::prompt_id());
-    });
+    let prompt = codemason_gui::panels::prompt::prompt_id(&rig.harness.ctx);
+    rig.harness.ctx.memory_mut(|m| m.request_focus(prompt));
     rig.harness.step();
     rig.harness.key_press(Key::Enter);
     rig.harness.step();
@@ -943,7 +942,7 @@ fn a_pane_shown_again_does_not_take_the_keyboard() {
     rig.harness.run_steps(3);
     let front = |rig: &Rig| rig.harness.state().layout().panel_state(&PaneId::Workflow);
     assert_eq!(front(&rig), craft_ui::docking::PanelState::Open, "covered");
-    let prompt = Some(codemason_gui::panels::prompt::prompt_id());
+    let prompt = Some(codemason_gui::panels::prompt::prompt_id(&rig.harness.ctx));
     let focused = |rig: &Rig| rig.harness.ctx.memory(|m| m.focused());
     assert_eq!(focused(&rig), prompt);
 

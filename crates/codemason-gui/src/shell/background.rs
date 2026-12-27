@@ -1,21 +1,41 @@
 //! The work that goes on whether or not the window is drawn: draining events
-//! and logs, housekeeping, timers, the answers of file dialogs and quitting.
+//! and logs, housekeeping, timers and quitting. The answers of the file dialogs are
+//! in `super::file_answers`.
 //!
 //! Dependencies: `egui`, `codemason-app-core` for the App, `tokio` for the
-//! runtime and [`crate::platform`] for the clipboard, the files and the window.
+//! runtime and [`crate::platform`] for the clipboard and the window.
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
-use codemason_app_core::app::LogLevel;
+use codemason_app_core::app::{LogLevel, OriginPlace};
 use tokio::runtime::Handle;
 
 use super::Shell;
+use crate::panels::question_widget;
 use crate::platform::clipboard;
-use crate::platform::files;
 
 /// Most log records moved into the app per frame, so a burst cannot stall
 /// a frame (the terminal frontend uses the same limit).
 const LOG_DRAIN_LIMIT: usize = 50;
+
+/// The shortest wait [`wake_after`] asks for.
+const SHORTEST_WAIT: Duration = Duration::from_millis(1);
+
+/// Ask for a frame of the window `id` in `wait`, when timed work is due there.
+///
+/// Work can fall due between the check that found it was not and this call, so
+/// `wait` can be zero. egui takes zero as "something changed on screen" and
+/// draws two frames at once; the work needs one, so it waits a moment instead.
+///
+/// # Arguments
+///
+/// * `ctx` - the context of any window of the app.
+/// * `id` - the window to wake.
+/// * `wait` - how long until the work is due.
+pub fn wake_after(ctx: &egui::Context, id: egui::ViewportId, wait: Duration) {
+    ctx.request_repaint_after_for(wait.max(SHORTEST_WAIT), id);
+}
 
 impl Shell {
     /// The work that must go on whether or not the window is shown: drain
@@ -44,12 +64,28 @@ impl Shell {
         // App actions run on this thread; their clipboard writes go to the
         // window's clipboard (`forward_copies`).
         clipboard::route_copies_to_window();
+        let selected = self.app.session.session_id.clone();
+        self.settle_dialog_home(ctx);
+        let front = self.front_of_main(ctx);
+        self.note_overlays(ctx);
         self.drain_sources(ctx);
         self.apply_file_answers(ctx);
         self.housekeeping(ctx);
         self.poll_timers(ctx);
+        self.start_requested_editor(ctx);
         self.external_edit.poll(ctx, &mut self.app);
+        self.forget_settled_answers(ctx);
         self.awaits_frame = true;
+        self.settle_dialog_home(ctx);
+        // Those of the queues, which go on without a key in any window.
+        self.run_queued_main_requests(ctx);
+        // Some select themselves, such as one whose worktree is ready. The input of
+        // this frame was meant for the session that was on the screen.
+        self.drops_input |= self.app.session.session_id != selected;
+        // Nor was it for a question that has come up now.
+        let new_front = self.front_of_main(ctx);
+        self.drops_input |= new_front.is_some() && new_front != front;
+        self.retitle_session_windows(ctx);
         self.wake_panel_windows(ctx);
         clipboard::forward_copies(ctx);
         if let Some(geometry) = self.geometry.as_mut() {
@@ -59,6 +95,10 @@ impl Shell {
         self.run_native_menu(ctx);
         // A close request quits, or asks first while a turn runs.
         crate::platform::window::on_close_request(ctx, &mut self.app);
+        if self.dialog_home.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+            // The question is asked where the dialogs are.
+            self.raise_dialog_home(ctx);
+        }
         // Ctrl+C / SIGTERM quits as `/quit` does.
         if self.app.is_running
             && self
@@ -77,6 +117,17 @@ impl Shell {
         // Last, so it sees the guard's `CancelClose`: on macOS an accepted
         // close becomes `-[NSApplication terminate:]`.
         craft_quit::on_close_request(ctx);
+    }
+
+    /// Forget what was typed as the answer of a question that is over, or whose
+    /// session was closed or deleted. It can be a password.
+    fn forget_settled_answers(&self, ctx: &egui::Context) {
+        question_widget::reconcile_all(ctx, |session| {
+            std::iter::once(&self.app.session)
+                .chain(self.app.background.iter())
+                .find(|view| view.session_id.as_deref().unwrap_or_default() == session)
+                .map_or(&[], |view| &view.questions)
+        });
     }
 
     /// Run app-core's exit steps once, whichever path quit: the same steps,
@@ -148,7 +199,8 @@ impl Shell {
             self.app.next_periodic_due()
         };
         if let Some(due) = due {
-            ctx.request_repaint_after(due.saturating_duration_since(std::time::Instant::now()));
+            let wait = due.saturating_duration_since(std::time::Instant::now());
+            wake_after(ctx, ctx.viewport_id(), wait);
         }
     }
 
@@ -160,37 +212,26 @@ impl Shell {
     fn poll_timers(&mut self, ctx: &egui::Context) {
         self.app.poll_timers();
         if let Some(due) = self.app.next_timer_due() {
-            ctx.request_repaint_after(due);
+            wake_after(ctx, ctx.viewport_id(), due);
         }
     }
 
-    /// Run what the answered file dialogs ask for (`files::apply_answer`):
-    /// stage the chosen images, or run `/project add` / `/session new` with
-    /// the chosen folder. The dialogs wake the window through `ctx` when
-    /// they answer. Without attached sources there is no runtime, so the
-    /// answers wait.
-    fn apply_file_answers(&mut self, ctx: &egui::Context) {
-        self.files.bind(ctx);
-        // A panel asked for a dialog while drawing (the prompt's `+` menu), so
-        // it is queued here, where the window's dialogs live.
-        for intent in files::take_requested(ctx) {
-            let start = &self.app.cwd_path;
-            let start = (!start.as_os_str().is_empty()).then_some(start.as_path());
-            self.files.ask(intent, start);
+    /// Open the external editor for the sessions whose queue has asked for it with
+    /// `/editor`, whatever is selected. Nothing needs a frame of a window for that.
+    fn start_requested_editor(&mut self, ctx: &egui::Context) {
+        while let Some(asker) = self.app.take_editor_request() {
+            let editor = &mut self.external_edit;
+            let status = self.app.with_origin(&asker, |app| {
+                editor.start(ctx, app);
+                app.status.clone()
+            });
+            // No window shows the status line of a parked session.
+            if let Some(status) = status
+                && self.app.place_of_origin(&asker) == OriginPlace::Parked
+            {
+                self.app.status = status;
+            }
         }
-        let Some(sources) = self.sources.as_ref() else {
-            return;
-        };
-        let answers = self.files.take_answers();
-        if answers.is_empty() {
-            return;
-        }
-        for (intent, answer) in answers {
-            sources
-                .runtime
-                .block_on(files::apply_answer(ctx, &mut self.app, intent, answer));
-        }
-        ctx.request_repaint();
     }
 
     /// Move pending agent events and log records into the [`App`].

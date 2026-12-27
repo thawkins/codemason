@@ -157,3 +157,69 @@ fn test_cli_config_flag_automation_run_reports_why_it_failed() {
     let first_word = reason.split_whitespace().next().expect("a word");
     assert!(row.contains(first_word), "the reason is shown: {row}");
 }
+
+/// The server runs the jobs of the app too, each in its own folder.
+#[test]
+fn serve_runs_an_app_job() {
+    use std::time::{Duration, Instant};
+
+    use codemason_agent::storage::Storage;
+    use codemason_types::{AppJob, JobSource, RunTrigger};
+
+    let dir = scratch();
+    let root = dir.path();
+    for folder in ["home", "config/codemason", "data", "project"] {
+        std::fs::create_dir_all(root.join(folder)).expect("fixture folder");
+    }
+    // The config has no job, so nothing but the app's one is started.
+    std::fs::write(root.join("custom.json"), "{}").expect("config file");
+    let storage = Storage::open(&root.join("config/codemason/codemason.db")).expect("database");
+    let project = root.join("project").display().to_string();
+    let due = "2020-01-01T00:00:00Z".parse().expect("due time");
+    let job = |id: &str, agent: &str, prompt: &str| {
+        AppJob::new(
+            id.to_string(),
+            agent.to_string(),
+            prompt.to_string(),
+            project.clone(),
+            "at 2020-01-01T00:00:00Z",
+            due,
+        )
+        .expect("job")
+    };
+    // A research update needs the handler that the server registers.
+    let update = job("update", "research", "/research update tides");
+    for job in [job("report", "general", "write it"), update] {
+        assert!(storage.insert_app_job(&job).expect("store the job"));
+    }
+
+    let server = crate::bare_cdmn::bare_cdmn(root)
+        .args(["serve", "--addr", "127.0.0.1:0", "--config"])
+        .arg(root.join("custom.json"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::fs::File::create(root.join("stderr.txt")).expect("stderr file"))
+        .spawn()
+        .expect("spawn cdmn serve");
+    let server = crate::test_serve_job_engine::Server(server);
+    let runs = |id: &str| {
+        let runs = storage.list_scheduled_runs(JobSource::App, id, 10);
+        runs.expect("read the runs")
+    };
+    let ended = |id: &str| runs(id).first().is_some_and(|run| run.is_terminal());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while (!ended("update") || runs("report").is_empty()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(server);
+
+    let stderr = std::fs::read_to_string(root.join("stderr.txt")).expect("stderr");
+    for id in ["report", "update"] {
+        let runs = runs(id);
+        assert_eq!(runs.len(), 1, "{id}: {stderr}");
+        assert_eq!(runs[0].trigger, RunTrigger::Schedule);
+        assert_eq!(runs[0].directory, project);
+    }
+    let detail = runs("update")[0].detail.clone().unwrap_or_default();
+    assert!(detail.contains("tides"), "{detail}");
+}

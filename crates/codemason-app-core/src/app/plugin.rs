@@ -423,13 +423,32 @@ impl crate::app::App {
         self.user_commands = crate::app::state::user_commands_for_surface(&self.cwd_path);
         self.cached_skill_registry = None;
         self.session_processor.sync_plugin_hosts();
+        self.reload_window_menus();
     }
 
-    /// Runs and lists the plugins of `cwd_path` after it changed. Plugin stores go
-    /// by directory, so two directories of one repository can differ.
+    /// Runs the plugins of `cwd_path` after it changed, and lists what the
+    /// menus offer there. Plugin stores and commands go by directory, so two
+    /// directories of one repository can differ.
+    ///
+    /// The menus change together, because they are kept for the session windows
+    /// under the directory they belong to.
     pub(crate) fn follow_plugin_directory(&mut self) {
         self.session_processor.open_plugin_host(&self.cwd_path);
+        if self.follow_window_menus() {
+            return;
+        }
+        self.cached_skill_registry = None;
         self.resolve_plugin_commands();
+        self.user_commands = crate::app::state::user_commands_for_surface(&self.cwd_path);
+        let diagnostics = self.reload_custom_agents();
+        self.log_agent_diagnostics(&diagnostics);
+    }
+
+    /// Logs why custom agents were skipped or renamed.
+    pub(crate) fn log_agent_diagnostics(&mut self, diagnostics: &[String]) {
+        for diagnostic in diagnostics {
+            self.push_log_no_agent(crate::app::LogLevel::Warn, format!("[agents] {diagnostic}"));
+        }
     }
 
     /// Re-reads the focused project's plugin commands from the installed plugins

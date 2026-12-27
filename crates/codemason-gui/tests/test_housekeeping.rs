@@ -200,3 +200,23 @@ fn test_shell_logic_alone_runs_housekeeping_and_timers() {
         "a wake is kept for the next pass, so logic keeps running while hidden"
     );
 }
+
+#[test]
+fn test_work_that_just_fell_due_does_not_draw_at_once() {
+    let mut harness = Harness::new_ui_state(
+        |ui, wait: &mut Duration| {
+            codemason_gui::shell::wake_after(ui.ctx(), egui::ViewportId::ROOT, *wait);
+        },
+        HOUSEKEEPING_INTERVAL,
+    );
+    let mut delay_for = |wait: Duration| {
+        *harness.state_mut() = wait;
+        harness.step();
+        harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    };
+
+    assert_eq!(delay_for(HOUSEKEEPING_INTERVAL), HOUSEKEEPING_INTERVAL);
+    let overdue = delay_for(Duration::ZERO);
+    assert!(!overdue.is_zero(), "egui draws two frames at once for zero");
+    assert!(overdue < Duration::from_millis(10), "{overdue:?} is late");
+}

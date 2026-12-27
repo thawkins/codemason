@@ -181,28 +181,6 @@ fn expire_run_on_empty_run_is_noop() {
 }
 
 #[test]
-fn run_last_activity_returns_last_event_timestamp() {
-    let log = ActivityLog::open_in_memory().expect("open");
-    let run = RunId::from("run-1");
-    log.record_model_message(&run, "user", "a", None)
-        .expect("m0");
-    log.record_model_message(&run, "user", "b", None)
-        .expect("m1");
-
-    let last = log.run_last_activity(&run).unwrap().expect("exists");
-    // The last activity should be after the first event.
-    let first = log.get_event(&run, 0).unwrap().unwrap();
-    assert!(last >= first.timestamp);
-}
-
-#[test]
-fn run_last_activity_none_for_empty_run() {
-    let log = ActivityLog::open_in_memory().expect("open");
-    let run = RunId::from("run-empty");
-    assert!(log.run_last_activity(&run).unwrap().is_none());
-}
-
-#[test]
 fn expire_runs_older_than_expires_old_runs() {
     // FR-016: runs older than the retention limit are expired.
     let log = ActivityLog::open_in_memory().expect("open");

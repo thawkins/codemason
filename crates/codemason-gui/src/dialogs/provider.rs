@@ -41,7 +41,7 @@ use codemason_types::ThinkingLevel;
 
 use egui::Id;
 
-use super::{material_actions, material_hint, material_modal, plain, send_key};
+use super::{material_actions, material_hint, material_modal, plain, question_actions, send_key};
 use crate::material::button::small_button;
 use crate::material::list::list_item_with;
 use crate::material::text_field::{
@@ -738,6 +738,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         return false;
     };
     let view = view(step, app);
+    let is_question = matches!(step, ProviderSetupStep::ClearCredentialConfirm { .. });
     let palette = palette_for(app, ctx);
     let mut picked = None;
     let mut clear_requested = None;
@@ -867,7 +868,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 crate::material::dialog::dialog_error(ui, &palette, error);
             }
             ui.add_space(space::LG);
-            material_actions(ui, &palette, &view.buttons, true);
+            if is_question {
+                question_actions(ui, &palette, &view.buttons);
+            } else {
+                material_actions(ui, &palette, &view.buttons, true);
+            }
             ui.add_space(space::MD);
             material_hint(ui, &palette, view.hint);
         },

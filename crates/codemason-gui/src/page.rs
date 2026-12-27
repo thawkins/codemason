@@ -14,12 +14,13 @@ use egui::{CornerRadius, Frame, Id, Margin, Rect, Stroke, UiBuilder, Vec2, pos2}
 
 use crate::metrics::{radius, space};
 use crate::palette::{Palette, rgb};
+use crate::window_slot::window_slot;
 
 /// Space between the prompt field's outline and its controls, in points.
 pub const FIELD_PADDING: f32 = space::SM;
 
 /// The most of the window's height the prompt field may take, as a share.
-const FIELD_MAX_SHARE: f32 = 0.5;
+pub(crate) const FIELD_MAX_SHARE: f32 = 0.5;
 
 /// Space between the transcript page's sides and its content, in points;
 /// the page has none above or below, so its content is level with the top
@@ -83,18 +84,19 @@ pub fn page_ui<R>(
 ///
 /// # Arguments
 ///
-/// * `ctx` - the window's context.
+/// * `ctx` - the context, in the pass of the window whose field is meant.
 ///
 /// # Returns
 ///
 /// The height, or `None` before the field is first drawn.
 #[must_use]
 pub fn field_height(ctx: &egui::Context) -> Option<f32> {
-    ctx.data(|data| data.get_temp(field_height_id()))
+    let slot = field_height_id(ctx);
+    ctx.data(|data| data.get_temp(slot))
 }
 
-fn field_height_id() -> Id {
-    Id::unique("codemason_prompt_field_height")
+fn field_height_id(ctx: &egui::Context) -> Id {
+    window_slot(ctx, Id::unique("codemason_prompt_field_height"))
 }
 
 /// Draw `add` in an outlined field whose bottom is `pane`'s bottom edge.
@@ -136,7 +138,8 @@ fn field_ui<R>(
     });
     let height = shown.inner.response.rect.height();
     if (height - last).abs() > 0.5 {
-        ctx.data_mut(|data| data.insert_temp(field_height_id(), height));
+        let slot = field_height_id(&ctx);
+        ctx.data_mut(|data| data.insert_temp(slot, height));
         ctx.request_discard("prompt field height changed");
     }
     shown.inner.inner

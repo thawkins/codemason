@@ -23,7 +23,7 @@
 use codemason_app_core::app::App;
 use codemason_storage::activity_log::ActivityLog;
 use codemason_types::trigger::TriggerRule;
-use codemason_types::{CronEvent, RunId, parse_schedule};
+use codemason_types::{AppJob, JobSource, RunId, RunOutcome, RunTrigger, ScheduledRun};
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -63,18 +63,44 @@ fn write_jsonl(temp: &tempfile::TempDir, rel: &str, lines: &[&str]) {
 }
 
 /// An in-memory cron event with the given id / enabled flag.
-fn cron_event(id: &str, enabled: bool) -> CronEvent {
-    let parsed = parse_schedule("every 30m", chrono::Utc::now()).expect("valid schedule");
-    let mut event = CronEvent::new(
-        id.to_string(),
-        "general".to_string(),
-        "Run the test suite".to_string(),
-        parsed.schedule,
-        "every 30m".to_string(),
-        parsed.next_due,
-    );
-    event.enabled = enabled;
-    event
+fn cron_event(id: &str, enabled: bool) -> AppJob {
+    AppJob {
+        enabled,
+        ..AppJob::new(
+            id.to_string(),
+            "general".to_string(),
+            "Run the test suite".to_string(),
+            "/work".to_string(),
+            "every 30m",
+            chrono::Utc::now(),
+        )
+        .expect("valid schedule")
+    }
+}
+
+/// Stores an ended run of each event id in `runs`.
+fn store_runs(app: &App, runs: &[(&str, RunOutcome)]) {
+    let owner = codemason_storage::RunOwner {
+        token: "engine",
+        now_ms: chrono::Utc::now().timestamp_millis(),
+        stale_before_ms: 0,
+    };
+    for (id, outcome) in runs {
+        let run = ScheduledRun::start(
+            format!("run-of-{id}"),
+            JobSource::App,
+            (*id).to_string(),
+            "/work".to_string(),
+            RunTrigger::Schedule,
+            "local".to_string(),
+        );
+        let started = app.storage.start_scheduled_run(&run, owner);
+        assert!(started.expect("start"));
+        let ended = app
+            .storage
+            .finish_scheduled_run(&run.id, owner.token, *outcome, None, None);
+        assert!(ended.expect("finish"));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -222,10 +248,10 @@ async fn editlog_analyse_no_failures_reports_clean() {
 async fn cron_list_with_events_renders_table() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.storage
-        .insert_cron_event(&cron_event("nightly", true))
+        .insert_app_job(&cron_event("nightly", true))
         .expect("insert event");
     app.storage
-        .insert_cron_event(&cron_event("paused", false))
+        .insert_app_job(&cron_event("paused", false))
         .expect("insert event");
 
     app.execute_slash_command("/cron list").await;
@@ -247,15 +273,14 @@ async fn cron_list_empty_reports_empty() {
 
 #[tokio::test]
 async fn cron_log_with_entries_renders_log_table() {
-    let (_g, _e, temp, mut app) = isolated_app();
-    write_jsonl(
-        &temp,
-        "log/cron-20250101-000000.jsonl",
+    let (_g, _e, _t, mut app) = isolated_app();
+    store_runs(
+        &app,
         &[
-            r#"{"timestamp":"2025-01-01T00:00:00Z","event_id":"evt1","agent_type":"general","prompt":"run tests","schedule":"every 30m","outcome":"success","error":null,"run_id":null}"#,
-            r#"{"timestamp":"2025-01-01T00:01:00Z","event_id":"evt2","agent_type":"general","prompt":"broken","schedule":"every 30m","outcome":"error","error":"boom","run_id":null}"#,
-            r#"{"timestamp":"2025-01-01T00:02:00Z","event_id":"evt3","agent_type":"general","prompt":"busy","schedule":"every 30m","outcome":"skipped","error":null,"run_id":null}"#,
-            r#"{"timestamp":"2025-01-01T00:03:00Z","event_id":"evt4","agent_type":"general","prompt":"odd","schedule":"every 30m","outcome":"weird","error":null,"run_id":null}"#,
+            ("evt1", RunOutcome::Success),
+            ("evt2", RunOutcome::Error),
+            ("evt3", RunOutcome::Skipped),
+            ("evt4", RunOutcome::Cancelled),
         ],
     );
 
@@ -269,14 +294,10 @@ async fn cron_log_with_entries_renders_log_table() {
 
 #[tokio::test]
 async fn cron_log_filtered_by_event_id() {
-    let (_g, _e, temp, mut app) = isolated_app();
-    write_jsonl(
-        &temp,
-        "log/cron-20250102-000000.jsonl",
-        &[
-            r#"{"timestamp":"2025-01-02T00:00:00Z","event_id":"keep","agent_type":"general","prompt":"a","schedule":"every 1h","outcome":"success","error":null,"run_id":null}"#,
-            r#"{"timestamp":"2025-01-02T00:01:00Z","event_id":"drop","agent_type":"general","prompt":"b","schedule":"every 1h","outcome":"success","error":null,"run_id":null}"#,
-        ],
+    let (_g, _e, _t, mut app) = isolated_app();
+    store_runs(
+        &app,
+        &[("keep", RunOutcome::Success), ("drop", RunOutcome::Success)],
     );
 
     app.execute_slash_command("/cron log keep").await;

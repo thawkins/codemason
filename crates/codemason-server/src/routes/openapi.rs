@@ -723,7 +723,7 @@ pub const ROUTES: &[Operation] = &[
         auth: true,
         body_schema: None,
         body_optional: false,
-        response_schema: Some("AutomationRun"),
+        response_schema: Some("AutomationRunStarted"),
         sse: false,
     },
     Operation {
@@ -734,7 +734,7 @@ pub const ROUTES: &[Operation] = &[
         auth: false,
         body_schema: Some("AutomationWebhookRequest"),
         body_optional: false,
-        response_schema: Some("AutomationRun"),
+        response_schema: Some("AutomationRunStarted"),
         sse: false,
     },
 ];
@@ -1281,6 +1281,17 @@ fn schemas() -> Value {
         "AutomationRunList": {
             "type": "array",
             "items": { "$ref": "#/components/schemas/AutomationRun" }
+        },
+        "AutomationRunStarted": {
+            "type": "object",
+            "description": "The run that a request has started. Its outcome is in the run list.",
+            "properties": {
+                "run_id": { "type": "string" },
+                "job_id": { "type": "string" },
+                "trigger": { "type": "string", "enum": ["webhook", "manual"] },
+                "backend": { "type": "string" }
+            },
+            "required": ["run_id", "job_id", "trigger", "backend"]
         },
         "AutomationWebhookRequest": {
             "type": "object",

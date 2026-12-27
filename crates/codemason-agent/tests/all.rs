@@ -527,11 +527,17 @@ mod test_run_cost_summary;
 #[path = "test_sandbox_secrets.rs"]
 mod test_sandbox_secrets;
 
+#[path = "test_scheduled_app_engine.rs"]
+mod test_scheduled_app_engine;
+
 #[path = "test_scheduled_backend.rs"]
 mod test_scheduled_backend;
 
 #[path = "test_scheduled_engine.rs"]
 mod test_scheduled_engine;
+
+#[path = "test_scheduled_handler.rs"]
+mod test_scheduled_handler;
 
 #[path = "test_scheduled_notify.rs"]
 mod test_scheduled_notify;

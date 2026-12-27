@@ -2,11 +2,15 @@
 //! another in the same place, and the person has not read that yet when the
 //! press, or the second click of a double click, arrives.
 //!
-//! Each question remembers in egui's memory since when it is on the screen.
+//! Each question remembers in egui's memory since when it is on the screen, for
+//! each window apart: the frames are counted per window, and a window that shows
+//! no question must not make that of another one look new.
 //!
 //! Dependencies: `egui`.
 
 use egui::Id;
+
+use crate::window_slot::window_slot;
 
 /// How a question was drawn last.
 #[derive(Debug, Clone, Copy, Default)]
@@ -37,6 +41,7 @@ pub(super) struct Guard {
 /// * `slot` - the memory slot of the dialog.
 /// * `question` - differs for each question that the dialog asks.
 pub(super) fn draw(ctx: &egui::Context, slot: Id, question: u64) -> Guard {
+    let slot = window_slot(ctx, slot);
     let frame = ctx.cumulative_frame_nr();
     let last = ctx.data(|d| d.get_temp::<Shown>(slot));
     let last = last.filter(|it| it.question == question);
@@ -71,13 +76,24 @@ pub(crate) fn is_multiple_click(ctx: &egui::Context) -> bool {
     })
 }
 
-/// Which question the dialog of `slot` had on the screen in the frame before.
+/// Which question the dialog of `slot` had on the screen of this window in the
+/// frame before.
 pub(super) fn shown(ctx: &egui::Context, slot: Id) -> Option<u64> {
+    let slot = window_slot(ctx, slot);
+    ctx.data(|d| d.get_temp::<Shown>(slot))
+        .map(|it| it.question)
+}
+
+/// Which question the dialog of `slot` had on the screen of the main window in
+/// its frame before, whichever window is being drawn.
+pub(super) fn shown_in_main(ctx: &egui::Context, slot: Id) -> Option<u64> {
+    // The id for the main window is `slot` itself.
     ctx.data(|d| d.get_temp::<Shown>(slot))
         .map(|it| it.question)
 }
 
 /// Forget the dialog of `slot`, which is not drawn now.
 pub(super) fn forget(ctx: &egui::Context, slot: Id) {
+    let slot = window_slot(ctx, slot);
     ctx.data_mut(|d| d.remove_temp::<Shown>(slot));
 }

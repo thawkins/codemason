@@ -626,7 +626,8 @@ fn a_research_plan_is_answered_while_a_panel_has_a_window() {
         let id = viewport_id(pane);
         rig.windows.set_focused(id, false);
         rig.steps(10);
-        rig.harness.ctx.memory_mut(|m| m.request_focus(prompt_id()));
+        let prompt = prompt_id(&rig.harness.ctx);
+        rig.harness.ctx.memory_mut(|m| m.request_focus(prompt));
         rig.steps(2);
         rig.type_text("abc");
         rig.windows.set_focused(id, true);

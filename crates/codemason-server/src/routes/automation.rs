@@ -4,8 +4,8 @@
 //!
 //! - **Webhook ingress** (FR-013): `POST /auto/{id}` accepts a JSON (or plain
 //!   text) payload from an external system, starts an agent run for the named
-//!   automation with the payload supplied as prompt context, and returns `202
-//!   Accepted` with the new run id. The ingress is **public** (like `/health`)
+//!   automation with the payload supplied as prompt context, and returns `200
+//!   OK` with the new run id. The ingress is **public** (like `/health`)
 //!   because an external system such as a GitHub webhook has no bearer token;
 //!   the run itself executes through the same permission-checked agent loop as
 //!   any other turn, in the automation's configured backend (FR-033).
@@ -232,6 +232,7 @@ fn refused_start(error: StartError) -> Response {
             StatusCode::CONFLICT,
             format!("automation `{id}` is already running"),
         ),
+        StartError::Refused(reason) => (StatusCode::CONFLICT, reason),
         StartError::Storage(e) => {
             return internal_error_response("automation run", e).into_response();
         }
@@ -239,10 +240,10 @@ fn refused_start(error: StartError) -> Response {
     error_response(status, message).into_response()
 }
 
-/// The `202 Accepted` body naming the started run (FR-013, FR-018).
+/// The `200 OK` answer naming the started run (FR-013, FR-018).
 fn accepted_run(run: &ScheduledRun) -> Response {
     (
-        StatusCode::ACCEPTED,
+        StatusCode::OK,
         Json(json!({
             "run_id": run.id,
             "job_id": run.job_id,

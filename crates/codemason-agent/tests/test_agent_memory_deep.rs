@@ -31,8 +31,8 @@ use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
 use codemason_agent::reference::parse::parse_refs;
 use codemason_agent::reference::resolve::{resolve_all_refs, resolve_ref};
 use codemason_agent::session::history::{
-    detect_incomplete_file_task, history_to_chat_messages, is_permanent_llm_api_error,
-    should_retry_stream_error, stream_has_meaningful_partial_output, tool_result_content_for_llm,
+    history_to_chat_messages, is_permanent_llm_api_error, should_retry_stream_error,
+    stream_has_meaningful_partial_output, tool_result_content_for_llm,
 };
 use codemason_agent::skill::{SkillInfo, SkillRegistry};
 use codemason_agent::storage::Storage;
@@ -852,17 +852,6 @@ fn history_exempt_tool_without_results_metadata_uses_head_tail() {
     let big = "y".repeat(40_000);
     let out = tool_result_content_for_llm("wait_agents", &big, Some(&json!({ "foo": 1 })));
     assert!(out.contains("middle omitted"), "fallback marker expected");
-}
-
-#[test]
-fn history_detect_incomplete_file_task_more_verbs() {
-    assert!(detect_incomplete_file_task("save output.csv please", &[]));
-    assert!(detect_incomplete_file_task("produce a summary.pdf", &[]));
-    assert!(detect_incomplete_file_task("write the README.md", &[]));
-    // A trailing dot with no extension is not a filename.
-    assert!(!detect_incomplete_file_task("create a file.", &[]));
-    // A hyphenated extension-less token is not a filename.
-    assert!(!detect_incomplete_file_task("make it work", &[]));
 }
 
 // ---------------------------------------------------------------------------

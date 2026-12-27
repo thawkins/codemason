@@ -207,6 +207,11 @@ pub fn is_open(ctx: &egui::Context) -> bool {
         .is_some()
 }
 
+/// Close the dialog without removing anything.
+pub(super) fn close(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<CleanupState>(state_id()));
+}
+
 /// Draw the dialog while it is open.
 ///
 /// # Arguments

@@ -72,13 +72,13 @@ pub target_branch: String,
 ```
 
 Decisions:
-- Columns `session_request_history.base_branch TEXT` and `sessions.forked_from TEXT`, added by the column probe of `migrate`. `SCHEMA_VERSION` takes the next free number at the time of merging (31 today), with the usual paragraph.
+- Columns `session_request_history.base_branch TEXT` and `sessions.forked_from TEXT`, added by the column probe of `migrate`. `SCHEMA_VERSION` takes the next free number at the time of merging (32: main took 31 for the scheduled jobs), with the usual paragraph.
 - Table `session_run_ends(session_id, kind, data, ended_at)`, primary key `(session_id, kind)`, `kind` as `loop` or `spec`. Deleting a session deletes its rows, in the way the other tables of a session do it. A row with an unknown `kind` is skipped.
 - `SessionRequest` does not change: about 30 places build it, and `request_diff_stats` sets the precedent for a map beside it.
 - `RequestInfo` reads `base.ref` (GitHub) and `target_branch` (GitLab). `refresh_request_history_with` stores it for every request it reads, so a retargeted request is corrected.
 - `fork_session` writes the source. `parent_id` stays `NULL`: it means "sub-agent of", and deleting a parent deletes its children.
 
-- [ ] **Step 1:** Tests, expected to FAIL: `a_request_keeps_its_target_branch` (set, read, retarget, empty changes nothing), `a_fork_knows_its_source`, `deleting_the_source_keeps_the_fork`, `a_version_30_database_gains_the_map_columns` (built as `test_version_21_database_gains_the_autofix_columns_it_lacks` does), `the_target_branch_is_read_from_both_forges`, `a_history_refresh_stores_the_target_branch`, `a_run_end_is_kept_until_deleted` (after reopening the file; one per kind; a second replaces the first), `deleting_a_session_deletes_its_run_ends`.
+- [ ] **Step 1:** Tests, expected to FAIL: `a_request_keeps_its_target_branch` (set, read, retarget, empty changes nothing), `a_fork_knows_its_source`, `deleting_the_source_keeps_the_fork`, `a_version_30_database_gains_the_map_columns` and the same for version 31 (built as `test_version_21_database_gains_the_autofix_columns_it_lacks` does), `the_target_branch_is_read_from_both_forges`, `a_history_refresh_stores_the_target_branch`, `a_run_end_is_kept_until_deleted` (after reopening the file; one per kind; a second replaces the first), `deleting_a_session_deletes_its_run_ends`.
 - [ ] **Step 2:** Implement. **Step 3:** Run `timeout 1500 cargo nextest run -p codemason-storage -p codemason-agent -E 'test(request) + test(fork) + test(schema) + test(run_end)'`. Expected: PASS. Commit `feat: store target branches, fork sources and ends of runs`.
 
 ### Task 2: The snapshot

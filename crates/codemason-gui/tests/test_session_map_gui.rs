@@ -912,6 +912,52 @@ async fn the_coverage_dialog_holds_the_keys_of_the_main_window() {
     assert!(!is_open(&harness));
 }
 
+/// The report is only in the window of its map: it holds the keys there, and the
+/// other windows go on.
+#[test]
+fn the_coverage_dialog_holds_only_the_keys_of_its_own_window() {
+    use codemason_gui::dialogs::{overlay_open, spec_coverage};
+
+    let palette = support_material::palette();
+    let ctx = egui::Context::default();
+    let map_window = egui::ViewportId::from_hash_of("map");
+    // Runs a frame of a window and says whether a dialog of it takes the keys.
+    let frame = |viewport_id: egui::ViewportId, draw: &mut dyn FnMut(&egui::Context)| {
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 700.0));
+        let mut input = egui::RawInput {
+            viewport_id,
+            screen_rect: Some(screen),
+            ..egui::RawInput::default()
+        };
+        input.viewports.entry(viewport_id).or_default();
+        let mut is_held = false;
+        let mut output = ctx.run_ui(input, |ui| {
+            is_held = overlay_open(ui.ctx());
+            draw(ui.ctx());
+        });
+        // Nothing is painted.
+        output.textures_delta.clear();
+        is_held
+    };
+    // The windows do not count the same frames.
+    for _ in 0..5 {
+        assert!(!frame(egui::ViewportId::ROOT, &mut |_| {}));
+    }
+    frame(map_window, &mut |ctx| {
+        spec_coverage::open(ctx, "sample", Ok("text".to_string()));
+        spec_coverage::show(ctx, &palette);
+    });
+    let mut show = |ctx: &egui::Context| spec_coverage::show(ctx, &palette);
+    for _ in 0..3 {
+        assert!(frame(map_window, &mut show), "its own window");
+        assert!(!frame(egui::ViewportId::ROOT, &mut |_| {}), "the main one");
+    }
+    // The map is hidden.
+    frame(map_window, &mut |_| {});
+    frame(map_window, &mut |_| {});
+    assert!(!frame(map_window, &mut |_| {}), "it is not seen");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn check_coverage_says_why_it_failed() {
     let (temp, app) = Box::pin(stopped_app()).await;

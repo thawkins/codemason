@@ -124,9 +124,11 @@ pub fn attach_pasted_images(ctx: &egui::Context, app: &mut App) -> usize {
     // up belongs to that dialog, not to the transcript behind it): either way a
     // pasted picture must not be staged as the next message's attachment.
     // The same goes for a pane that keeps everything that is pasted into it.
+    // And for the main window while another one has the prompt.
     if dialogs::locks_prompt(app)
         || dialogs::overlay_open(ctx)
         || crate::panels::keyboard_owner::holds_all_keys(ctx)
+        || crate::panels::prompt::is_in_own_window(ctx, app)
     {
         return 0;
     }

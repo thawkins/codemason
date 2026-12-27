@@ -545,6 +545,7 @@ impl ContainerBackend {
         for (name, value) in env {
             command.env(name, value);
         }
+        codemason_tools_core::bash::shield_from_ctrl_c(command.as_std_mut());
         let mut child = command
             .spawn()
             .with_context(|| format!("failed to spawn container runtime '{}'", bin.display()))?;

@@ -40,21 +40,21 @@ fn slot() -> Id {
     Id::unique("codemason_spec_coverage")
 }
 
-/// Whether the dialog is open and can be seen in window `viewport`.
+/// Whether the dialog is open and can be seen in the window being drawn.
 ///
 /// # Arguments
 ///
-/// * `ctx` - the context of any window.
-/// * `viewport` - the window.
+/// * `ctx` - the context of the window.
 ///
 /// # Returns
 ///
 /// `false` also while the map that shows it is hidden, so that it takes no key
 /// then.
 #[must_use]
-pub fn is_open_in(ctx: &egui::Context, viewport: ViewportId) -> bool {
+pub fn is_open(ctx: &egui::Context) -> bool {
     let open = ctx.data(|d| d.get_temp::<Open>(slot()));
-    open.is_some_and(|open| open.viewport == viewport && open.frame + 1 >= frame_nr(ctx))
+    // Each window counts its own frames, so no other one can be asked about.
+    open.is_some_and(|open| open.viewport == ctx.viewport_id() && open.frame + 1 >= frame_nr(ctx))
 }
 
 /// Open the dialog.

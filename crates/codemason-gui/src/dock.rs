@@ -211,6 +211,29 @@ impl PaneId {
         }
     }
 
+    /// Whether the pane's tab can ask for a window of its own: the panes that leave
+    /// the dock ([`Self::can_tear_off`]), and the transcript. The tab of that stays,
+    /// and the selected session gets the window.
+    ///
+    /// # Returns
+    ///
+    /// `true` for a tab that can be let go outside the main window.
+    #[must_use]
+    pub const fn can_ask_for_window(self) -> bool {
+        matches!(self, Self::Messages) || self.can_tear_off()
+    }
+
+    /// Whether the pane has a tab that cannot be moved in the main window: the
+    /// transcript and the fixed tabs of the left column.
+    ///
+    /// # Returns
+    ///
+    /// `true` for a tab that can only be let go outside.
+    #[must_use]
+    pub const fn is_fixed_tab(self) -> bool {
+        matches!(self, Self::Messages) || self.is_left_tab()
+    }
+
     /// The fixed tabs of the left column, after the sessions sidebar, in tab
     /// order.
     pub const LEFT_TABS: [Self; 5] = [
@@ -223,7 +246,7 @@ impl PaneId {
 }
 
 /// The permissions that the dock draws `pane` with: [`PaneId::permissions`],
-/// but the fixed tabs of the left column can be picked up, to be let go outside
+/// but the fixed tabs ([`PaneId::is_fixed_tab`]) can be picked up, to be let go outside
 /// the window ([`crate::dock_tabs`]). For the drawing only: what the dock then
 /// asks for is checked against [`PaneId::permissions`].
 ///
@@ -238,7 +261,7 @@ impl PaneId {
 pub fn drawn_permissions(pane: PaneId) -> Permissions {
     let permissions = pane.permissions();
     Permissions {
-        movable: permissions.movable || pane.is_left_tab(),
+        movable: permissions.movable || pane.is_fixed_tab(),
         ..permissions
     }
 }

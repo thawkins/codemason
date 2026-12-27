@@ -2468,6 +2468,9 @@ async fn serve(
         ConfigSource::Fixed(service_config(&*config.read().await)),
         crate::working_dir(),
     );
+    job_engine.register(Arc::new(
+        codemason_app_core::app::research_job::ResearchUpdates::new(Arc::clone(&session_processor)),
+    ));
     let orchestrator_registry = codemason_agent::orchestrator::AgentRegistry::new();
     let coordinator = codemason_agent::orchestrator::Coordinator::new(orchestrator_registry);
     // Auto-fix is a per-process background task, not a window feature: a bound

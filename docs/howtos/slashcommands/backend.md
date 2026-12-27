@@ -88,6 +88,9 @@ later removed from `backends`, the session's turns fail with a message naming it
 they do not move to the global backend, which may be the host. Restore the entry
 or choose another with `/backend`.
 
+In the session of a scheduled job `/backend` changes nothing: each run sets the
+session to the backend of its project. Use `/project backend` instead.
+
 If `execution_backend` holds a value that is neither a kind nor the id of a
 `backends` entry, tools run on the host and the panel shows a warning above the
 rows. Any successful switch, `/backend local` included, replaces the value.

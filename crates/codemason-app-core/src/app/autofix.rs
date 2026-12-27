@@ -495,6 +495,9 @@ impl App {
         // The card goes with the dialog that removed it: the app knows the
         // request is no longer watched, so it does not need a read to tell it.
         self.autofix_panel.forget_session(&root);
+        // A read that is under way can have found it still. It leaves its result
+        // where nobody looks.
+        self.autofix_panel_read = Arc::default();
         Ok(Some(label_of(&request)))
     }
 
@@ -1412,7 +1415,8 @@ impl App {
                 return;
             }
         }
-        let status = self.status.clone();
+        let read = self.is_being_read(session_id);
+        let on_screen = self.is_on_screen(session_id);
         self.with_open_session(session_id, |app| {
             if prompt.is_empty() {
                 app.session.force_new_message = true;
@@ -1462,7 +1466,7 @@ impl App {
                 );
                 outcome = Outcome::Woken;
             }
-            if !focused {
+            if !read {
                 app.session.unread = true;
                 if let Err(e) = app.storage.set_session_unread(session_id, true) {
                     tracing::warn!(error = %e, session_id, "could not mark session unread");
@@ -1473,8 +1477,10 @@ impl App {
                     &config, &directory, session_id, "autofix", summary,
                 );
             }
+            if on_screen {
+                app.status = summary.to_string();
+            }
         });
-        self.status = if focused { summary.to_string() } else { status };
         self.note_event(session_id, Some(key), kind, text, outcome);
         tracing::info!(session_id, kind, summary, "autofix trigger");
     }

@@ -27,6 +27,9 @@ pub mod frame;
 #[path = "screenshots.rs"]
 pub mod screenshots;
 #[cfg(feature = "screenshots")]
+#[path = "test_screenshots_delete_project.rs"]
+mod test_screenshots_delete_project;
+#[cfg(feature = "screenshots")]
 #[path = "test_screenshots_readme.rs"]
 mod test_screenshots_readme;
 #[cfg(feature = "screenshots")]
@@ -325,6 +328,14 @@ mod test_session_map_gui;
 mod test_session_map_layout;
 #[path = "test_session_map_motion.rs"]
 mod test_session_map_motion;
+#[path = "test_session_windows_dialogs.rs"]
+mod test_session_windows_dialogs;
+#[path = "test_session_windows_files.rs"]
+mod test_session_windows_files;
+#[path = "test_session_windows_gui.rs"]
+mod test_session_windows_gui;
+#[path = "test_session_windows_keys.rs"]
+mod test_session_windows_keys;
 #[path = "test_sessions_row_actions_gui.rs"]
 mod test_sessions_row_actions_gui;
 #[path = "test_sessions_row_card.rs"]
@@ -384,6 +395,8 @@ pub fn scratch_tempdir(prefix: &str) -> tempfile::TempDir {
 
 #[path = "test_about_gui.rs"]
 mod test_about_gui;
+#[path = "test_confirm_double_click_gui.rs"]
+mod test_confirm_double_click_gui;
 #[path = "test_connector_catalogue_mouse_gui.rs"]
 mod test_connector_catalogue_mouse_gui;
 #[path = "test_connector_catalogue_panel_gui.rs"]
@@ -422,6 +435,8 @@ mod test_plugin_store_category_acceptance_gui;
 mod test_plugin_store_failure_gui;
 #[path = "test_plugins_list_panel_gui.rs"]
 mod test_plugins_list_panel_gui;
+#[path = "test_project_delete_gui.rs"]
+mod test_project_delete_gui;
 #[path = "test_project_menu_gui.rs"]
 mod test_project_menu_gui;
 #[path = "test_render_cost_scaling_gui.rs"]

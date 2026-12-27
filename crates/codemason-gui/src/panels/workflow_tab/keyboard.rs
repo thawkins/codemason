@@ -165,7 +165,8 @@ pub fn give_up(ctx: &egui::Context, app: &mut App) {
         d.remove::<Request>(request);
         d.remove::<Held>(held);
     });
-    ctx.memory_mut(|m| m.request_focus(prompt_id()));
+    let prompt = prompt_id(ctx);
+    ctx.memory_mut(|m| m.request_focus(prompt));
 }
 
 /// The transcript has come to the front some time after the person asked for it.
@@ -214,7 +215,7 @@ pub fn hold(ui: &egui::Ui, app: &App) {
         focused != Some(id)
     } else {
         // What was done in a dialog leads to the prompt.
-        focused == Some(prompt_id()) || held.prompt != prompt_state(app)
+        focused == Some(prompt_id(ctx)) || held.prompt != prompt_state(app)
     };
     if has_left || in_sidebar(app) || (!is_covered && pressed_at(ctx).is_some()) {
         ctx.data_mut(|d| d.remove::<Held>(slot));
@@ -305,7 +306,7 @@ fn take_request(
     // A dialog that has just closed can still have the focus.
     let went_to_control = !(is_covered || request.was_covered)
         && focused.is_some()
-        && focused != Some(prompt_id())
+        && focused != Some(prompt_id(ctx))
         && focused != request.focused
         && !keyboard_owner::holds_all_keys(ctx);
     // The frame it was made in still has the keys of the command.
@@ -392,7 +393,7 @@ pub(in crate::panels) fn keep(ui: &egui::Ui, app: &App, home: Home) {
     } else if is_requested && !keyboard_owner::holds_all_keys(ctx) {
         Some(home)
     } else if was_covered
-        .is_some_and(|before| before != prompt_state(app) || focused == Some(prompt_id()))
+        .is_some_and(|before| before != prompt_state(app) || focused == Some(prompt_id(ctx)))
     {
         None
     } else if keyboard_owner::holds_all_keys(ctx) {

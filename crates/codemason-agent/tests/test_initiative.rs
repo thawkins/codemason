@@ -150,6 +150,34 @@ async fn test_initiative_create_duplicate_rejected() {
 }
 
 #[tokio::test]
+async fn test_initiative_create_with_the_id_of_another_project_says_so() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage
+        .create_initiative("api-v2", "Theirs", "", &[], "/test/other-project", "sess-1")
+        .expect("create in the other project");
+    let ctx = ctx_with_storage(Arc::clone(&storage), "sess-2");
+
+    let err = InitiativeTool
+        .execute(
+            json!({"action": "create", "id": "api-v2", "title": "Ours"}),
+            &ctx,
+        )
+        .await
+        .expect_err("the id is taken");
+
+    let text = format!("{err:#}");
+    assert!(text.contains("'api-v2'"), "{text}");
+    assert!(text.contains("shared by all projects"), "{text}");
+    assert!(text.contains("Choose a different id"), "{text}");
+    assert!(!text.contains("UNIQUE"), "{text}");
+    let theirs = storage
+        .get_initiative("api-v2", "/test/other-project")
+        .expect("read")
+        .expect("still there");
+    assert_eq!(theirs.title, "Theirs");
+}
+
+#[tokio::test]
 async fn test_initiative_create_invalid_slug_rejected() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(storage, "sess-1");

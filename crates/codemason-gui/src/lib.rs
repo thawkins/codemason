@@ -64,6 +64,7 @@ pub mod signal;
 pub mod styled_text;
 pub mod theme;
 pub mod title_bar;
+mod window_slot;
 pub mod written_out;
 
 use std::path::PathBuf;

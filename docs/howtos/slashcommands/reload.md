@@ -31,7 +31,7 @@ The first argument defaults to `all` when omitted.
 | `/reload config` | Re-read `codemason.json`, refresh provider detection, selected model, context window, thinking level, and code index flag |
 | `/reload agents` | Rebuild the builtin and custom agent list, preserving the current selection |
 | `/reload mcp` | Rebuild the MCP server display list from config, preserving connected status and tools |
-| `/reload skills` | Confirm skills are re-read from disk on next use (no persistent cache) |
+| `/reload skills` | List the skills anew in the `/` menu; each use reads the skill from disk |
 | `/reload help`, `/reload --help`, `/reload -h` | Show the help table |
 
 ## Examples
@@ -49,7 +49,7 @@ From: /reload
 [ok] Config reloaded (codemason.json)
 [ok] Agents reloaded - 3 custom agent(s) (was 3)
 [ok] MCP reloaded - 2 server(s) in config (was 2)
-[ok] Skills will be reloaded from disk on next use (no cache to clear)
+[ok] Skills reloaded - the `/` menu lists them anew, and each use reads the skill from disk
 ```
 
 ### Reload configuration only
@@ -113,7 +113,7 @@ Output:
 
 ```
 From: /reload
-[ok] Skills will be reloaded from disk on next use (no cache to clear)
+[ok] Skills reloaded - the `/` menu lists them anew, and each use reads the skill from disk
 ```
 
 ### Show help

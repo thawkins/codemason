@@ -57,7 +57,8 @@ impl App {
     /// drain progress events, and surface the finished result when complete.
     ///
     /// Output goes to the session that started the run (MULTISESSION); the
-    /// status line shows the run whichever session is selected.
+    /// status line shows the run whichever session is selected; it is the one
+    /// of the session's window, when it has one.
     pub fn poll_pending_bench(&mut self) {
         let origin = self.bench_origin_session.clone();
         // Watchdog: surface and clear a run that has outlived the staleness
@@ -69,7 +70,9 @@ impl App {
                 .unwrap_or(0);
             let minutes = crate::BENCH_STALE_SECS / 60;
             self.clear_active_bench();
-            self.status = "bench: timed out".to_string();
+            self.show_job_status(origin.as_deref(), "bench", |app| {
+                app.status = "bench: timed out".to_string();
+            });
             self.report_outcome(
                 origin.as_deref(),
                 LogLevel::Warn,
@@ -94,10 +97,12 @@ impl App {
                 .as_ref()
                 .and_then(|handle| handle.snapshot())
         {
-            self.status = format!(
-                "[wait] bench: {} {}/{}",
-                progress.suite_id, progress.completed_cases, progress.total_cases
-            );
+            self.show_job_status(origin.as_deref(), "bench", |app| {
+                app.status = format!(
+                    "[wait] bench: {} {}/{}",
+                    progress.suite_id, progress.completed_cases, progress.total_cases
+                );
+            });
         }
         self.drain_bench_progress_events();
         let outcome = {
@@ -124,15 +129,19 @@ impl App {
                     format!("Finished /bench run - {} workbook(s)", workbook_paths.len()),
                     &message,
                 );
-                self.status = "bench: done".to_string();
-                // Arm the status auto-expiry timer so "bench: done" transitions
-                // to "ready" after the grace period.
-                self.arm_status_expiry();
+                self.show_job_status(origin.as_deref(), "bench", |app| {
+                    app.status = "bench: done".to_string();
+                    // Arm the status auto-expiry timer so "bench: done"
+                    // transitions to "ready" after the grace period.
+                    app.arm_status_expiry();
+                });
             }
             Err(msg) => {
                 self.bench_last_summary = Some(format!("Benchmark run failed: {msg}"));
                 self.bench_last_finished_at = Some(chrono::Utc::now());
-                self.status = format!("[warn] bench failed: {msg}");
+                self.show_job_status(origin.as_deref(), "bench", |app| {
+                    app.status = format!("[warn] bench failed: {msg}");
+                });
                 self.report_outcome(
                     origin.as_deref(),
                     LogLevel::Warn,

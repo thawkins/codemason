@@ -26,6 +26,7 @@ use codemason_workflow::{EditError, Workflow, resolve_inputs};
 use tokio::task::JoinHandle;
 
 use super::App;
+use super::command_place::MainOutcome;
 use super::workflow_pane::{blocking, continued};
 use crate::app::state::LogLevel;
 use crate::diff_view::{FileDiff, file_diff};
@@ -421,6 +422,7 @@ impl App {
     /// Show the workflow editor: the open workflow, or the start screen with
     /// the workflows found from the focused session's folder.
     pub fn open_workflow_editor(&mut self) {
+        self.note_main_outcome(MainOutcome::Shown);
         self.workflow_editor.show();
         self.workflow_editor.asked_for = true;
         // Files can have come or gone since.
@@ -715,6 +717,9 @@ impl App {
         self.leave_workflow(next);
         // Not when the file is closed, or there is nothing to say.
         self.workflow_editor.asked_for = self.workflow_editor.raise;
+        if self.workflow_editor.raise {
+            self.note_main_outcome(MainOutcome::Shown);
+        }
     }
 
     /// Do `next`, which leaves the open document: at once, once a running save

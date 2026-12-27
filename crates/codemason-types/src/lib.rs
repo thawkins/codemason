@@ -45,7 +45,7 @@ pub mod resource;
 pub mod sanitize;
 /// SEC-codemason-types-001 (SECTASKS T-023): terminal-escape neutralisation.
 pub mod sanitize_terminal;
-/// Records of scheduled-job runs.
+/// Scheduled jobs of the app and records of job runs.
 pub mod scheduled;
 pub mod startup;
 pub mod strutil;
@@ -68,7 +68,7 @@ pub use activity::{
     TerminationReason,
 };
 pub use cron::{
-    CRON_ID_MAX_LEN, CronEvent, CronForm, CronSchedule, DurationParseError, ParsedSchedule,
+    CRON_ID_MAX_LEN, CronForm, CronSchedule, DurationParseError, ParsedSchedule,
     ScheduleParseError, parse_duration, parse_schedule, valid_cron_id,
 };
 pub use error::CodemasonError;
@@ -86,7 +86,7 @@ pub use llm::{
 };
 pub use message::{ImageData, Message, MessagePart, Role, ToolCallState, ToolCallStatus};
 pub use permission::PermissionDecision;
-pub use scheduled::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
+pub use scheduled::{AppJob, JobSource, RunOutcome, RunTrigger, ScheduledRun};
 pub use startup::StartupTimings;
 pub use thinking::{ThinkingConfig, ThinkingDisplay, ThinkingLevel};
 // The decode-failure type the FR-008 refusal constructor takes (spec

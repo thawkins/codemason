@@ -292,15 +292,16 @@ impl App {
                     Some("[warn] wrap it: not started, because the session was closed".to_string())
                 }),
         };
-        if self.is_current_session(&session_id) {
-            if let Some(message) = message {
-                self.status = message;
-            }
-        } else {
-            if let Some(message) = message {
+        let selected = self.is_current_session(&session_id);
+        if let Some(message) = message {
+            if selected {
+                self.with_open_session(&session_id, |app| app.status = message);
+            } else {
                 self.report_to_session(&session_id, &message);
             }
-            self.end_check_status(CHECKING);
+        }
+        if !selected || self.has_session_window(&session_id) {
+            self.end_check_status(&session_id, CHECKING);
         }
         true
     }
