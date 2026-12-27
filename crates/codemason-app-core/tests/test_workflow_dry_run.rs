@@ -6,6 +6,8 @@
 #![allow(clippy::await_holding_lock)]
 // The fixture owns the lock guard, so its futures stay on the test thread.
 #![allow(clippy::future_not_send)]
+// `assert!(x.is_empty())` is clearer than `assert_eq!(x, [])` in these tests.
+#![allow(clippy::assert_is_empty)]
 
 use std::path::PathBuf;
 
