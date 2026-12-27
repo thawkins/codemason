@@ -134,6 +134,12 @@ impl Fixture {
         }
     }
 
+    /// Reads the run that the window of `id` shows once more.
+    async fn read_in(&mut self, id: WorkflowId) {
+        within(&mut self.app, id, |app| app.workflow_pane.read_at = None);
+        self.finish(Some(id)).await;
+    }
+
     /// Reads the run that the window of `id` shows, and approves its step there.
     async fn approve_in(&mut self, id: WorkflowId) {
         within(&mut self.app, id, |app| {
@@ -599,7 +605,11 @@ async fn the_title_names_the_workflow_and_its_state() {
         app.open_workflow_pane(Some(run));
     });
     f.finish(Some(id)).await;
-    assert_eq!(title(&f), "codemason - flow", "the side that is shown");
+    // The app is told that the run waits for nobody, whatever was read of it.
+    let run = f.stored_run();
+    f.report_step(&run, Some("accept"), "completed").await;
+    let title = f.app.workflow_window_title(id);
+    assert_eq!(title, "codemason - flow", "the side that is shown");
 }
 
 /// A window can be covered or minimized, and the tab says nothing about its run.
@@ -611,7 +621,8 @@ async fn a_run_that_waits_in_a_window_is_told_in_its_title() {
     f.run_in(id).await;
     let run = f.stored_run();
     f.wait_for_approval(&run).await;
-    // The app has heard nothing of the approval yet.
+    // What the app was told last is that it does not wait, whatever was read of it.
+    f.report_step(&run, Some("accept"), "completed").await;
     assert_eq!(f.app.workflow_window_title(id), "codemason - flow");
     while f.app.take_workflow_window_request().is_some() {}
 
@@ -647,6 +658,33 @@ async fn a_run_that_waits_in_a_window_is_told_in_its_title() {
     within(&mut f.app, id, |app| app.workflow_side = WorkflowSide::Run);
 
     f.report_step(&run, Some("accept"), "completed").await;
+    assert_eq!(f.app.workflow_window_title(id), "codemason - flow");
+}
+
+/// No event tells of a run that waited before the app was started, nor of a decision
+/// that is made in another process.
+#[tokio::test]
+async fn the_title_follows_what_was_read_of_a_run() {
+    let mut f = Fixture::new();
+    f.open("flow").await;
+    let id = f.app.open_workflow_window();
+    f.run_in(id).await;
+    let run = f.stored_run();
+    f.wait_for_approval(&run).await;
+    // The fixture hands no published event to the app.
+    f.read_in(id).await;
+    let waits = "codemason - flow (answer needed)";
+    assert_eq!(f.app.workflow_window_title(id), waits);
+
+    f.report_step(&run, Some("accept"), "waiting").await;
+    f.approve_in(id).await;
+    let is_waiting = |f: &Fixture| f.stored_run().status == WorkflowRunStatus::Waiting;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while is_waiting(&f) {
+        assert!(Instant::now() < deadline, "the run goes on");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    f.read_in(id).await;
     assert_eq!(f.app.workflow_window_title(id), "codemason - flow");
 }
 

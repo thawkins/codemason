@@ -3732,8 +3732,10 @@ Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 3.
   whichever side is shown, or `codemason - Workflow` without one. On the `Edit` side `*`
   follows the name while there are unsaved changes. While the workflow asks something, or
   its `Run` side shows a run that waits for an approval, the title ends with
-  ` (answer needed)`, also while the window is covered or minimized. When such a run begins
-  to wait, the window asks for attention once, as for a question that comes up by itself.
+  ` (answer needed)`, also while the window is covered or minimized. That follows the run as
+  it was last read or reported, so it holds for a run that waited before the app was
+  started, and for a decision made in another process. When such a run begins to wait, the
+  window asks for attention once, as for a question that comes up by itself.
 - **The workflow of a window** (`app/workflow_windows.rs`). The `App` has one current
   workflow, at rest that of the main tab. `App::enter_workflow` makes that of a window the
   current one while the window draws, takes input or adopts a result, and `exit_workflow`
