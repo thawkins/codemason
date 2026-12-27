@@ -30,7 +30,7 @@ use egui::accesskit::Role;
 use egui::{Key, Modifiers, Rect, ViewportCommand, ViewportId, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use rig::{Rig, draft, open_sessions, rig, selected, view};
+use rig::{Rig, draft, open_sessions, press, rig, selected, view};
 
 use crate::test_session_map_gui::{
     a_spec, app_with, happens, harness_with, map, painted, place, request, session, tasks,
@@ -660,6 +660,40 @@ fn an_event_line_goes_to_its_session() {
     assert_eq!(selected(&rig), Some(b));
 }
 
+/// In the main window the keys go to the prompt, but not those that press a control
+/// of the map.
+#[test]
+fn a_key_that_presses_on_the_docked_map_leaves_the_draft() {
+    let controls = ["card", "line", "next"];
+    let keys = [Key::Enter, Key::Space];
+    for (kind, key) in controls.map(|kind| keys.map(|key| (kind, key))).concat() {
+        let (mut rig, [_, b, c], _) = rig_with_map();
+        rig.act(|app| {
+            app.storage.update_session(&b, "Second").expect("title");
+            app.sidebar.dirty = true;
+            happens(app, &b, None, "T-001 done", Outcome::Notice);
+            app.session.input = "a draft".to_string();
+        });
+        ask_in_turn(&mut rig, &[&b]);
+        let label = match kind {
+            "card" => "Second, needs you: question",
+            "line" => "now, Second, T-001 done",
+            _ => "Go to next waiting (1)",
+        };
+        rig.harness.get_by_label(label).focus();
+        rig.steps(3);
+        // A desktop sends the text of a key in the same frame.
+        let events = &mut rig.harness.input_mut().events;
+        events.push(press(Modifiers::NONE, key));
+        if key == Key::Space {
+            events.push(egui::Event::Text(" ".into()));
+        }
+        rig.steps(5);
+        assert_eq!(selected(&rig), Some(b), "{kind} {key:?}");
+        assert_eq!(draft(&rig, &c), "a draft", "{kind} {key:?}");
+    }
+}
+
 /// From the tab, whose place the transcript takes.
 #[test]
 fn a_press_on_the_docked_map_shows_the_transcript() {
@@ -744,6 +778,8 @@ async fn the_buttons_cover_nothing_at_any_width() {
                 assert!(!is_over, "{width}: {label} is over {other}");
             }
         }
+        let rows = at("Idle 0").center().y - at("Working 0").center().y;
+        assert!(width < 640.0 || rows < 50.0, "{width}: more than two rows");
         // As small as the map is drawn.
         let zoom = at(cards[0]).width() / SESSION_CARD.x;
         let texts = texts(&harness);
@@ -786,6 +822,17 @@ fn texts(harness: &Harness<'_, App>) -> Vec<(String, Rect)> {
             _ => None,
         });
     texts.collect()
+}
+
+/// The whole map is fitted by its boxes, so a button outside of one could be cut off.
+#[test]
+fn the_button_of_an_agent_is_in_its_box() {
+    let mut asking = session("asking", Work::Working);
+    asking.agents = vec![agent("reviewer", Some("r"), Work::NeedsAnswer)];
+    let layout = lay_out(&map(vec![asking], Vec::new()), 1);
+    let (_, card) = layout.cards.last().expect("the agent's card");
+    let button = Rect::from_min_max(card.right_top(), card.right_bottom() + ROOM_BESIDE);
+    assert!(layout.lanes[0].rect.contains_rect(button), "{layout:?}");
 }
 
 /// An arrow head under a button would not say which way the line goes.
