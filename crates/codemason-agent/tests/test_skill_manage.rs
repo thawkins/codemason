@@ -348,7 +348,11 @@ async fn test_skill_manage_load_names_the_skill_directory() {
         .execute(json!({"action": "load", "name": "m8-scripts"}), &ctx)
         .await
         .expect("load");
-    let dir = tmp.path().join(".codemason/skills/m8-scripts");
+    let dir = tmp
+        .path()
+        .join(".codemason")
+        .join("skills")
+        .join("m8-scripts");
     assert!(
         out.content
             .contains(&format!("Skill directory: {}", dir.display())),
