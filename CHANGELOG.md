@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.197] - 2026-12-27
 
 ### Added
 
@@ -363,6 +363,7 @@
 - Code index: saving a file updates the graph about two to three times as fast, and
   searches no longer wait for the whole update. It loads only the symbols that the
   changed names can mean, and writes only the links that differ.
+- Research: the deck of two large reports is ready in less than half the time.
 
 ### Fixed
 
