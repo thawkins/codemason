@@ -45,6 +45,10 @@
 
 ### Fixed
 
+- Anthropic: the context window of a model is the one that the Models API gives, such as
+  1,000,000 tokens. It was read from a field that the API does not have, so every model had
+  200,000. The list of models that is stored already keeps the old value: open `/model`,
+  which reads the list again, and choose the model once more.
 - Holding Enter on a workflow's `Cancel run` no longer confirms the question that it
   brings up. A cancelled run cannot be resumed.
 - Code index: the database (`.codemason/codeindex/index.db`) gives unused space back to

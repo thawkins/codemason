@@ -31,6 +31,25 @@ fn test_anthropic_model_to_info_uses_live_thinking_capability() {
     assert_eq!(model.max_output, Some(32_000));
 }
 
+/// The Models API gives the context window as `max_input_tokens`. Without it
+/// (the field can be null) the default applies.
+#[test]
+fn test_anthropic_model_to_info_reads_max_input_tokens() {
+    let window = |max_input_tokens: Value| {
+        let entry = json!({
+            "id": "claude-test",
+            "type": "model",
+            "display_name": "Claude Test",
+            "max_input_tokens": max_input_tokens,
+            "max_tokens": 128_000,
+        });
+        let model = anthropic_model_to_info(&entry, &HashMap::new()).expect("model info");
+        model.context_window
+    };
+    assert_eq!(window(json!(1_000_000)), 1_000_000);
+    assert_eq!(window(Value::Null), DEFAULT_CONTEXT_WINDOW);
+}
+
 // ---------------------------------------------------------------------------
 // chat() / SSE parsing via a local mock server
 // ---------------------------------------------------------------------------
