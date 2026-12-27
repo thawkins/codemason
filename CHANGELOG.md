@@ -366,8 +366,9 @@
 
 ### Fixed
 
-- `/connectors help`: the `/connectors add` row is shown in the right columns with its
-  description. The bar in `<id|source>` was read as a column divider.
+- `/connectors help` and `/tools help`: the `/connectors add` and `/tools lazy` rows are
+  shown in the right columns with their full text. The bars in `<id|source>` and
+  `on|off|...` were read as column dividers.
 - The agent now uses installed skills on its own. The system prompt told it to write
   `/skillname` in its reply, which nothing acts on, and with lazy tool loading on the
   `Skill` tool was not sent. The prompt now names the tool, the tool is always sent,

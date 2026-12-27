@@ -6010,7 +6010,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                              | `/tools list` | List every registered tool with its source and description |\n\
                              | `/tools list <filter>` | Narrow the list to a bundle name (`git`, `mcp:stub`), a status word (`sent`, `pinned`, `loaded`, `deferred`, `not sent`) or a tool-name substring (`log`) |\n\
                              | `/tools show` | Same as `/tools list` |\n\
-                             | `/tools lazy` | Control meta-tool lazy loading: `/tools lazy on|off|auto[:N]|show|refresh|help` |\n\
+                             | `/tools lazy` | Control meta-tool lazy loading: `/tools lazy on\\|off\\|auto[:N]\\|show\\|refresh\\|help` |\n\
                              | `/tools help` | Show this help |\n\n\
                              Accepted forms: {forms}."
                         ));
