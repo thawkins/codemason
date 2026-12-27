@@ -1726,11 +1726,13 @@ The tab stays in the main window and is empty now, so you can open the next work
 and move that one out too. Each keeps its own undo history, zoom and selection.
 
 **The title** is `codemason - <workflow>`, with `*` after the name for unsaved changes. When
-the workflow asks you something, `(answer needed)` follows.
+the workflow asks you something, or the window shows a run that waits for your approval,
+`(answer needed)` follows. You see that in the task bar too, when the window is minimized.
 
 **Close the window** to have the workflow in the `Workflow` tab again, if nothing is open
 there. If something is, the workflow is closed; with unsaved changes you are asked first. A
-run goes on. A run that you opened in the tab counts as open there, also when it has ended.
+run goes on. A run that you opened in the tab counts as open there while you look at its
+`Run` side, also when it has ended. A note you are typing for an approval always counts.
 
 What to expect:
 
@@ -1753,7 +1755,8 @@ What to expect:
   if the tab is empty. The others stay in their windows, and the status line says how many.
 - **Quitting:** if a workflow in a window has unsaved changes, one question,
   `Save your workflows before you quit?`, names every workflow that has some.
-  Choose `Save all`, `Discard all` or `Cancel`. If you quit from the window of a workflow or
+  Choose `Save all`, `Discard all` or `Cancel`. If a workflow cannot be saved, codemason
+  stays open and that workflow comes to the front and says why. If you quit from the window of a workflow or
   of a tab such as `Log`, the main window asks.
 
 Good to know:

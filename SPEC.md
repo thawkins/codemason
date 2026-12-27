@@ -3730,8 +3730,10 @@ Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 3.
   when it moves (`workflow_slot` keeps what egui remembers per workflow, not per window).
 - **The title** is `codemason - <workflow>`: the open file or the workflow of the run,
   whichever side is shown, or `codemason - Workflow` without one. On the `Edit` side `*`
-  follows the name while there are unsaved changes. While the workflow asks something, the
-  title ends with ` (answer needed)`.
+  follows the name while there are unsaved changes. While the workflow asks something, or
+  its `Run` side shows a run that waits for an approval, the title ends with
+  ` (answer needed)`, also while the window is covered or minimized. When such a run begins
+  to wait, the window asks for attention once, as for a question that comes up by itself.
 - **The workflow of a window** (`app/workflow_windows.rs`). The `App` has one current
   workflow, at rest that of the main tab. `App::enter_workflow` makes that of a window the
   current one while the window draws, takes input or adopts a result, and `exit_workflow`
@@ -3764,7 +3766,9 @@ Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 3.
   not empty, the workflow is closed, after the question about unsaved changes and once a
   save or a start that runs is done; if that fails, the window stays. A run goes on when
   its window is closed. A run that a person has opened in the main tab
-  counts as open there, also when it has ended; one that the tab shows by itself does not.
+  counts as open there while the tab shows its `Run` side, also when it has ended; one that
+  the tab shows by itself does not. A note typed for an approval in the main tab always
+  counts.
 - **`Bring All Tabs Back`** puts the workflow that was torn off last back if the main tab is
   empty. The others keep their windows, because they would have to be closed. The status
   line says `1 workflow stays in its own window` or `<n> workflows stay in their own
@@ -3773,10 +3777,13 @@ Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 3.
   asked about there (19H.8). If one in a window has some, one question,
   `Save your workflows before you quit?`, names all workflows with unsaved changes, with
   `Save all`, `Discard all` and `Cancel`. The quit confirmation follows. If a save fails or
-  a file has changed on disk, the app stays open and each workflow concerned says why: its
-  window asks for attention, or the main tab comes to the front. If a save or a start runs
+  a file has changed on disk, the app stays open and each workflow concerned says why. The
+  first of them, with the main tab before the windows, comes to the front with the keyboard,
+  and the windows of the others ask for attention. If a save or a start runs
   in a window, the quit first waits until none runs anywhere, and the status line says
-  `Quitting once the workflows are saved or started`. The question and the confirmation are
+  `Quitting once the workflows are saved or started`. If one of those fails, the app stays
+  open too, but nothing takes the keyboard, as the person can be typing: the windows only
+  ask for attention. A later save does not make up for a run that did not start. The question and the confirmation are
   in the window where the person quit, if that is the main one or that of a session. A
   workflow or panel window draws no dialogs of the app, so quitting there asks in the main
   window.
@@ -8702,7 +8709,8 @@ so does a session that the app opens by itself.
 
 The transcript is in front at start, unless the saved layout has the workflow in
 front. The title of a tab says when something in it waits: `Workflow (approval
-waiting)`, unless the run that waits is on screen, in the tab or in a window, and
+waiting)`, unless the tab or a window shows the run that waits, also while that window is
+covered or minimized (its own title says it then, see 6.1f), and
 `Transcript (answer needed)`. Without a run in progress, and until a
 person opens one, the side says `No active workflow`; the run picker stays usable.
 
