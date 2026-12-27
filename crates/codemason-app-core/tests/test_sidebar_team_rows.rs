@@ -13,12 +13,13 @@ use std::sync::Arc;
 use crate::term_events::CrosstermAppExt;
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use codemason_agent::team::{
-    MemberStatus, TeamManager, TeamMember, TeamStatus, TeamStore, TeammateNextTurn,
+    MemberStatus, TeamManager, TeamMember, TeamStatus, TeamStore, TeammateNextTurn, teammate_exited,
 };
 use codemason_app_core::app::App;
 use codemason_app_core::sessions_sidebar_state::{
     LeaderState, SidebarRow, build_rows, click_row, refresh_if_dirty,
 };
+use codemason_app_core::status_text;
 use codemason_storage::SessionKind;
 
 #[path = "support/mod.rs"]
@@ -457,8 +458,10 @@ async fn test_sidebar_team_rows_prompt_to_exited_teammate_errors() {
     submit(&mut app, "go").await;
 
     assert_eq!(app.session.input, "go");
-    assert!(app.status.contains("has exited"), "status: {}", app.status);
-    assert!(app.status.starts_with("[error]"), "status: {}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::agent_prompt_failed(teammate_exited("rev-1"))
+    );
 }
 
 #[tokio::test]
@@ -485,7 +488,7 @@ async fn test_sidebar_team_rows_prompt_to_finished_leader_resumes_once() {
     submit(&mut app, "again?").await;
     assert_eq!(
         app.status,
-        "[warn] team-leader is still starting; send again in a moment"
+        status_text::leader_still_starting("team-leader")
     );
     assert_eq!(
         app.session.input, "again?",
@@ -494,7 +497,8 @@ async fn test_sidebar_team_rows_prompt_to_finished_leader_resumes_once() {
 
     drain_resumes(&mut app, &a.session).await;
     assert_eq!(
-        app.status, "sent to team-leader",
+        app.status,
+        status_text::sent_to("team-leader"),
         "one launch, which started"
     );
     let runs: Vec<String> = agents
@@ -541,7 +545,7 @@ async fn test_sidebar_team_rows_leader_resumed_from_its_window() {
     assert_eq!(app.status, "main");
     assert!(app.session.messages.is_empty(), "nothing in the main one");
     let entered = app.enter_session(&a.session).expect("enter");
-    assert_eq!(app.status, "sent to team-leader");
+    assert_eq!(app.status, status_text::sent_to("team-leader"));
     assert_eq!(app.session.input, "");
     let sent = app.session.messages.iter();
     assert_eq!(sent.filter(|m| m.text_content() == "status?").count(), 1);
@@ -663,7 +667,7 @@ async fn test_sidebar_team_rows_prompt_to_ended_teammate_refused() {
 
     submit(&mut app, "go").await;
 
-    assert_eq!(app.status, "[error] this teammate's team has ended");
+    assert_eq!(app.status, status_text::TEAMMATE_TEAM_ENDED);
     assert_eq!(app.session.input, "go");
     assert!(!app.session.is_processing, "no turn was started");
 }

@@ -12,6 +12,7 @@ use codemason_agent::team::{
     TeamStore,
 };
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -486,7 +487,7 @@ async fn test_swarm_cancel_stops_the_leader() {
 
     app.execute_slash_command("/swarm cancel").await;
 
-    assert_eq!(app.status, "swarm: cancelled");
+    assert_eq!(app.status, status_text::SWARM_CANCELLED);
     assert!(
         flag.load(std::sync::atomic::Ordering::Relaxed),
         "cancelling the swarm cancels its leader"

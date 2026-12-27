@@ -7,6 +7,7 @@
 
 use codemason_agent::event::{Event, FinishReason};
 use codemason_app_core::app::{App, SpecImplState};
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -80,7 +81,7 @@ async fn group_end_completes_every_task_and_skips_past_the_group() {
     let temp = crate::test_temp_dir().expect("tempdir");
     let mut app = running_app(temp.path(), "pending").await;
     end_turn(&mut app).await;
-    assert_eq!(app.status, "spec: implementing sample - task 3/3");
+    assert_eq!(app.status, status_text::spec_implementing("sample", 3, 3));
     assert_eq!(
         app.session.spec_impl_state.as_ref().map(|s| s.current_rank),
         Some(3)
@@ -123,6 +124,6 @@ async fn impl_parallel_dispatches_the_group_prompt() {
     assert!(prompt.contains("new_agent"), "{prompt}");
     assert_eq!(
         app.status,
-        "spec: implementing sample - tasks 1-2/3 in parallel"
+        status_text::spec_implementing_parallel("sample", 1, 2, 3)
     );
 }

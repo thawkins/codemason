@@ -14,6 +14,7 @@ use codemason_agent::team::{
     MemberStatus, SwarmDecomposition, SwarmState, SwarmSubtask, TeamMember, TeamStore,
 };
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -138,7 +139,7 @@ async fn swarm_cancel_clears_state_and_prints_cancelled() {
 
     app.execute_slash_command("/swarm cancel").await;
     assert!(app.session.swarm_state.is_none());
-    assert_eq!(app.status, "swarm: cancelled");
+    assert_eq!(app.status, status_text::SWARM_CANCELLED);
     assert!(joined_text(&app).contains("Swarm Cancelled"));
 }
 
@@ -156,7 +157,7 @@ async fn swarm_cancel_with_live_team_store_shuts_it_down() {
 
     app.execute_slash_command("/swarm cancel").await;
     assert!(app.session.swarm_state.is_none());
-    assert!(app.status.contains("cancelled"));
+    assert_eq!(app.status, status_text::SWARM_CANCELLED);
 }
 
 // ---------------------------------------------------------------------------
@@ -180,11 +181,7 @@ async fn swarm_bare_prompt_without_model_requires_configuration() {
     app.session.selected_model = None;
     app.session.swarm_state = None;
     app.execute_slash_command("/swarm build a thing").await;
-    assert!(
-        app.status.contains("requires a configured model"),
-        "got: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::SWARM_NEEDS_MODEL);
     // The refusal happens *before* the swarm state is armed, so the session is
     // not left holding a swarm that never decomposed: a later `/swarm` is
     // accepted instead of being refused as "already active".
@@ -207,7 +204,7 @@ async fn swarm_second_invocation_while_active_is_refused() {
     let mut app = app_with_session("s-lead");
     app.session.swarm_state = Some(swarm(vec![], false));
     app.execute_slash_command("/swarm another goal").await;
-    assert!(app.status.contains("already active"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::SWARM_ALREADY_ACTIVE);
 }
 
 #[tokio::test]

@@ -25,6 +25,7 @@ use codemason_agent::team::{
     TaskStore, TeamMember, TeamStore,
 };
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -334,7 +335,7 @@ async fn test_swarm_cancel_while_the_hook_blocks_stops_the_job() {
 
     assert_job_stopped(&app, &dir, pid).await;
     assert!(app.session.swarm_state.is_none());
-    assert_eq!(app.status, "swarm: cancelled");
+    assert_eq!(app.status, status_text::SWARM_CANCELLED);
     // Nothing of the job writes into the team any more: removing it takes
     // the whole directory.
     app.execute_slash_command(&format!("/team delete {TEAM} --force"))
@@ -353,7 +354,7 @@ async fn test_team_close_while_the_hook_blocks_stops_the_job() {
 
     assert_job_stopped(&app, &dir, pid).await;
     assert!(app.session.swarm_state.is_none());
-    assert_eq!(app.status, "team closed");
+    assert_eq!(app.status, status_text::TEAM_CLOSED);
     // Closing keeps the team on disk.
     assert!(team_dir(&dir).is_dir());
 }

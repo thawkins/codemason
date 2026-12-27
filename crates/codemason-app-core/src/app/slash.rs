@@ -7385,7 +7385,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     "\nCall `task_complete` to signal completion, or `/autopilot off` to stop.",
                 );
                 self.append_assistant_text(&format!("From: /autopilot\n{msg}"));
-                self.status = " autopilot".to_string();
+                self.status = crate::status_text::AUTOPILOT.to_string();
                 self.push_log_no_agent(LogLevel::Info, "autopilot enabled".to_string());
             }
             "off" => {

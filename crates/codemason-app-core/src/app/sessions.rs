@@ -405,12 +405,12 @@ impl App {
                 };
                 match sent {
                     Ok(()) => self.accept_agent_prompt(&sid, text, &name),
-                    Err(e) => self.status = format!("[error] {e}"),
+                    Err(e) => self.status = crate::status_text::agent_prompt_failed(e),
                 }
             }
             TeamAgent::Leader { agent_name } => self.send_to_leader(&sid, &agent_name, text),
             TeamAgent::EndedTeammate => {
-                self.status = "[error] this teammate's team has ended".to_string();
+                self.status = crate::status_text::TEAMMATE_TEAM_ENDED.to_string();
             }
         }
         true
@@ -421,7 +421,7 @@ impl App {
     /// resume per session starts at a time.
     fn send_to_leader(&mut self, sid: &str, agent_name: &str, text: &str) {
         if self.leader_resumes.contains(sid) {
-            self.status = format!("[warn] {agent_name} is still starting; send again in a moment");
+            self.status = crate::status_text::leader_still_starting(agent_name);
             return;
         }
         let Some(manager) = self.session_processor.agent_manager.get().cloned() else {
@@ -458,7 +458,7 @@ impl App {
                         .map_err(|e| e.to_string());
                 });
             }
-            Err(e) => self.status = format!("[error] {e}"),
+            Err(e) => self.status = crate::status_text::agent_prompt_failed(e),
         }
     }
 
@@ -493,9 +493,9 @@ impl App {
                     {
                         view.messages.push(message);
                     }
-                    self.status = format!("sent to {}", outcome.agent_name);
+                    self.status = crate::status_text::sent_to(&outcome.agent_name);
                 }
-                Err(e) => self.status = format!("[error] {e}"),
+                Err(e) => self.status = crate::status_text::agent_prompt_failed(e),
             }
             if let Some(entered) = entered {
                 self.leave_session(entered);
@@ -979,7 +979,7 @@ impl App {
             }
             .to_string()
         } else if view.is_processing {
-            crate::status::StatusCategory::Working.format("processing")
+            crate::status::StatusCategory::Working.format(crate::status_text::PROCESSING)
         } else if view.agent_halted {
             HALTED_STATUS.to_string()
         } else {

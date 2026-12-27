@@ -319,7 +319,7 @@ impl App {
             "From: /swarm cancel\n## [bee] Swarm Cancelled\n\n\
             Swarm **{team_name}** has been shut down.\n"
         ));
-        self.status = "swarm: cancelled".to_string();
+        self.status = crate::status_text::SWARM_CANCELLED.to_string();
         self.push_log_no_agent(LogLevel::Info, format!("Swarm cancelled: {team_name}"));
     }
 
@@ -898,7 +898,7 @@ impl App {
             return false;
         }
         if self.session.swarm_state.is_some() {
-            self.status = "[warn] A swarm is already active - use /swarm cancel first".to_string();
+            self.status = crate::status_text::SWARM_ALREADY_ACTIVE.to_string();
             return false;
         }
         // The decomposition needs a model: it is one LLM call.
@@ -923,7 +923,7 @@ impl App {
             default_agent_type,
         });
 
-        self.status = "[wait] swarm: decomposing goal...".to_string();
+        self.status = crate::status_text::SWARM_DECOMPOSING.to_string();
         self.push_log_no_agent(
             LogLevel::Info,
             format!(
