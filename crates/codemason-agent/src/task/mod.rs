@@ -1200,6 +1200,7 @@ impl AgentManager {
             model_override,
             working_dir,
             false,
+            false,
             time_bound_secs,
             None,
             self.processor.load_config_cached(),
@@ -1244,6 +1245,7 @@ impl AgentManager {
             model_override,
             working_dir,
             false,
+            false,
             time_bound_secs,
             None,
             self.processor.load_config_cached(),
@@ -1276,7 +1278,49 @@ impl AgentManager {
             model_override,
             working_dir,
             true,
+            false,
             time_bound_secs,
+            None,
+            self.processor.load_config_cached(),
+            |_| std::future::ready(Ok(())),
+        )
+        .await
+    }
+
+    /// [`Self::spawn_detached`] for a caller that reads the result: the task has a waiter
+    /// from the start, so that no [`Self::drain_completed`] reaps it before, however soon
+    /// it ends. The caller must call [`Self::decrement_waiter`] when it has the result.
+    ///
+    /// # Arguments
+    ///
+    /// * `parent_session_id` - the session that owns the task.
+    /// * `agent_name` - the agent that runs it.
+    /// * `task_prompt` - what the agent is told.
+    /// * `working_dir` - the project the task runs in.
+    ///
+    /// # Returns
+    ///
+    /// The entry of the task as it was registered.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`Self::spawn_detached`] does. There is no waiter to take back then.
+    pub async fn spawn_detached_watched(
+        &self,
+        parent_session_id: &str,
+        agent_name: &str,
+        task_prompt: &str,
+        working_dir: &std::path::Path,
+    ) -> anyhow::Result<TaskEntry> {
+        self.spawn_background_mode(
+            parent_session_id,
+            agent_name,
+            task_prompt,
+            None,
+            working_dir,
+            true,
+            true,
+            None,
             None,
             self.processor.load_config_cached(),
             |_| std::future::ready(Ok(())),
@@ -1322,6 +1366,7 @@ impl AgentManager {
                 task_prompt,
                 model_override,
                 working_dir,
+                false,
                 false,
                 None,
                 Some(session_id),
@@ -1445,6 +1490,7 @@ impl AgentManager {
                 None,
                 &session.directory,
                 true,
+                false,
                 None,
                 Some(child_session_id.to_string()),
                 self.processor.load_config_cached(),
@@ -1457,6 +1503,7 @@ impl AgentManager {
     /// Shared implementation for [`spawn_background`] / [`spawn_detached`] /
     /// [`spawn_background_with_setup`]. `detached` toggles whether the task
     /// participates in the wait/list surface (see [`TaskEntry::detached`]);
+    /// `watched` registers it with a waiter (see [`Self::spawn_detached_watched`]);
     /// `setup` runs on the new child session id before the task is registered.
     #[allow(clippy::too_many_arguments)]
     async fn spawn_background_mode<F, Fut>(
@@ -1467,6 +1514,7 @@ impl AgentManager {
         model_override: Option<&str>,
         working_dir: &std::path::Path,
         detached: bool,
+        watched: bool,
         time_bound_secs: Option<u64>,
         existing_child: Option<String>,
         config: Arc<Config>,
@@ -1556,7 +1604,7 @@ impl AgentManager {
             &config,
             "background agent",
         );
-        let entry = build_task_entry(
+        let mut entry = build_task_entry(
             &task_id,
             parent_session_id,
             &child_sid,
@@ -1567,6 +1615,7 @@ impl AgentManager {
             time_bound_secs,
             model,
         );
+        entry.waiter_count = u32::from(watched);
         self.tasks.insert(task_id.clone(), entry.clone());
         // P-11: mark that there is at least one pending background task so
         // the agent loop's `drain_completed` call is not skipped. A detached

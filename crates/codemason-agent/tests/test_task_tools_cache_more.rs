@@ -126,6 +126,43 @@ async fn spawn_detached_marks_the_entry_and_arms_the_pending_flag() {
     assert!(mgr.list_agents("p").await.is_empty());
 }
 
+/// The run ends and a turn drains before the caller looks at the task for the first time.
+#[tokio::test]
+async fn spawn_detached_watched_keeps_a_finished_run_for_its_caller() {
+    let mgr = manager(4);
+    crate::store_session(mgr.processor(), "p");
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let entry = mgr
+        .spawn_detached_watched("p", "explore", "be quick", dir.path())
+        .await
+        .expect("spawn accepted");
+    assert!(entry.background && entry.detached);
+    let ended = async {
+        while !mgr
+            .get_task(&entry.id)
+            .await
+            .expect("the task is registered")
+            .status
+            .is_terminal()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), ended)
+        .await
+        .expect("the run ends");
+
+    assert!(mgr.drain_completed("p").await.is_empty());
+    assert!(
+        mgr.get_task(&entry.id).await.is_some(),
+        "drained before it was read"
+    );
+
+    mgr.decrement_waiter(&entry.id).await;
+    assert!(mgr.drain_completed("p").await.is_empty(), "never injected");
+    assert!(mgr.get_task(&entry.id).await.is_none(), "reaped after it");
+}
+
 // ===========================================================================
 // alias tools: update_file / run_code
 // ===========================================================================

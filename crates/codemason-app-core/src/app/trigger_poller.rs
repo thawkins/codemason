@@ -259,40 +259,32 @@ async fn fire_edge(
         ));
         return true;
     };
-    match agent_manager
-        .spawn_detached(
-            &row.session_id,
-            TRIGGER_AGENT,
-            &rule.action,
-            None,
-            dir,
-            None,
-        )
-        .await
-    {
+    let session_id = row.session_id.as_str();
+    let run = if rule.promote_to_chat {
+        // It has a waiter from the start: the owning session's turn reaps finished
+        // detached tasks that nobody waits on, and the reply with them.
+        agent_manager
+            .spawn_detached_watched(session_id, TRIGGER_AGENT, &rule.action, dir)
+            .await
+    } else {
+        agent_manager
+            .spawn_detached(session_id, TRIGGER_AGENT, &rule.action, None, dir, None)
+            .await
+    };
+    match run {
         Ok(task) => {
             notify(format!(
                 "{TRIGGER_NOTICE_PREFIX}{rule_id} fired ({}): started a background run.",
                 rule.condition
             ));
             if rule.promote_to_chat {
-                // Register as a waiter at once: the owning session's turn
-                // reaps finished detached tasks that nobody waits on, which
-                // would drop the reply before the watcher reads it.
-                let waiting = agent_manager.increment_waiter(&task.id).await;
                 let bus = Arc::clone(&session_processor.event_bus);
                 let session_id = row.session_id.clone();
                 let rule_id = rule_id.to_string();
-                if waiting {
-                    tokio::spawn(async move {
-                        promote_result(&agent_manager, &task.id, &bus, &session_id, &rule_id).await;
-                        agent_manager.decrement_waiter(&task.id).await;
-                    });
-                } else {
-                    // The run has finished already, so nobody can wait on it any
-                    // more. Read its reply now, before a drain drops it.
+                tokio::spawn(async move {
                     promote_result(&agent_manager, &task.id, &bus, &session_id, &rule_id).await;
-                }
+                    agent_manager.decrement_waiter(&task.id).await;
+                });
             }
         }
         Err(e) => notify(format!(
@@ -322,8 +314,7 @@ async fn promote_result(
 ) {
     loop {
         let Some(task) = agent_manager.get_task(task_id).await else {
-            // Only reachable if the run finished and was reaped in the instant
-            // before the waiter was registered; say so rather than go quiet.
+            // Nothing removes a task that has a waiter; say so rather than go quiet.
             bus.publish(Event::AgentNotice {
                 session_id: session_id.to_string(),
                 message: format!("{TRIGGER_NOTICE_PREFIX}{rule_id} result is no longer available."),
