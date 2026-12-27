@@ -23,7 +23,7 @@ use std::time::Instant;
 
 use super::session_origin::SessionOrigin;
 use super::state::App;
-use super::workflow_editor::WorkflowEditor;
+use super::workflow_editor::{Next, WorkflowEditor};
 use super::workflow_tab::{WorkflowTabRequest, shown_sides};
 use crate::workflow_pane::{WorkflowPane, WorkflowSide};
 
@@ -83,6 +83,18 @@ impl Parked {
     }
 }
 
+/// What became of a workflow whose window a person wants to close.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub enum WorkflowClosing {
+    /// It is in the main tab now.
+    BackInMain,
+    /// It is closed.
+    Closed,
+    /// The window stays: something is asked in it, or is being saved.
+    Asks,
+}
+
 /// A workflow to look at, whether it is the current one or not.
 pub(super) struct AnyWorkflow<'a> {
     id: WorkflowId,
@@ -94,6 +106,11 @@ pub(super) struct AnyWorkflow<'a> {
 }
 
 impl AnyWorkflow<'_> {
+    /// Whether nothing is open, asked or done in it, so that nothing is lost with it.
+    fn is_empty(&self) -> bool {
+        self.editor.is_empty() && self.pane.action.is_none() && !self.pane.has_opened_run()
+    }
+
     /// Whether the housekeeping pass has something to do for it, in its `folder`.
     fn is_pending(&self, folder: &Path) -> bool {
         let has_new_side = (self.editor.shown, self.pane.shown) != shown_sides(self.side, true);
@@ -221,14 +238,117 @@ impl App {
         Some(EnteredWorkflow(()))
     }
 
-    /// Put the main tab's workflow back after [`Self::enter_workflow`].
+    /// Put the main tab's workflow back after [`Self::enter_workflow`]. If the window
+    /// was closed meanwhile, by an answer or once a save was done, its workflow goes.
     ///
     /// # Arguments
     ///
     /// * `entered` - what [`Self::enter_workflow`] returned.
     pub fn exit_workflow(&mut self, entered: EnteredWorkflow) {
         let EnteredWorkflow(()) = entered;
+        let id = self.workflow_windows.current;
+        let is_closed = std::mem::take(&mut self.workflow_editor.window_is_closed);
         self.exchange_with_parked(|it| it.home.is_none());
+        if is_closed {
+            self.remove_workflow_window(id);
+        }
+    }
+
+    /// Close the window of a workflow, because a person wants that. Call it when no
+    /// workflow is entered.
+    ///
+    /// The workflow goes back to the main tab, with all that it has and does, if
+    /// nothing is open there. From then on it follows the selected session. Otherwise
+    /// it is closed: at once, once a running save or start is done, or after asking
+    /// about unsaved changes in its window. A failed save and `Cancel` keep the
+    /// window. One that closes later is not in [`Self::workflow_windows`] any more.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the workflow.
+    ///
+    /// # Returns
+    ///
+    /// What became of it; [`WorkflowClosing::Closed`] when it has no window.
+    pub fn close_workflow_window(&mut self, id: WorkflowId) -> WorkflowClosing {
+        debug_assert!(
+            self.workflow_windows.home.is_none(),
+            "a workflow is entered"
+        );
+        let mut others = self.workflow_windows.parked.iter();
+        let Some(closing) = others.find(|it| it.id == id && it.home.is_some()) else {
+            return WorkflowClosing::Closed;
+        };
+        if closing.as_any().is_empty() {
+            self.remove_workflow_window(id);
+            return WorkflowClosing::Closed;
+        }
+        if self.main_tab_is_empty() {
+            self.move_workflow_to_main_tab(id);
+            return WorkflowClosing::BackInMain;
+        }
+        if let Some(entered) = self.enter_workflow(id) {
+            self.ask_to_leave_workflow(Next::CloseWindow);
+            self.exit_workflow(entered);
+        }
+        if self.workflow_windows().contains(&id) {
+            WorkflowClosing::Asks
+        } else {
+            WorkflowClosing::Closed
+        }
+    }
+
+    fn main_tab_is_empty(&self) -> bool {
+        self.every_workflow()
+            .any(|it| it.home.is_none() && it.is_empty())
+    }
+
+    /// Put the workflow of a window in the place of that of the main tab, which is
+    /// dropped. No workflow is entered.
+    fn move_workflow_to_main_tab(&mut self, id: WorkflowId) {
+        let parked = &mut self.workflow_windows.parked;
+        let Some(at) = parked.iter().position(|it| it.id == id) else {
+            return;
+        };
+        let mut moved = parked.remove(at);
+        moved.home = None;
+        moved.editor.move_to_main_tab();
+        moved.pane.shown = false;
+        self.exchange_workflow(&mut moved);
+    }
+
+    /// Whether there are other workflows than the current one.
+    pub(super) const fn has_several_workflows(&self) -> bool {
+        !self.workflow_windows.parked.is_empty()
+    }
+
+    /// Another workflow than the current one that has `file` open, which is spelled
+    /// as in [`WorkflowEditor::has_open`].
+    pub(super) fn other_workflow_with(&self, file: &Path) -> Option<WorkflowId> {
+        let mut others = self.workflow_windows.parked.iter();
+        others.find(|it| it.editor.has_open(file)).map(|it| it.id)
+    }
+
+    /// The window that shows the run with this id, if there is one.
+    pub(super) fn workflow_window_with_run(&self, run: &str) -> Option<WorkflowId> {
+        let shows = |it: &AnyWorkflow<'_>| {
+            it.home.is_some()
+                && it.side == WorkflowSide::Run
+                && it.pane.selected_run.as_deref() == Some(run)
+        };
+        self.every_workflow().find(shows).map(|it| it.id)
+    }
+
+    /// Have another workflow than the current one come to the front with this side,
+    /// and with the keyboard, because a person has asked for what it has.
+    pub(super) fn bring_workflow_to_front(&mut self, id: WorkflowId, side: WorkflowSide) {
+        let mut others = self.workflow_windows.parked.iter_mut();
+        let Some(Parked { editor, pane, .. }) = others.find(|it| it.id == id) else {
+            return;
+        };
+        let is_edit = side == WorkflowSide::Edit;
+        (editor.raise, editor.asked_for) = (is_edit, is_edit);
+        (pane.raise, pane.asked_for) = (!is_edit, !is_edit);
     }
 
     /// Make the first parked workflow that `is_wanted` the current one, and park the
@@ -432,6 +552,10 @@ impl App {
             };
             self.poll_workflow_editor().await;
             self.poll_workflow_action().await;
+            if self.workflow_editor.window_is_closed {
+                self.exit_workflow(entered);
+                continue;
+            }
             // A window is always on screen, so nobody has to say so, and what was
             // asked for is shown there at once.
             if let Some(side) = self.requested_workflow_side() {

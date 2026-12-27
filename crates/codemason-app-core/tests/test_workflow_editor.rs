@@ -933,6 +933,7 @@ async fn text_that_is_no_longer_on_disk_is_not_lost_unasked() {
             Next::Close => f.app.close_workflow_editor(),
             Next::Quit => f.app.request_quit(),
             Next::New(name) | Next::Open(name) => f.app.new_workflow(name.clone()),
+            Next::CloseWindow => unreachable!("not in the list"),
         }
         assert_eq!(f.asks_to_leave_for(), Some(&next));
         assert!(!f.app.quit_confirm_open);

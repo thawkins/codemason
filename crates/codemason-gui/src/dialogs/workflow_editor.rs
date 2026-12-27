@@ -296,6 +296,7 @@ impl Dialog<'_> {
             Next::Close => "before you close it".to_string(),
             Next::Open(name) => format!("before you open `{name}`"),
             Next::New(name) => format!("before you make `{name}`"),
+            Next::CloseWindow => "before you close its window".to_string(),
             Next::Quit => "before you quit".to_string(),
         };
         let name = self.name();

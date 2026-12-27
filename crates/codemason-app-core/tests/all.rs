@@ -897,5 +897,7 @@ mod test_workflow_pane;
 mod test_workflow_tab;
 #[path = "test_workflow_windows.rs"]
 mod test_workflow_windows;
+#[path = "test_workflow_windows_files.rs"]
+mod test_workflow_windows_files;
 #[path = "test_wrap_it.rs"]
 mod test_wrap_it;

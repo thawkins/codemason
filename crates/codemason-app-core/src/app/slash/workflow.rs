@@ -22,6 +22,7 @@ use codemason_agent::workflow::{
 use codemason_storage::{CancelOutcome, WorkflowRunRow};
 
 use crate::app::state::{App, LogLevel, WorkflowRunLink};
+use crate::workflow_pane::WorkflowSide;
 
 /// What a person types before a subcommand.
 const COMMAND: &str = "/workflow";
@@ -183,7 +184,7 @@ impl App {
             "See the Workflow tab.".to_string()
         } else {
             self.edit_workflow(name.to_string());
-            format!("See {} in the Workflow tab.", render::code(name))
+            format!("See {} in {}.", render::code(name), self.where_it_opens())
         };
         (text, "workflow: edit")
     }
@@ -194,10 +195,20 @@ impl App {
         }
         self.new_workflow(name.to_string());
         let text = format!(
-            "See {} in the Workflow tab. Nothing is written until you save it.",
-            render::code(name)
+            "See {} in {}. Nothing is written until you save it.",
+            render::code(name),
+            self.where_it_opens()
         );
         (text, "workflow: new")
+    }
+
+    /// Where a file that is being opened is shown. Which one it is comes out later.
+    const fn where_it_opens(&self) -> &'static str {
+        if self.has_several_workflows() {
+            "the Workflow tab, or in the window that has it already"
+        } else {
+            "the Workflow tab"
+        }
     }
 
     async fn workflow_runs_list(&self) -> Result<Reply, WorkflowError> {
@@ -211,8 +222,9 @@ impl App {
         Ok((render::status(&report, COMMAND), "workflow: status"))
     }
 
-    /// Show a run in the Workflow tab. Without a run the tab itself finds the newest
-    /// one of this folder, and says so when there is none.
+    /// Show a run in the window that shows it already, else in the Workflow tab.
+    /// Without a run the tab itself finds the newest one of this folder, and says so
+    /// when there is none.
     async fn workflow_view(&mut self, run: &str) -> Result<Reply, WorkflowError> {
         if run.is_empty() {
             self.open_workflow_pane(None);
@@ -221,6 +233,12 @@ impl App {
             return Ok((text.to_string(), "workflow: view"));
         }
         let id = self.workflow_service().status(Some(run)).await?.run.id;
+        if let Some(window) = self.workflow_window_with_run(&id) {
+            self.bring_workflow_to_front(window, WorkflowSide::Run);
+            let run = render::short_run_id(&id);
+            let text = format!("Run `{run}` is shown in a window of its own.");
+            return Ok((text, "workflow: view"));
+        }
         let text = format!(
             "The Workflow tab shows run `{}`.",
             render::short_run_id(&id)

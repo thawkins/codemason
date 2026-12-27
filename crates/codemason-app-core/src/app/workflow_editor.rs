@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use codemason_agent::workflow::{
-    Expected, LoadedWorkflow, PromptMode, Saved, WorkflowError, WorkflowFile, WorkflowInfo,
+    Expected, LoadedWorkflow, PromptMode, Saved, Scope, WorkflowError, WorkflowFile, WorkflowInfo,
     WorkflowService, read_file, save_file,
 };
 use codemason_workflow::{EditError, Workflow, resolve_inputs};
@@ -31,7 +31,7 @@ use super::workflow_pane::{blocking, continued};
 use crate::app::state::LogLevel;
 use crate::diff_view::{FileDiff, file_diff};
 use crate::workflow_editor::{Contents, Document};
-use crate::workflow_pane::ActionResult;
+use crate::workflow_pane::{ActionResult, WorkflowSide};
 
 /// Why Run is refused while the document is saved.
 const SAVING: &str = "The workflow is being saved";
@@ -103,8 +103,14 @@ pub struct WorkflowEditor {
     /// The file is not known to hold what was last saved or opened: it was found
     /// different, or a save failed. The document can be the only copy.
     maybe_only_copy: bool,
-    /// What the person agreed to lose by quitting.
+    /// What the person agreed to lose by quitting, or by opening another file.
     discarded: Option<Contents>,
+    /// The file of the document, spelled as [`one_spelling`] does, so that it is
+    /// found to be open whatever name or path leads to it.
+    file: Option<PathBuf>,
+    /// The person has left the document by closing its window, which goes once this
+    /// workflow is not the current one any more.
+    pub(super) window_is_closed: bool,
     /// Which file a run would use, as last looked up.
     lookup: Option<Lookup>,
     /// Look that up again. The last answer counts until then.
@@ -164,6 +170,8 @@ pub enum Next {
     Open(String),
     /// Make a workflow of this name.
     New(String),
+    /// Close the window of the workflow, and the open file with it.
+    CloseWindow,
     /// Quit the app.
     Quit,
 }
@@ -205,6 +213,9 @@ enum WorkKind {
 struct Work {
     kind: WorkKind,
     task: JoinHandle<Done>,
+    /// Set while a file is opened and the document stays until it is known that no
+    /// other workflow has that file: what was asked for.
+    opens: Option<Next>,
 }
 
 /// What a task did.
@@ -212,7 +223,12 @@ struct Work {
 enum Done {
     LookedUp(Lookup),
     Listed(Vec<WorkflowInfo>, Vec<String>),
-    Opened(Result<Box<Document>, WorkflowError>),
+    Opened {
+        /// The file that the name leads to, as in [`WorkflowEditor::file`], also
+        /// when it cannot be opened.
+        file: Option<PathBuf>,
+        result: Result<Box<Document>, WorkflowError>,
+    },
     Saved {
         /// What the file holds after a success.
         text: String,
@@ -298,8 +314,46 @@ impl WorkflowEditor {
     /// Whether quitting has to wait or to ask, also after the confirmation:
     /// not when the person chose `Discard` and changed nothing since.
     pub(super) fn must_ask_to_quit(&self) -> bool {
+        self.is_committed() || self.has_changes_to_ask_about()
+    }
+
+    /// Whether there are unsaved changes that the person has not chosen to discard.
+    fn has_changes_to_ask_about(&self) -> bool {
         let contents = self.document.as_ref().map(Document::contents);
-        self.is_committed() || (self.has_unsaved_changes() && self.discarded != contents)
+        self.has_unsaved_changes() && self.discarded != contents
+    }
+
+    /// Whether `file`, spelled as [`one_spelling`] does, is open here.
+    pub(super) fn has_open(&self, file: &Path) -> bool {
+        self.document.is_some() && self.file.as_deref() == Some(file)
+    }
+
+    /// Whether nothing is open or asked, and nothing runs that was asked for.
+    pub(super) fn is_empty(&self) -> bool {
+        let is_idle = match self.working() {
+            Some(WorkKind::Lookup | WorkKind::List) | None => true,
+            Some(WorkKind::Read | WorkKind::Save | WorkKind::Start) => false,
+        };
+        is_idle && self.document.is_none() && self.question.is_none() && self.answering.is_none()
+    }
+
+    /// Go on in the main tab. There is no window to close any more, so what would
+    /// close it is not asked or done. What the start screen lists is read again: the
+    /// folder can be another one.
+    pub(super) fn move_to_main_tab(&mut self) {
+        let closes = |next: &mut Next| *next == Next::CloseWindow;
+        let asks_to_close = |it: &mut Question| matches!(it, Question::Unsaved(Next::CloseWindow));
+        self.next.take_if(closes);
+        self.question.take_if(asks_to_close);
+        self.answering.take_if(asks_to_close);
+        // It comes into view there, which starts what is due.
+        self.shown = false;
+        self.found.clear();
+        self.unreadable.clear();
+        self.is_listed = false;
+        if self.working() == Some(WorkKind::List) {
+            self.work = None;
+        }
     }
 
     /// Forget the document and all that is about it. What is counted goes on, so
@@ -484,7 +538,12 @@ impl App {
 
     /// Open a workflow in the editor, after asking about unsaved changes.
     ///
-    /// A failure is shown in [`WorkflowEditor::error`], with no document.
+    /// When a window, or the main tab, has the file already, that one comes to the
+    /// front, and nothing is asked or changed here. As long as other workflows are
+    /// there, this one keeps its document until that is known.
+    ///
+    /// A failure is shown in [`WorkflowEditor::error`], with no document or the one
+    /// that was open.
     ///
     /// # Arguments
     ///
@@ -494,7 +553,8 @@ impl App {
     }
 
     /// Start a new workflow in the editor, after asking about unsaved changes.
-    /// Nothing is written until it is saved.
+    /// Nothing is written until it is saved. One that is open in another workflow is
+    /// shown there, as with [`Self::edit_workflow`].
     ///
     /// # Arguments
     ///
@@ -577,7 +637,8 @@ impl App {
         }
         self.workflow_editor.error = None;
         // It takes the place of the task that loads the workflow for a run.
-        if self.workflow_editor.working() == Some(WorkKind::Read) {
+        let work = self.workflow_editor.work.as_ref();
+        if work.is_some_and(|it| it.kind == WorkKind::Read && it.opens.is_none()) {
             self.workflow_editor.error = Some(STOPPED_BY_SAVE.to_string());
         }
         self.save_over_known_text();
@@ -763,6 +824,13 @@ impl App {
 
     /// [`Self::leave_workflow`], because a person has just asked for `next`.
     pub(super) fn ask_to_leave_workflow(&mut self, next: Next) {
+        if self.is_looked_for_first(&next) {
+            // Which window shows it is not known yet. For who asked in the window of
+            // a session it is the main one until then.
+            self.note_main_outcome(MainOutcome::Shown);
+            self.leave_workflow(next);
+            return;
+        }
         self.leave_workflow(next);
         // Not when the file is closed, or there is nothing to say.
         self.workflow_editor.asked_for = self.workflow_editor.raise;
@@ -771,17 +839,41 @@ impl App {
         }
     }
 
+    /// Whether `next` opens a file that another workflow can have open, so that the
+    /// document is not left before that is known.
+    fn is_looked_for_first(&self, next: &Next) -> bool {
+        match next {
+            Next::Open(_) | Next::New(_) => self.has_several_workflows(),
+            Next::Close | Next::CloseWindow | Next::Quit => false,
+        }
+    }
+
     /// Do `next`, which leaves the open document: at once, once a running save
     /// or start is done, or after asking about unsaved changes.
     fn leave_workflow(&mut self, next: Next) {
+        let is_looked_for = self.is_looked_for_first(&next);
         let editor = &mut self.workflow_editor;
         if editor.is_committed() {
-            editor.show();
+            if !is_looked_for {
+                editor.show();
+            }
             editor.next = Some(next);
             return;
         }
-        editor.next = None;
         editor.discarded = None;
+        if is_looked_for {
+            // It asks once the file is known not to be open elsewhere.
+            self.go_on_from_workflow(next);
+            return;
+        }
+        self.leave_idle_workflow(next);
+    }
+
+    /// Do `next`, after asking about changes that the person has not chosen to
+    /// discard. No save or start runs.
+    fn leave_idle_workflow(&mut self, next: Next) {
+        let editor = &mut self.workflow_editor;
+        editor.next = None;
         if editor.has_unsaved_changes() {
             // One question at a time.
             self.quit_confirm_open = false;
@@ -803,16 +895,87 @@ impl App {
                 self.workflow_editor.close();
                 return;
             }
-            Next::Open(name) => (name, false),
-            Next::New(name) => (name, true),
+            Next::CloseWindow => {
+                self.workflow_editor.close();
+                self.workflow_editor.window_is_closed = true;
+                return;
+            }
+            Next::Open(ref name) => (name.clone(), false),
+            Next::New(ref name) => (name.clone(), true),
         };
-        self.workflow_editor.close();
-        self.workflow_editor.show();
+        let opens = self.is_looked_for_first(&next).then_some(next);
+        if opens.is_none() {
+            self.workflow_editor.close();
+            self.workflow_editor.show();
+        }
         let service = Arc::new(self.workflow_service());
         self.start_workflow_work(WorkKind::Read, async move {
-            let opened = blocking(&service, move |service| open(service, &name, is_new)).await;
-            Done::Opened(opened.and_then(|opened| opened))
+            let opened = blocking(&service, move |service| {
+                let result = open(service, &name, is_new);
+                let file = match &result {
+                    Ok(document) => Some(document.file().path.clone()),
+                    Err(_) => path_of(service, &name, is_new),
+                };
+                (file.map(|path| one_spelling(&path)), result)
+            });
+            let (file, result) = opened.await.unwrap_or_else(|e| (None, Err(e)));
+            Done::Opened { file, result }
         });
+        if let Some(work) = self.workflow_editor.work.as_mut() {
+            work.opens = opens;
+        }
+    }
+
+    /// Show the document that was read, unless another workflow has its `file`:
+    /// then that one comes to the front, and nothing is changed here. Two can have
+    /// opened it at once, so this is where it is decided, whatever was known before.
+    ///
+    /// # Arguments
+    ///
+    /// * `opens` - what was asked for, when the present document still has to be
+    ///   left for it.
+    fn adopt_opened_workflow(
+        &mut self,
+        file: Option<PathBuf>,
+        result: Result<Box<Document>, WorkflowError>,
+        opens: Option<Next>,
+    ) {
+        let elsewhere = file.as_deref().and_then(|it| self.other_workflow_with(it));
+        if let Some(id) = elsewhere {
+            self.workflow_editor.discarded = None;
+            self.bring_workflow_to_front(id, WorkflowSide::Edit);
+            if self.workflow_editor.document.is_none() {
+                self.list_editable_workflows();
+            }
+            return;
+        }
+        let editor = &mut self.workflow_editor;
+        if let Some(next) = opens {
+            if result.is_ok() && editor.has_changes_to_ask_about() {
+                self.leave_idle_workflow(next);
+                self.workflow_editor.asked_for = true;
+                return;
+            }
+            if result.is_ok() {
+                editor.close();
+            }
+            editor.show();
+            editor.asked_for = true;
+        }
+        match result {
+            Ok(document) => {
+                editor.document = Some(*document);
+                editor.file = file;
+                editor.opened += 1;
+            }
+            Err(e) => {
+                editor.discarded = None;
+                editor.error = Some(e.to_string());
+                if editor.document.is_none() {
+                    self.list_editable_workflows();
+                }
+            }
+        }
     }
 
     /// Ask the quit confirmation, and nothing else: what could ask something of
@@ -876,6 +1039,12 @@ impl App {
         document.end_typing();
         let (file, text) = (document.file().clone(), document.text().to_string());
         let service = Arc::new(self.workflow_service());
+        // It takes the place of the task that opens another file, which is opened
+        // after it.
+        let work = self.workflow_editor.work.as_mut();
+        if let Some(opens) = work.and_then(|work| work.opens.take()) {
+            self.workflow_editor.next = Some(opens);
+        }
         self.start_workflow_work(WorkKind::Save, async move {
             let to_save = text.clone();
             let saved = blocking(&service, move |_| {
@@ -978,7 +1147,8 @@ impl App {
             return;
         };
         let task = runtime.spawn(work);
-        self.workflow_editor.work = Some(Work { kind, task });
+        let opens = None;
+        self.workflow_editor.work = Some(Work { kind, task, opens });
     }
 
     /// Adopt what the editor's task did if it has ended.
@@ -992,7 +1162,7 @@ impl App {
             return false;
         };
         match work.task.await {
-            Ok(done) => self.adopt_workflow_work(done),
+            Ok(done) => self.adopt_workflow_work(done, work.opens),
             Err(e) => {
                 tracing::error!(error = %e, "a task of the workflow editor died");
                 self.workflow_editor.save_again = false;
@@ -1033,7 +1203,9 @@ impl App {
 
     /// Take over what a task did. The document is still the one it was for:
     /// opening another drops a task that reads, and waits for any other.
-    fn adopt_workflow_work(&mut self, done: Done) {
+    ///
+    /// `opens` is that of the [`Work`].
+    fn adopt_workflow_work(&mut self, done: Done, opens: Option<Next>) {
         let editor = &mut self.workflow_editor;
         // Why Run was refused meanwhile; that is over.
         editor.error.take_if(|why| why == SAVING || why == STARTING);
@@ -1047,14 +1219,7 @@ impl App {
                 editor.is_listed = true;
                 editor.unreadable = unreadable;
             }
-            Done::Opened(Ok(document)) => {
-                editor.document = Some(*document);
-                editor.opened += 1;
-            }
-            Done::Opened(Err(e)) => {
-                editor.error = Some(e.to_string());
-                self.list_editable_workflows();
-            }
+            Done::Opened { file, result } => self.adopt_opened_workflow(file, result, opens),
             Done::Saved { text, result } => {
                 if let Err(failure) = result {
                     editor.save_again = false;
@@ -1169,6 +1334,38 @@ fn open(
     Document::open(file, text, service.agent_names())
         .map(Box::new)
         .map_err(|source| WorkflowError::Parse { path, source })
+}
+
+/// Where the workflow `name` is, or would be, although [`open`] has refused it. It
+/// can be open all the same: not saved yet, deleted or broken on disk since, or
+/// saved when a new one of that name was asked for.
+fn path_of(service: &WorkflowService, name: &str, is_new: bool) -> Option<PathBuf> {
+    let free = || service.new_file(name).ok().map(|file| file.path);
+    let found = || match service.open_file(name) {
+        // One of the user is no obstacle for a new one.
+        Ok((file, _)) => (!is_new || file.scope == Scope::Project).then_some(file.path),
+        Err(WorkflowError::Io { path, .. }) => Some(path),
+        Err(_) => None,
+    };
+    if is_new {
+        free().or_else(found)
+    } else {
+        found().or_else(free)
+    }
+}
+
+/// `path` in the one spelling that every name and link of the file leads to. What
+/// does not exist yet, such as a new file, is added to that of its folder.
+fn one_spelling(path: &Path) -> PathBuf {
+    let mut folders = path.ancestors();
+    let existing = folders.find_map(|folder| {
+        let rest = path.strip_prefix(folder).ok()?;
+        Some((folder.canonicalize().ok()?, rest))
+    });
+    existing.map_or_else(
+        || path.to_path_buf(),
+        |(folder, rest)| folder.components().chain(rest.components()).collect(),
+    )
 }
 
 /// Load `file` for a run, provided that it still holds `text`.
