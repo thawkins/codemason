@@ -283,6 +283,7 @@ impl App {
             workflow_editor: Box::default(),
             workflow_side: Default::default(),
             workflow_windows: Default::default(),
+            quitting: Default::default(),
             workflow_approvals: Default::default(),
             transcript_request: None,
             log_entries: Vec::new(),

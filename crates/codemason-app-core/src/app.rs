@@ -13,7 +13,9 @@ mod output_content;
 mod panel_windows;
 mod pending;
 pub mod quit;
+mod quit_workflows;
 pub use self::panel_windows::PanelsInWindows;
+pub use self::quit_workflows::{QuitWorkflows, QuitWorkflowsAnswer};
 #[doc(hidden)]
 pub use helpers::short_id;
 pub use helpers::{hard_break_lines, image_dimensions_or_placeholder, sanitize_for_display};

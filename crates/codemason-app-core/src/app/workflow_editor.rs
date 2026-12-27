@@ -118,9 +118,11 @@ pub struct WorkflowEditor {
     lookup: Option<Lookup>,
     /// Look that up again. The last answer counts until then.
     lookup_again: bool,
-    /// The [`Question::Start`] that the quit confirmation took the place of. It
-    /// comes back when that is cancelled, unless something else was asked.
+    /// The question that one about quitting took the place of. It comes back when the
+    /// app goes on, unless something else was asked.
     set_aside: Option<Question>,
+    /// Something that was asked for did not happen since a quit began to wait for it.
+    pub(super) has_failed: bool,
     /// The folder that [`Question::Start`] was asked for.
     start_folder: PathBuf,
     /// The sessions of runs that ended while a run was being started.
@@ -406,7 +408,7 @@ impl WorkflowEditor {
     }
 
     /// Bring the editor to the front.
-    const fn show(&mut self) {
+    pub(super) const fn show(&mut self) {
         self.shown = true;
         self.raise = true;
     }
@@ -430,13 +432,50 @@ impl WorkflowEditor {
         self.error = None;
     }
 
-    /// Ask again what the quit confirmation took the place of.
-    pub(super) fn ask_again_after_quit(&mut self) {
-        if let Some(question) = self.set_aside.take()
-            && self.question.is_none()
-        {
-            self.ask(question);
+    /// The app goes on: ask again what quitting took the place of. One about unsaved
+    /// changes is over when they were saved for the quit.
+    ///
+    /// `had_agreed` says whether the person had agreed to lose what is unsaved, which
+    /// counted only for that quit.
+    pub(super) fn ask_again_after_quit(&mut self, had_agreed: bool) {
+        if had_agreed {
+            self.discarded = None;
         }
+        let is_over = !self.has_unsaved_changes();
+        let Some(question) = self.set_aside.take().filter(|_| self.question.is_none()) else {
+            return;
+        };
+        match question {
+            Question::Start { .. } => self.ask(question),
+            Question::Unsaved(_) | Question::Changed { .. } if is_over => {}
+            Question::Unsaved(_) | Question::Changed { .. } => {
+                // It says why what was chosen there has failed, or why the quit ended.
+                let error = self.error.take();
+                self.ask(question);
+                self.error = error;
+            }
+        }
+    }
+
+    /// Do not quit any more once this workflow is saved, or asked about: the quit
+    /// concerns other workflows too now.
+    pub(super) fn withdraw_quit(&mut self) {
+        let is_quit = |it: &mut Question| matches!(it, Question::Unsaved(Next::Quit));
+        self.next.take_if(|next| *next == Next::Quit);
+        self.question.take_if(is_quit);
+        self.answering.take_if(is_quit);
+    }
+
+    /// The person agrees to lose what is unsaved now, but nothing that comes later.
+    pub(super) fn agree_to_discard(&mut self) {
+        self.discarded = self.document.as_ref().map(Document::contents);
+    }
+
+    /// The name of the document, if it has unsaved changes.
+    pub(super) fn unsaved_name(&self) -> Option<&str> {
+        let document = self.document.as_ref()?;
+        let is_unsaved = self.has_unsaved_changes();
+        is_unsaved.then_some(document.file().name.as_str())
     }
 
     /// Make the difference of an open [`Question::Changed`] lead to the present
@@ -479,6 +518,7 @@ impl WorkflowEditor {
     ///
     /// When it was the answer to a question, that is asked again, with the reason.
     fn refuse(&mut self, why: String) {
+        self.has_failed = true;
         let next = self.next.take();
         match self.answering.take() {
             // The person can have asked for something else meanwhile.
@@ -509,6 +549,7 @@ impl WorkflowEditor {
                 text,
             } => {
                 self.show();
+                self.has_failed = true;
                 self.maybe_only_copy = true;
                 // `Overwrite` saves the present text.
                 self.save_again = false;
@@ -626,7 +667,9 @@ impl App {
     /// about it or about quitting has to be answered first.
     #[must_use]
     pub const fn workflow_editor_blocked(&self) -> bool {
-        self.workflow_editor.question.is_some() || self.quit_confirm_open
+        self.workflow_editor.question.is_some()
+            || self.quit_confirm_open
+            || self.quit_workflows().is_some()
     }
 
     /// Change the open workflow. Why a change is refused is shown in
@@ -824,8 +867,7 @@ impl App {
                 }
             }
             (Question::Unsaved(next), Answer::Discard) => {
-                let editor = &mut self.workflow_editor;
-                editor.discarded = editor.document.as_ref().map(Document::contents);
+                self.workflow_editor.agree_to_discard();
                 self.go_on_from_workflow(next);
             }
             (Question::Changed { on_disk, diff }, Answer::Overwrite) => {
@@ -918,7 +960,8 @@ impl App {
         editor.next = None;
         if editor.has_unsaved_changes() {
             // One question at a time.
-            self.quit_confirm_open = false;
+            self.stop_quit();
+            let editor = &mut self.workflow_editor;
             editor.show();
             // What is read for this document would ask something else.
             editor.work = None;
@@ -1020,11 +1063,11 @@ impl App {
         }
     }
 
-    /// Ask the quit confirmation, and nothing else: what could ask something of
-    /// its own is dropped. A question about a run waits, with its inputs.
-    fn go_on_to_quit(&mut self) {
+    /// Let the current workflow ask nothing while the app asks about quitting: its
+    /// question waits, with its inputs, and what is being read is dropped.
+    pub(super) fn set_workflow_aside_to_quit(&mut self) {
         let editor = &mut self.workflow_editor;
-        if let Some(question @ Question::Start { .. }) = editor.question.take() {
+        if let Some(question) = editor.question.take() {
             editor.set_aside = Some(question);
         }
         if editor.working() == Some(WorkKind::Read) {
@@ -1034,7 +1077,6 @@ impl App {
                 self.list_editable_workflows();
             }
         }
-        self.open_quit_confirmation();
     }
 
     /// Say whether the editor is on screen. Files can have come or gone while it
@@ -1220,11 +1262,13 @@ impl App {
     /// when that is not known. Called from the housekeeping pass.
     pub(super) async fn poll_workflow_editor(&mut self) {
         // A question that came up meanwhile stops the quit.
+        let asks_to_quit =
+            self.quit_confirm_open || self.quit_workflows().is_some_and(|it| !it.is_saving);
         if self.adopt_ended_workflow_work().await
             && self.workflow_editor.question.is_some()
-            && self.quit_confirm_open
+            && asks_to_quit
         {
-            self.quit_confirm_cancel();
+            self.stop_quit();
         }
         if !self.workflow_editor.lookup_due(&self.workflow_folder())
             || tokio::runtime::Handle::try_current().is_err()

@@ -204,7 +204,9 @@ pub enum ActiveDialog {
 impl From<AppDialog> for ActiveDialog {
     fn from(dialog: AppDialog) -> Self {
         match dialog {
-            AppDialog::QuitConfirm => Self::QuitConfirm,
+            // Both take the place of every other dialog. No workflow has a window yet,
+            // so there is no question about several of them to draw.
+            AppDialog::QuitConfirm | AppDialog::QuitWorkflows => Self::QuitConfirm,
             AppDialog::ConfigSavePicker => Self::ConfigSavePicker,
             AppDialog::Palette => Self::Palette,
             AppDialog::ThemeEditor => Self::ThemeEditor,

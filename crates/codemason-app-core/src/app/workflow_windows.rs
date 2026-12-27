@@ -100,12 +100,17 @@ pub(super) struct AnyWorkflow<'a> {
     id: WorkflowId,
     /// `None` for the one of the main tab.
     home: Option<&'a Home>,
-    editor: &'a WorkflowEditor,
+    pub(super) editor: &'a WorkflowEditor,
     pub(super) pane: &'a WorkflowPane,
     side: WorkflowSide,
 }
 
 impl AnyWorkflow<'_> {
+    /// Whether it has a window, so that it is not the one of the main tab.
+    pub(super) const fn has_window(&self) -> bool {
+        self.home.is_some()
+    }
+
     /// Whether nothing is open, asked or done in it, so that nothing is lost with it.
     fn is_empty(&self) -> bool {
         self.editor.is_empty() && self.pane.action.is_none() && !self.pane.has_opened_run()
@@ -254,6 +259,32 @@ impl App {
         }
     }
 
+    /// Do `act` with the workflow of the main tab as the current one, also while that
+    /// of a window is entered.
+    pub(super) fn with_main_workflow(&mut self, act: impl FnOnce(&mut Self)) {
+        let entered = self.workflow_windows.home.is_some();
+        let entered = entered.then_some(self.workflow_windows.current);
+        self.exchange_with_parked(|it| it.home.is_none());
+        act(self);
+        if let Some(id) = entered {
+            self.exchange_with_parked(|it| it.id == id);
+        }
+    }
+
+    /// Do `act` with each workflow as the current one: that of the main tab first, then
+    /// those of the windows in their order. The current one is so again afterwards.
+    pub(super) fn with_every_workflow(&mut self, mut act: impl FnMut(&mut Self)) {
+        self.with_main_workflow(|app| {
+            act(app);
+            for id in app.workflow_windows() {
+                if let Some(entered) = app.enter_workflow(id) {
+                    act(app);
+                    app.exit_workflow(entered);
+                }
+            }
+        });
+    }
+
     /// Close the window of a workflow, because a person wants that. Call it when no
     /// workflow is entered.
     ///
@@ -271,6 +302,15 @@ impl App {
     ///
     /// What became of it; [`WorkflowClosing::Closed`] when it has no window.
     pub fn close_workflow_window(&mut self, id: WorkflowId) -> WorkflowClosing {
+        let closing = self.close_window_of(id);
+        if closing != WorkflowClosing::Asks && self.quit_workflows().is_some() {
+            // It can be the main tab alone now that has something to ask about.
+            self.ask_to_quit();
+        }
+        closing
+    }
+
+    fn close_window_of(&mut self, id: WorkflowId) -> WorkflowClosing {
         debug_assert!(
             self.workflow_windows.home.is_none(),
             "a workflow is entered"
@@ -536,8 +576,15 @@ impl App {
         self.every_workflow().chain(leaving.map(Parked::as_any))
     }
 
-    /// Adopt what every workflow did in the background, and start the reads that
-    /// are due. Called from the housekeeping pass, when no workflow is entered.
+    /// Whether a save or a start runs in any workflow, or is not adopted yet, also of
+    /// one whose window is closed.
+    pub(super) fn has_committed_workflow_work(&self) -> bool {
+        self.every_workflow_and_leaving()
+            .any(|it| it.editor.is_committed())
+    }
+
+    /// Adopt what every workflow did in the background, start the reads that are
+    /// due, and go on with a quit that waited for them. Called from the housekeeping pass, when no workflow is entered.
     ///
     /// Each one is entered for it, so that its result finds the folder and session
     /// that it was made for. That also notes the id of a session that was stored
@@ -577,6 +624,7 @@ impl App {
                 leaving.editor.log_unseen();
             }
         }
+        self.go_on_with_quit();
     }
 
     /// Whether the housekeeping pass has something to do for a workflow.

@@ -4400,6 +4400,8 @@ pub struct App {
     pub workflow_side: crate::workflow_pane::WorkflowSide,
     /// The workflows that are not in the three fields above, and which one is.
     pub(super) workflow_windows: super::workflow_windows::WorkflowWindows,
+    /// How far a quit is that concerns more than the workflow of the main tab.
+    pub(super) quitting: super::quit_workflows::Quitting,
     /// The approvals that runs followed here wait for: the session of the run
     /// and the id of the step.
     pub(crate) workflow_approvals: std::collections::BTreeSet<(String, String)>,
