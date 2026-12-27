@@ -567,3 +567,44 @@ async fn each_workflow_has_its_own() {
     });
     assert!(is_dry(&f.app));
 }
+
+#[tokio::test]
+async fn a_save_meanwhile_keeps_the_path() {
+    let mut f = Fixture::new();
+    f.open_this(&approvals(&["a", "b", "c"])).await;
+    describe(&mut f.app, "mine");
+    let mine = text(&f.app).to_string();
+    assert_ne!(f.on_disk("flow"), mine);
+    f.app.start_workflow_dry_run();
+    walk(&mut f.app, &[("a", Approved)]);
+    change(&mut f.app, |dry| dry.select(Shown::Choice(0)));
+    let path = dry(&f.app).path();
+
+    f.app.save_workflow();
+    f.finish(None).await;
+    assert_eq!(error(&f.app), "");
+    assert_eq!(f.on_disk("flow"), mine);
+    assert_eq!(dry(&f.app).path(), path);
+    assert_eq!(dry(&f.app).shown(), Some(&Shown::Choice(0)));
+}
+
+/// The question whether to run would come up over the dry run.
+#[tokio::test]
+async fn does_not_start_while_a_run_is_prepared() {
+    let mut f = Fixture::new();
+    f.open_this(&approvals(&["a"])).await;
+    assert_eq!(f.app.edited_workflow_can_dry_run(), Ok(()));
+    f.app.run_edited_workflow();
+    let why = f.app.edited_workflow_can_dry_run().expect_err("it loads");
+    f.app.start_workflow_dry_run();
+    assert!(!is_dry(&f.app));
+    assert_eq!(error(&f.app), why);
+
+    f.finish(None).await;
+    let question = &f.app.workflow_editor.question;
+    assert!(matches!(question, Some(Question::Start { .. })));
+    assert_eq!(error(&f.app), "", "that is over");
+    f.app.answer_workflow_question(Answer::Cancel);
+    f.app.start_workflow_dry_run();
+    assert!(is_dry(&f.app));
+}

@@ -94,7 +94,8 @@ pub(super) fn forget(ctx: &egui::Context) {
     StepList::forget(ctx, list);
 }
 
-/// The id of the step list, the home of an open workflow.
+/// The id of the step list, the home of an open workflow. In a dry run the list of
+/// its path has this id.
 pub(super) fn list_id(ctx: &egui::Context) -> Id {
     workflow_slot(ctx, Id::unique("codemason_workflow_editor_steps"))
 }
@@ -226,7 +227,10 @@ pub(crate) fn take_pane_keys(ctx: &egui::Context, app: &App) {
         ctx.data_mut(|d| d.insert_temp(waiting_slot, waiting));
         ctx.request_repaint();
     }
-    if !commands.is_empty() && !app.workflow_editor_blocked() {
+    // In a dry run the keys are taken as well, and do nothing.
+    let is_dry_run = (app.workflow_editor.document.as_ref())
+        .is_some_and(|document| document.dry_run().is_some());
+    if !commands.is_empty() && !is_dry_run && !app.workflow_editor_blocked() {
         ctx.data_mut(|d| d.insert_temp(commands_slot, commands));
     }
 }

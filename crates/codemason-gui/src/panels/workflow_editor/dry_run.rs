@@ -1,0 +1,590 @@
+//! The dry run of the open workflow, which is drawn in place of the editor: the
+//! path so far, the graph, and what the selected step would do with a button for
+//! each of its results.
+//!
+//! Nothing is started here. A press on a result only tells the
+//! [`DryRunView`] how the step ends, and that works out what a real run would do
+//! next. Only a person's press does that.
+//!
+//! In a wide pane the parts are side by side; else they are stacked and scroll.
+//! What the dry run is, its buttons and the count of agent starts stay in sight.
+//! The results are above the prompt, so that a long one never hides them.
+//!
+//! Names, prompts and messages come from a file and are drawn literally, with
+//! hidden characters written out.
+//!
+//! Dependencies: `egui`, `codemason-app-core` for the dry run, and
+//! [`crate::material`].
+
+use codemason_app_core::app::App;
+use codemason_app_core::workflow_dry_run::{DryEnd, DryRun, DryRunView, DryStep, Shown};
+use codemason_app_core::workflow_editor::{Document, Input, Step};
+use codemason_app_core::workflow_pane::{Exit, StepState};
+use egui::{FontId, Id, Rect, ScrollArea, Vec2};
+
+use super::super::workflow::{StepList, look};
+use super::super::workflow_canvas::{Canvas, CanvasEvent, canvas};
+use super::super::workflow_tab::keyboard::takes_keyboard;
+use super::keyboard::list_id;
+use super::settings::{COMMAND, MESSAGE, PROMPT};
+use super::{
+    Command, FIT, GRAPH_ASPECT, GRAPH_HEIGHT, LIST_ROWS, LIST_WIDTH, MIN_HEIGHT, SETTINGS_WIDTH,
+    View, WIDE, count, icon_line, pane_button, severity_icon,
+};
+use crate::dialogs::is_multiple_click;
+use crate::dialogs::workflow_editor::{literal, what_it_does};
+use crate::icons::{Icon, icon_label};
+use crate::material::button::{ButtonKind, HEIGHT};
+use crate::material::step_card::{ROW_HEIGHT, StepCard, StepTone};
+use crate::material::strip::{Weight, paragraph};
+use crate::material::text_field::{fits_in_field, outlined_text_area, outlined_text_field_with_id};
+use crate::metrics::{space, text_size};
+use crate::palette::{Palette, rgb};
+use crate::workflow_slot::workflow_slot;
+use crate::written_out::written_out;
+
+/// The name under which the graph keeps its view, apart from that of the editor.
+pub(super) const CANVAS: &str = "dry run";
+
+/// Says what the pane shows.
+pub const DRY_RUN_TITLE: &str = "DRY RUN - nothing is started";
+
+/// The button that takes the last result back.
+pub const BACK: &str = "Back";
+
+/// The button that goes to the beginning.
+pub const RESTART: &str = "Restart";
+
+/// The button that goes back to the editor.
+pub const CLOSE_DRY_RUN: &str = "Close dry run";
+
+/// Heading and accessible name of the list of results and open steps.
+pub const PATH_LABEL: &str = "Path so far";
+
+/// Before how many agents a real run would have started.
+pub const AGENT_STARTS: &str = "Agent starts";
+
+/// Heading of the fields for the inputs.
+pub const INPUTS: &str = "Inputs";
+
+/// Heading of the results of a step.
+pub const RESULT: &str = "Result";
+
+/// The state of a step that waits for a free place.
+pub const QUEUED: &str = "queued";
+
+/// Shown at an end that is good.
+pub const WOULD_COMPLETE: &str = "The run would complete";
+
+/// Shown at an end that is not.
+pub const WOULD_FAIL: &str = "The run would fail";
+
+/// Said of a check by an agent, whose prompt does not hold all that it is told.
+const VERDICT: &str = "The agent is also told how to give its verdict.";
+
+/// The most height of a prompt, command or message; a longer one scrolls.
+const TEXT_HEIGHT: f32 = 240.0;
+
+/// The height of a field for an input with several lines.
+const AREA_HEIGHT: f32 = 96.0;
+
+/// Draw the open dry run, filling `ui`.
+///
+/// # Arguments
+///
+/// * `ui` - the rest of the pane.
+/// * `app` - the App whose dry run is shown.
+/// * `document` - the open workflow.
+/// * `view` - its dry run.
+/// * `palette` - the colours.
+/// * `commands` - gets what the person asks for.
+pub(super) fn dry_run_ui(
+    ui: &mut egui::Ui,
+    app: &App,
+    document: &Document,
+    view: &DryRunView,
+    palette: &Palette,
+    commands: &mut Vec<Command>,
+) {
+    let margin = egui::Margin::same(space::SM as i8);
+    let mut pane = Pane {
+        document,
+        view,
+        palette,
+        commands,
+    };
+    let is_enabled = !app.workflow_editor_blocked();
+    ui.add_enabled_ui(is_enabled, |ui| {
+        // What is scrolled or focused belongs to one file.
+        ui.push_id(("dry run", &document.file().path), |ui| {
+            let above = egui::Margin {
+                bottom: 0,
+                ..margin
+            };
+            egui::Frame::new().inner_margin(above).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
+                pane.header(ui);
+            });
+            ScrollArea::vertical()
+                .id_salt("workflow_dry_run")
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
+                        pane.regions(ui);
+                    });
+                });
+        });
+    });
+}
+
+/// A step as the path or the graph shows it, with what its card borrows.
+struct Row {
+    title: String,
+    kind: &'static str,
+    state: DryStep,
+}
+
+impl Row {
+    fn card(&self, selected: bool) -> StepCard<'_> {
+        let (state, icon, tone) = standing(self.state);
+        StepCard {
+            title: &self.title,
+            kind: self.kind,
+            state,
+            icon,
+            tone,
+            selected,
+        }
+    }
+}
+
+/// Where a step stands, in words, and the icon and colours of that. They are those
+/// of a run ([`look`]).
+const fn standing(state: DryStep) -> (&'static str, Icon, StepTone) {
+    let (text, shown_as) = match state {
+        DryStep::Running => ("now", StepState::Running),
+        DryStep::Waiting => ("waiting", StepState::Waiting),
+        DryStep::Queued => (QUEUED, StepState::NotStarted),
+        DryStep::Finished(exit) => (exit.as_str(), StepState::Finished(exit)),
+        DryStep::Skipped => ("skipped", StepState::Cancelled),
+        DryStep::NotReached => ("not reached", StepState::NotStarted),
+    };
+    let (icon, tone) = look(shown_as);
+    (text, icon, tone)
+}
+
+/// `text` from the file, as the body text of the pane shows it.
+fn plain(ui: &egui::Ui, text: &str) -> String {
+    written_out(ui.ctx(), &FontId::proportional(text_size::BODY), text)
+}
+
+/// The dry run while it is drawn.
+struct Pane<'a> {
+    document: &'a Document,
+    view: &'a DryRunView,
+    palette: &'a Palette,
+    commands: &'a mut Vec<Command>,
+}
+
+impl Pane<'_> {
+    /// What this is, how many agents were started, and the buttons.
+    fn header(&mut self, ui: &mut egui::Ui) {
+        let (palette, run) = (self.palette, self.view.run());
+        let most = self.view.workflow().limits.agent_starts;
+        let starts = format!("{AGENT_STARTS}: {} of {most}", run.agent_starts());
+        let mut facts = vec![
+            (Icon::Info, DRY_RUN_TITLE.to_string(), Weight::Strong),
+            (Icon::Agent, starts, Weight::Regular),
+        ];
+        // Only warnings are left: a workflow with errors has no dry run.
+        let warnings = count(self.document.issues().iter());
+        facts.extend(
+            warnings.map(|(severity, text)| (severity_icon(severity), text, Weight::Regular)),
+        );
+        if ui.available_width() < WIDE {
+            for (icon, text, weight) in &facts {
+                icon_line(ui, palette, *icon, text, *weight);
+            }
+        } else {
+            ui.horizontal(|ui| {
+                for (icon, text, weight) in &facts {
+                    icon_line(ui, palette, *icon, text, *weight);
+                    // Farther apart than an icon and its text.
+                    ui.add_space(space::SM);
+                }
+            });
+        }
+        let has_choices = !run.choices().is_empty();
+        ui.horizontal_wrapped(|ui| {
+            ui.set_row_height(HEIGHT);
+            for (kind, label, enabled, command) in [
+                (ButtonKind::Tonal, BACK, has_choices, Command::Back),
+                (ButtonKind::Text, RESTART, has_choices, Command::Restart),
+                (ButtonKind::Text, FIT, true, Command::Fit),
+                (
+                    ButtonKind::Outlined,
+                    CLOSE_DRY_RUN,
+                    true,
+                    Command::CloseDryRun,
+                ),
+            ] {
+                if pane_button(ui, palette, kind, None, label, enabled).clicked() {
+                    self.commands.push(command);
+                }
+            }
+        });
+    }
+
+    /// The path, what is selected, and the graph. Tab goes through them in this
+    /// order, as in the editor.
+    fn regions(&mut self, ui: &mut egui::Ui) {
+        if ui.available_width() < WIDE {
+            let rows = self.view.path().len().clamp(1, LIST_ROWS);
+            self.heading(ui, PATH_LABEL);
+            self.path(ui, ROW_HEIGHT * rows as f32);
+            // For the focus ring of the list.
+            ui.add_space(space::XS);
+            self.selected(ui);
+            let width = ui.available_width();
+            let size = Vec2::new(width, GRAPH_HEIGHT.clamp(width * GRAPH_ASPECT));
+            let (_, place) = ui.allocate_space(size);
+            self.graph(ui, place);
+            return;
+        }
+        let bottom = ui.clip_rect().bottom() - space::SM;
+        let height = (bottom - ui.cursor().top()).max(MIN_HEIGHT);
+        let column = egui::Layout::top_down(egui::Align::Min);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(Vec2::new(LIST_WIDTH, height), column, |ui| {
+                ui.set_width(LIST_WIDTH);
+                let top = ui.cursor().top();
+                self.heading(ui, PATH_LABEL);
+                let left = height - (ui.cursor().top() - top);
+                self.path(ui, left.max(ROW_HEIGHT));
+            });
+            let width = ui.available_width() - SETTINGS_WIDTH - space::SM;
+            let (_, place) = ui.allocate_space(Vec2::new(width, height));
+            ui.allocate_ui_with_layout(Vec2::new(SETTINGS_WIDTH, height), column, |ui| {
+                ui.set_width(SETTINGS_WIDTH);
+                ScrollArea::vertical()
+                    // Each selection begins at its top.
+                    .id_salt(self.selection_id())
+                    .auto_shrink(false)
+                    .max_height(height)
+                    .show(ui, |ui| {
+                        // For the bar, and the focus ring at the edge.
+                        ui.set_max_width(ui.available_width() - space::SM);
+                        self.selected(ui);
+                    });
+            });
+            self.graph(ui, place);
+        });
+    }
+
+    /// Differs for all that can be selected, also when a step is there again: a
+    /// press never lands on what is drawn later.
+    fn selection_id(&self) -> Id {
+        let at = match self.view.shown() {
+            Some(Shown::Choice(index)) => Some(*index),
+            Some(Shown::Step(_)) | None => None,
+        };
+        let choices = self.view.run().choices().len();
+        Id::unique((self.view.shown_step(), at, choices))
+    }
+
+    /// The type of a step.
+    fn kind(&self, id: &str) -> &'static str {
+        let step = self.view.workflow().steps.get(id);
+        step.map_or("step", Step::kind)
+    }
+
+    /// Every result that was chosen, and then the open steps, in a list of this
+    /// `height`.
+    fn path(&mut self, ui: &mut egui::Ui, height: f32) {
+        let path = self.view.path();
+        let run = self.view.run();
+        let rows: Vec<Row> = path
+            .iter()
+            .enumerate()
+            .filter_map(|(at, shown)| {
+                let (id, state) = match shown {
+                    Shown::Choice(index) => {
+                        let choice = run.choices().get(*index)?;
+                        (&choice.step, DryStep::Finished(choice.exit))
+                    }
+                    Shown::Step(id) => (id, run.step(id)),
+                };
+                Some(Row {
+                    // The number tells the rounds of a loop apart.
+                    title: format!("{} {}", at + 1, plain(ui, id)),
+                    kind: self.kind(id),
+                    state,
+                })
+            })
+            .collect();
+        let at = path.iter().position(|row| Some(row) == self.view.shown());
+        let file = self.document.file().path.display().to_string();
+        let list = StepList {
+            // That of the editor's list, which it stands in for: the keyboard
+            // comes back to it when a button is gone.
+            id: list_id(ui.ctx()),
+            label: PATH_LABEL,
+            shown: &file,
+            rows: rows
+                .iter()
+                .enumerate()
+                .map(|(row, it)| it.card(at == Some(row)))
+                .collect(),
+            at,
+            first_is_apart: false,
+            height,
+        };
+        let (response, to) = list.show(ui, self.palette);
+        takes_keyboard(ui, &response);
+        if let Some(shown) = to.and_then(|to| path.get(to)) {
+            self.commands.push(Command::ShowInPath(shown.clone()));
+        }
+    }
+
+    /// The graph in `place`, to look at and to select a step in.
+    fn graph(&mut self, ui: &mut egui::Ui, place: Rect) {
+        let slot = View::slot(ui.ctx());
+        let view: View = ui.data_mut(|d| d.remove_temp(slot)).unwrap_or_default();
+        let (run, steps) = (self.view.run(), &self.view.workflow().steps);
+        let selected = self.view.shown_step();
+        let rows: Vec<(&str, Row)> = steps
+            .iter()
+            .map(|(id, step)| {
+                let row = Row {
+                    title: plain(ui, id),
+                    kind: step.kind(),
+                    state: run.step(id),
+                };
+                (id.as_str(), row)
+            })
+            .collect();
+        let file = self.document.file().path.display().to_string();
+        let shown = Canvas {
+            slot: CANVAS,
+            shown: &file,
+            graph: self.document.graph(),
+            cards: rows
+                .iter()
+                .map(|(id, row)| (*id, row.card(selected == Some(*id))))
+                .collect(),
+            selected,
+            selected_link: None,
+            fit: view.fit,
+            reveal: false,
+            exits: None,
+        };
+        let mut own = ui.new_child(egui::UiBuilder::new().max_rect(place));
+        own.set_min_size(place.size());
+        match canvas(&mut own, self.palette, &shown) {
+            Some(CanvasEvent::Select(id)) => self.commands.push(Command::ShowStep(id)),
+            // A view-only canvas reports nothing else.
+            Some(
+                CanvasEvent::SelectLink(_)
+                | CanvasEvent::SelectNothing
+                | CanvasEvent::Move { .. }
+                | CanvasEvent::Connect { .. },
+            )
+            | None => {}
+        }
+    }
+
+    /// How the run would end, if it has, and the selected step.
+    fn selected(&mut self, ui: &mut egui::Ui) {
+        let run = self.view.run();
+        if let Some(end) = run.end() {
+            self.end(ui, &end);
+        }
+        let (Some(shown), Some(id)) = (self.view.shown(), self.view.shown_step()) else {
+            return;
+        };
+        let Some(step) = self.view.workflow().steps.get(id) else {
+            return;
+        };
+        ui.push_id(self.selection_id(), |ui| match shown {
+            // As it was then: its prompt and its attempt can differ now.
+            Shown::Choice(index) => {
+                let chosen = run.choices().get(*index).map(|choice| choice.exit);
+                self.step(ui, &run.after(*index), id, step, chosen);
+            }
+            Shown::Step(_) => self.step(ui, run, id, step, None),
+        });
+        self.inputs(ui);
+    }
+
+    /// How the run would end, and why.
+    fn end(&self, ui: &mut egui::Ui, end: &DryEnd) {
+        let (icon, title) = match end {
+            DryEnd::Completed => (Icon::Check, WOULD_COMPLETE),
+            DryEnd::Failed { .. } | DryEnd::AgentLimit { .. } => (Icon::Cross, WOULD_FAIL),
+        };
+        icon_line(ui, self.palette, icon, title, Weight::Strong);
+        match end {
+            DryEnd::Completed => {}
+            DryEnd::Failed {
+                step,
+                exit,
+                running,
+            } => {
+                let exit = exit.as_str();
+                let why =
+                    format!("Step `{step}` ended with `{exit}`, and no link leads on from there.");
+                self.text(ui, &why);
+                if !running.is_empty() {
+                    let names: Vec<_> = running.iter().map(|id| format!("`{id}`")).collect();
+                    let names = names.join(", ");
+                    self.text(
+                        ui,
+                        &format!("Still running then, and would finish: {names}"),
+                    );
+                }
+            }
+            DryEnd::AgentLimit { step } => {
+                let why = format!("Step `{step}` needs an agent, but no agent start is left.");
+                self.text(ui, &why);
+            }
+        }
+        if self.view.shown().is_some() {
+            ui.separator();
+        }
+    }
+
+    /// The step `id` as it stands in `run`, or as it stood before it was `chosen`
+    /// how it ends.
+    fn step(
+        &mut self,
+        ui: &mut egui::Ui,
+        run: &DryRun,
+        id: &str,
+        step: &Step,
+        chosen: Option<Exit>,
+    ) {
+        let ink = rgb(self.palette.m3.on_surface);
+        let name = written_out(ui.ctx(), &FontId::proportional(text_size::LARGE), id);
+        paragraph(ui, &name, text_size::LARGE, ink);
+        let (icon, what, _) = what_it_does(self.view.workflow(), step);
+        self.remark(ui, icon, &what);
+        if let Some((attempt, most)) = run.attempt(id) {
+            self.text(ui, &format!("attempt {attempt} of {most}"));
+        }
+
+        if let Some(exit) = chosen {
+            self.heading(ui, RESULT);
+            let (icon, _) = look(StepState::Finished(exit));
+            let text = format!("Chosen: {}", exit.as_str());
+            icon_line(ui, self.palette, icon, &text, Weight::Regular);
+        } else if run.open_steps().contains(&id) {
+            self.heading(ui, RESULT);
+            self.results(ui, step);
+        } else {
+            let (state, icon, _) = standing(run.step(id));
+            icon_line(ui, self.palette, icon, state, Weight::Regular);
+        }
+
+        let (label, is_told_more) = match step {
+            Step::Agent { .. } => (PROMPT, false),
+            Step::Command { .. } | Step::Check { run: Some(_), .. } => (COMMAND, false),
+            Step::Check { run: None, .. } => (PROMPT, true),
+            Step::Approval { .. } => (MESSAGE, false),
+        };
+        let text = match run.text(id, &self.document.dry_run_inputs()) {
+            Ok(text) => text.unwrap_or_default(),
+            Err(why) => why.to_string(),
+        };
+        self.heading(ui, label);
+        ScrollArea::vertical()
+            .id_salt("text")
+            .max_height(TEXT_HEIGHT)
+            .auto_shrink([false, true])
+            .show(ui, |ui| literal(ui, self.palette, &text));
+        if is_told_more {
+            self.text(ui, VERDICT);
+        }
+    }
+
+    /// A button for each way in which `step` can end.
+    fn results(&mut self, ui: &mut egui::Ui, step: &Step) {
+        // The first click was for the step before, which had its buttons here.
+        let is_repeated = is_multiple_click(ui.ctx());
+        ui.horizontal_wrapped(|ui| {
+            for exit in step.exits() {
+                let (icon, _) = look(StepState::Finished(*exit));
+                let kind = ButtonKind::Tonal;
+                let label = exit.as_str();
+                let button = pane_button(ui, self.palette, kind, Some(icon), label, true);
+                if button.clicked() && !is_repeated {
+                    self.commands.push(Command::Choose(*exit));
+                }
+            }
+        });
+    }
+
+    /// The fields for the inputs, whose values the prompts show.
+    fn inputs(&mut self, ui: &mut egui::Ui) {
+        let inputs = &self.view.workflow().inputs;
+        if inputs.is_empty() {
+            return;
+        }
+        let mut values = self.document.dry_run_inputs();
+        self.heading(ui, INPUTS);
+        for (name, input) in inputs {
+            let mut value = values.remove(name).unwrap_or_default();
+            if self.input(ui, name, input, &mut value) {
+                self.commands.push(Command::TypeInput(name.clone(), value));
+            }
+        }
+    }
+
+    /// The field for the input `name`. Returns whether `value` was changed.
+    fn input(&self, ui: &mut egui::Ui, name: &str, input: &Input, value: &mut String) -> bool {
+        let label = plain(ui, name);
+        let rule = Some(if input.required {
+            "Required"
+        } else {
+            "Optional"
+        });
+        // The same for every step, so that the focus stays.
+        let id = Id::unique(("codemason_workflow_dry_run_input", name));
+        let id = workflow_slot(ui.ctx(), id);
+        // The label sits on the field's top edge.
+        ui.add_space(space::XS);
+        // By the default and not by the present text: the field must not change
+        // while a person types in it.
+        let default = input.default.as_deref().unwrap_or_default();
+        let field = if fits_in_field(ui, default) {
+            outlined_text_field_with_id(ui, self.palette, id, &label, value, rule, false)
+        } else {
+            let height = AREA_HEIGHT;
+            outlined_text_area(ui, self.palette, id, &label, value, height, rule, false)
+        };
+        takes_keyboard(ui, &field);
+        field.changed()
+    }
+
+    /// The name of what is below it.
+    fn heading(&self, ui: &mut egui::Ui, text: &str) {
+        let colour = rgb(self.palette.m3.on_surface_variant);
+        paragraph(ui, text, text_size::SMALL, colour);
+    }
+
+    /// A plain sentence, with nothing in it hidden.
+    fn text(&self, ui: &mut egui::Ui, text: &str) {
+        let colour = rgb(self.palette.m3.on_surface_variant);
+        paragraph(ui, &plain(ui, text), text_size::BODY, colour);
+    }
+
+    /// `text` after `icon`, wrapped, with nothing in it hidden.
+    fn remark(&self, ui: &mut egui::Ui, icon: Icon, text: &str) {
+        let text = plain(ui, text);
+        let colour = rgb(self.palette.m3.on_surface);
+        ui.horizontal_top(|ui| {
+            ui.label(icon_label(ui.ctx(), icon, text_size::LARGE, colour));
+            ui.vertical(|ui| paragraph(ui, &text, text_size::BODY, colour));
+        });
+    }
+}

@@ -10,7 +10,8 @@
 
 use std::sync::Arc;
 
-use codemason_workflow::{DryRun, Exit, Workflow};
+pub use codemason_workflow::{DryEnd, DryRun, DryStep};
+use codemason_workflow::{Exit, Workflow};
 
 /// What is selected in a dry run: a row of its path, or a step on the canvas.
 #[derive(Debug, Clone, PartialEq, Eq)]

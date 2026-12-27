@@ -480,6 +480,8 @@ mod test_websearch_dialog_gui;
 mod test_websearch_test_dialog_gui;
 #[path = "test_workflow_canvas.rs"]
 mod test_workflow_canvas;
+#[path = "test_workflow_dry_run_gui.rs"]
+mod test_workflow_dry_run_gui;
 #[path = "test_workflow_editor_dialogs_gui.rs"]
 mod test_workflow_editor_dialogs_gui;
 #[path = "test_workflow_editor_gui.rs"]

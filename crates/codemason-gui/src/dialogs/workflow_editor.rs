@@ -487,36 +487,7 @@ impl Dialog<'_> {
 
     /// One step: what it does, and its command or question in full.
     fn step(&self, ui: &mut egui::Ui, workflow: &Workflow, id: &str, step: &Step) {
-        let agent = |name: &str| match workflow.roles.get(name) {
-            Some(Role { agent, model }) => {
-                let model = model.as_ref().map(|it| format!(" on {it}"));
-                format!("agent {agent}{}", model.unwrap_or_default())
-            }
-            None => format!("unknown role {name}"),
-        };
-        let (icon, what, text) = match step {
-            Step::Agent { role, .. } => (Icon::Agent, agent(role), None),
-            Step::Command { run, .. } => (Icon::Command, "command".to_string(), Some(run)),
-            Step::Check {
-                role, run, repeat, ..
-            } => {
-                let by = match (run, role) {
-                    (Some(_), _) => "command".to_string(),
-                    (None, Some(role)) => agent(role),
-                    (None, None) => "nothing to run".to_string(),
-                };
-                let again = repeat.as_ref().map(|repeat| {
-                    let most = repeat.max_attempts;
-                    format!(", repeats from {} up to {most} attempts", repeat.from)
-                });
-                let what = format!("check by {by}{}", again.unwrap_or_default());
-                (Icon::Search, what, run.as_ref())
-            }
-            Step::Approval { message } => {
-                let what = "asks you to approve".to_string();
-                (Icon::Tasks, what, Some(message))
-            }
-        };
+        let (icon, what, text) = what_it_does(workflow, step);
         self.remark(ui, icon, &format!("{id}: {what}"));
         if let Some(text) = text {
             self.literal(ui, text);
@@ -633,18 +604,77 @@ impl Dialog<'_> {
 
     /// Text from the file, with all its lines, in a box of its own.
     fn literal(&self, ui: &mut egui::Ui, text: &str) {
-        let m3 = &self.palette.m3;
-        egui::Frame::new()
-            .fill(rgb(m3.surface_container_low))
-            .corner_radius(radius::SM)
-            .inner_margin(space::SM)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let font = egui::TextStyle::Monospace.resolve(ui.style());
-                let text = RichText::new(written_out(ui.ctx(), &font, text)).font(font);
-                ui.add(egui::Label::new(text.color(rgb(m3.on_surface))).wrap());
-            });
+        literal(ui, self.palette, text);
     }
+}
+
+/// What `step` does, in words, with its icon.
+///
+/// # Arguments
+///
+/// * `workflow` - the workflow with its roles.
+/// * `step` - one of its steps.
+///
+/// # Returns
+///
+/// The icon, the words, which can hold names from the file, and the command or
+/// message of the step as it is there. An agent's prompt is not given.
+pub(crate) fn what_it_does<'a>(
+    workflow: &Workflow,
+    step: &'a Step,
+) -> (Icon, String, Option<&'a str>) {
+    let agent = |name: &str| match workflow.roles.get(name) {
+        Some(Role { agent, model }) => {
+            let model = model.as_ref().map(|it| format!(" on {it}"));
+            format!("agent {agent}{}", model.unwrap_or_default())
+        }
+        None => format!("unknown role {name}"),
+    };
+    match step {
+        Step::Agent { role, .. } => (Icon::Agent, agent(role), None),
+        Step::Command { run, .. } => (Icon::Command, "command".to_string(), Some(run)),
+        Step::Check {
+            role, run, repeat, ..
+        } => {
+            let by = match (run, role) {
+                (Some(_), _) => "command".to_string(),
+                (None, Some(role)) => agent(role),
+                (None, None) => "nothing to run".to_string(),
+            };
+            let again = repeat.as_ref().map(|repeat| {
+                let most = repeat.max_attempts;
+                format!(", repeats from {} up to {most} attempts", repeat.from)
+            });
+            let what = format!("check by {by}{}", again.unwrap_or_default());
+            (Icon::Search, what, run.as_deref())
+        }
+        Step::Approval { message } => {
+            let what = "asks you to approve".to_string();
+            (Icon::Tasks, what, Some(message))
+        }
+    }
+}
+
+/// Draw text from a workflow file, with all its lines and its hidden characters
+/// written out, in a box of its own.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the box fills its width.
+/// * `palette` - the colours.
+/// * `text` - untrusted text.
+pub(crate) fn literal(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+    let m3 = &palette.m3;
+    egui::Frame::new()
+        .fill(rgb(m3.surface_container_low))
+        .corner_radius(radius::SM)
+        .inner_margin(space::SM)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let font = egui::TextStyle::Monospace.resolve(ui.style());
+            let text = RichText::new(written_out(ui.ctx(), &font, text)).font(font);
+            ui.add(egui::Label::new(text.color(rgb(m3.on_surface))).wrap());
+        });
 }
 
 /// Scroll the area around `ui` with Page Up and Page Down, and sideways with
