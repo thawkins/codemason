@@ -2766,6 +2766,23 @@ async fn test_slash_tools_show_alias_lists_registered_tools() {
     assert!(text.contains("read"));
 }
 
+/// A bare `|` ends a table cell even inside a code span, so the choices of
+/// `/tools lazy` must be written with `\|` or the row is split.
+#[tokio::test]
+async fn test_tools_help_table_rows_have_two_columns() {
+    let mut app = make_app();
+    app.session.session_id = Some("test-session".to_string());
+
+    app.execute_slash_command("/tools help").await;
+    let text = app.session.messages.last().expect("help").text_content();
+    let rows: Vec<&str> = text.lines().filter(|line| line.starts_with('|')).collect();
+    assert!(rows.iter().any(|row| row.contains("`/tools lazy`")));
+    for row in rows {
+        let bars = row.replace("\\|", "").matches('|').count();
+        assert_eq!(bars, 3, "row is not two columns: {row}");
+    }
+}
+
 #[tokio::test]
 async fn test_slash_tools_help_shows_usage() {
     let mut app = make_app();

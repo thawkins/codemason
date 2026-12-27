@@ -2403,9 +2403,10 @@ pub fn skills_prompt_section(registry: &crate::skill::SkillRegistry, agent: &Age
 
     let mut section = String::from(
         "## Available Skills\n\n\
-         You can invoke the following skills by including `/skillname` \
-         (with optional arguments) in your response when contextually \
-         appropriate:\n\n",
+         When a request matches a skill below, load it with the `Skill` tool \
+         (`action`: `load`, `name`: the name without the slash, optional \
+         `arguments`) before trying another way, then follow its \
+         instructions. Writing `/name` in a reply does nothing.\n\n",
     );
     for entry in &skill_entries {
         let hint = entry

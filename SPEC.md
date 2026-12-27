@@ -5794,6 +5794,10 @@ AgentSkills packs discovered under `.agents/skills/` (project) and
 `~/.agents/skills/` (user) appear in the list and are loadable by their
 frontmatter name; on a name clash the existing higher-scope pack is preferred.
 
+The agent loads a pack itself with the `Skill` tool (`action: load`): the system
+prompt lists the packs and names that tool, which lazy tool loading always sends.
+Both routes state the pack's directory, so its bundled scripts can be run.
+
 ### 12.5 Tool restrictions (`allowed-tools`)
 
 A `SKILL.md` frontmatter `allowed-tools` key (a single string or a list) limits
