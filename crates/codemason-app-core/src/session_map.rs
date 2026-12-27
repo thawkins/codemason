@@ -404,7 +404,8 @@ pub struct SessionMapState {
     clock: HashMap<ClockKey, (Work, Instant)>,
     /// The running loops by session, as last seen.
     loops: HashMap<String, MapLoop>,
-    /// Loops that no longer run and whose end was not reported yet.
+    /// Loops that were not seen running yet, and loops that no longer run and
+    /// whose end was not reported yet.
     past_loops: HashMap<String, MapLoop>,
     /// The ended runs that wait to be acknowledged.
     run_ends: RunEnds,

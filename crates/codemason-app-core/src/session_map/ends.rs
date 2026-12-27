@@ -193,6 +193,24 @@ impl App {
         }
     }
 
+    /// Remembers what the `/loop` that starts in session `session_id` is for:
+    /// it can end before [`App::update_work_clock`] has seen it run.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session it starts in.
+    /// * `spec` - what it was started with.
+    pub(crate) fn note_loop_start(&mut self, session_id: &str, spec: &LoopSpec) {
+        let run = MapLoop {
+            spec: Arc::new(spec.clone()),
+            steps: 0,
+            tokens: 0,
+            end: None,
+        };
+        let past = &mut self.session_map.past_loops;
+        past.insert(session_id.to_string(), run);
+    }
+
     /// Records the end of the `/loop` of session `session_id`: an event, and a
     /// completion card made from the loop as last seen, because the processor
     /// has dropped it by now.

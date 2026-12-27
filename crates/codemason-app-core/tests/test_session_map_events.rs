@@ -451,6 +451,26 @@ async fn a_loop_never_seen_still_gets_a_card() {
     assert_eq!(run.end.expect("ended").status, "completed");
 }
 
+/// A loop can end before a housekeeping pass has seen it run.
+#[tokio::test]
+async fn the_card_of_a_quick_loop_has_its_goal() {
+    let (_temp, mut app) = app_with(&["s"]);
+    app.switch_to_session("s").expect("open it");
+    app.configured_provider = Some(codemason_app_core::app::ConfiguredProvider {
+        id: "ollama".to_string(),
+        name: "Ollama".to_string(),
+        source: codemason_app_core::app::ProviderSource::AutoDiscovered,
+    });
+    app.session.selected_model = Some("ollama/none".to_string());
+    app.execute_slash_command("/loop general all links resolve")
+        .await;
+    loop_event(&mut app, "s", "completed", 1, None).await;
+    let run = loop_card(&mut app, "s").expect("card");
+    assert_eq!(run.spec.goal, "all links resolve");
+    assert_eq!(run.spec.agent, "general");
+    assert_eq!(run.steps, 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ended_runs_survive_a_restart() {
     let (temp, mut app) = Box::pin(stopped_app()).await;
