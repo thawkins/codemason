@@ -4,6 +4,8 @@
 //! This crate is pure (no env, cwd or filesystem writes), so it needs no
 //! global lock or scratch directory.
 
+#[path = "test_dry_run.rs"]
+mod test_dry_run;
 #[path = "test_edit.rs"]
 mod test_edit;
 #[path = "test_layout.rs"]
