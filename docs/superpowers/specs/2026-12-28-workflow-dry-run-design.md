@@ -1,6 +1,6 @@
 # Workflow dry run (visual workflows, phase 3, second part)
 
-Status: waiting for approval. Scope from point 8 of section 6.3 of
+Status: approved 2026-12-28. Scope from point 8 of section 6.3 of
 [VISUALWORKFLOW.md](../../plans/VISUALWORKFLOW.md). It builds on the editor,
 [2026-12-23-workflow-editor-design.md](2026-12-23-workflow-editor-design.md).
 
