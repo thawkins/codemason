@@ -141,6 +141,11 @@ impl App {
         self.external_editor_open && owner.is_some_and(|owner| owner.is(view))
     }
 
+    /// `origin` with the id that its session has by now, if it is open.
+    pub(super) fn renewed_origin(&self, origin: &SessionOrigin) -> Option<SessionOrigin> {
+        self.view_of_origin(origin).map(SessionOrigin::of)
+    }
+
     /// The view of the session `origin`, if it is open.
     fn view_of_origin(&self, origin: &SessionOrigin) -> Option<&SessionView> {
         std::iter::once(&self.session)

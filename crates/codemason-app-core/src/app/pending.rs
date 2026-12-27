@@ -191,7 +191,7 @@ impl App {
             })
         });
         // The step runs inside a pass, which runs no sooner than its gate.
-        let pane_read = self.workflow_pane.next_read(&self.branch_directory());
+        let pane_read = self.workflow_pane.next_read(&self.workflow_folder());
         [sweep, pane_read]
             .into_iter()
             .flatten()

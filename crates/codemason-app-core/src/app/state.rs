@@ -4398,6 +4398,8 @@ pub struct App {
     pub workflow_editor: Box<super::workflow_editor::WorkflowEditor>,
     /// Which of the two the Workflow tab shows.
     pub workflow_side: crate::workflow_pane::WorkflowSide,
+    /// The workflows that are not in the three fields above, and which one is.
+    pub(super) workflow_windows: super::workflow_windows::WorkflowWindows,
     /// The approvals that runs followed here wait for: the session of the run
     /// and the id of the step.
     pub(crate) workflow_approvals: std::collections::BTreeSet<(String, String)>,

@@ -274,7 +274,8 @@ impl Failure {
 
 impl WorkflowEditor {
     /// Which document is open. It differs each time one is opened, so that a
-    /// frontend can tell what it remembers of another one.
+    /// frontend can tell what it remembers of another one. Each workflow counts for
+    /// itself, so with several of them take [`App::workflow_id`] as well.
     ///
     /// # Returns
     ///
@@ -420,7 +421,7 @@ impl WorkflowEditor {
 
 impl App {
     /// Show the workflow editor: the open workflow, or the start screen with
-    /// the workflows found from the focused session's folder.
+    /// the workflows found from its folder.
     pub fn open_workflow_editor(&mut self) {
         self.note_main_outcome(MainOutcome::Shown);
         self.workflow_editor.show();
@@ -595,7 +596,7 @@ impl App {
         };
         let (file, text) = (document.file().clone(), document.text().to_string());
         self.workflow_editor.error = None;
-        let folder = self.branch_directory();
+        let folder = self.workflow_folder();
         let service = Arc::new(self.workflow_service());
         self.start_workflow_work(WorkKind::Read, async move {
             Done::Loaded {
@@ -610,8 +611,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Why not, for a person: as [`Document::can_run`], or a run in the focused
-    /// session's folder would not use this same file.
+    /// Why not, for a person: as [`Document::can_run`], or a run in the folder of
+    /// this workflow would not use this same file.
     pub fn edited_workflow_can_run(&self) -> Result<(), String> {
         let editor = &self.workflow_editor;
         let document = editor.document.as_ref().ok_or("No workflow is open")?;
@@ -622,7 +623,7 @@ impl App {
         }
         document.can_run()?;
         match &editor.lookup {
-            Some(lookup) if lookup.folder == self.branch_directory() => lookup.result.clone(),
+            Some(lookup) if lookup.folder == self.workflow_folder() => lookup.result.clone(),
             Some(_) | None => Err("Looking up which file a run would use".to_string()),
         }
     }
@@ -873,7 +874,7 @@ impl App {
         let source = loaded.source.clone();
         // It is asked again when something is in the way.
         self.workflow_editor.answering = Some(Question::Start { loaded, inputs });
-        if self.workflow_editor.start_folder != self.branch_directory() {
+        if self.workflow_editor.start_folder != self.workflow_folder() {
             self.workflow_editor
                 .refuse(format!("{OTHER_FOLDER} {CANCEL_AND_RUN_AGAIN}"));
             return;
@@ -898,18 +899,21 @@ impl App {
         let file = document.file().clone();
         // The permission prompts of the steps need a session to be shown in.
         // A typed command has one; a press need not.
-        if !self.ensure_session() {
-            let why = "No session could be created to show the run in, so nothing was started.";
-            self.workflow_editor.refuse(why.to_string());
-            return;
-        }
-        let starter = self.session.session_id.clone();
+        let starter = match self.ensure_workflow_session() {
+            Ok(session) => session,
+            Err(why) => {
+                self.workflow_editor.refuse(why.to_string());
+                return;
+            }
+        };
         let service = Arc::new(self.workflow_service());
         self.workflow_editor.ended_runs.clear();
         self.start_workflow_work(WorkKind::Start, async move {
-            let result = start(&service, file, source, given, starter.as_deref()).await;
-            let viewer = starter.unwrap_or_default();
-            Done::Started { viewer, result }
+            let result = start(&service, file, source, given, &starter).await;
+            Done::Started {
+                viewer: starter,
+                result,
+            }
         });
     }
 
@@ -930,7 +934,7 @@ impl App {
     }
 
     /// Whether to look up which file a run would use: it is not known for the
-    /// focused session's folder or can have changed, and nothing else runs.
+    /// folder of this workflow or can have changed, and nothing else runs.
     fn workflow_lookup_due(&self) -> bool {
         let editor = &self.workflow_editor;
         let on_disk = editor.document.as_ref().and_then(Document::saved_text);
@@ -941,7 +945,7 @@ impl App {
                 || editor
                     .lookup
                     .as_ref()
-                    .is_none_or(|lookup| lookup.folder != self.branch_directory()))
+                    .is_none_or(|lookup| lookup.folder != self.workflow_folder()))
     }
 
     /// Whether the housekeeping pass has something to do for the editor.
@@ -975,7 +979,7 @@ impl App {
         let Some(document) = self.workflow_editor.document.as_ref() else {
             return;
         };
-        let (file, folder) = (document.file().clone(), self.branch_directory());
+        let (file, folder) = (document.file().clone(), self.workflow_folder());
         let service = Arc::new(self.workflow_service());
         self.start_workflow_work(WorkKind::Lookup, async move {
             let found = blocking(&service, move |service| service.finds_file(&file)).await;
@@ -1035,7 +1039,7 @@ impl App {
                     editor.maybe_only_copy = false;
                 }
                 let is_current = editor.document.as_ref().is_some_and(|d| d.text() == text);
-                let in_the_way = if folder != self.branch_directory() {
+                let in_the_way = if folder != self.workflow_folder() {
                     Err(format!("{OTHER_FOLDER} {RUN_AGAIN}"))
                 } else if let Err(why) = self.edited_workflow_can_run() {
                     Err(why)
@@ -1154,11 +1158,11 @@ async fn start(
     file: WorkflowFile,
     text: String,
     inputs: BTreeMap<String, String>,
-    starter: Option<&str>,
+    starter: &str,
 ) -> Result<(String, ActionResult), Failure> {
     let loaded = load_for_run(service, file, text).await?;
     let handle = service
-        .start(&loaded, inputs, starter, PromptMode::Ask)
+        .start(&loaded, inputs, Some(starter), PromptMode::Ask)
         .await?;
     let run_id = handle.run_id.clone();
     Ok((run_id, continued(service, handle).await))

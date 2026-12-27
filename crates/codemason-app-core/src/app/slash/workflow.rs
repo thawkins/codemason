@@ -111,13 +111,19 @@ impl App {
         self.on_report_block(&format!("From: {COMMAND}\n\n{text}"));
     }
 
-    /// A service for the focused session's folder.
+    /// A service for the folder of the current workflow, which can be that of a
+    /// window. What the Workflow tab and the windows do uses this one.
     pub(in crate::app) fn workflow_service(&self) -> WorkflowService {
+        WorkflowService::new(Arc::clone(&self.session_processor), self.workflow_folder())
+    }
+
+    /// A service for the folder of the current session, for a command typed in it.
+    fn typed_workflow_service(&self) -> WorkflowService {
         WorkflowService::new(Arc::clone(&self.session_processor), self.branch_directory())
     }
 
     fn workflow_list(&self) -> Reply {
-        let (found, unreadable) = self.workflow_service().list();
+        let (found, unreadable) = self.typed_workflow_service().list();
         (render::list(&found, &unreadable, COMMAND), "workflow: list")
     }
 
@@ -125,7 +131,7 @@ impl App {
         if name.is_empty() {
             return Ok(usage("show <name>"));
         }
-        let loaded = self.workflow_service().load(name)?;
+        let loaded = self.typed_workflow_service().load(name)?;
         Ok((render::show(&loaded), "workflow: show"))
     }
 
@@ -133,7 +139,7 @@ impl App {
         if name.is_empty() {
             return Ok(usage("validate <name>"));
         }
-        let loaded = self.workflow_service().load(name)?;
+        let loaded = self.typed_workflow_service().load(name)?;
         let text = format!(
             "Workflow {} has no errors.\n\n{}",
             render::code(&loaded.workflow.name),
@@ -147,7 +153,7 @@ impl App {
         if name.is_empty() {
             return Ok(usage("run <name> [key=value ...]"));
         }
-        let service = self.workflow_service();
+        let service = self.typed_workflow_service();
         let loaded = service.load(name)?;
         let declared: Vec<&str> = loaded.workflow.inputs.keys().map(String::as_str).collect();
         let inputs = split_inputs(inputs, &declared)?;
@@ -199,13 +205,13 @@ impl App {
     }
 
     async fn workflow_runs_list(&self) -> Result<Reply, WorkflowError> {
-        let runs = self.workflow_service().runs(SHOWN_RUNS).await?;
+        let runs = self.typed_workflow_service().runs(SHOWN_RUNS).await?;
         Ok((render::runs(&runs, COMMAND), "workflow: runs"))
     }
 
     async fn workflow_status(&self, run: &str) -> Result<Reply, WorkflowError> {
         let run = (!run.is_empty()).then_some(run);
-        let report = self.workflow_service().status(run).await?;
+        let report = self.typed_workflow_service().status(run).await?;
         Ok((render::status(&report, COMMAND), "workflow: status"))
     }
 
@@ -218,7 +224,12 @@ impl App {
             let text = "The Workflow tab shows the latest run of this folder.";
             return Ok((text.to_string(), "workflow: view"));
         }
-        let id = self.workflow_service().status(Some(run)).await?.run.id;
+        let id = self
+            .typed_workflow_service()
+            .status(Some(run))
+            .await?
+            .run
+            .id;
         let text = format!(
             "The Workflow tab shows run `{}`.",
             render::short_run_id(&id)
@@ -238,7 +249,7 @@ impl App {
         if run.is_empty() {
             return Ok(usage(&format!("{verb} <run> [step] [note]")));
         }
-        let service = self.workflow_service();
+        let service = self.typed_workflow_service();
         let before = service.status(Some(run)).await?;
         let id = before.run.id;
         let short = render::short_run_id(&id);
@@ -294,7 +305,7 @@ impl App {
         if run.is_empty() {
             return Ok(usage("cancel <run>"));
         }
-        let service = self.workflow_service();
+        let service = self.typed_workflow_service();
         let outcome = service.cancel(run).await?;
         let report = service.status(Some(run)).await?;
         let id = render::short_run_id(&report.run.id);
@@ -320,7 +331,7 @@ impl App {
         if run.is_empty() {
             return Ok(usage("resume <run>"));
         }
-        let service = self.workflow_service();
+        let service = self.typed_workflow_service();
         let handle = service.resume(run, PromptMode::Ask).await?;
         let id = render::short_run_id(&handle.run_id);
         self.follow_workflow_run(service, handle).await;

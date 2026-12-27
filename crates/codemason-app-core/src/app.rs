@@ -194,6 +194,8 @@ pub mod workflow_editor;
 mod workflow_pane;
 mod workflow_tab;
 pub use self::workflow_tab::{TranscriptRequest, WorkflowTabRequest};
+mod workflow_windows;
+pub use self::workflow_windows::{EnteredWorkflow, WorkflowId};
 
 /// Test hook: whether the workflow editor's task has ended and waits for the
 /// housekeeping pass to adopt what it did, so a GUI test can wait for the work
