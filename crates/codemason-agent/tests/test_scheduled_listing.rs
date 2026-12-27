@@ -223,6 +223,97 @@ async fn schedules_are_shown_in_words() {
 }
 
 #[tokio::test]
+async fn a_repeated_id_is_warned_about() {
+    let world = World::new();
+    let first = scheduled("hook", "every 1h");
+    let process = world.process(vec![first, scheduled("HOOK", "every 2h")]);
+    let jobs = world.list(&process);
+    assert_eq!(jobs[0].warnings(), [""; 0]);
+    let warning = "an earlier job has the same id: only that one runs";
+    assert_eq!(jobs[1].warnings(), [warning]);
+}
+
+/// Sets a variable of the environment, and puts the old value back at the end.
+struct EnvVar(&'static str, Option<std::ffi::OsString>);
+
+impl EnvVar {
+    /// The caller holds the lock of the environment for as long as this lives.
+    fn set(name: &'static str, value: &Path) -> Self {
+        let old = std::env::var_os(name);
+        // SAFETY: the caller holds the lock.
+        unsafe { std::env::set_var(name, value) };
+        Self(name, old)
+    }
+}
+
+impl Drop for EnvVar {
+    fn drop(&mut self) {
+        // SAFETY: the test that made this holds the lock.
+        match self.1.take() {
+            Some(old) => unsafe { std::env::set_var(self.0, old) },
+            None => unsafe { std::env::remove_var(self.0) },
+        }
+    }
+}
+
+/// The cache of the config does not work while a variable names a file.
+#[test]
+fn a_config_named_by_a_variable_is_read_once_until_it_changes() {
+    let _env = crate::global_env_lock();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let _entered = runtime.enter();
+    let world = World::new();
+    // A user config, so that none is made in the folder of the tests.
+    let user = world.a.path().join("codemason");
+    std::fs::create_dir(&user).expect("config folder");
+    std::fs::write(user.join("codemason.json"), "{}").expect("config");
+    let _user = EnvVar::set("XDG_CONFIG_HOME", world.a.path());
+    // An app job whose folder has no config of its own, so this one counts.
+    world.add("tides", "every 1h");
+    let file = world.b.path().join("named.json");
+    std::fs::write(&file, "{ broken").expect("config");
+    let _named = EnvVar::set("CODEMASON_CONFIG", &file);
+    let process = process(
+        Arc::clone(&world.storage),
+        ConfigSource::Live,
+        world.b.path(),
+        None,
+        Config::default(),
+    );
+    // The fixture pins its config there.
+    process.processor.invalidate_config_cache();
+    let (log, _logging) = Log::start();
+    let loads = || log.count("config load failed");
+    // What the dialog reads each second while a history is open.
+    let beat = || {
+        let jobs = world.list(&process);
+        let place = process.engine.config_file();
+        let runs = process
+            .engine
+            .read_runs(&world.storage, Some("config:hook"), 10);
+        runs.expect("runs");
+        (keys(&jobs), place)
+    };
+
+    assert_eq!(beat().0, ["app:tides"]);
+    assert_eq!(beat().0, ["app:tides"]);
+    assert_eq!(loads(), 1);
+
+    let jobs = r#"{ "scheduled": { "jobs": [
+        { "id": "hook", "prompt": "x", "trigger": { "kind": "webhook" } }
+    ] } }"#;
+    std::fs::write(&file, jobs).expect("config");
+    let both = vec!["app:tides".to_string(), "config:hook".to_string()];
+    let read = (both, Some(file.clone()));
+    assert_eq!(beat(), read, "an edit shows at once");
+
+    std::fs::write(&file, "{ broken again").expect("config");
+    beat();
+    beat();
+    assert_eq!(loads(), 2);
+}
+
+#[tokio::test]
 async fn a_running_job_is_shown_as_a_start_by_hand_sees_it() {
     let world = World::new();
     world.add("tides", "every 1h");
@@ -398,6 +489,17 @@ async fn the_last_run_of_any_start_is_shown() {
 struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
 
 impl Log {
+    /// Collects what this thread logs while the guard lives.
+    fn start() -> (Self, tracing::subscriber::DefaultGuard) {
+        let log = Self::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        (log, tracing::subscriber::set_default(subscriber))
+    }
+
     /// How often `text` was logged.
     fn count(&self, text: &str) -> usize {
         let logged = self.0.lock().expect("log");
@@ -427,13 +529,7 @@ async fn a_broken_folder_config_is_not_read_for_every_list() {
     std::fs::create_dir(&own).expect("config folder");
     std::fs::write(own.join("codemason.json"), "{ broken").expect("config");
     let process = world.process(vec![]);
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    let _logging = tracing::subscriber::set_default(subscriber);
+    let (log, _logging) = Log::start();
     let loads = || log.count("config load failed");
 
     world.list(&process);

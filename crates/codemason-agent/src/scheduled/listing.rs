@@ -122,7 +122,12 @@ pub struct ListedJob {
     /// [`Self::directory`], of an app job one in any folder, suspended or not.
     /// Never true for a config job that repeats the id of an earlier one.
     pub running: bool,
-    /// Label of the execution backend its next run works in.
+    /// An earlier job of the config has the same id. Whatever names this one
+    /// then means that one.
+    pub repeated: bool,
+    /// Label of the execution backend its next run works in. For an app job it
+    /// can be as old as [`EngineTiming::folder_backend`](super::EngineTiming),
+    /// 30 seconds.
     pub backend: String,
     /// `None` for a job without a webhook trigger.
     pub webhook_secret: Option<WebhookSecret>,
@@ -135,8 +140,15 @@ pub enum JobStart<'a> {
     Webhook(String),
     /// Its schedule, whose start is the one the engine keeps to.
     Schedule(Schedule),
-    /// The text of a schedule that cannot be read, or whose start is not
-    /// settled yet.
+    /// A schedule of the config that starts at a clock time, such as `5pm`.
+    ClockTime {
+        /// The text of the schedule.
+        typed: &'a str,
+        /// The schedule with the time it is next due as its start. `None` while
+        /// the engine has set none.
+        next: Option<Schedule>,
+    },
+    /// The text of a schedule that cannot be read.
     AsTyped(&'a str),
 }
 
@@ -182,8 +194,16 @@ impl ListedJob {
     pub fn starts_on(&self, zone: FixedOffset) -> String {
         match self.start() {
             JobStart::Webhook(path) => format!("Runs on webhook {path}"),
-            JobStart::Schedule(schedule) => schedule.human_readable_at(zone),
-            JobStart::AsTyped(text) => text.to_string(),
+            JobStart::Schedule(schedule)
+            | JobStart::ClockTime {
+                next: Some(schedule),
+                ..
+            } => schedule.human_readable_at(zone),
+            JobStart::ClockTime {
+                typed: text,
+                next: None,
+            }
+            | JobStart::AsTyped(text) => text.to_string(),
         }
     }
 
@@ -203,7 +223,7 @@ impl ListedJob {
 
     /// The schedule `text` of a config job. A clock time such as `5pm` meant a
     /// certain day when the timer was made. Read again now it would be another,
-    /// so the stored time is used, or the text while there is none.
+    /// so the stored time is used, which each run moves on.
     fn config_schedule<'a>(&self, text: &'a str) -> JobStart<'a> {
         let Ok(parsed) = parse_schedule(text, Utc::now()) else {
             return JobStart::AsTyped(text);
@@ -212,10 +232,9 @@ impl ListedJob {
         // Only a full date contains a hyphen.
         let clock_time = schedule.start_at.is_some() && !text.contains('-');
         if clock_time {
-            if self.next_due.is_none() {
-                return JobStart::AsTyped(text);
-            }
             schedule.start_at = self.next_due;
+            let next = self.next_due.map(|_| schedule);
+            return JobStart::ClockTime { typed: text, next };
         }
         JobStart::Schedule(schedule)
     }
@@ -237,7 +256,8 @@ impl ListedJob {
         }
     }
 
-    /// What keeps the job from being reached over HTTP, one sentence each.
+    /// What keeps the job from running or from being reached over HTTP, one
+    /// sentence each.
     #[must_use]
     pub fn warnings(&self) -> Vec<String> {
         let mut warnings = Vec::new();
@@ -251,6 +271,10 @@ impl ListedJob {
                 warnings.push(format!("the webhook secret `{name}` is not set here"));
             }
             Some(WebhookSecret::Set(_)) | None => {}
+        }
+        if self.repeated {
+            let warning = "an earlier job has the same id: only that one runs";
+            warnings.push(warning.to_string());
         }
         if self.source() == JobSource::Config && self.id() == RUNS_SEGMENT {
             warnings.push(format!(

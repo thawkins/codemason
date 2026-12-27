@@ -40,6 +40,7 @@ pub mod job;
 mod listing;
 pub mod notify;
 mod run;
+mod view_config;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -58,6 +59,7 @@ use tokio::sync::watch;
 
 use crate::session::processor::SessionProcessor;
 use handler::{HandlerRun, JobHandler, RESEARCH_AGENT};
+use view_config::ViewConfig;
 
 pub use app_job::{AppJobError, NewAppJob, add_app_job, set_app_job_enabled};
 pub use job::{ConfigSource, Job, JobKind, service_config};
@@ -186,6 +188,8 @@ pub struct JobEngine {
     /// The backends that [`Self::read_jobs`] looked up in the configs of
     /// folders, and when.
     folder_backends: Mutex<HashMap<String, (Instant, String)>>,
+    /// The config for [`Self::view_config`].
+    view_config: ViewConfig,
     /// The handlers, by the agent name of the jobs they run.
     handlers: Mutex<HashMap<String, Arc<dyn JobHandler>>>,
 }
@@ -275,6 +279,7 @@ impl JobEngine {
             paused: Mutex::default(),
             warned: Mutex::default(),
             folder_backends: Mutex::default(),
+            view_config: ViewConfig::default(),
             handlers: Mutex::default(),
         })
     }
@@ -370,6 +375,7 @@ impl JobEngine {
                 last_run: last_run.max(job.last_fired),
                 switched_on: job.enabled,
                 running: storage.has_live_scheduled_run(source, &job.id, &job.directory, owner)?,
+                repeated: false,
                 backend,
                 webhook_secret: None,
                 definition: JobDefinition::App(job),
@@ -382,19 +388,32 @@ impl JobEngine {
     /// in the last [`EngineTiming::folder_backend`]. A view may ask every
     /// second, and a config that cannot be read is read, and logged, each time.
     fn folder_backend(&self, folder: &str) -> String {
-        let mut known = self.folder_backends.lock();
-        known.retain(|_, (read_at, _)| read_at.elapsed() < self.timing.folder_backend);
-        let (_, backend) = known.entry(folder.to_string()).or_insert_with(|| {
-            let backend = app_run::general_backend(&self.processor, folder);
-            (Instant::now(), backend)
-        });
-        backend.clone()
+        {
+            let mut known = self.folder_backends.lock();
+            known.retain(|_, (read_at, _)| read_at.elapsed() < self.timing.folder_backend);
+            if let Some((_, backend)) = known.get(folder) {
+                return backend.clone();
+            }
+        }
+        // Not locked meanwhile: this reads files.
+        let directory = Path::new(folder);
+        let config = if SessionProcessor::has_launch_config(directory) {
+            self.view_config.read(&self.processor)
+        } else {
+            self.processor.load_config_for(directory)
+        };
+        let backend = app_run::general_backend(&config);
+        let entry = (Instant::now(), backend.clone());
+        self.folder_backends
+            .lock()
+            .insert(folder.to_string(), entry);
+        backend
     }
 
     /// The part of [`Self::read_jobs`] that lists the jobs of the config.
     fn read_config_jobs(&self, storage: &Storage) -> anyhow::Result<Vec<ListedJob>> {
         let now = Utc::now();
-        let config = self.config();
+        let config = self.view_config();
         let service_on = config.is_enabled();
         let owner = self.run_owner();
         let mut ids = HashSet::new();
@@ -431,6 +450,7 @@ impl JobEngine {
                 last_run,
                 switched_on: service_on && def.enabled,
                 running,
+                repeated,
                 backend: def.backend_label().to_string(),
                 webhook_secret: WebhookSecret::of(&def),
                 definition: JobDefinition::Config(def),
@@ -451,10 +471,7 @@ impl JobEngine {
         storage: &Storage,
         name: &str,
     ) -> Result<JobDefinition, StartError> {
-        let app_jobs = storage.list_app_jobs()?.into_iter().map(JobDefinition::App);
-        let config_jobs = self.config().jobs.into_iter().map(JobDefinition::Config);
-        let jobs: Vec<_> = app_jobs.chain(config_jobs).collect();
-        Ok(listing::find_named(&jobs, |job| job, name)?.clone())
+        find_definition_in(storage, self.config(), name)
     }
 
     /// The config the engine works with now.
@@ -462,6 +479,22 @@ impl JobEngine {
     pub fn config(&self) -> ScheduledConfig {
         match &self.source {
             ConfigSource::Live => service_config(&self.processor.load_config_cached()),
+            ConfigSource::Fixed(config) => config.clone(),
+        }
+    }
+
+    /// The file that the jobs of the config come from, as far as they come from
+    /// one. It is read as [`Self::read_jobs`] does.
+    #[must_use]
+    pub fn config_file(&self) -> Option<PathBuf> {
+        self.view_config().file
+    }
+
+    /// [`Self::config`] for a view, which asks every second: a config that has
+    /// not changed is not read, or logged as broken, again.
+    fn view_config(&self) -> ScheduledConfig {
+        match &self.source {
+            ConfigSource::Live => service_config(&self.view_config.read(&self.processor)),
             ConfigSource::Fixed(config) => config.clone(),
         }
     }
@@ -681,7 +714,7 @@ impl JobEngine {
         let Some(name) = name else {
             return Ok(storage.list_recent_runs(None, limit)?);
         };
-        let (source, id) = match self.find_definition(storage, name) {
+        let (source, id) = match find_definition_in(storage, self.view_config(), name) {
             Ok(job) => (Some(job.source()), job.id().to_string()),
             Err(StartError::Name(NameError::Unknown(_))) => match listing::split_name(name) {
                 Some((source, id)) => (Some(source), id.to_string()),
@@ -1088,6 +1121,19 @@ fn new_run(job: &Job, trigger: RunTrigger, backend: String) -> ScheduledRun {
         trigger,
         backend,
     )
+}
+
+/// The definition of the job that `name` means, as [`find_job`] finds it among
+/// the app jobs of `storage` and the jobs of `config`.
+fn find_definition_in(
+    storage: &Storage,
+    config: ScheduledConfig,
+    name: &str,
+) -> Result<JobDefinition, StartError> {
+    let app_jobs = storage.list_app_jobs()?.into_iter().map(JobDefinition::App);
+    let config_jobs = config.jobs.into_iter().map(JobDefinition::Config);
+    let jobs: Vec<_> = app_jobs.chain(config_jobs).collect();
+    Ok(listing::find_named(&jobs, |job| job, name)?.clone())
 }
 
 /// The job `id` of `config`. The first of several jobs with one id counts, so

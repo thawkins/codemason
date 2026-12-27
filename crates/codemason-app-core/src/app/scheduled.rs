@@ -118,7 +118,7 @@ impl App {
     /// or `the config` when they come from no file.
     #[must_use]
     pub fn scheduled_config_place(&self) -> String {
-        let file = self.job_engine.config().file;
+        let file = self.job_engine.config_file();
         file.map_or_else(
             || "the config".to_string(),
             |file| format!("`{}`", file.display()),

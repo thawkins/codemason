@@ -233,6 +233,7 @@ fn listed(definition: JobDefinition, switched_on: bool) -> ListedJob {
         last_run: None,
         switched_on,
         running: false,
+        repeated: false,
         backend: "local".to_string(),
         webhook_secret: None,
     }
@@ -328,13 +329,22 @@ fn test_schedule_in_words_of_config_jobs() {
     let dated = "every 2 weeks, starting 2026-01-05 10:00 +01:00";
     assert_eq!(shown(&of("from 2026-01-05T09:00:00Z every 14d")), dated);
 
-    // Which 5pm is settled when the timer is made: the stored time is shown,
-    // or the text while there is none.
-    let mut clock = of("from 5pm every 1d");
-    let settled = "every day, starting 2026-01-02 15:30 +01:00";
-    assert_eq!(shown(&clock), settled);
-    clock.next_due = None;
-    assert_eq!(shown(&clock), "from 5pm every 1d");
+    // The stored time of a clock time moves on with each run, so it is not
+    // what was asked for.
+    for typed in ["from 5pm every 1d", "at 5pm"] {
+        let mut job = of(typed);
+        for switched_on in [false, true] {
+            job.switched_on = switched_on;
+            job.next_due = None;
+            job.last_run = None;
+            assert_eq!(shown(&job), typed, "before the timer is made");
+            job.next_due = Some(at("2026-01-02T16:00:00Z"));
+            assert_eq!(shown(&job), typed, "before the first run");
+            job.next_due = Some(at("2026-02-01T16:00:00Z"));
+            job.last_run = Some(at("2026-01-31T16:00:00Z"));
+            assert_eq!(shown(&job), typed, "after a run");
+        }
+    }
 
     assert_eq!(shown(&of("now and then")), "now and then");
     let webhook = listed(of_config(r#"{ "kind": "webhook" }"#), true);

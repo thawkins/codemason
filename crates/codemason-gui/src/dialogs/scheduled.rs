@@ -16,7 +16,7 @@
 //! A job of the config is changed only in its file, which its card names. The
 //! card of a job of the app also has:
 //!
-//! - **Pause run** / **Resume run** ([`App::scheduled_set_enabled`]), which act
+//! - **Pause** / **Resume** ([`App::scheduled_set_enabled`]), which act
 //!   at once: they are reversible, and the card they change is on screen;
 //! - **Restart the session before each run** ([`SESSION_LABEL`],
 //!   [`App::scheduled_set_reset_session`]), at once too: it takes effect at the
@@ -101,15 +101,11 @@ pub const NEW_JOB: &str = "New job";
 pub const CLOSE: &str = "Close";
 
 /// The button that pauses a job of the app.
-///
-/// It names the run in its label ("Pause run") rather than the bare verb,
-/// because the ribbon's Agent tab already offers a **Resume** and two controls
-/// with one accessible name are ambiguous to a screen reader as well as to a
-/// test.
-pub const PAUSE: &str = "Pause run";
+pub const PAUSE: &str = "Pause";
 
-/// The button that resumes a paused job.
-pub const RESUME: &str = "Resume run";
+/// The button that resumes a paused job. The ribbon has one of this name too,
+/// but the dialog is modal.
+pub const RESUME: &str = "Resume";
 
 /// The button that asks to run a job now.
 pub const RUN_NOW: &str = "Run now";
@@ -512,11 +508,11 @@ struct State {
 }
 
 impl State {
-    /// The state for `rows` and the agent roster, with the list view up and a
-    /// blank form.
-    fn new(rows: Vec<Card>, agents: Vec<String>) -> Self {
+    /// The state for the agent roster, with the list view up, no jobs read yet
+    /// and a blank form.
+    fn new(agents: Vec<String>) -> Self {
         Self {
-            rows,
+            rows: Vec::new(),
             config_place: String::new(),
             history: Ok(Vec::new()),
             problem: None,
@@ -529,18 +525,14 @@ impl State {
         }
     }
 
-    /// The rows, or an empty list with the reason it could not be read.
-    fn read(app: &App) -> (Vec<Card>, Option<String>) {
-        match Self::cards(app) {
-            Ok(rows) => (rows, None),
-            Err(problem) => (Vec::new(), Some(problem)),
-        }
-    }
-
-    /// A card for every job.
-    fn cards(app: &App) -> Result<Vec<Card>, String> {
+    /// Reads the jobs, and where those of the config are changed. When that
+    /// fails, the rows stay as they are.
+    fn read(&mut self, app: &App) -> Result<(), String> {
+        self.read_at = Instant::now();
         let jobs = app.scheduled_jobs()?.into_iter();
-        Ok(jobs.map(|job| Card::new(job, app)).collect())
+        self.rows = jobs.map(|job| Card::new(job, app)).collect();
+        self.config_place = app.scheduled_config_place();
+        Ok(())
     }
 
     /// Read the jobs again once the card clock has come round, so a card says
@@ -559,13 +551,8 @@ impl State {
         if self.read_at.elapsed() + REFRESH_SLACK < COUNTER_TICK {
             return;
         }
-        self.read_at = Instant::now();
-        match Self::cards(app) {
-            Ok(rows) => {
-                self.rows = rows;
-                self.config_place = app.scheduled_config_place();
-                self.leave_missing_job();
-            }
+        match self.read(app) {
+            Ok(()) => self.leave_missing_job(),
             Err(problem) => {
                 tracing::warn!(problem, "Scheduled dialog could not re-read the jobs");
             }
@@ -626,10 +613,8 @@ fn agent_roster(app: &App) -> Vec<String> {
 /// * `ctx` - the window's context.
 /// * `app` - the App whose storage the rows and the agent roster are read from.
 pub fn open(ctx: &egui::Context, app: &App) {
-    let (rows, problem) = State::read(app);
-    let mut state = State::new(rows, agent_roster(app));
-    state.config_place = app.scheduled_config_place();
-    state.problem = problem;
+    let mut state = State::new(agent_roster(app));
+    state.problem = state.read(app).err();
     ctx.data_mut(|data| data.insert_temp(state_id(), state));
 }
 
@@ -662,10 +647,11 @@ pub fn reload(ctx: &egui::Context, app: &App, outcome: Result<String, String>) {
     let Some(mut state) = ctx.data(|data| data.get_temp::<State>(state_id())) else {
         return;
     };
-    let (rows, problem) = State::read(app);
-    state.rows = rows;
+    let problem = state.read(app).err();
+    if problem.is_some() {
+        state.rows = Vec::new();
+    }
     state.agents = agent_roster(app);
-    state.read_at = Instant::now();
     match outcome {
         Ok(message) => {
             state.message = Some(message);
@@ -1176,6 +1162,7 @@ fn create_ui(
         ui.add_space(space::SM);
         ui.horizontal_top(|ui| {
             let room = ui.available_width();
+            ui.spacing_mut().item_spacing.x = space::MD;
             // The unit sits beside the interval at a fixed width, and the
             // interval keeps at least MIN_INTERVAL however narrow the dialog is.
             let unit_width = UNIT_WIDTH.min((room - MIN_INTERVAL).max(MIN_INTERVAL));

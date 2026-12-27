@@ -10,7 +10,7 @@
 //! reports.
 //!
 //! What lives here is the text the cards show and the rules that decide whether
-//! a new run may be created, kept out of the frontend so a second frontend can
+//! a new job may be created, kept out of the frontend so a second frontend can
 //! render the same facts and refuse the same names:
 //!
 //! - [`valid_job_id`] - the name rule (`/scheduled add`'s `<name>`);
@@ -228,7 +228,8 @@ pub(crate) fn due_in_words(due: DateTime<Utc>, now: DateTime<Utc>, zone: FixedOf
 ///
 /// For example `every 2 weeks`, `every day, starting 2026-01-02 10:00 +01:00`,
 /// `once, at 2026-01-02 10:00 +01:00` or `none, runs on webhook <path>`. A
-/// schedule that cannot be read is returned as typed.
+/// schedule that cannot be read is returned as typed, and so is one of the config
+/// that starts at a clock time, such as `from 5pm every 1d`.
 #[must_use]
 pub fn schedule_in_words(job: &ListedJob, zone: FixedOffset) -> String {
     let typed = match &job.definition {
@@ -240,6 +241,8 @@ pub fn schedule_in_words(job: &ListedJob, zone: FixedOffset) -> String {
     };
     match job.start() {
         JobStart::Webhook(path) => format!("none, runs on webhook {path}"),
+        // Its stored time is that of the next run, not what was asked for.
+        JobStart::ClockTime { typed, .. } => typed.to_string(),
         JobStart::AsTyped(text) => text.to_string(),
         JobStart::Schedule(schedule) => {
             describe(&schedule, zone).unwrap_or_else(|| typed.to_string())

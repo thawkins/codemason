@@ -134,10 +134,7 @@ fn test_scheduled_dialog_lists_one_card_per_run() {
         "the card previews its prompt"
     );
     // A live run shows Pause; Delete is on each card.
-    assert!(
-        harness.query_all_by_label(PAUSE).count() >= 1,
-        "a live run offers Pause"
-    );
+    assert!(buttons(&harness, PAUSE) >= 1, "a live run offers Pause");
     assert!(
         harness.query_all_by_label(DELETE).count() >= 1,
         "a run can be deleted"
@@ -194,21 +191,19 @@ fn test_scheduled_dialog_pause_writes_the_stored_flag() {
     let mut harness = harness;
     harness.run();
 
-    harness.get_by_label(PAUSE).click();
-    harness.run();
+    press(&mut harness, PAUSE, 0);
     harness.run();
 
     let runs = stored(&harness);
     assert_eq!(runs.len(), 1, "pausing keeps the run");
     assert!(!runs[0].enabled, "the stored flag is what paused it");
     // The card is the stored row: it now offers Resume.
-    harness.get_by_label(RESUME);
+    assert_eq!(buttons(&harness, RESUME), 1);
 
-    harness.get_by_label(RESUME).click();
-    harness.run();
+    press(&mut harness, RESUME, 0);
     harness.run();
     assert!(stored(&harness)[0].enabled, "resuming writes the flag back");
-    harness.get_by_label(PAUSE);
+    assert_eq!(buttons(&harness, PAUSE), 1);
 }
 
 #[test]
@@ -1338,6 +1333,12 @@ fn the_form_is_as_wide_as_the_cards() {
     press(&mut harness, NEW_JOB, 0);
     let form = window(&harness).rect().width();
     assert!((form - cards).abs() < 1.0, "{form}, not {cards}");
+
+    let window = window(&harness);
+    let unit = window.get_by_role_and_label(Role::ComboBox, UNIT_LABEL);
+    let agent = window.get_by_role_and_label(Role::ComboBox, AGENT_LABEL);
+    let (unit, agent) = (unit.rect().right(), agent.rect().right());
+    assert!((unit - agent).abs() < 1.0, "{unit}, not {agent}");
 }
 
 #[test]
@@ -1351,4 +1352,14 @@ fn a_running_job_has_a_badge() {
     finish(harness.state().app(), "run", RunOutcome::Success, None);
     next_beat(&mut harness);
     assert!(!shows(&harness, "running"));
+}
+
+#[test]
+fn a_card_offers_pause_and_then_resume() {
+    let (_runtime, mut harness) = dialog_over("{}", |app| {
+        app.scheduled_add("tests", "general", "every 30m", "Run the tests", true)
+            .expect("stored");
+    });
+    press(&mut harness, "Pause", 0);
+    assert_eq!(buttons(&harness, "Resume"), 1);
 }

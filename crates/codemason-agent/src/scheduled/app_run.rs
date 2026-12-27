@@ -13,6 +13,7 @@ use std::path::Path;
 use std::sync::{Arc, PoisonError};
 
 use chrono::Utc;
+use codemason_config::Config;
 use codemason_storage::{SessionKind, Storage};
 use codemason_types::AppJob;
 
@@ -37,15 +38,16 @@ pub(super) async fn backend_label(
     processor
         .storage_op(move |s| {
             let setting = project_setting(s, &job)?;
-            Ok(setting.unwrap_or_else(|| general_backend(&configs, &job.directory)))
+            Ok(setting.unwrap_or_else(|| {
+                general_backend(&configs.load_config_for(Path::new(&job.directory)))
+            }))
         })
         .await
 }
 
-/// The label of the backend that the config of `folder` sets, which counts for
-/// a project without a setting of its own.
-pub(super) fn general_backend(processor: &SessionProcessor, folder: &str) -> String {
-    let config = processor.load_config_for(Path::new(folder));
+/// The label of the backend that `config`, the one of the folder, sets. It counts
+/// for a project without a setting of its own.
+pub(super) fn general_backend(config: &Config) -> String {
     config.effective_execution_backend().as_str().to_string()
 }
 
