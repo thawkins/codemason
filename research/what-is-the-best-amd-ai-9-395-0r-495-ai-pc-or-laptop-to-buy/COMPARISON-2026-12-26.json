@@ -1,0 +1,1144 @@
+{
+  "version": 1,
+  "topic": "What is the best AMD AI 9 395 0r 495 AI PC or laptop to buy",
+  "plan": {
+    "kind": "compare",
+    "ranked_by": "most often recommended",
+    "alternatives": [
+      {
+        "name": "ASUS ProArt PX13 with AMD Ryzen AI MAX+ 395",
+        "sites": 1,
+        "yours": false,
+        "named_by": [
+          "digitalreg.net"
+        ]
+      },
+      {
+        "name": "Beelink GTR9 Pro",
+        "sites": 1,
+        "yours": false,
+        "named_by": [
+          "myminingrig.com"
+        ]
+      },
+      {
+        "name": "GMKtec EVO-X2",
+        "sites": 1,
+        "yours": false,
+        "named_by": [
+          "myminingrig.com"
+        ]
+      },
+      {
+        "name": "MSI PRO MAX EDGE AI+",
+        "sites": 1,
+        "yours": false,
+        "named_by": [
+          "myminingrig.com"
+        ]
+      },
+      {
+        "name": "Framework Desktop",
+        "sites": 1,
+        "yours": false,
+        "named_by": [
+          "myminingrig.com"
+        ]
+      }
+    ],
+    "also_seen": [],
+    "item_kind": "AI PC or laptop AMD AI 9 395 0r 495",
+    "properties": [
+      {
+        "name": "NPU performance",
+        "look_for": "NPU TOPS on the spec sheet; look for 50+ TOPS (INT8) and Copilot+ PC support",
+        "better": "higher",
+        "weight": 5
+      },
+      {
+        "name": "RAM capacity",
+        "look_for": "Installed RAM in GB; look for 32 GB or more, with 64 GB for heavier local AI",
+        "better": "higher",
+        "weight": 5
+      },
+      {
+        "name": "Price",
+        "look_for": "Configured price in local currency; compare like-for-like RAM/storage/display",
+        "better": "lower",
+        "weight": 5
+      },
+      {
+        "name": "Battery life",
+        "look_for": "Runtime in hours from reviews; look for 10+ hours in light use",
+        "better": "higher",
+        "weight": 4
+      },
+      {
+        "name": "GPU performance",
+        "look_for": "Integrated GPU model and compute units (CU); higher CU count and newer Radeon generation",
+        "better": "judgement",
+        "weight": 4
+      },
+      {
+        "name": "CPU cores and threads",
+        "look_for": "Core/thread count on the spec sheet; look for 12 cores/24 threads or more",
+        "better": "higher",
+        "weight": 4
+      },
+      {
+        "name": "Sustained performance",
+        "look_for": "Sustained package power in W and benchmark stability from reviews; look for 30 W+ sustained",
+        "better": "higher",
+        "weight": 4
+      },
+      {
+        "name": "Display quality",
+        "look_for": "Resolution in pixels and refresh rate in Hz; look for high resolution and 120 Hz or better",
+        "better": "judgement",
+        "weight": 4
+      },
+      {
+        "name": "Weight",
+        "look_for": "Weight in kg; look for under 1.5 kg for portability",
+        "better": "lower",
+        "weight": 4
+      },
+      {
+        "name": "RAM speed and type",
+        "look_for": "Memory type and speed in MT/s; look for LPDDR5X-7500 or faster",
+        "better": "higher",
+        "weight": 3
+      },
+      {
+        "name": "Storage capacity",
+        "look_for": "SSD capacity in GB; look for 1 TB or more",
+        "better": "higher",
+        "weight": 3
+      },
+      {
+        "name": "Ports and connectivity",
+        "look_for": "USB4/Thunderbolt, HDMI, SD card, Wi-Fi 7, and Ethernet; more capable ports are better",
+        "better": "judgement",
+        "weight": 3
+      }
+    ]
+  },
+  "cells": [
+    [
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      }
+    ],
+    [
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "16 TOPS",
+            "quote": "núcleo IA de 16 TOPS",
+            "url": "https://androidpc.es/beelink-gtr9-pro-495",
+            "title": "Beelink GTR9 Pro, mini PC actualizado con el potente AMD Ryzen AI Max+ 495",
+            "site": "androidpc.es",
+            "published": "2026-11-15"
+          }
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "128GB",
+            "quote": "128GB",
+            "url": "https://myminingrig.com/ai-rigs/guides/best-ai-pc",
+            "title": "Best AI PC for Local LLMs (2026) - MyMiningRig",
+            "site": "myminingrig.com",
+            "published": "2026-07-18"
+          },
+          {
+            "value": "128/192 GB",
+            "quote": "La memoria RAM es integrada de 128/192 GB LPDDR5X",
+            "url": "https://androidpc.es/beelink-gtr9-pro-495",
+            "title": "Beelink GTR9 Pro, mini PC actualizado con el potente AMD Ryzen AI Max+ 495",
+            "site": "androidpc.es",
+            "published": "2026-11-15"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "$4,299",
+            "quote": "$4,299",
+            "url": "https://myminingrig.com/ai-rigs/guides/best-ai-pc",
+            "title": "Best AI PC for Local LLMs (2026) - MyMiningRig",
+            "site": "myminingrig.com",
+            "published": "2026-07-18"
+          },
+          {
+            "value": "4.799 € / 7.799€",
+            "quote": "desde unos 4.799 € / 7.799€",
+            "url": "https://androidpc.es/beelink-gtr9-pro-495",
+            "title": "Beelink GTR9 Pro, mini PC actualizado con el potente AMD Ryzen AI Max+ 495",
+            "site": "androidpc.es",
+            "published": "2026-11-15"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Radeon 8060S, 40 núcleos",
+            "quote": "iGPU Radeon 8060S de 40 núcleos",
+            "url": "https://androidpc.es/beelink-gtr9-pro-495",
+            "title": "Beelink GTR9 Pro, mini PC actualizado con el potente AMD Ryzen AI Max+ 495",
+            "site": "androidpc.es",
+            "published": "2026-11-15"
+          }
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "16 núcleos y 32 hilos",
+            "quote": "Zen 5 con 16 núcleos y 32 hilos",
+            "url": "https://androidpc.es/beelink-gtr9-pro-495",
+            "title": "Beelink GTR9 Pro, mini PC actualizado con el potente AMD Ryzen AI Max+ 495",
+            "site": "androidpc.es",
+            "published": "2026-11-15"
+          }
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "140 W TPD",
+            "quote": "la APU llega hasta los 140 W de consumo TPD",
+            "url": "https://androidpc.es/beelink-gtr9-pro-495",
+            "title": "Beelink GTR9 Pro, mini PC actualizado con el potente AMD Ryzen AI Max+ 495",
+            "site": "androidpc.es",
+            "published": "2026-11-15"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "LPDDR5X a 8533 MHz",
+            "quote": "128/192 GB LPDDR5X en Dual Channel a 8533 MHz",
+            "url": "https://androidpc.es/beelink-gtr9-pro-495",
+            "title": "Beelink GTR9 Pro, mini PC actualizado con el potente AMD Ryzen AI Max+ 495",
+            "site": "androidpc.es",
+            "published": "2026-11-15"
+          }
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "hasta 8 TB",
+            "quote": "ampliables hasta los 8 TB",
+            "url": "https://androidpc.es/beelink-gtr9-pro-495",
+            "title": "Beelink GTR9 Pro, mini PC actualizado con el potente AMD Ryzen AI Max+ 495",
+            "site": "androidpc.es",
+            "published": "2026-11-15"
+          }
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "dual 10GbE and dual USB4",
+            "quote": "dual 10GbE and dual USB4",
+            "url": "https://myminingrig.com/ai-rigs/guides/best-ai-pc",
+            "title": "Best AI PC for Local LLMs (2026) - MyMiningRig",
+            "site": "myminingrig.com",
+            "published": "2026-07-18"
+          },
+          {
+            "value": "dos USB4 40 Gbps, HDMI 2.0 + DP 1.4, Ethernet 10G",
+            "quote": "dos puertos Ethernet 10G y cuatro salidas de vídeo HDMI 2.0 + DP 1.4 además de los dos USB4 hasta 40 Gbps",
+            "url": "https://androidpc.es/beelink-gtr9-pro-495",
+            "title": "Beelink GTR9 Pro, mini PC actualizado con el potente AMD Ryzen AI Max+ 495",
+            "site": "androidpc.es",
+            "published": "2026-11-15"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      }
+    ],
+    [
+      {
+        "state": "agreed",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "up to 50 TOPS",
+            "quote": "up to 50 TOPS of NPU performance",
+            "url": "https://rottenwifi.com/gmk-evo-x2-mini-pc-with-ryzen-ai-max-395-current-price-and-availability?__v=US-nonwin",
+            "title": "GMK Evo-X2 Ryzen AI Max+ 395: Price, Specs and Verdict",
+            "site": "rottenwifi.com",
+            "published": "2026-08-16"
+          },
+          {
+            "value": "Up to 50 TOPS",
+            "quote": "up to 50 TOPS of NPU performance",
+            "url": "https://laptop251.com/gmk-evo-x2-mini-pc-with-ryzen-ai-max-395-ships-in-may-up-for-pre-order-now-for-1400-and-up-updated-current-status",
+            "title": "GMK Evo-X2 Ryzen AI Max+ 395: Current Price and Specs",
+            "site": "laptop251.com",
+            "published": "2026-08-16"
+          }
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "128GB",
+            "quote": "128GB",
+            "url": "https://myminingrig.com/ai-rigs/guides/best-ai-pc",
+            "title": "Best AI PC for Local LLMs (2026) - MyMiningRig",
+            "site": "myminingrig.com",
+            "published": "2026-07-18"
+          },
+          {
+            "value": "64GB or 128GB onboard",
+            "quote": "64GB or 128GB of onboard memory",
+            "url": "https://rottenwifi.com/gmk-evo-x2-mini-pc-with-ryzen-ai-max-395-current-price-and-availability?__v=US-nonwin",
+            "title": "GMK Evo-X2 Ryzen AI Max+ 395: Price, Specs and Verdict",
+            "site": "rottenwifi.com",
+            "published": "2026-08-16"
+          },
+          {
+            "value": "64GB or 128GB",
+            "quote": "64GB or 128GB onboard memory",
+            "url": "https://laptop251.com/gmk-evo-x2-mini-pc-with-ryzen-ai-max-395-ships-in-may-up-for-pre-order-now-for-1400-and-up-updated-current-status",
+            "title": "GMK Evo-X2 Ryzen AI Max+ 395: Current Price and Specs",
+            "site": "laptop251.com",
+            "published": "2026-08-16"
+          },
+          {
+            "value": "64/96/128GB configurations",
+            "quote": "sold in 64/96/128GB configurations",
+            "url": "https://cablebabe.com/devices/gmktec-evo-x2-2025",
+            "title": "GMKtec EVO-X2 Ports & Connectors Guide",
+            "site": "cablebabe.com",
+            "published": "2026-07-16"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "$3,499.99",
+            "quote": "$3,499.99",
+            "url": "https://myminingrig.com/ai-rigs/guides/best-ai-pc",
+            "title": "Best AI PC for Local LLMs (2026) - MyMiningRig",
+            "site": "myminingrig.com",
+            "published": "2026-07-18"
+          },
+          {
+            "value": "$1,999.99",
+            "quote": "lists the system at $1,999.99",
+            "url": "https://rottenwifi.com/gmk-evo-x2-mini-pc-with-ryzen-ai-max-395-current-price-and-availability?__v=US-nonwin",
+            "title": "GMK Evo-X2 Ryzen AI Max+ 395: Price, Specs and Verdict",
+            "site": "rottenwifi.com",
+            "published": "2026-08-16"
+          },
+          {
+            "value": "$1,999.99",
+            "quote": "displays $1,999.99",
+            "url": "https://laptop251.com/gmk-evo-x2-mini-pc-with-ryzen-ai-max-395-ships-in-may-up-for-pre-order-now-for-1400-and-up-updated-current-status",
+            "title": "GMK Evo-X2 Ryzen AI Max+ 395: Current Price and Specs",
+            "site": "laptop251.com",
+            "published": "2026-08-16"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "agreed",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Radeon 8060S, 40 graphics cores",
+            "quote": "Radeon 8060S integrated graphics with 40 graphics cores",
+            "url": "https://rottenwifi.com/gmk-evo-x2-mini-pc-with-ryzen-ai-max-395-current-price-and-availability?__v=US-nonwin",
+            "title": "GMK Evo-X2 Ryzen AI Max+ 395: Price, Specs and Verdict",
+            "site": "rottenwifi.com",
+            "published": "2026-08-16"
+          },
+          {
+            "value": "Radeon 8060S with 40 graphics cores",
+            "quote": "Radeon 8060S with 40 graphics cores",
+            "url": "https://laptop251.com/gmk-evo-x2-mini-pc-with-ryzen-ai-max-395-ships-in-may-up-for-pre-order-now-for-1400-and-up-updated-current-status",
+            "title": "GMK Evo-X2 Ryzen AI Max+ 395: Current Price and Specs",
+            "site": "laptop251.com",
+            "published": "2026-08-16"
+          },
+          {
+            "value": "Radeon 8060S",
+            "quote": "with Radeon 8060S",
+            "url": "https://cablebabe.com/devices/gmktec-evo-x2-2025",
+            "title": "GMKtec EVO-X2 Ports & Connectors Guide",
+            "site": "cablebabe.com",
+            "published": "2026-07-16"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "16 cores, 32 threads",
+            "quote": "16 CPU cores, 32 threads",
+            "url": "https://rottenwifi.com/gmk-evo-x2-mini-pc-with-ryzen-ai-max-395-current-price-and-availability?__v=US-nonwin",
+            "title": "GMK Evo-X2 Ryzen AI Max+ 395: Price, Specs and Verdict",
+            "site": "rottenwifi.com",
+            "published": "2026-08-16"
+          },
+          {
+            "value": "16 cores and 32 threads",
+            "quote": "16 cores and 32 threads",
+            "url": "https://laptop251.com/gmk-evo-x2-mini-pc-with-ryzen-ai-max-395-ships-in-may-up-for-pre-order-now-for-1400-and-up-updated-current-status",
+            "title": "GMK Evo-X2 Ryzen AI Max+ 395: Current Price and Specs",
+            "site": "laptop251.com",
+            "published": "2026-08-16"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "120W sustained",
+            "quote": "The EVO-X2 is rated at 120W sustained.",
+            "url": "https://myminingrig.com/ai-rigs/guides/best-ai-pc",
+            "title": "Best AI PC for Local LLMs (2026) - MyMiningRig",
+            "site": "myminingrig.com",
+            "published": "2026-07-18"
+          }
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "up to 8K@60Hz",
+            "quote": "four simultaneous displays up to 8K@60Hz",
+            "url": "https://cablebabe.com/devices/gmktec-evo-x2-2025",
+            "title": "GMKtec EVO-X2 Ports & Connectors Guide",
+            "site": "cablebabe.com",
+            "published": "2026-07-16"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "seven USB ports, two USB4 at 40Gbps, physical DisplayPort 1.4, HDMI 2.1, UHS-II SD reader",
+            "quote": "carries seven USB ports, two of them USB4 at 40Gbps — one front, one rear — each carrying DisplayPort Alt Mode. Add the physical DisplayPort 1.4 and HDMI 2.1 and you get four simultaneous displays up",
+            "url": "https://cablebabe.com/devices/gmktec-evo-x2-2025",
+            "title": "GMKtec EVO-X2 Ports & Connectors Guide",
+            "site": "cablebabe.com",
+            "published": "2026-07-16"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "128GB",
+            "quote": "128GB",
+            "url": "https://myminingrig.com/ai-rigs/guides/best-ai-pc",
+            "title": "Best AI PC for Local LLMs (2026) - MyMiningRig",
+            "site": "myminingrig.com",
+            "published": "2026-07-18"
+          },
+          {
+            "value": "128 Go",
+            "quote": "128 Go de mémoire vive",
+            "url": "https://www.minimachines.net/actu/msi-pro-max-edge-ai-plus-142580",
+            "title": "MSI PRO MAX EDGE AI+ : un PC de 4 litres pour l’IA locale",
+            "site": "minimachines.net",
+            "published": "2026-08-05"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "£4,399.99 (UK); $4,999 (US, out of stock)",
+            "quote": "£4,399.99 $4,999 (out of stock)",
+            "url": "https://myminingrig.com/ai-rigs/guides/best-ai-pc",
+            "title": "Best AI PC for Local LLMs (2026) - MyMiningRig",
+            "site": "myminingrig.com",
+            "published": "2026-07-18"
+          },
+          {
+            "value": "dépassant les 3599€",
+            "quote": "un tarif public dépassant les 3599€",
+            "url": "https://www.minimachines.net/actu/msi-pro-max-edge-ai-plus-142580",
+            "title": "MSI PRO MAX EDGE AI+ : un PC de 4 litres pour l’IA locale",
+            "site": "minimachines.net",
+            "published": "2026-08-05"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Radeon 860S, 40 cœurs RDNA 3.5",
+            "quote": "Radeon 860S et de ses 40 cœurs RDNA 3.5",
+            "url": "https://www.minimachines.net/actu/msi-pro-max-edge-ai-plus-142580",
+            "title": "MSI PRO MAX EDGE AI+ : un PC de 4 litres pour l’IA locale",
+            "site": "minimachines.net",
+            "published": "2026-08-05"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "118.5W at the wall (flat out); no throttling over ten minutes (mean 79.1 tok/s across four streams)",
+            "quote": "In the photo below the meter reads 118.5W at the wall with the MSI flat out, from the Houtini review. In the same review, ten minutes of four-stream generation on Qwen3-Coder-Next held a mean of 79.1",
+            "url": "https://myminingrig.com/ai-rigs/guides/best-ai-pc",
+            "title": "Best AI PC for Local LLMs (2026) - MyMiningRig",
+            "site": "myminingrig.com",
+            "published": "2026-07-18"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "2.9 kg",
+            "quote": "pèse 2.9 kg",
+            "url": "https://www.minimachines.net/actu/msi-pro-max-edge-ai-plus-142580",
+            "title": "MSI PRO MAX EDGE AI+ : un PC de 4 litres pour l’IA locale",
+            "site": "minimachines.net",
+            "published": "2026-08-05"
+          }
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "LPDDR5x",
+            "quote": "mémoire vive LPDDR5x",
+            "url": "https://www.minimachines.net/actu/msi-pro-max-edge-ai-plus-142580",
+            "title": "MSI PRO MAX EDGE AI+ : un PC de 4 litres pour l’IA locale",
+            "site": "minimachines.net",
+            "published": "2026-08-05"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "deux USB 2.0 Type-A, HDMI 2.1, DisplayPort 1.4a, USB4, USB 3.2 Gen2 Type-A, Ethernet Gigabit, jack audio 3.5 mm",
+            "quote": "deux ports USB 2.0 Type-A, une sortie HDMI 2.1 et une autre en Displayport 1.4a, un USB4 supplémentaire, un USB 3.2 Gen2 Type-A, un Ethernet Gigabit et un second jack audio combo 3.5 mm.",
+            "url": "https://www.minimachines.net/actu/msi-pro-max-edge-ai-plus-142580",
+            "title": "MSI PRO MAX EDGE AI+ : un PC de 4 litres pour l’IA locale",
+            "site": "minimachines.net",
+            "published": "2026-08-05"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "conflict",
+        "chosen": 2,
+        "values": [
+          {
+            "value": "64 or 128GB",
+            "quote": "64 or 128GB",
+            "url": "https://myminingrig.com/ai-rigs/guides/best-ai-pc",
+            "title": "Best AI PC for Local LLMs (2026) - MyMiningRig",
+            "site": "myminingrig.com",
+            "published": "2026-07-18"
+          },
+          {
+            "value": "192 GB",
+            "quote": "192 GB RAM",
+            "url": "https://www.purepc.pl/framework-desktop-ryzen-ai-max-plus-495",
+            "title": "Framework Desktop otrzyma nową wersję z procesorem AMD Ryzen AI Max+ 495, 192 GB RAM i innymi usprawnieniami \\| PurePC.pl",
+            "site": "purepc.pl",
+            "published": "2026-07-25"
+          },
+          {
+            "value": "Up to 128 GB unified LPDDR5x",
+            "quote": "up to 128 GB of unified LPDDR5x memory",
+            "url": "https://www.itechguides.com/framework-announces-12-inch-laptop-13-inch-amd-laptop-desktop-pc",
+            "title": "Framework Announces 12-Inch Laptop, 13-Inch AMD Laptop, Desktop PC: Specs and Prices",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          },
+          {
+            "value": "192 Go",
+            "quote": "192 Go de mémoire vive",
+            "url": "https://www.minimachines.net/actu/framework-desktop-ai-max-pro-495-142455",
+            "title": "Framework pousse son Desktop vers le Ryzen AI Max+ Pro 495 et 192 Go de mémoire",
+            "site": "minimachines.net",
+            "published": "2026-09-30"
+          }
+        ],
+        "together": [
+          0,
+          2
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "£3,449 and $3,449 (out of stock)",
+            "quote": "£3,449 (out of stock) $3,449 (out of stock)",
+            "url": "https://myminingrig.com/ai-rigs/guides/best-ai-pc",
+            "title": "Best AI PC for Local LLMs (2026) - MyMiningRig",
+            "site": "myminingrig.com",
+            "published": "2026-07-18"
+          },
+          {
+            "value": "8 739€",
+            "quote": "un 8 739€ bien tassé",
+            "url": "https://www.minimachines.net/actu/framework-desktop-ai-max-pro-495-142455",
+            "title": "Framework pousse son Desktop vers le Ryzen AI Max+ Pro 495 et 192 Go de mémoire",
+            "site": "minimachines.net",
+            "published": "2026-09-30"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "conflict",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Radeon 8060S integrated graphics",
+            "quote": "Radeon 8060S integrated graphics",
+            "url": "https://www.itechguides.com/framework-announces-12-inch-laptop-13-inch-amd-laptop-desktop-pc",
+            "title": "Framework Announces 12-Inch Laptop, 13-Inch AMD Laptop, Desktop PC: Specs and Prices",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          },
+          {
+            "value": "Radeon 8065S",
+            "quote": "le circuit graphique Radeon 8065S",
+            "url": "https://www.minimachines.net/actu/framework-desktop-ai-max-pro-495-142455",
+            "title": "Framework pousse son Desktop vers le Ryzen AI Max+ Pro 495 et 192 Go de mémoire",
+            "site": "minimachines.net",
+            "published": "2026-09-30"
+          }
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 2,
+        "values": [
+          {
+            "value": "16 rdzeni Zen 5",
+            "quote": "16 rdzeniami Zen 5",
+            "url": "https://www.purepc.pl/framework-desktop-ryzen-ai-max-plus-495",
+            "title": "Framework Desktop otrzyma nową wersję z procesorem AMD Ryzen AI Max+ 495, 192 GB RAM i innymi usprawnieniami \\| PurePC.pl",
+            "site": "purepc.pl",
+            "published": "2026-07-25"
+          },
+          {
+            "value": "Up to 16 CPU cores and 32 threads",
+            "quote": "up to 16 CPU cores and 32 threads",
+            "url": "https://www.itechguides.com/framework-announces-12-inch-laptop-13-inch-amd-laptop-desktop-pc",
+            "title": "Framework Announces 12-Inch Laptop, 13-Inch AMD Laptop, Desktop PC: Specs and Prices",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          },
+          {
+            "value": "16 Coeurs et 32 Threads",
+            "quote": "16 Coeurs et 32 Threads",
+            "url": "https://www.minimachines.net/actu/framework-desktop-ai-max-pro-495-142455",
+            "title": "Framework pousse son Desktop vers le Ryzen AI Max+ Pro 495 et 192 Go de mémoire",
+            "site": "minimachines.net",
+            "published": "2026-09-30"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "120 W sustained; 140 W boost",
+            "quote": "120 W of sustained processor power and 140 W of boost power",
+            "url": "https://www.itechguides.com/framework-announces-12-inch-laptop-13-inch-amd-laptop-desktop-pc",
+            "title": "Framework Announces 12-Inch Laptop, 13-Inch AMD Laptop, Desktop PC: Specs and Prices",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "3.1kg",
+            "quote": "Weight 3.1kg",
+            "url": "https://laptop251.com/framework-desktop-a-portable-powerful-diy-pc-with-one-big-upgrade-limit",
+            "title": "Framework Desktop Review: Specs, Price, Gaming, Linux and Upgrades",
+            "site": "laptop251.com",
+            "published": "2026-09-05"
+          }
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "LPDDR5X 8533 MT/s",
+            "quote": "LPDDR5X 8533 MT/s",
+            "url": "https://www.purepc.pl/framework-desktop-ryzen-ai-max-plus-495",
+            "title": "Framework Desktop otrzyma nową wersję z procesorem AMD Ryzen AI Max+ 495, 192 GB RAM i innymi usprawnieniami \\| PurePC.pl",
+            "site": "purepc.pl",
+            "published": "2026-07-25"
+          },
+          {
+            "value": "Unified LPDDR5x, 256-bit bus, up to 256 GB/s",
+            "quote": "unified LPDDR5x memory, a 256-bit memory bus, and up to 256 GB/s of memory bandwidth",
+            "url": "https://www.itechguides.com/framework-announces-12-inch-laptop-13-inch-amd-laptop-desktop-pc",
+            "title": "Framework Announces 12-Inch Laptop, 13-Inch AMD Laptop, Desktop PC: Specs and Prices",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          },
+          {
+            "value": "LPDDR5X",
+            "quote": "avec 192 Go de LPDDR5X",
+            "url": "https://www.minimachines.net/actu/framework-desktop-ai-max-pro-495-142455",
+            "title": "Framework pousse son Desktop vers le Ryzen AI Max+ Pro 495 et 192 Go de mémoire",
+            "site": "minimachines.net",
+            "published": "2026-09-30"
+          }
+        ],
+        "together": [
+          1,
+          2
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "2 To",
+            "quote": "sur un SSD de 2 To",
+            "url": "https://www.minimachines.net/actu/framework-desktop-ai-max-pro-495-142455",
+            "title": "Framework pousse son Desktop vers le Ryzen AI Max+ Pro 495 et 192 Go de mémoire",
+            "site": "minimachines.net",
+            "published": "2026-09-30"
+          }
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Wi-Fi 7 and 5 Gbit Ethernet",
+            "quote": "Wi-Fi 7 and 5 Gbit Ethernet",
+            "url": "https://www.itechguides.com/framework-announces-12-inch-laptop-13-inch-amd-laptop-desktop-pc",
+            "title": "Framework Announces 12-Inch Laptop, 13-Inch AMD Laptop, Desktop PC: Specs and Prices",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          }
+        ]
+      }
+    ]
+  ],
+  "scores": [
+    [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    [
+      2,
+      10,
+      5,
+      null,
+      10,
+      10,
+      8,
+      null,
+      null,
+      9,
+      10,
+      9
+    ],
+    [
+      10,
+      8,
+      10,
+      null,
+      10,
+      10,
+      9,
+      7,
+      null,
+      null,
+      null,
+      9
+    ],
+    [
+      null,
+      9,
+      5,
+      null,
+      7,
+      null,
+      9,
+      null,
+      2,
+      4,
+      null,
+      6
+    ],
+    [
+      null,
+      9,
+      0,
+      null,
+      9,
+      10,
+      9,
+      null,
+      1,
+      8,
+      5,
+      4
+    ]
+  ],
+  "verdict": {
+    "reasons": [
+      {
+        "alternative": 2,
+        "text": "The NPU is rated at up to 50 TOPS [2]."
+      },
+      {
+        "alternative": 2,
+        "text": "Configuration options include 64GB, 96GB, and 128GB of RAM [5]."
+      },
+      {
+        "alternative": 2,
+        "text": "The price is listed at $1,999.99 [2]."
+      },
+      {
+        "alternative": 2,
+        "text": "Sustained performance is listed at 120W [4]."
+      }
+    ],
+    "best_for": [
+      {
+        "need": "Dual 10GbE networking",
+        "alternative": 1
+      },
+      {
+        "need": "No throttling under sustained load",
+        "alternative": 3
+      },
+      {
+        "need": "Maximum 192GB memory",
+        "alternative": 4
+      }
+    ],
+    "pros_cons": [
+      {
+        "pros": [],
+        "cons": [
+          "Too little information was found to assess it."
+        ]
+      },
+      {
+        "pros": [
+          "Available memory reaches 128GB or 192GB [1].",
+          "The CPU has 16 cores and 32 threads [1].",
+          "Dual 10GbE and dual USB4 provide strong connectivity [4].",
+          "Storage can reach up to 8 TB [1]."
+        ],
+        "cons": [
+          "The NPU is rated at 16 TOPS [1].",
+          "The price is 4.799 € / 7.799€ [1].",
+          "One listing shows $4,299 [4].",
+          "Video output includes HDMI 2.0 and DisplayPort 1.4 [1]."
+        ]
+      },
+      {
+        "pros": [
+          "The NPU is rated at up to 50 TOPS [2].",
+          "Configuration options include 64GB, 96GB, and 128GB of onboard RAM [5].",
+          "The CPU has 16 cores and 32 threads [2].",
+          "The price is listed at $1,999.99 [2]."
+        ],
+        "cons": [
+          "One source lists a higher price of $3,499.99 [4]."
+        ]
+      },
+      {
+        "pros": [
+          "The system supports 128GB of RAM [4].",
+          "No throttling was observed over ten minutes [4].",
+          "The GPU is a Radeon 860S with 40 RDNA 3.5 cores [6].",
+          "Ports include HDMI 2.1, DisplayPort 1.4a, and USB4 [6]."
+        ],
+        "cons": [
+          "The price is £4,399.99 in the UK and $4,999 in the US [4].",
+          "The weight is 2.9 kg [6].",
+          "Ethernet is Gigabit only [6].",
+          "Two USB 2.0 Type-A ports are included [6]."
+        ]
+      },
+      {
+        "pros": [
+          "Memory can reach 192GB [8].",
+          "The CPU has up to 16 cores and 32 threads [7].",
+          "Sustained performance is 120 W with 140 W boost [7].",
+          "Connectivity includes Wi-Fi 7 and 5 Gbit Ethernet [7]."
+        ],
+        "cons": [
+          "The price is 8 739€ in one listing [9].",
+          "One listing shows £3,449 and $3,449 with the item out of stock [4].",
+          "The weight is 3.1kg [10]."
+        ]
+      }
+    ]
+  },
+  "excluded": [],
+  "notes": [
+    "Framework Desktop also stands for the name Framework Desktop PRO 495, which was taken to mean the same.",
+    "Only 5 alternatives were found; a comparison at this depth looks for 8.",
+    "11 pages were left out, because they were published before 2025-12-26 or without a date.",
+    "Pages were read without checking the robots.txt and agents.txt of their sites, because the run was started that way."
+  ],
+  "window": "Sources published from 2025-12-26 to 2026-12-26 (`--age 1y`).",
+  "site_types": {
+    "androidpc.es": "specialist",
+    "cablebabe.com": "blog",
+    "itechguides.com": "specialist",
+    "laptop251.com": "specialist",
+    "minimachines.net": "specialist",
+    "myminingrig.com": "blog",
+    "purepc.pl": "specialist",
+    "rottenwifi.com": "blog"
+  },
+  "copies": []
+}
