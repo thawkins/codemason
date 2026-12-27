@@ -10,7 +10,7 @@
 //! The App knows which sessions have a window. The list of the shell
 //! ([`crate::panel_windows`]) holds their frames, and follows it.
 //!
-//! What all windows have in common is in `super::panel_windows`.
+//! What all windows have in common is in `super::windows`.
 //!
 //! Dependencies: `egui`, `codemason-app-core` for the sessions, and the panels of
 //! [`crate::panels`].
@@ -23,7 +23,7 @@ use egui::{Event, Pos2};
 use super::Shell;
 use super::dock_view::messages_body;
 use super::input::{KeysFrom, drop_typed_and_clicked};
-use super::panel_windows::{is_typed, waiting_note};
+use super::windows::{is_typed, waiting_note};
 use crate::dialogs::{self, Front, context_menu, research_review};
 use crate::keys::{KeyRouter, take_keyboard_input};
 use crate::material::button::{ButtonKind, button};

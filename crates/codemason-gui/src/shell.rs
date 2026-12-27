@@ -67,6 +67,8 @@ mod overlays;
 mod panel_windows;
 mod session_windows;
 mod shared;
+mod tab_menu;
+mod windows;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -102,9 +104,9 @@ pub use background::wake_after;
 use dock_view::tab_click_keys;
 use file_answers::FileAnswer;
 use main_requests::MainCall;
-use panel_windows::{ClosedWindow, waiting_note};
 use session_windows::SessionWindow;
 pub use shared::SharedShell;
+use windows::{ClosedWindow, waiting_note};
 
 pub use crate::panels::prompt::PROMPT_LABEL;
 
