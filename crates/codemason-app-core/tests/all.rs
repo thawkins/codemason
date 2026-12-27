@@ -897,6 +897,8 @@ mod test_session_map_events;
 mod test_session_map_jump;
 #[path = "test_session_map_waits.rs"]
 mod test_session_map_waits;
+#[path = "test_session_map_workflows.rs"]
+mod test_session_map_workflows;
 #[path = "test_slash_mid_turn.rs"]
 mod test_slash_mid_turn;
 #[path = "test_status_text.rs"]

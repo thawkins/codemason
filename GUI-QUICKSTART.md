@@ -1800,6 +1800,9 @@ you look at something else.
 - **Choose what is shown** with `Working`, `Needs you`, `Waiting for Auto-fix`, `Open PR`
   and `Idle`. Idle sessions are hidden at first, also one that has finished and that you
   have not read yet. The choice is not kept after a restart.
+- **Workflow steps** that are agents are below the session in which their workflow runs. If
+  a command of a workflow asks for permission, that session needs you. A step that waits for
+  your approval is shown in the workflow, not on the map.
 - **Jobs** made with `/cron` have a card for their session. It works while the job runs,
   also when you have not opened the session.
 - **Look around:** drag to move the map, zoom with `Ctrl` | `Cmd` and the wheel, and press `Fit` to

@@ -3852,6 +3852,11 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   `checks running`, `ready to merge`, `open` or `state unavailable`. `checks running` and
   `ready to merge` are known only for a request that Auto-fix watches; any other without a
   problem is `open`.
+- **Workflow steps.** A step that is an agent has its card below the session where the
+  permission requests of its run are answered; for a workflow in a window (6.1f), that is
+  the session it was torn off from. A command step has no card, so that session `needs you`
+  when the command asks for permission. A run itself has no card, and one that waits for an
+  approval does not count as waiting here.
 - **Jobs.** The session of a job that was made in the app (19F.6, `/cron`) has a card. It is
   `working` while this process runs the job, also when the session is not open; that can
   take an update or two to appear (`App::poll_active_tasks_reconcile`). Runs of jobs from

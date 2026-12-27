@@ -797,7 +797,9 @@ fn session_work(app: &App, id: &str) -> Work {
         return needs(kind);
     }
     let view = view_of(app, id);
-    if view.is_some_and(|v| v.is_processing) {
+    if view.is_some_and(|v| holds_question_of_step(app, v)) {
+        Work::NeedsPermission
+    } else if view.is_some_and(|v| v.is_processing) {
         Work::Working
     } else if let Some(work) = task_work(app, id) {
         work
@@ -814,6 +816,15 @@ fn session_work(app: &App, id: &str) -> Work {
     } else {
         Work::Idle
     }
+}
+
+/// Whether `view` holds the permission request of a workflow step that is no agent.
+/// Such a step, a command, has no card, so the session that answers for it waits.
+fn holds_question_of_step(app: &App, view: &SessionView) -> bool {
+    view.permission_queue.iter().any(|request| {
+        let id = &request.session_id;
+        app.workflow_steps.contains_key(id) && app.active_subagent_task(id).is_none()
+    })
 }
 
 /// What the live task that runs in session `id` is doing, if there is one.
