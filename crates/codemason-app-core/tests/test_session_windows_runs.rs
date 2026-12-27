@@ -141,11 +141,11 @@ async fn a_queue_of_waiting_wake_ups_does_not_keep_the_app_awake() {
     }
 }
 
-/// A turn can be over before the app has handled what it published. The queue
-/// waits for that: the late error would end the next turn.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_stopped_queue_waits_for_the_events_of_a_turn_that_is_over() {
-    let mut run = Box::pin(Run::new(Fault::Client, false)).await;
+/// Session `s` without a run, whose queue was left for something that is over, and
+/// whose turn `first` has ended with `fault` before the app has heard of it. `later`
+/// and `last` are in the queue.
+async fn ended_unheard(fault: Fault) -> Run {
+    let mut run = Box::pin(Run::new(fault, false)).await;
     run.app.session.is_processing = false;
     run.app.session.spec_impl_state = None;
     run.app.configured_provider = Some(ConfiguredProvider {
@@ -153,12 +153,12 @@ async fn a_stopped_queue_waits_for_the_events_of_a_turn_that_is_over() {
         name: "Scripted".to_string(),
         source: ProviderSource::Database,
     });
-    for text in ["first", "later"] {
+    for text in ["first", "later", "last"] {
         let entry = queued(text, MessageOrigin::User);
         run.app.session.input_queue.push_back(entry);
     }
     run.app.advance_input_queue().await;
-    assert_eq!(queue(&run), ["later"], "the first one was sent");
+    assert_eq!(queue(&run), ["later", "last"], "the first one was sent");
     run.app.session.queue_awaits_focus = true;
     let deadline = Instant::now() + Duration::from_secs(20);
     let is_over = |run: &Run| {
@@ -166,20 +166,75 @@ async fn a_stopped_queue_waits_for_the_events_of_a_turn_that_is_over() {
         flag.is_none_or(|flag| std::sync::Arc::strong_count(flag) == 1)
     };
     while !is_over(&run) {
-        assert!(Instant::now() < deadline, "the turn fails");
+        assert!(Instant::now() < deadline, "the turn ends");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    run.app.resume_queue_after_focus().await;
-    assert_eq!(queue(&run), ["later"], "its events were not handled yet");
+    run
+}
 
-    run.configure(Fault::AcpHangs);
-    let wait = Duration::from_millis(700);
-    while let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
-        run.app.handle_event(event.expect("an event")).await;
+/// A turn can be over before the app has handled what it published. The queue
+/// waits for that: the late error or end would end the next turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_queue_waits_for_the_events_of_a_turn_that_is_over() {
+    let mut wrong = Vec::new();
+    for fault in [Fault::Client, Fault::Steps, Fault::Length, Fault::None] {
+        let mut run = ended_unheard(fault).await;
         run.app.resume_queue_after_focus().await;
+        let unheard = ["later", "last"];
+        assert_eq!(queue(&run), unheard, "{fault:?}: not handled yet");
+
+        run.configure(Fault::AcpHangs);
+        let wait = Duration::from_millis(700);
+        while let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
+            run.app.handle_event(event.expect("an event")).await;
+            run.app.resume_queue_after_focus().await;
+        }
+        if queue(&run) != ["last"] || run.view().cancel_flag.is_none() {
+            let has_flag = run.view().cancel_flag.is_some();
+            wrong.push(format!(
+                "{fault:?}: queued {:?}, Stop: {has_flag}",
+                queue(&run)
+            ));
+        }
     }
-    assert!(queue(&run).is_empty(), "the queue went on");
-    assert!(run.view().cancel_flag.is_some(), "Stop reaches the turn");
+    assert!(wrong.is_empty(), "one turn at a time: {wrong:#?}");
+}
+
+/// Stop was pressed while that turn ran. Its late error is no failure then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_is_over_unheard_stays_stopped() {
+    let mut run = ended_unheard(Fault::Client).await;
+    let flag = run.view().cancel_flag.as_ref().expect("a turn");
+    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    run.app.resume_queue_after_focus().await;
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(20), run.bus.recv());
+        let event = event.await.expect("its error").expect("an event");
+        let is_error = matches!(event, Event::AgentError { .. });
+        run.app.handle_event(event).await;
+        if is_error {
+            break;
+        }
+    }
+    assert!(run.view().agent_halted, "the user stopped it");
+}
+
+/// The queue waits one pass for a turn that is over, and one for the next such
+/// turn: the wait for the first is not taken for that of the second.
+#[tokio::test]
+async fn a_stopped_queue_waits_one_pass_for_each_turn() {
+    let mut run = paused(&["later"]).await;
+    run.app.session.spec_impl_state = None;
+    run.app.session.input_queue.pop_front();
+    run.app.session.queue_awaits_focus = true;
+    for turn in ["first", "second"] {
+        // Nobody else holds it, so the turn is over.
+        run.app.session.cancel_flag = Some(std::sync::Arc::default());
+        run.app.resume_queue_after_focus().await;
+        assert_eq!(queue(&run), ["later"], "{turn}");
+    }
+    run.app.resume_queue_after_focus().await;
+    assert!(queue(&run).is_empty(), "nothing came of it");
 }
 
 /// The user was told of the error of a turn when it came. That the turn has ended

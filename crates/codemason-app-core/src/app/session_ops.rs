@@ -4118,14 +4118,22 @@ impl App {
     ///
     /// A turn that is over without a start may only not have been heard of yet: its
     /// error would count for the next turn. So the queue goes on one pass later, when
-    /// what the turn has published is handled. One whose prompt could not be stored
-    /// has published nothing.
+    /// what the turn has published is handled. Until then the turn keeps its flag,
+    /// which tells its error and its end from those of the next one, and whether it
+    /// was stopped. One whose prompt could not be stored has published nothing.
     pub async fn resume_queue_after_focus(&mut self) {
         if !self.session.queue_awaits_focus || self.session.is_turn_dispatched() {
             return;
         }
-        if !self.session.is_processing && self.session.cancel_flag.take().is_some() {
-            return;
+        if !self.session.is_processing
+            && let Some(flag) = self.session.cancel_flag.as_ref()
+        {
+            let flag = Arc::downgrade(flag);
+            if !self.session.unheard_turn.ptr_eq(&flag) {
+                self.session.unheard_turn = flag;
+                return;
+            }
+            self.session.cancel_flag = None;
         }
         self.advance_input_queue().await;
     }

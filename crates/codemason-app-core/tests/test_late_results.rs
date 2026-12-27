@@ -1528,14 +1528,9 @@ async fn a_stopped_queue_waits_for_the_turn_of_autopilot() {
                 .await;
             }
             None => {
-                // An error ends a turn only once its task has let go of the flag.
-                let deadline = Instant::now() + Duration::from_secs(20);
-                let flag = app.session.cancel_flag.clone().expect("a turn");
-                while std::sync::Arc::strong_count(&flag) > 2 {
-                    assert!(Instant::now() < deadline, "the task ends");
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-                drop(flag);
+                // An error ends a turn only once its task has let go of the flag. The
+                // real one tries again for a while, so nobody holds this flag.
+                app.session.cancel_flag = Some(std::sync::Arc::default());
                 agent_error(&mut app, &a, "no answer").await;
             }
         }

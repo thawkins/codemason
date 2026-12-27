@@ -22,8 +22,8 @@
 //! selected agent and teammate).
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 
 use codemason_agent::agent::AgentInfo;
 use codemason_agent::event::CutOff;
@@ -472,6 +472,11 @@ pub struct SessionView {
     pub(crate) failed_message: Option<String>,
     /// What an `AgentError` meant for the turn it came in.
     pub(crate) turn_error: TurnError,
+    /// The `cancel_flag` of the turn that the queue has waited one pass for, because
+    /// its task was over and nothing had been heard of it. A flag and not a `bool`,
+    /// so that it says nothing about any other turn, and weak, as a turn runs while
+    /// anyone but the session holds its flag.
+    pub(super) unheard_turn: Weak<AtomicBool>,
     /// The message whose `MessageEnd` will close a turn that was cut off, and
     /// what cut it off.
     pub(crate) cut_off_message: Option<(String, CutOff)>,
@@ -690,6 +695,7 @@ impl SessionView {
             turn_failed: false,
             failed_message: None,
             turn_error: TurnError::None,
+            unheard_turn: Weak::new(),
             cut_off_message: None,
             cut_off: false,
             directory: std::path::PathBuf::new(),
