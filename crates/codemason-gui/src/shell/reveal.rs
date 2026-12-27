@@ -17,7 +17,6 @@ use codemason_app_core::sessions_sidebar_state;
 use egui::ViewportId;
 
 use super::Shell;
-use super::main_requests::MainCall;
 use crate::dialogs;
 use crate::panel_windows::WindowKey;
 
@@ -69,8 +68,6 @@ impl Shell {
         self.follow_transcript_request(ctx);
         self.windows.raise_main(ctx);
         if ctx.viewport_id() != ViewportId::ROOT {
-            // Once, also when it is not drawn for a while.
-            self.main_call_state = MainCall::Raised;
             // What was typed there until its next frame is for the session before.
             self.drops_input |= self.app.session.session_id != selected;
         }

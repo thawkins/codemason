@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use codemason_app_core::message_blocks::SpecTaskRow;
 use codemason_app_core::session_map::{
-    MapAgent, MapEvent, MapProject, MapRequest, MapSession, Snapshot,
+    MapAgent, MapEvent, MapProject, MapRequest, MapSession, RequestStatus, Snapshot, SpecRunState,
+    Waiting, needs_answer,
 };
 use codemason_storage::RunKind;
 use egui::{
@@ -21,12 +22,12 @@ use egui::{
 };
 
 use super::Moment;
-use super::layout::{CardId, LANE_PADDING, Line, LineKind, MapLayout};
+use super::layout::{CardId, LANE_PADDING, Line, LineKind, MapLayout, has_answer};
 use super::tooltip::run_tooltip;
 use super::view::{Slide, View, between};
 use super::words::{self, Run, State};
 use crate::icons::Icon;
-use crate::material::map_card::{MapCard, MapTone, map_card};
+use crate::material::map_card::{MapCard, MapCardResponse, MapTone, map_card};
 use crate::material::run_card::{RunAction, RunCard, run_card};
 use crate::material::{elided_galley, label_font, one_line, text_galley};
 use crate::metrics::{radius, text_size};
@@ -75,6 +76,8 @@ pub(super) enum MapAction {
     Acknowledge(RunKind, String),
     /// Asks what the ended spec run of this session covers.
     Coverage { session_id: String, spec_id: String },
+    /// Goes to this session, or for that of an agent to where it is answered.
+    Reveal(String),
 }
 
 /// An event that is drawn on the map.
@@ -435,7 +438,8 @@ impl Content<'_> {
             let rect = self.at(&id, *place);
             let pulse = self.pulse(ui, rect, tone, true);
             let palette = self.palette;
-            self.card(ui, &id, |ui| {
+            let action = needs_answer(session.work).then_some(ANSWER);
+            let is_pressed = self.card(ui, &id, |ui| {
                 let card = MapCard {
                     title: &session.title,
                     detail: session.branch.as_deref().unwrap_or_default(),
@@ -444,15 +448,19 @@ impl Content<'_> {
                     tone,
                     is_small: false,
                     is_round: false,
-                    action: None,
+                    is_pressable: true,
+                    action,
                 };
-                ((), vec![map_card(ui, palette, rect, &card, pulse).card])
+                pressed(map_card(ui, palette, rect, &card, pulse))
             });
+            if is_pressed {
+                self.action = Some(MapAction::Reveal(session.id.clone()));
+            }
         }
         if let Some(run) = &session.loop_run {
             let words = words::loop_words(run, session.work);
             let id = CardId::Loop(session.id.clone());
-            let pressed = self.run(ui, places, &id, &words, &[]);
+            let pressed = self.run(ui, places, &id, &words, &[], false);
             if pressed == Some(ACKNOWLEDGED) {
                 let id = session.id.clone();
                 self.action = Some(MapAction::Acknowledge(RunKind::Loop, id));
@@ -461,10 +469,12 @@ impl Content<'_> {
         if let Some(run) = &session.spec_run {
             let words = words::spec_words(run, session.work);
             let id = CardId::Spec(session.id.clone());
-            let pressed = self.run(ui, places, &id, &words, &run.tasks);
+            let is_paused = run.state == SpecRunState::Paused;
+            let pressed = self.run(ui, places, &id, &words, &run.tasks, is_paused);
             let session_id = session.id.clone();
             self.action = match pressed {
                 Some(ACKNOWLEDGED) => Some(MapAction::Acknowledge(RunKind::Spec, session_id)),
+                Some(OPEN_SESSION) => Some(MapAction::Reveal(session_id)),
                 Some(_) => Some(MapAction::Coverage {
                     session_id,
                     spec_id: run.spec_id.clone(),
@@ -477,7 +487,8 @@ impl Content<'_> {
         }
     }
 
-    /// Draw the card of a run, with the `tasks` of a spec in its tooltip.
+    /// Draw the card of a run, with the `tasks` of a spec in its tooltip. One that
+    /// `is_paused` waits for the person in its session.
     /// Returns the label of the button that was pressed.
     fn run(
         &mut self,
@@ -486,6 +497,7 @@ impl Content<'_> {
         id: &CardId,
         run: &Run,
         tasks: &[SpecTaskRow],
+        is_paused: bool,
     ) -> Option<&'static str> {
         let rect = self.at(id, *places.get(id)?);
         let pulse = self.pulse(ui, rect, run.tone, false);
@@ -499,7 +511,13 @@ impl Content<'_> {
             icon: Some(Icon::Check),
             is_outlined: false,
         };
+        let open = RunAction {
+            label: OPEN_SESSION,
+            icon: Some(Icon::ChevronRight),
+            is_outlined: false,
+        };
         let actions: &[RunAction<'static>] = match id {
+            CardId::Spec(_) if is_paused => &[open],
             CardId::Spec(_) if run.has_ended => &[coverage, acknowledged],
             CardId::Loop(_) if run.has_ended => &[acknowledged],
             CardId::Spec(_)
@@ -540,7 +558,8 @@ impl Content<'_> {
         let rect = self.at(&id, *place);
         let pulse = self.pulse(ui, rect, tone, false);
         let palette = self.palette;
-        self.card(ui, &id, |ui| {
+        let action = has_answer(agent).then_some(ANSWER);
+        let is_pressed = self.card(ui, &id, |ui| {
             let card = MapCard {
                 title: &agent.name,
                 detail: "",
@@ -549,13 +568,18 @@ impl Content<'_> {
                 tone,
                 is_small: true,
                 is_round: false,
-                action: None,
+                is_pressable: agent.session_id.is_some(),
+                action,
             };
-            ((), vec![map_card(ui, palette, rect, &card, pulse).card])
+            pressed(map_card(ui, palette, rect, &card, pulse))
         });
+        if let Some(session_id) = agent.session_id.as_ref().filter(|_| is_pressed) {
+            self.action = Some(MapAction::Reveal(session_id.clone()));
+        }
     }
 
-    /// Draw the card of `request`, which opens it in the browser.
+    /// Draw the card of `request`, which opens it in the browser. While Auto-fix is
+    /// paused on it, a button leads to the session where it is resumed.
     fn request(
         &mut self,
         ui: &mut egui::Ui,
@@ -570,7 +594,8 @@ impl Content<'_> {
         let rect = self.at(&id, *place);
         let pulse = self.pulse(ui, rect, tone, false);
         let palette = self.palette;
-        let card = self.card(ui, &id, |ui| {
+        let is_paused = request.status == RequestStatus::AutofixPaused;
+        let (card, button) = self.card(ui, &id, |ui| {
             let title = format!("#{} {}", request.key.2, request.title);
             let card = MapCard {
                 title: &title,
@@ -580,13 +605,23 @@ impl Content<'_> {
                 tone,
                 is_small: false,
                 is_round: true,
-                action: None,
+                is_pressable: true,
+                action: is_paused.then_some(OPEN_SESSION),
             };
-            let card = map_card(ui, palette, rect, &card, pulse).card;
-            (card.clone(), vec![card])
+            let drawn = map_card(ui, palette, rect, &card, pulse);
+            let controls = [Some(drawn.card.clone()), drawn.action.clone()];
+            let controls = controls.into_iter().flatten().collect();
+            ((drawn.card, drawn.action), controls)
         });
         if card.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             self.action = Some(MapAction::Open(request.url.clone()));
+        }
+        if button.is_some_and(|button| button.clicked()) {
+            let mut waits = self.snapshot.waiting.iter();
+            let wait = waits
+                .find(|wait| matches!(wait, Waiting::Request { key, .. } if *key == request.key));
+            let session = wait.map_or(request.owner.as_str(), Waiting::session_id);
+            self.action = Some(MapAction::Reveal(session.to_string()));
         }
     }
 
@@ -659,11 +694,29 @@ impl Content<'_> {
     }
 }
 
+/// The label of the button that leads to a question.
+const ANSWER: &str = "Answer";
+
+/// The label of the button that leads to the session where something is resumed.
+const OPEN_SESSION: &str = "Open session";
+
 /// The label of the button that takes the card of an ended run away.
 const ACKNOWLEDGED: &str = "Acknowledged";
 
 /// The label of the button that shows what an ended spec run covers.
 const CHECK_COVERAGE: &str = "Check coverage";
+
+/// Whether the card of a session or an agent was pressed, or its button, which leads
+/// to the same place; with the two for the keyboard.
+fn pressed(drawn: MapCardResponse) -> (bool, Vec<Response>) {
+    let card = if drawn.card.sense.senses_click() {
+        drawn.card.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        drawn.card
+    };
+    let controls: Vec<Response> = std::iter::once(card).chain(drawn.action).collect();
+    (controls.iter().any(Response::clicked), controls)
+}
 
 /// Draw an outline around a card that something has just happened to.
 fn outline(ui: &egui::Ui, card: Rect, corner: u8, colour: Color32) {

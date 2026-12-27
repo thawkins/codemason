@@ -7,6 +7,7 @@
 //!
 //! Dependencies: the parent module for the map's state, and the App's open sessions.
 
+use super::{ClockKey, Waiting};
 use crate::app::{App, SessionView};
 
 /// Whether `view` holds a permission request or a question of session `id`.
@@ -59,6 +60,29 @@ impl App {
         self.subagent_open_ancestor(id)
             .or_else(|| self.session_with_member(id))
             .unwrap_or_else(|| id.to_string())
+    }
+
+    /// Asks the frontend to show what waits next on the map as last read: the longest
+    /// wait first, then the one after the last one this went to, and the first again
+    /// after the last. When that one waits no more, it goes on where it was.
+    pub fn reveal_next_waiting(&mut self) {
+        let Some(map) = self.session_map.snapshot.clone() else {
+            return;
+        };
+        let waiting = &map.waiting;
+        let place = |gone: &Waiting| {
+            let key = ClockKey::from(gone);
+            waiting.iter().position(|it| ClockKey::from(it) == key)
+        };
+        // What waited before the last one is before the next one too.
+        let last = self.session_map.gone_to.iter().rev().find_map(place);
+        let next = last.map_or(0, |at| (at + 1) % waiting.len());
+        let Some(wait) = waiting.get(next) else {
+            return;
+        };
+        self.session_map.gone_to = waiting[..=next].to_vec();
+        let session = self.answering_session(wait.session_id());
+        self.request_reveal(&session);
     }
 
     /// The open session that shows the team in which the session `id` works.

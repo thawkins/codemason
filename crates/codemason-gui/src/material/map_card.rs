@@ -45,6 +45,9 @@ const SMALL_STATE_SHARE: f32 = 0.65;
 pub(super) const BUTTON_HEIGHT: f32 = 28.0;
 const SMALL_BUTTON_HEIGHT: f32 = 22.0;
 
+/// Height of a button in a toolbar, in points.
+const TOOLBAR_BUTTON_HEIGHT: f32 = 36.0;
+
 /// How far a button hangs over the bottom of its card: less than the room to the
 /// card below.
 const BUTTON_OVERHANG: f32 = 11.0;
@@ -132,6 +135,8 @@ pub struct MapCard<'a> {
     pub is_small: bool,
     /// Whether it stands for a request: rounder, on a darker fill, and a button.
     pub is_round: bool,
+    /// Whether the card itself can be pressed; one of a request always can.
+    pub is_pressable: bool,
     /// The label of its button.
     pub action: Option<&'a str>,
 }
@@ -161,7 +166,7 @@ pub struct MapCardResponse {
 /// # Returns
 ///
 /// The card's response, named `title, state`, and its button's, named
-/// `action title`. Both take the keyboard; only a round card can be pressed.
+/// `action title`. Both take the keyboard.
 pub fn map_card(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -169,7 +174,7 @@ pub fn map_card(
     card: &MapCard<'_>,
     pulse: f32,
 ) -> MapCardResponse {
-    let (sense, role) = if card.is_round {
+    let (sense, role) = if card.is_round || card.is_pressable {
         (Sense::click(), Role::Button)
     } else {
         (Sense::focusable_noninteractive(), Role::Group)
@@ -182,7 +187,11 @@ pub fn map_card(
             label,
             icon: Some(Icon::ChevronRight),
             is_outlined: false,
-            is_small: card.is_small,
+            size: if card.is_small {
+                PillSize::Small
+            } else {
+                PillSize::Card
+            },
         };
         let place = if card.is_small {
             let size = button.size(ui);
@@ -194,8 +203,8 @@ pub fn map_card(
         (button, place)
     });
     if ui.is_rect_visible(rect.expand(GLOW.1)) {
-        let right = button.map_or(f32::INFINITY, |(_, place)| place.left());
-        paint(ui, palette, &response, card, pulse, right);
+        let below = button.map_or(f32::INFINITY, |(_, place)| place.top());
+        paint(ui, palette, &response, card, pulse, below);
     }
     let action = button.map(|(button, place)| button.show(ui, palette, place, card.title));
     MapCardResponse {
@@ -204,8 +213,8 @@ pub fn map_card(
     }
 }
 
-/// Paint the surface, the icon and the lines of `card`, whose button starts at
-/// `button`.
+/// Paint the surface, the icon and the lines of `card`. The lines of one that is not
+/// small end above `button`, the top of its button, so that none has to be cut short.
 fn paint(
     ui: &egui::Ui,
     palette: &Palette,
@@ -290,24 +299,27 @@ fn paint(
                 muted,
             ));
         }
-        let room = width.min(button - GAP - left);
-        lines.push((elided_galley(ui, card.state, small, ink, room), ink));
-        paint_lines(ui, pos2(left, rect.center().y), lines);
+        lines.push((elided_galley(ui, card.state, small, ink, width), ink));
+        paint_lines(ui, pos2(left, rect.center().y), button, lines);
     }
     paint_focus_ring(ui, response, corner, palette);
 }
 
 /// Paint `lines` below each other, their left edge at `at` and their middle at
-/// its height.
-fn paint_lines(ui: &egui::Ui, at: Pos2, lines: Vec<(Arc<Galley>, Color32)>) {
+/// its height, or higher if they would reach below `bottom`.
+fn paint_lines(ui: &egui::Ui, at: Pos2, bottom: f32, lines: Vec<(Arc<Galley>, Color32)>) {
     let height: f32 = lines.iter().map(|(line, _)| line.size().y + LINE_GAP).sum();
-    let mut y = at.y - (height - LINE_GAP) / 2.0;
+    let height = height - LINE_GAP;
+    let mut y = (at.y - height / 2.0).min(bottom - LINE_CLEARANCE - height);
     for (line, colour) in lines {
         let below = y + line.size().y + LINE_GAP;
         ui.painter().galley(pos2(at.x, y), line, colour);
         y = below;
     }
 }
+
+/// The least room between the last line of a card and its button.
+const LINE_CLEARANCE: f32 = 1.0;
 
 /// Room between two lines of a card, in points.
 const LINE_GAP: f32 = 2.0;
@@ -345,6 +357,56 @@ pub(super) fn paint_icon(
         .add(shape.with_angle_and_anchor(turn * TAU, Align2::CENTER_CENTER));
 }
 
+/// The label of [`waiting_button`] as a button.
+const fn waiting_pill(label: &str) -> PillButton<'_> {
+    PillButton {
+        label,
+        icon: Some(Icon::ChevronRight),
+        is_outlined: false,
+        size: PillSize::Toolbar,
+    }
+}
+
+/// The room that [`waiting_button`] takes, in points.
+///
+/// # Arguments
+///
+/// * `ui` - for the fonts.
+/// * `label` - its label.
+#[must_use]
+pub fn waiting_button_size(ui: &egui::Ui, label: &str) -> Vec2 {
+    waiting_pill(label).size(ui)
+}
+
+/// Draw a button that leads to what waits for the person, in the colour of
+/// [`MapTone::Waiting`], where the layout of `ui` puts it.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in, such as a toolbar.
+/// * `palette` - the colours.
+/// * `label` - what it says, which is also its accessible name.
+///
+/// # Returns
+///
+/// Its response.
+pub fn waiting_button(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
+    let button = waiting_pill(label);
+    let (_, rect) = ui.allocate_space(button.size(ui));
+    button.show(ui, palette, rect, "")
+}
+
+/// Where a [`PillButton`] is, which decides how large it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PillSize {
+    /// Beside a small card.
+    Small,
+    /// Over the edge of a card.
+    Card,
+    /// In a row with other controls.
+    Toolbar,
+}
+
 /// The button of a card on the map.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PillButton<'a> {
@@ -353,25 +415,33 @@ pub(super) struct PillButton<'a> {
     pub(super) icon: Option<Icon>,
     /// Whether it is the less important one.
     pub(super) is_outlined: bool,
-    pub(super) is_small: bool,
+    pub(super) size: PillSize,
 }
 
 impl PillButton<'_> {
     /// Its height, in points.
     const fn height(self) -> f32 {
-        if self.is_small {
-            SMALL_BUTTON_HEIGHT
-        } else {
-            BUTTON_HEIGHT
+        match self.size {
+            PillSize::Small => SMALL_BUTTON_HEIGHT,
+            PillSize::Card => BUTTON_HEIGHT,
+            PillSize::Toolbar => TOOLBAR_BUTTON_HEIGHT,
+        }
+    }
+
+    /// What it has at each side beyond the padding of a card's button.
+    const fn side_room(self) -> f32 {
+        match self.size {
+            PillSize::Small | PillSize::Card => 0.0,
+            PillSize::Toolbar => 4.0,
         }
     }
 
     /// Its label in `colour`.
     fn galley(self, ui: &egui::Ui, colour: Color32) -> Arc<Galley> {
-        let size = if self.is_small {
-            text_size::SMALL
-        } else {
-            text_size::BODY - 1.0
+        let size = match self.size {
+            PillSize::Small => text_size::SMALL,
+            PillSize::Card => text_size::BODY - 1.0,
+            PillSize::Toolbar => text_size::BODY,
         };
         text_galley(ui, self.label, label_font(ui.ctx(), size), colour)
     }
@@ -380,12 +450,13 @@ impl PillButton<'_> {
     fn size(self, ui: &egui::Ui) -> Vec2 {
         // Measuring only: no pixel is painted, so no colour is needed.
         let label = self.galley(ui, Color32::TRANSPARENT).size().x;
+        let side = self.side_room();
         let end = if self.icon.is_some() {
             BUTTON_ICON_ROOM + BUTTON_ICON_SIZE + BUTTON_ICON_END
         } else {
             BUTTON_PADDING
         };
-        vec2(BUTTON_PADDING + label + end, self.height())
+        vec2(side + BUTTON_PADDING + label + end + side, self.height())
     }
 
     /// Its place over the bottom edge of `card`, left of `right`.
@@ -404,7 +475,8 @@ impl PillButton<'_> {
     ) -> Response {
         let response = ui.allocate_rect(rect, Sense::click());
         let name = format!("{} {subject}", self.label);
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &name));
+        let name = name.trim_end();
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
         if !ui.is_rect_visible(rect) {
             return response;
         }
@@ -425,12 +497,13 @@ impl PillButton<'_> {
         paint_state_layer(ui, &response, corner, ink);
         let label = self.galley(ui, ink);
         let at = pos2(
-            rect.left() + BUTTON_PADDING,
+            rect.left() + self.side_room() + BUTTON_PADDING,
             rect.center().y - label.size().y / 2.0,
         );
         ui.painter().galley(at, label, ink);
         if let Some(icon) = self.icon {
-            let centre = rect.right_center() - vec2(BUTTON_ICON_END + BUTTON_ICON_SIZE / 2.0, 0.0);
+            let end = self.side_room() + BUTTON_ICON_END;
+            let centre = rect.right_center() - vec2(end + BUTTON_ICON_SIZE / 2.0, 0.0);
             paint_icon(ui, icon, centre, BUTTON_ICON_SIZE, ink, 0.0);
         }
         paint_focus_ring(ui, &response, corner, palette);

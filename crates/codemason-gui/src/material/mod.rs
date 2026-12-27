@@ -89,7 +89,7 @@ pub const DISABLED_CONTENT_OPACITY: f32 = 0.38;
 pub const DISABLED_CONTAINER_OPACITY: f32 = 0.12;
 
 /// Width of the focus ring, in points.
-const FOCUS_RING_WIDTH: f32 = 3.0;
+pub(crate) const FOCUS_RING_WIDTH: f32 = 3.0;
 
 /// Gap between a component and its focus ring, in points.
 const FOCUS_RING_GAP: f32 = 2.0;

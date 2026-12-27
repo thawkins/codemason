@@ -1192,6 +1192,14 @@ async fn a_hundred_sessions_draw_in_time() {
             if n % 10 == 0 {
                 s.loop_run = Some(a_loop(None));
             }
+            // Some wait, and have buttons.
+            if n % 10 == 5 {
+                s.work = Work::NeedsPermission;
+                s.agents[0].work = Work::NeedsAnswer;
+            }
+            for agent in &mut s.agents {
+                agent.session_id = Some(format!("{}{n}", agent.name));
+            }
             s
         });
         let requests = (0..100).map(|n| {
@@ -1199,9 +1207,14 @@ async fn a_hundred_sessions_draw_in_time() {
             if n % 5 == 4 {
                 r.waits_for = vec![key(n - 2)];
             }
+            if n % 10 == 3 {
+                r.status = RequestStatus::AutofixPaused;
+            }
             r
         });
-        map(sessions.collect(), requests.collect())
+        let mut map = map(sessions.collect(), requests.collect());
+        map.counts.needs_you = 30;
+        map
     };
     let (_temp, mut app) = app_with(&[]);
     app.session_map.snapshot = Some(Arc::new(scene()));

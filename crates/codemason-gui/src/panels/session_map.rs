@@ -5,7 +5,8 @@
 //! `Events` strip and a legend. It reads the sessions at the chosen rate through
 //! `App::update_session_map`, and nothing else reads while it draws. It asks for
 //! a frame 30 times a second while something moves, else for the next update
-//! only.
+//! only. A press on a session, an agent, an event or what waits only asks to go to
+//! its session (`App::request_reveal`); the shell does it, which knows the windows.
 //!
 //! - [`layout`] turns a snapshot into the rectangles and lines of the map.
 //! - [`words`] says what the cards say.
@@ -21,7 +22,8 @@ use codemason_app_core::app::App;
 use codemason_app_core::session_map::{Counts, Filters, Snapshot, UPDATE_RATES};
 use codemason_storage::RunKind;
 use egui::{
-    Align, Frame, Id, Layout, Margin, Panel, Role, Sense, Stroke, ViewportId, WidgetInfo, vec2,
+    Align, CornerRadius, CursorIcon, Frame, Id, Layout, Margin, Panel, Role, Sense, Stroke,
+    StrokeKind, ViewportId, WidgetInfo, vec2,
 };
 
 use crate::dialogs::spec_coverage;
@@ -30,9 +32,13 @@ use crate::icons::Icon;
 use crate::material::button::{ButtonKind, button};
 use crate::material::chip::{self, ChipKind, chip};
 use crate::material::icon_button::{IconButtonKind, icon_button};
+use crate::material::map_card::{waiting_button, waiting_button_size};
 use crate::material::select::select_sized;
 use crate::material::text_field;
-use crate::material::{elided_galley, label_large, motion_time, one_line, text_galley};
+use crate::material::{
+    FOCUS_RING_WIDTH, elided_galley, label_large, motion_time, one_line, paint_state_layer,
+    text_galley,
+};
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 use crate::panels::{empty_state, keyboard_owner};
@@ -174,7 +180,10 @@ pub fn session_map_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         panel.show_separator_line(false).frame(Frame::NONE)
     };
     bare("codemason_session_map_footer").show(ui, |ui| footer(ui, app, palette, &moment));
-    bare("codemason_session_map_events").show(ui, |ui| strip(ui, app, palette, &moment));
+    let told = bare("codemason_session_map_events").show(ui, |ui| strip(ui, app, palette, &moment));
+    if let Some(session_id) = told.inner {
+        act(ui.ctx(), app, MapAction::Reveal(session_id), now);
+    }
     if let Some(map) = app.session_map.snapshot.clone() {
         if map.projects.is_empty() {
             nothing(ui, app, palette, &map, now);
@@ -214,6 +223,10 @@ fn act(ctx: &egui::Context, app: &mut App, action: MapAction, now: Instant) {
             let report = app.spec_coverage_report(&session_id);
             spec_coverage::open(ctx, &spec_id, report);
         }
+        MapAction::Reveal(session_id) => {
+            let answering = app.answering_session(&session_id);
+            app.request_reveal(&answering);
+        }
     }
 }
 
@@ -245,7 +258,8 @@ fn new_events(ctx: &egui::Context, app: &App, moment: &Moment) -> Vec<ShownEvent
     shown
 }
 
-/// Draw the filters and the controls. Returns whether `Fit` was pressed.
+/// Draw the filters and the controls, in as many rows as they need. Returns whether
+/// `Fit` was pressed.
 fn toolbar(
     ui: &mut egui::Ui,
     app: &mut App,
@@ -255,13 +269,18 @@ fn toolbar(
 ) -> bool {
     ui.add_space(space::SM);
     let width = ui.available_width();
-    let fit = if width >= CHIPS_WIDTH + CONTROLS_WIDTH {
+    let next = (counts.needs_you > 0).then(|| format!("Go to next waiting ({})", counts.needs_you));
+    let next_width = next.as_ref().map_or(0.0, |label| {
+        waiting_button_size(ui, label).x + ui.spacing().item_spacing.x
+    });
+    let controls_width = CONTROLS_WIDTH + next_width;
+    let fit = if width >= CHIPS_WIDTH + controls_width {
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
-                vec2(width - CONTROLS_WIDTH, 0.0),
+                vec2(width - controls_width, 0.0),
                 Layout::top_down(Align::Min),
                 |ui| {
-                    ui.set_width(width - CONTROLS_WIDTH);
+                    ui.set_width(width - controls_width);
                     // Level with the controls, which are higher.
                     ui.add_space((text_field::HEIGHT - chip::HEIGHT) / 2.0);
                     chips(ui, app, palette, counts, now);
@@ -270,9 +289,12 @@ fn toolbar(
             let right = Layout::right_to_left(Align::Min);
             ui.with_layout(right, |ui| {
                 ui.allocate_ui_with_layout(
-                    vec2(CONTROLS_WIDTH - space::SM, text_field::HEIGHT),
+                    vec2(controls_width - space::SM, text_field::HEIGHT),
                     Layout::left_to_right(Align::Center),
-                    |ui| controls(ui, app, palette),
+                    |ui| {
+                        next_button(ui, app, palette, next.as_deref());
+                        controls(ui, app, palette)
+                    },
                 )
                 .inner
             })
@@ -284,8 +306,18 @@ fn toolbar(
         ui.add_space(space::SM);
         let row = vec2(width, text_field::HEIGHT);
         let centred = Layout::left_to_right(Align::Center);
-        ui.allocate_ui_with_layout(row, centred, |ui| controls(ui, app, palette))
-            .inner
+        let has_room = width >= controls_width;
+        if !has_room {
+            next_button(ui, app, palette, next.as_deref());
+            ui.add_space(space::SM);
+        }
+        ui.allocate_ui_with_layout(row, centred, |ui| {
+            if has_room {
+                next_button(ui, app, palette, next.as_deref());
+            }
+            controls(ui, app, palette)
+        })
+        .inner
     };
     ui.add_space(space::SM);
     fit
@@ -317,6 +349,18 @@ fn chips(ui: &mut egui::Ui, app: &mut App, palette: &Palette, counts: Counts, no
     });
     if filters != app.session_map.filters {
         app.filter_session_map(filters, now);
+    }
+}
+
+/// Draw the button with this `label` that goes to what waits next, if there is one.
+fn next_button(ui: &mut egui::Ui, app: &mut App, palette: &Palette, label: Option<&str>) {
+    let Some(label) = label else {
+        return;
+    };
+    let next = waiting_button(ui, palette, label);
+    keyboard_owner::register(ui.ctx(), next.id);
+    if next.clicked() {
+        app.reveal_next_waiting();
     }
 }
 
@@ -374,10 +418,12 @@ fn nothing(ui: &mut egui::Ui, app: &mut App, palette: &Palette, map: &Snapshot, 
     }
 }
 
-/// Draw the `Events` strip: the last events, newest first.
-fn strip(ui: &mut egui::Ui, app: &App, palette: &Palette, moment: &Moment) {
+/// Draw the `Events` strip: the last events, newest first. Returns the session of the
+/// line that was pressed.
+fn strip(ui: &mut egui::Ui, app: &App, palette: &Palette, moment: &Moment) -> Option<String> {
     let m3 = &palette.m3;
     let (ink, muted) = (rgb(m3.on_surface), rgb(m3.on_surface_variant));
+    let mut pressed = None;
     let frame = Frame::new()
         .outer_margin(Margin {
             top: space::SM as i8,
@@ -411,11 +457,27 @@ fn strip(ui: &mut egui::Ui, app: &App, palette: &Palette, moment: &Moment) {
                     }
                 }
                 let size = vec2(ui.available_width(), EVENT_ROW);
-                let (rect, row) = ui.allocate_exact_size(size, Sense::hover());
+                let (rect, row) = ui.allocate_exact_size(size, Sense::click());
+                let row = row.on_hover_cursor(CursorIcon::PointingHand);
+                keyboard_owner::register(ui.ctx(), row.id);
+                if row.gained_focus() {
+                    row.scroll_to_me(None);
+                }
+                if row.clicked() {
+                    pressed = Some(event.session_id.clone());
+                }
                 let name = format!("{time}, {subject}, {text}");
                 row.widget_info(|| WidgetInfo::labeled(Role::ListItem, true, &name));
                 if !ui.is_rect_visible(rect) {
                     continue;
+                }
+                let corner = CornerRadius::same(radius::SM);
+                paint_state_layer(ui, &row, corner, ink);
+                if row.has_focus() {
+                    // Inside, as the list cuts off what is around the line.
+                    let ring = Stroke::new(FOCUS_RING_WIDTH, rgb(m3.secondary));
+                    ui.painter()
+                        .rect_stroke(rect, corner, ring, StrokeKind::Inside);
                 }
                 let font = egui::FontId::proportional(text_size::BODY - 1.0);
                 let mut left = rect.left();
@@ -433,6 +495,7 @@ fn strip(ui: &mut egui::Ui, app: &App, palette: &Palette, moment: &Moment) {
             }
         });
     });
+    pressed
 }
 
 /// Draw the legend, and when the sessions and the requests were last read.

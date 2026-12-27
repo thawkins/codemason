@@ -13,7 +13,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use codemason_app_core::session_map::{MapProject, MapSession, Snapshot, SpecRunState, Work};
+use codemason_app_core::session_map::{
+    MapAgent, MapProject, MapSession, RequestStatus, Snapshot, SpecRunState, Work, needs_answer,
+};
 use codemason_storage::RequestKey;
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
@@ -23,6 +25,8 @@ pub const SESSION_CARD: Vec2 = vec2(250.0, 74.0);
 pub const RUN_CARD: Vec2 = vec2(400.0, 74.0);
 /// Size of an agent's card.
 pub const AGENT_CARD: Vec2 = vec2(222.0, 32.0);
+/// What the button of an agent that asks takes right of its card, with the gap.
+pub const ANSWER_ROOM: f32 = 90.0;
 /// Size of a request's card.
 pub const REQUEST_CARD: Vec2 = vec2(236.0, 74.0);
 /// How far a card stands right of the one it hangs below.
@@ -192,6 +196,12 @@ fn lines_above(project: &MapProject, session: &MapSession, known: &HashSet<&Requ
         .count()
 }
 
+/// Whether the card of `agent` has a button that leads to its question. An agent
+/// without a session has none, as there is nowhere to go.
+pub(super) const fn has_answer(agent: &MapAgent) -> bool {
+    agent.session_id.is_some() && needs_answer(agent.work)
+}
+
 /// Puts the cards of `project`, box number `lane`, into `placed` and `order`.
 /// `known` are the requests of all boxes.
 fn place_cards(
@@ -202,12 +212,12 @@ fn place_cards(
     order: &mut Vec<CardId>,
 ) -> Content {
     // Requests stand right of every agent card, however deep it is nested.
-    let deepest = project
-        .sessions
-        .iter()
-        .flat_map(|s| s.agents.iter().map(|a| a.depth.max(1)))
-        .max();
-    let agents_right = deepest.map_or(0.0, |depth| (depth as f32).mul_add(INDENT, AGENT_CARD.x));
+    // One that asks has a button beside it.
+    let agents = project.sessions.iter().flat_map(|s| &s.agents);
+    let agents_right = agents.fold(0.0_f32, |right, agent| {
+        let button = if has_answer(agent) { ANSWER_ROOM } else { 0.0 };
+        right.max((agent.depth.max(1) as f32).mul_add(INDENT, AGENT_CARD.x) + button)
+    });
     // Room for the trunk of the session's lines right of those cards.
     let request_x = (SESSION_CARD.x + OPENED_GAP).max(2.0f32.mul_add(STACK_GAP, agents_right));
 
@@ -280,6 +290,7 @@ fn place_cards(
         }
         block = (y - STACK_GAP + BLOCK_GAP).max(request_next);
     }
+    content.right = content.right.max(agents_right);
     content
 }
 
@@ -660,6 +671,14 @@ pub fn lay_out(snapshot: &Snapshot, columns: usize) -> MapLayout {
         origins: &origins,
     };
 
+    // The button of a paused request hangs over the middle of its lower edge.
+    let requests = snapshot.projects.iter().flat_map(|p| &p.requests);
+    let paused: HashSet<&RequestKey> = requests
+        .filter(|request| request.status == RequestStatus::AutofixPaused)
+        .map(|request| &request.key)
+        .collect();
+    let has_button = |id: &CardId| matches!(id, CardId::Request(key) if paused.contains(key));
+
     let mut above = HashMap::new();
     let lines: Vec<Line> = routes
         .into_iter()
@@ -673,10 +692,24 @@ pub fn lay_out(snapshot: &Snapshot, columns: usize) -> MapLayout {
                 }
                 Route::Straight => match link.kind {
                     LineKind::Opened => vec![start.right_center(), end.left_center()],
-                    _ if start.top() < end.top() => {
-                        vec![start.center_bottom(), end.center_top()]
+                    _ => {
+                        let is_down = start.top() < end.top();
+                        let (upper, card) = if is_down {
+                            (&link.from, start)
+                        } else {
+                            (&link.to, end)
+                        };
+                        let x = if has_button(upper) {
+                            card.left() + card.width() / 4.0
+                        } else {
+                            card.center().x
+                        };
+                        if is_down {
+                            vec![pos2(x, start.bottom()), pos2(x, end.top())]
+                        } else {
+                            vec![pos2(x, start.top()), pos2(x, end.bottom())]
+                        }
                     }
-                    _ => vec![start.center_top(), end.center_bottom()],
                 },
                 Route::Branch => {
                     let trunk = end.left() - TRUNK_INSET;

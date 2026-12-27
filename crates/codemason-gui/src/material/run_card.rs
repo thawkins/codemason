@@ -15,7 +15,7 @@ use egui::{
 };
 
 use super::feedback::{TRACK_HEIGHT, paint_progress_in};
-use super::map_card::{GAP, MapTone, PADDING, PillButton, button_places, paint_icon};
+use super::map_card::{GAP, MapTone, PADDING, PillButton, PillSize, button_places, paint_icon};
 use super::{elided_galley, label_font, one_line, paint_focus_ring};
 use crate::icons::Icon;
 use crate::metrics::{radius, text_size};
@@ -121,7 +121,7 @@ pub fn run_card(
             label: action.label,
             icon: action.icon,
             is_outlined: action.is_outlined,
-            is_small: false,
+            size: PillSize::Card,
         })
         .collect();
     let places = button_places(ui, rect, &buttons);

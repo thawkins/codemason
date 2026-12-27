@@ -316,6 +316,19 @@ pub enum Waiting {
     },
 }
 
+impl Waiting {
+    /// The session to go to for it, which can be that of an agent.
+    #[must_use]
+    pub fn session_id(&self) -> &str {
+        match self {
+            Self::Session { id } => id,
+            Self::SpecRun { session_id }
+            | Self::LoopEnd { session_id }
+            | Self::Request { session_id, .. } => session_id,
+        }
+    }
+}
+
 /// Which groups of sessions are shown; a session is shown while one of its
 /// groups is. A failed session is always shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -401,6 +414,9 @@ pub struct SessionMapState {
     wait_sources: Option<u64>,
     /// The session to show, until [`App::take_reveal_request`].
     reveal: Option<String>,
+    /// What waited when [`App::reveal_next_waiting`] was last asked, up to and with
+    /// what it went to.
+    gone_to: Vec<Waiting>,
 }
 
 impl SessionMapState {
@@ -964,7 +980,12 @@ fn map_agent(app: &App, row: &SidebarRow) -> Option<MapAgent> {
 }
 
 /// Whether `work` is a wait for the user's answer.
-const fn needs_answer(work: Work) -> bool {
+///
+/// # Arguments
+///
+/// * `work` - what a session or an agent is doing.
+#[must_use]
+pub const fn needs_answer(work: Work) -> bool {
     match work {
         Work::NeedsPermission | Work::NeedsAnswer | Work::NeedsPlan => true,
         Work::Working

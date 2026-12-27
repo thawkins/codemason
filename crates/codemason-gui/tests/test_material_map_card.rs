@@ -7,7 +7,9 @@ mod support_material;
 
 use codemason_app_core::theme_tokens::ThemeCatalog;
 use codemason_gui::icons::Icon;
-use codemason_gui::material::map_card::{MapCard, MapTone, map_card};
+use codemason_gui::material::map_card::{
+    MapCard, MapTone, map_card, waiting_button, waiting_button_size,
+};
 use codemason_gui::material::run_card::{Part, RunAction, RunCard, run_card};
 use codemason_gui::palette::Palette;
 use codemason_gui::theme::{AA_CONTRAST, contrast_ratio};
@@ -46,6 +48,7 @@ fn card(title: &str, tone: MapTone) -> MapCard<'_> {
         tone,
         is_small: false,
         is_round: false,
+        is_pressable: false,
         action: None,
     }
 }
@@ -112,6 +115,53 @@ fn test_material_map_card_names_its_parts() {
 }
 
 #[test]
+fn test_material_map_card_can_be_pressed() {
+    for (is_small, size) in [(false, LARGE), (true, SMALL)] {
+        let presses = std::rc::Rc::new(std::cell::Cell::new((0, 0)));
+        let seen = std::rc::Rc::clone(&presses);
+        let palette = support_material::palette();
+        let mut harness = support_material::builder().build_ui(move |ui| {
+            let card = MapCard {
+                is_small,
+                is_pressable: true,
+                action: Some("Answer"),
+                ..card("Fix it", MapTone::Waiting)
+            };
+            let drawn = map_card(ui, &palette, place(size), &card, 0.0);
+            let button = drawn.action.expect("a button");
+            let (on_card, on_button) = seen.get();
+            seen.set((
+                on_card + usize::from(drawn.card.clicked()),
+                on_button + usize::from(button.clicked()),
+            ));
+        });
+        let card = harness.get_by_role_and_label(Role::Button, "Fix it, a state");
+        card.click();
+        harness.run();
+        assert_eq!(presses.get(), (1, 0));
+        harness.get_by_label("Answer Fix it").click();
+        harness.run();
+        assert_eq!(presses.get(), (1, 1), "the button is over the card");
+    }
+}
+
+#[test]
+fn test_material_waiting_button_is_named_and_readable_in_every_theme() {
+    let catalog = ThemeCatalog::builtin();
+    for name in catalog.names() {
+        let palette = Palette::from_tokens(&catalog.get(name).expect("built-in"));
+        let fill = MapTone::Waiting.colour(&palette);
+        let harness = support_material::builder().build_ui(move |ui| {
+            let size = waiting_button_size(ui, "Go on (3)");
+            let button = waiting_button(ui, &palette, "Go on (3)");
+            assert_eq!(button.rect.size(), size);
+        });
+        harness.get_by_role_and_label(Role::Button, "Go on (3)");
+        assert_readable(&harness, fill, Rect::NOTHING, name);
+    }
+}
+
+#[test]
 fn test_material_map_card_text_is_readable_in_every_theme() {
     let catalog = ThemeCatalog::builtin();
     for name in catalog.names() {
@@ -169,6 +219,27 @@ fn test_material_map_card_long_text_stays_inside() {
         }
         assert_eq!(lines.len(), if is_small { 3 } else { 4 }, "icon and lines");
     }
+}
+
+/// The state is what the button is about.
+#[test]
+fn test_material_map_card_button_cuts_no_state_short() {
+    let palette = support_material::palette();
+    let harness = support_material::builder().build_ui(move |ui| {
+        let card = MapCard {
+            state: "needs you: permission, 12 min",
+            action: Some("Open session"),
+            ..card("Fix it", MapTone::Waiting)
+        };
+        map_card(ui, &palette, place(LARGE), &card, 0.0);
+    });
+    let texts = texts(&harness);
+    let state = texts.iter().find(|(text, ..)| text.starts_with("needs"));
+    let (text, _, at) = state.expect("the state");
+    assert_eq!(text, "needs you: permission, 12 min");
+    let button = harness.get_by_label("Open session Fix it").rect();
+    assert!(!button.intersects(*at), "{at:?} is under {button:?}");
+    assert!(place(LARGE).contains_rect(*at));
 }
 
 #[test]

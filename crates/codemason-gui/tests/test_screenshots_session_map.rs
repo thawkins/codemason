@@ -202,7 +202,10 @@ fn mockup() -> Snapshot {
         11,
     );
     guide.loop_run = Some(a_loop("every page builds without warnings", 12, None));
-    guide.agents = vec![agent("link checker", Work::NeedsAnswer, &[])];
+    guide.agents = vec![MapAgent {
+        session_id: Some("link checker".to_string()),
+        ..agent("link checker", Work::NeedsAnswer, &[])
+    }];
     let mut images = session("s8", "Shrink the images", "docs/images", Work::LoopEnded, 3);
     let end = LoopEnd {
         status: "completed".to_string(),
