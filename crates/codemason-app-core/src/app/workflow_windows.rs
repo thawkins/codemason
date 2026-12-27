@@ -115,7 +115,10 @@ impl AnyWorkflow<'_> {
 
     /// Whether nothing is open, asked or done in it, so that nothing is lost with it.
     fn is_empty(&self) -> bool {
-        self.editor.is_empty() && self.pane.action.is_none() && !self.pane.has_opened_run()
+        self.editor.is_empty()
+            && self.pane.action.is_none()
+            && self.pane.note.is_empty()
+            && !self.pane.has_opened_run()
     }
 
     /// Whether the workflow of a window can take its place in the main tab.

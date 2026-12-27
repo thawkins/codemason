@@ -406,6 +406,28 @@ async fn a_typed_note_in_the_main_tab_is_not_replaced() {
     }
 }
 
+/// Also when the window has found the run by itself.
+#[tokio::test]
+async fn a_typed_note_in_a_window_comes_back_with_it() {
+    let mut f = Fixture::new();
+    let run = f.start_and_park(&approvals(&["accept"])).await;
+    // The start has opened the run in the first one.
+    f.app.open_workflow_window();
+    let id = f.app.open_workflow_window();
+    f.finish(Some(id)).await;
+    within(&mut f.app, id, |app| app.workflow_side = WorkflowSide::Run);
+    f.finish(Some(id)).await;
+    within(&mut f.app, id, |app| {
+        assert_eq!(app.workflow_pane.selected_run.as_ref(), Some(&run));
+        app.workflow_pane.note = "looks good".to_string();
+    });
+
+    let closing = f.app.close_workflow_window(id);
+    assert_eq!(closing, WorkflowClosing::BackInMain);
+    assert_eq!(f.app.workflow_pane.note, "looks good");
+    assert_eq!(f.app.workflow_pane.selected_step(), Some("accept"));
+}
+
 #[tokio::test]
 async fn a_window_with_nothing_open_is_just_closed() {
     let mut f = Fixture::new();
