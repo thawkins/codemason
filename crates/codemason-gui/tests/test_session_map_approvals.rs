@@ -10,6 +10,7 @@ mod support;
 
 use std::time::{Duration, Instant};
 
+use codemason_agent::event::Event as AgentEvent;
 use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::Answer;
 use codemason_app_core::session_map::{MapApproval, MapSession, Work};
@@ -23,7 +24,7 @@ use craft_ui::docking::PanelState;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, ViewportId};
 use egui_kittest::kittest::Queryable;
-use rig::{Rig, open_sessions, press, rig, select, selected};
+use rig::{Rig, open_sessions, press, rig, select, selected, view};
 
 use crate::test_session_map_gui::session;
 
@@ -236,6 +237,56 @@ fn an_open_dialog_is_shown_instead_of_a_run() {
         assert_eq!(selected(&rig), Some(c), "{has_window}");
         assert_ne!(rig.state_of(PaneId::Workflow), PanelState::Front);
         assert!(rig.app().quit_confirm_open, "and it is still asked");
+    }
+}
+
+/// The request of a command is answered in the session, not in the workflow.
+#[test]
+fn the_request_of_a_command_leads_to_its_session() {
+    for has_window in [false, true] {
+        let (mut rig, [a, _, c]) = rig_with_map();
+        select(&mut rig, &a);
+        rig.open_flow();
+        let workflow = rig.tear_off_workflow();
+        select(&mut rig, &c);
+        let home = has_window.then(|| rig.tear_off_session(&a));
+        let update = |step: Option<&str>| AgentEvent::WorkflowRunUpdated {
+            session_id: a.clone(),
+            run_id: "run".to_string(),
+            run_session_id: "run-session".to_string(),
+            workflow: "flow".to_string(),
+            step_id: step.map(ToString::to_string),
+            step_session_id: step.map(|step| format!("{step}-session")),
+            status: "running".to_string(),
+            message: None,
+        };
+        for event in [
+            update(None),
+            update(Some("test")),
+            AgentEvent::PermissionRequested {
+                session_id: "test-session".to_string(),
+                request_id: "ask".to_string(),
+                permission: "bash".to_string(),
+                description: "Bash: echo hi".to_string(),
+                options: vec![],
+                tool_call: None,
+                timeout_secs: None,
+            },
+        ] {
+            rig.agent.send(event).expect("the window listens");
+        }
+        rig.step_until("the command asks", |app| app.session_map.needs_you() == 1);
+        read(&mut rig);
+        rig.click_in(MAP, "Answer First");
+        let main = usize::from(!has_window);
+        assert_eq!(raised(&rig, [&workflow]), (main, [0]), "{has_window}");
+        if let Some(home) = &home {
+            assert_eq!(rig.times_raised(viewport_id(home)), 1);
+            assert_eq!(selected(&rig), Some(c));
+        } else {
+            assert_eq!(selected(&rig), Some(a.clone()));
+        }
+        assert_eq!(view(&rig, &a, |view| view.permission_queue.len()), 1);
     }
 }
 

@@ -777,6 +777,10 @@ fn wait_sources(app: &App) -> Option<u64> {
     for task in &app.agents_history {
         (&task.child_session_id, &task.parent_session_id).hash(&mut hasher);
     }
+    // Whether a request is that of a command, for which its session waits.
+    for (step, (run, _)) in &app.workflow_steps {
+        (step, run).hash(&mut hasher);
+    }
     app.subagent_parents.len().hash(&mut hasher);
     app.sidebar.dismissed_leaders.len().hash(&mut hasher);
     for project in &app.sidebar.hidden {
@@ -1121,10 +1125,11 @@ fn waits_of(app: &App, id: &str, agents: &[MapAgent]) -> Vec<Waiting> {
         });
     }
     // A paused run whose session asks something goes on with the answer, so the
-    // person is sent there once, for the question. An ended one still waits.
+    // person is sent there once, for the question. The request of a workflow's command
+    // is another matter: the run waits after it too. An ended one still waits.
     let run_waits = spec_run(app, id).is_some_and(|run| match run.state {
         SpecRunState::Running => false,
-        SpecRunState::Paused => !asks,
+        SpecRunState::Paused => pending_kind(app, id).is_none(),
         SpecRunState::Stopped(_) | SpecRunState::Finished(_) => true,
     });
     if run_waits {

@@ -19,7 +19,7 @@ use codemason_app_core::sessions_sidebar_state::refresh_if_dirty;
 use codemason_storage::{NewWorkflowRun, WorkflowRunRow, WorkflowStepRow, WorkflowStepStatus};
 use serde_json::json;
 
-use crate::test_session_map::{ALL, fresh, question, session};
+use crate::test_session_map::{ALL, edit, fresh, question, run_spec, session};
 use crate::test_session_map_events::tick;
 
 #[path = "workflow_support/windows.rs"]
@@ -524,4 +524,46 @@ async fn a_command_that_runs_is_work_of_the_session() {
     let map = updated(&mut f.app);
     assert_eq!(session(&map, SESSION).work, Work::Working);
     assert_eq!(session(&map, SESSION).since, since);
+}
+
+/// The answer to a command lets that go on, and not the spec run of the same session.
+#[tokio::test]
+async fn a_paused_spec_run_waits_beside_the_request_of_a_command() {
+    let mut f = Fixture::new();
+    let folder = f.app.cwd_path.clone();
+    f.ask_in_a_window("one").await;
+    f.select_new_session_in(&folder);
+    let root = f.temp.path().to_path_buf();
+    run_spec(&mut f.app, SESSION, &root, false).await;
+    edit(&mut f.app, SESSION, |view| {
+        view.is_processing = false;
+        view.agent_halted = true;
+    });
+    let map = updated(&mut f.app);
+    assert_eq!(session(&map, SESSION).work, Work::NeedsPermission);
+    let session_id = SESSION.to_string();
+    assert!(map.waiting.contains(&Waiting::SpecRun { session_id }));
+    assert_eq!(map.waiting.len(), 2, "{:?}", map.waiting);
+
+    // A question of its own is answered in the run, so that waits once.
+    edit(&mut f.app, SESSION, |view| {
+        view.questions.push(question(SESSION))
+    });
+    assert_eq!(updated(&mut f.app).waiting.len(), 1);
+}
+
+/// Whether a request is that of a command decides for whom it waits.
+#[tokio::test]
+async fn a_step_that_comes_or_goes_is_counted_without_a_pass() {
+    let mut f = Fixture::new();
+    f.ask_in_a_window("one").await;
+    refresh_if_dirty(&mut f.app);
+    f.app.count_changed_waits();
+    assert_eq!(f.app.session_map.needs_you(), 1);
+    let steps = std::mem::take(&mut f.app.workflow_steps);
+    f.app.count_changed_waits();
+    assert_eq!(f.app.session_map.needs_you(), 0, "nobody knows whose it is");
+    f.app.workflow_steps = steps;
+    f.app.count_changed_waits();
+    assert_eq!(f.app.session_map.needs_you(), 1);
 }
