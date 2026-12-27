@@ -218,6 +218,10 @@ impl App {
             self.refresh_connector_statuses().await;
         }
 
+        // How much waits for the user is in the title of the map's tab. This is
+        // cheap while nothing changes, and a change must not wait for a pass.
+        self.count_changed_waits();
+
         // Flush dirty history to disk (non-blocking, debounced).
         self.flush_history_if_due();
     }

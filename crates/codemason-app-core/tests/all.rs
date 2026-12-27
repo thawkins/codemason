@@ -891,6 +891,8 @@ mod test_sandboxes_command;
 mod test_session_map;
 #[path = "test_session_map_events.rs"]
 mod test_session_map_events;
+#[path = "test_session_map_waits.rs"]
+mod test_session_map_waits;
 #[path = "test_slash_mid_turn.rs"]
 mod test_slash_mid_turn;
 #[path = "test_subagent_tooltip_model.rs"]

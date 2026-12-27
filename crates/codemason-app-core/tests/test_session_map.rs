@@ -178,7 +178,7 @@ pub fn question(session: &str) -> PendingQuestion {
     })
 }
 
-fn permission(session: &str) -> PermissionRequest {
+pub fn permission(session: &str) -> PermissionRequest {
     PermissionRequest {
         id: format!("p-{session}"),
         session_id: session.to_string(),
@@ -232,7 +232,7 @@ pub fn watch(app: &App, request: &SessionRequest, status: &str) {
 }
 
 /// A task of `agent` in `child`, spawned by `parent`.
-fn task(parent: &str, child: &str, agent: &str, status: TaskStatus) -> TaskEntry {
+pub fn task(parent: &str, child: &str, agent: &str, status: TaskStatus) -> TaskEntry {
     TaskEntry {
         id: format!("task-{child}"),
         parent_session_id: parent.to_string(),
@@ -256,7 +256,7 @@ fn task(parent: &str, child: &str, agent: &str, status: TaskStatus) -> TaskEntry
 }
 
 /// A finished run of `agent` in `child`, spawned by `parent`.
-fn finished(parent: &str, child: &str, agent: &str, status: TaskStatus) -> CompletedTaskRow {
+pub fn finished(parent: &str, child: &str, agent: &str, status: TaskStatus) -> CompletedTaskRow {
     let now = chrono::Utc::now();
     CompletedTaskRow {
         id: format!("task-{child}"),
@@ -278,7 +278,7 @@ fn finished(parent: &str, child: &str, agent: &str, status: TaskStatus) -> Compl
 /// Adds a running leader of team `alpha` below session `parent`, with one
 /// teammate per `(name, status)`. A `Blocked` teammate has no session yet.
 /// Returns the leader's session and those of the teammates.
-fn add_team(
+pub fn add_team(
     app: &mut App,
     parent: &str,
     mates: &[(&str, MemberStatus)],

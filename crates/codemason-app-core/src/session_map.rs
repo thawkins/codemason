@@ -6,13 +6,15 @@
 //! open sessions in memory. It reads storage only through the sidebar's own
 //! refresh, so drawing a snapshot costs no read at all. [`SessionMapState`] is
 //! what has to outlive a snapshot: since when each session works or waits, the
-//! loops as last seen, the ended runs and the events.
+//! loops as last seen, the ended runs and the events. It also has the number of
+//! things that wait for the user, which is kept up to date with the map closed.
 //!
 //! Dependencies: [`crate::sessions_sidebar_state`] for the cached sessions,
 //! requests and agent rows, [`crate::agent_rows`] for what waits on the user,
 //! and `codemason-agent` for loops and the watcher's view of a request.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -392,9 +394,20 @@ pub struct SessionMapState {
     past_loops: HashMap<String, MapLoop>,
     /// The ended runs that wait to be acknowledged.
     run_ends: RunEnds,
+    /// See [`SessionMapState::needs_you`].
+    needs_you: usize,
+    /// What [`wait_sources`] was when `needs_you` was counted.
+    wait_sources: Option<u64>,
 }
 
 impl SessionMapState {
+    /// How much waits for the user now, whether or not the map is shown or
+    /// paused: what [`Counts::needs_you`] is in a map that is read now.
+    #[must_use]
+    pub const fn needs_you(&self) -> usize {
+        self.needs_you
+    }
+
     /// Takes out the loop of session `id` as last seen.
     fn take_loop(&mut self, id: &str) -> Option<MapLoop> {
         let past = self.past_loops.remove(id);
@@ -417,6 +430,24 @@ impl App {
     pub fn work_since(&self, id: &str) -> Option<Instant> {
         let key = ClockKey::Session(id.to_string());
         self.session_map.clock.get(&key).map(|(_, since)| *since)
+    }
+
+    /// Counts what waits for the user, for [`SessionMapState::needs_you`].
+    /// Reads only what is in memory.
+    pub fn count_waits(&mut self) {
+        let sources = wait_sources(self);
+        // Most of the time nothing waits, and no session has to be looked at.
+        self.session_map.needs_you = sources.map_or(0, |_| count_waiting(self));
+        self.session_map.wait_sources = sources;
+    }
+
+    /// Counts what waits for the user if that can have changed since the last
+    /// count. The frontend can sleep after an event, so this must not wait for a
+    /// housekeeping pass that is not due yet.
+    pub fn count_changed_waits(&mut self) {
+        if wait_sources(self) != self.session_map.wait_sources {
+            self.count_waits();
+        }
     }
 
     /// Notes when a session, run or request entered its present state, and
@@ -493,8 +524,14 @@ impl App {
 pub fn snapshot(app: &mut App, filters: Filters) -> Snapshot {
     refresh_if_dirty(app);
     app.update_work_clock();
-    let app = &*app;
+    let map = build(app, filters);
+    app.session_map.needs_you = map.counts.needs_you;
+    app.session_map.wait_sources = wait_sources(app);
+    map
+}
 
+/// What [`snapshot`] returns, from what is in memory.
+fn build(app: &App, filters: Filters) -> Snapshot {
     let requests = OpenRequests::read(app);
     let mut counts = Counts {
         open_requests: requests.all.len(),
@@ -507,20 +544,12 @@ pub fn snapshot(app: &mut App, filters: Filters) -> Snapshot {
         let mut sessions = Vec::new();
         for row in &group.sessions {
             let session = map_session(app, &row.id, &row.title);
-            let waits = waits_of(app, &session);
+            let waits = waits_of(app, &session.id, &session.agents);
             let groups = groups_of(&session, !waits.is_empty());
             counts.working += usize::from(groups.working);
             counts.waits_for_autofix += usize::from(groups.waits_for_autofix);
             counts.idle += usize::from(groups.idle);
-            // A request that several sessions share waits once, for the
-            // session whose Auto-fix is paused on it if that one is listed.
-            for wait in waits {
-                let key = ClockKey::from(&wait);
-                match waiting.iter_mut().find(|w| ClockKey::from(&**w) == key) {
-                    None => waiting.push(wait),
-                    Some(first) => prefer_paused(app, first, wait),
-                }
-            }
+            add_waits(app, &mut waiting, waits);
             if session.work == Work::Failed || groups.any_of(filters) {
                 sessions.push(session);
             }
@@ -543,6 +572,125 @@ pub fn snapshot(app: &mut App, filters: Filters) -> Snapshot {
         counts,
         waiting,
     }
+}
+
+/// How much waits for the user, which is what a map read now has in
+/// [`Snapshot::waiting`]: both use [`waits_of`] and [`add_waits`]. It runs all the
+/// time, so it lists the agents only of the sessions where one asks: listing them
+/// for a hundred sessions takes milliseconds.
+fn count_waiting(app: &App) -> usize {
+    let above = sessions_above_askers(app);
+    let mut waiting = Vec::new();
+    for row in ordered_projects(app).iter().flat_map(|g| &g.sessions) {
+        let agents = if above.contains(row.id.as_str()) {
+            map_agents(app, &row.id)
+        } else {
+            Vec::new()
+        };
+        add_waits(app, &mut waiting, waits_of(app, &row.id, &agents));
+    }
+    waiting.len()
+}
+
+/// Every session that can have an agent which asks the user something below it, at
+/// any depth. It follows each way in which [`session_agents`] finds an agent, so
+/// it can name too many sessions but leaves none out.
+fn sessions_above_askers(app: &App) -> HashSet<&str> {
+    let views = || std::iter::once(&app.session).chain(app.background.iter());
+    let mut next: Vec<&str> = views()
+        .flat_map(|view| {
+            let plan = view.plan_approval_pending.as_ref();
+            asking_sessions(view).chain(plan.and(view.session_id.as_deref()))
+        })
+        .collect();
+    let mut above: HashSet<&str> = HashSet::new();
+    while let Some(id) = next.pop() {
+        let tasks = app.active_tasks.iter();
+        let tasks = tasks.map(|t| (&t.child_session_id, &t.parent_session_id));
+        let done = app.agents_history.iter();
+        let done = done.map(|t| (&t.child_session_id, &t.parent_session_id));
+        let leaders = app.sidebar.leaders.iter();
+        let leaders = leaders.map(|l| (&l.session_id, &l.parent_id));
+        let mates = app.sidebar.leaders.iter().flat_map(|leader| {
+            let ids = leader
+                .teammates
+                .iter()
+                .filter_map(|m| m.session_id.as_ref());
+            ids.map(|mate| (mate, &leader.session_id))
+        });
+        let links = tasks.chain(done).chain(leaders).chain(mates);
+        let parents = links.filter(|(child, _)| *child == id).map(|(_, up)| up);
+        for parent in parents.chain(app.subagent_parents.get(id)) {
+            if above.insert(parent) {
+                next.push(parent);
+            }
+        }
+    }
+    above
+}
+
+/// The sessions whose permission requests and questions `view` holds.
+fn asking_sessions(view: &SessionView) -> impl Iterator<Item = &str> {
+    let permissions = view.permission_queue.iter().map(|r| &r.session_id);
+    let questions = view.questions.iter().map(|q| &q.request.session_id);
+    permissions.chain(questions).map(String::as_str)
+}
+
+/// Adds `waits`, those of one session, to `waiting`. A request that several
+/// sessions share waits once, for the session whose Auto-fix is paused on it if
+/// that one is listed.
+fn add_waits(app: &App, waiting: &mut Vec<Waiting>, waits: Vec<Waiting>) {
+    for wait in waits {
+        let key = ClockKey::from(&wait);
+        match waiting.iter_mut().find(|w| ClockKey::from(&**w) == key) {
+            None => waiting.push(wait),
+            Some(first) => prefer_paused(app, first, wait),
+        }
+    }
+}
+
+/// Tells whether the number of things that wait for the user can have changed,
+/// without listing projects or agents: from everything in memory that decides it,
+/// but for what the sidebar has read from storage, after which it is counted anew.
+///
+/// # Returns
+///
+/// `None` when nothing at all can wait, else a hash of what decides it.
+fn wait_sources(app: &App) -> Option<u64> {
+    let mut hasher = DefaultHasher::new();
+    let mut has_any = !app.sidebar.paused_requests.is_empty();
+    for view in std::iter::once(&app.session).chain(app.background.iter()) {
+        for id in asking_sessions(view) {
+            id.hash(&mut hasher);
+            has_any = true;
+        }
+        let run = (view.plan_approval_pending.is_some(), spec_is_paused(view));
+        if run != (false, false) {
+            (&view.session_id, run).hash(&mut hasher);
+            has_any = true;
+        }
+    }
+    for (id, kind) in app.session_map.run_ends.keys() {
+        (id, kind).hash(&mut hasher);
+        has_any = true;
+    }
+    if !has_any {
+        return None;
+    }
+    // An agent counts below a listed session only, and can ask before it is there.
+    for task in &app.active_tasks {
+        (&task.child_session_id, &task.parent_session_id).hash(&mut hasher);
+    }
+    for task in &app.agents_history {
+        (&task.child_session_id, &task.parent_session_id).hash(&mut hasher);
+    }
+    app.subagent_parents.len().hash(&mut hasher);
+    app.sidebar.dismissed_leaders.len().hash(&mut hasher);
+    for project in &app.sidebar.hidden {
+        project.hash(&mut hasher);
+    }
+    app.launch_root.hash(&mut hasher);
+    Some(hasher.finish())
 }
 
 /// Adds the box of `group` with its shown `sessions`. Sessions without a
@@ -606,10 +754,7 @@ fn map_session(app: &App, id: &str, title: &str) -> MapSession {
         forked_from: app.sidebar.session_forks.get(id).cloned(),
         loop_run: loop_run(app, id).cloned(),
         spec_run: spec_run(app, id),
-        agents: session_agents(app, id)
-            .iter()
-            .filter_map(|row| map_agent(app, row))
-            .collect(),
+        agents: map_agents(app, id),
         requests: open_requests(app, id).map(key_of).collect(),
     }
 }
@@ -709,6 +854,12 @@ fn update_loops(app: &mut App) {
     state.past_loops.extend(before);
     let running = &state.loops;
     state.past_loops.retain(|id, _| !running.contains_key(id));
+}
+
+/// The cards of the agents of session `id`.
+fn map_agents(app: &App, id: &str) -> Vec<MapAgent> {
+    let rows = session_agents(app, id);
+    rows.iter().filter_map(|row| map_agent(app, row)).collect()
 }
 
 /// The card of the agent in `row`; `None` for a row that is not an agent's.
@@ -823,43 +974,41 @@ const fn needs_answer(work: Work) -> bool {
     }
 }
 
-/// What waits for the user in `session`, in display order.
-fn waits_of(app: &App, session: &MapSession) -> Vec<Waiting> {
-    let session_id = || session.id.clone();
-    let asks = needs_answer(session.work);
+/// What waits for the user in session `id`, which has these `agents`, in display
+/// order.
+fn waits_of(app: &App, id: &str, agents: &[MapAgent]) -> Vec<Waiting> {
+    let session_id = || id.to_string();
+    let asks = needs_answer(session_work(app, id));
     let mut waits = Vec::new();
     if asks {
         waits.push(Waiting::Session { id: session_id() });
     }
-    for agent in session.agents.iter().filter(|a| needs_answer(a.work)) {
+    for agent in agents.iter().filter(|a| needs_answer(a.work)) {
         waits.push(Waiting::Session {
             id: agent.session_id.clone().unwrap_or_else(session_id),
         });
     }
     // A paused run whose session asks something goes on with the answer, so the
     // person is sent there once, for the question. An ended one still waits.
-    let run_waits = session
-        .spec_run
-        .as_ref()
-        .is_some_and(|run| match run.state {
-            SpecRunState::Running => false,
-            SpecRunState::Paused => !asks,
-            SpecRunState::Stopped(_) | SpecRunState::Finished(_) => true,
-        });
+    let run_waits = spec_run(app, id).is_some_and(|run| match run.state {
+        SpecRunState::Running => false,
+        SpecRunState::Paused => !asks,
+        SpecRunState::Stopped(_) | SpecRunState::Finished(_) => true,
+    });
     if run_waits {
         waits.push(Waiting::SpecRun {
             session_id: session_id(),
         });
     }
-    if session.loop_run.as_ref().is_some_and(|l| l.end.is_some()) {
+    if loop_run(app, id).is_some_and(|l| l.end.is_some()) {
         waits.push(Waiting::LoopEnd {
             session_id: session_id(),
         });
     }
-    for key in &session.requests {
-        if app.sidebar.paused_requests.contains(key) {
+    for key in open_requests(app, id).map(key_of) {
+        if app.sidebar.paused_requests.contains(&key) {
             waits.push(Waiting::Request {
-                key: key.clone(),
+                key,
                 session_id: session_id(),
             });
         }

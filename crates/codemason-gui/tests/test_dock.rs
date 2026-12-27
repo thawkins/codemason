@@ -657,17 +657,37 @@ fn an_older_layout_gets_the_map_tab_once() {
             vec![transcript, map],
             transcript,
         ),
+        // The same where it floats inside the dock.
+        (
+            "floating",
+            tabs(r#""Messages""#, 0),
+            &right,
+            vec![transcript, map],
+            transcript,
+        ),
     ] {
         let path = before_the_map(name, &chat, right);
+        if name == "floating" {
+            let mut layout = default_layout();
+            let rect = [50.0, 50.0, 600.0, 400.0];
+            let panel = workflow;
+            layout.apply(Action::Float { panel, rect }).expect("float");
+            let window = serde_json::to_value(&layout).expect("encode")["floating"].take();
+            let text = std::fs::read_to_string(&path).expect("read layout");
+            let mut file: serde_json::Value = serde_json::from_str(&text).expect("parse");
+            file["layout"]["floating"] = window;
+            std::fs::write(&path, file.to_string()).expect("write layout");
+        }
         let (mut layout, hidden) = load_dock(&path);
         assert!(has_own_width(&layout), "{name}: the file was used");
         assert_eq!(layout.validate(), Ok(()), "{name}");
         assert_eq!(tabs_beside(&layout, map), Some(wanted), "{name}");
         assert_eq!(layout.panel_state(&front), PanelState::Front, "{name}");
         // The workflow stays where it was, and in front there.
-        if name == "moved" {
+        if name == "moved" || name == "floating" {
             assert_eq!(layout.panel_state(&workflow), PanelState::Front);
         }
+        assert_eq!(layout.floating.len(), usize::from(name == "floating"));
 
         // Only once: it is not put back there.
         layout

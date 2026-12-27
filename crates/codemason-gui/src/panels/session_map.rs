@@ -131,21 +131,20 @@ struct Seen {
     shown: Vec<ShownEvent>,
 }
 
-/// The title of the map's tab and window: its name, with how many sessions wait for
-/// a person. That is as of the last update, so a hidden map reads nothing for it.
+/// The title of the map's tab and window: its name, with how much waits for a person
+/// now. The App keeps that number, so a hidden or paused map reads nothing for it.
 ///
 /// # Arguments
 ///
-/// * `app` - the App with the last snapshot.
+/// * `app` - the App with the number.
 ///
 /// # Returns
 ///
-/// E.g. `Session map (3 waiting)`; the bare name when none waits or nothing was read.
+/// E.g. `Session map (3 waiting)`; the bare name when nothing waits.
 #[must_use]
 pub fn tab_title(app: &App) -> String {
     let name = PaneId::SessionMap.label();
-    let snapshot = app.session_map.snapshot.as_ref();
-    match snapshot.map_or(0, |map| map.counts.needs_you) {
+    match app.session_map.needs_you() {
         0 => name.to_string(),
         waiting => format!("{name} ({waiting} waiting)"),
     }

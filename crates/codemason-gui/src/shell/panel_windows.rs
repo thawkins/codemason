@@ -335,11 +335,13 @@ impl Shell {
         }
     }
 
-    /// Give the windows of the sessions their titles. The task bar shows them also
-    /// while no window is drawn, when nothing but [`Self::logic`] runs.
+    /// Give the windows of the sessions and of the session map their titles. The task
+    /// bar shows them also while no window is drawn, when nothing but [`Self::logic`]
+    /// runs.
     pub(super) fn retitle_session_windows(&mut self, ctx: &egui::Context) {
-        for id in self.app.session_windows() {
-            let key = WindowKey::Session(id);
+        let sessions = self.app.session_windows().into_iter();
+        let map = WindowKey::Panel(PaneId::SessionMap);
+        for key in sessions.map(WindowKey::Session).chain([map]) {
             let title = self.title_of(&key);
             self.windows.retitle(ctx, &key, &title);
         }

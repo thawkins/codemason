@@ -787,7 +787,8 @@ fn place_chat_tab(
 ///
 /// # Errors
 ///
-/// Returns the [`DockError`] craft-ui reports for a move.
+/// Returns the [`DockError`] craft-ui reports for the move of the workflow. When the
+/// map cannot be placed, the layout stays as it was before that.
 fn place_new_chat_tabs(
     layout: &mut Layout<PaneId>,
     hidden: &mut HiddenPanes,
@@ -800,7 +801,13 @@ fn place_new_chat_tabs(
         bring_to_front(layout, transcript)?;
     }
     if !(has_map && layout.contains(&map)) {
-        place_chat_tab(layout, hidden, map, workflow)?;
+        let before = (layout.clone(), hidden.clone());
+        if let Err(err) = place_chat_tab(layout, hidden, map, workflow) {
+            // The rest is as the person wants it, and the map is shown where it can
+            // be with the first frame.
+            tracing::warn!(%err, "cannot place the session map beside the transcript");
+            (*layout, *hidden) = before;
+        }
     }
     Ok(())
 }
@@ -1144,7 +1151,7 @@ pub fn load_dock(path: &Path) -> (Layout<PaneId>, HiddenPanes) {
         Ok((mut layout, mut hidden, (has_workflow, has_map))) => {
             hidden.retain(|pane, _| !layout.contains(pane));
             if let Err(err) = place_new_chat_tabs(&mut layout, &mut hidden, has_workflow, has_map) {
-                tracing::warn!(%err, "cannot place the tabs beside the transcript; using default");
+                tracing::warn!(%err, "cannot place the workflow tab; using default");
                 return (default_layout(), HiddenPanes::new());
             }
             if let Err(err) = pin_left_tabs(&mut layout, &mut hidden) {

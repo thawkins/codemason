@@ -615,6 +615,8 @@ pub fn refresh_if_dirty(app: &mut App) {
     refresh_storage_if_dirty(app);
     if teams_dirty {
         refresh_teams(app);
+        // What waits for the user is counted for the listed sessions.
+        app.count_waits();
     }
 }
 

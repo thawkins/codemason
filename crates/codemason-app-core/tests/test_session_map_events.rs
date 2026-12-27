@@ -73,13 +73,13 @@ fn watched_app() -> (tempfile::TempDir, App) {
 }
 
 /// Starts a loop in session `id` with `goal`.
-async fn start_loop(app: &App, id: &str, goal: &str) {
+pub async fn start_loop(app: &App, id: &str, goal: &str) {
     let spec = LoopSpec::new("coder", goal);
     app.session_processor.start_loop(id, spec).await;
 }
 
 /// Runs the housekeeping pass that polls, as it runs with the map closed.
-async fn tick(app: &mut App) {
+pub async fn tick(app: &mut App) {
     let processor = Arc::clone(&app.session_processor);
     app.jobs_last_poll = Instant::now()
         .checked_sub(Duration::from_secs(5))
@@ -112,7 +112,7 @@ async fn end_loop(
 }
 
 /// The event of a loop that the app never saw running.
-async fn loop_event(app: &mut App, id: &str, status: &str, steps: u64, reason: Option<&str>) {
+pub async fn loop_event(app: &mut App, id: &str, status: &str, steps: u64, reason: Option<&str>) {
     app.handle_event(Event::LoopTerminated {
         session_id: id.to_string(),
         status: status.to_string(),

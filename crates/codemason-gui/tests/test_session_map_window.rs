@@ -8,11 +8,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use codemason_app_core::app::SpecOutcome;
+use codemason_agent::event::Event as AgentEvent;
+use codemason_agent::session::loop_state::LoopSpec;
+use codemason_app_core::app::{PendingQuestion, QuestionRequest, SessionView, SpecOutcome};
 use codemason_app_core::message_blocks::SpecTaskState;
 use codemason_app_core::session_map::{Snapshot, SpecRunState, Work};
+use codemason_app_core::sessions_sidebar_state;
 use codemason_gui::dialogs::spec_coverage;
 use codemason_gui::dock::PaneId;
+use codemason_gui::metrics::space;
 use codemason_gui::panel_windows::{PanelWindows, viewport_id};
 use codemason_gui::panels::workflow_editor::NAME_LABEL;
 use codemason_gui::shell::PROMPT_LABEL;
@@ -21,6 +25,7 @@ use craft_window::policy::Frame;
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, ViewportCommand, ViewportId, vec2};
 use egui_kittest::kittest::Queryable;
+use tokio::runtime::Handle;
 
 use crate::test_session_map_gui::{a_spec, map, session, tasks, with_spec};
 
@@ -49,11 +54,9 @@ fn show(rig: &mut Rig, snapshot: Snapshot) {
     rig.steps(4);
 }
 
-/// Has the next frame of the map replace `snapshot` by what is there.
-fn show_until_read(rig: &mut Rig, snapshot: Snapshot) {
-    let mut app = rig.app_mut();
-    app.session_map.snapshot = Some(Arc::new(snapshot));
-    app.session_map.read_at = Instant::now().checked_sub(Duration::from_secs(60));
+/// Has the next frame of the map read the sessions.
+fn read_soon(rig: &mut Rig) {
+    rig.app_mut().session_map.read_at = Instant::now().checked_sub(Duration::from_secs(60));
 }
 
 /// A session that works, so that dots run and icons turn.
@@ -61,11 +64,53 @@ fn working() -> Snapshot {
     map(vec![session("s", Work::Working)], Vec::new())
 }
 
-/// A map on which `count` sessions wait for a person.
-fn waiting(count: usize) -> Snapshot {
-    let mut snapshot = map(vec![session("s", Work::NeedsAnswer)], Vec::new());
-    snapshot.counts.needs_you = count;
-    snapshot
+/// Has the sessions `ids`, open in the background and listed in the sidebar, each ask
+/// a question.
+fn ask(rig: &mut Rig, ids: &[&str]) {
+    rig.act(|app| {
+        let folder = app.cwd.clone();
+        for id in ids {
+            app.storage.create_session(id, &folder).expect("session");
+            let mut view = SessionView::new(
+                app.session.agent_name.clone(),
+                app.session.agent_info.clone(),
+                app.session.current_agent_index,
+            );
+            view.session_id = Some(id.to_string());
+            view.questions.push(PendingQuestion::new(QuestionRequest {
+                id: format!("q-{id}"),
+                session_id: id.to_string(),
+                question: "which one?".to_string(),
+                options: vec!["a".to_string()],
+                default_index: None,
+                expire_at_ms: None,
+                secret: false,
+            }));
+            app.background.insert_front(view);
+        }
+        app.sidebar.dirty = true;
+        sessions_sidebar_state::refresh_if_dirty(app);
+    });
+}
+
+/// Has the questions of all sessions answered.
+fn answer(rig: &mut Rig) {
+    rig.act(|app| {
+        let open = std::iter::from_fn(|| app.background.remove(0));
+        for mut view in open.collect::<Vec<_>>() {
+            view.questions.clear();
+            app.background.insert_front(view);
+        }
+    });
+}
+
+/// Wakes the main window, as an event of an agent does.
+fn wake_main(rig: &Rig) {
+    rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+}
+
+fn map_tab(rig: &Rig) -> String {
+    rig.find_tab(MAP).expect("a tab")
 }
 
 /// A session whose spec run was stopped, with the button [`COVERAGE`].
@@ -191,28 +236,141 @@ fn the_title_says_how_many_wait() {
     let mut rig = rig();
     assert_eq!(rig.find_tab(MAP).as_deref(), Some("Session map"));
     rig.run("view.session_map");
-    show(&mut rig, waiting(3));
+    ask(&mut rig, &["a", "b", "c"]);
+    rig.steps(4);
     let title = Some("Session map (3 waiting)");
     assert_eq!(rig.find_tab(MAP).as_deref(), title);
-    // Covered, it says what was read last.
+    // Covered, it says the same.
     rig.press_with(Modifiers::ALT, Key::Num1);
     assert_eq!(rig.find_tab(MAP).as_deref(), title);
 
     rig.tear_off(MAP);
     assert_eq!(Some(&*rig.windows.title(viewport_id(MAP))), title);
-    show(&mut rig, waiting(0));
+    answer(&mut rig);
+    rig.steps(4);
     assert_eq!(rig.windows.title(viewport_id(MAP)), "Session map");
 }
 
-/// The number changes with an update, after which nothing else may draw the title
-/// for as long as the next one takes.
+#[test]
+fn the_title_of_a_covered_map_follows_the_answers() {
+    let mut rig = rig();
+    rig.run("view.session_map");
+    ask(&mut rig, &["a", "b"]);
+    rig.steps(4);
+    rig.press_with(Modifiers::ALT, Key::Num1);
+    let before = read_at(&rig);
+    assert_eq!(map_tab(&rig), "Session map (2 waiting)");
+    answer(&mut rig);
+    rig.steps(1);
+    assert_eq!(map_tab(&rig), "Session map");
+    assert_eq!(read_at(&rig), before, "the map has read nothing");
+}
+
+#[test]
+fn the_title_counts_before_the_map_was_ever_opened() {
+    let mut rig = rig();
+    ask(&mut rig, &["a"]);
+    rig.steps(1);
+    assert_eq!(map_tab(&rig), "Session map (1 waiting)");
+    assert_eq!(read_at(&rig), None);
+    assert!(rig.app().session_map.snapshot.is_none());
+}
+
+#[test]
+fn the_title_of_a_paused_map_follows_and_the_map_does_not() {
+    let mut rig = rig();
+    rig.run("view.session_map");
+    rig.app_mut().session_map.is_paused = true;
+    ask(&mut rig, &["a"]);
+    rig.steps(4);
+    assert_eq!(map_tab(&rig), "Session map (1 waiting)");
+    assert!(rig.harness.query_by_label("Needs you 0").is_some());
+    assert!(rig.harness.query_by_label("Needs you 1").is_none());
+}
+
+/// The task bar shows the title of the window also while the desktop draws no other
+/// one, or none at all.
+#[test]
+fn the_title_of_the_window_needs_no_main_window() {
+    for is_paused in [false, true] {
+        let mut rig = rig();
+        let id = viewport_id(MAP);
+        rig.tear_off(MAP);
+        rig.app_mut().session_map.is_paused = is_paused;
+        rig.wait_without_main();
+        rig.windows.commands(id);
+        ask(&mut rig, &["a"]);
+        wake_main(&rig);
+        rig.wait_without_main();
+        let title = |text: &str| ViewportCommand::Title(text.to_string());
+        let titles = |rig: &Rig| {
+            let commands = rig.windows.commands(id).into_iter();
+            let titles = commands.filter(|it| matches!(it, ViewportCommand::Title(_)));
+            titles.collect::<Vec<_>>()
+        };
+        assert_eq!(titles(&rig), [title("Session map (1 waiting)")]);
+
+        answer(&mut rig);
+        wake_main(&rig);
+        assert!(rig.wait_hidden() > 0);
+        assert_eq!(titles(&rig), [title("Session map")], "no window is drawn");
+    }
+}
+
+#[test]
+fn a_number_that_stays_asks_for_no_frames() {
+    let mut rig = rig();
+    let ctx = rig.harness.ctx.clone();
+    ctx.all_styles_mut(|style| style.visuals.text_cursor.blink = false);
+    ask(&mut rig, &["a"]);
+    // The housekeeping starts work in the background now and then, and looks for its
+    // end five times a second. From the first moment without any, no pass is due.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while rig.app().has_pending_work() {
+        assert!(Instant::now() < deadline, "never quiet");
+        std::thread::sleep(Duration::from_millis(5));
+        rig.steps(1);
+    }
+    rig.app_mut().jobs_last_poll = Instant::now() + Duration::from_secs(3600);
+    rig.steps(20);
+    assert_eq!(map_tab(&rig), "Session map (1 waiting)");
+    let moves = Duration::from_millis(500);
+    for _ in 0..10 {
+        rig.steps(1);
+        assert!(main_sleeps(&rig) > moves, "{:?}", main_sleeps(&rig));
+    }
+    answer(&mut rig);
+    rig.steps(1);
+    assert_eq!(map_tab(&rig), "Session map");
+    assert!(main_sleeps(&rig) > moves, "once: {:?}", main_sleeps(&rig));
+}
+
+/// The map can notice a change by itself, after its title was drawn, and nothing else
+/// may draw that for as long as the next update takes.
 #[test]
 fn the_title_follows_an_update_at_once() {
     let mut rig = rig();
     rig.run("view.session_map");
-    show(&mut rig, waiting(3));
+    ask(&mut rig, &["a"]);
+    answer(&mut rig);
+    let ended = AgentEvent::LoopTerminated {
+        session_id: "a".to_string(),
+        status: "completed".to_string(),
+        iterations: 4,
+        verification: None,
+        reason: None,
+    };
+    rig.act(|app| Handle::current().block_on(app.handle_event(ended)));
     rig.steps(10);
-    show_until_read(&mut rig, waiting(3));
+    assert_eq!(map_tab(&rig), "Session map (1 waiting)");
+    // A new loop takes the end of the last one away. The housekeeping would notice it
+    // too, but is not due.
+    rig.act(|app| {
+        let spec = LoopSpec::new("coder", "goal");
+        Handle::current().block_on(app.session_processor.start_loop("a", spec));
+        app.jobs_last_poll = Instant::now();
+    });
+    read_soon(&mut rig);
     rig.steps(1);
     let counts = |rig: &Rig| rig.app().session_map.snapshot.as_ref().map(|it| it.counts);
     assert_eq!(counts(&rig).map(|it| it.needs_you), Some(0), "it has read");
@@ -223,15 +381,42 @@ fn the_title_follows_an_update_at_once() {
     // In its window, while nothing happens in the main one.
     let id = viewport_id(MAP);
     rig.tear_off(MAP);
-    show(&mut rig, waiting(3));
+    ask(&mut rig, &["b"]);
+    rig.steps(4);
+    assert_eq!(rig.windows.title(id), "Session map (1 waiting)");
     rig.windows.commands(id);
-    show_until_read(&mut rig, waiting(3));
+    answer(&mut rig);
+    read_soon(&mut rig);
     rig.windows.push(id, Event::PointerGone);
     rig.windows.draw_waiting(&rig.harness.ctx, STEP);
     assert_eq!(counts(&rig).map(|it| it.needs_you), Some(0), "it has read");
     let commands = rig.windows.commands(id);
     let title = ViewportCommand::Title("Session map".to_string());
     assert!(commands.contains(&title), "{commands:?}");
+}
+
+// ------------------------------------------------------------------ its margin
+
+#[test]
+fn the_map_keeps_clear_of_the_edges_of_its_pane() {
+    let mut rig = rig();
+    rig.run("view.session_map");
+    show(&mut rig, working());
+    let first = "Working 0";
+    // The strip of the tabs starts where the pane does.
+    let edge = rig
+        .harness
+        .get_by_role_and_label(Role::Tab, "Transcript")
+        .rect();
+    let chip = rig.harness.get_by_label(first).rect();
+    // The strip is not on whole points.
+    let edge = edge.left().round();
+    assert!(chip.left().round() >= edge + space::SM, "{chip} {edge}");
+
+    // This one has the title bar of the desktop, so the pane starts at 0.
+    rig.tear_off(MAP);
+    let chip = rig.windows.rect(viewport_id(MAP), Role::CheckBox, first);
+    assert!(chip.left() >= space::SM, "{chip}");
 }
 
 // ------------------------------------------------------------------- the keys
