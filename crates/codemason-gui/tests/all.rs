@@ -483,6 +483,8 @@ mod test_tasks_panel_gui;
 mod test_teams_tui_gui;
 #[path = "test_template_dialog_gui.rs"]
 mod test_template_dialog_gui;
+#[path = "test_text_cursor.rs"]
+mod test_text_cursor;
 #[path = "test_text_field_clipboard.rs"]
 mod test_text_field_clipboard;
 #[path = "test_title_bar.rs"]

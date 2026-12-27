@@ -446,3 +446,10 @@ pub fn draft(rig: &Rig, id: &str) -> String {
 pub fn selected(rig: &Rig) -> Option<String> {
     rig.app().session.session_id.clone()
 }
+
+/// The middle of the prompt's text field in the main window.
+pub fn prompt_center(rig: &Rig) -> egui::Pos2 {
+    let ctx = &rig.harness.ctx;
+    let field = ctx.read_response(codemason_gui::panels::prompt::prompt_id(ctx));
+    field.expect("the prompt is drawn").rect.center()
+}

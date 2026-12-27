@@ -22,6 +22,7 @@
 //!   face, system fonts for CJK and the rest) the window installs at start.
 //! - [`platform`] holds the native file dialogs ([`platform::files`]) and
 //!   the clipboard paste and copy wiring ([`platform::clipboard`]).
+//! - [`text_cursor`] stops the blinking of the text cursor when nothing is typed.
 //! - [`theme`] installs the egui visuals of the App's theme and
 //!   restyles the window when the mode changes.
 //! - [`bridge::spawn_event_bridge`] forwards agent events from the
@@ -62,6 +63,7 @@ pub mod ribbon;
 pub mod shell;
 pub mod signal;
 pub mod styled_text;
+pub mod text_cursor;
 pub mod theme;
 pub mod title_bar;
 mod window_slot;

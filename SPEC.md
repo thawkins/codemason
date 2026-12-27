@@ -3712,14 +3712,15 @@ status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`
   Nothing happens under a dialog, a right-click menu or the menu of the queue, or in the
   main window while its session has a window. The `/`, `@` and `+` menus do not stop it.
 - **Drawing.** A session's window asks for no frame while nothing changes in it, except for
-  its blinking cursor while it has the keyboard. But each frame of the main window, and each
-  pass of its `logic` without one, redraws every session's window (`wake_panel_windows`),
-  whether something has changed there or not. An idle app has such frames too: twice a second
-  while the cursor blinks in the main window, every 20 seconds while the session list is
-  shown (its look for pull requests), and every 3 seconds while the workflow pane shows a
-  run (`App::next_periodic_due`). Each window draws its transcript from its own cache, so
-  that only a streamed reply is rendered again, as a whole.
-  `benches/bench_session_windows.rs` measures it.
+  its cursor, which blinks until 10 seconds after the last input there. But each frame of
+  the main window, and each pass of its `logic` without one, redraws every session's window
+  (`wake_panel_windows`), whether something has changed there or not. An idle app has such
+  frames too: twice a second while the cursor blinks in the main window (`text_cursor`
+  stops it 10 seconds after the last key, text or click there; it then stays visible),
+  every 20 seconds while the session list is shown (its look for pull requests), and every
+  3 seconds while the workflow pane shows a run (`App::next_periodic_due`). Each window
+  draws its transcript from its own cache, so that only a streamed reply is rendered again,
+  as a whole. `benches/bench_session_windows.rs` measures it.
 - **Not included.** The windows are not opened again after a restart; the sessions are. A
   window cannot be dragged back into the main one, and the terminal frontend has none.
 
@@ -3757,7 +3758,8 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   icons of work turn, and the cards of sessions that wait pulse. There are at most 30
   frames a second. While nothing moves the map asks for one frame at each update, which the
   shell's housekeeping follows with another, and for none while it is hidden or paused. The
-  blinking cursor of the prompt still draws the window, and the map in it, twice a second.
+  cursor of the prompt draws the window, and the map in it, twice a second while it blinks,
+  which is until 10 seconds after the last input.
 - **Filters.** `Working`, `Needs you`, `Waiting for Auto-fix`, `Open PR` and `Idle`, each
   with its number. All but `Idle` are on at first. `finished, unread` is in the `Idle`
   group, so such a session is hidden at first; a failed one is always shown. The filters

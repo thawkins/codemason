@@ -824,6 +824,7 @@ impl Shell {
         let runtime = self.runtime();
         let _context = runtime.as_ref().map(Handle::enter);
         crate::label_selection::install(ui.ctx());
+        crate::text_cursor::install(ui.ctx());
         self.awaits_frame = false;
         self.main_call_state = MainCall::None;
         self.settle_dialog_home(ui.ctx());

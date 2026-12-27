@@ -385,6 +385,9 @@
   method composes. `Enter`, `Esc`, a space, arrows and shortcuts only close it.
 - An agent that has finished is listed once. When it ended while the list of agents was
   being compared, it came back as running for a moment and was then listed twice.
+- An idle window is no longer drawn twice a second for the blinking cursor of a text field.
+  10 seconds after the last key, text or click in a window its cursor stops blinking and
+  stays visible; the next one starts the blinking again.
 - The GUI quick start and the page of `/autopilot` give the time limit of `Alt+O` as it is:
   5000 seconds, not 1800.
 - `/spec impl` no longer marks a task as completed when its turn failed because the model
