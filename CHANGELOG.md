@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.197] - 2026-12-27
+
 ### Added
 
 - Claude Code project setup for contributors, in `.claude/`: a hook that runs `rustfmt`
