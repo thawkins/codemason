@@ -382,7 +382,7 @@
 
 - The first character typed over the dialog `Provider configured` is not lost. Any key still
   closes it, and text also goes to the prompt: a character, a paste, or what an input
-  method composes. `Enter`, `Esc`, a space, arrows and shortcuts only close it.
+  method composes. `Enter`, `Esc`, a typed space, arrows and shortcuts only close it.
 - An agent that has finished is listed once. When it ended while the list of agents was
   being compared, it came back as running for a moment and was then listed twice.
 - An idle window is no longer drawn twice a second for the blinking cursor of a text field.

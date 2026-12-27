@@ -40,6 +40,20 @@ fn rig_with_dialog(text: &str) -> (Rig, String) {
     (rig, id)
 }
 
+/// The dialog in the window of a session, which is returned with its session.
+fn rig_with_dialog_in_window() -> (Rig, String, egui::ViewportId) {
+    let mut rig = rig();
+    let [id, _] = open_sessions(&mut rig, ["a", "b"]);
+    let window = rig.tear_off_session(&id);
+    rig.type_in(&window, "/provider");
+    rig.press_in(&window, Modifiers::NONE, Key::Enter);
+    rig.act(|app| app.provider_setup = Some(done()));
+    rig.steps(3);
+    let window = viewport_id(&window);
+    assert!(rig.windows.has_label(window, "Provider configured"));
+    (rig, id, window)
+}
+
 fn is_open(rig: &Rig) -> bool {
     rig.app().provider_setup.is_some()
 }
@@ -105,6 +119,42 @@ fn test_any_key_dialog_fast_typing_in_one_frame_arrives_whole() {
     at_once(&mut rig, events.into_iter().flatten());
     assert!(!is_open(&rig));
     assert_eq!(draft(&rig, &id), "a B");
+}
+
+/// Only the space that closes the dialog is dropped, in the window of a session too.
+#[test]
+fn test_any_key_dialog_a_space_drops_itself_only() {
+    let space = typed(Key::Space, " ");
+    let events = [
+        space.clone(),
+        typed(Key::A, "a"),
+        // The text counts, not the key: this is typed so on some keyboards.
+        typed(Key::Q, "@"),
+        space.clone(),
+        space,
+    ];
+    let (mut rig, id) = rig_with_dialog("");
+    at_once(&mut rig, events.concat());
+    assert!(!is_open(&rig));
+    assert_eq!(draft(&rig, &id), "a@  ");
+    // Only one rig at a time holds the test config.
+    drop(rig);
+
+    let (mut rig, id, window) = rig_with_dialog_in_window();
+    for event in events.concat() {
+        rig.windows.push(window, event);
+    }
+    rig.steps(4);
+    assert!(!is_open(&rig));
+    assert_eq!(draft(&rig, &id), "a@  ", "in a window");
+}
+
+#[test]
+fn test_any_key_dialog_a_pasted_space_arrives() {
+    let (mut rig, id) = rig_with_dialog("draft");
+    at_once(&mut rig, [Event::Paste(" ".to_string())]);
+    assert!(!is_open(&rig));
+    assert_eq!(draft(&rig, &id), "draft ");
 }
 
 #[test]

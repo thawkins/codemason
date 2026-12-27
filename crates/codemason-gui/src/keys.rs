@@ -296,7 +296,7 @@ pub(crate) fn is_key_text(input: KeyInput, text: &str) -> bool {
 }
 
 /// Whether the first thing typed in `events` is text for the prompt: a printable
-/// character, a paste, or what an input method composes. A space, a key without a
+/// character, a paste, or what an input method composes. A typed space, a key without a
 /// character and a shortcut are none, whatever follows them.
 ///
 /// # Arguments
@@ -307,12 +307,14 @@ pub(crate) fn is_key_text(input: KeyInput, text: &str) -> bool {
 ///
 /// `false` also when nothing was typed.
 pub(crate) fn starts_with_text(events: &[egui::Event]) -> bool {
-    let is_text = |text: &str| text.chars().any(|c| !c.is_control()) && text != " ";
+    let is_text = |text: &str| text.chars().any(|c| !c.is_control());
+    let is_typed_text = |text: &str| is_text(text) && text != " ";
     for (i, event) in events.iter().enumerate() {
         match event {
-            egui::Event::Text(text)
-            | egui::Event::Paste(text)
-            | egui::Event::Ime(egui::ImeEvent::Commit(text)) => return is_text(text),
+            egui::Event::Text(text) | egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
+                return is_typed_text(text);
+            }
+            egui::Event::Paste(text) => return is_text(text),
             // The input method has begun a word, or ends one that is gone.
             egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) if !text.is_empty() => {
                 return true;
@@ -329,7 +331,7 @@ pub(crate) fn starts_with_text(events: &[egui::Event]) -> bool {
         // An Alt chord comes with its letter. Any other text that follows a chord was
         // typed with AltGr.
         let is_chord = !is_unmodified_by_command(key) && is_key_text(key, text);
-        return matches!(key.key, Key::Char(_)) && !is_chord && is_text(text);
+        return matches!(key.key, Key::Char(_)) && !is_chord && is_typed_text(text);
     }
     false
 }
