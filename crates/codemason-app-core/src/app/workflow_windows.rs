@@ -115,7 +115,10 @@ impl AnyWorkflow<'_> {
 
     /// Whether nothing is open, asked or done in it, so that nothing is lost with it.
     fn is_empty(&self) -> bool {
-        self.editor.is_empty() && self.pane.action.is_none() && !self.pane.has_opened_run()
+        self.editor.is_empty()
+            && self.pane.action.is_none()
+            && self.pane.note.is_empty()
+            && !self.pane.has_opened_run()
     }
 
     /// Whether the workflow of a window can take its place in the main tab.
@@ -136,6 +139,11 @@ impl AnyWorkflow<'_> {
     fn shown_run_session(&self) -> Option<&str> {
         let view = self.pane.run.as_ref()?;
         (self.side == WorkflowSide::Run).then_some(view.report.run.run_session_id.as_str())
+    }
+
+    /// Whether it shows a run that waits for an approval.
+    fn shows_waiting_run(&self) -> bool {
+        self.shown_run_session().is_some() && self.pane.run_waits
     }
 
     /// Whether the housekeeping pass has something to do for it, in its `folder`.
@@ -570,7 +578,7 @@ impl App {
         if workflow.side == WorkflowSide::Edit && editor.has_unsaved_changes() {
             title.push('*');
         }
-        if editor.question.is_some() || self.shows_waiting_run(&workflow) {
+        if editor.question.is_some() || workflow.shows_waiting_run() {
             title.push_str(" (answer needed)");
         }
         title
@@ -581,18 +589,24 @@ impl App {
     #[must_use]
     pub fn shown_workflow_run_waits(&self) -> bool {
         let mut all = self.every_workflow();
-        all.next().is_some_and(|it| self.shows_waiting_run(&it))
+        all.next().is_some_and(|it| it.shows_waiting_run())
     }
 
-    fn shows_waiting_run(&self, workflow: &AnyWorkflow<'_>) -> bool {
-        let shown = workflow.shown_run_session();
-        shown.is_some_and(|run| self.workflow_run_waits(run))
-    }
-
-    /// Whether the run in `run_session` waits for an approval.
+    /// Whether the app was told that the run in `run_session` waits for an approval.
     pub(super) fn workflow_run_waits(&self, run_session: &str) -> bool {
         let mut approvals = self.workflow_approvals.iter();
         approvals.any(|(run, _)| run == run_session)
+    }
+
+    /// Have every workflow with the run in `run_session` say whether that waits for an
+    /// approval as soon as the app is told, and not only once it is read again.
+    pub(super) fn note_whether_run_waits(&mut self, run_session: &str) {
+        let waits = self.workflow_run_waits(run_session);
+        self.workflow_pane
+            .note_whether_run_waits(run_session, waits);
+        for it in &mut self.workflow_windows.parked {
+            it.pane.note_whether_run_waits(run_session, waits);
+        }
     }
 
     /// Have the windows that show the run in `run_session` call for a person, as it has

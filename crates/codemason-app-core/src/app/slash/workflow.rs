@@ -546,6 +546,7 @@ impl App {
             } else {
                 self.workflow_approvals.remove(&approval);
             }
+            self.note_whether_run_waits(run_session);
         }
         match (step, step_session) {
             // Only the report of a lost run has a message.

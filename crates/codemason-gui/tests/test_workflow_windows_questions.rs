@@ -502,6 +502,7 @@ fn closing_with_changes_asks_in_the_window() {
 fn cancel_run_is_asked_in_its_window() {
     use codemason_storage::WorkflowRunStatus;
     let (mut rig, [a, b]) = two_runs();
+    stop_waiting(&mut rig, &a);
     let id = viewport_id(&a);
     let before = run_status(&rig, &a);
     let title = rig.windows.title(id);
@@ -549,6 +550,7 @@ fn cancel_run_is_asked_in_its_window() {
 #[test]
 fn a_cancel_question_closes_with_its_window() {
     let (mut rig, [a, b]) = two_runs();
+    stop_waiting(&mut rig, &b);
     rig.click_button_in(&b, CANCEL_RUN);
     rig.steps(3);
     rig.close_window(&b);
@@ -568,6 +570,7 @@ fn a_cancel_question_closes_with_its_window() {
 #[test]
 fn a_cancel_question_ends_with_its_run() {
     let (mut rig, [a, _]) = two_runs();
+    stop_waiting(&mut rig, &a);
     let id = viewport_id(&a);
     let title = rig.windows.title(id);
     rig.click_button_in(&a, CANCEL_RUN);
@@ -667,11 +670,33 @@ fn report_approval(rig: &Rig, window: &WindowKey, status: &str) {
     rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
 }
 
+/// Has the app take the run in `window` for one that waits for nobody. From now on it
+/// knows only what it is told of the run: every read of it fails.
+fn stop_waiting(rig: &mut Rig, window: &WindowKey) {
+    rig.in_workflow(window, |app| {
+        app.workflow_pane.selected_run = Some("not-stored".to_string());
+    });
+    report_approval(rig, window, "completed");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while rig
+        .windows
+        .title(viewport_id(window))
+        .contains("answer needed")
+    {
+        assert!(Instant::now() < deadline, "it still waits");
+        std::thread::sleep(Duration::from_millis(5));
+        rig.steps(1);
+    }
+    rig.steps(5);
+}
+
 /// A run that starts to wait says so in the title of its window, also while no window
 /// is drawn, and calls for that window once.
 #[test]
 fn a_run_that_waits_in_a_window_calls_for_it() {
     let (mut rig, [a, b]) = two_runs();
+    stop_waiting(&mut rig, &a);
+    stop_waiting(&mut rig, &b);
     let ids = [&a, &b].map(viewport_id);
     for id in ids {
         rig.windows.set_focused(id, false);
