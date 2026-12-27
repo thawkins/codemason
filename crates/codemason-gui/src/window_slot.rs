@@ -29,7 +29,14 @@ use egui::{Id, ViewportId};
 // and silence the opposing lint.
 #[allow(clippy::redundant_pub_crate)]
 pub(crate) fn window_slot(ctx: &egui::Context, id: Id) -> Id {
-    match ctx.viewport_id() {
+    slot_of(ctx.viewport_id(), id)
+}
+
+/// [`window_slot`] for the window `window`, whichever is being drawn.
+// reason: as for `window_slot`
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn slot_of(window: ViewportId, id: Id) -> Id {
+    match window {
         ViewportId::ROOT => id,
         window => id.with(window),
     }

@@ -75,6 +75,8 @@ pub(crate) struct ProjectBackendChoice {
 pub(super) struct PendingProjectSession {
     /// The session in which it was asked for; `None` when that is not stored.
     asked_in: Option<String>,
+    /// Whether it was asked for in the window of that session, not in the main one.
+    from_window: bool,
     /// The new view, with the agent and model that session had then. Another one
     /// can be selected by the time the worktree is there.
     view: Box<SessionView>,
@@ -352,6 +354,7 @@ impl App {
         let branch = branch.to_string();
         let title = title.map(str::to_string);
         let asked_in = self.session.session_id.clone();
+        let from_window = self.runs_for_a_window();
         let view = Box::new(self.fresh_session_view());
         runtime.spawn_blocking(move || {
             let created = manager
@@ -362,6 +365,7 @@ impl App {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(PendingProjectSession {
                     asked_in,
+                    from_window,
                     view,
                     created,
                     project,
@@ -395,8 +399,12 @@ impl App {
                     tracing::warn!("branch session was not created: {message}");
                     let line = StatusLine::lasting(format!("[warn] session: {message}"));
                     match pending.asked_in {
-                        Some(id) => self.tell_session(&id, line),
-                        None => self.set_status_line(line),
+                        // The person looks at the main window, not at that of the
+                        // session.
+                        Some(id) if pending.from_window || !self.has_session_window(&id) => {
+                            self.tell_session(&id, line);
+                        }
+                        Some(_) | None => self.set_status_line(line),
                     }
                 }
             }

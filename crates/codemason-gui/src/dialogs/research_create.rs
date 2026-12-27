@@ -355,6 +355,11 @@ pub fn is_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<SharedForm>(form_id())).is_some()
 }
 
+/// Close the dialog without doing anything, as Escape does.
+pub(super) fn close(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<SharedForm>(form_id()));
+}
+
 /// Draw the dialog while it is open.
 ///
 /// # Arguments
@@ -419,7 +424,7 @@ pub fn show_at(
     }
     let chosen = start.then(|| std::mem::take(&mut form.create));
     drop(guard);
-    ctx.data_mut(|d| d.remove::<SharedForm>(form_id()));
+    self::close(ctx);
     chosen
 }
 

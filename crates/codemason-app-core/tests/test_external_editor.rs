@@ -3,7 +3,8 @@
 //! prompt while the editor runs and taking the result back.
 #![cfg(unix)]
 
-use codemason_app_core::external_editor::edit_in_external_editor;
+use codemason_app_core::app::OriginPlace;
+use codemason_app_core::external_editor::{edit_in_external_editor, edit_prompt_file};
 
 mod support;
 
@@ -137,4 +138,58 @@ async fn test_external_editor_result_goes_to_the_session_it_started_in() {
         .find(|v| v.session_id.as_deref() == Some(a.as_str()))
         .expect("A is in the background");
     assert_eq!(a_view.input, "A edited");
+}
+
+#[tokio::test]
+async fn test_external_editor_locks_only_the_prompt_it_edits() {
+    let mut app = support::make_app();
+    app.execute_slash_command("/session new").await;
+    let a = app.session.session_id.clone().expect("session A");
+    let _ = app.begin_external_edit();
+    app.execute_slash_command("/session new").await;
+    assert!(!app.is_input_locked(), "B is not in the editor");
+    assert_eq!(app.begin_external_edit(), None, "there is one editor");
+    app.switch_to_session(&a).expect("back to A");
+    assert!(app.is_input_locked(), "A still is");
+}
+
+#[tokio::test]
+async fn test_external_editor_keeps_the_file_of_a_closed_session() {
+    for is_closed in [false, true] {
+        let dir = scratch();
+        let mut app = support::make_app();
+        app.execute_slash_command("/session new").await;
+        let _ = app.begin_external_edit();
+        app.execute_slash_command("/session new").await;
+        let b = app.session.session_id.clone().expect("session B");
+        if is_closed {
+            let a = app.background.iter().next().expect("A is parked");
+            let a = a.session_id.clone().expect("id");
+            app.switch_to_session(&a).expect("select A");
+            app.close_focused_session().expect("close A");
+        }
+        assert_eq!(app.session.session_id, Some(b));
+        let edited = edit_prompt_file("the text", "true", dir.path());
+        app.finish_external_edit_of_file(edited);
+        let files = std::fs::read_dir(dir.path()).expect("read dir");
+        let paths: Vec<_> = files.map(|file| file.expect("entry").path()).collect();
+        assert_eq!(paths.len(), usize::from(is_closed));
+        for path in paths {
+            assert_eq!(std::fs::read_to_string(&path).expect("read"), "the text");
+            let path = path.display().to_string();
+            let mut lines = app.log_entries.iter().map(|entry| &entry.message);
+            assert!(lines.any(|line| line.contains(&path)), "{path}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_external_editor_request_names_its_session() {
+    let mut app = support::make_app();
+    app.execute_slash_command("/session new").await;
+    app.execute_slash_command("/editor").await;
+    app.execute_slash_command("/session new").await;
+    let origin = app.take_editor_request().expect("a request");
+    assert_eq!(app.place_of_origin(&origin), OriginPlace::Parked);
+    assert_eq!(app.take_editor_request(), None);
 }

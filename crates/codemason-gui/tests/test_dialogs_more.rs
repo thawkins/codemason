@@ -26,6 +26,7 @@ use codemason_app_core::geometry::Area;
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::project_properties::{Choice, Field, ProjectProperties};
 use codemason_app_core::session_menu::{MenuAction, MenuItem, MenuTarget, SessionMenu};
+use codemason_app_core::status_text;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::banner::{BANNER_LABEL, DISMISS_BANNER};
 use codemason_gui::dialogs::confirm::{
@@ -543,7 +544,7 @@ fn test_rollback_dialog_keep_changes_declines() {
 
     let app = harness.state().app();
     assert!(app.session.pending_rollback.is_none());
-    assert_eq!(app.status, "rollback declined - changes kept");
+    assert_eq!(app.status, status_text::ROLLBACK_DECLINED);
 }
 
 #[test]
@@ -602,7 +603,7 @@ fn test_force_cleanup_dialog_esc_cancels() {
 
     let app = harness.state().app();
     assert!(app.session.pending_forcecleanup.is_none());
-    assert_eq!(app.status, "forcecleanup cancelled");
+    assert_eq!(app.status, status_text::FORCECLEANUP_CANCELLED);
 }
 
 #[test]
@@ -621,7 +622,7 @@ fn test_router_save_dialog_cancel_button() {
 
     let app = harness.state().app();
     assert!(app.pending_router_save.is_none());
-    assert_eq!(app.status, "Router save cancelled");
+    assert_eq!(app.status, status_text::ROUTER_SAVE_CANCELLED);
 }
 
 #[test]
@@ -682,7 +683,7 @@ fn test_db_prune_dialog_is_a_material_row_with_the_confirming_button_rightmost()
     harness.run();
     let app = harness.state().app();
     assert!(!app.db_prune_confirm_open, "Delete runs the prune");
-    assert_eq!(app.status, "db: pruned 0");
+    assert_eq!(app.status, status_text::db_pruned(0));
 }
 
 #[test]
@@ -706,7 +707,7 @@ fn test_compact_prune_dialog_no_cancels_and_yes_deletes() {
     harness.run();
     let app = harness.state().app();
     assert!(!app.compact_prune_confirm_open, "Delete all prunes");
-    assert_eq!(app.status, "compact: pruned 0");
+    assert_eq!(app.status, status_text::compact_pruned(0));
 }
 
 #[test]
@@ -1144,10 +1145,15 @@ fn test_properties_dialog_material_buttons_save_and_cancel() {
     // Save sends Enter, which is app-core's own save and close.
     let app = harness.state().app();
     assert!(app.sidebar.properties.is_none(), "Save sends Enter");
-    assert!(
-        app.status.starts_with("demo: backend "),
-        "the status names what was saved: {}",
-        app.status
+    let saved = properties();
+    assert_eq!(
+        app.status,
+        status_text::project_saved(
+            "demo",
+            &saved.backends[saved.backend].label,
+            &saved.models[saved.model].label
+        ),
+        "the status names what was saved"
     );
 }
 
@@ -1362,7 +1368,7 @@ fn test_config_save_picker_esc_cancels() {
     type_key(&mut harness, egui::Key::Escape, None);
     let app = harness.state().app();
     assert!(app.config_save_picker.is_none());
-    assert_eq!(app.status, "config list: cancelled");
+    assert_eq!(app.status, status_text::CONFIG_LIST_CANCELLED);
 }
 
 #[test]

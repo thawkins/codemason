@@ -6,6 +6,7 @@
 mod support;
 
 use codemason_app_core::log_channel::tui_log_channel;
+use codemason_app_core::status_text;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::wrap_it::{CANCEL_WRAP_IT, CONFIRM_WRAP_IT, WRAP_IT_TITLE, is_open};
 use codemason_gui::keys::default_keymap;
@@ -89,10 +90,10 @@ fn test_wrap_it_confirmed_runs_the_command() {
     // The test App has no focused session, which is the command's own guard: it
     // runs and says so, which is how this test tells "ran" from "did nothing".
     let app = harness.state().app();
-    assert!(
-        app.status.contains("No active session"),
-        "the confirmed command did not run: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::NO_ACTIVE_SESSION,
+        "the confirmed command did not run"
     );
 }
 
@@ -103,10 +104,10 @@ fn test_wrap_it_enter_confirms() {
     harness.run();
     assert!(!is_open(&harness.ctx), "Enter left the dialog open");
     let app = harness.state().app();
-    assert!(
-        app.status.contains("No active session"),
-        "Enter did not run the command: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::NO_ACTIVE_SESSION,
+        "Enter did not run the command"
     );
 }
 

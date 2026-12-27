@@ -224,14 +224,10 @@ Progress:
   `query_community_members`. Tests now use `get_file_deps`,
   `query_all_communities` and `ParserRegistry::get`. Kept the five
   `lib.rs` `*_for_test` seams, `get_file_deps` (read-only verification
-  accessor, T-030) and `upsert_edge_typed` (graph test fixture). Owner
-  decision open:
-  - `graph::resolve` (`resolve_symbol`, `resolve_all_symbols`,
-    `is_definition_kind`): the ranked resolver from FR-001 (same file, then
-    same module, language and visibility). Edge derivation does not use it:
-    `derive_ref_edges` links a reference to the first
-    `MAX_CANDIDATES_PER_REF` same-name symbols in database order, unranked.
-    Wire the ranking into edge derivation or delete the module.
+  accessor, T-030) and `upsert_edge_typed` (graph test fixture). Resolved
+  (owner decision 2026-12-27): `graph::resolve` now decides every graph edge. It was
+  rewritten: a name links to the nearest definition that fits, or to none when several
+  are equally near. Before, a reference linked to up to 32 definitions of the same name.
 - `codemason-specs`: done. Removed `SpecCommand::build_tasks_status`,
   `build_tasks_message` and `build_govcreate_message` (`/spec tasks` reports
   only on completion; `/spec govcreate` shows a live progress block, a status

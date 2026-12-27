@@ -485,6 +485,13 @@ pub fn prepare(ctx: &egui::Context, app: &App) {
     }
 }
 
+/// Forget the item chosen last frame, because something else than the prompt
+/// it was chosen for is on the screen now.
+pub(crate) fn drop_pending(ctx: &egui::Context) {
+    let slot = pending_id(ctx);
+    ctx.data_mut(|d| d.remove::<ContextAction>(slot));
+}
+
 /// Run the item chosen last frame on the prompt editor, before the prompt
 /// reads this frame's input: focus the prompt and add the egui event that
 /// does the same as the item.

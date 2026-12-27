@@ -250,7 +250,7 @@ impl App {
                 ref path,
                 ref markdown,
             } => {
-                self.on_open_research_view(name, path, markdown);
+                self.show_research_file(name, path, markdown);
             }
             Event::ReasoningDelta {
                 ref session_id,
@@ -994,7 +994,12 @@ impl App {
     /// * `name` - research item name shown in the title and status line.
     /// * `path` - absolute path to the item's `RESEARCH.md`.
     /// * `markdown` - markdown body to display.
-    fn on_open_research_view(&mut self, name: &str, path: &std::path::Path, markdown: &str) {
+    pub(super) fn on_open_research_view(
+        &mut self,
+        name: &str,
+        path: &std::path::Path,
+        markdown: &str,
+    ) {
         let md = markdown.to_string();
         let p = path.to_path_buf();
         let n = name.to_string();
@@ -1690,7 +1695,7 @@ impl App {
             self.push_log_no_agent(LogLevel::Warn, "Agent halted by user".to_string());
         } else {
             self.session.agent_halted = false;
-            self.status = "ready".to_string();
+            self.status = crate::status_text::READY.to_string();
             self.status_set_at = None;
         }
         self.session.force_new_message = true;
@@ -1886,7 +1891,6 @@ impl App {
                     }),
                     tool_call_id: tool_call.map(|call| call.id.clone()),
                 });
-                self.note_permission_front();
                 self.status = "awaiting permission".to_string();
                 self.push_log_no_agent(
                     LogLevel::Warn,
@@ -1987,8 +1991,6 @@ impl App {
         let answered = queue.iter().find(|r| r.id == *request_id);
         if let Some(asker) = answered.map(|r| r.session_id.clone()) {
             queue.retain(|r| r.id != *request_id);
-            // The next request is shown from now on.
-            self.note_permission_front();
             if self.session.permission_queue.is_empty() {
                 self.status_after_permissions(self.is_current_session(&asker));
             }
@@ -4160,7 +4162,7 @@ impl App {
                                     LogLevel::Info,
                                     format!("[msg] lead -> {teammate_name}: {text}"),
                                 );
-                                self.status = format!("message sent to {teammate_name}");
+                                self.status = crate::status_text::message_sent(teammate_name);
                             }
                             Err(e) => {
                                 self.status = format!("Failed to send message: {e}");

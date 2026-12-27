@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.197] - 2026-12-27
 
 ### Added
 
@@ -200,6 +200,21 @@
   another window goes into the prompt. The windows are not opened again after a restart.
   They go on while the main window is minimized.
   See SPEC.md section 6.1d and "Tabs in windows of their own" in GUI-QUICKSTART.md.
+- Sessions in windows of their own: put several sessions side by side, on several
+  monitors, and work in each. Select a session and drag its `Transcript` tab out, or use
+  `Move to own window` in the tab's right-click menu, or `Move Transcript to Own Window`
+  in the command palette. The window has the transcript, the queue, a full prompt and a
+  short status line. The main window goes on with the other sessions, and for this one it
+  offers `Show window` and `Bring it back`. Closing the window keeps the session, its
+  draft, attachments and queue. The windows are not opened again after a restart. See
+  SPEC.md section 6.1e and "Sessions in windows of their own" in GUI-QUICKSTART.md.
+- A session in a window of its own asks its questions there, such as a permission
+  request, and only that window waits. Its title then ends with `(answer needed)`, also
+  while the window is minimized. A dialog, such as the model picker, opens in the window
+  where you asked for it; the other windows are dimmed and name that window.
+- Drop files and folders from your file manager on the main window or on the window of a
+  session. An image is attached to the next message, and anything else is mentioned with
+  `@`.
 - Workflow tab: watch a workflow run as a graph while it happens. Open it with
   `/workflow view [run]` (also while the model is answering) or `Show Workflow
   Run` in the command palette. It shows each step's state, question, reason,
@@ -235,6 +250,11 @@
 
 ### Changed
 
+- The cache of fetched pages no longer reads every stored page each time it stores one,
+  which took longer the fuller it was (from about 330 ms to under 1 ms per page in a
+  100 MB cache).
+- `/editor` locks only the prompt of its session, so you can write in another one
+  meanwhile. One editor can be open at a time; a second `/editor` says so.
 - **Scheduled jobs have new names, and the old jobs are deleted.** The old names are gone:
   nothing reads them, and nothing tells you that you still use one.
 
@@ -361,9 +381,44 @@
   `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, so a broken
   intra-doc link or a public doc linking to a private item fails the build
   (#69).
+- Code index: saving a file updates the graph about two to three times as fast, and
+  searches no longer wait for the whole update. It loads only the symbols that the
+  changed names can mean, and writes only the links that differ.
+- Research: the deck of two large reports is ready in less than half the time.
 
 ### Fixed
 
+- `/connectors help` and `/tools help`: the `/connectors add` and `/tools lazy` rows are
+  shown in the right columns with their full text. The bars in `<id|source>` and
+  `on|off|...` were read as column dividers.
+- The agent now uses installed skills on its own. The system prompt told it to write
+  `/skillname` in its reply, which nothing acts on, and with lazy tool loading on the
+  `Skill` tool was not sent. The prompt now names the tool, the tool is always sent,
+  and a loaded skill states its directory so its scripts can be found.
+- Code index: the graph links a name to the one definition it most likely means, and to
+  none when that is unclear. It linked every use of a name to up to 32 definitions that
+  share it, so most links were wrong, and `codeindex_explain`, `codeindex_path`,
+  `codeindex_godnodes` and `codeindex_communities` answered from them. Run
+  `/codeindex graph build` once to replace the old links.
+- Code index: saving a file keeps the graph's links into it from other files. They were
+  lost until the next full graph build. Adding or removing a file also updates the links
+  of the names it defines.
+- Code index: saving a file while the graph is being built no longer fails the build. The
+  old links stayed until the next one.
+- Code index: the database's log file (`.codemason/codeindex/index.db-wal`) stays under
+  32 MB, and quitting empties it. It kept the size of the largest graph build, which
+  could be more than the database itself.
+- What you choose in a file dialog goes to the session that asked for it, also when you
+  select another one before you choose. It went to the one that was selected then. If the
+  session was closed, nothing is attached and the log names the files.
+- A permission request that waited in a session you were not looking at is no longer
+  answered by a key that you happen to press when it appears. The half second in which it
+  takes no answer now starts when you first see it, not when it arrived.
+- A dialog that is about a session, such as the model picker or the question whether to
+  clear the memory, closes when another session is selected under it. It would have
+  changed that one.
+- When you close a session while its prompt is in the external editor, the file with the
+  text is kept and the log names it.
 - Research: `/research search` finds an edit that was made in the same instant in which
   the index was written.
 - Creating an initiative with an id that another project already uses says so and asks for
@@ -384,6 +439,9 @@
   It applies to deleting a session, agent, memory, scheduled job or research, clearing the
   memory, the queue or a stored credential, pruning, forced team cleanup, rolling back and
   discarding a memory edit.
+- The questions of **Wrap it**, **Review it** and a workflow's **Cancel run** ignore the
+  second click of a double click too. It closed the question unread or, where a button lay
+  under the pointer, answered it.
 - The empty Sandboxes dialog says when a session gets a sandbox, and no longer says that
   there are none when those of another installation are only hidden.
 - The Context panel, its tab and the status bar show the window of the model you picked.
@@ -421,6 +479,8 @@
 - `/github login` opens the dialog of a login that still runs again, after you closed it
   with `Esc`. The end of a login closes only its own dialog, and no longer another setup
   dialog with what you typed in it. The same goes for the check of a GitLab token.
+- The queue of a session that is selected after its turn has ended goes on by itself when
+  its next entry is a command. It could wait until something else woke the app.
 - A queued `/session switch` no longer puts the draft of one session into another.
 - `/session new --branch` gives the new session the model and agent of the session you
   asked in, also when you select another one while the worktree is made. When it fails,

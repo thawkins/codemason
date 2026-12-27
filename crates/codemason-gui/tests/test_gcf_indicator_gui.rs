@@ -22,6 +22,7 @@ use std::sync::MutexGuard;
 
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 /// Build an [`App`] backed by an in-memory database (mirrors the pattern used
 /// by the slash-command tests).
@@ -94,7 +95,7 @@ async fn test_alt_g_toggles_gcf_and_status_bar_indicator() {
 
     // Handler should have toggled and persisted GCF on.
     assert!(codemason_config::gcf::is_enabled());
-    assert!(app.status.contains("GCF encoding enabled"));
+    assert_eq!(app.status, status_text::gcf_encoding(true));
 
     // Status bar should show the enabled GCF tag next to the codeindex tag.
     render_to_text_effects(&mut app);
@@ -103,7 +104,7 @@ async fn test_alt_g_toggles_gcf_and_status_bar_indicator() {
     app.handle_key_event(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::ALT))
         .await;
     assert!(!codemason_config::gcf::is_enabled());
-    assert!(app.status.contains("GCF encoding disabled"));
+    assert_eq!(app.status, status_text::gcf_encoding(false));
 
     render_to_text_effects(&mut app);
 }

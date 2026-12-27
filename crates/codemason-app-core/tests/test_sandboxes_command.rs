@@ -1620,6 +1620,32 @@ async fn the_session_of_an_open_row_can_be_shown() {
     assert!(notice.contains("could not be opened"), "{notice}");
 }
 
+/// The main window goes there, as `/session switch` does. The window keeps its
+/// session.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_session_shown_from_a_window_changes_the_main_window() {
+    let storage = storage();
+    let Setup { mut app, _env, .. } = setup(Arc::clone(&storage), &all(&storage));
+    let folder = app.session.directory.clone();
+    app.open_new_session_in(folder).expect("session");
+    let own = app.session.session_id.clone().expect("id");
+    app.open_session_window(&own).expect("window");
+    opened(&mut app).await;
+
+    let entered = app.enter_session(&own).expect("enter");
+    app.sandbox_open_session(&name(OPEN));
+    assert_eq!(app.session.session_id.as_ref(), Some(&own));
+    assert!(app.sandbox_panel.is_none());
+    app.leave_session(entered);
+    assert_eq!(app.session.session_id.as_ref(), Some(&own), "not yet");
+    for request in app.take_main_requests() {
+        let outcome = app.run_main_request(request).await;
+        assert_eq!(outcome, codemason_app_core::app::MainOutcome::Shown);
+    }
+    assert_eq!(app.session.session_id.as_deref(), Some(OPEN));
+}
+
 /// Titles repeat, so the question before a deletion tells them apart.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]

@@ -174,7 +174,7 @@ impl App {
     /// * `origin` - the session recorded when the job started.
     /// * `job` - the word after `[wait]` in the job's status lines.
     /// * `show` - sets the status line, and its timer in the main window.
-    pub(super) fn show_job_status(
+    pub(crate) fn show_job_status(
         &mut self,
         origin: Option<&str>,
         job: &str,
@@ -253,7 +253,7 @@ impl App {
     pub(super) fn end_check_status(&mut self, id: &str, checking: &str) {
         let end = |app: &mut Self| {
             if app.status == checking {
-                app.status = "ready".to_string();
+                app.status = crate::status_text::READY.to_string();
             }
         };
         end(self);

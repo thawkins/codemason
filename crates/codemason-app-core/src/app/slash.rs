@@ -3620,7 +3620,7 @@ impl App {
                     self.session.input = draft;
                     self.set_cursor_char_index_clamped(usize::MAX);
                 }
-                self.frontend_actions.push_back("prompt.editor".to_string());
+                self.ask_frontend("prompt.editor".to_string());
                 return;
             }
             // -- /name ------------------------------------------------------
@@ -5829,7 +5829,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                              | `/tools list` | List every registered tool with its source and description |\n\
                              | `/tools list <filter>` | Narrow the list to a bundle name (`git`, `mcp:stub`), a status word (`sent`, `pinned`, `loaded`, `deferred`, `not sent`) or a tool-name substring (`log`) |\n\
                              | `/tools show` | Same as `/tools list` |\n\
-                             | `/tools lazy` | Control meta-tool lazy loading: `/tools lazy on|off|auto[:N]|show|refresh|help` |\n\
+                             | `/tools lazy` | Control meta-tool lazy loading: `/tools lazy on\\|off\\|auto[:N]\\|show\\|refresh\\|help` |\n\
                              | `/tools help` | Show this help |\n\n\
                              Accepted forms: {forms}."
                         ));
@@ -7393,7 +7393,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(
                     "From: /autopilot\n **Autopilot OFF** - returning to interactive mode.",
                 );
-                self.status = "ready".to_string();
+                self.status = crate::status_text::READY.to_string();
                 self.status_set_at = None;
                 self.push_log_no_agent(LogLevel::Info, "autopilot disabled".to_string());
             }
@@ -10178,7 +10178,11 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             )
             .await
             {
-                Ok(invocation) => {
+                Ok(mut invocation) => {
+                    invocation.content.insert_str(
+                        0,
+                        &codemason_agent::skill::invoke::skill_directory_line(&skill),
+                    );
                     if invocation.forked {
                         // Execute in an isolated sub-session
                         match codemason_agent::skill::invoke::invoke_forked_skill(

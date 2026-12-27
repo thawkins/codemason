@@ -100,6 +100,20 @@ const SCHEMA_VERSION: i32 = 4;
 /// marked incomplete rather than aborting the build.
 pub const MAX_GRAPH_LOAD_ROWS: usize = 1_000_000;
 
+/// How long a statement waits for another process's lock before it fails, in
+/// milliseconds. This is `rusqlite`'s own default, set here so that it does not
+/// depend on that.
+const BUSY_TIMEOUT_MS: i64 = 5_000;
+
+/// The most the write-ahead log may keep after a checkpoint, in bytes (32 MiB,
+/// as in `codemason-storage`).
+///
+/// A graph build writes hundreds of thousands of rows in one transaction, and a
+/// checkpoint reuses the log file but does not shrink it, so without this limit
+/// the file stays as large as the largest build made it (observed: 1.0 GB
+/// beside a 0.9 GB database).
+const WAL_JOURNAL_SIZE_LIMIT_BYTES: i64 = 32 * 1024 * 1024;
+
 /// Persistent store for the code index, backed by `SQLite`.
 pub struct IndexStore {
     /// The SQLite connection.
@@ -146,13 +160,34 @@ impl IndexStore {
         Ok(store)
     }
 
+    /// Write the log back into the database and empty the log file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the checkpoint fails, or if another connection was
+    /// using the log so that it could not be emptied.
+    pub fn checkpoint_wal(&self) -> Result<()> {
+        let busy: i64 = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+            .context("cannot checkpoint the index db")?;
+        anyhow::ensure!(busy == 0, "another connection is using the index db");
+        Ok(())
+    }
+
     /// Create or migrate the database schema.
     ///
     /// Sets performance-oriented pragmas:
     /// - `WAL` journal mode - dramatically faster writes than rollback journal.
     /// - `synchronous = NORMAL` - safe with WAL, avoids fsync on every commit.
     /// - `temp_store = MEMORY` - keeps temp tables/indexes in RAM.
+    /// - `busy_timeout` and `journal_size_limit` - see [`BUSY_TIMEOUT_MS`] and
+    ///   [`WAL_JOURNAL_SIZE_LIMIT_BYTES`].
     fn init_schema(&self) -> Result<()> {
+        self.conn
+            .pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)?;
+        self.conn
+            .pragma_update(None, "journal_size_limit", WAL_JOURNAL_SIZE_LIMIT_BYTES)?;
         self.conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;
@@ -649,6 +684,12 @@ impl IndexStore {
         }
     }
 
+    /// How many rows this connection has changed since it was opened. An equal
+    /// count at two moments means that nothing was written in between.
+    pub fn change_count(&self) -> u64 {
+        self.conn.total_changes()
+    }
+
     /// Insert symbols for a file, replacing any existing symbols for that file.
     ///
     /// The `file_id` field on each `Symbol` must be set correctly before calling.
@@ -883,6 +924,19 @@ impl IndexStore {
         Ok(symbols)
     }
 
+    /// Find every symbol named exactly `name`, in any file.
+    pub fn find_symbols(&self, name: &str) -> Result<Vec<Symbol>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT s.id, s.file_id, s.name, s.qualified_name, s.kind, s.visibility,
+                    s.start_line, s.end_line, s.start_col, s.end_col,
+                    s.parent_id, s.signature, s.doc_comment, s.body_hash
+             FROM symbols s
+             WHERE s.name = ?1",
+        )?;
+        let rows = stmt.query_map([name], RawSymbolRow::read)?;
+        rows.map(|row| raw_to_symbol(row?)).collect()
+    }
+
     /// Count total symbols in the index.
     pub fn symbol_count(&self) -> Result<u64> {
         let count: i64 = self
@@ -994,6 +1048,26 @@ impl IndexStore {
         })?;
 
         collect_bounded_rows(rows, "imports")
+    }
+
+    /// Find every import of `name`, in any file.
+    pub fn find_imports(&self, name: &str) -> Result<Vec<ImportEntry>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT file_id, imported_name, source_module, alias, line, kind
+             FROM imports WHERE imported_name = ?1 ORDER BY file_id, line",
+        )?;
+        let rows = stmt.query_map([name], |row| {
+            let owning_file: i64 = row.get(0)?;
+            Ok(ImportEntry {
+                file_id: owning_file,
+                imported_name: row.get(1)?,
+                source_module: read_source_module(row, owning_file)?,
+                alias: row.get(3)?,
+                line: row.get::<_, i64>(4)? as u32,
+                kind: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     // -- Symbol Ref CRUD -----------------------------------------------------
@@ -1255,6 +1329,22 @@ impl IndexStore {
         Ok(())
     }
 
+    /// Delete the given edges. Call this inside a transaction, like
+    /// [`Self::upsert_edges_batch`].
+    pub fn delete_edges_batch(&self, edges: &[GraphEdge]) -> Result<()> {
+        let mut stmt = self.conn.prepare_cached(
+            "DELETE FROM graph_edges WHERE source_sym = ?1 AND target_sym = ?2 AND kind = ?3",
+        )?;
+        for edge in edges {
+            stmt.execute(params![
+                edge.source_sym,
+                edge.target_sym,
+                edge.kind.to_string()
+            ])?;
+        }
+        Ok(())
+    }
+
     /// Delete all edges whose source or target symbol belongs to the given
     /// set of symbol IDs.  Used during incremental re-index to refresh edges
     /// for a single file.
@@ -1356,6 +1446,13 @@ impl IndexStore {
             });
         }
         Ok(out)
+    }
+
+    /// Query all edges that end at the given symbol.
+    pub fn query_edges_into(&self, symbol_id: i64) -> Result<Vec<GraphEdge>> {
+        let mut edges = self.query_edges_for_symbol_typed(symbol_id)?;
+        edges.retain(|edge| edge.target_sym == symbol_id);
+        Ok(edges)
     }
 
     /// Query all edges in the graph.  Returns typed [`GraphEdge`] values.

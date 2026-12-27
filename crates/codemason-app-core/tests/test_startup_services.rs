@@ -196,6 +196,37 @@ async fn the_sandbox_cleanup_runs_until_the_app_quits() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn quitting_empties_the_code_index_log() {
+    let _env = scratch_env("index-log");
+    let mut app = offline_app();
+    let root = std::env::current_dir().expect("cwd");
+    let index_dir = root.join(".codemason/codeindex");
+    let index =
+        codemason_codeindex::CodeIndex::open(&codemason_codeindex::types::CodeIndexConfig {
+            enabled: true,
+            project_root: root,
+            index_dir: index_dir.clone(),
+            scan_config: codemason_codeindex::types::ScanConfig::default(),
+        });
+    // Kept open here as well, as a thread that outlives the App would.
+    let index = Arc::new(index.expect("open the index"));
+    app.code_index = Some(Arc::clone(&index));
+    let log_size = || {
+        std::fs::metadata(index_dir.join("index.db-wal"))
+            .expect("log")
+            .len()
+    };
+    assert!(log_size() > 0, "creating the tables wrote to the log");
+
+    let processor = Arc::clone(&app.session_processor);
+    app.stop_services_on_quit_within(&processor, Duration::from_secs(5))
+        .await;
+
+    assert_eq!(log_size(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
 async fn a_switched_off_service_starts_no_run() {
     let _env = scratch_env("engine-off");
     let mut app = offline_app();

@@ -69,6 +69,7 @@ pub mod tree_cache;
 pub mod graph;
 
 use anyhow::{Context, Result};
+use graph::edges::EdgeChanges;
 use parser::ParserRegistry;
 use search::{FtsIndex, FtsSymbol, SearchResult};
 use std::path::{Path, PathBuf};
@@ -753,28 +754,16 @@ impl CodeIndex {
     /// once to snapshot the derivation inputs (read-only) and once to persist
     /// the derived edges in a single transaction.  The CPU-heavy derivation
     /// runs with no locks held, so FTS search and the other store readers
-    /// stay available for the whole build.  Does not touch `graph_busy`; the
-    /// caller owns that flag.
+    /// stay available for the whole build.  A build that finds the index
+    /// changed starts over, and after a few attempts keeps the lock.  Does not
+    /// touch `graph_busy`; the caller owns that flag.
     fn graph_build_phased(&self, language: Option<&str>) -> Result<graph::BuildResult> {
-        // Phase 1: brief store lock - snapshot the derivation inputs.
-        let inputs = {
-            let store = self.store_guard();
-            graph::edges::load_graph_inputs(&store)?
-        };
-        self.graph_total
-            .store(inputs.files.len() as u32, Ordering::Relaxed);
-        // Phase 2: derive with NO lock held (store + FTS stay available).
-        let edges = match language {
-            Some(lang) => graph::edges::derive_edges_from_inputs_for_language(
-                &inputs,
-                lang,
-                Some(&self.graph_done),
-            ),
-            None => graph::edges::derive_edges_from_inputs(&inputs, Some(&self.graph_done)),
-        };
-        // Phase 3: brief store lock - persist in one transaction.
-        let store = self.store_guard();
-        graph::edges::persist_edges(&store, &edges)
+        graph::edges::build_edges(
+            || self.store_guard(),
+            language,
+            &self.graph_total,
+            &self.graph_done,
+        )
     }
 
     /// Spawn the graph build on a dedicated OS thread.
@@ -927,6 +916,24 @@ impl CodeIndex {
     /// Re-parses the file, updates its symbols/imports/refs in the store,
     /// and updates the semantic edge graph for symbols in this file (FR-008).
     pub fn index_file(&self, path: &Path) -> Result<()> {
+        let mut changes = EdgeChanges::default();
+        self.index_file_symbols(path, &mut changes)?;
+        self.refresh_graph_edges(&changes);
+        Ok(())
+    }
+
+    /// Update the graph edges after files changed. A failure is logged: the
+    /// index itself is up to date, and the next graph build repairs the edges.
+    fn refresh_graph_edges(&self, changes: &EdgeChanges) {
+        if let Err(e) = graph::edges::refresh_edges(|| self.store_guard(), changes) {
+            warn!("graph edge update failed: {e}");
+        }
+    }
+
+    /// The part of [`Self::index_file`] before the graph update: store one
+    /// file's symbols and drop its edges, and add what the graph update needs
+    /// to `changes`.
+    fn index_file_symbols(&self, path: &Path, changes: &mut EdgeChanges) -> Result<()> {
         let start = Instant::now();
         let rel_path = scanner::index_key(path.strip_prefix(&self.project_root).unwrap_or(path));
 
@@ -1052,14 +1059,10 @@ impl CodeIndex {
             store.upsert_file(&entry)?
         };
 
-        // -- Collect old symbol IDs before upsert (for edge cleanup) ----
-        let old_symbol_ids: Vec<i64> = {
+        // -- Collect the old symbols before upsert (for the edge update) --
+        let old_symbols = {
             let store = self.store_guard();
-            store
-                .get_file_symbols(file_id)?
-                .iter()
-                .map(|s| s.id)
-                .collect()
+            store.get_file_symbols(file_id)?
         };
 
         // -- Parse and store symbols/imports/refs -------------------------
@@ -1126,31 +1129,17 @@ impl CodeIndex {
             }
         }
 
-        // -- Update graph edges for this file (FR-008) ------------------
-        // Delete edges involving this file's symbols, then re-derive
-        // edges for those symbols.
+        // -- Drop the edges of this file's symbols (FR-008) --------------
+        // The caller derives them again, for all its files at once.
         {
             let store = self.store_guard();
-
             let file_symbols = store.get_file_symbols(file_id)?;
-            // Dedup current + stale symbol ids using a HashSet to avoid the
-            // O(n) `contains` scan per element (O(n^2) overall).
-            let mut symbol_ids: Vec<i64> = file_symbols.iter().map(|s| s.id).collect();
-            let mut seen: std::collections::HashSet<i64> = symbol_ids.iter().copied().collect();
-            for old_id in &old_symbol_ids {
-                if seen.insert(*old_id) {
-                    symbol_ids.push(*old_id);
-                }
-            }
-            if !symbol_ids.is_empty() {
-                store.delete_edges_for_symbols(&symbol_ids)?;
-            }
-            if let Err(e) = graph::edges::derive_edges_for_file(&store, file_id) {
-                warn!(
-                    "index_file: graph edge update failed for {}: {e}",
-                    path.display()
-                );
-            }
+            let symbols = || old_symbols.iter().chain(&file_symbols);
+            let ids: std::collections::HashSet<i64> = symbols().map(|s| s.id).collect();
+            let ids: Vec<i64> = ids.into_iter().collect();
+            store.delete_edges_for_symbols(&ids)?;
+            changes.names.extend(symbols().map(|s| s.name.clone()));
+            changes.file_ids.insert(file_id);
         }
 
         debug!(
@@ -1172,8 +1161,9 @@ impl CodeIndex {
         self.reindex_total.store(total, Ordering::Relaxed);
         self.reindex_done.store(0, Ordering::Relaxed);
 
+        let mut changes = EdgeChanges::default();
         for (i, path) in paths.iter().enumerate() {
-            match self.index_file(path) {
+            match self.index_file_symbols(path, &mut changes) {
                 Ok(()) => {
                     result.files_added += 1;
                     self.reindex_done.store(i as u32 + 1, Ordering::Relaxed);
@@ -1181,6 +1171,8 @@ impl CodeIndex {
                 Err(e) => warn!("failed to index {}: {e}", path.display()),
             }
         }
+
+        self.refresh_graph_edges(&changes);
 
         // Count total symbols after batch.
         let store = self.store_guard();
@@ -1457,8 +1449,37 @@ impl CodeIndex {
 
     /// Remove a file from the index.
     pub fn remove_file(&self, path: &Path) -> Result<()> {
+        let mut changes = EdgeChanges::default();
+        self.remove_file_entry(path, &mut changes)?;
+        self.refresh_graph_edges(&changes);
+        Ok(())
+    }
+
+    /// Remove several files from the index and update the graph once. A file
+    /// that fails is logged and skipped. Returns how many were removed.
+    pub fn remove_files(&self, paths: &[&Path]) -> usize {
+        let mut changes = EdgeChanges::default();
+        let mut removed = 0;
+        for path in paths {
+            match self.remove_file_entry(path, &mut changes) {
+                Ok(()) => removed += 1,
+                Err(e) => warn!("remove file failed: {}: {e}", path.display()),
+            }
+        }
+        self.refresh_graph_edges(&changes);
+        removed
+    }
+
+    /// The part of [`Self::remove_file`] before the graph update. A name the
+    /// file shared with another one can be clear now, so its names go into
+    /// `changes`.
+    fn remove_file_entry(&self, path: &Path, changes: &mut EdgeChanges) -> Result<()> {
         let path_str = scanner::index_key(path);
         let store = self.store_guard();
+        if let Some(file_id) = store.get_file_id(&path_str)? {
+            let symbols = store.get_file_symbols(file_id)?;
+            changes.names.extend(symbols.into_iter().map(|s| s.name));
+        }
         store.delete_file(&path_str)?;
         drop(store);
 
@@ -1474,6 +1495,28 @@ impl CodeIndex {
         tc.remove(path);
 
         Ok(())
+    }
+
+    /// Empty the database's write-ahead log, for a graceful shutdown.
+    ///
+    /// Does not wait for an index run or a graph build that holds the store:
+    /// the log is then left for the next open, which reads it as usual.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the log was emptied, `false` when the store was in use.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the checkpoint fails.
+    pub fn try_checkpoint_wal(&self) -> Result<bool> {
+        let store = match self.store.try_lock() {
+            Ok(store) => store,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
+        };
+        store.checkpoint_wal()?;
+        Ok(true)
     }
 
     /// The project root this index is bound to.

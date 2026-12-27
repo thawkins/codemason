@@ -30,6 +30,7 @@ use codemason_agent::{
     tool,
 };
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 fn make_app_with_storage(storage: Arc<Storage>) -> App {
     codemason_app_core::app::use_scratch_log_root_for_tests();
@@ -245,7 +246,7 @@ async fn test_alt_e_toggles_edit_log_and_status_bar_indicator() {
 
     // Handler should have toggled and persisted edit logging on.
     assert!(codemason_config::edit_log::is_enabled());
-    assert!(app.status.contains("Edit log enabled"));
+    assert_eq!(app.status, status_text::edit_log(true));
 
     // Status bar indicator should reflect the current (enabled) state.
     crate::frame::publish(&mut app);
@@ -254,7 +255,7 @@ async fn test_alt_e_toggles_edit_log_and_status_bar_indicator() {
     app.handle_key_event(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::ALT))
         .await;
     assert!(!codemason_config::edit_log::is_enabled());
-    assert!(app.status.contains("Edit log disabled"));
+    assert_eq!(app.status, status_text::edit_log(false));
 
     crate::frame::publish(&mut app);
 }
@@ -341,7 +342,7 @@ async fn test_alt_y_toggles_yolo_mode_and_status_bar_indicator() {
 
     // Handler should have toggled and persisted YOLO on.
     assert!(codemason_config::yolo::is_enabled());
-    assert!(app.status.contains("YOLO mode enabled"));
+    assert_eq!(app.status, status_text::yolo_mode(true));
 
     // Status bar indicator should reflect the current (enabled) state.
     crate::frame::publish(&mut app);
@@ -350,7 +351,7 @@ async fn test_alt_y_toggles_yolo_mode_and_status_bar_indicator() {
     app.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::ALT))
         .await;
     assert!(!codemason_config::yolo::is_enabled());
-    assert!(app.status.contains("YOLO mode disabled"));
+    assert_eq!(app.status, status_text::yolo_mode(false));
 
     // Status bar should now show the disabled indicator.
     crate::frame::publish(&mut app);

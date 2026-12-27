@@ -420,6 +420,22 @@ fn usage_block_documents_argument_placeholders_and_source_forms() {
     }
 }
 
+#[test]
+fn every_usage_table_row_has_three_columns() {
+    // A bare `|` ends a table cell even inside a code span, so an argument such
+    // as `<id|source>` must be written `<id\|source>` or its row is split.
+    let help = render_help("help");
+    let rows: Vec<&str> = help.lines().filter(|line| line.starts_with('|')).collect();
+    assert!(
+        rows.iter().any(|row| row.contains("/connectors add")),
+        "the table must list `/connectors add`"
+    );
+    for row in rows {
+        let bars = row.replace("\\|", "").matches('|').count();
+        assert_eq!(bars, 4, "row is not three columns: {row}");
+    }
+}
+
 // -- reports (FR-006, FR-021, FR-023) ----------------------------------------
 
 #[test]

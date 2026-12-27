@@ -780,11 +780,11 @@ async fn dialog_key(app: &mut App, key: KeyInput) -> KeyResult {
 /// [`KeyResult::Pass`] otherwise.
 fn permission_key(app: &mut App, key: KeyInput) -> KeyResult {
     // If permission dialog is active, intercept keys
-    if app.session.permission_queue.is_empty() {
+    if app.session.permission_queue.is_empty() || app.is_shown_in_own_window() {
         return KeyResult::Pass;
     }
     // Standard permission dialog: y/a/n only. An answer counts only once
-    // the front request has been shown for the answer delay, so a double
+    // the front request has been drawn for the answer delay, so a double
     // press cannot grant the next request unread; the answered request
     // leaves the queue at once (see `App::answer_front_permission`).
     let (decision, verb) = match key.key {
@@ -802,7 +802,6 @@ fn permission_key(app: &mut App, key: KeyInput) -> KeyResult {
         ),
         _ => return KeyResult::Done(None),
     };
-    app.note_permission_front();
     if app.permission_answerable() {
         app.answer_front_permission(decision, verb);
     }
@@ -990,6 +989,11 @@ fn pending_decision_key(app: &App, key: KeyInput) -> KeyResult {
         });
     }
 
+    // The questions of the session are answered in its own window, if it has one.
+    if app.is_shown_in_own_window() {
+        return KeyResult::Pass;
+    }
+
     // If a forcecleanup confirmation modal is active, intercept Enter/Esc
     if app.session.pending_forcecleanup.is_some() {
         return KeyResult::Done(match key.key {
@@ -1027,7 +1031,7 @@ fn external_editor_key(app: &App, key: KeyInput) -> KeyResult {
     // While the prompt is out in an external editor (`/editor`) nothing may
     // edit or submit it: the editor's result replaces it. Esc still stops a
     // running agent; the confirmation dialogs above keep their keys.
-    if app.external_editor_open {
+    if app.is_prompt_in_editor() {
         return KeyResult::Done(
             (key.key == Key::Esc && app.session.is_processing && app.esc_stops_turn)
                 .then_some(InputAction::CancelAgent),

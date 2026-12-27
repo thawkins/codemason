@@ -58,7 +58,7 @@ const HALTED_STATUS: &str = "halted - /resume to continue";
 /// other action and is not the focus change's to clear.
 fn is_progress_status(status: &str) -> bool {
     let status = status.trim();
-    status.eq_ignore_ascii_case("ready")
+    status.eq_ignore_ascii_case(crate::status_text::READY)
         || status.starts_with("running: ")
         || status.starts_with(crate::status::ICON_RUNNING.trim())
         || status.starts_with("compacting")
@@ -853,7 +853,7 @@ impl App {
             }
             // A prompt goes on without a window too: it waited for a command
             // that the main window has run since.
-            if self.in_session_window() || !self.next_queued_is_command() {
+            if self.in_session_window() || !self.session.next_queued_is_command() {
                 self.resume_queue_after_focus().await;
             }
             self.resume_queue_after_compaction().await;
@@ -896,6 +896,7 @@ impl App {
     /// A view without a session id has never been created in storage and
     /// holds nothing worth keeping, so it is dropped.
     pub(super) fn park_session(&mut self, previous: SessionView) {
+        self.note_dialog_sessions(Some(previous.session_id.as_deref().unwrap_or_default()));
         // A sub-agent session is only listed while its task runs; once the
         // task has ended its view is dropped rather than kept open, unless a
         // window shows it.
@@ -957,7 +958,7 @@ impl App {
         // The turn of a session with a window is reported there, so its line
         // would stay here for good.
         let next = if !self.in_session_window() && self.selected_has_window() {
-            "ready".to_string()
+            crate::status_text::READY.to_string()
         } else {
             Self::progress_status(&self.session)
         };
@@ -982,7 +983,7 @@ impl App {
         } else if view.agent_halted {
             HALTED_STATUS.to_string()
         } else {
-            "ready".to_string()
+            crate::status_text::READY.to_string()
         }
     }
 
@@ -1447,6 +1448,7 @@ impl App {
             return Err("this session is running; press Esc to stop it first".to_string());
         }
         let closing = self.session.session_id.clone();
+        self.note_dialog_sessions(Some(closing.as_deref().unwrap_or_default()));
         let mut created_replacement = false;
         match self.background.remove(0) {
             Some(next) => self.session = next,
@@ -1925,10 +1927,10 @@ impl App {
         let opened = if dir.is_dir() {
             self.open_directory_in(dir, crate::open_in::OpenTarget::FileManager)
         } else {
-            Err("it does not exist".to_string())
+            Err(crate::status_text::FOLDER_MISSING.to_string())
         };
         if let Err(e) = opened {
-            self.status = format!("Could not open the folder {}: {e}", dir.display());
+            self.status = crate::status_text::cannot_open_folder(dir, &e);
         }
     }
 

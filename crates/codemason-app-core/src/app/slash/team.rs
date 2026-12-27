@@ -828,7 +828,7 @@ than assumed.
                                             LogLevel::Info,
                                             format!("[msg] lead -> {name}: {text}"),
                                         );
-                                        self.status = format!("message sent to {name}");
+                                        self.status = crate::status_text::message_sent(name);
                                     }
                                     Err(e) => {
                                         self.status = format!("Failed to send message: {e}");

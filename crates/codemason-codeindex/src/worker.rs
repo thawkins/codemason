@@ -442,15 +442,15 @@ fn process_batch(
     }
 
     // Remove deleted files.
-    for path in &to_remove {
+    for chunk in to_remove.chunks(config.batch_size) {
         if stop.load(Ordering::SeqCst) {
             break;
         }
-        if let Err(e) = index.remove_file(path) {
-            warn!("remove file failed: {e}");
-        } else {
-            stats.files_removed.fetch_add(1, Ordering::Relaxed);
-        }
+        let paths: Vec<&std::path::Path> = chunk.iter().map(std::path::PathBuf::as_path).collect();
+        let removed = index.remove_files(&paths);
+        stats
+            .files_removed
+            .fetch_add(removed as u64, Ordering::Relaxed);
     }
 
     stats.batches_processed.fetch_add(1, Ordering::Relaxed);

@@ -479,7 +479,7 @@ impl SourceVault {
         ));
 
         let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(&sql)?;
+        let mut stmt = conn.prepare_cached(&sql)?;
         let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(tokens.len() + 2);
         params.push(&self.run_tag);
         let patterns: Vec<String> = tokens.iter().map(|t| format!("%{t}%")).collect();
@@ -500,7 +500,7 @@ impl SourceVault {
     /// List every source in this run, newest first.
     pub fn list(&self, limit: usize) -> Result<Vec<VaultSource>> {
         let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT id, source_id, run_tag, url, title, fetch_timestamp, search_tool,
                       search_engine, media_type, content_path, content_hash, body_text, summary_text
                FROM vault_sources
@@ -630,7 +630,7 @@ impl SourceVault {
 /// lookup and the insert to make the URL-dedup check atomic) and
 /// [`SourceVault::find_by_url`] (which locks the connection first).
 fn find_by_url_on(conn: &Connection, run_tag: &str, url: &str) -> Result<Option<VaultSource>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT id, source_id, run_tag, url, title, fetch_timestamp, search_tool,
                   search_engine, media_type, content_path, content_hash, body_text, summary_text
            FROM vault_sources

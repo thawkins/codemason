@@ -879,6 +879,8 @@ mod test_quit_confirmation;
 mod test_sandboxes_command;
 #[path = "test_slash_mid_turn.rs"]
 mod test_slash_mid_turn;
+#[path = "test_status_text.rs"]
+mod test_status_text;
 #[path = "test_subagent_tooltip_model.rs"]
 mod test_subagent_tooltip_model;
 #[path = "test_ui_command.rs"]

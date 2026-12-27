@@ -53,6 +53,8 @@ mod test_graph_edges_derive_extra;
 mod test_graph_export;
 #[path = "test_graph_readonly.rs"]
 mod test_graph_readonly;
+#[path = "test_graph_refresh.rs"]
+mod test_graph_refresh;
 #[path = "test_graph_resolve.rs"]
 mod test_graph_resolve;
 #[path = "test_graph_resolve_regression.rs"]
@@ -69,6 +71,8 @@ mod test_graph_traverse;
 mod test_graph_types;
 #[path = "test_hcl_parser.rs"]
 mod test_hcl_parser;
+#[path = "test_index_wal.rs"]
+mod test_index_wal;
 #[path = "test_java_parser.rs"]
 mod test_java_parser;
 #[path = "test_java_parser_extra.rs"]

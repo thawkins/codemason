@@ -260,7 +260,7 @@ fn every_action_has_a_place() {
             CommandPlace::Session,
             "queue.menu mode.autopilot attach.image teammate.next teammate.prev palette.show \
              picker.model picker.agent model.cycle_recent session.undo session.redo \
-             prompt.editor view.transcript window.bring_back help.shortcuts",
+             prompt.editor view.transcript window.transcript window.bring_back help.shortcuts",
         ),
         // Alt+S, which the second table names by its key.
         (CommandPlace::Selects, "panel.sessions"),
@@ -796,6 +796,47 @@ async fn a_branch_session_from_a_window_takes_its_model_and_agent() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert!(message.contains("already exists"), "{message}");
+}
+
+/// The session that asked has a window too, but the person looks at the main one.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn a_branch_that_fails_for_the_main_window_is_reported_there() {
+    let _env = crate::global_env_lock();
+    let root = crate::scratch_tempdir("place-branch-main-");
+    let repo = repository(root.path());
+    let (mut app, ids) = app_in(&[&repo, &repo]);
+    let real_root = root.path().canonicalize().expect("root");
+    support::allow_session_root(&app, &real_root);
+    app.worktree_root = Some(real_root.join("trees"));
+    app.open_session_window(&ids[0]).expect("window");
+    let in_window = window_status(&mut app, &ids[0]);
+
+    // `main` is checked out in the repository itself.
+    app.execute_slash_command("/session new --branch main")
+        .await;
+    branch_sessions(&mut app, |app| app.status.starts_with("[warn] session: ")).await;
+    assert_eq!(window_status(&mut app, &ids[0]), in_window);
+    assert_eq!(selected(&app), ids[0]);
+}
+
+/// The status bar shows that the index of the main window's project is built.
+#[tokio::test]
+async fn an_unchanged_main_window_still_shows_that_its_index_is_built() {
+    let root = crate::scratch_tempdir("place-busy-");
+    let (one, two) = (project(root.path(), "one"), project(root.path(), "two"));
+    let (mut app, ids) = app_in(&[&one, &two]);
+    app.open_session_window(&ids[1]).expect("window");
+    app.code_index_busy = true;
+    let outcomes = run_in_window(&mut app, &ids[1], "/session switch no-such").await;
+    assert_eq!(outcomes, [MainOutcome::Unchanged]);
+    assert!(app.code_index_busy);
+
+    // The index of another project is not the one that is built.
+    let outcomes = run_in_window(&mut app, &ids[1], "/log").await;
+    assert_eq!(outcomes, [MainOutcome::Shown]);
+    assert_eq!(selected(&app), ids[1]);
+    assert!(!app.code_index_busy);
 }
 
 /// What is asked for is on screen already, but the person who asks does not

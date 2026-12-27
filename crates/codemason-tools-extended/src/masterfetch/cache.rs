@@ -281,8 +281,11 @@ impl ContentCache {
              );
              CREATE INDEX IF NOT EXISTS idx_fetch_cache_expires
                  ON fetch_cache(expires_at);
-             CREATE INDEX IF NOT EXISTS idx_fetch_cache_created
-                 ON fetch_cache(created_at);",
+             -- Holds size_bytes too, so that adding up the sizes after each
+             -- insert reads this index and not every stored page.
+             CREATE INDEX IF NOT EXISTS idx_fetch_cache_created_size
+                 ON fetch_cache(created_at, size_bytes);
+             DROP INDEX IF EXISTS idx_fetch_cache_created;",
         )
         .context("initialising cache schema")?;
 
@@ -328,21 +331,22 @@ impl ContentCache {
         let now = unix_now();
 
         // Lazily delete the entry if it exists but has expired.
-        let expired_delete = conn.execute(
-            "DELETE FROM fetch_cache
+        let expired_delete = conn
+            .prepare_cached(
+                "DELETE FROM fetch_cache
              WHERE url = ?1
                AND extraction_type = ?2
                AND css_selector = ?3
                AND pages = ?4
                AND expires_at <= ?5",
-            params![
+            )?
+            .execute(params![
                 key.url,
                 key.extraction_type,
                 key.css_selector_component(),
                 key.pages_component(),
                 now as i64,
-            ],
-        )?;
+            ])?;
 
         if expired_delete > 0 {
             return Ok(None);
@@ -350,7 +354,7 @@ impl ContentCache {
 
         let mut corrupt_metadata = false;
         let row = conn
-            .query_row(
+            .prepare_cached(
                 "SELECT content, content_ok, status_code, content_type, metadata_json,
                         created_at, expires_at, size_bytes, extraction_method
                  FROM fetch_cache
@@ -358,6 +362,8 @@ impl ContentCache {
                    AND extraction_type = ?2
                    AND css_selector = ?3
                    AND pages = ?4",
+            )?
+            .query_row(
                 params![
                     key.url,
                     key.extraction_type,
@@ -539,13 +545,15 @@ impl ContentCache {
         let size_bytes = content.len() as i64;
         let metadata_json = metadata.and_then(|m| serde_json::to_string(m).ok());
 
-        conn.execute(
+        conn.prepare_cached(
             "INSERT OR REPLACE INTO fetch_cache
                  (url, extraction_type, css_selector, pages,
                   content, content_ok, status_code, content_type,
                   created_at, expires_at, size_bytes, extraction_method, metadata_json)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![
+        )
+        .and_then(|mut insert| {
+            insert.execute(params![
                 key.url,
                 key.extraction_type,
                 key.css_selector_component(),
@@ -559,8 +567,8 @@ impl ContentCache {
                 size_bytes,
                 extraction_method,
                 metadata_json,
-            ],
-        )
+            ])
+        })
         .context("inserting cache entry")?;
 
         // Enforce the size cap by evicting oldest entries.
@@ -659,47 +667,30 @@ impl ContentCache {
     /// `max_bytes`. Called after every insert.
     fn evict_to_cap(&self, conn: &Connection) -> Result<()> {
         let max = self.config.max_bytes as i64;
-        let total: i64 = conn.query_row(
-            "SELECT COALESCE(SUM(size_bytes), 0) FROM fetch_cache",
-            [],
-            |r| r.get(0),
-        )?;
-
+        let mut total: i64 = conn
+            .prepare_cached("SELECT COALESCE(SUM(size_bytes), 0) FROM fetch_cache")?
+            .query_row([], |r| r.get(0))?;
         if total <= max {
             return Ok(());
         }
 
-        // Evict oldest entries (smallest created_at) until under the cap.
-        // Use a prepared statement to iterate and delete row-by-row so we stop
-        // as soon as the total drops below the cap.
-        let mut stmt = conn.prepare(
-            "SELECT url, extraction_type, css_selector, pages, size_bytes
-             FROM fetch_cache
-             ORDER BY created_at ASC",
+        // Read the oldest entries (smallest created_at) only until the rest is
+        // under the cap, so a full cache is not loaded to evict one entry.
+        let mut evicted: Vec<i64> = Vec::new();
+        let mut oldest = conn.prepare_cached(
+            "SELECT rowid, size_bytes FROM fetch_cache ORDER BY created_at, rowid",
         )?;
-        let rows: Vec<(String, String, String, String, i64)> = stmt
-            .query_map([], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        drop(stmt);
-
-        let mut current = total;
-        for (url, extraction_type, css_selector, pages, size_bytes) in rows {
-            if current <= max {
-                break;
-            }
-            conn.execute(
-                "DELETE FROM fetch_cache
-                 WHERE url = ?1
-                   AND extraction_type = ?2
-                   AND css_selector = ?3
-                   AND pages = ?4",
-                params![url, extraction_type, css_selector, pages],
-            )?;
-            current -= size_bytes;
+        let mut rows = oldest.query([])?;
+        while total > max {
+            let Some(row) = rows.next()? else { break };
+            evicted.push(row.get(0)?);
+            total -= row.get::<_, i64>(1)?;
         }
 
+        let mut delete = conn.prepare_cached("DELETE FROM fetch_cache WHERE rowid = ?1")?;
+        for rowid in evicted {
+            delete.execute([rowid])?;
+        }
         Ok(())
     }
 }

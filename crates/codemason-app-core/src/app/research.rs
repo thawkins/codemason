@@ -1007,6 +1007,8 @@ impl App {
                 self.status = format!("research: opening '{name}'...");
                 let mgr = manager.clone();
                 let event_bus = self.event_bus.clone();
+                let askers = self.session_windows.research_askers.clone();
+                let asker = session_id.clone();
                 self.spawn_research_opening(&session_id, async move {
                     let item = mgr.show(&name).await.map_err(|e| e.to_string())?;
                     // The report may be dated (`RESEARCH-YYYY-MM-DD.md`) or the
@@ -1023,6 +1025,7 @@ impl App {
                         .map_err(|e| format!("failed to read the research report: {e}"))?;
                     let (_frontmatter, body) =
                         codemason_research::ResearchIo::split_frontmatter(&content);
+                    askers.note(&path, &asker);
                     event_bus.publish(Event::OpenResearchView {
                         name: item.name.to_string(),
                         path,
@@ -1966,6 +1969,8 @@ impl App {
         let path = path.to_path_buf();
         self.status = format!("research: opening '{name}'...");
         let session_id = self.session.session_id.clone().unwrap_or_default();
+        let askers = self.session_windows.research_askers.clone();
+        let asker = session_id.clone();
         self.spawn_research_opening(&session_id, async move {
             let what = document_word(&path);
             let read = if matches!(what, "newsletter" | "report") {
@@ -1982,6 +1987,7 @@ impl App {
             })?;
             // A tracker's newsletter has one, which is not for reading.
             let (_, markdown) = codemason_research::ResearchIo::split_frontmatter(&markdown);
+            askers.note(&path, &asker);
             event_bus.publish(Event::OpenResearchView {
                 name,
                 path,
@@ -2010,7 +2016,7 @@ impl App {
     /// * `invocation` - the command line to run, starting `/research `.
     pub fn research_run_from_card(&mut self, name: &str, topic: &str, invocation: &str) {
         let Some(args) = invocation.trim().strip_prefix("/research ") else {
-            self.status = "research: the card has no /research command to run".to_string();
+            self.status = crate::status_text::RESEARCH_CARD_NO_COMMAND.to_string();
             return;
         };
         self.session.force_new_message = true;
@@ -2051,8 +2057,7 @@ impl App {
         if folder == self.cwd_path.join("research").join(name) {
             return false;
         }
-        self.status =
-            format!("research: '{name}' belongs to another project; open that project to do this");
+        self.status = crate::status_text::research_elsewhere(name);
         true
     }
 

@@ -184,9 +184,18 @@ impl DeckElement {
         })
     }
 
-    /// Whether a report heading names this element.
-    fn matches_heading(self, heading: &str) -> bool {
+    /// The element a report heading names, when it names one.
+    fn from_heading(heading: &str) -> Option<Self> {
+        // Once for all elements: a report has a heading for every finding.
         let heading = normalise_name(heading);
+        Self::ALL
+            .into_iter()
+            .find(|element| element.matches_heading(&heading))
+    }
+
+    /// Whether a report heading, as [`normalise_name`] gives it, names this
+    /// element.
+    fn matches_heading(self, heading: &str) -> bool {
         match self {
             // `## Findings` in the report layout, `### Findings` under
             // `## Results` in the IMRaD layout.
@@ -381,10 +390,7 @@ pub fn parse_report(text: &str) -> Result<ParsedReport, DeckParseError> {
                 push_section(&mut parsed, &mut seen, element, &heading_text, &body);
                 body.clear();
             }
-            match DeckElement::ALL
-                .into_iter()
-                .find(|element| element.matches_heading(&heading))
-            {
+            match DeckElement::from_heading(&heading) {
                 Some(element) => current = Some((element, heading.to_string())),
                 None => {
                     // Known report sections the deck does not consume are not
@@ -490,9 +496,7 @@ fn sub_heading_text(line: &str) -> Option<String> {
 /// `## Results`, so a sub-heading that names an element opens that element's
 /// section whether or not its parent is itself an element.
 fn nested_element_heading(heading: &str) -> Option<DeckElement> {
-    DeckElement::ALL
-        .into_iter()
-        .find(|element| element.matches_heading(heading))
+    DeckElement::from_heading(heading)
 }
 
 /// Return the title of a `# Title: <title>` line, or a bare `# <title>` line.

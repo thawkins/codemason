@@ -539,8 +539,14 @@ Output:
 
 The code index can build a **semantic code graph** — a directed graph
 where nodes are symbols and edges represent relationships (calls, type
-references, field accesses, imports). Edge confidence is tracked as a
-score.
+references, field accesses, imports). Each edge is tagged `EXTRACTED` (both
+ends are in one file) or `INFERRED` (they are in different files).
+
+A name is linked to the nearest definition that fits: in the same file, then
+the same directory, then the same package, then the rest of the repository.
+When several fit equally well, as with a common name such as `new`, no edge
+is made, so a missing edge does not prove that nothing uses a symbol. Use
+`codeindex_references` to list every use of a name.
 
 Build the graph from the GUI:
 
