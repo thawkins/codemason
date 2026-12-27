@@ -368,6 +368,10 @@
 
 - `/connectors help`: the `/connectors add` row is shown in the right columns with its
   description. The bar in `<id|source>` was read as a column divider.
+- The agent now uses installed skills on its own. The system prompt told it to write
+  `/skillname` in its reply, which nothing acts on, and with lazy tool loading on the
+  `Skill` tool was not sent. The prompt now names the tool, the tool is always sent,
+  and a loaded skill states its directory so its scripts can be found.
 - Code index: the graph links a name to the one definition it most likely means, and to
   none when that is unclear. It linked every use of a name to up to 32 definitions that
   share it, so most links were wrong, and `codeindex_explain`, `codeindex_path`,

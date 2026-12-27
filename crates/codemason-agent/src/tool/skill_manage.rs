@@ -255,13 +255,14 @@ async fn read_or_load(
 
     Ok(ToolOutput {
         content: format!(
-            "{}\n{}\n---\n\n{}",
+            "{}\n{}\n---\n\n{}{}",
             header,
             if invocation.forked {
                 "*context: fork (runs in a subagent when invoked via /skill)*\n---\n\n"
             } else {
                 ""
             },
+            crate::skill::invoke::skill_directory_line(skill),
             invocation.content
         ),
         metadata: Some(json!({

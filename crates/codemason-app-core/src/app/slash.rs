@@ -10359,7 +10359,11 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             )
             .await
             {
-                Ok(invocation) => {
+                Ok(mut invocation) => {
+                    invocation.content.insert_str(
+                        0,
+                        &codemason_agent::skill::invoke::skill_directory_line(&skill),
+                    );
                     if invocation.forked {
                         // Execute in an isolated sub-session
                         match codemason_agent::skill::invoke::invoke_forked_skill(

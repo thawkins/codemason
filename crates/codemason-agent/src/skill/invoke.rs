@@ -153,6 +153,27 @@ pub async fn invoke_skill(
     })
 }
 
+/// The line that tells the agent which directory a skill was loaded from.
+///
+/// A skill's instructions may name its own scripts or templates, which the agent
+/// can only find when it knows the directory.
+///
+/// # Arguments
+///
+/// * `skill` - The skill being presented to the agent.
+///
+/// # Returns
+///
+/// The line and a blank line after it, or an empty string for a bundled skill,
+/// which has no directory.
+#[must_use]
+pub fn skill_directory_line(skill: &SkillInfo) -> String {
+    if skill.skill_dir.as_os_str().is_empty() {
+        return String::new();
+    }
+    format!("Skill directory: {}\n\n", skill.skill_dir.display())
+}
+
 /// Format a skill invocation result as a user message suitable for the LLM.
 ///
 /// Wraps the processed skill content with context about the skill being invoked
