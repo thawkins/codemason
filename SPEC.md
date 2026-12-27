@@ -1134,7 +1134,8 @@ the macOS `/cores` convention. A clean or forced exit never reports.
 function `exit` on the thread of the window, or winit panics where it unwraps the error of a
 request. `codemason_gui::display_loss` catches both and does what closing the window does: it
 saves, stops the services, lets the program return (marker `clean exit`) and prints
-`codemason: the connection to the display was lost`. The first is caught by a thread-local value,
+`codemason: the connection to the display was lost`. Nothing is asked, so unsaved changes to
+workflows, in the tab and in windows, are lost. The first is caught by a thread-local value,
 which glibc drops in `exit`; libX11 has then printed its own line, and the exit code stays 1.
 The second is caught by the panic hook, before it reports anything, and the exit code is 0. A
 panic counts as a lost display only on the thread of an X11 window, outside of the app's own
@@ -3853,10 +3854,22 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   `ready to merge` are known only for a request that Auto-fix watches; any other without a
   problem is `open`.
 - **Workflow steps.** A step that is an agent has its card below the session where the
-  permission requests of its run are answered; for a workflow in a window (6.1f), that is
-  the session it was torn off from. A command step has no card, so that session `needs you`
-  when the command asks for permission. A run itself has no card, and one that waits for an
-  approval does not count as waiting here.
+  permission requests of its run are answered: where the run was last started or continued
+  in this process, or, while that session is not open, where it was started first. For a run
+  started in a window (6.1f), that is the session the window was torn off from. A command
+  step has no card: that session is `working` while the command runs, and `needs you` when it
+  asks for permission.
+- **Workflow approvals.** A run that waits for an approval waits on the map, once, however
+  many of its steps wait. It has no card; that of its session says `needs you: approval` (or
+  `2 approvals` for two runs), or `working, needs you: approval`, with how long the longest of
+  them has waited, and has the button `Open workflow`. The runs are read from storage
+  (`Storage::waiting_workflow_runs`): when a run of this process reports something, with each
+  update of the map and with each refresh of the sidebar. So a run from before the start
+  waits too, and one of another process, such as `codemason workflow run`. A decision made
+  in another process shows with the next update; while the map is hidden or paused, the
+  number in the title follows it with the next refresh of the sidebar. A run whose session
+  has no card, because it is archived, its project is hidden or there is none, is counted
+  and is reached with `Go to next waiting (N)`.
 - **Jobs.** The session of a job that was made in the app (19F.6, `/cron`) has a card. It is
   `working` while this process runs the job, also when the session is not open; that can
   take an update or two to appear (`App::poll_active_tasks_reconcile`). Runs of jobs from
@@ -3875,12 +3888,13 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   which is until 10 seconds after the last input.
 - **Filters.** `Working`, `Needs you`, `Waiting for Auto-fix`, `Open PR` and `Idle`, each
   with its number. All but `Idle` are on at first. `finished, unread` is in the `Idle`
-  group, so such a session is hidden at first; a failed one is always shown. The filters
-  and `Pause` are not kept after a restart, only the rate of the updates is.
+  group, so such a session is hidden at first, unless it has an open request (`Open PR`); a
+  failed one is always shown. The filters and `Pause` are not kept after a restart, only the
+  rate of the updates is.
 - **Updates.** `Update every` 1, 2 (default), 5, 10 or 30 s, kept as the setting
   `session_map_update_secs`. Requests keep the schedule of the forge refresh. `Pause` stops
   the reading and the motion until `Resume`; `Fit` shows the whole map. An update never
-  moves the view. Drawing reads no file and no database.
+  moves the view. Drawing reads no file and no database; only an update does.
 - **Loops and spec runs.** A running `/loop` has a card with its goal, what ends it
   (`Done when <command> passes`, or the agent says so), steps, tokens and limits. A
   `/spec impl` run has one with its present task, `N of M tasks done` and the next task; a
@@ -3896,17 +3910,28 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   when it happens and listed under `Events`: the last 50 since the start. A press on a line
   goes to its session.
 - **Going there.** `Answer` is on a session or agent that asks for a permission, an answer
-  or a plan, `Open session` on a request with a paused Auto-fix and on a paused spec run.
+  or a plan, `Open session` on a request with a paused Auto-fix and on a paused spec run,
+  `Open workflow` on a session with a run that waits for an approval; with several runs, it
+  goes to the one that has waited longest.
   `Go to next waiting (N)` goes through all that waits, the longest wait first. A press on
   a session or an agent goes there too, and one on a request opens it in the browser. A
   session with a window of its own is shown there and the main window stays as it is; any
   other is selected in the main window, with its transcript in front. For an agent it is
   the session in which its question can be answered. While a dialog waits for an answer,
-  only its window comes to the front. A jump answers, resumes and acknowledges nothing.
+  only its window comes to the front. A jump answers, approves, resumes and acknowledges
+  nothing.
+- **Going to a run** (`Shell::reveal_run`). A workflow window that has the run open comes to
+  the front with its `Run` side. Without one, the main window shows the run in the
+  `Workflow` tab, and selects the session of the run first, because the tab works in the
+  folder of the selected session. A session with a window of its own is not selected; if
+  the session that is selected then has another folder, the tab can only view the run, and
+  the approval is given with `/workflow approve` in the window of the session. A run
+  without a session can also only be viewed from another folder. The keyboard is on the list
+  of steps, not on `Approve`.
 - **Older versions.** `gui-layout.json` names the new pane. A version without the map
   cannot read that layout and starts with the default one.
 - **Not included.** What sessions and jobs of another codemason process do: these are shown
-  as idle.
+  as idle. Only a workflow run of it that waits for an approval is counted, as above.
 
 ### 6.2 Slash Commands
 

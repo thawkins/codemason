@@ -1068,8 +1068,8 @@ You can also press **`Ctrl+C`** to arm quit mode, then **`Ctrl+D`** to ask.
 On X11, codemason also ends when the display goes away, for example when the X server is
 stopped or an `ssh -X` connection breaks. It then saves and stops the same things, without
 a question, and says in the terminal that the connection to the display was lost. Unsaved
-changes to workflows, in the tab and in windows, are lost then. If that
-happens while the window is being drawn, it cannot save, and says so. As long as something
+changes to workflows, in the tab and in windows, are lost then. If the display goes away
+while the window is being drawn, codemason cannot save, and says so. As long as something
 still accepts connections for the display, a failure of the window is reported as a crash. On
 Wayland this does not apply: codemason ends with an error when the compositor goes away.
 
@@ -1800,10 +1800,13 @@ you look at something else.
   theme; another theme can have others. Moving dots mean that work is going on.
 - **Choose what is shown** with `Working`, `Needs you`, `Waiting for Auto-fix`, `Open PR`
   and `Idle`. Idle sessions are hidden at first, also one that has finished and that you
-  have not read yet. The choice is not kept after a restart.
+  have not read yet, unless it has an open pull request (`Open PR`). The choice is not kept
+  after a restart.
 - **Workflow steps** that are agents are below the session in which their workflow runs. If
-  a command of a workflow asks for permission, that session needs you. A step that waits for
-  your approval is shown in the workflow, not on the map.
+  a command of a workflow asks for permission, that session needs you; while the command
+  runs, the session is working.
+- **Workflow approvals.** When a workflow run waits for your approval, the card of its
+  session says `needs you: approval`, also after a restart.
 - **Jobs** made with `/cron` have a card for their session. It works while the job runs,
   also when you have not opened the session.
 - **Look around:** drag to move the map, zoom with `Ctrl` | `Cmd` and the wheel, and press `Fit` to
@@ -1817,12 +1820,14 @@ To go where you are needed:
 
 - `Answer` goes to the session with the permission request, the question or the plan.
 - `Open session` goes to a session whose Auto-fix or spec run is paused.
+- `Open workflow` goes to the workflow run that waits for your approval: to its window, or
+  to the `Workflow` tab of the main window. You approve it there.
 - `Go to next waiting (N)` goes to the one that waits longest, and then to the next.
 - A press on a session or an agent goes there, and one on a pull request opens it in the
   browser.
 
 A session with a window of its own comes to the front there; any other is selected in the
-main window. The map only goes there: it answers and resumes nothing.
+main window. The map only goes there: it answers, approves and resumes nothing.
 
 When a loop or a spec run ends, its card stays and counts as waiting until you press
 `Acknowledged` or start another one in that session. It is still there after a restart.

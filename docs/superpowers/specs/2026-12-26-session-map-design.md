@@ -13,7 +13,9 @@ presses its button, and is in front of the question, in whichever window shows i
 ## Not included
 
 - The terminal frontend.
-- Answering a question, resuming Auto-fix or merging from the map: it only goes there.
+- Answering a question, approving a workflow step, resuming Auto-fix or merging from the
+  map: it only goes there.
+- A card for a workflow run: what waits in it is on the card of its session.
 - Moving cards by hand.
 - Dependencies that are only written in a pull request's description.
 - A card for the schedule of a job (`/cron`): only the session it runs in is shown.
@@ -50,10 +52,11 @@ presses its button, and is in front of the question, in whichever window shows i
 - **Projects** are boxes, in the order of the sessions sidebar. A project without a
   shown session has no box. A session without a project is under `No project`.
 - **Sessions** are cards: title, branch, state. States: `working`, `needs you:
-  permission` / `question` / `plan`, `waits for Auto-fix on #N`, `finished, unread`, `failed`, `idle`. A working or
-  waiting card says since when.
+  permission` / `question` / `plan` / `approval`, `waits for Auto-fix on #N`,
+  `finished, unread`, `failed`, `idle`. A working or waiting card says since when.
   The session of a job that was created in the app is shown, since it can
   wait for you too, and is working while the job runs, open or not. Runs of jobs from the config file are not shown.
+  A session whose workflow runs a command step is working too.
 - **Agents** are small cards below their session: running, paused and waiting ones,
   teammates (`waits for <names>` when blocked), and the 3 newest finished ones. A leader
   that is collapsed in the sidebar is open here, so that nothing that waits is hidden.
@@ -61,8 +64,9 @@ presses its button, and is in front of the question, in whichever window shows i
   ones. A request that several sessions share is drawn once, below the first of them,
   with a line from each.
 - **Request states**, the first that applies: `Auto-fix paused`, `conflict with its
-  base`, `checks failed`, `checks running`, `ready to merge`, `open`. The last three need
-  what Auto-fix reads; a request it does not watch is `open`. When the stored state
+  base`, `checks failed`, `checks running`, `ready to merge`, `open`. `checks running` and
+  `ready to merge` need what Auto-fix reads; a request it does not watch can show failed
+  checks or a conflict, and is `open` otherwise. When the stored state
   cannot be read, the card says `state unavailable`, never that all is well.
 - **Lines:** `opened` (session to request), session to agent, `forked from` (dashed),
   `waits for` (request to request).
@@ -139,8 +143,8 @@ group on and off; a session is shown while one of its groups is on.
 - Pause stops both the reading and all motion. The footer then says `Paused`.
 - Dots run along the lines of work in progress; icons turn; the cards of sessions that
   wait pulse. Cards slide to a new place in 0.2 s. 30 frames a second at most. While nothing moves or
-  the app's animations are off, there is one frame for each update, and none for the map
-  while it is not visible or paused.
+  the app's animations are off, an update costs two frames, one that reads and one for the
+  housekeeping that follows. There are none for the map while it is not visible or paused.
 - The view is fitted when the map is first shown and with `Fit`, never by an update. A
   person can pan and zoom.
 - Drawing reads no files and no database; only an update does.
@@ -169,9 +173,11 @@ spec run: `T-006 done (6 of 14)`, `Spec finished`, and `Spec stopped` with the r
 ## Going to a session
 
 **What waits:** a permission request, a question, a plan to approve, a paused
-Auto-fix, or a paused spec run, or a
-loop or spec run that has ended (`Acknowledged`). Each has a button: `Answer`, or `Open
-session` on a request or a run. `Go to next waiting (N)` goes
+Auto-fix, a paused spec run, a workflow run with an approval to decide, or a
+loop or spec run that has ended (`Acknowledged`). Each has a button: `Answer`, `Open
+session` on a request or a run, or `Open workflow` on the session of a workflow run, whose
+approval is given in the workflow. A run whose session has no card is counted too.
+`Go to next waiting (N)` goes
 through them, the longest wait first, and is not there when nothing waits. Pressing a
 session or agent card goes there too; pressing a request opens it in the browser.
 
@@ -180,9 +186,12 @@ session or agent card goes there too; pressing a request opens it in the browser
 2. Otherwise the main window comes to the front, selects the session and shows its
    transcript.
 3. For an agent the same holds for the session in which its question can be answered.
-4. If the desktop refuses to bring a window forward, that window asks for attention.
+4. For a workflow run it is the workflow window that has the run open, else the main window
+   with the `Workflow` tab and the session of the run.
+5. If the desktop refuses to bring a window forward, that window asks for attention.
 
-The map stays open. `Open session` does not resume Auto-fix or a spec run.
+The map stays open. `Open session` does not resume Auto-fix or a spec run, and
+`Open workflow` approves nothing.
 
 ## Constraints
 

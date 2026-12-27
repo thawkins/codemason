@@ -23,6 +23,10 @@
   `Update every` how often. The tab can have a window of its own, and the actions
   `view.session_map` and `window.session_map` can get a key in `gui-keys.json`. See SPEC.md
   section 6.1g and "Session map" in GUI-QUICKSTART.md.
+- A workflow run that waits for an approval counts as waiting on the session map, also after
+  a restart. `Open workflow` on the card of its session goes to the window that shows the
+  run, or to the `Workflow` tab. You approve it there. A session whose workflow runs a
+  command is shown as working.
 - A loop or a `/spec impl` run that has ended leaves a card on the session map until you
   press `Acknowledged`, also after a restart. `Check coverage` on the card of a spec run
   shows the report of `/spec coverage`.
