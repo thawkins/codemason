@@ -5,41 +5,26 @@
 //! docs for an overview.
 
 use super::BuildResult;
+use crate::graph::resolve::{NameUse, Resolver, Target};
 use crate::store::IndexStore;
-use crate::types::{Confidence, EdgeKind, GraphEdge, Symbol, SymbolKind};
-use anyhow::Result;
-use std::collections::HashMap;
+use crate::types::{
+    Confidence, EdgeKind, FileEntry, GraphEdge, ImportEntry, Symbol, SymbolFilter, SymbolKind,
+    SymbolRef,
+};
+use anyhow::{Context, Result};
+use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
 use std::sync::atomic::Ordering as AtomicOrdering;
 use tracing::debug;
 
-/// Maximum candidate symbols a single reference/import may fan out to.
-///
-/// SEC-codemason-codeindex-004 (SECTASKS T-049): edge derivation is a cross
-/// product over whole-repository candidate lists, so a common name (`new`,
-/// `get`, `clone`) defined in thousands of places produces `refs x candidates`
-/// edges materialised in memory before they are written to SQLite. Bounding the
-/// per-reference fan-out keeps derivation linear in the repository size.
-const MAX_CANDIDATES_PER_REF: usize = 32;
-
 /// Maximum graph edges materialised in one derivation pass.
 ///
-/// SEC-codemason-codeindex-004 (SECTASKS T-049): a global budget is the second
-/// half of the guard - even with a per-reference cap, a large repository can
-/// multiply out. When the budget trips the pass stops and logs, rather than
+/// SEC-codemason-codeindex-004 (SECTASKS T-049): the resolver links a name to
+/// at most one definition, so a common name (`new`, `get`, `clone`) no longer
+/// multiplies references by candidates, but an import still links every symbol
+/// of its file. When the budget trips the pass stops and logs, rather than
 /// exhausting memory.
 const MAX_EDGES_PER_PASS: usize = 500_000;
-
-/// Maximum candidate symbols a single `impl` block may fan out to when
-/// deriving `Inherits` / `Implements` edges.
-///
-/// ANTIPAT M6.4 (audit 4.2): `derive_impl_edges` is a cross product over the
-/// whole-repository candidate list for an impl name or trait name, so a common
-/// name defined in thousands of places would otherwise produce an unbounded
-/// pair set - exactly the fan-out [`MAX_CANDIDATES_PER_REF`] already bounds for
-/// ref/import edges. The same bound is applied here so the SEC-codemason-codeindex-004
-/// guard is not defeated by the impl path. Below the cap the behaviour is
-/// unchanged.
-const MAX_IMPL_CANDIDATES: usize = MAX_CANDIDATES_PER_REF;
 
 /// Extract a trait name from an `impl` signature such as
 /// `impl Trait for Type` or `impl Trait<Type> for Type`.
@@ -74,284 +59,307 @@ fn extract_trait_from_signature(sig: &str) -> Option<String> {
 /// This avoids rebuilding the same `HashMap`s for every file during a full
 /// reindex - the previous code rebuilt them N times (once per file), which
 /// was O(N^2) in both time and memory.
-struct NameResolution {
-    /// symbol_name -> Vec<(symbol_id, file_id)>
-    name_to_symbols: HashMap<String, Vec<(i64, i64)>>,
-    /// symbol_id -> file_id
-    sym_file_map: HashMap<i64, i64>,
-    /// All symbols grouped by file_id for `find_containing_symbol` lookups.
-    symbols_by_file: HashMap<i64, Vec<Symbol>>,
+struct NameResolution<'a> {
+    resolver: Resolver<'a>,
+    /// All symbols grouped by file_id for `containing_symbol` lookups.
+    symbols_by_file: HashMap<i64, Vec<&'a Symbol>>,
 }
 
-impl NameResolution {
-    /// Build the resolution context from the full symbol set.
-    fn from_symbols(all_symbols: &[Symbol]) -> Self {
-        let mut name_to_symbols: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
-        let mut sym_file_map: HashMap<i64, i64> = HashMap::with_capacity(all_symbols.len());
-        let mut symbols_by_file: HashMap<i64, Vec<Symbol>> = HashMap::new();
-
-        for sym in all_symbols {
-            name_to_symbols
-                .entry(sym.name.clone())
-                .or_default()
-                .push((sym.id, sym.file_id));
-            sym_file_map.insert(sym.id, sym.file_id);
-            symbols_by_file
-                .entry(sym.file_id)
-                .or_default()
-                .push(sym.clone());
+impl<'a> NameResolution<'a> {
+    /// Build the resolution context from a resolver and the symbols of every
+    /// file that edges can start in.
+    fn new(resolver: Resolver<'a>, file_symbols: &'a [Symbol]) -> Self {
+        let mut symbols_by_file: HashMap<i64, Vec<&Symbol>> = HashMap::new();
+        for sym in file_symbols {
+            symbols_by_file.entry(sym.file_id).or_default().push(sym);
         }
-
         Self {
-            name_to_symbols,
-            sym_file_map,
+            resolver,
             symbols_by_file,
         }
     }
 
-    /// Find the symbol that lexically contains a reference at `(file_id, line)`,
-    /// using only the symbols for that file (avoids scanning all symbols).
-    fn containing_symbol(&self, file_id: i64, line: u32) -> Option<i64> {
-        let syms = self.symbols_by_file.get(&file_id)?;
-        let mut best: Option<(&Symbol, u32)> = None;
-        for sym in syms {
-            if line >= sym.start_line && line <= sym.end_line {
-                let span = sym.end_line.saturating_sub(sym.start_line);
-                match best {
-                    Some((_, best_span)) if span >= best_span => {}
-                    _ => best = Some((sym, span)),
-                }
-            }
-        }
-        best.map(|(sym, _)| sym.id)
+    /// Build the resolution context from a [`GraphInputs`] snapshot.
+    fn from_inputs(inputs: &'a GraphInputs) -> Self {
+        let files = inputs
+            .files
+            .iter()
+            .filter_map(|file| Some((*inputs.file_ids.get(&file.path)?, file)));
+        Self::new(
+            Resolver::new(&inputs.all_symbols, files),
+            &inputs.all_symbols,
+        )
     }
-}
 
-/// Derive edges from symbol references (calls and type/field-access refs).
-///
-/// Emits `Calls` edges for `kind = "call"` refs and `References` edges for
-/// `kind = "type"` or `kind = "field_access"` refs.  Only refs whose
-/// containing symbol is in `filter_file_id` (when `Some`) are emitted.
-fn derive_ref_edges(
-    refs: &[crate::types::SymbolRef],
-    nr: &NameResolution,
-    filter_file_id: Option<i64>,
-) -> Vec<GraphEdge> {
-    let mut edges = Vec::new();
-    for r in refs {
-        // When filtering by file, skip refs not in that file.
-        if let Some(fid) = filter_file_id {
-            if r.file_id != fid {
-                continue;
-            }
-        }
+    /// The symbols of one file.
+    fn file_symbols(&self, file_id: i64) -> &[&'a Symbol] {
+        self.symbols_by_file
+            .get(&file_id)
+            .map_or(&[], Vec::as_slice)
+    }
 
-        let target_candidates = match nr.name_to_symbols.get(&r.symbol_name) {
-            Some(c) => c,
-            None => continue,
-        };
-
-        let source_sym_id = match nr.containing_symbol(r.file_id, r.line) {
-            Some(id) => id,
-            None => continue,
-        };
-
-        // When filtering by file, only emit edges whose source is in that file.
-        if let Some(fid) = filter_file_id {
-            if nr.sym_file_map.get(&source_sym_id) != Some(&fid) {
-                continue;
-            }
-        }
-
-        let kind = match r.kind.as_str() {
-            "call" => EdgeKind::Calls,
-            "type" | "field_access" => EdgeKind::References,
-            _ => continue,
-        };
-
-        for &(target_sym_id, target_file_id) in
-            target_candidates.iter().take(MAX_CANDIDATES_PER_REF)
-        {
-            if target_sym_id == source_sym_id {
-                continue;
-            }
-
-            let confidence = if r.file_id == target_file_id {
+    /// The edge from `source` (in `file_id`, at `line`) to `target`. `None`
+    /// when that is `source` itself.
+    fn edge(
+        source: i64,
+        file_id: i64,
+        line: u32,
+        target: Target,
+        kind: EdgeKind,
+    ) -> Option<GraphEdge> {
+        (target.id != source).then_some(GraphEdge {
+            source_sym: source,
+            target_sym: target.id,
+            kind,
+            confidence: if target.file_id == file_id {
                 Confidence::Extracted
             } else {
                 Confidence::Inferred
-            };
-
-            if edges.len() >= MAX_EDGES_PER_PASS {
-                debug!(
-                    budget = MAX_EDGES_PER_PASS,
-                    "edge budget reached during ref derivation; truncating pass"
-                );
-                return edges;
-            }
-            edges.push(GraphEdge {
-                source_sym: source_sym_id,
-                target_sym: target_sym_id,
-                kind,
-                confidence,
-                source_file: Some(r.file_id),
-                line: Some(r.line),
-            });
-        }
+            },
+            source_file: Some(file_id),
+            line: Some(line),
+        })
     }
-    edges
+
+    /// Find the symbol that lexically contains a reference at `(file_id, line)`,
+    /// using only the symbols for that file (avoids scanning all symbols).
+    ///
+    /// Of equally small symbols, the first by name wins, so that the answer
+    /// does not depend on the order in which the symbols were loaded.
+    fn containing_symbol(&self, file_id: i64, line: u32) -> Option<i64> {
+        self.file_symbols(file_id)
+            .iter()
+            .filter(|sym| (sym.start_line..=sym.end_line).contains(&line))
+            .min_by_key(|sym| (sym.end_line - sym.start_line, &sym.name, sym.id))
+            .map(|sym| sym.id)
+    }
 }
 
-/// Derive `Imports` edges from a file's symbols + imports.
-fn derive_import_edges(
-    file_symbols: &[Symbol],
-    imports: &[crate::types::ImportEntry],
-    nr: &NameResolution,
-) -> Vec<GraphEdge> {
+/// Append `edge` unless the pass has used up its budget. Returns `false` when
+/// it has, so the caller stops.
+fn push_within_budget(edges: &mut Vec<GraphEdge>, edge: Option<GraphEdge>) -> bool {
+    if edges.len() >= MAX_EDGES_PER_PASS {
+        debug!(
+            budget = MAX_EDGES_PER_PASS,
+            "edge budget reached during derivation; truncating pass"
+        );
+        return false;
+    }
+    edges.extend(edge);
+    true
+}
+
+/// A reference and the definition it means.
+struct RefLink<'r> {
+    used_at: &'r SymbolRef,
+    target: Target,
+    kind: EdgeKind,
+}
+
+/// Find the definition each reference means, and drop those without one.
+///
+/// Gives `Calls` links for `kind = "call"` refs and `References` links for
+/// `kind = "type"` or `kind = "field_access"` refs.
+fn resolve_refs<'r>(
+    refs: impl Iterator<Item = &'r SymbolRef>,
+    resolver: &Resolver<'_>,
+) -> Vec<RefLink<'r>> {
+    // A file uses the same few names again and again, and a common one has
+    // thousands of definitions to look through.
+    let mut resolved: HashMap<(&str, i64, NameUse), Option<Target>> = HashMap::new();
+    refs.filter_map(|used_at| {
+        let (name_use, kind) = match used_at.kind.as_str() {
+            "call" => (NameUse::Call, EdgeKind::Calls),
+            "type" => (NameUse::Type, EdgeKind::References),
+            "field_access" => (NameUse::Field, EdgeKind::References),
+            _ => return None,
+        };
+        let (name, file_id) = (used_at.symbol_name.as_str(), used_at.file_id);
+        let target = (*resolved
+            .entry((name, file_id, name_use))
+            .or_insert_with(|| resolver.resolve(name, file_id, name_use)))?;
+        Some(RefLink {
+            used_at,
+            target,
+            kind,
+        })
+    })
+    .collect()
+}
+
+/// Derive edges from resolved references: the symbol around each reference
+/// links to the definition it means.
+fn derive_ref_edges(links: &[RefLink<'_>], nr: &NameResolution<'_>) -> Vec<GraphEdge> {
     let mut edges = Vec::new();
-    // Invert the loop: resolve each import's candidate list once instead of
-    // re-hashing the same import names once per symbol (symbols x imports
-    // hash lookups become imports).
-    for imp in imports {
-        let Some(candidates) = nr.name_to_symbols.get(&imp.imported_name) else {
+    for link in links {
+        let (file_id, line) = (link.used_at.file_id, link.used_at.line);
+        let Some(source) = nr.containing_symbol(file_id, line) else {
             continue;
         };
-        for sym in file_symbols {
-            for &(target_id, target_file_id) in candidates.iter().take(MAX_CANDIDATES_PER_REF) {
-                if target_id == sym.id {
-                    continue;
-                }
-                let confidence = if sym.file_id == target_file_id {
-                    Confidence::Extracted
-                } else {
-                    Confidence::Inferred
-                };
-                if edges.len() >= MAX_EDGES_PER_PASS {
-                    debug!(
-                        budget = MAX_EDGES_PER_PASS,
-                        "edge budget reached during import derivation; truncating pass"
-                    );
-                    return edges;
-                }
-                edges.push(GraphEdge {
-                    source_sym: sym.id,
-                    target_sym: target_id,
-                    kind: EdgeKind::Imports,
-                    confidence,
-                    source_file: Some(sym.file_id),
-                    line: Some(imp.line),
-                });
-            }
+        let edge = NameResolution::edge(source, file_id, line, link.target, link.kind);
+        if !push_within_budget(&mut edges, edge) {
+            break;
         }
     }
     edges
 }
 
-/// Derive `Inherits` and `Implements` edges from `impl` blocks in a file.
-fn derive_impl_edges(file_symbols: &[Symbol], nr: &NameResolution) -> Vec<GraphEdge> {
+/// Derive `Imports` edges from imports: every symbol of the importing file
+/// links to the definition the import names.
+fn derive_import_edges<'r>(
+    imports: impl Iterator<Item = &'r ImportEntry>,
+    nr: &NameResolution<'_>,
+) -> Vec<GraphEdge> {
     let mut edges = Vec::new();
-    for sym in file_symbols {
-        if sym.kind != SymbolKind::Impl {
+    for imp in imports {
+        let name = &imp.imported_name;
+        let Some(target) = nr.resolver.resolve(name, imp.file_id, NameUse::Import) else {
             continue;
-        }
-
-        let impl_name = &sym.name;
-        if let Some(candidates) = nr.name_to_symbols.get(impl_name) {
-            for &(target_id, target_file_id) in candidates.iter().take(MAX_IMPL_CANDIDATES) {
-                if target_id == sym.id {
-                    continue;
-                }
-                let confidence = if sym.file_id == target_file_id {
-                    Confidence::Extracted
-                } else {
-                    Confidence::Inferred
-                };
-                if edges.len() >= MAX_EDGES_PER_PASS {
-                    debug!(
-                        budget = MAX_EDGES_PER_PASS,
-                        "edge budget reached during impl derivation; truncating pass"
-                    );
-                    return edges;
-                }
-                edges.push(GraphEdge {
-                    source_sym: sym.id,
-                    target_sym: target_id,
-                    kind: EdgeKind::Inherits,
-                    confidence,
-                    source_file: Some(sym.file_id),
-                    line: Some(sym.start_line),
-                });
-            }
-        }
-
-        if let Some(ref sig) = sym.signature {
-            if let Some(trait_name) = extract_trait_from_signature(sig) {
-                if let Some(candidates) = nr.name_to_symbols.get(&trait_name) {
-                    for &(target_id, target_file_id) in candidates.iter().take(MAX_IMPL_CANDIDATES)
-                    {
-                        if target_id == sym.id {
-                            continue;
-                        }
-                        let confidence = if sym.file_id == target_file_id {
-                            Confidence::Extracted
-                        } else {
-                            Confidence::Inferred
-                        };
-                        if edges.len() >= MAX_EDGES_PER_PASS {
-                            debug!(
-                                budget = MAX_EDGES_PER_PASS,
-                                "edge budget reached during impl derivation; truncating pass"
-                            );
-                            return edges;
-                        }
-                        edges.push(GraphEdge {
-                            source_sym: sym.id,
-                            target_sym: target_id,
-                            kind: EdgeKind::Implements,
-                            confidence,
-                            source_file: Some(sym.file_id),
-                            line: Some(sym.start_line),
-                        });
-                    }
-                }
+        };
+        for sym in nr.file_symbols(imp.file_id) {
+            let edge =
+                NameResolution::edge(sym.id, imp.file_id, imp.line, target, EdgeKind::Imports);
+            if !push_within_budget(&mut edges, edge) {
+                return edges;
             }
         }
     }
     edges
 }
 
-/// Re-derive edges for a single file's symbols (incremental update).
+/// Derive `Inherits` and `Implements` edges from the `impl` blocks in `symbols`.
+fn derive_impl_edges<'s>(
+    symbols: impl Iterator<Item = &'s Symbol>,
+    nr: &NameResolution<'_>,
+) -> Vec<GraphEdge> {
+    let mut edges = Vec::new();
+    for sym in symbols.filter(|s| s.kind == SymbolKind::Impl) {
+        let link = |name: &str, name_use, kind| {
+            let target = nr.resolver.resolve(name, sym.file_id, name_use)?;
+            NameResolution::edge(sym.id, sym.file_id, sym.start_line, target, kind)
+        };
+        edges.extend(link(&sym.name, NameUse::ImplType, EdgeKind::Inherits));
+        if let Some(trait_name) = implemented_trait(sym) {
+            edges.extend(link(&trait_name, NameUse::Trait, EdgeKind::Implements));
+        }
+    }
+    edges
+}
+
+/// The trait an `impl` symbol implements, if any.
+fn implemented_trait(sym: &Symbol) -> Option<String> {
+    extract_trait_from_signature(sym.signature.as_deref()?)
+}
+
+/// What a change to one or more files means for the graph.
+#[derive(Debug, Default)]
+pub struct EdgeChanges {
+    /// The files that were indexed. A removed file is not listed.
+    pub file_ids: HashSet<i64>,
+    /// The name of every symbol the changed files defined before or define now.
+    pub names: HashSet<String>,
+}
+
+/// How often [`refresh_edges`] and [`build_edges`] try to work without keeping
+/// the store, when the index changes under them, before they keep it.
+const MAX_SHARED_ATTEMPTS: usize = 3;
+
+/// Bring the edges up to date after files changed (incremental update).
 ///
-/// Only emits edges where the source symbol is in the given file.  This
-/// is used by `index_file` to update edges for a single file without
-/// rebuilding the entire graph (FR-008).
-pub fn derive_edges_for_file(store: &IndexStore, file_id: i64) -> Result<()> {
-    let file_symbols = store.get_file_symbols(file_id)?;
-    if file_symbols.is_empty() {
+/// What the changed names mean can be different anywhere in the repository, so
+/// the edges into their definitions are derived again for every file that uses
+/// them, along with the edges out of the changed files (FR-008). The result is
+/// what a full graph build gives.
+///
+/// `lock_store` gives access to the store. It is called for each step that
+/// needs the store and the result is dropped after it, so other readers get
+/// their turn while the links are worked out. When the index changed in the
+/// meantime the update starts over: symbol IDs do not survive an index update,
+/// so its links could point at symbols that are gone.
+pub fn refresh_edges<S: Deref<Target = IndexStore>>(
+    lock_store: impl Fn() -> S,
+    changes: &EdgeChanges,
+) -> Result<()> {
+    if changes.file_ids.is_empty() && changes.names.is_empty() {
         return Ok(());
     }
+    for _ in 0..MAX_SHARED_ATTEMPTS {
+        if try_refresh_edges(&lock_store, changes)? {
+            return Ok(());
+        }
+    }
+    let store = lock_store();
+    try_refresh_edges(|| &*store, changes)?;
+    Ok(())
+}
 
-    // Load all symbols for name resolution (cross-file targets).
-    // H-005: build the NameResolution map from a single symbol load here.
-    let all_symbols = store.query_symbols(&crate::types::SymbolFilter::default())?;
-    let nr = NameResolution::from_symbols(&all_symbols);
+/// One attempt of [`refresh_edges`]. Returns `false`, with nothing stored, when
+/// the store changed before the edges could be stored.
+fn try_refresh_edges<S: Deref<Target = IndexStore>>(
+    lock_store: impl Fn() -> S,
+    changes: &EdgeChanges,
+) -> Result<bool> {
+    let start = std::time::Instant::now();
+    let (inputs, version) = {
+        let store = lock_store();
+        (RefreshInputs::load(&store, changes)?, store.change_count())
+    };
 
-    let mut edges: Vec<GraphEdge> = Vec::new();
+    let files = inputs.files.iter().map(|(id, file)| (*id, file));
+    let resolver = Resolver::new(&inputs.definitions, files);
+    let links = resolve_refs(inputs.refs.iter(), &resolver);
+    // A common name is used all over the repository but means something in few
+    // files, so only those files' symbols are loaded.
+    let mut linked_files: HashSet<i64> = links.iter().map(|link| link.used_at.file_id).collect();
+    linked_files.extend(inputs.imports.iter().map(|imp| imp.file_id));
 
-    // Refs for this file only (SQL-level filter - avoids loading all refs).
-    let file_refs = store.get_file_refs(file_id)?;
-    edges.extend(derive_ref_edges(&file_refs, &nr, Some(file_id)));
+    let mut file_symbols = Vec::new();
+    let mut stored = Vec::new();
+    {
+        let store = lock_store();
+        for file_id in linked_files {
+            file_symbols.extend(store.get_file_symbols(file_id)?);
+        }
+        for sym in &inputs.definitions {
+            if changes.names.contains(&sym.name) {
+                stored.extend(store.query_edges_into(sym.id)?);
+            }
+        }
+    }
 
-    // Imports for this file.
-    let imports = store.get_file_imports(file_id)?;
-    edges.extend(derive_import_edges(&file_symbols, &imports, &nr));
+    let nr = NameResolution::new(resolver, &file_symbols);
+    let mut edges = derive_ref_edges(&links, &nr);
+    edges.extend(derive_import_edges(inputs.imports.iter(), &nr));
+    edges.extend(derive_impl_edges(inputs.impls.iter(), &nr));
 
-    // Impl blocks for this file.
-    edges.extend(derive_impl_edges(&file_symbols, &nr));
+    // Most edges are stored already, and writing is the slowest part.
+    let mut missing: HashMap<_, GraphEdge> = edges
+        .into_iter()
+        .map(|edge| ((edge.source_sym, edge.target_sym, edge.kind), edge))
+        .collect();
+    let mut outdated = Vec::new();
+    for edge in stored {
+        let key = (edge.source_sym, edge.target_sym, edge.kind);
+        match missing.get(&key) {
+            Some(derived) if *derived == edge => {
+                missing.remove(&key);
+            }
+            Some(_) => {}
+            None => outdated.push(edge),
+        }
+    }
+    let missing: Vec<GraphEdge> = missing.into_values().collect();
 
-    // Persist edges in a single transaction (avoids per-edge auto-commit).
+    let store = lock_store();
+    if store.change_count() != version {
+        debug!("refresh_edges: the index changed during the update; starting over");
+        return Ok(false);
+    }
+    // Persist in a single transaction (avoids per-edge auto-commit).
     store.begin_transaction()?;
-    let result = store.upsert_edges_batch(&edges);
+    let result = store
+        .delete_edges_batch(&outdated)
+        .and_then(|()| store.upsert_edges_batch(&missing));
     if result.is_ok() {
         store.commit_transaction()?;
     } else {
@@ -361,18 +369,77 @@ pub fn derive_edges_for_file(store: &IndexStore, file_id: i64) -> Result<()> {
     result?;
 
     debug!(
-        "derive_edges_for_file: {} edges for file_id={}",
-        edges.len(),
-        file_id
+        "refresh_edges: {} edges stored and {} deleted for {} files and {} names in {}ms",
+        missing.len(),
+        outdated.len(),
+        changes.file_ids.len(),
+        changes.names.len(),
+        start.elapsed().as_millis(),
     );
+    Ok(true)
+}
 
-    Ok(())
+/// The part of the index that an incremental update looks at.
+struct RefreshInputs {
+    /// The references in the changed files and to the changed names.
+    refs: Vec<SymbolRef>,
+    /// The imports in the changed files and of the changed names.
+    imports: Vec<ImportEntry>,
+    /// The `impl` blocks in the changed files and for the changed names.
+    impls: Vec<Symbol>,
+    /// Every definition that a name used in one of the above can mean, and
+    /// every definition of a changed name.
+    definitions: Vec<Symbol>,
+    /// Every indexed file.
+    files: Vec<(i64, FileEntry)>,
+}
+
+impl RefreshInputs {
+    fn load(store: &IndexStore, changes: &EdgeChanges) -> Result<Self> {
+        let EdgeChanges { file_ids, names } = changes;
+        let mut refs = Vec::new();
+        let mut imports = Vec::new();
+        for &file_id in file_ids {
+            refs.extend(store.get_file_refs(file_id)?);
+            imports.extend(store.get_file_imports(file_id)?);
+        }
+        for name in names {
+            refs.extend(store.find_references(name)?);
+            imports.extend(store.find_imports(name)?);
+        }
+        let mut impls = store.query_symbols(&SymbolFilter {
+            kind: Some(SymbolKind::Impl),
+            ..SymbolFilter::default()
+        })?;
+        impls.retain(|sym| {
+            file_ids.contains(&sym.file_id)
+                || names.contains(&sym.name)
+                || implemented_trait(sym).is_some_and(|name| names.contains(&name))
+        });
+
+        let traits: Vec<String> = impls.iter().filter_map(implemented_trait).collect();
+        let mut used: HashSet<&str> = names.iter().chain(&traits).map(String::as_str).collect();
+        used.extend(refs.iter().map(|r| r.symbol_name.as_str()));
+        used.extend(imports.iter().map(|imp| imp.imported_name.as_str()));
+        used.extend(impls.iter().map(|sym| sym.name.as_str()));
+        let mut definitions = Vec::new();
+        for name in used {
+            definitions.extend(store.find_symbols(name)?);
+        }
+        Ok(Self {
+            refs,
+            imports,
+            impls,
+            definitions,
+            files: store.list_files_with_entries()?,
+        })
+    }
 }
 
 /// Progress counter shared by `full_reindex` with [`derive_and_store`] so the
 /// per-file loop can report incremental progress to lock-free atomics polled
 /// by the UI.
-type ProgressCounter = std::sync::atomic::AtomicU32;
+pub type ProgressCounter = std::sync::atomic::AtomicU32;
 
 /// A consistent read-snapshot of everything full-graph edge derivation needs.
 ///
@@ -386,11 +453,11 @@ pub struct GraphInputs {
     /// Every indexed symbol (drives name resolution and per-file grouping).
     pub all_symbols: Vec<Symbol>,
     /// Every symbol reference (drives calls/references edges).
-    pub all_refs: Vec<crate::types::SymbolRef>,
+    pub all_refs: Vec<SymbolRef>,
     /// Imports grouped by `file_id` (drives imports edges).
-    pub imports_by_file: HashMap<i64, Vec<crate::types::ImportEntry>>,
+    pub imports_by_file: HashMap<i64, Vec<ImportEntry>>,
     /// All indexed files in path order (drives iteration order + language).
-    pub files: Vec<crate::types::FileEntry>,
+    pub files: Vec<FileEntry>,
     /// `path -> file_id` for resolving each file's symbol/import groups.
     pub file_ids: HashMap<String, i64>,
 }
@@ -402,7 +469,7 @@ pub struct GraphInputs {
 /// [`derive_edges_from_inputs`] + [`persist_edges`] so the derivation runs
 /// without the lock (FR-026 phased graph build).
 pub fn load_graph_inputs(store: &IndexStore) -> Result<GraphInputs> {
-    let all_symbols = store.query_symbols(&crate::types::SymbolFilter::default())?;
+    let all_symbols = store.query_symbols(&SymbolFilter::default())?;
     let all_refs = store.query_all_refs()?;
     // One scan serves both the `files` list and the `file_ids` map.
     let file_rows = store.list_files_with_entries()?;
@@ -410,10 +477,9 @@ pub fn load_graph_inputs(store: &IndexStore) -> Result<GraphInputs> {
         .iter()
         .map(|(id, entry)| (entry.path.clone(), *id))
         .collect();
-    let files: Vec<crate::types::FileEntry> =
-        file_rows.into_iter().map(|(_, entry)| entry).collect();
+    let files: Vec<FileEntry> = file_rows.into_iter().map(|(_, entry)| entry).collect();
 
-    let mut imports_by_file: HashMap<i64, Vec<crate::types::ImportEntry>> = HashMap::new();
+    let mut imports_by_file: HashMap<i64, Vec<ImportEntry>> = HashMap::new();
     for (file_id, imp) in store.list_all_imports()? {
         imports_by_file.entry(file_id).or_default().push(imp);
     }
@@ -438,121 +504,50 @@ pub fn derive_edges_from_inputs(
     inputs: &GraphInputs,
     graph_done: Option<&ProgressCounter>,
 ) -> Vec<GraphEdge> {
-    let nr = NameResolution::from_symbols(&inputs.all_symbols);
-    let mut all_edges = derive_ref_edges(&inputs.all_refs, &nr, None);
-
-    for file in &inputs.files {
-        if file.language.is_none() {
-            continue;
-        }
-        let Some(&file_id) = inputs.file_ids.get(&file.path) else {
-            continue;
-        };
-        let Some(file_symbols) = nr.symbols_by_file.get(&file_id) else {
-            continue;
-        };
-        if file_symbols.is_empty() {
-            continue;
-        }
-        if let Some(imports) = inputs.imports_by_file.get(&file_id) {
-            all_edges.extend(derive_import_edges(file_symbols, imports, &nr));
-        }
-        all_edges.extend(derive_impl_edges(file_symbols, &nr));
-        if let Some(done) = graph_done {
-            done.fetch_add(1, AtomicOrdering::Relaxed);
-        }
-    }
-
-    all_edges
+    derive_from_inputs(inputs, |_| true, graph_done)
 }
 
 /// Derive the full edge set restricted to a single language - pure in-memory.
 ///
 /// Like [`derive_edges_from_inputs`] but only emits edges whose source
-/// reference and source symbol live in files of `language`. Targets are not
-/// filtered: a reference can still link to a same-named symbol in a file of
-/// another language.
+/// reference and source symbol live in files of `language`.
 pub fn derive_edges_from_inputs_for_language(
     inputs: &GraphInputs,
     language: &str,
     graph_done: Option<&ProgressCounter>,
 ) -> Vec<GraphEdge> {
-    let target_set: std::collections::HashSet<i64> = inputs
+    let of_language = |file: &FileEntry| file.language.as_deref() == Some(language);
+    derive_from_inputs(inputs, of_language, graph_done)
+}
+
+/// Derive the edges out of the files that `wanted` accepts.
+fn derive_from_inputs(
+    inputs: &GraphInputs,
+    wanted: impl Fn(&FileEntry) -> bool,
+    graph_done: Option<&ProgressCounter>,
+) -> Vec<GraphEdge> {
+    let nr = NameResolution::from_inputs(inputs);
+    let file_ids: Vec<i64> = inputs
         .files
         .iter()
-        .filter(|f| f.language.as_deref() == Some(language))
-        .filter_map(|f| inputs.file_ids.get(&f.path).copied())
+        .filter(|file| file.language.is_some() && wanted(file))
+        .filter_map(|file| inputs.file_ids.get(&file.path).copied())
         .collect();
+    let sources: HashSet<i64> = file_ids.iter().copied().collect();
 
-    let nr = NameResolution::from_symbols(&inputs.all_symbols);
-
-    let mut all_edges: Vec<GraphEdge> = Vec::new();
-
-    // 1. Ref-derived edges, filtered to target-language files.
-    for r in &inputs.all_refs {
-        if !target_set.contains(&r.file_id) {
-            continue;
-        }
-        let target_candidates = match nr.name_to_symbols.get(&r.symbol_name) {
-            Some(c) => c,
-            None => continue,
-        };
-        let source_sym_id = match nr.containing_symbol(r.file_id, r.line) {
-            Some(id) => id,
-            None => continue,
-        };
-        if !target_set.contains(&nr.sym_file_map[&source_sym_id]) {
-            continue;
-        }
-        let kind = match r.kind.as_str() {
-            "call" => EdgeKind::Calls,
-            "type" | "field_access" => EdgeKind::References,
-            _ => continue,
-        };
-        for &(target_sym_id, target_file_id) in target_candidates {
-            if target_sym_id == source_sym_id {
-                continue;
-            }
-            let confidence = if r.file_id == target_file_id {
-                Confidence::Extracted
-            } else {
-                Confidence::Inferred
-            };
-            all_edges.push(GraphEdge {
-                source_sym: source_sym_id,
-                target_sym: target_sym_id,
-                kind,
-                confidence,
-                source_file: Some(r.file_id),
-                line: Some(r.line),
-            });
-        }
-    }
-
-    // 2. Import + impl edges for target-language files.
-    for file in &inputs.files {
-        if file.language.as_deref() != Some(language) {
-            continue;
-        }
-        let Some(&file_id) = inputs.file_ids.get(&file.path) else {
-            continue;
-        };
-        let Some(file_symbols) = nr.symbols_by_file.get(&file_id) else {
-            continue;
-        };
-        if file_symbols.is_empty() {
-            continue;
-        }
+    let refs = inputs.all_refs.iter();
+    let refs = refs.filter(|r| sources.contains(&r.file_id));
+    let mut all_edges = derive_ref_edges(&resolve_refs(refs, &nr.resolver), &nr);
+    for file_id in file_ids {
         if let Some(imports) = inputs.imports_by_file.get(&file_id) {
-            all_edges.extend(derive_import_edges(file_symbols, imports, &nr));
+            all_edges.extend(derive_import_edges(imports.iter(), &nr));
         }
-        all_edges.extend(derive_impl_edges(file_symbols, &nr));
+        let symbols = nr.file_symbols(file_id).iter().copied();
+        all_edges.extend(derive_impl_edges(symbols, &nr));
+        if let Some(done) = graph_done {
+            done.fetch_add(1, AtomicOrdering::Relaxed);
+        }
     }
-
-    if let Some(done) = graph_done {
-        done.store(target_set.len() as u32, AtomicOrdering::Relaxed);
-    }
-
     all_edges
 }
 
@@ -607,6 +602,60 @@ pub fn persist_edges(store: &IndexStore, edges: &[GraphEdge]) -> Result<BuildRes
         edges_inferred,
         elapsed_ms: start.elapsed().as_millis() as u64,
     })
+}
+
+/// Build the graph in steps that hold the store only briefly (FR-026).
+///
+/// `lock_store` is called once to snapshot the inputs and once to store the
+/// edges; the derivation between them runs without the store, so FTS search
+/// and the other store readers stay available. With `language` the graph holds
+/// only the edges out of files in that language. `graph_total` and
+/// `graph_done` report the progress in files.
+///
+/// When the index changed before the edges could be stored, the build starts
+/// over, as in [`refresh_edges`]: edges to symbols that are gone cannot be
+/// stored, so one saved file would fail the whole build.
+pub fn build_edges<S: Deref<Target = IndexStore>>(
+    lock_store: impl Fn() -> S,
+    language: Option<&str>,
+    graph_total: &ProgressCounter,
+    graph_done: &ProgressCounter,
+) -> Result<BuildResult> {
+    for _ in 0..MAX_SHARED_ATTEMPTS {
+        if let Some(result) = try_build_edges(&lock_store, language, graph_total, graph_done)? {
+            return Ok(result);
+        }
+    }
+    let store = lock_store();
+    try_build_edges(|| &*store, language, graph_total, graph_done)?
+        .context("the index changed while the graph build held it")
+}
+
+/// One attempt of [`build_edges`]. Returns `None`, with nothing stored, when
+/// the store changed before the edges could be stored.
+fn try_build_edges<S: Deref<Target = IndexStore>>(
+    lock_store: impl Fn() -> S,
+    language: Option<&str>,
+    graph_total: &ProgressCounter,
+    graph_done: &ProgressCounter,
+) -> Result<Option<BuildResult>> {
+    graph_total.store(0, AtomicOrdering::Relaxed);
+    graph_done.store(0, AtomicOrdering::Relaxed);
+    let (inputs, version) = {
+        let store = lock_store();
+        (load_graph_inputs(&store)?, store.change_count())
+    };
+    graph_total.store(inputs.files.len() as u32, AtomicOrdering::Relaxed);
+    let edges = match language {
+        Some(lang) => derive_edges_from_inputs_for_language(&inputs, lang, Some(graph_done)),
+        None => derive_edges_from_inputs(&inputs, Some(graph_done)),
+    };
+    let store = lock_store();
+    if store.change_count() != version {
+        debug!("build_edges: the index changed during the build; starting over");
+        return Ok(None);
+    }
+    persist_edges(&store, &edges).map(Some)
 }
 
 /// Rebuild the entire semantic edge graph for all indexed files.

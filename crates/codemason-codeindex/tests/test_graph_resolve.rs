@@ -1,380 +1,185 @@
-//! Tests for cross-file symbol resolution (spec graphCI, T-005).
+//! Tests for cross-file symbol resolution: which definition a name means at
+//! the place that uses it, and when that is left open.
 
-use chrono::Utc;
-use codemason_codeindex::graph::resolve;
-use codemason_codeindex::store::IndexStore;
+use codemason_codeindex::graph::resolve::{NameUse, Resolver};
 use codemason_codeindex::types::{FileEntry, Symbol, SymbolKind, Visibility};
 
-fn make_entry(path: &str, hash: &str, lang: Option<&str>) -> FileEntry {
-    FileEntry {
-        path: path.to_string(),
-        content_hash: hash.to_string(),
-        byte_size: 100,
-        language: lang.map(|l| l.to_string()),
-        last_indexed: Utc::now(),
-        mtime_ns: 1_000_000_000,
-        line_count: 20,
+/// The definitions and files of a small repository.
+#[derive(Default)]
+struct Repo {
+    files: Vec<(i64, FileEntry)>,
+    symbols: Vec<Symbol>,
+}
+
+impl Repo {
+    /// Add a file and return its ID.
+    fn file(&mut self, path: &str, language: &str) -> i64 {
+        let id = self.files.len() as i64 + 1;
+        let entry = FileEntry {
+            path: path.to_string(),
+            content_hash: "h".to_string(),
+            byte_size: 1,
+            language: Some(language.to_string()),
+            last_indexed: chrono::Utc::now(),
+            mtime_ns: 1,
+            line_count: 1,
+        };
+        self.files.push((id, entry));
+        id
+    }
+
+    /// Add a definition named `thing` and return its ID.
+    fn define(&mut self, file_id: i64, kind: SymbolKind, visibility: Visibility) -> i64 {
+        let id = self.symbols.len() as i64 + 100;
+        self.symbols.push(Symbol {
+            id,
+            file_id,
+            name: "thing".to_string(),
+            qualified_name: None,
+            kind,
+            visibility,
+            start_line: 1,
+            end_line: 1,
+            start_col: 0,
+            end_col: 0,
+            parent_id: None,
+            signature: None,
+            doc_comment: None,
+            body_hash: None,
+        });
+        id
+    }
+
+    /// Add a public function named `thing` and return its ID.
+    fn function(&mut self, file_id: i64) -> i64 {
+        self.define(file_id, SymbolKind::Function, Visibility::Public)
+    }
+
+    /// What `thing` means in `from`.
+    fn resolve(&self, from: i64, name_use: NameUse) -> Option<i64> {
+        let files = self.files.iter().map(|(id, file)| (*id, file));
+        Resolver::new(&self.symbols, files)
+            .resolve("thing", from, name_use)
+            .map(|target| target.id)
     }
 }
 
-fn make_symbol(name: &str, kind: SymbolKind, file_id: i64, vis: Visibility) -> Symbol {
-    Symbol {
-        id: 0,
-        file_id,
-        name: name.to_string(),
-        qualified_name: Some(name.to_string()),
-        kind,
-        visibility: vis,
-        start_line: 1,
-        end_line: 10,
-        start_col: 0,
-        end_col: 0,
-        parent_id: None,
-        signature: Some(format!("fn {name}()")),
-        doc_comment: None,
-        body_hash: Some("h".to_string()),
+#[test]
+fn test_resolve_unknown_name_is_none() {
+    let mut repo = Repo::default();
+    let file = repo.file("a.rs", "rust");
+    assert_eq!(repo.resolve(file, NameUse::Call), None);
+}
+
+#[test]
+fn test_resolve_prefers_the_nearest_definition() {
+    let mut repo = Repo::default();
+    repo.file("one/Cargo.toml", "toml");
+    repo.file("two/Cargo.toml", "toml");
+    let from = repo.file("one/src/app/main.rs", "rust");
+    let sibling = repo.file("one/src/app/util.rs", "rust");
+    let package = repo.file("one/src/other/util.rs", "rust");
+    let elsewhere = repo.file("two/src/util.rs", "rust");
+
+    // Added from far to near, so the order of the index cannot decide.
+    let far = repo.function(elsewhere);
+    assert_eq!(repo.resolve(from, NameUse::Call), Some(far));
+    let in_package = repo.function(package);
+    assert_eq!(repo.resolve(from, NameUse::Call), Some(in_package));
+    let in_directory = repo.function(sibling);
+    assert_eq!(repo.resolve(from, NameUse::Call), Some(in_directory));
+    let in_file = repo.function(from);
+    assert_eq!(repo.resolve(from, NameUse::Call), Some(in_file));
+}
+
+#[test]
+fn test_resolve_leaves_equally_near_definitions_open() {
+    let mut repo = Repo::default();
+    let from = repo.file("src/app/main.rs", "rust");
+    let first = repo.file("src/x/a.rs", "rust");
+    let second = repo.file("src/y/b.rs", "rust");
+    repo.function(first);
+    repo.function(second);
+    assert_eq!(repo.resolve(from, NameUse::Call), None);
+
+    // A nearer definition settles it.
+    let near = repo.function(from);
+    assert_eq!(repo.resolve(from, NameUse::Call), Some(near));
+}
+
+#[test]
+fn test_resolve_checks_the_kind() {
+    let mut repo = Repo::default();
+    let file = repo.file("a.rs", "rust");
+    let field = repo.define(file, SymbolKind::Field, Visibility::Public);
+    assert_eq!(repo.resolve(file, NameUse::Call), None);
+    let function = repo.function(file);
+    let ty = repo.define(file, SymbolKind::Struct, Visibility::Public);
+    let tr = repo.define(file, SymbolKind::Trait, Visibility::Public);
+
+    assert_eq!(repo.resolve(file, NameUse::Field), Some(field));
+    assert_eq!(repo.resolve(file, NameUse::Trait), Some(tr));
+    // `struct` and `trait` are both types: open.
+    assert_eq!(repo.resolve(file, NameUse::ImplType), None);
+    // A tuple struct is callable, so it competes with the function.
+    assert_eq!(repo.resolve(file, NameUse::Call), None);
+    repo.symbols.retain(|s| s.id != ty);
+    assert_eq!(repo.resolve(file, NameUse::Call), Some(function));
+    assert_eq!(repo.resolve(file, NameUse::ImplType), Some(tr));
+}
+
+#[test]
+fn test_resolve_calls_a_module_only_where_modules_are_callable() {
+    for (language, callable) in [("openscad", true), ("cmake", true), ("rust", false)] {
+        let mut repo = Repo::default();
+        let file = repo.file("a", language);
+        let module = repo.define(file, SymbolKind::Module, Visibility::Public);
+        let expected = callable.then_some(module);
+        assert_eq!(repo.resolve(file, NameUse::Call), expected, "{language}");
     }
 }
 
-// -- Basic resolution ----------------------------------------------------
-
 #[test]
-fn test_resolve_symbol_not_found() {
-    let store = IndexStore::open_in_memory().unwrap();
-    let result = resolve::resolve_symbol("NonExistent", None, &store).unwrap();
-    assert!(result.is_none());
+fn test_resolve_keeps_to_the_language_family() {
+    let mut repo = Repo::default();
+    let rust = repo.file("a.rs", "rust");
+    let python = repo.file("b.py", "python");
+    let header = repo.file("c.h", "c_header");
+    let cpp = repo.file("d.cpp", "cpp");
+    repo.function(python);
+    assert_eq!(repo.resolve(rust, NameUse::Call), None);
+    let declared = repo.function(header);
+    assert_eq!(repo.resolve(cpp, NameUse::Call), Some(declared));
 }
 
 #[test]
-fn test_resolve_symbol_single_match() {
-    let store = IndexStore::open_in_memory().unwrap();
-    let file_id = store
-        .upsert_file(&make_entry("a.rs", "h1", Some("rust")))
-        .unwrap();
-    let symbols = vec![make_symbol(
-        "foo",
-        SymbolKind::Function,
-        file_id,
-        Visibility::Public,
-    )];
-    store.upsert_symbols(file_id, &symbols).unwrap();
+fn test_resolve_offers_other_packages_only_public_items() {
+    let mut repo = Repo::default();
+    repo.file("one/Cargo.toml", "toml");
+    repo.file("two/Cargo.toml", "toml");
+    let from = repo.file("one/src/main.rs", "rust");
+    let same = repo.file("one/src/x/util.rs", "rust");
+    let other = repo.file("two/src/util.rs", "rust");
 
-    let result = resolve::resolve_symbol("foo", None, &store).unwrap();
-    assert!(result.is_some());
-    let resolved = result.unwrap();
-    assert_eq!(resolved.file_id, file_id);
+    repo.define(other, SymbolKind::Function, Visibility::PubCrate);
+    assert_eq!(repo.resolve(from, NameUse::Call), None);
+    // A variant is recorded as private whatever its enum is.
+    let variant = repo.define(other, SymbolKind::EnumVariant, Visibility::Private);
+    assert_eq!(repo.resolve(from, NameUse::Call), Some(variant));
+    let own = repo.define(same, SymbolKind::Function, Visibility::Private);
+    assert_eq!(repo.resolve(from, NameUse::Call), Some(own));
 }
 
 #[test]
-fn test_resolve_prefers_same_file() {
-    let store = IndexStore::open_in_memory().unwrap();
-    let file_a = store
-        .upsert_file(&make_entry("a.rs", "h1", Some("rust")))
-        .unwrap();
-    let file_b = store
-        .upsert_file(&make_entry("b.rs", "h2", Some("rust")))
-        .unwrap();
-
-    let symbols_a = vec![make_symbol(
-        "foo",
-        SymbolKind::Function,
-        file_a,
-        Visibility::Private,
-    )];
-    store.upsert_symbols(file_a, &symbols_a).unwrap();
-
-    let symbols_b = vec![make_symbol(
-        "foo",
-        SymbolKind::Function,
-        file_b,
-        Visibility::Public,
-    )];
-    store.upsert_symbols(file_b, &symbols_b).unwrap();
-
-    // Resolving from file_a should prefer the same-file definition (private)
-    // over the cross-file one (public), because same-file > visibility.
-    let result = resolve::resolve_symbol("foo", Some(file_a), &store).unwrap();
-    let resolved = result.unwrap();
-    assert_eq!(resolved.file_id, file_a);
-    assert!(resolved.same_file);
-}
-
-#[test]
-fn test_resolve_prefers_higher_visibility_cross_file() {
-    let store = IndexStore::open_in_memory().unwrap();
-    let file_a = store
-        .upsert_file(&make_entry("a.rs", "h1", Some("rust")))
-        .unwrap();
-    let file_b = store
-        .upsert_file(&make_entry("b.rs", "h2", Some("rust")))
-        .unwrap();
-    let file_c = store
-        .upsert_file(&make_entry("c.rs", "h3", Some("rust")))
-        .unwrap();
-
-    // All cross-file, different visibilities. Should prefer pub.
-    store
-        .upsert_symbols(
-            file_b,
-            &[make_symbol(
-                "foo",
-                SymbolKind::Function,
-                file_b,
-                Visibility::Private,
-            )],
-        )
-        .unwrap();
-    store
-        .upsert_symbols(
-            file_c,
-            &[make_symbol(
-                "foo",
-                SymbolKind::Function,
-                file_c,
-                Visibility::Public,
-            )],
-        )
-        .unwrap();
-
-    // Source is file_a (no "foo" defined there), so all candidates are cross-file.
-    let result = resolve::resolve_symbol("foo", Some(file_a), &store).unwrap();
-    let resolved = result.unwrap();
-    assert_eq!(resolved.file_id, file_c, "should prefer pub over private");
-    assert!(!resolved.same_file);
-}
-
-#[test]
-fn test_resolve_prefers_same_module() {
-    let store = IndexStore::open_in_memory().unwrap();
-    let src_file = store
-        .upsert_file(&make_entry("src/main.rs", "h1", Some("rust")))
-        .unwrap();
-    let same_dir = store
-        .upsert_file(&make_entry("src/lib.rs", "h2", Some("rust")))
-        .unwrap();
-    let diff_dir = store
-        .upsert_file(&make_entry("tests/mod.rs", "h3", Some("rust")))
-        .unwrap();
-
-    // Both candidates have the same visibility; one is in the same directory
-    // as the source, the other is in a different directory.
-    store
-        .upsert_symbols(
-            same_dir,
-            &[make_symbol(
-                "foo",
-                SymbolKind::Function,
-                same_dir,
-                Visibility::Public,
-            )],
-        )
-        .unwrap();
-    store
-        .upsert_symbols(
-            diff_dir,
-            &[make_symbol(
-                "foo",
-                SymbolKind::Function,
-                diff_dir,
-                Visibility::Public,
-            )],
-        )
-        .unwrap();
-
-    let result = resolve::resolve_symbol("foo", Some(src_file), &store).unwrap();
-    let resolved = result.unwrap();
-    assert_eq!(
-        resolved.file_id, same_dir,
-        "should prefer same-module (directory)"
-    );
-}
-
-#[test]
-fn test_resolve_prefers_same_language() {
-    let store = IndexStore::open_in_memory().unwrap();
-    let src_file = store
-        .upsert_file(&make_entry("src/main.rs", "h1", Some("rust")))
-        .unwrap();
-    let rust_file = store
-        .upsert_file(&make_entry("other.rs", "h2", Some("rust")))
-        .unwrap();
-    let py_file = store
-        .upsert_file(&make_entry("other.py", "h3", Some("python")))
-        .unwrap();
-
-    // Both cross-file, same visibility. One is rust, one is python.
-    // Source is rust, so should prefer the rust candidate.
-    store
-        .upsert_symbols(
-            rust_file,
-            &[make_symbol(
-                "foo",
-                SymbolKind::Function,
-                rust_file,
-                Visibility::Public,
-            )],
-        )
-        .unwrap();
-    store
-        .upsert_symbols(
-            py_file,
-            &[make_symbol(
-                "foo",
-                SymbolKind::Function,
-                py_file,
-                Visibility::Public,
-            )],
-        )
-        .unwrap();
-
-    let result = resolve::resolve_symbol("foo", Some(src_file), &store).unwrap();
-    let resolved = result.unwrap();
-    assert_eq!(resolved.file_id, rust_file, "should prefer same language");
-}
-
-// -- resolve_all_symbols ---------------���--------------------------------
-
-#[test]
-fn test_resolve_all_symbols_empty() {
-    let store = IndexStore::open_in_memory().unwrap();
-    let result = resolve::resolve_all_symbols("NonExistent", None, &store).unwrap();
-    assert!(result.is_empty());
-}
-
-#[test]
-fn test_resolve_all_symbols_multiple() {
-    let store = IndexStore::open_in_memory().unwrap();
-    let file_a = store
-        .upsert_file(&make_entry("a.rs", "h1", Some("rust")))
-        .unwrap();
-    let file_b = store
-        .upsert_file(&make_entry("b.rs", "h2", Some("rust")))
-        .unwrap();
-
-    store
-        .upsert_symbols(
-            file_a,
-            &[make_symbol(
-                "foo",
-                SymbolKind::Function,
-                file_a,
-                Visibility::Public,
-            )],
-        )
-        .unwrap();
-    store
-        .upsert_symbols(
-            file_b,
-            &[make_symbol(
-                "foo",
-                SymbolKind::Function,
-                file_b,
-                Visibility::Private,
-            )],
-        )
-        .unwrap();
-
-    let result = resolve::resolve_all_symbols("foo", Some(file_a), &store).unwrap();
-    assert_eq!(result.len(), 2);
-    // Best (same-file) should be first.
-    assert!(result[0].same_file);
-    assert!(!result[1].same_file);
-}
-
-#[test]
-fn test_resolve_all_symbols_sorted_by_rank() {
-    let store = IndexStore::open_in_memory().unwrap();
-    let src_file = store
-        .upsert_file(&make_entry("src/main.rs", "h0", Some("rust")))
-        .unwrap();
-    let same_dir = store
-        .upsert_file(&make_entry("src/lib.rs", "h1", Some("rust")))
-        .unwrap();
-    let diff_dir = store
-        .upsert_file(&make_entry("tests/mod.rs", "h2", Some("rust")))
-        .unwrap();
-
-    // same_dir has pub, diff_dir has pub - same_dir should rank higher due
-    // to same module.
-    store
-        .upsert_symbols(
-            same_dir,
-            &[make_symbol(
-                "foo",
-                SymbolKind::Function,
-                same_dir,
-                Visibility::Public,
-            )],
-        )
-        .unwrap();
-    store
-        .upsert_symbols(
-            diff_dir,
-            &[make_symbol(
-                "foo",
-                SymbolKind::Function,
-                diff_dir,
-                Visibility::Public,
-            )],
-        )
-        .unwrap();
-
-    let result = resolve::resolve_all_symbols("foo", Some(src_file), &store).unwrap();
-    assert_eq!(result.len(), 2);
-    assert_eq!(result[0].file_id, same_dir, "same-module should rank first");
-}
-
-// -- is_definition_kind ------------------------------------------------
-
-#[test]
-fn test_is_definition_kind() {
-    assert!(resolve::is_definition_kind(SymbolKind::Function));
-    assert!(resolve::is_definition_kind(SymbolKind::Struct));
-    assert!(resolve::is_definition_kind(SymbolKind::Trait));
-    assert!(resolve::is_definition_kind(SymbolKind::Impl));
-    assert!(!resolve::is_definition_kind(SymbolKind::Import));
-    assert!(!resolve::is_definition_kind(SymbolKind::Unknown));
-}
-
-// -- ResolvedSymbol same_file flag --------------------------------------
-
-#[test]
-fn test_resolved_symbol_same_file_flag() {
-    let store = IndexStore::open_in_memory().unwrap();
-    let file_a = store
-        .upsert_file(&make_entry("a.rs", "h1", Some("rust")))
-        .unwrap();
-
-    store
-        .upsert_symbols(
-            file_a,
-            &[make_symbol(
-                "foo",
-                SymbolKind::Function,
-                file_a,
-                Visibility::Public,
-            )],
-        )
-        .unwrap();
-
-    // Resolve with same source file.
-    let result = resolve::resolve_symbol("foo", Some(file_a), &store)
-        .unwrap()
-        .unwrap();
-    assert!(result.same_file);
-
-    // Resolve with different source file.
-    let file_b = store
-        .upsert_file(&make_entry("b.rs", "h2", Some("rust")))
-        .unwrap();
-    let result = resolve::resolve_symbol("foo", Some(file_b), &store)
-        .unwrap()
-        .unwrap();
-    assert!(!result.same_file);
-
-    // Resolve with no source file.
-    let result = resolve::resolve_symbol("foo", None, &store)
-        .unwrap()
-        .unwrap();
-    assert!(!result.same_file);
+fn test_resolve_takes_the_innermost_package() {
+    let mut repo = Repo::default();
+    // The root manifest does not make the whole repository one package.
+    repo.file("Cargo.toml", "toml");
+    repo.file("crates/one/Cargo.toml", "toml");
+    let from = repo.file("crates/one/src/main.rs", "rust");
+    let nested = repo.file("crates/one/src/x/util.rs", "rust");
+    let root = repo.file("src/util.rs", "rust");
+    repo.function(root);
+    let own = repo.function(nested);
+    assert_eq!(repo.resolve(from, NameUse::Call), Some(own));
 }

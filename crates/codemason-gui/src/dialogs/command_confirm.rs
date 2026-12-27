@@ -8,6 +8,8 @@
 //! caller runs the command; Cancel, Esc or a click outside closes it and
 //! answers `false`. Enter counts only while this dialog is the one in front,
 //! and a keyboard-focused Cancel answers Cancel - see [`Confirmation::show`].
+//! The second click of a double click is no answer, on a button or outside: the
+//! first one brought the question up, and nobody has read it yet.
 //!
 //! While it is open the shell sends no keys to the App (`is_open` is part of
 //! `dialogs::overlay_open`), so Enter and Esc answer this dialog rather than
@@ -20,7 +22,7 @@
 
 use egui::Id;
 
-use crate::dialogs::material_modal_response;
+use crate::dialogs::{is_multiple_click, material_modal_response};
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::{dialog_actions, dialog_body};
 use crate::metrics::space;
@@ -168,9 +170,12 @@ impl<'a> Confirmation<'a> {
             && modal.is_top_modal
             && !modal.any_popup_open
             && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+        // The second click of a double click was for what was here before.
+        let repeated = is_multiple_click(ctx);
         // Esc or a click outside cancels too.
-        let cancelled = cancel || modal.should_close();
-        let confirmed = confirm || entered;
+        let dismissed = modal.should_close() && !(repeated && modal.backdrop_response.clicked());
+        let cancelled = (cancel && !repeated) || dismissed;
+        let confirmed = (confirm && !repeated) || entered;
         if cancelled || confirmed {
             ctx.data_mut(|d| d.remove::<bool>(self.state_id()));
             // Cancel wins when both arrive: egui answers a keyboard-focused
