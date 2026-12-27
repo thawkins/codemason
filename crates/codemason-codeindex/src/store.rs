@@ -114,6 +114,10 @@ const BUSY_TIMEOUT_MS: i64 = 5_000;
 /// beside a 0.9 GB database).
 const WAL_JOURNAL_SIZE_LIMIT_BYTES: i64 = 32 * 1024 * 1024;
 
+/// The least unused space that is worth a rewrite of the database, in bytes
+/// (64 MiB). See [`IndexStore::reclaim_free_space`].
+const MIN_RECLAIM_BYTES: i64 = 64 * 1024 * 1024;
+
 /// Persistent store for the code index, backed by `SQLite`.
 pub struct IndexStore {
     /// The SQLite connection.
@@ -173,6 +177,46 @@ impl IndexStore {
             .context("cannot checkpoint the index db")?;
         anyhow::ensure!(busy == 0, "another connection is using the index db");
         Ok(())
+    }
+
+    /// Give the unused space of the database file back to the disk, when it is
+    /// at least 64 MiB and half of the file.
+    ///
+    /// `SQLite` keeps the pages of deleted rows for later writes and never
+    /// shrinks the file, so an index that was much larger once keeps that size
+    /// (observed: 770 MB unused of 939 MB). A normal rebuild reuses the pages of
+    /// the rows it replaces and stays below the limit, so this rarely runs.
+    ///
+    /// The rewrite takes some seconds and blocks other writers. It needs as much
+    /// free disk space again as the index has data; without it nothing changes.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the database was rewritten, `false` when it was not worth it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the size cannot be read or the rewrite fails.
+    pub fn reclaim_free_space(&self) -> Result<bool> {
+        let pragma = |name: &str| -> rusqlite::Result<i64> {
+            self.conn.pragma_query_value(None, name, |row| row.get(0))
+        };
+        let pages = pragma("page_count")?;
+        let unused = pragma("freelist_count")?;
+        if unused * pragma("page_size")? < MIN_RECLAIM_BYTES || unused * 2 < pages {
+            return Ok(false);
+        }
+        // `temp_store = MEMORY` would hold the whole new database in memory.
+        self.conn.pragma_update(None, "temp_store", "FILE")?;
+        let rewritten = self.conn.execute_batch("VACUUM");
+        self.conn.pragma_update(None, "temp_store", "MEMORY")?;
+        rewritten.context("cannot compact the index db")?;
+        // The file shrinks when the log is written back. A connection that still
+        // reads the old pages only delays that to a later checkpoint.
+        if let Err(e) = self.checkpoint_wal() {
+            debug!("the index db shrinks at a later checkpoint: {e}");
+        }
+        Ok(true)
     }
 
     /// Create or migrate the database schema.

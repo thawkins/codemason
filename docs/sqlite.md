@@ -737,6 +737,12 @@ does not shrink the file (1.0 GB beside a 0.9 GB database here). The store sets
 `journal_size_limit` to 32 MiB, as `Storage` does, and quitting empties the log
 (`CodeIndex::try_checkpoint_wal`). Tests: `test_index_wal.rs`.
 
+The database file has the same problem: it keeps the pages of deleted rows (770 of
+939 MB here). `CodeIndex::full_reindex` therefore ends with
+`IndexStore::reclaim_free_space`, which runs `VACUUM` when at least 64 MiB and half of
+the file is unused. On that index the file went to 116 MB and stayed at 120 MB over two
+more rebuilds; `VACUUM` took 2 s to 9 s. Tests: `test_index_free_space.rs`.
+
 **Size:** 1 hour. **Depends on:** nothing.
 
 In `IndexStore::init_schema` (`store.rs:155`), alongside the existing pragmas:

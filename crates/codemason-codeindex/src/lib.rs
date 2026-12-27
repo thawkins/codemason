@@ -1391,6 +1391,20 @@ impl CodeIndex {
         result.edges_inferred = edges_inferred;
         let graph_ms = graph_start.elapsed().as_millis();
 
+        // Not while quitting, which can wait for this run. The next start does it.
+        if !stop.load(Ordering::Relaxed) {
+            let reclaim_start = Instant::now();
+            let reclaimed = self.store_guard().reclaim_free_space();
+            match reclaimed {
+                Ok(true) => debug!(
+                    "full_reindex: compacted the index db ({}ms)",
+                    reclaim_start.elapsed().as_millis()
+                ),
+                Ok(false) => {}
+                Err(e) => warn!("full_reindex: cannot compact the index db: {e:#}"),
+            }
+        }
+
         result.elapsed_ms = start.elapsed().as_millis() as u64;
         debug!(
             "full_reindex: scan={}ms, diff={}ms, apply={}ms, fts_sync={}ms, graph={}ms, total={}ms",
