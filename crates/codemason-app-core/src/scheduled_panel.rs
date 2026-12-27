@@ -1,11 +1,12 @@
 //! What the dialog of scheduled jobs lists, and the rules it applies.
 //!
-//! The dialog (`codemason_gui::dialogs::scheduled`) is a frontend view of the
-//! scheduled jobs: it lists them, adds one, pauses or resumes one, runs one
-//! now, shows the runs of one and deletes one. Every one of those is a backend method on
-//! [`App`](crate::app::App) (`App::scheduled_jobs`, `App::scheduled_add`,
-//! `App::scheduled_set_enabled`, `App::scheduled_set_reset_session`,
-//! `App::scheduled_run_now`, `App::scheduled_runs`, `App::scheduled_delete`), so the dialog parses no
+//! The dialog (`codemason_gui::dialogs::scheduled`) is a frontend view of
+//! the scheduled jobs: it lists them, adds one, pauses or resumes one, runs
+//! one now, shows the runs of one and deletes one. Every one of those is a
+//! backend method on [`App`](crate::app::App) (`App::scheduled_jobs`,
+//! `App::scheduled_add`, `App::scheduled_set_enabled`,
+//! `App::scheduled_set_reset_session`, `App::scheduled_run_now`,
+//! `App::scheduled_runs`, `App::scheduled_delete`), so the dialog parses no
 //! command text and the entries and their state are the ones `/scheduled list`
 //! reports.
 //!
@@ -18,15 +19,15 @@
 //!   the schedule grammar's own error (`codemason_types::parse_schedule`), so
 //!   the dialog and the command refuse the same expressions;
 //! - [`schedule_in_words`], [`schedule_summary`], [`due_summary`],
-//!   [`next_run_summary`], [`last_run_summary`] - a job's schedule, its next or overdue instant and
-//!   when it last ran;
-//! - [`session_summary`] - what a run's runs do with the session they share:
+//!   [`next_run_summary`], [`last_run_summary`] - a job's schedule, its next
+//!   or overdue instant and when it last ran;
+//! - [`session_summary`] - what a job's runs do with the session they share:
 //!   restart it from an empty history, or continue the one the last run left;
 //! - [`prompt_summary`] - the prompt as a card line, whitespace collapsed.
 //!
 //! # Local times in, UTC stored
 //!
-//! A person schedules a run against their own clock, so the dialog accepts and
+//! A person schedules a job against their own clock, so the dialog accepts and
 //! shows local wall-clock times while every instant it stores and compares is
 //! UTC:
 //!
@@ -36,12 +37,12 @@
 //!   [`nonexistent_start_message`]'s words, a wall clock the machine's zone
 //!   skips over a daylight-saving change, rather than scheduling another
 //!   instant;
-//! - [`local_zone`] and [`card_zone`] say which zone a card is drawn in, and the
-//!   summary functions write their instants at the zone they are given.
+//! - [`local_zone`] and [`card_zone`] say which zone a card is drawn in, and
+//!   the summary functions write their instants at the zone they are given.
 //!
 //! Dependencies: `chrono` (instants and the machine's own zone),
-//! `codemason-agent` (the jobs as listed), `codemason-config` (their triggers) and
-//! `codemason-types` (the job, the schedule grammar and its description).
+//! `codemason-agent` (the jobs as listed), `codemason-config` (their triggers)
+//! and `codemason-types` (the job, the schedule grammar and its description).
 
 use chrono::{DateTime, FixedOffset, Local, LocalResult, NaiveDateTime, TimeZone, Utc};
 use codemason_agent::scheduled::{JobDefinition, JobStart, ListedJob};

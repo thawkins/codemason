@@ -49,7 +49,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
-use codemason_config::{ConfigJob, ExecutionBackendKind, ScheduledConfig};
+use codemason_config::{Config, ConfigJob, ExecutionBackendKind, ScheduledConfig};
 use codemason_storage::{AppJobClaim, ClaimOutcome, RunOwner, Storage, TimerClaim};
 use codemason_types::sanitize::redact_secrets;
 use codemason_types::schedule::{ParsedSchedule, parse_schedule};
@@ -92,7 +92,7 @@ pub struct EngineTiming {
     /// meanwhile.
     pub mcp_wait: Duration,
     /// For how long [`JobEngine::read_jobs`] remembers the backend that the
-    /// config of a folder sets.
+    /// config of a folder sets, and a launch config that could not be loaded.
     pub folder_backend: Duration,
 }
 
@@ -398,7 +398,7 @@ impl JobEngine {
         // Not locked meanwhile: this reads files.
         let directory = Path::new(folder);
         let config = if SessionProcessor::has_launch_config(directory) {
-            self.view_config.read(&self.processor)
+            self.read_launch_config()
         } else {
             self.processor.load_config_for(directory)
         };
@@ -490,11 +490,17 @@ impl JobEngine {
         self.view_config().file
     }
 
-    /// [`Self::config`] for a view, which asks every second: a config that has
-    /// not changed is not read, or logged as broken, again.
+    /// The launch config for a view, which asks every second.
+    fn read_launch_config(&self) -> Arc<Config> {
+        self.view_config
+            .read(&self.processor, self.timing.folder_backend)
+    }
+
+    /// [`Self::config`] for a view: a config that has not changed is not read
+    /// again, and one that cannot be read is not logged every second.
     fn view_config(&self) -> ScheduledConfig {
         match &self.source {
-            ConfigSource::Live => service_config(&self.view_config.read(&self.processor)),
+            ConfigSource::Live => service_config(&self.read_launch_config()),
             ConfigSource::Fixed(config) => config.clone(),
         }
     }

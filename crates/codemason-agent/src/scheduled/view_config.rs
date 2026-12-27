@@ -2,15 +2,16 @@
 //!
 //! The cache of [`SessionProcessor::load_config_cached`] does not work while
 //! `CODEMASON_CONFIG` or `CODEMASON_CONFIG_CONTENT` is set: each call then reads
-//! the files, and logs a broken one. Here the result of a load, also of a failed
-//! one, is kept until something that a load reads has changed.
+//! the files, and logs a broken one. Here the result of a load is kept until
+//! something that a load reads has changed. A failed load is also made again
+//! after a while: its cause may go without changing a file's time or length.
 //!
 //! Depends on `codemason-config` for the config and the places of its files.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use codemason_config::Config;
 use parking_lot::Mutex;
@@ -54,26 +55,41 @@ impl Inputs {
     }
 }
 
-/// The launch config as last loaded, and from what.
+/// A load of the launch config.
+struct Loaded {
+    /// What it read.
+    from: Inputs,
+    config: Arc<Config>,
+    /// When it was made, if it failed and `config` is only the fallback.
+    failed_at: Option<Instant>,
+}
+
+/// The launch config as last loaded.
 #[derive(Default)]
-pub(super) struct ViewConfig(Mutex<Option<(Inputs, Arc<Config>)>>);
+pub(super) struct ViewConfig(Mutex<Option<Loaded>>);
 
 impl ViewConfig {
-    /// The config that `processor` works with now.
-    pub(super) fn read(&self, processor: &SessionProcessor) -> Arc<Config> {
+    /// The config that `processor` works with now. A load that failed is made
+    /// again once it is `retry_after` old.
+    pub(super) fn read(&self, processor: &SessionProcessor, retry_after: Duration) -> Arc<Config> {
         // Taken before the load: a change during it is then seen next time.
         let Some(inputs) = Inputs::now() else {
             return processor.load_config_cached();
         };
         // Held while loading, so that a change is read, and logged, once.
         let mut known = self.0.lock();
-        if let Some((from, config)) = known.as_ref()
-            && *from == inputs
+        if let Some(loaded) = known.as_ref()
+            && loaded.from == inputs
+            && loaded.failed_at.is_none_or(|at| at.elapsed() < retry_after)
         {
-            return Arc::clone(config);
+            return Arc::clone(&loaded.config);
         }
-        let config = processor.load_config_cached();
-        *known = Some((inputs, Arc::clone(&config)));
+        let (config, load_error) = processor.read_config();
+        *known = Some(Loaded {
+            from: inputs,
+            config: Arc::clone(&config),
+            failed_at: load_error.map(|_| Instant::now()),
+        });
         config
     }
 }

@@ -2605,7 +2605,7 @@ impl SessionProcessor {
 
     /// The config from the cache or the disk, and why it is only the fallback if
     /// it is.
-    fn read_config(&self) -> (Arc<codemason_config::Config>, Option<String>) {
+    pub(crate) fn read_config(&self) -> (Arc<codemason_config::Config>, Option<String>) {
         use std::time::SystemTime;
         let env_overrides_present = std::env::var_os("CODEMASON_CONFIG").is_some()
             || std::env::var_os("CODEMASON_CONFIG_CONTENT").is_some();

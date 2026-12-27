@@ -313,6 +313,69 @@ fn a_config_named_by_a_variable_is_read_once_until_it_changes() {
     assert_eq!(loads(), 2);
 }
 
+/// A `chmod` or an error that passes changes neither the time nor the length of
+/// a file.
+#[test]
+fn a_failed_load_of_the_named_config_is_tried_again_after_a_while() {
+    let _env = crate::global_env_lock();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let _entered = runtime.enter();
+    let world = World::new();
+    // A user config, so that none is made in the folder of the tests.
+    let user = world.a.path().join("codemason");
+    std::fs::create_dir(&user).expect("config folder");
+    std::fs::write(user.join("codemason.json"), "{}").expect("config");
+    let _user = EnvVar::set("XDG_CONFIG_HOME", world.a.path());
+
+    let jobs = |id: &str| {
+        format!(
+            r#"{{ "scheduled": {{ "jobs": [
+                {{ "id": "{id}", "prompt": "x", "trigger": {{ "kind": "webhook" }} }}
+            ] }} }}"#
+        )
+    };
+    let file = world.b.path().join("named.json");
+    let good = jobs("hook");
+    std::fs::write(&file, "{".repeat(good.len())).expect("config");
+    let written = std::fs::metadata(&file).and_then(|meta| meta.modified());
+    let written = written.expect("time of the config");
+    // Writes `text` so that the file keeps its time and length.
+    let rewrite = |text: &str| {
+        assert_eq!(text.len(), good.len(), "the length stays");
+        std::fs::write(&file, text).expect("config");
+        let opened = std::fs::File::options().write(true).open(&file);
+        let kept = opened.and_then(|opened| opened.set_modified(written));
+        kept.expect("time of the config");
+    };
+    let _named = EnvVar::set("CODEMASON_CONFIG", &file);
+    let process = process(
+        Arc::clone(&world.storage),
+        ConfigSource::Live,
+        world.b.path(),
+        None,
+        Config::default(),
+    );
+    // The fixture pins its config there.
+    process.processor.invalidate_config_cache();
+    let listed = || keys(&world.list(&process));
+
+    assert!(listed().is_empty(), "the load fails");
+    rewrite(&good);
+    runtime.block_on(wait_until("the config is read again", || {
+        listed() == ["config:hook"]
+    }));
+
+    // A load that worked is not made again while the file looks the same.
+    rewrite(&jobs("more"));
+    let since = std::time::Instant::now();
+    // Twice the time that the engine of the fixture keeps a folder's backend.
+    let longer = std::time::Duration::from_secs(6);
+    runtime.block_on(wait_until("the time to try again is over twice", || {
+        assert_eq!(listed(), ["config:hook"]);
+        since.elapsed() > longer
+    }));
+}
+
 #[tokio::test]
 async fn a_running_job_is_shown_as_a_start_by_hand_sees_it() {
     let world = World::new();
