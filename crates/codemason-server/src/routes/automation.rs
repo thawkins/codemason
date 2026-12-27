@@ -27,8 +27,8 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use codemason_agent::scheduled::StartError;
 use codemason_agent::scheduled::backend::{UnknownBackend, backend_descriptor};
+use codemason_agent::scheduled::{JobDefinition, StartError};
 use codemason_types::ScheduledRun;
 
 use super::{
@@ -233,6 +233,7 @@ fn refused_start(error: StartError) -> Response {
             format!("automation `{id}` is already running"),
         ),
         StartError::Refused(reason) => (StatusCode::CONFLICT, reason),
+        StartError::Name(e) => (StatusCode::NOT_FOUND, e.to_string()),
         StartError::Storage(e) => {
             return internal_error_response("automation run", e).into_response();
         }
@@ -254,7 +255,8 @@ fn accepted_run(run: &ScheduledRun) -> Response {
         .into_response()
 }
 
-/// `GET /automation` - list configured automations (FR-014, FR-018).
+/// `GET /automation` - list configured automations (FR-014, FR-018), not the
+/// jobs of the app.
 async fn list_automations(State(state): State<AppState>) -> Response {
     let jobs = match state.job_engine.jobs().await {
         Ok(jobs) => jobs,
@@ -262,8 +264,11 @@ async fn list_automations(State(state): State<AppState>) -> Response {
     };
     let rows: Vec<Value> = jobs
         .iter()
-        .map(|job| {
-            let def = &job.definition;
+        .filter_map(|job| match &job.definition {
+            JobDefinition::Config(def) => Some((job, def)),
+            JobDefinition::App(_) => None,
+        })
+        .map(|(job, def)| {
             json!({
                 "id": def.id,
                 "name": def.display_name(),

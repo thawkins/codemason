@@ -6,7 +6,7 @@
 use anyhow::Result;
 
 use crate::cli_out::{cliprint, cliprint_err, cliprintln, cliprintln_err};
-use codemason_agent::scheduled::{ConfigSource, FinishedRun, JobEngine, StartError};
+use codemason_agent::scheduled::{ConfigSource, FinishedRun, JobDefinition, JobEngine, StartError};
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::{event::EventBus, storage::Storage};
 use codemason_app_core::app::quit::MCP_SHUTDOWN_TIMEOUT;
@@ -2808,7 +2808,14 @@ pub async fn handle_automation_command(
             exit.map_or(Ok(()), |exit| Err(exit.into()))
         }
         "" | "list" => {
-            let jobs = engine.jobs().await?;
+            let listed = engine.jobs().await?;
+            let jobs: Vec<_> = listed
+                .iter()
+                .filter_map(|job| match &job.definition {
+                    JobDefinition::Config(def) => Some((job, def)),
+                    JobDefinition::App(_) => None,
+                })
+                .collect();
             if jobs.is_empty() {
                 cliprintln!(
                     "No automations configured in the `jobs` list of the `scheduled` block in \
@@ -2833,8 +2840,7 @@ pub async fn handle_automation_command(
                 "SCHEDULE",
                 "BACKEND"
             );
-            for job in &jobs {
-                let def = &job.definition;
+            for (job, def) in &jobs {
                 let next_due = job
                     .upcoming()
                     .map_or("-".to_string(), |due| due.to_rfc3339());
@@ -2887,6 +2893,7 @@ async fn run_automation(
         }
         Err(e @ StartError::AlreadyRunning(_)) => (e.to_string(), CliExit::failure()),
         Err(e @ StartError::Refused(_)) => (e.to_string(), CliExit::failure()),
+        Err(e @ StartError::Name(_)) => (e.to_string(), CliExit::usage()),
         Err(StartError::Storage(e)) => (format!("{e:#}"), CliExit::failure()),
     };
     let reason = sanitize_terminal(&reason);

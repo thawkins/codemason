@@ -275,9 +275,10 @@ impl App {
             // The engine says "no enabled job", but a paused one can be started.
             StartError::UnknownJob(id) => AppJobError::Unknown(id).to_string(),
             StartError::Storage(e) => format!("failed to start `{id}`: {e}"),
-            StartError::Disabled | StartError::AlreadyRunning(_) | StartError::Refused(_) => {
-                error.to_string()
-            }
+            StartError::Disabled
+            | StartError::AlreadyRunning(_)
+            | StartError::Refused(_)
+            | StartError::Name(_) => error.to_string(),
         })?;
         self.push_log_no_agent(
             LogLevel::Info,

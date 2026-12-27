@@ -229,7 +229,7 @@ async fn the_jobs_of_the_project_go_and_the_others_stay() {
     let processor = Arc::clone(&rig.app.session_processor);
     let engine = JobEngine::new(processor, source, rig.folders.path().to_path_buf());
     engine.tick(Utc::now() + TimeDelta::hours(2)).await;
-    let runs = rig.app.storage.list_runs_of_source(JobSource::App, 100);
+    let runs = rig.app.storage.list_recent_runs(Some(JobSource::App), 100);
     let mut started: Vec<String> = runs
         .expect("runs")
         .into_iter()
@@ -741,7 +741,7 @@ async fn a_suspended_or_abandoned_run_does_not_hold_the_deletion_up() {
 
     assert!(!rig.is_listed(&rig.gone), "{}", rig.app.status);
     assert_eq!(rig.jobs(), [""; 0]);
-    let runs = rig.app.storage.list_runs_of_source(JobSource::App, 100);
+    let runs = rig.app.storage.list_recent_runs(Some(JobSource::App), 100);
     assert_eq!(runs.expect("runs").len(), 2, "the history stays");
 }
 

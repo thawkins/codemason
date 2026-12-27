@@ -37,18 +37,22 @@ pub(super) async fn backend_label(
     processor
         .storage_op(move |s| {
             let setting = project_setting(s, &job)?;
-            Ok(setting.unwrap_or_else(|| {
-                let config = configs.load_config_for(Path::new(&job.directory));
-                config.effective_execution_backend().as_str().to_string()
-            }))
+            Ok(setting.unwrap_or_else(|| general_backend(&configs, &job.directory)))
         })
         .await
+}
+
+/// The label of the backend that the config of `folder` sets, which counts for
+/// a project without a setting of its own.
+pub(super) fn general_backend(processor: &SessionProcessor, folder: &str) -> String {
+    let config = processor.load_config_for(Path::new(folder));
+    config.effective_execution_backend().as_str().to_string()
 }
 
 /// The stored backend setting of the project that the session of `job` belongs
 /// to, or will belong to. A checkout that a session made has no project record
 /// of its own, and belongs to the project of that session.
-fn project_setting(s: &Storage, job: &AppJob) -> anyhow::Result<Option<String>> {
+pub(super) fn project_setting(s: &Storage, job: &AppJob) -> anyhow::Result<Option<String>> {
     let Some(session) = s.open_app_job_session(&job.id)? else {
         return s.new_session_backend(&job.directory);
     };

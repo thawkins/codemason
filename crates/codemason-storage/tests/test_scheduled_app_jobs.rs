@@ -372,7 +372,7 @@ fn the_runs_of_a_source_are_listed_newest_first() {
     }
     let ids = |limit| -> Vec<String> {
         storage
-            .list_runs_of_source(JobSource::App, limit)
+            .list_recent_runs(Some(JobSource::App), limit)
             .unwrap()
             .into_iter()
             .map(|run| run.id)

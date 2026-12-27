@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use codemason_agent::scheduled::{ConfigSource, JobStatus, StartError};
+use codemason_agent::scheduled::{ConfigSource, ListedJob, StartError};
 use codemason_agent::session::processor::CachedConfig;
 use codemason_agent::storage::Storage;
 use codemason_config::{Config, ConfigJob, JobTrigger, ScheduledConfig};
@@ -134,9 +134,9 @@ fn started_at(runs: &[ScheduledRun]) -> Vec<DateTime<Utc>> {
     runs.iter().map(|run| run.started_at).collect()
 }
 
-async fn status(process: &Process, id: &str) -> JobStatus {
+async fn status(process: &Process, id: &str) -> ListedJob {
     let jobs = process.engine.jobs().await.expect("jobs");
-    let found = jobs.into_iter().find(|job| job.definition.id == id);
+    let found = jobs.into_iter().find(|job| job.id() == id);
     found.expect("the job is listed")
 }
 

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_agent::agent::AgentMode;
 use codemason_agent::scheduled::{
-    AppJobError, NewAppJob, StartError, add_app_job, set_app_job_enabled,
+    AppJobError, JobDefinition, NewAppJob, StartError, add_app_job, set_app_job_enabled,
 };
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_agent::team::{
@@ -1489,6 +1489,9 @@ impl App {
                         format!("[warn] {reason}"),
                         "automation: refused".to_string(),
                     ),
+                    Err(e @ StartError::Name(_)) => {
+                        (format!("[warn] {e}"), "automation: unknown".to_string())
+                    }
                     Err(StartError::Storage(e)) => (
                         format!("[warn] Failed to enqueue run: {e}"),
                         "automation: error".to_string(),
@@ -1498,7 +1501,7 @@ impl App {
                 self.status = status;
             }
             "" | "list" | "show" => {
-                let jobs = match self.job_engine.jobs().await {
+                let listed = match self.job_engine.jobs().await {
                     Ok(jobs) => jobs,
                     Err(e) => {
                         self.append_assistant_text(&format!(
@@ -1508,6 +1511,13 @@ impl App {
                         return;
                     }
                 };
+                let jobs: Vec<_> = listed
+                    .iter()
+                    .filter_map(|job| match &job.definition {
+                        JobDefinition::Config(def) => Some((job, def)),
+                        JobDefinition::App(_) => None,
+                    })
+                    .collect();
                 if jobs.is_empty() {
                     self.append_assistant_text(
                         "From: /automation\n\nNo automations configured. Declare them in the \
@@ -1524,8 +1534,7 @@ impl App {
                 );
                 text.push_str("| Id | Trigger | Schedule | Backend | Next due | Running |\n");
                 text.push_str("|---|---|---|---|---|---|\n");
-                for job in &jobs {
-                    let def = &job.definition;
+                for (job, def) in &jobs {
                     let next_due = job
                         .upcoming()
                         .map_or_else(|| "-".to_string(), |due| due.to_rfc3339());
@@ -11006,7 +11015,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         const SHOWN: usize = 100;
         let filter = rest.trim();
         let (runs, of_event) = if filter.is_empty() {
-            let runs = self.storage.list_runs_of_source(JobSource::App, SHOWN);
+            let runs = self.storage.list_recent_runs(Some(JobSource::App), SHOWN);
             (runs, String::new())
         } else {
             let runs = self

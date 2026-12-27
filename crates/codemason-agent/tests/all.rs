@@ -539,6 +539,9 @@ mod test_scheduled_engine;
 #[path = "test_scheduled_handler.rs"]
 mod test_scheduled_handler;
 
+#[path = "test_scheduled_listing.rs"]
+mod test_scheduled_listing;
+
 #[path = "test_scheduled_notify.rs"]
 mod test_scheduled_notify;
 

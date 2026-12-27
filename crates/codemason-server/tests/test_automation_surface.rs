@@ -17,7 +17,7 @@ use codemason_agent::Config;
 use codemason_agent::scheduled::Job;
 use codemason_agent::storage::RunOwner;
 use codemason_server::routes::{AppState, router};
-use codemason_types::{JobSource, RunTrigger, ScheduledRun};
+use codemason_types::{AppJob, JobSource, RunTrigger, ScheduledRun};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
@@ -242,6 +242,33 @@ async fn the_list_reports_the_stored_due_time_and_a_run_of_another_process() {
     seed_live_run(&state, "nightly", folder.as_ref());
     assert_eq!(listed(&app, "nightly").await["running"], true);
     assert_eq!(listed(&app, "on-issue").await["running"], false);
+}
+
+#[tokio::test]
+async fn the_list_leaves_out_the_jobs_of_the_app() {
+    let state = automation_state("tok");
+    let text = |text: &str| text.to_string();
+    let now = Utc::now();
+    let job = AppJob::new(
+        text("tides"),
+        text("general"),
+        text("p"),
+        text("/work"),
+        "every 1h",
+        now,
+    );
+    let added = state.storage.insert_app_job(&job.expect("schedule"));
+    assert!(added.expect("insert"));
+
+    let rows = body_json(send(&router(state), "GET", "/automation").await).await;
+
+    let ids: Vec<_> = rows
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(|r| &r["id"])
+        .collect();
+    assert_eq!(ids, ["on-issue", "nightly"]);
 }
 
 #[tokio::test]

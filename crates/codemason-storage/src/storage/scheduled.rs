@@ -429,25 +429,25 @@ impl Storage {
         Ok(runs)
     }
 
-    /// The `limit` most recently started runs of all jobs of `source`, newest
-    /// first.
+    /// The `limit` most recently started runs of all jobs, or of those of
+    /// `source`, newest first.
     ///
     /// # Errors
     ///
     /// Returns an error if the query fails.
-    pub fn list_runs_of_source(
+    pub fn list_recent_runs(
         &self,
-        source: JobSource,
+        source: Option<JobSource>,
         limit: usize,
     ) -> Result<Vec<ScheduledRun>> {
         let conn = lock_conn_read!(self)?;
         let mut stmt = conn.prepare_cached(&format!(
-            "SELECT {RUN_COLUMNS} FROM scheduled_runs WHERE source = ?1 \
+            "SELECT {RUN_COLUMNS} FROM scheduled_runs WHERE ?1 IS NULL OR source = ?1 \
              ORDER BY started_at DESC, rowid DESC LIMIT ?2"
         ))?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let runs = stmt
-            .query_map(params![source.as_str(), limit], run_from_row)?
+            .query_map(params![source.map(JobSource::as_str), limit], run_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(runs)
     }
