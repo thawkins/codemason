@@ -53,17 +53,26 @@ fn test_display_loss_a_server_that_does_not_take_a_client_is_gone() {
     let (listener, name) = display();
     drop(listener);
     assert!(is_server_gone(&name, WAIT), "nobody listens");
+    // One that is going down still takes a client and closes, and then refuses.
     let (listener, name) = display();
-    serve(listener, &[]);
-    assert!(is_server_gone(&name, WAIT), "it closes");
+    listener.set_nonblocking(true).expect("nonblocking");
+    std::thread::spawn(move || {
+        let end = std::time::Instant::now() + WAIT / 5;
+        while std::time::Instant::now() < end {
+            drop(listener.accept());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    assert!(is_server_gone(&name, WAIT), "it goes down");
 }
 
+/// `ssh -X` closes the connection of a client that does not authorize itself, and a
+/// proxy may as well. The display behind it is there.
 #[test]
-fn test_display_loss_in_doubt_the_server_is_there() {
-    let (_listener, slow) = display();
-    for name in [&*slow, "", "wayland-0", ":", ":x", "127.0.0.1:65535"] {
-        assert!(!is_server_gone(name, WAIT), "{name:?}");
-    }
+fn test_display_loss_a_server_that_closes_without_an_answer_is_there() {
+    let (listener, name) = display();
+    serve(listener, &[]);
+    assert!(!is_server_gone(&name, WAIT));
 }
 
 #[cfg(target_os = "linux")]
@@ -89,6 +98,45 @@ fn test_display_loss_a_local_server() {
     for name in &names {
         assert!(!is_server_gone(name, WAIT), "{name}");
     }
+}
+
+/// A client of a frozen server waits without end once its queue is full.
+#[cfg(target_os = "linux")]
+#[test]
+fn test_display_loss_a_frozen_server_is_there_after_the_time_limit() {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+    let number = 20_000 + std::process::id() % 40_000;
+    let address = SocketAddr::from_abstract_name(format!("/tmp/.X11-unix/X{number}"));
+    let address = address.expect("address");
+    let _frozen = UnixListener::bind_addr(&address).expect("bind");
+    let (queued, queue) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok(stream) = UnixStream::connect_addr(&address) {
+            queued.send(stream).expect("send");
+        }
+    });
+    let mut waiting = Vec::new();
+    while let Ok(stream) = queue.recv_timeout(WAIT) {
+        waiting.push(stream);
+    }
+    let (answer, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || answer.send(is_server_gone(&format!(":{number}"), WAIT)));
+    assert_eq!(answered.recv_timeout(WAIT * 2), Ok(false));
+}
+
+/// Without a socket of this computer, `:N` is also looked for at port 6000 + N, as xcb
+/// does. `unix:N` is not.
+#[cfg(target_os = "linux")]
+#[test]
+fn test_display_loss_a_local_name_of_a_server_with_a_port() {
+    let (listener, name) = display();
+    serve(listener, &[1]);
+    let number = name.replace("127.0.0.1:", "");
+    assert!(!is_server_gone(&format!(":{number}"), WAIT));
+    assert!(is_server_gone(&format!("unix:{number}"), WAIT));
+    assert!(is_server_gone(&format!("unix/:{number}"), WAIT));
+    assert!(is_server_gone(&format!("unix/127.0.0.1:{number}"), WAIT));
 }
 
 /// What the child process does, and the folder it writes to.
@@ -138,10 +186,12 @@ fn test_display_loss_child() {
                 };
                 launcher.launch(launch).await
             });
-            if matches!(result, Err(GuiLaunchError::DisplayLost)) {
+            if let Err(err) = result {
+                let is_loss = matches!(err, GuiLaunchError::DisplayLost { .. });
                 // The process must not end before the program has.
                 std::thread::sleep(Duration::from_millis(300));
-                std::fs::write(folder.join("lost"), "").expect("write");
+                let file = if is_loss { "lost" } else { "error" };
+                std::fs::write(folder.join(file), err.to_string()).expect("write");
             }
             drop(launcher);
         }
@@ -150,9 +200,17 @@ fn test_display_loss_child() {
         let (_agent, events) = tokio::sync::mpsc::unbounded_channel();
         let shell = Shell::new(launch.app).with_sources(events, launch.logs, launch.runtime);
         let shell = SharedShell::new(shell);
-        watch.arm(shell.downgrade(), channel.clone(), act != "wayland");
+        watch.arm(
+            shell.downgrade(),
+            channel.clone(),
+            !["wayland", "exit without x11"].contains(&&*act),
+        );
         match act.as_str() {
-            "exit" => std::process::exit(1),
+            "exit" | "exit without x11" => std::process::exit(1),
+            "exit while drawing" => {
+                let _drawn = shell.shell().borrow_mut();
+                std::process::exit(1);
+            }
             "app panic" => {
                 let _app = display_loss::app_code();
                 panic!("of the app");
@@ -190,6 +248,13 @@ fn test_display_loss_child() {
     eprintln!("RETURNED");
 }
 
+/// What the program was told of the window's end, in `file`.
+fn told(act: &str, display: &str, file: &str) -> String {
+    let folder = tempfile::tempdir().expect("folder");
+    child(act, display, folder.path());
+    std::fs::read_to_string(folder.path().join(file)).unwrap_or_default()
+}
+
 /// How the child has ended: its exit code, whether a panic was reported, whether the
 /// history was saved and whether the program was told of the loss and could finish.
 fn end_of(act: &str, display: &str) -> (Option<i32>, bool, bool, bool) {
@@ -222,14 +287,36 @@ fn test_display_loss_as_an_exit_of_the_toolkit_ends_in_order() {
     assert_eq!(end, (Some(1), false, true, true));
 }
 
+/// An exit of the window's thread means the loss of the display only for X11. On macOS
+/// each normal quit is one.
+#[test]
+fn test_display_loss_an_exit_without_x11_is_none() {
+    let end = end_of("exit without x11", &lost_display());
+    assert_eq!(end, (Some(1), false, false, false));
+}
+
+/// Then the shell is in use, and nothing can be saved. The program is told so.
+#[test]
+fn test_display_loss_while_the_app_draws_says_that_nothing_is_saved() {
+    let end = end_of("exit while drawing", &lost_display());
+    assert_eq!(end, (Some(1), false, false, true));
+    let told_while = told("exit while drawing", &lost_display(), "lost");
+    assert!(told_while.contains("nothing was saved"), "{told_while}");
+    let told_else = told("exit", &lost_display(), "lost");
+    assert!(!told_else.contains("nothing was saved"), "{told_else}");
+}
+
 #[test]
 fn test_display_loss_a_real_panic_stays_one() {
     let (listener, there) = display();
     serve(listener, &[0]);
+    let (listener, closes) = display();
+    serve(listener, &[]);
     let gone = lost_display();
     // Each of them but for one thing a lost display.
     for (act, display) in [
         ("panic", &there),
+        ("panic", &closes),
         ("wayland", &gone),
         ("app panic", &gone),
         ("panic, then the toolkit", &gone),
@@ -249,13 +336,48 @@ fn test_display_loss_is_over_when_the_window_is_closed() {
     assert_eq!(end, (Some(0), false, false, false));
 }
 
-/// The toolkit has returned then, after it has run the exit steps itself.
+/// The toolkit has returned then. What it said is passed on either way.
 #[test]
 fn test_display_loss_as_an_error_of_the_toolkit() {
     let (listener, there) = display();
     serve(listener, &[0]);
     let end = end_of("error", &there);
     assert_eq!(end, (Some(0), false, false, false), "it is there");
+    let (listener, closes) = display();
+    serve(listener, &[]);
+    let end = end_of("error", &closes);
+    assert_eq!(end, (Some(0), false, false, false), "it closes");
+    assert!(told("error", &closes, "error").contains("broken"));
     let end = end_of("error", &lost_display());
     assert_eq!(end, (Some(0), false, false, true));
+    assert!(told("error", &lost_display(), "lost").contains("broken"));
+}
+
+/// The hooks of the app's egui plugins run outside of the shell, in the toolkit's calls.
+#[test]
+fn test_display_loss_the_hooks_of_our_plugins_are_the_apps_own_code() {
+    let mut hooks = 0;
+    let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).expect("folder") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).expect("source");
+            let Some((_, plugin)) = source.split_once("::Plugin for ") else {
+                continue;
+            };
+            let plugin = plugin.split("\n}\n").next().unwrap_or_default();
+            for hook in plugin.split("\n    fn ").skip(1) {
+                if !hook.starts_with("debug_name") {
+                    hooks += 1;
+                    let marked = hook.contains("let _app = crate::display_loss::app_code();");
+                    assert!(marked, "{}: {hook}", path.display());
+                }
+            }
+        }
+    }
+    assert!(hooks >= 7, "found {hooks}");
 }

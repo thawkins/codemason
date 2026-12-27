@@ -393,7 +393,9 @@
 - When the X display goes away, the app ends as when its window is closed: it saves the
   input history and the layout, stops the MCP servers and says in one line that the
   connection to the display was lost. Before, it ended with a panic report or without
-  saving, and the next start could warn of a crash. A real panic is reported as before.
+  saving, and the next start could warn of a crash. A real panic is reported as before,
+  also over `ssh -X`. If the display goes away while the app is drawing, nothing is saved;
+  it says so, and the next start reports it. On Wayland nothing has changed.
 - `/spec impl` no longer marks a task as completed when its turn failed because the model
   client could not be created, or the remote backend or the ACP agent failed. It did so for
   every task that was left and then reported the spec as implemented, with no work done.

@@ -2241,19 +2241,20 @@ async fn launch_gui(
         launcher,
     }))
     .await;
-    match result {
-        // The window is gone, and the app has saved and stopped what it does when it is
-        // closed. That is no failure of the program.
-        Err(e)
-            if matches!(
-                e.downcast_ref(),
-                Some(codemason_gui::GuiLaunchError::DisplayLost)
-            ) =>
-        {
+    let Err(e) = result else { return Ok(()) };
+    match e.downcast_ref() {
+        // The app has saved and stopped what it does when its window is closed. That is
+        // no failure of the program.
+        Some(codemason_gui::GuiLaunchError::DisplayLost { saved: true, .. }) => {
             cliprintln_err!("codemason: {e}");
             Ok(())
         }
-        result => result,
+        // The process ends before `main` could print it.
+        Some(codemason_gui::GuiLaunchError::DisplayLost { saved: false, .. }) => {
+            cliprintln_err!("codemason: {e}");
+            Err(e)
+        }
+        _ => Err(e),
     }
 }
 
@@ -3072,6 +3073,16 @@ fn main() -> Result<()> {
     })
 }
 
+/// Whether the program has ended as it should, so that the next start has nothing to
+/// report. An error is no crash; a display that was lost before the app could save is.
+fn is_clean_exit(result: &Result<()>) -> bool {
+    let error = result.as_ref().err().and_then(|e| e.downcast_ref());
+    !matches!(
+        error,
+        Some(codemason_gui::GuiLaunchError::DisplayLost { saved: false, .. })
+    )
+}
+
 /// Wrap the tokio entrypoint so the runtime is shut down with a bounded
 /// grace period instead of the default unbounded drop.
 ///
@@ -3092,7 +3103,9 @@ fn main_body(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
     // A normal return (including an error propagated out of `async_main`)
     // clears the crash marker so the next start does not report a phantom
     // abort. Process-wide state only; failure to mark is not worth failing on.
-    let _ = crate::crash_dump::write_record(&data_dir(), &working_dir, "clean exit"); // INTENTIONAL: best-effort crash-marker cleanup on a normal exit
+    if is_clean_exit(&result) {
+        let _ = crate::crash_dump::write_record(&data_dir(), &working_dir, "clean exit"); // INTENTIONAL: best-effort crash-marker cleanup on a normal exit
+    }
     // Give leftover blocking tasks 2 seconds, then abandon (not abort) them
     // and return: outstanding blocking tasks finish in the background while
     // the process exits normally.

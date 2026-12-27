@@ -32,6 +32,7 @@ impl egui::plugin::Plugin for RestingCursor {
 
     // Before the pass begins, as each layer takes its style from the context.
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        let _app = crate::display_loss::app_code();
         let window = input.viewport_id;
         // As egui counts the time itself when the backend does not.
         let now = input
@@ -52,6 +53,7 @@ impl egui::plugin::Plugin for RestingCursor {
     }
 
     fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+        let _app = crate::display_loss::app_code();
         // Forget the windows that were closed.
         self.last_input
             .retain(|window, _| output.viewport_output.contains_key(window));

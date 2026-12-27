@@ -99,10 +99,19 @@ pub enum GuiLaunchError {
     /// The windowing or rendering backend failed to start or run.
     #[error("GUI backend error: {0}")]
     Backend(String),
-    /// The connection to the display was lost while the window was open. The app has
-    /// done what it does when the window is closed.
-    #[error("the connection to the display was lost")]
-    DisplayLost,
+    /// The connection to the display was lost while the window was open.
+    #[error(
+        "the connection to the display was lost{}{}",
+        if *saved { "" } else { "; nothing was saved" },
+        cause.as_ref().map(|cause| format!(" ({cause})")).unwrap_or_default()
+    )]
+    DisplayLost {
+        /// Whether the app has done what it does when the window is closed. It cannot
+        /// when the display is lost while the app itself draws.
+        saved: bool,
+        /// What the windowing or rendering backend said of it, if it did.
+        cause: Option<String>,
+    },
 }
 
 /// Everything [`run_gui`] needs, gathered in one struct.

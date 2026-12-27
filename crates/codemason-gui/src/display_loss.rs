@@ -10,17 +10,20 @@
 //! Either way the input history, the layout and the place of the window were not saved,
 //! the MCP servers were not stopped, and the next start reported a crash.
 //!
-//! [`Watch`] stands guard while the window runs. The first case is caught by a
-//! thread-local value: the C library drops those of the calling thread first thing in
-//! `exit` (glibc does; where a C library does not, the program ends as it did before).
-//! The second one is caught by the panic hook of the program, which asks
+//! [`Watch`] stands guard while a window of X11 runs. The first case is caught by a
+//! thread-local value: glibc drops those of the calling thread first thing in `exit`.
+//! With a C library that does not, the program ends as it did before. For a window that
+//! is not one of X11 nothing is caught: the values are dropped elsewhere as well, and on
+//! macOS each normal quit is an `exit` with the window still there.
+//! The second case is caught by the panic hook of the program, which asks
 //! [`end_if_lost`]. Both do what closing the window does, tell the program so
 //! ([`GuiLaunchError::DisplayLost`]) and wait for it to finish.
 //!
 //! A panic counts as a lost display only when all of this holds, and not for what its
 //! message says: it is on the thread of the window, that window is one of X11, the code
-//! that runs is not the app's own ([`app_code`]), no other panic came before it, and
-//! the X server does not answer any more. Everything else stays a panic.
+//! that runs is not the app's own ([`app_code`]: the shell, the hooks of its egui plugins
+//! and its handler of GPU errors), no other panic came before it, and connections to the
+//! X server are refused ([`is_server_gone`]). Everything else stays a panic.
 //!
 //! Dependencies: `eframe` (the kind of the display), the standard library (sockets, to
 //! ask the X server) and `tokio`'s oneshot, on which the launch waits.
@@ -30,7 +33,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::rc::Weak;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
 
@@ -42,7 +45,7 @@ use crate::{GuiLaunchError, Shell};
 /// (`codemason_app_core::app::quit::FORCE_EXIT_AFTER`).
 const FINISH_WAIT: Duration = Duration::from_secs(5);
 
-/// How long the X server may take to answer. One that is slower still counts as there.
+/// How long it may take to find out whether the X server is there.
 const PROBE_WAIT: Duration = Duration::from_secs(2);
 
 thread_local! {
@@ -50,6 +53,8 @@ thread_local! {
     static APP_CODE: Cell<u32> = const { Cell::new(0) };
     /// Whether a panic of this thread was judged to be a real one.
     static HAD_PANIC: Cell<bool> = const { Cell::new(false) };
+    /// Whether the shell has handed out its exit steps since the window is watched.
+    static HAS_SAVED: Cell<bool> = const { Cell::new(false) };
     /// What to do when the display is lost, while a window runs on this thread.
     static AT_EXIT: RefCell<AtExit> = const { RefCell::new(AtExit(None)) };
 }
@@ -119,8 +124,6 @@ impl Launch {
 struct Ending {
     shell: Weak<RefCell<Shell>>,
     launch: Launch,
-    /// Whether the window is one of X11.
-    x11: bool,
 }
 
 impl Ending {
@@ -128,17 +131,13 @@ impl Ending {
     fn run(self) {
         let shell = self.shell.upgrade();
         let mut shell = shell.as_ref().map(|shell| shell.try_borrow_mut());
-        let steps = match shell.as_mut() {
-            Some(Ok(shell)) => {
-                shell.app_mut().quit();
-                shell.exit_steps()
-            }
-            Some(Err(_)) => {
-                tracing::warn!("the display was lost while a window was drawn; nothing is saved");
-                None
-            }
-            None => None,
-        };
+        // The shell is in use when the display was lost while it was drawing.
+        let steps = shell.as_mut().and_then(|shell| {
+            let shell = shell.as_mut().ok()?;
+            shell.app_mut().quit();
+            shell.exit_steps()
+        });
+        let saved = HAS_SAVED.get();
         let launch = &self.launch;
         // On a thread of its own: in `exit`, some thread-local values that tokio and
         // others need are gone from this one.
@@ -147,7 +146,7 @@ impl Ending {
                 if let Some(steps) = steps {
                     steps.run();
                 }
-                launch.finish(Err(GuiLaunchError::DisplayLost));
+                launch.finish(Err(GuiLaunchError::DisplayLost { saved, cause: None }));
                 launch.wait_for_program(FINISH_WAIT);
             });
             match finish {
@@ -176,7 +175,7 @@ impl Watch {
         Self(())
     }
 
-    /// Catch the loss of the display from now on.
+    /// Catch the loss of the display from now on, if the window is one of X11.
     ///
     /// # Arguments
     ///
@@ -184,19 +183,33 @@ impl Watch {
     /// * `launch` - where to say how it has ended.
     /// * `x11` - whether the window is one of X11.
     pub fn arm(&self, shell: Weak<RefCell<Shell>>, launch: Launch, x11: bool) {
-        AT_EXIT.with_borrow_mut(|at_exit| {
-            at_exit.0 = Some(Ending { shell, launch, x11 });
-        });
+        if x11 {
+            HAS_SAVED.set(false);
+            AT_EXIT.with_borrow_mut(|at_exit| at_exit.0 = Some(Ending { shell, launch }));
+        }
     }
 
-    /// Stop to watch, after the window toolkit has returned.
+    /// Stop to watch, after the window toolkit has returned an error.
+    ///
+    /// # Arguments
+    ///
+    /// * `err` - the error.
     ///
     /// # Returns
     ///
-    /// Whether the window was one of an X server that is gone.
+    /// The loss of the display with `err` as its cause if the window was one of an X
+    /// server that is gone, else `err`.
     #[must_use]
-    pub fn has_lost_display(self) -> bool {
-        take_ending().is_some_and(|ending| ending.x11) && is_display_gone()
+    pub fn explain(self, err: GuiLaunchError) -> GuiLaunchError {
+        if take_ending().is_some() && is_display_gone() {
+            tracing::warn!(error = %err, "the window has ended because its display is gone");
+            GuiLaunchError::DisplayLost {
+                saved: HAS_SAVED.get(),
+                cause: Some(err.to_string()),
+            }
+        } else {
+            err
+        }
     }
 }
 
@@ -216,6 +229,11 @@ impl Drop for Watch {
 fn take_ending() -> Option<Ending> {
     let ending = AT_EXIT.try_with(|at_exit| at_exit.try_borrow_mut().ok()?.0.take());
     ending.ok().flatten() // INTENTIONAL: no value is left in `exit`, which has used it
+}
+
+/// Note that the shell has handed out its exit steps, which save.
+pub(crate) fn note_saved() {
+    HAS_SAVED.set(true);
 }
 
 /// Marks the app's own code while it runs, as opposed to that of the window toolkit.
@@ -261,7 +279,7 @@ pub fn end_if_lost() {
         && AT_EXIT
             .try_with(|it| {
                 let at_exit = it.try_borrow().ok();
-                at_exit.is_some_and(|it| it.0.as_ref().is_some_and(|ending| ending.x11))
+                at_exit.is_some_and(|it| it.0.is_some())
             })
             .unwrap_or(false)
         && is_display_gone();
@@ -283,100 +301,173 @@ fn is_display_gone() -> bool {
     std::env::var("DISPLAY").is_ok_and(|name| is_server_gone(&name, PROBE_WAIT))
 }
 
-/// Whether the X server of a display is gone: nobody takes a connection at any of its
-/// addresses, or it is closed without a byte of an answer.
+/// Whether the X server of a display is gone: connections are refused at the addresses
+/// where xcb would look for it.
 ///
-/// In doubt it is there: a name that is not understood, a server that is slow.
+/// In doubt it is there: a name that is not understood, a server that is slow, and one
+/// that closes the connection without a word. `ssh -X` does that, as this client does not
+/// authorize itself. A server that is going down does it too, but refuses soon, so the
+/// question is asked again until the time is over.
 ///
 /// # Arguments
 ///
 /// * `name` - the display as `DISPLAY` has it, such as `:0` or `localhost:10.0`.
-/// * `wait` - how long the server may take for each step.
+/// * `limit` - the longest that this may take.
 ///
 /// # Returns
 ///
-/// Whether it is certain that no server answers.
+/// Whether it is certain that there is no server.
 #[must_use]
-pub fn is_server_gone(name: &str, wait: Duration) -> bool {
-    let Some((host, number)) = parse_display(name) else {
+pub fn is_server_gone(name: &str, limit: Duration) -> bool {
+    let Some(display) = Display::parse(name) else {
         return false;
     };
-    if host.is_empty() || host == "unix" {
-        return is_local_server_gone(number, wait);
+    let (answer, answered) = mpsc::channel();
+    // On a thread that is left behind when it hangs: looking up a name and connecting to
+    // a local server that is frozen have no time limit of their own.
+    let asks = std::thread::Builder::new().spawn(move || {
+        let _ = answer.send(display.is_gone(limit)); // INTENTIONAL: it came too late
+    });
+    asks.is_ok() && answered.recv_timeout(limit) == Ok(true)
+}
+
+/// What came of asking for an X server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// A server has answered.
+    Answered,
+    /// Something is there that has not answered, or it cannot be told.
+    InDoubt,
+    /// Nobody listens there.
+    Refused,
+}
+
+/// The name of a display, `[protocol/][host]:number[.screen]`.
+#[derive(Debug)]
+struct Display {
+    /// The socket of this computer, for a local display.
+    is_local: bool,
+    /// The host to ask over TCP, if any.
+    host: Option<String>,
+    number: u16,
+}
+
+impl Display {
+    /// Read the name as xcb does (`_xcb_parse_display` and `_xcb_open` of libxcb 1.15).
+    fn parse(name: &str) -> Option<Self> {
+        let (host, number) = name.rsplit_once(':')?;
+        let (protocol, host) = match host.rsplit_once('/') {
+            Some((protocol, host)) => (Some(protocol), host),
+            None => (None, host),
+        };
+        let number = number.split_once('.').map_or(number, |(number, _)| number);
+        let is_local = protocol == Some("unix") || matches!(host, "" | "unix");
+        let host = match host {
+            // Tried when there is no such socket.
+            "" if protocol.is_none() => Some("localhost".to_string()),
+            host => (!is_local).then(|| host.to_string()),
+        };
+        Some(Self {
+            is_local,
+            host,
+            number: number.parse().ok()?,
+        })
     }
-    let Some(port) = number.checked_add(6000) else {
-        return false;
-    };
-    let Ok(addresses) = (host, port).to_socket_addrs() else {
-        return false;
-    };
-    addresses.into_iter().all(|address| {
-        let stream = TcpStream::connect_timeout(&address, wait).and_then(|stream| {
-            stream.set_read_timeout(Some(wait))?;
-            stream.set_write_timeout(Some(wait))?;
-            Ok(stream)
-        });
-        is_silent(stream)
-    })
+
+    /// Ask until it is certain that the server is there or not, or `limit` is over.
+    fn is_gone(&self, limit: Duration) -> bool {
+        const PAUSE: Duration = Duration::from_millis(20);
+        let start = Instant::now();
+        loop {
+            match self.ask(limit) {
+                Asked::Answered => return false,
+                Asked::Refused => return true,
+                Asked::InDoubt if start.elapsed() + PAUSE >= limit => return false,
+                Asked::InDoubt => std::thread::sleep(PAUSE),
+            }
+        }
+    }
+
+    /// Ask at all addresses once.
+    fn ask(&self, limit: Duration) -> Asked {
+        let mut asked = Vec::new();
+        if self.is_local {
+            ask_local(self.number, limit, &mut asked);
+        }
+        if let Some(host) = &self.host
+            && let Some(port) = self.number.checked_add(6000)
+            && let Ok(addresses) = (host.as_str(), port).to_socket_addrs()
+        {
+            asked.extend(addresses.filter_map(|address| {
+                greet(TcpStream::connect_timeout(&address, limit), |stream| {
+                    stream.set_read_timeout(Some(limit))
+                })
+            }));
+        }
+        if asked.contains(&Asked::Answered) {
+            Asked::Answered
+        } else if asked.is_empty() || asked.contains(&Asked::InDoubt) {
+            Asked::InDoubt
+        } else {
+            Asked::Refused
+        }
+    }
 }
 
-/// The host and the number in the name of a display, `[protocol/][host]:number[.screen]`.
-fn parse_display(name: &str) -> Option<(&str, u16)> {
-    let (host, number) = name.rsplit_once(':')?;
-    let host = host.rsplit_once('/').map_or(host, |(_, host)| host);
-    let number = number.split_once('.').map_or(number, |(number, _)| number);
-    Some((host, number.parse().ok()?))
-}
-
-/// [`is_server_gone`] for a display of this computer, which has two addresses on Linux.
+/// Ask at the sockets of display `number` of this computer. Linux has two.
 #[cfg(unix)]
-fn is_local_server_gone(number: u16, wait: Duration) -> bool {
+fn ask_local(number: u16, limit: Duration, asked: &mut Vec<Asked>) {
     use std::os::unix::net::{SocketAddr, UnixStream};
 
     let path = format!("/tmp/.X11-unix/X{number}");
-    let is_gone = |address: std::io::Result<SocketAddr>| {
-        let stream = address.and_then(|address| {
-            let stream = UnixStream::connect_addr(&address)?;
-            stream.set_read_timeout(Some(wait))?;
-            stream.set_write_timeout(Some(wait))?;
-            Ok(stream)
-        });
-        is_silent(stream)
+    let ask = |address: std::io::Result<SocketAddr>| {
+        greet(
+            address.and_then(|address| UnixStream::connect_addr(&address)),
+            |stream| stream.set_read_timeout(Some(limit)),
+        )
     };
     #[cfg(target_os = "linux")]
     {
         use std::os::linux::net::SocketAddrExt;
-        if !is_gone(SocketAddr::from_abstract_name(&path)) {
-            return false;
-        }
+        asked.extend(ask(SocketAddr::from_abstract_name(&path)));
     }
-    is_gone(SocketAddr::from_pathname(&path))
+    asked.extend(ask(SocketAddr::from_pathname(&path)));
 }
 
-/// Without sockets of this kind there is no such display to lose.
+/// Without sockets of this kind there is no such display.
 #[cfg(not(unix))]
-fn is_local_server_gone(_number: u16, _wait: Duration) -> bool {
-    false
-}
+fn ask_local(_number: u16, _limit: Duration, _asked: &mut Vec<Asked>) {}
 
-/// Whether nobody is at the other end of a connection to an X server.
-fn is_silent(stream: std::io::Result<impl Read + Write>) -> bool {
-    // The greeting of a client: little endian, version 11.0, no authorization. Each
-    // server answers it, if only to refuse.
+/// Greet the X server at the other end of `stream`, after `prepare`.
+///
+/// # Returns
+///
+/// `None` when this computer has no way to the address, such as to `::1` without IPv6.
+fn greet<S: Read + Write>(
+    stream: std::io::Result<S>,
+    prepare: impl FnOnce(&S) -> std::io::Result<()>,
+) -> Option<Asked> {
+    // The greeting of a client: little endian, version 11.0, no authorization. A server
+    // answers it, if only to refuse.
     const HELLO: [u8; 12] = [b'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    let answer = stream.and_then(|mut stream| {
-        stream.write_all(&HELLO)?;
-        stream.read(&mut [0; 1])
-    });
-    match answer {
-        Ok(bytes) => bytes == 0,
-        Err(err) => matches!(
-            err.kind(),
-            ErrorKind::NotFound
-                | ErrorKind::ConnectionRefused
-                | ErrorKind::ConnectionReset
-                | ErrorKind::ConnectionAborted
-                | ErrorKind::BrokenPipe
-        ),
-    }
+    let mut stream = match stream {
+        Ok(stream) => stream,
+        Err(err) => {
+            return match err.kind() {
+                ErrorKind::ConnectionRefused | ErrorKind::NotFound => Some(Asked::Refused),
+                ErrorKind::TimedOut
+                | ErrorKind::WouldBlock
+                | ErrorKind::Interrupted
+                | ErrorKind::PermissionDenied => Some(Asked::InDoubt),
+                _ => None,
+            };
+        }
+    };
+    let answer = prepare(&stream)
+        .and_then(|()| stream.write_all(&HELLO))
+        .and_then(|()| stream.read(&mut [0; 1]));
+    Some(match answer {
+        Ok(1..) => Asked::Answered,
+        Ok(0) | Err(_) => Asked::InDoubt,
+    })
 }

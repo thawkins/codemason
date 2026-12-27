@@ -193,6 +193,7 @@ impl Shell {
             return None;
         }
         self.quit_finished = true;
+        crate::display_loss::note_saved();
         let layout = self.layout_dirty.then(|| self.layout_to_save()).flatten();
         Some(ExitSteps {
             app: &mut self.app,

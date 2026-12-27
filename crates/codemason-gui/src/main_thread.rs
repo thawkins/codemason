@@ -166,14 +166,8 @@ impl MainThreadHost {
             let Ok((launch, done)) = request else { break };
             let channel = Launch::new(done, Arc::clone(&host));
             let watch = Watch::new();
-            let result = run(launch, &watch, &channel).map_err(|err| {
-                if watch.has_lost_display() {
-                    GuiLaunchError::DisplayLost
-                } else {
-                    err
-                }
-            });
-            channel.finish(result);
+            let result = run(launch, &watch, &channel);
+            channel.finish(result.map_err(|err| watch.explain(err)));
         }
     }
 

@@ -1138,10 +1138,16 @@ saves, stops the services, lets the program return (marker `clean exit`) and pri
 which glibc drops in `exit`; libX11 has then printed its own line, and the exit code stays 1.
 The second is caught by the panic hook, before it reports anything, and the exit code is 0. A
 panic counts as a lost display only on the thread of an X11 window, outside of the app's own
-code, when no other panic came before it and the server that `DISPLAY` names does not answer
-the greeting of a client. Every other panic is reported as before; so is one that comes when
-the server has only dropped this client, or is back at once. If the display goes away while the
-app itself is drawing, nothing is saved.
+code (the shell, the hooks of its egui plugins, its handler of GPU errors), when no other panic
+came before it and connections are refused where xcb looks for the server that `DISPLAY` names:
+the sockets of this computer, then for `:N` also port 6000 + N of localhost, or the port of the
+named host. Within 2 seconds that must be certain. A server that takes the connection counts as
+there, even if it closes it without an answer, as `ssh -X` and other proxies do. Every other
+panic is reported as before; so is one that comes when the server has only dropped this client,
+or is back at once. An error that the toolkit returns is treated by the same rule; it is logged
+and stands behind the line above. If the display goes away while the app itself is drawing,
+nothing is saved: the line says so, and the marker stays `running`, so that the next start
+reports it. None of this applies to Wayland, macOS and Windows.
 
 **GUI clipboard reads never use `arboard` on the UI thread.** On Wayland the
 window serves its own clipboard selection from the UI thread, so an `arboard`

@@ -41,3 +41,16 @@ fn test_a_replay_knows_every_global_flag() {
         );
     }
 }
+
+/// The next start reports a session that could not save when it lost its display.
+#[test]
+fn test_only_a_lost_display_without_a_save_is_no_clean_exit() {
+    let lost = |saved| {
+        let cause = None;
+        Err(codemason_gui::GuiLaunchError::DisplayLost { saved, cause }.into())
+    };
+    assert!(super::is_clean_exit(&Ok(())));
+    assert!(super::is_clean_exit(&Err(anyhow::anyhow!("bad config"))));
+    assert!(super::is_clean_exit(&lost(true)));
+    assert!(!super::is_clean_exit(&lost(false)));
+}
