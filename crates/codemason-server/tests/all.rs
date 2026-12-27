@@ -24,8 +24,6 @@ pub fn global_env_lock() -> std::sync::MutexGuard<'static, ()> {
 pub mod research_sandbox;
 #[path = "support/mod.rs"]
 pub mod support;
-#[path = "test_automation_surface.rs"]
-mod test_automation_surface;
 #[path = "test_config_redaction.rs"]
 mod test_config_redaction;
 #[path = "test_constant_time_eq.rs"]
@@ -52,6 +50,8 @@ mod test_projects_routes;
 mod test_research_routes;
 #[path = "test_routes_handlers.rs"]
 mod test_routes_handlers;
+#[path = "test_scheduled_surface.rs"]
+mod test_scheduled_surface;
 #[path = "test_sse_event_variants.rs"]
 mod test_sse_event_variants;
 #[path = "test_web_ui.rs"]

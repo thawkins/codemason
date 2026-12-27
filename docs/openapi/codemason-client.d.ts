@@ -300,23 +300,23 @@ export class CodemasonClient {
     return this.request<unknown>('GET', `/orchestrator/jobs/${encodeURIComponent(id)}`, undefined, true);
   }
 
-  /** GET /automation - List configured automations and their next-due times */
-  async getAutomation(): Promise<unknown> {
-    return this.request<unknown>('GET', `/automation`, undefined, true);
+  /** GET /scheduled - List scheduled jobs and their next-due times */
+  async getScheduled(): Promise<unknown> {
+    return this.request<unknown>('GET', `/scheduled`, undefined, true);
   }
 
-  /** GET /automation/runs/{id} - List an automation's run history */
-  async getAutomationRunsId(id: string): Promise<unknown> {
-    return this.request<unknown>('GET', `/automation/runs/${encodeURIComponent(id)}`, undefined, true);
+  /** GET /scheduled/runs/{id} - List a scheduled job's runs */
+  async getScheduledRunsId(id: string): Promise<unknown> {
+    return this.request<unknown>('GET', `/scheduled/runs/${encodeURIComponent(id)}`, undefined, true);
   }
 
-  /** POST /automation/{id}/run - Start a manual automation run */
-  async postAutomationIdRun(id: string): Promise<unknown> {
-    return this.request<unknown>('POST', `/automation/${encodeURIComponent(id)}/run`, undefined, true);
+  /** POST /scheduled/{id}/run - Start a manual run of a scheduled job */
+  async postScheduledIdRun(id: string): Promise<unknown> {
+    return this.request<unknown>('POST', `/scheduled/${encodeURIComponent(id)}/run`, undefined, true);
   }
 
-  /** POST /auto/{id} - Automation webhook ingress */
-  async postAutoId(id: string, body: unknown): Promise<unknown> {
-    return this.request<unknown>('POST', `/auto/${encodeURIComponent(id)}`, body, false);
+  /** POST /scheduled/{id}/webhook - Scheduled job webhook */
+  async postScheduledIdWebhook(id: string, body: unknown): Promise<unknown> {
+    return this.request<unknown>('POST', `/scheduled/${encodeURIComponent(id)}/webhook`, body, false);
   }
 }

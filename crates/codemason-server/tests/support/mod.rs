@@ -8,13 +8,13 @@
 //!
 //! This module is declared once in `tests/all.rs`, so every child test module
 //! reaches it as `crate::support::...`. Call sites that need a non-default
-//! value (a config with automations enabled, a bigger event-bus capacity, a
+//! value (a config with scheduled jobs, a bigger event-bus capacity, a
 //! test-owned research root) adjust the returned state rather than copying the
 //! constructor:
 //!
 //! ```ignore
 //! let mut state = crate::support::test_state("token");
-//! *state.config.write().await = crate::support::config_with_automations();
+//! *state.config.write().await = crate::support::config_with_jobs();
 //! ```
 //!
 //! The scheduled jobs come from the engine's config, not from `state.config`;
