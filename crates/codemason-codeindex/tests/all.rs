@@ -71,6 +71,8 @@ mod test_graph_traverse;
 mod test_graph_types;
 #[path = "test_hcl_parser.rs"]
 mod test_hcl_parser;
+#[path = "test_index_free_space.rs"]
+mod test_index_free_space;
 #[path = "test_index_wal.rs"]
 mod test_index_wal;
 #[path = "test_java_parser.rs"]

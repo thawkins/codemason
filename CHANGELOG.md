@@ -29,6 +29,11 @@
 
 - Holding Enter on a workflow's `Cancel run` no longer confirms the question that it
   brings up. A cancelled run cannot be resumed.
+- Code index: the database (`.codemason/codeindex/index.db`) gives unused space back to
+  the disk. It kept the size of the largest index it ever held, here 939 MB of which
+  770 MB was empty. The next full reindex, which also runs when a project opens,
+  compacts it when at least 64 MB and half of the file is unused. That takes a few
+  seconds in the background.
 
 ## [1.0.197] - 2026-12-27
 
