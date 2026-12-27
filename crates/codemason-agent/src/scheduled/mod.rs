@@ -353,6 +353,19 @@ impl JobEngine {
             .await
     }
 
+    /// The jobs of the config alone, as [`Self::read_jobs`] shows them. The
+    /// jobs of the app are not read, so one that cannot be read does no harm.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a query fails.
+    pub async fn config_jobs(self: &Arc<Self>) -> anyhow::Result<Vec<ListedJob>> {
+        let engine = Arc::clone(self);
+        self.processor
+            .storage_op(move |s| engine.read_config_jobs(s))
+            .await
+    }
+
     /// The part of [`Self::read_jobs`] that lists the jobs of the app.
     fn read_app_jobs(&self, storage: &Storage) -> anyhow::Result<Vec<ListedJob>> {
         let owner = self.run_owner();
@@ -720,21 +733,30 @@ impl JobEngine {
         let Some(name) = name else {
             return Ok(storage.list_recent_runs(None, limit)?);
         };
-        let (source, id) = match find_definition_in(storage, self.view_config(), name) {
-            Ok(job) => (Some(job.source()), job.id().to_string()),
-            Err(StartError::Name(NameError::Unknown(_))) => match listing::split_name(name) {
-                Some((source, id)) => (Some(source), id.to_string()),
-                None => (None, name.to_string()),
-            },
+        match find_definition_in(storage, self.view_config(), name) {
+            Ok(job) => return Ok(storage.list_scheduled_runs(job.source(), job.id(), limit)?),
+            Err(StartError::Name(NameError::Unknown(_))) => {}
             Err(e) => return Err(e),
-        };
-        if let Some(source) = source {
-            return Ok(storage.list_scheduled_runs(source, &id, limit)?);
         }
-        let mut runs = storage.list_scheduled_runs(JobSource::App, &id, limit)?;
-        runs.extend(storage.list_scheduled_runs(JobSource::Config, &id, limit)?);
-        runs.sort_by_key(|run| std::cmp::Reverse(run.started_at));
-        runs.truncate(limit);
+        // No job has the name now: its history is found by the id, which
+        // ignores case for a config job, as it did while the job was there.
+        let (source, id) = match listing::split_name(name) {
+            Some((source, id)) => (Some(source), id),
+            None => (None, name),
+        };
+        let of_app = || storage.list_scheduled_runs(JobSource::App, id, limit);
+        let of_config = || storage.list_config_runs_any_case(id, limit);
+        let runs = match source {
+            Some(JobSource::App) => of_app()?,
+            Some(JobSource::Config) => of_config()?,
+            None => {
+                let mut runs = of_app()?;
+                runs.extend(of_config()?);
+                runs.sort_by_key(|run| std::cmp::Reverse(run.started_at));
+                runs.truncate(limit);
+                runs
+            }
+        };
         Ok(runs)
     }
 

@@ -258,7 +258,7 @@ fn accepted_run(run: &ScheduledRun) -> Response {
 /// `GET /automation` - list configured automations (FR-014, FR-018), not the
 /// jobs of the app.
 async fn list_automations(State(state): State<AppState>) -> Response {
-    let jobs = match state.job_engine.jobs().await {
+    let jobs = match state.job_engine.config_jobs().await {
         Ok(jobs) => jobs,
         Err(e) => return internal_error_response("automation list", e).into_response(),
     };

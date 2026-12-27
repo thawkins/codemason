@@ -660,3 +660,40 @@ fn automation_runs_in_the_state_project_root_not_the_process_cwd() {
     assert_eq!(dir, project);
     assert_ne!(dir, std::env::current_dir().expect("cwd"));
 }
+
+#[tokio::test]
+async fn the_list_does_not_read_the_jobs_of_the_app() {
+    let state = automation_state("tok");
+    let text = |text: &str| text.to_string();
+    let job = AppJob::new(
+        text("tides"),
+        text("general"),
+        text("p"),
+        text("/work"),
+        "every 1h",
+        Utc::now(),
+    );
+    let added = state.storage.insert_app_job(&job.expect("schedule"));
+    assert!(added.expect("insert"));
+    {
+        let conn = state.storage.conn_lock_for_test().expect("connection");
+        let damaged = conn.execute_batch("UPDATE scheduled_jobs SET next_due = 'never'");
+        damaged.expect("damage the row");
+    }
+    assert!(
+        state.storage.list_app_jobs().is_err(),
+        "the row is unreadable"
+    );
+
+    let response = send(&router(state), "GET", "/automation").await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let rows = body_json(response).await;
+    let ids: Vec<_> = rows
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(|r| &r["id"])
+        .collect();
+    assert_eq!(ids, ["on-issue", "nightly"]);
+}

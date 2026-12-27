@@ -947,3 +947,27 @@ fn run_state_tells_suspended_from_running() {
         assert_eq!(run_state(&run), state);
     }
 }
+
+#[tokio::test]
+async fn a_deleted_config_job_is_found_in_any_letter_case() {
+    let world = World::new();
+    let process = world.process(Vec::new());
+    for (id, source, job, seconds) in [
+        ("1", JobSource::Config, "Nightly", 30),
+        ("2", JobSource::Config, "nightly", 20),
+        ("3", JobSource::App, "Nightly", 10),
+    ] {
+        world.record(id, source, job, world.a.path(), seconds);
+        world.finish(id);
+    }
+    let read = |name: &str| {
+        let runs = process.engine.read_runs(&world.storage, Some(name), 10);
+        run_ids(&runs.expect("runs")).join(" ")
+    };
+
+    // The ids of config jobs ignore case, those of app jobs do not.
+    assert_eq!(read("NIGHTLY"), "2 1");
+    assert_eq!(read("config:NIGHTLY"), "2 1");
+    assert_eq!(read("Nightly"), "3 2 1");
+    assert_eq!(read("app:nightly"), "");
+}
