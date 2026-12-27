@@ -1009,8 +1009,8 @@ fn what_is_typed_before_the_question_was_seen_goes_nowhere() {
     rig.open_flow();
     let a = rig.tear_off_workflow();
     let id = viewport_id(&a);
-    rig.click_button_in(&a, RUN);
     // Only `logic` runs until the question is there.
+    rig.in_workflow(&a, App::run_edited_workflow);
     let deadline = Instant::now() + Duration::from_secs(30);
     while !asks(&rig, &a) {
         assert!(Instant::now() < deadline, "it never asks");
@@ -1018,6 +1018,7 @@ fn what_is_typed_before_the_question_was_seen_goes_nowhere() {
         rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
         rig.wait_hidden();
     }
+    assert!(!shows(&rig, &a, START_TITLE), "it is on the screen already");
     // It is drawn, and answered by nobody, in a frame that has older input.
     let input = |rig: &Rig| {
         rig.in_workflow(&a, |app| match app.workflow_question()?.question {
@@ -1032,6 +1033,16 @@ fn what_is_typed_before_the_question_was_seen_goes_nowhere() {
     assert_eq!(input(&rig).as_deref(), Some("calm"));
     assert!(rig.windows.is_focused(id, "goal"));
     rig.type_in(&a, "er");
+    assert_eq!(input(&rig).as_deref(), Some("calmer"));
+
+    // Nor into its field when it comes back after a dialog elsewhere.
+    rig.act(|app| app.show_shortcuts = true);
+    rig.steps(3);
+    assert!(!shows(&rig, &a, START_TITLE));
+    rig.act(|app| app.show_shortcuts = false);
+    rig.windows.push(id, Event::Text("x".to_string()));
+    rig.steps(5);
+    assert!(shows(&rig, &a, START_TITLE));
     assert_eq!(input(&rig).as_deref(), Some("calmer"));
 }
 
