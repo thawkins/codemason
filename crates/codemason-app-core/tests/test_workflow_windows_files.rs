@@ -418,21 +418,244 @@ async fn the_start_screen_that_comes_back_lists_the_selected_folder() {
     assert_eq!(names(&mut f.app), ["flow", "theirs"]);
 }
 
+/// A name leads to another file in the folder of the selected session.
 #[tokio::test]
-async fn a_question_about_a_run_comes_back_but_starts_nothing_in_another_folder() {
+async fn a_file_that_the_window_was_to_open_is_not_opened_in_the_main_tab() {
+    let open = Next::Open("third".to_string());
+    let new = Next::New("fresh".to_string());
+    for (next, how) in [
+        (&open, "asks"),
+        (&new, "asks"),
+        (&open, "saves first"),
+        (&new, "saves first"),
+        (&open, "saves as answer"),
+        (&open, "reads"),
+        (&new, "reads"),
+        (&open, "reads after discard"),
+    ] {
+        let what = format!("{next:?} {how}");
+        let mut f = Fixture::new();
+        f.save(&named("third"));
+        let id = f.window_with("flow").await;
+        let other = f.other_folder();
+        let theirs = other.join(".codemason/workflows/third.json");
+        std::fs::write(theirs, named("third").to_string()).expect("write");
+        f.select_new_session_in(&other);
+
+        let ask = |app: &mut App| match next {
+            Next::Open(name) => app.edit_workflow(name.clone()),
+            Next::New(name) => app.new_workflow(name.clone()),
+            Next::Close | Next::CloseWindow | Next::Quit => unreachable!("not in the list"),
+        };
+        within(&mut f.app, id, |app| {
+            describe(app, "mine");
+            if how == "saves first" {
+                app.save_workflow();
+            }
+            ask(app);
+        });
+        let answer = match how {
+            "asks" => Some(None),
+            "saves as answer" => Some(Some(Answer::Save)),
+            "reads after discard" => Some(Some(Answer::Discard)),
+            _ => None,
+        };
+        if let Some(answer) = answer {
+            f.finish(Some(id)).await;
+            within(&mut f.app, id, |app| {
+                assert_eq!(asks_to_leave_for(app), Some(next), "{what}");
+                if let Some(answer) = answer {
+                    app.answer_workflow_question(answer);
+                    assert!(app.workflow_editor_busy(), "{what}");
+                }
+            });
+        }
+
+        let closing = f.app.close_workflow_window(id);
+        assert_eq!(closing, WorkflowClosing::BackInMain, "{what}");
+        assert!(f.app.workflow_question().is_none(), "{what}");
+        f.app.answer_workflow_question(Answer::Discard);
+        f.settle().await;
+        assert!(f.app.workflow_question().is_none(), "{what}");
+        assert_eq!(f.app.workflow_editor.error, None, "{what}");
+        assert_eq!(name(&f.app), Some("flow"), "{what}");
+        assert!(text(&f.app).contains("mine"), "{what}");
+        let is_saved = how.starts_with("saves");
+        assert_eq!(has_changes(&f.app), !is_saved, "{what}");
+        assert_eq!(f.on_disk("flow").contains("mine"), is_saved, "{what}");
+        let document = f.app.workflow_editor.document.as_mut().expect("it");
+        assert!(document.undo(), "{what}");
+    }
+}
+
+#[tokio::test]
+async fn quitting_is_still_asked_about_in_the_main_tab() {
     let mut f = Fixture::new();
     let id = f.window_with("flow").await;
-    within(&mut f.app, id, App::run_edited_workflow);
-    f.finish(Some(id)).await;
-    let other = f.other_folder();
-    f.select_new_session_in(&other);
+    within(&mut f.app, id, |app| {
+        describe(app, "mine");
+        app.request_quit();
+    });
     let closing = f.app.close_workflow_window(id);
     assert_eq!(closing, WorkflowClosing::BackInMain);
+    assert_eq!(asks_to_leave_for(&f.app), Some(&Next::Quit));
+    f.app.answer_workflow_question(Answer::Discard);
+    assert!(f.app.quit_confirm_open);
+}
+
+/// It would start in the session that is selected, not in that of the window.
+#[tokio::test]
+async fn a_run_that_was_not_started_yet_is_not_started_in_the_main_tab() {
+    for (how, is_other_folder) in [
+        ("asks", false),
+        ("asks", true),
+        ("loads", false),
+        ("is set aside", false),
+        ("fails", false),
+    ] {
+        let mut f = Fixture::new();
+        let id = f.window_with("flow").await;
+        let folder = f.temp.path().to_path_buf();
+        let selected = if is_other_folder {
+            f.other_folder()
+        } else {
+            folder
+        };
+        assert_ne!(f.select_new_session_in(&selected), SESSION);
+        within(&mut f.app, id, App::run_edited_workflow);
+        if how != "loads" {
+            f.finish(Some(id)).await;
+            within(&mut f.app, id, |app| {
+                let question = app.workflow_editor.question.as_ref();
+                assert!(matches!(question, Some(Question::Start { .. })), "{how}");
+            });
+        }
+        if how == "is set aside" {
+            within(&mut f.app, id, App::request_quit);
+            assert!(f.app.quit_confirm_open);
+        }
+        if how == "fails" {
+            std::fs::remove_file(f.path("flow")).expect("remove");
+            std::fs::create_dir(f.path("flow")).expect("folder");
+            within(&mut f.app, id, |app| {
+                app.answer_workflow_question(Answer::Start);
+                assert!(app.workflow_editor_busy());
+            });
+        }
+
+        let closing = f.app.close_workflow_window(id);
+        assert_eq!(closing, WorkflowClosing::BackInMain, "{how}");
+        if how == "is set aside" {
+            f.app.quit_confirm_cancel();
+        }
+        f.app.answer_workflow_question(Answer::Start);
+        f.settle().await;
+        assert!(f.app.workflow_question().is_none(), "{how}");
+        assert_eq!(
+            f.app.workflow_editor.error.is_some(),
+            how == "fails",
+            "{how}"
+        );
+        assert_eq!(f.app.storage.workflow_runs(1).expect("runs").len(), 0);
+        assert_eq!(name(&f.app), Some("flow"), "{how}");
+    }
+}
+
+/// What it asks is about the file, wherever that is.
+#[tokio::test]
+async fn a_question_about_a_changed_file_comes_back_with_it() {
+    for answer in [Answer::Overwrite, Answer::LoadFromDisk] {
+        let mut f = Fixture::new();
+        let id = f.window_with("flow").await;
+        let other = f.other_folder();
+        f.select_new_session_in(&other);
+        let mut changed = named("flow");
+        changed["description"] = "changed".into();
+        f.save(&changed);
+        within(&mut f.app, id, |app| {
+            describe(app, "mine");
+            app.save_workflow();
+        });
+        f.finish(Some(id)).await;
+        let closing = f.app.close_workflow_window(id);
+        assert_eq!(closing, WorkflowClosing::BackInMain);
+        let question = f.app.workflow_editor.question.as_ref();
+        assert!(matches!(question, Some(Question::Changed { .. })));
+        f.app.answer_workflow_question(answer);
+        f.settle().await;
+        let expected = if answer == Answer::Overwrite {
+            "mine"
+        } else {
+            "changed"
+        };
+        assert!(text(&f.app).contains(expected), "{answer:?}");
+        assert_eq!(f.on_disk("flow"), text(&f.app), "{answer:?}");
+        let theirs = other.join(".codemason/workflows/flow.json");
+        let theirs = std::fs::read_to_string(theirs).expect("theirs");
+        assert_eq!(theirs, named("flow").to_string(), "{answer:?}");
+    }
+}
+
+/// The file that was asked for would be forgotten.
+#[tokio::test]
+async fn no_run_starts_while_another_file_is_opened() {
+    const OPENING: &str = "Another workflow is being opened";
+    let mut f = Fixture::new();
+    f.window_with("flow").await;
+    f.save(&named("third"));
+    f.open("other").await;
+    f.app.edit_workflow("third".to_string());
+    f.app.run_edited_workflow();
+    assert_eq!(f.app.workflow_editor.error.as_deref(), Some(OPENING));
+    f.finish(None).await;
+    assert_eq!(name(&f.app), Some("third"));
+    assert_eq!(f.app.workflow_editor.error, None);
+
+    // The question about a run is open, and another window has the file.
+    f.app.run_edited_workflow();
+    f.finish(None).await;
+    f.app.edit_workflow("flow".to_string());
     f.app.answer_workflow_question(Answer::Start);
-    let error = f.app.workflow_editor.error.as_deref().unwrap_or_default();
-    assert!(error.contains("Another folder"), "{error}");
-    f.settle().await;
-    assert_eq!(f.app.storage.workflow_runs(1).expect("runs").len(), 0);
+    assert_eq!(f.app.workflow_editor.error.as_deref(), Some(OPENING));
+    f.finish(None).await;
+    assert_eq!(f.app.workflow_editor.error, None, "that is over");
+    let question = f.app.workflow_editor.question.as_ref();
+    assert!(matches!(question, Some(Question::Start { .. })));
+    f.app.answer_workflow_question(Answer::Start);
+    f.finish(None).await;
+    assert_eq!(f.app.storage.workflow_runs(9).expect("runs").len(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_file_in_a_linked_folder_is_the_same_file() {
+    let mut f = Fixture::new();
+    let folder = f.app.cwd_path.clone();
+    let link = f.temp.path().join("link");
+    std::os::unix::fs::symlink(&folder, &link).expect("link");
+    for (first, second) in [(&folder, &link), (&link, &folder)] {
+        f.app.session.directory.clone_from(first);
+        f.app.new_workflow("fresh".to_string());
+        f.finish(None).await;
+        let path = |app: &App| {
+            let document = app.workflow_editor.document.as_ref().expect("it");
+            document.file().path.clone()
+        };
+        assert!(path(&f.app).starts_with(first));
+        let id = f.app.open_workflow_window();
+        f.settle().await;
+        f.take_requests();
+        f.app.session.directory.clone_from(second);
+        f.app.new_workflow("fresh".to_string());
+        f.finish(None).await;
+        f.assert_only_asks(id);
+        assert_eq!(name(&f.app), None);
+        within(&mut f.app, id, |app| {
+            app.close_workflow_editor();
+            app.answer_workflow_question(Answer::Discard);
+        });
+        assert_eq!(f.app.close_workflow_window(id), WorkflowClosing::Closed);
+    }
 }
 
 #[tokio::test]

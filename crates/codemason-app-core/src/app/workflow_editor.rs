@@ -39,6 +39,9 @@ const SAVING: &str = "The workflow is being saved";
 /// Why Run is refused while a run is started.
 const STARTING: &str = "A run is being started";
 
+/// Why Run is refused while another file is opened, which would be forgotten.
+const OPENING: &str = "Another workflow is being opened";
+
 /// Why a run does not start after the focus went to another folder.
 const OTHER_FOLDER: &str = "Another folder has the focus now, so nothing was started.";
 
@@ -149,6 +152,18 @@ pub enum Question {
     },
 }
 
+impl Question {
+    /// Whether it holds only for the window in which it is asked. See
+    /// [`WorkflowEditor::move_to_main_tab`].
+    const fn is_for_window(&self) -> bool {
+        match self {
+            Self::Unsaved(next) => next.is_for_window(),
+            Self::Start { .. } => true,
+            Self::Changed { .. } => false,
+        }
+    }
+}
+
 /// The question that is on screen.
 #[derive(Debug, Clone, Copy)]
 pub struct Asked<'a> {
@@ -174,6 +189,16 @@ pub enum Next {
     CloseWindow,
     /// Quit the app.
     Quit,
+}
+
+impl Next {
+    /// Whether it means the window in which it was asked for, or its folder.
+    const fn is_for_window(&self) -> bool {
+        match self {
+            Self::Open(_) | Self::New(_) | Self::CloseWindow => true,
+            Self::Close | Self::Quit => false,
+        }
+    }
 }
 
 /// An answer to a [`Question`], which says what fits it.
@@ -337,15 +362,27 @@ impl WorkflowEditor {
         is_idle && self.document.is_none() && self.question.is_none() && self.answering.is_none()
     }
 
-    /// Go on in the main tab. There is no window to close any more, so what would
-    /// close it is not asked or done. What the start screen lists is read again: the
-    /// folder can be another one.
+    /// Go on in the main tab, which follows the selected session. What was asked for
+    /// in the window and is not done yet is withdrawn: a name would lead to a file of
+    /// another folder there, and a run would start in another session. A save or a
+    /// start that runs goes on, and a question about the file stays. What the start
+    /// screen lists is read again.
     pub(super) fn move_to_main_tab(&mut self) {
-        let closes = |next: &mut Next| *next == Next::CloseWindow;
-        let asks_to_close = |it: &mut Question| matches!(it, Question::Unsaved(Next::CloseWindow));
-        self.next.take_if(closes);
-        self.question.take_if(asks_to_close);
-        self.answering.take_if(asks_to_close);
+        let is_start = |it: &Option<Question>| matches!(it, Some(Question::Start { .. }));
+        if is_start(&self.question) {
+            // It said why that run did not start.
+            self.error = None;
+        }
+        self.next.take_if(|next| next.is_for_window());
+        self.question.take_if(|it| it.is_for_window());
+        // A start that fails now would be asked about again.
+        self.answering.take_if(|it| it.is_for_window());
+        self.set_aside = None;
+        if self.working() == Some(WorkKind::Read) {
+            self.work = None;
+            // That was agreed to for the file that is not opened now.
+            self.discarded = None;
+        }
         // It comes into view there, which starts what is due.
         self.shown = false;
         self.found.clear();
@@ -725,6 +762,9 @@ impl App {
     pub fn edited_workflow_can_run(&self) -> Result<(), String> {
         let editor = &self.workflow_editor;
         let document = editor.document.as_ref().ok_or("No workflow is open")?;
+        if editor.work.as_ref().is_some_and(|it| it.opens.is_some()) {
+            return Err(OPENING.to_string());
+        }
         match editor.working() {
             Some(WorkKind::Save) => return Err(SAVING.to_string()),
             Some(WorkKind::Start) => return Err(STARTING.to_string()),
@@ -1208,7 +1248,8 @@ impl App {
     fn adopt_workflow_work(&mut self, done: Done, opens: Option<Next>) {
         let editor = &mut self.workflow_editor;
         // Why Run was refused meanwhile; that is over.
-        editor.error.take_if(|why| why == SAVING || why == STARTING);
+        let is_over = |why: &mut String| [SAVING, STARTING, OPENING].contains(&why.as_str());
+        editor.error.take_if(is_over);
         match done {
             Done::LookedUp(lookup) => {
                 editor.lookup = Some(lookup);
