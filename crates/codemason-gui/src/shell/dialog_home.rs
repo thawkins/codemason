@@ -157,9 +157,9 @@ impl Shell {
     }
 
     /// What the windows say that wait for the open dialog.
-    pub(super) fn waiting_text(&mut self) -> String {
+    pub(super) fn waiting_text(&mut self, ctx: &egui::Context) -> String {
         match self.dialog_home.clone() {
-            Some(home) => format!("Waiting for an answer in \"{}\"", self.title_of(&home)),
+            Some(home) => format!("Waiting for an answer in \"{}\"", self.title_of(ctx, &home)),
             None => WAITING.to_string(),
         }
     }

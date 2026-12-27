@@ -4688,6 +4688,9 @@ pub struct App {
     /// How many times the quit confirmation was opened
     /// ([`App::quit_confirm_number`]).
     pub(crate) quit_confirm_openings: u64,
+    /// How many times quitting has asked about all workflows
+    /// ([`QuitWorkflows::number`](super::QuitWorkflows::number)).
+    pub(crate) quit_questions: u64,
     /// The clock the permission answer guard reads, when a test froze it
     /// (`App::advance_permission_clock_for_tests`); `None` reads the real clock.
     pub(crate) permission_clock: Option<std::time::Instant>,

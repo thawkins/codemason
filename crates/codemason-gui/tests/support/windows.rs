@@ -366,6 +366,16 @@ impl FakeWindows {
         })
     }
 
+    /// Whether window `id` shows a node with this role and `label`.
+    #[track_caller]
+    pub fn has_role(&self, id: ViewportId, role: Role, label: &str) -> bool {
+        self.with(id, |window| {
+            let queue = Mutex::default();
+            let root = window.root(&queue);
+            root.query_by_role_and_label(role, label).is_some()
+        })
+    }
+
     /// Whether window `id` shows a node with `part` in its label.
     #[track_caller]
     pub fn has_label_with(&self, id: ViewportId, part: &str) -> bool {

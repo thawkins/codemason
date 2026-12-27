@@ -71,6 +71,7 @@ pub fn workflow_tab_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
 pub(crate) fn forget(ctx: &egui::Context, window: ViewportId) {
     super::workflow_editor::forget(ctx);
     crate::dialogs::workflow_editor::forget(ctx, window);
+    crate::dialogs::workflow_cancel::forget(ctx, window);
     super::workflow::forget(ctx);
     super::workflow::forget_window(ctx, window);
     super::workflow_canvas::forget_window(ctx, window);

@@ -12,6 +12,10 @@
 //! ([`crate::panel_windows`]) holds their frames, and follows it: a workflow can be
 //! gone after any pass and any answer.
 //!
+//! What a workflow asks is asked in its window, and stops only that one: the questions
+//! of the editor, and whether to cancel a run. While a dialog elsewhere stops the window,
+//! its question waits, and counts as unseen again.
+//!
 //! What all windows have in common is in `super::windows`.
 //!
 //! Dependencies: `egui`, `codemason-app-core` for the workflows, and
@@ -21,6 +25,7 @@ use codemason_app_core::app::{App, WorkflowClosing, WorkflowId};
 use egui::{Pos2, ViewportCommand};
 
 use super::Shell;
+use super::input::drop_typed_and_clicked;
 use crate::dialogs;
 use crate::dock::PaneId;
 use crate::keys::take_keyboard_input;
@@ -28,6 +33,7 @@ use crate::palette::Palette;
 use crate::panel_windows::{WindowKey, forget_old_focus, forget_window, viewport_id};
 use crate::panels::workflow_tab::{self, keyboard, workflow_tab_ui};
 use crate::panels::{workflow, workflow_canvas, workflow_editor};
+use crate::platform::clipboard;
 use crate::workflow_slot;
 
 /// What to do about the keyboard of a workflow's window when that is drawn next: a
@@ -135,6 +141,8 @@ impl Shell {
                 // It was typed in the window that is closed now.
                 workflow_editor::drop_waiting_input(ctx);
                 self.workflow_calls.remove(&id);
+                // The person has closed the window that asked.
+                dialogs::workflow_cancel::forget(ctx, viewport_id(WindowKey::Workflow(id)));
                 true
             }
             WorkflowClosing::Closed => {
@@ -181,7 +189,9 @@ impl Shell {
 
     /// Bring the windows of the workflows to the front that a person has asked for. One
     /// that something else has asked for only calls for attention: the person can be
-    /// typing elsewhere. Call it when no workflow is entered.
+    /// typing elsewhere. While a dialog stops the windows, none is called for before that
+    /// is closed ([`Self::call_for_waiting_questions`]). Call it when no workflow is
+    /// entered.
     ///
     /// # Returns
     ///
@@ -192,6 +202,9 @@ impl Shell {
             let key = WindowKey::Workflow(id);
             let is_blocked = dialogs::blocks_panel_windows(ctx, &self.app);
             is_asked_for |= request.gets_keyboard;
+            if is_blocked {
+                self.uncalled_workflows.insert(id);
+            }
             if request.gets_keyboard && !self.runs_queued {
                 if is_blocked {
                     self.raise_dialog_home(ctx);
@@ -205,7 +218,25 @@ impl Shell {
             // It shows another side now, and has a call to follow.
             ctx.request_repaint_of(viewport_id(&key));
         }
+        self.call_for_waiting_questions(ctx);
         is_asked_for
+    }
+
+    /// Once no dialog stops the windows, let those call for a person that could not do
+    /// it before and still ask something. Call it when no workflow is entered.
+    pub(super) fn call_for_waiting_questions(&mut self, ctx: &egui::Context) {
+        if self.uncalled_workflows.is_empty() || dialogs::blocks_panel_windows(ctx, &self.app) {
+            return;
+        }
+        for id in std::mem::take(&mut self.uncalled_workflows) {
+            let asks = |shell: &mut Self| shell.app.workflow_question().is_some();
+            if self.in_workflow(ctx, id, asks) == Some(true) {
+                let key = WindowKey::Workflow(id);
+                self.windows.call_for_unless_it_stays_focused(ctx, &key);
+            }
+        }
+        // Now, as perhaps no window is drawn that would do it.
+        self.windows.follow_raised(ctx);
     }
 
     /// Draw the window of the workflow `id`, and do what was typed there.
@@ -231,6 +262,7 @@ impl Shell {
         self.framed_window_ui(ui, title, palette, is_blocked, |shell, ui| {
             shell.in_workflow(&ctx, id, |shell| {
                 workflow_tab_ui(ui, &mut shell.app, palette);
+                show_question(&ctx, &mut shell.app, palette, is_blocked);
             });
         });
         self.raise_main_for_new_panels(&ctx, before);
@@ -238,21 +270,68 @@ impl Shell {
 
     /// Route the keys of the window of the workflow `id`: to its editor, or as shortcuts
     /// to the App. Those act on the main window, so its workflow is the current one
-    /// then.
+    /// then. While the workflow asks something, the keys are left to the widgets of the
+    /// question.
     fn route_workflow_keys(&mut self, ctx: &egui::Context, id: WorkflowId) {
         let call = self.workflow_calls.remove(&id);
-        let is_asked = self.in_workflow(ctx, id, |shell| {
+        let asks = self.in_workflow(ctx, id, |shell| {
             if let Some(call) = call {
                 call(ctx, &mut shell.app);
             }
             // Also behind a dialog: it drops what it kept for a later frame.
             workflow_editor::take_pane_keys(ctx, &shell.app);
-            shell.app.workflow_question().is_some()
+            prepare_question(ctx, &shell.app)
         });
-        if is_asked != Some(false) {
-            // No key answers a question that the window does not show, nor goes past it.
+        if asks == Some(true) && !dialogs::blocks_panel_windows(ctx, &self.app) {
+            // For the fields of a question.
+            clipboard::request_paste_for_shift_chord(ctx);
+            return;
+        }
+        if asks.is_none() {
             ctx.input_mut(|input| drop(take_keyboard_input(input)));
         }
         self.route_shortcuts(ctx);
+    }
+}
+
+/// Let nothing answer the question of the current workflow that was not meant for it: a
+/// key that is held down, or what was typed and clicked before the question was on the
+/// screen. Call it before anything else reads the input.
+///
+/// # Returns
+///
+/// Whether the workflow asks something in its window.
+fn prepare_question(ctx: &egui::Context, app: &App) -> bool {
+    let is_unseen = match app.workflow_question() {
+        Some(asked) => dialogs::workflow_editor::is_unseen(ctx, &asked),
+        None if dialogs::workflow_cancel::is_open(ctx) => dialogs::workflow_cancel::is_unseen(ctx),
+        None => return false,
+    };
+    dialogs::workflow_editor::drop_repeated(ctx);
+    if is_unseen {
+        workflow_editor::drop_waiting_input(ctx);
+        drop_typed_and_clicked(ctx);
+    }
+    true
+}
+
+/// Draw the question of the current workflow in its window, if there is one, and carry
+/// out the answer. While a dialog elsewhere stops the window (`is_blocked`) the question
+/// waits.
+fn show_question(ctx: &egui::Context, app: &mut App, palette: &Palette, is_blocked: bool) {
+    let has_question = app.workflow_question().is_some();
+    if is_blocked || !has_question {
+        dialogs::workflow_editor::reset(ctx);
+    }
+    if is_blocked || has_question {
+        dialogs::workflow_cancel::hide(ctx);
+    }
+    if is_blocked {
+        return;
+    }
+    if has_question {
+        dialogs::workflow_editor::show(ctx, app, palette);
+    } else {
+        dialogs::workflow_cancel::show(ctx, app, palette);
     }
 }

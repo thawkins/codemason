@@ -282,7 +282,7 @@ impl Shell {
                 }
                 body(self, ui);
                 if is_blocked {
-                    let text = self.waiting_text();
+                    let text = self.waiting_text(ui.ctx());
                     if waiting_note(ui.ctx(), area, palette, &text) {
                         self.raise_dialog_home(ui.ctx());
                     }

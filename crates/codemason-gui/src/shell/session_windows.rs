@@ -200,7 +200,7 @@ impl Shell {
         let key = WindowKey::Session(id.to_string());
         let is_blocked = self.waits_for_dialog(&ctx, Some(&key));
         // Its title is that of another session, so before this one is entered.
-        let waiting = is_blocked.then(|| self.waiting_text());
+        let waiting = is_blocked.then(|| self.waiting_text(&ctx));
         let has_input = ctx.input(|i| {
             let mut events = i.events.iter();
             !i.raw.dropped_files.is_empty()

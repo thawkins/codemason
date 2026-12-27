@@ -164,6 +164,9 @@ pub struct Shell {
     /// The workflows that were open when that was looked at last, the one of the main
     /// tab included.
     known_workflows: Vec<WorkflowId>,
+    /// The workflows whose windows could not call for a person because a dialog stopped
+    /// them. Those that still ask something do it when it is closed.
+    uncalled_workflows: BTreeSet<WorkflowId>,
     /// The same as `workflow_calls` for the keyboard of the main window.
     main_call: Option<fn(&egui::Context, &mut App)>,
     /// The actions without a key press that were asked for in a panel window.
@@ -289,6 +292,7 @@ impl Shell {
             session_windows: BTreeMap::new(),
             came_back: None,
             workflow_calls: BTreeMap::new(),
+            uncalled_workflows: BTreeSet::new(),
             known_workflows: Vec::new(),
             main_call: None,
             window_actions: Vec::new(),
@@ -712,7 +716,7 @@ impl Shell {
         workflow_tab::keyboard::hold(ui, &self.app);
         self.drawn_front = self.front_of_main(ui.ctx());
         if is_waiting {
-            let text = self.waiting_text();
+            let text = self.waiting_text(ui.ctx());
             if waiting_note(ui.ctx(), area, &palette, &text) {
                 self.raise_dialog_home(ui.ctx());
             }
@@ -859,10 +863,7 @@ impl Shell {
         // event, and nobody has seen it. One that a key opened keeps the keys
         // that follow, except for the questions that must not take them.
         let came_up_by_itself = !self.had_dialog && dialogs::is_in_front(ui.ctx(), &self.app);
-        if came_up_by_itself
-            || self.app.quit_confirm_open
-            || dialogs::workflow_editor::is_in_front(&self.app)
-        {
+        if came_up_by_itself || self.app.quit_confirm_open || dialogs::has_own_keyboard(&self.app) {
             self.drop_waiting_input(ui.ctx());
         }
         // A context-menu item chosen last frame acts on the prompt editor
@@ -948,9 +949,9 @@ impl Shell {
     }
 
     /// Whether the keys of the window being drawn are for one of the GUI's own
-    /// overlays or for the question of the workflow editor, not for the App.
+    /// overlays or for a question about workflows, not for the App.
     fn overlay_holds_keys(&self, ctx: &egui::Context) -> bool {
-        dialogs::workflow_editor::is_in_front(&self.app)
+        dialogs::has_own_keyboard(&self.app)
             || (!self.app.quit_confirm_open
                 && !dialogs::locks_prompt(&self.app)
                 && dialogs::overlay_open(ctx))

@@ -616,7 +616,8 @@ fn quitting_asks_about_a_workflow_window_in_the_window_that_quits() {
     rig.act(App::request_quit);
     // Longer than a window has to get the focus.
     rig.steps(10);
-    assert_eq!(dialogs::active(&rig.app()), Some(ActiveDialog::QuitConfirm));
+    let question = Some(ActiveDialog::QuitWorkflows);
+    assert_eq!(dialogs::active(&rig.app()), question);
     assert!(rig.windows.has_label(id, WAITING));
     let commands = rig.windows.commands(id);
     assert!(!calls_for_a_person(&commands), "{commands:?}");

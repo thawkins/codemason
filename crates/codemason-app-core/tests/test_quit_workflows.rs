@@ -855,3 +855,32 @@ async fn a_failed_save_that_was_made_good_does_not_stop_the_quit() {
     assert!(f.on_disk("failing").contains("mine"));
     assert!(f.app.quit_confirm_open);
 }
+
+/// A frontend tells a new question from the one that it has drawn, and can say that a
+/// quit waits.
+#[tokio::test]
+async fn each_question_has_a_number_and_a_wait_is_told() {
+    let mut f = Fixture::new();
+    let id = f.changed_window_with("flow").await;
+    assert!(!f.app.is_quit_waiting());
+    let number = |f: &Fixture| f.app.quit_workflows().expect("it asks").number;
+    f.app.request_quit();
+    let first = number(&f);
+    assert!(!f.app.is_quit_waiting(), "the question says what is wanted");
+    f.answer(QuitWorkflowsAnswer::Cancel);
+    f.app.request_quit();
+    let second = number(&f);
+    assert_ne!(first, second);
+    f.answer(QuitWorkflowsAnswer::SaveAll);
+    assert_eq!(number(&f), second, "it is the same one while it saves");
+    f.settle().await;
+    f.app.quit_confirm_cancel();
+
+    within(&mut f.app, id, |app| describe(app, "more"));
+    within(&mut f.app, id, App::save_workflow);
+    f.app.request_quit();
+    assert!(f.app.is_quit_waiting());
+    f.settle().await;
+    assert!(f.app.quit_confirm_open);
+    assert!(!f.app.is_quit_waiting());
+}

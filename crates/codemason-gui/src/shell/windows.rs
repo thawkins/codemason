@@ -23,9 +23,12 @@ use crate::dialogs;
 use crate::dock::PaneId;
 use crate::metrics::text_size;
 use crate::palette::{Palette, rgb};
-use crate::panel_windows::WindowKey;
+use crate::panel_windows::{WindowKey, viewport_id};
 use crate::panels::workflow_tab::keyboard;
 use crate::platform::clipboard;
+
+/// What the title of a window ends with while it asks something, as in app-core.
+const ANSWER_NEEDED: &str = " (answer needed)";
 
 /// A window that a person has closed, until the main window is drawn.
 #[derive(Debug, Clone)]
@@ -103,7 +106,7 @@ impl Shell {
                 ctx.request_repaint();
                 continue;
             }
-            let title = self.title_of(&key);
+            let title = self.title_of(ctx, &key);
             if let Some(builder) = self.windows.builder(&key, &title, &self.frame) {
                 self.windows.retitle(ctx, &key, &title);
                 self.windows.note_open(&key, &title);
@@ -114,11 +117,20 @@ impl Shell {
     }
 
     /// The title of the window of `key`.
-    pub(super) fn title_of(&mut self, key: &WindowKey) -> String {
+    pub(super) fn title_of(&mut self, ctx: &egui::Context, key: &WindowKey) -> String {
         match key {
             WindowKey::Panel(pane) => tab_title(&mut self.app, *pane, false),
             WindowKey::Session(id) => self.app.session_window_title(id),
-            WindowKey::Workflow(id) => self.app.workflow_window_title(*id),
+            WindowKey::Workflow(id) => {
+                let mut title = self.app.workflow_window_title(*id);
+                // The App does not know this question.
+                if dialogs::workflow_cancel::is_open_in(ctx, viewport_id(key))
+                    && !title.ends_with(ANSWER_NEEDED)
+                {
+                    title.push_str(ANSWER_NEEDED);
+                }
+                title
+            }
         }
     }
 
@@ -129,7 +141,7 @@ impl Shell {
         let workflows = self.app.workflow_windows().into_iter();
         let sessions = sessions.map(WindowKey::Session);
         for key in sessions.chain(workflows.map(WindowKey::Workflow)) {
-            let title = self.title_of(&key);
+            let title = self.title_of(ctx, &key);
             self.windows.retitle(ctx, &key, &title);
         }
     }
@@ -231,7 +243,7 @@ impl Shell {
         self.note_focused_window(&ctx);
         self.settle_workflows(&ctx);
         let is_first = ctx.cumulative_pass_nr() == 0;
-        let title = self.title_of(key);
+        let title = self.title_of(&ctx, key);
         match key {
             WindowKey::Panel(pane) => {
                 self.panel_window_ui(ui, *pane, &title, &palette);

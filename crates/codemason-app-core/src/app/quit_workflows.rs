@@ -12,9 +12,13 @@
 //! A save or start that fails while the quit waits for it ends the quit, once all
 //! others are done. Each workflow that failed comes to the front with its reason.
 //!
+//! What a quit asks after it has waited comes up by itself. It is asked where the person
+//! has quit ([`App::take_dialog_opener`]).
+//!
 //! Dependencies: `workflow_editor.rs` and `workflow_windows.rs`.
 
 use super::App;
+use super::dialog_opener::DialogOpener;
 use super::workflow_editor::Next;
 use super::workflow_windows::WorkflowId;
 
@@ -26,6 +30,8 @@ pub struct QuitWorkflows {
     pub names: Vec<String>,
     /// Whether they are being saved. It takes no other answer meanwhile.
     pub is_saving: bool,
+    /// Which question this is. It differs each time one is asked.
+    pub number: u64,
 }
 
 /// An answer to [`QuitWorkflows`].
@@ -46,8 +52,8 @@ pub(super) enum Quitting {
     /// There is none.
     #[default]
     No,
-    /// It goes on once no save and no start runs.
-    Waiting,
+    /// It goes on once no save and no start runs. The person has quit in this window.
+    Waiting(DialogOpener),
     /// It asks, or saves what it has asked about.
     Asking {
         question: QuitWorkflows,
@@ -63,8 +69,15 @@ impl App {
     pub const fn quit_workflows(&self) -> Option<&QuitWorkflows> {
         match &self.quitting {
             Quitting::Asking { question, .. } => Some(question),
-            Quitting::No | Quitting::Waiting => None,
+            Quitting::No | Quitting::Waiting(_) => None,
         }
+    }
+
+    /// Whether a quit goes on only once a workflow is saved or its run is started. No
+    /// dialog is open meanwhile, so a frontend has to say it.
+    #[must_use]
+    pub const fn is_quit_waiting(&self) -> bool {
+        matches!(self.quitting, Quitting::Waiting(_))
     }
 
     /// Answer [`Self::quit_workflows`]. Ignored without that question, and while the
@@ -148,20 +161,22 @@ impl App {
                 named.push(app.workflow_id());
             }
         });
+        self.quit_questions += 1;
         let question = QuitWorkflows {
             names,
             is_saving: false,
+            number: self.quit_questions,
         };
         self.quitting = Quitting::Asking { question, named };
     }
 
-    /// Go on with the quit once no save and no start runs.
+    /// Go on with the quit once no save and no start runs. The person has quit in the
+    /// window of the current session.
     pub(super) fn wait_to_quit(&mut self) {
-        if matches!(self.quitting, Quitting::Waiting) {
-            return;
+        if !self.is_quit_waiting() {
+            self.with_every_workflow(|app| app.workflow_editor.has_failed = false);
         }
-        self.with_every_workflow(|app| app.workflow_editor.has_failed = false);
-        self.quitting = Quitting::Waiting;
+        self.quitting = Quitting::Waiting(self.quit_opener());
     }
 
     /// Open the quit confirmation, and nothing else: what could ask something of its
@@ -186,10 +201,11 @@ impl App {
     /// Take the next step of a quit that waited for saves and starts, if they are
     /// done. Called at the end of the housekeeping pass, which adopts them.
     pub(super) fn go_on_with_quit(&mut self) {
-        let is_waiting = match &self.quitting {
-            Quitting::No => false,
-            Quitting::Waiting => true,
-            Quitting::Asking { question, .. } => question.is_saving,
+        // While it saves, the dialog is open and has its place.
+        let (is_waiting, opener) = match &self.quitting {
+            Quitting::No => (false, None),
+            Quitting::Waiting(opener) => (true, Some(opener.clone())),
+            Quitting::Asking { question, .. } => (question.is_saving, None),
         };
         if !is_waiting || self.has_committed_workflow_work() {
             return;
@@ -205,10 +221,13 @@ impl App {
             self.stop_quit();
         } else {
             // It does not save any more.
-            self.quitting = Quitting::Waiting;
+            self.quitting = Quitting::Waiting(self.quit_opener());
             // Something can have been typed since. The question comes up by itself, so
             // it does not take the keyboard.
             self.ask_to_quit_with(Self::leave_workflow);
+            if opener.is_some() && self.has_app_dialog() {
+                self.session_windows.dialog_opener = opener;
+            }
         }
     }
 
