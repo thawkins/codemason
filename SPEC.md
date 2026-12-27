@@ -4222,6 +4222,13 @@ completion.
 A file watcher detects changes and incrementally updates the index. Language
 filtering is available via `/codeindex lang <language>`.
 
+The graph is updated once per batch of changed files (`graph::edges::refresh_edges`),
+with the result a full build would give. It loads only the definitions that the
+changed names, and the names the changed files use, can mean. The store lock is
+free while the links are worked out; when the index changed in the meantime the
+update starts over, and after three such attempts it keeps the lock. A full graph
+build does the same (`graph::edges::build_edges`).
+
 ---
 
 ## 9. Memory System

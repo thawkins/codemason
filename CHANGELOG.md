@@ -360,6 +360,9 @@
   `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, so a broken
   intra-doc link or a public doc linking to a private item fails the build
   (#69).
+- Code index: saving a file updates the graph about two to three times as fast, and
+  searches no longer wait for the whole update. It loads only the symbols that the
+  changed names can mean, and writes only the links that differ.
 
 ### Fixed
 
@@ -371,6 +374,8 @@
 - Code index: saving a file keeps the graph's links into it from other files. They were
   lost until the next full graph build. Adding or removing a file also updates the links
   of the names it defines.
+- Code index: saving a file while the graph is being built no longer fails the build. The
+  old links stayed until the next one.
 - What you choose in a file dialog goes to the session that asked for it, also when you
   select another one before you choose. It went to the one that was selected then. If the
   session was closed, nothing is attached and the log names the files.
