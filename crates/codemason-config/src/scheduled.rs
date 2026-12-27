@@ -114,7 +114,8 @@ impl ScheduledConfig {
 /// A named, schedulable or webhook-triggered agent run (FR-013, FR-014).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ConfigJob {
-    /// Unique identifier; also the webhook URL segment (`/auto/<id>`).
+    /// Unique identifier; also the `<id>` of the webhook route
+    /// `/scheduled/<id>/webhook`.
     pub id: String,
     /// Display name (defaults to the id when omitted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,7 +146,7 @@ pub struct ConfigJob {
     pub enabled: bool,
     /// The environment variable holding this job's webhook secret.
     ///
-    /// `POST /auto/<id>` is public, so it is accepted only with
+    /// `POST /scheduled/<id>/webhook` is public, so it is accepted only with
     /// `Authorization: Bearer <secret>` or a GitHub-style
     /// `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the body>`. Without a
     /// configured, non-empty secret every webhook request is refused. Like a
@@ -177,7 +178,7 @@ impl ConfigJob {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum JobTrigger {
-    /// Fired by an inbound webhook POST to `/auto/<id>` (FR-013).
+    /// Fired by an inbound webhook POST to `/scheduled/<id>/webhook` (FR-013).
     Webhook,
     /// Fired when the scheduler reaches the due time (FR-014). Uses the same
     /// schedule grammar as `scheduled_add` (`every 2m`, `at <ts>`, ...).

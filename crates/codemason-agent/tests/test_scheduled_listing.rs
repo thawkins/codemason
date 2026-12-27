@@ -956,6 +956,8 @@ async fn a_deleted_config_job_is_found_in_any_letter_case() {
         ("1", JobSource::Config, "Nightly", 30),
         ("2", JobSource::Config, "nightly", 20),
         ("3", JobSource::App, "Nightly", 10),
+        ("4", JobSource::Config, "\u{c9}t\u{e9}", 8),
+        ("5", JobSource::Config, "\u{e9}t\u{e9}", 6),
     ] {
         world.record(id, source, job, world.a.path(), seconds);
         world.finish(id);
@@ -970,4 +972,7 @@ async fn a_deleted_config_job_is_found_in_any_letter_case() {
     assert_eq!(read("config:NIGHTLY"), "2 1");
     assert_eq!(read("Nightly"), "3 2 1");
     assert_eq!(read("app:nightly"), "");
+    // Only ASCII letters: these are two jobs.
+    assert_eq!(read("\u{c9}T\u{e9}"), "4");
+    assert_eq!(read("\u{e9}T\u{e9}"), "5");
 }

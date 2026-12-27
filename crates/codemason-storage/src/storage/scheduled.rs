@@ -417,16 +417,7 @@ impl Storage {
         job_id: &str,
         limit: usize,
     ) -> Result<Vec<ScheduledRun>> {
-        let conn = lock_conn_read!(self)?;
-        let mut stmt = conn.prepare_cached(&format!(
-            "SELECT {RUN_COLUMNS} FROM scheduled_runs WHERE source = ?1 AND job_id = ?2 \
-             ORDER BY started_at DESC, rowid DESC LIMIT ?3"
-        ))?;
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let runs = stmt
-            .query_map(params![source.as_str(), job_id, limit], run_from_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(runs)
+        self.newest_runs("job_id = ?2", source, job_id, limit)
     }
 
     /// [`Self::list_scheduled_runs`] of a config job, whose id is matched in
@@ -440,16 +431,27 @@ impl Storage {
         job_id: &str,
         limit: usize,
     ) -> Result<Vec<ScheduledRun>> {
+        let job = "job_id = ?2 COLLATE NOCASE";
+        self.newest_runs(job, JobSource::Config, job_id, limit)
+    }
+
+    /// The `limit` newest runs of `source` whose job id, as `?2`, meets the SQL
+    /// condition `job`, newest first.
+    fn newest_runs(
+        &self,
+        job: &'static str,
+        source: JobSource,
+        job_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ScheduledRun>> {
         let conn = lock_conn_read!(self)?;
         let mut stmt = conn.prepare_cached(&format!(
-            "SELECT {RUN_COLUMNS} FROM scheduled_runs \
-             WHERE source = ?1 AND job_id = ?2 COLLATE NOCASE \
+            "SELECT {RUN_COLUMNS} FROM scheduled_runs WHERE source = ?1 AND {job} \
              ORDER BY started_at DESC, rowid DESC LIMIT ?3"
         ))?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let source = JobSource::Config.as_str();
         let runs = stmt
-            .query_map(params![source, job_id, limit], run_from_row)?
+            .query_map(params![source.as_str(), job_id, limit], run_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(runs)
     }

@@ -82,6 +82,21 @@ async fn listed(app: &axum::Router, id: &str) -> serde_json::Value {
     row.expect("the job is listed").clone()
 }
 
+/// Stores the app job `tides`.
+fn add_app_job(state: &AppState) {
+    let text = |text: &str| text.to_string();
+    let job = AppJob::new(
+        text("tides"),
+        text("general"),
+        text("p"),
+        text("/work"),
+        "every 1h",
+        Utc::now(),
+    );
+    let added = state.storage.insert_app_job(&job.expect("schedule"));
+    assert!(added.expect("insert"));
+}
+
 /// Records a live manual run of job `id`, launched in `folder`, as another
 /// process would.
 fn seed_live_run(state: &AppState, id: &str, folder: &std::path::Path) {
@@ -247,18 +262,7 @@ async fn the_list_reports_the_stored_due_time_and_a_run_of_another_process() {
 #[tokio::test]
 async fn the_list_leaves_out_the_jobs_of_the_app() {
     let state = scheduled_state("tok");
-    let text = |text: &str| text.to_string();
-    let now = Utc::now();
-    let job = AppJob::new(
-        text("tides"),
-        text("general"),
-        text("p"),
-        text("/work"),
-        "every 1h",
-        now,
-    );
-    let added = state.storage.insert_app_job(&job.expect("schedule"));
-    assert!(added.expect("insert"));
+    add_app_job(&state);
 
     let rows = body_json(send(&router(state), "GET", "/scheduled").await).await;
 
@@ -665,17 +669,7 @@ fn a_job_runs_in_the_state_project_root_not_the_process_cwd() {
 #[tokio::test]
 async fn the_list_does_not_read_the_jobs_of_the_app() {
     let state = scheduled_state("tok");
-    let text = |text: &str| text.to_string();
-    let job = AppJob::new(
-        text("tides"),
-        text("general"),
-        text("p"),
-        text("/work"),
-        "every 1h",
-        Utc::now(),
-    );
-    let added = state.storage.insert_app_job(&job.expect("schedule"));
-    assert!(added.expect("insert"));
+    add_app_job(&state);
     {
         let conn = state.storage.conn_lock_for_test().expect("connection");
         let damaged = conn.execute_batch("UPDATE scheduled_jobs SET next_due = 'never'");
@@ -760,17 +754,7 @@ async fn app_jobs_are_not_served() {
     let _secret = SecretEnv::set(Some(WEBHOOK_SECRET));
     let secret = format!("Bearer {WEBHOOK_SECRET}");
     let state = scheduled_state("tok");
-    let text = |text: &str| text.to_string();
-    let job = AppJob::new(
-        text("tides"),
-        text("general"),
-        text("p"),
-        text("/work"),
-        "every 1h",
-        Utc::now(),
-    );
-    let added = state.storage.insert_app_job(&job.expect("schedule"));
-    assert!(added.expect("insert"));
+    add_app_job(&state);
     let app = router(state.clone());
 
     let listed = send(&app, "GET", "/scheduled").await;

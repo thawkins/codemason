@@ -716,7 +716,7 @@ impl JobEngine {
     /// [`find_job`] finds it, or without a `name` of all jobs. A name that leads
     /// to no job gives the runs stored under that id, so the history of a
     /// deleted job stays readable: those of the source its prefix picks, or of
-    /// both.
+    /// both. The runs of config jobs are then found in any ASCII letter case.
     ///
     /// Only reads, as [`Self::read_jobs`].
     ///
