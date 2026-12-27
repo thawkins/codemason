@@ -14,6 +14,8 @@
   nothing is open there; otherwise the workflow is closed, after a question about unsaved
   changes. The windows are not opened again after a restart. See SPEC.md section 6.1f and
   "Workflows in windows of their own" in GUI-QUICKSTART.md.
+- A two-minute animation of the CodeMason features in `assets/animations/`: a video, a page
+  for the browser, and the AniCraft project to change it.
 
 ### Changed
 
