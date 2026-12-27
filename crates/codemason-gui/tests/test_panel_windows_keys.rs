@@ -378,9 +378,7 @@ fn alt_2_gives_the_main_tab_the_keyboard_beside_a_workflow_window() {
     rig.press_with(Modifiers::ALT, Key::Num2);
     assert_eq!(rig.state_of(PaneId::Workflow), PanelState::Front);
     assert_eq!(rig.times_raised(id), 0);
-    rig.step_until("the workflows are listed", |app| {
-        !app.workflow_editor_reading()
-    });
+    rig.wait_for_list();
     rig.type_text("flow");
     let name = (rig.harness).get_by_role_and_label(Role::TextInput, NAME_LABEL);
     assert_eq!(name.value().as_deref(), Some("flow"));

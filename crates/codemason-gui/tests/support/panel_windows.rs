@@ -15,6 +15,7 @@ use codemason_app_core::workflow_editor::Document;
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::load_keymap;
 use codemason_gui::panel_windows::{TearOff, WindowKey, viewport_id};
+use codemason_gui::panels::workflow_editor::NAME_LABEL;
 use codemason_gui::{SharedShell, Shell};
 use craft_keymap::Platform;
 use craft_ui::docking::{Action, Layout, Location, PanelState, Placement, Zone};
@@ -159,6 +160,16 @@ fn write_workflow(dir: &Path, name: &str) {
     });
     let file = dir.join(format!(".codemason/workflows/{name}.json"));
     std::fs::write(file, flow.to_string()).expect("write");
+}
+
+/// Whether the start screen of the current workflow has its list, which has at least
+/// the workflow `flow` of the rig.
+///
+/// That nothing is being read is not enough. A housekeeping pass starts to read, up to
+/// 200 ms after a window has opened. Until then the screen is there without a list, and
+/// goes away once more while that is read.
+fn is_listed(app: &App) -> bool {
+    !app.workflow_editor.found.is_empty() && !app.workflow_editor_reading()
 }
 
 impl Rig {
@@ -373,11 +384,24 @@ impl Rig {
         self.steps(5);
     }
 
-    /// Waits until the start screen in `window` lists the workflows.
+    /// Waits until the start screen in `window` lists the workflows and shows its field
+    /// again. It comes without input ([`is_listed`]).
     pub fn wait_for_list_in(&mut self, window: &WindowKey) {
-        self.step_until_in(window, "the workflows are listed", |app| {
-            !app.workflow_editor_reading()
-        });
+        let id = viewport_id(window);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !self.in_workflow(window, |app| is_listed(app))
+            || !self.windows.has_role(id, Role::TextInput, NAME_LABEL)
+        {
+            assert!(Instant::now() < deadline, "never: the workflows are listed");
+            std::thread::sleep(Duration::from_millis(5));
+            self.steps(1);
+        }
+        self.steps(5);
+    }
+
+    /// Waits until the start screen in the main tab lists the workflows.
+    pub fn wait_for_list(&mut self) {
+        self.step_until("the workflows are listed", is_listed);
     }
 
     /// Opens the workflow `flow` in `window`, as its start screen does.

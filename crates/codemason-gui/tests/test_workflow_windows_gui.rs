@@ -248,10 +248,7 @@ fn a_typed_name_moves_with_its_workflow() {
     let mut rig = rig();
     rig.run("window.workflow");
     let a = rig.last_workflow_window();
-    rig.step_until("the workflows are listed", |app| {
-        !app.workflow_editor_reading()
-    });
-    rig.steps(5);
+    rig.wait_for_list_in(&a);
     rig.click_in(&a, NAME_LABEL);
     rig.type_in(&a, "mine");
     let name = |rig: &Rig, window: &WindowKey| {
