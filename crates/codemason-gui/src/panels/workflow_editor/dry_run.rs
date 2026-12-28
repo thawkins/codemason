@@ -390,7 +390,11 @@ impl Pane<'_> {
                         self.selected(ui);
                     });
             });
-            if self.is_step_entered {
+            // Not at a press of the mouse, which is on something in sight. The text would
+            // move under the pointer, and egui takes that for a selection by dragging. A
+            // quick press is over within its frame.
+            let is_pressed = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
+            if self.is_step_entered && !is_pressed {
                 // The area of the step brings the control into view only within itself.
                 ui.scroll_to_rect(step.response.rect, None);
             }

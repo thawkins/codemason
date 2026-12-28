@@ -27,7 +27,7 @@ use codemason_gui::panels::workflow_editor::{
     STEPS_LABEL, UNDO,
 };
 use egui::accesskit::Role;
-use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
@@ -1430,10 +1430,14 @@ impl Rig {
     /// Turns the wheel over the path, far down.
     fn wheel_down(&mut self) {
         let at = self.node_rect(Role::ListBox, PATH_LABEL).left_top() + vec2(50.0, 60.0);
+        self.wheel_down_at(at, 400.0);
+    }
+
+    fn wheel_down_at(&mut self, at: Pos2, by: f32) {
         self.harness.hover_at(at);
         self.harness.event(Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
-            delta: vec2(0.0, -400.0),
+            delta: vec2(0.0, -by),
             phase: egui::TouchPhase::Move,
             source: egui::MouseWheelSource::Wheel,
             modifiers: Modifiers::NONE,
@@ -1507,6 +1511,77 @@ fn what_has_the_focus_is_in_sight_at_1097_by_617() {
 fn what_has_the_focus_is_in_sight_above_an_input() {
     for size in [vec2(1600.0, 580.0), vec2(1366.0, 640.0)] {
         check_a_wide_low_pane(size, true);
+    }
+}
+
+/// Text that moves under the pointer while its button is down is selected by that, and
+/// the next key overwrites it.
+#[test]
+fn a_press_on_an_input_does_not_move_the_pane() {
+    let lines = "first line of it\nsecond line of it\nthird line of it";
+    let (short_field, long_field) = (
+        (Role::TextInput, "hello world"),
+        (Role::MultilineTextInput, lines),
+    );
+    // Lower panes have no room for all of the long field once they are moved.
+    for (size, fields) in [
+        (vec2(1366.0, 700.0), vec![short_field, long_field]),
+        (vec2(1366.0, 640.0), vec![short_field]),
+        (vec2(1097.0, 617.0), vec![short_field]),
+    ] {
+        for (role, value) in fields {
+            // Also a press that is over within one frame.
+            for frames in [5, 0] {
+                let when = format!("{value:?} at {size}, held for {frames} frames");
+                let mut flow = short();
+                flow["inputs"] = json!({ "goal": { "default": value } });
+                let mut rig = dry_run_of(&flow);
+                rig.harness.set_size(size);
+                rig.harness.run_steps(20);
+                // The field comes into sight in its column, and then the pane is moved.
+                let result = rig.node_rect(Role::Button, "done").center();
+                rig.wheel_down_at(result, 400.0);
+                let path = rig.node_rect(Role::ListBox, PATH_LABEL).left_top();
+                rig.wheel_down_at(path + vec2(50.0, 60.0), 40.0);
+                let place = rig.node_rect(role, "goal");
+                assert!(rig.node_rect(Role::ListBox, PATH_LABEL).top() < path.y - 20.0);
+
+                let mut now = rig.harness.ctx.input(|i| i.time) + 2.0;
+                let mut step = |rig: &mut Rig| {
+                    now += 1.0 / 60.0;
+                    rig.harness.input_mut().time = Some(now);
+                    rig.harness.step();
+                };
+                rig.assert_in_sight(role, "goal", &when);
+                let at = pos2(place.left() + 50.0, place.center().y);
+                rig.harness.input_mut().events.push(Event::PointerMoved(at));
+                step(&mut rig);
+                for pressed in [true, false] {
+                    rig.harness.input_mut().events.push(Event::PointerButton {
+                        pos: at,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    });
+                    if pressed {
+                        for _ in 0..frames {
+                            step(&mut rig);
+                        }
+                    }
+                }
+                for _ in 0..30 {
+                    step(&mut rig);
+                }
+                rig.assert_focus(role, "goal", &when);
+                assert_eq!(rig.node_rect(role, "goal"), place, "{when}");
+                rig.harness.input_mut().events.push(Event::Text("X".into()));
+                step(&mut rig);
+                step(&mut rig);
+                let typed = rig.document().dry_run_inputs()["goal"].clone();
+                assert!(typed.contains('X'), "{typed:?}, {when}");
+                assert_eq!(typed.replacen('X', "", 1), value, "{when}");
+            }
+        }
     }
 }
 
