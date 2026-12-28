@@ -4983,7 +4983,7 @@ Three things set the status of a spec task to `completed` in `PLAN.md`: the
 agent's `spec_task_update` tool, the user's `/spec task <spec-id> <task-id>
 completed`, and the `/spec impl` driver, at the end of a turn that finished its
 task. A write into the folder of the active spec (`specs/<id>/`) changes no
-status and leaves `SPEC.md` and `PLAN.md` as they are.
+status: it changes only the file that it names.
 
 ### 10.10d Session Task Tracker Sync
 
