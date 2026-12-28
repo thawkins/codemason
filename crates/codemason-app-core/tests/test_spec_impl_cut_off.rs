@@ -8,6 +8,7 @@
 use std::panic::AssertUnwindSafe;
 
 use codemason_agent::event::{CutOff, Event, FinishReason};
+use codemason_app_core::app::{ConfiguredProvider, MessageOrigin, ProviderSource, QueuedInput};
 use codemason_app_core::session_map::Work;
 use codemason_app_core::status_text::{
     SPEC_RUN_GOES_ON, spec_run_cut_off, spec_run_paused, spec_run_stops_at,
@@ -326,7 +327,7 @@ async fn a_cut_off_spec_run_can_be_continued() {
             "{case}: {plan}"
         );
         assert!(run.app.session.spec_impl_state.is_none(), "{case}");
-        assert_eq!(run.prompts(), 3, "{case}: the group, `go on`, task 3");
+        assert_eq!(run.prompts(), 4, "{case}: the group twice, task 3");
     })
     .await;
 }
@@ -372,4 +373,162 @@ async fn a_task_the_agent_blocked_before_the_cut_stays_blocked() {
         assert_eq!(run.prompts(), 2, "{fault:?}: task 2, `go on`");
     })
     .await;
+}
+
+/// The prompts that `s` was sent, in order: that of a task as the task's id.
+fn sent(run: &Run) -> Vec<String> {
+    let messages = run.view().messages.iter();
+    messages
+        .filter(|m| m.role == Role::User)
+        .map(|m| {
+            let text = m.text_content();
+            // The first task that the prompt names, also of a group.
+            let task = text.strip_prefix("Implement task").and_then(|rest| {
+                rest.find("T-0")
+                    .map(|at| rest[at..].chars().take(5).collect())
+            });
+            task.unwrap_or(text)
+        })
+        .collect()
+}
+
+/// Hands the app every event until `s` was sent `count` prompts. The turns that
+/// are sent once an event ends another one have the fault `then`.
+async fn until_sent(run: &mut Run, count: usize, then: Fault) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+    while run.prompts() < count {
+        let event = tokio::time::timeout_at(deadline, run.bus.recv()).await;
+        let event = event
+            .unwrap_or_else(|_| panic!("prompt {count} is sent: {:?}", sent(run)))
+            .expect("an event");
+        if matches!(event, Event::AgentError { .. } | Event::MessageEnd { .. }) {
+            run.configure(then);
+        }
+        run.app.handle_event(event).await;
+    }
+}
+
+/// One for each way in which a turn does not finish its task: it fails, it is
+/// stopped, it is cut off, its reply is blocked.
+const PAUSES: [Fault; 6] = [
+    Fault::Client,
+    Fault::Remote,
+    Fault::AcpHangs,
+    Fault::Steps,
+    Fault::Length,
+    Fault::Blocked,
+];
+
+/// A run that `fault` has paused, with `queued` waiting since before the pause.
+async fn paused_by(fault: Fault, parallel: bool, queued: Option<&str>) -> Run {
+    let mut run = Box::pin(Run::new(fault, parallel)).await;
+    run.dispatch();
+    if let Some(text) = queued {
+        run.app.session.input_queue.push_back(QueuedInput {
+            text: text.to_string(),
+            image_paths: Vec::new(),
+            origin: MessageOrigin::User,
+        });
+        run.app.configured_provider = Some(ConfiguredProvider {
+            id: "ollama".to_string(),
+            name: "Scripted".to_string(),
+            source: ProviderSource::Database,
+        });
+    }
+    if fault == Fault::AcpHangs {
+        run.stop_while_it_replies().await;
+    } else if queued.is_none() {
+        run.settle().await;
+    }
+    run
+}
+
+/// The answer to a question is no work on the task: the task stays open, its
+/// prompt is sent once more, and only that turn completes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unrelated_turn_completes_no_task_of_a_paused_run() {
+    let cases = PAUSES.into_iter().flat_map(|f| [(f, false), (f, true)]);
+    each(cases, async |&(fault, parallel)| {
+        let mut run = Box::pin(paused_by(fault, parallel, None)).await;
+        let plan = run.plan();
+        let task = sent(&run).remove(0);
+        run.type_go_on().await;
+        until_sent(&mut run, 3, Fault::None).await;
+        assert_eq!(sent(&run), [&task, "go on", &task]);
+        assert_eq!(run.plan(), plan, "nothing is done yet");
+
+        until_sent(&mut run, 4, Fault::None).await;
+        assert_eq!(sent(&run)[3], "T-003");
+        run.settle().await;
+        assert!(run.view().spec_impl_state.is_none(), "it is finished");
+    })
+    .await;
+}
+
+/// The same for a prompt that was queued before the pause. After a stop the
+/// queue waits for the user, who picks `Next`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_prompt_completes_no_task_of_a_paused_run() {
+    each(PAUSES, async |&fault| {
+        let mut run = Box::pin(paused_by(fault, false, Some("why?"))).await;
+        let plan = run.plan();
+        if fault == Fault::AcpHangs {
+            run.configure(Fault::None);
+            run.app.queue_menu_select_next().await;
+        }
+        until_sent(&mut run, 3, Fault::None).await;
+        assert_eq!(sent(&run), ["T-002", "why?", "T-002"]);
+        assert_eq!(run.plan(), plan, "nothing is done yet");
+    })
+    .await;
+}
+
+/// The agent marked the task itself, in the turn after the pause: the run goes
+/// on with the next one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_task_the_agent_completes_after_the_pause_is_not_sent_again() {
+    each(PAUSES, async |&fault| {
+        let mut run = Box::pin(paused_by(fault, false, None)).await;
+        run.type_go_on().await;
+        agent_marks(&run, "completed");
+        until_sent(&mut run, 3, Fault::None).await;
+        assert_eq!(sent(&run), ["T-002", "go on", "T-003"]);
+    })
+    .await;
+}
+
+/// The turn of the prompt that was sent again does not finish the task either:
+/// the run is paused as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_can_pause_again_at_the_same_task() {
+    each([Fault::Remote, Fault::Length], async |&fault| {
+        let mut run = Box::pin(paused_by(fault, false, None)).await;
+        let plan = run.plan();
+        run.type_go_on().await;
+        until_sent(&mut run, 3, fault).await;
+        run.settle().await;
+        run.type_go_on().await;
+        until_sent(&mut run, 5, Fault::None).await;
+        assert_eq!(sent(&run), ["T-002", "go on", "T-002", "go on", "T-002"]);
+        assert_eq!(run.plan(), plan, "nothing is done yet");
+        until_sent(&mut run, 6, Fault::None).await;
+        assert_eq!(sent(&run)[5], "T-003");
+    })
+    .await;
+}
+
+/// A turn can break off after its error, with no end of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_whose_turn_had_no_end_is_paused_too() {
+    let mut run = Box::pin(Run::new(Fault::None, false)).await;
+    let plan = run.plan();
+    let error = Event::AgentError {
+        session_id: "s".to_string(),
+        error: "the disk is full".to_string(),
+    };
+    run.app.handle_event(error).await;
+    run.type_go_on().await;
+    until_sent(&mut run, 2, Fault::None).await;
+    assert_eq!(sent(&run), ["go on", "T-002"]);
+    assert_eq!(run.plan(), plan, "nothing is done yet");
 }

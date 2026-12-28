@@ -149,7 +149,8 @@ async fn notified(log: &std::path::Path) -> String {
 }
 
 /// What `s` was sent after the prompt of its first task, in order. The prompt of
-/// a task is shortened to `task`.
+/// the next task is shortened to `task`, that of the first one, if it is sent
+/// once more, to `again`.
 fn sent(run: &Run) -> Vec<String> {
     let messages = run.view().messages.iter();
     messages
@@ -159,6 +160,8 @@ fn sent(run: &Run) -> Vec<String> {
         .map(|text| {
             if text.contains("T-003") {
                 "task".to_string()
+            } else if text.starts_with("Implement task **T-002**") {
+                "again".to_string()
             } else {
                 text
             }
@@ -281,7 +284,7 @@ async fn wake_ups_go_out_in_order_once_the_run_goes_on() {
         let mut run = Box::pin(paused_with_two(fault)).await;
         run.type_go_on().await;
         Box::pin(settle(&mut run)).await;
-        if sent(&run) != ["go on", "task", "first", "second"] || !queued(&run).is_empty() {
+        if sent(&run) != ["go on", "again", "task", "first", "second"] || !queued(&run).is_empty() {
             wrong.push(format!("{fault:?}: {:?}, {:?}", sent(&run), queued(&run)));
         }
     }
@@ -306,7 +309,7 @@ async fn a_queued_prompt_goes_past_a_waiting_wake_up() {
             run.app.handle_event(event).await;
         }
         Box::pin(settle(&mut run)).await;
-        if sent(&run) != ["go on", "task", "wake"] {
+        if sent(&run) != ["go on", "again", "task", "wake"] {
             wrong.push(format!("{fault:?}: {:?}, {:?}", sent(&run), queued(&run)));
         }
     }
@@ -497,9 +500,9 @@ async fn a_queued_command_that_starts_a_turn_runs_alone() {
         }
         // A skill in a session of its own does not take the paused run up again.
         let rest: &[&str] = if forked {
-            &["later", "task", "wake"]
+            &["later", "again", "task", "wake"]
         } else {
-            &["task", "wake", "later"]
+            &["again", "task", "wake", "later"]
         };
         if sent(&run)[1..] != *rest || !queued(&run).is_empty() {
             wrong.push(format!(

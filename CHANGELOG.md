@@ -120,6 +120,10 @@
   number of steps or by the length of the reply. The run pauses at the task and says why in
   the transcript; a prompt continues it. The HTTP event stream has a new `turn_cut_off`
   event for a turn whose `message_end` does not give that reason.
+- A paused `/spec impl` run no longer takes the next good turn, whatever it was about, for
+  the work on its open task. That turn completes nothing: the run sends the task again after
+  it, and goes on once that turn has ended well. If the agent has marked the task as
+  completed itself, the run goes on with the next one.
 - `/spec impl` no longer marks a task as completed when the reply was blocked by the content
   filter of the provider or refused by an external ACP agent. The run pauses at the task and
   says why, as it does for a turn that was cut off. The `turn_cut_off` event has the new

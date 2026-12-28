@@ -574,7 +574,7 @@ async fn a_failed_spec_run_can_be_continued() {
         assert!(run.app.session.spec_impl_state.is_none(), "{fault:?}");
         let settled = run.app.session.spec_settled.as_ref().expect("settled");
         assert_eq!((settled.done, settled.total), (3, 3), "{fault:?}");
-        assert_eq!(run.prompts(), 3, "{fault:?}: task 2, `go on`, task 3");
+        assert_eq!(run.prompts(), 4, "{fault:?}: task 2 twice, task 3");
     }
 }
 

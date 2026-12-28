@@ -64,7 +64,8 @@ pub const QUEUE_NEXT_KEEPS_SPEC_TURN: &str =
     "queue: only Auto-fix wake-ups are waiting - the spec run goes on";
 
 /// How a paused `/spec impl` run goes on, for the end of its line.
-pub const SPEC_RUN_GOES_ON: &str = "Send a prompt to continue the run.";
+pub const SPEC_RUN_GOES_ON: &str = "Send a prompt to continue the run. After the reply, a task that is still open is sent \
+     again.";
 
 /// A message was sent with no provider set up.
 pub const NO_PROVIDER: &str = "[!] No provider configured - use /provider to set up";

@@ -62,6 +62,22 @@ pub(crate) enum TurnError {
     EndedWithoutFlag,
 }
 
+/// Whether a good end of a turn completes the open task of the `/spec impl` run.
+///
+/// After a turn that did not finish its task, the next one can be about anything
+/// the user asked, so its good end says nothing about the task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpecPause {
+    /// It does: the turn is the one that the run has sent.
+    None,
+    /// An error has ended the turn that the run has sent. Unless its own end still
+    /// says that all went well, this is [`Self::Paused`] from the next start on.
+    ByError,
+    /// It does not: the run sends the task again, which leads back to
+    /// [`Self::None`].
+    Paused,
+}
+
 /// The second turn of `/spec add`: it writes the plan of the spec anew, once the
 /// first turn has added the feature.
 #[derive(Debug)]
@@ -285,6 +301,8 @@ pub struct SessionView {
     /// agent turn ends, the TUI checks the just-run task's status and, if
     /// completed, dispatches the next task's prompt.
     pub spec_impl_state: Option<SpecImplState>,
+    /// Whether that run was paused since it last sent a task.
+    pub(crate) spec_pause: SpecPause,
     /// Currently active spec ID for context injection.
     pub active_spec: Option<String>,
     /// True when autopilot mode is active. Agent continues autonomously until
@@ -643,6 +661,7 @@ impl SessionView {
             pending_reverse_create_folder: None,
             pending_reverse_answer: String::new(),
             spec_impl_state: None,
+            spec_pause: SpecPause::None,
             active_spec: None,
             autopilot_enabled: false,
             autopilot_token_budget: None,
@@ -903,6 +922,7 @@ impl std::fmt::Debug for SessionView {
             .field("failed_message", &self.failed_message)
             .field("cut_off_message", &self.cut_off_message)
             .field("cut_off", &self.cut_off)
+            .field("spec_pause", &self.spec_pause)
             .field("directory", &self.directory)
             .finish_non_exhaustive()
     }

@@ -364,7 +364,8 @@ start an unbounded run. Use `/autopilot on` with no flags when you want a run
 with no time limit. Pressing `Alt+O` again stops the run.
 
 While a `/spec impl` run is paused, autopilot stays on but sends nothing: your next
-prompt continues the run, and autopilot with it. Auto-fix messages wait in the queue
+prompt continues the run, and autopilot with it. The run then sends the task that is
+still open again. Auto-fix messages wait in the queue
 meanwhile, and a prompt of yours goes past them.
 
 The status bar shows an `AUTO` chip while autopilot runs; clicking it runs

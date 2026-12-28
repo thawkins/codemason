@@ -166,11 +166,12 @@ async fn autopilot_goes_on_after_the_user_has_continued_the_run() {
             run.type_go_on().await;
             drive(&mut run).await;
             let sent = sent(&run);
-            let ends: Vec<bool> = [("go on", 1), ("T-003", 2), (CONTINUE, 3)]
+            let ends: Vec<bool> = [("go on", 1), ("T-003", 3), (CONTINUE, 4)]
                 .map(|(text, at)| sent.get(at).is_some_and(|p| p.contains(text)))
                 .to_vec();
             let done = run.view().spec_impl_state.is_none();
-            if sent.len() != 4 || ends.contains(&false) || !done {
+            let again = sent.first() == sent.get(2);
+            if sent.len() != 5 || !again || ends.contains(&false) || !done {
                 wrong.push(format!("{fault:?}, parallel: {parallel}: {sent:#?}"));
             }
         }
@@ -203,10 +204,11 @@ async fn a_queued_prompt_continues_the_run_on_autopilot() {
     }
     drive(&mut run).await;
     let sent = sent(&run);
-    assert_eq!(sent.len(), 4, "{sent:#?}");
+    assert_eq!(sent.len(), 5, "{sent:#?}");
     assert_eq!(sent[1], "go on");
-    assert!(sent[2].contains("T-003"), "{sent:#?}");
-    assert!(sent[3].starts_with(CONTINUE), "{sent:#?}");
+    assert_eq!(sent[2], sent[0], "its task once more");
+    assert!(sent[3].contains("T-003"), "{sent:#?}");
+    assert!(sent[4].starts_with(CONTINUE), "{sent:#?}");
 }
 
 /// The pause neither switches autopilot off nor gives it more time.

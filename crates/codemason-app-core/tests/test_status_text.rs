@@ -547,7 +547,11 @@ fn test_status_text_paused_and_cut_off_runs() {
         QUEUE_NEXT_KEEPS_SPEC_TURN,
         "queue: only Auto-fix wake-ups are waiting - the spec run goes on"
     );
-    assert_eq!(SPEC_RUN_GOES_ON, "Send a prompt to continue the run.");
+    assert_eq!(
+        SPEC_RUN_GOES_ON,
+        "Send a prompt to continue the run. After the reply, a task that is still open is sent \
+         again."
+    );
     assert_eq!(spec_run_paused(&[]), "[warn] Paused: ");
     assert_eq!(
         spec_run_paused(&["T-001", "T-002"]),

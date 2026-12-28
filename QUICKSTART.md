@@ -2270,7 +2270,8 @@ them; `/spec impl` refuses to start while any item is unticked unless given
 
 The `Session map` tab shows how far `/spec impl` has come. A task counts as done
 only when its turn ended well: if the turn failed, was cut off, or its reply was
-blocked or refused, the run pauses at that task until your next prompt. Autopilot
+blocked or refused, the run pauses at that task until your next prompt. That prompt can
+be about anything: once it is answered, the run sends the open task again. Autopilot
 leaves a paused run alone, and Auto-fix messages wait in the queue. When the run
 has ended, `Check coverage` on its card shows the report of `/spec coverage`.
 

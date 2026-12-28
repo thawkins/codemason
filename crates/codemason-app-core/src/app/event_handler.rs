@@ -23,7 +23,7 @@ use crate::app::state::{
 // Helpers
 use crate::app::helpers::{hard_break_lines, short_id, short_session_id, summarise_error};
 use crate::app::session_ops::recover_poisoned;
-use crate::app::session_view::TurnError;
+use crate::app::session_view::{SpecPause, TurnError};
 // The header the transcript recognises a progress message by lives beside its
 // detector, so the writer and the reader of the line cannot drift apart.
 use crate::message_blocks::RESEARCH_PROGRESS_HEADER;
@@ -1660,6 +1660,9 @@ impl App {
         // Every turn reports its start here, whoever sent it.
         self.session.turn_failed = false;
         self.session.turn_error = TurnError::None;
+        if self.session.spec_pause == SpecPause::ByError {
+            self.session.spec_pause = SpecPause::Paused;
+        }
         // Only a turn that autopilot is still driving may clear the
         // completion latch. `agent_complete` switches autopilot off and
         // sets the latch from inside the tool phase, but the loop keeps
@@ -1741,6 +1744,14 @@ impl App {
             reason.cut_off().or(reported.map(|(_, cause)| cause))
         };
         self.session.cut_off = cut_off.is_some();
+        if !next_in_flight {
+            if *reason == FinishReason::Cancelled || failed || cut_off.is_some() {
+                self.session.spec_pause = SpecPause::Paused;
+            } else if self.session.spec_pause == SpecPause::ByError {
+                // The turn has survived the error that it reported.
+                self.session.spec_pause = SpecPause::None;
+            }
+        }
         if *reason == FinishReason::Cancelled {
             self.session.agent_halted = true;
             self.status = "halted - /resume to continue".to_string();
@@ -1818,6 +1829,7 @@ impl App {
         // user can resume manually with `/spec impl`, and when it failed:
         // its task is not done, and the next one would fail the same way.
         // The task of a turn that was cut off is not known to be done either.
+        // The first good turn after any of these sends the task again.
         if self.session.spec_impl_state.is_some() && *reason != FinishReason::Cancelled && !failed {
             match cut_off {
                 Some(cause) => self.report_cut_off_spec_impl(cause).await,
@@ -2456,6 +2468,9 @@ impl App {
 
     /// End the turn that an `AgentError` came in, and let the queue go on.
     pub(super) async fn end_turn_after_error(&mut self) {
+        if self.session.turn_in_flight() && self.session.spec_pause == SpecPause::None {
+            self.session.spec_pause = SpecPause::ByError;
+        }
         // Not for a turn that was sent and has yet to start: it can still start.
         if self.session.cancel_flag.is_none() && self.session.is_processing {
             self.session.turn_error = TurnError::EndedWithoutFlag;
@@ -5113,6 +5128,7 @@ impl App {
         total: usize,
     ) {
         let session_id = self.session.session_id.clone().unwrap_or_default();
+        self.session.spec_pause = SpecPause::None;
 
         // Use the coder agent for implementation.
         let mut agent = self.session.agent_info.clone();
@@ -5182,7 +5198,8 @@ impl App {
         self.append_assistant_text(&format!("From: /spec impl\n\n{paused}{why}. {next}"));
     }
 
-    /// Advance the running spec implementation to its next task.
+    /// Advance the running spec implementation to its next task, or send the
+    /// open one again if the run was paused since it was sent.
     pub fn advance_spec_impl(&mut self) {
         use codemason_specs::SpecManager;
 
@@ -5272,6 +5289,16 @@ impl App {
             return;
         }
 
+        // The turn that ended after a pause was not that of the task.
+        if self.session.spec_pause == SpecPause::Paused && !unfinished.is_empty() {
+            self.push_log_no_agent(
+                LogLevel::Info,
+                format!("spec impl: sending {} again", group_ids.join(", ")),
+            );
+            self.send_spec_group(&state);
+            return;
+        }
+
         // If the agent didn't mark the task as completed itself, do it now
         // so the PLAN.md reflects reality and the run can continue.
         let mut spec = spec;
@@ -5295,31 +5322,11 @@ impl App {
             return;
         }
 
-        // Dispatch the next task's prompt using the original runner so the
-        // rank/total reflect the original execution plan, even as tasks are
-        // completed and filtered out of a rebuilt runner.
         let next_task_id = state
             .task_ids
             .get(next_rank.saturating_sub(1))
             .cloned()
             .unwrap_or_default();
-        let prompt = match state.runner.task_prompt(next_rank) {
-            Some(p) => p,
-            None => {
-                let why = format!("no task at rank {next_rank}");
-                self.end_spec_impl(&state, SpecOutcome::Stopped(why));
-                self.append_assistant_text(&format!(
-                    "From: /spec impl\n\n[warn] No task at rank {} - run stopped.",
-                    next_rank,
-                ));
-                return;
-            }
-        };
-
-        // Update the state's current_rank before dispatching.
-        if let Some(s) = self.session.spec_impl_state.as_mut() {
-            s.current_rank = next_rank;
-        }
         // The run's progress card in the transcript already reports this, so
         // the advance is a log line rather than a message: one card whose bar
         // moves says more than a line of chatter per task.
@@ -5330,8 +5337,30 @@ impl App {
                 current_task_id, last_rank, state.total, next_task_id,
             ),
         );
-        let next_last = next_rank + state.runner.group_len(next_rank).max(1) - 1;
-        self.dispatch_spec_impl_task(prompt, &state.spec_id, next_rank, next_last, state.total);
+        self.send_spec_group(&state);
+    }
+
+    /// Sends the prompt of the task or group at the rank of `run`, and stores
+    /// that rank. Ends the run if there is no such task.
+    ///
+    /// The prompt is made with the original runner so the rank/total reflect the
+    /// original execution plan, even as tasks are completed and filtered out of
+    /// a rebuilt runner.
+    fn send_spec_group(&mut self, run: &crate::app::state::SpecImplState) {
+        let rank = run.current_rank;
+        let Some(prompt) = run.runner.task_prompt(rank) else {
+            let why = format!("no task at rank {rank}");
+            self.end_spec_impl(run, SpecOutcome::Stopped(why));
+            self.append_assistant_text(&format!(
+                "From: /spec impl\n\n[warn] No task at rank {rank} - run stopped.",
+            ));
+            return;
+        };
+        if let Some(live) = self.session.spec_impl_state.as_mut() {
+            live.current_rank = rank;
+        }
+        let last = rank + run.runner.group_len(rank).max(1) - 1;
+        self.dispatch_spec_impl_task(prompt, &run.spec_id, rank, last, run.total);
     }
 
     /// Marks `current_task_id` `Completed` in `spec` for an agent that ended
