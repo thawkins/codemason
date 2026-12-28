@@ -306,3 +306,50 @@ fn test_an_opened_dialog_draws_the_roots_it_was_given() {
         "one root is listed, so the empty state is not drawn"
     );
 }
+
+/// A long path wraps beside its buttons and does not run under them, and a
+/// short one is level with them.
+#[test]
+fn test_a_long_root_stays_clear_of_its_buttons() {
+    let (_runtime, mut harness) = rig();
+    let long = format!("/srv/{}/end", "a-long-folder-name/".repeat(8));
+    let ctx = harness.ctx.clone();
+    for (root, wraps) in [(long.as_str(), true), ("/srv/short", false)] {
+        let allowed_roots = vec![root.to_string()];
+        open(&ctx, DirsSettings { allowed_roots });
+        harness.run();
+        let path = harness.get_by_label(root).rect();
+        let button = harness.get_by_label(TEST).rect();
+        assert!(path.right() <= button.left(), "{path:?} {button:?}");
+        assert_eq!(path.height() > button.height(), wraps, "{path:?}");
+        if !wraps {
+            let off = path.center().y - button.center().y;
+            assert!(off.abs() <= 1.0, "{path:?} {button:?}");
+        }
+    }
+}
+
+/// The dialog names the file that it saves to, which is the `--config` file
+/// when there is one.
+#[test]
+fn test_the_dialog_names_the_file_it_saves_to() {
+    let config = support::scratch_config_target();
+    let file = config.path().display().to_string();
+    let (_runtime, mut harness) = rig();
+    let ctx = harness.ctx.clone();
+    let allowed_roots = vec!["/srv/elsewhere".to_string()];
+    open(&ctx, DirsSettings { allowed_roots });
+    harness.run();
+    let saved = format!("saved in the --config file {file} under");
+    assert!(harness.query_by_label_contains(&saved).is_some());
+
+    harness.get_by_label(REMOVE).click();
+    harness.run();
+    let missing = format!("is not set in the --config file {file}");
+    assert!(harness.query_by_label_contains(&missing).is_some());
+
+    codemason_config::Config::set_config_write_target(None);
+    harness.run();
+    let saved = "saved in the user-global codemason.json under";
+    assert!(harness.query_by_label_contains(saved).is_some());
+}

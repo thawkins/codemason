@@ -6,11 +6,11 @@
 //! runtime directory lists when the dialog opens ([`App::dirs_settings`]). A
 //! root is added from the native folder picker ([`FileIntent::AddRoot`]) and
 //! goes through [`App::add_allowed_root`], which is the same effect as
-//! `/dirs add roots <path> --global`: the folder is written into the
-//! user-global `codemason.json`, the runtime directory lists and the session
+//! `/dirs add roots <path>`: the folder is written into the user-global
+//! `codemason.json` or the `--config` file, the runtime directory lists and the session
 //! processor's config cache are reloaded, and the next folder check accepts it
 //! without a restart. **Remove** goes through [`App::remove_allowed_root`],
-//! taking the folder back out of the user-global file and applying that at once
+//! taking the folder back out of that file and applying that at once
 //! too. **Test** asks [`App::test_allowed_root`] whether the folder exists, is a
 //! directory and is not blocked by an enforced denylist pattern, and shows the
 //! answer under the row. [`refresh`] updates the open dialog's list once a pick
@@ -23,11 +23,12 @@
 //! shell sends no keys to the App.
 //!
 //! Dependencies: `codemason-app-core` (the App, its roots snapshot and root
-//! checks), `egui`, and this crate's Material components and palette.
+//! checks), `codemason-config` (whether there is a `--config` file), `egui`, and this crate's Material components and palette.
 
 use std::collections::HashMap;
 
 use codemason_app_core::app::{App, DirsSettings, RootTest};
+use codemason_config::Config;
 use egui::Id;
 
 use crate::dialogs::{body_height, material_hint, material_modal_closable};
@@ -78,6 +79,14 @@ struct State {
     tested: HashMap<String, RootTest>,
     /// What the last read or add refused with, shown above the cards.
     error: Option<String>,
+}
+
+/// The file that the roots are saved in, as the dialog names it.
+fn saved_in() -> String {
+    Config::config_write_target().map_or_else(
+        || "the user-global codemason.json".to_string(),
+        |file| format!("the --config file {}", file.display()),
+    )
 }
 
 /// The egui memory slot of the dialog's state; present while it is open.
@@ -194,9 +203,11 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) -> bool {
             material_hint(
                 ui,
                 palette,
-                "Folders projects and sessions may open in besides the launch directory. \
-                 Each is saved in the user-global codemason.json under dirs.allowed_roots \
-                 and applies at once.",
+                &format!(
+                    "Folders projects and sessions may open in besides the launch directory. \
+                     Each is saved in {} under dirs.allowed_roots and applies at once.",
+                    saved_in()
+                ),
             );
             ui.add_space(space::MD);
             if let Some(error) = state.error.as_deref() {
@@ -247,9 +258,7 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) -> bool {
                 state.error = None;
             }
             Ok(false) => {
-                state.error = Some(format!(
-                    "`{root}` is not set in the user codemason.json (a project config may supply it)."
-                ));
+                state.error = Some(format!("`{root}` is not set in {}.", saved_in()));
                 state.roots = app.dirs_settings().allowed_roots;
             }
             Err(message) => state.error = Some(message),
@@ -292,23 +301,28 @@ fn root_card(
     let mut remove = false;
     card_frame(CardKind::Outlined, palette).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(root)
-                        .monospace()
-                        .size(text_size::BODY)
-                        .color(rgb(palette.m3.on_surface)),
-                )
-                .wrap(),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                remove = button(ui, palette, ButtonKind::Text, None, REMOVE)
-                    .on_hover_text(format!("Remove {root} from the user roots"))
-                    .clicked();
-                test = button(ui, palette, ButtonKind::Text, None, TEST)
-                    .on_hover_text(format!("Check that nothing blocks {root}"))
-                    .clicked();
+        // The buttons come first, so that a long path wraps in the width that
+        // they leave.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            let remove_button = button(ui, palette, ButtonKind::Text, None, REMOVE)
+                .on_hover_text(format!("Remove {root} from the user roots"));
+            remove = remove_button.clicked();
+            test = button(ui, palette, ButtonKind::Text, None, TEST)
+                .on_hover_text(format!("Check that nothing blocks {root}"))
+                .clicked();
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                // Its first line is level with the buttons.
+                let font = egui::FontId::monospace(text_size::BODY);
+                let line = ui.fonts_mut(|fonts| fonts.row_height(&font));
+                ui.add_space((remove_button.rect.height() - line) / 2.0);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(root)
+                            .font(font)
+                            .color(rgb(palette.m3.on_surface)),
+                    )
+                    .wrap(),
+                );
             });
         });
         if let Some(result) = tested {

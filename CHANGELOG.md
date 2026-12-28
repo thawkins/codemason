@@ -84,6 +84,8 @@
 - Started with `--config <file>`, the app takes the permitted folders from that file.
   `/reload` and the `Dirs` dialog read it again and no longer your user config, so a folder
   you add there works at once. `/bash` and `/dirs` save to it.
+- `Dirs` dialog: a long folder path no longer runs under the `Test` and `Remove` buttons, and
+  with `--config` the dialog names that file as the one it saves to.
 - `/bash` and `/dirs` save to your user config also without `--global`, so what you add
   applies to all projects. It went to the project config, whose lists are ignored for safety,
   and was gone after the next `/reload` or restart.
