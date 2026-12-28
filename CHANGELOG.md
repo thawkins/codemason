@@ -72,6 +72,7 @@
   `Discard all` and `Cancel`, once a workflow in a window has some.
 - The saved panel layout has the new `Session map` tab. An older version of codemason cannot
   read it and starts with the default layout, so going back resets yours.
+- The zoom slider in the status bar goes from 10% to 200%. It started at 50%.
 
 ### Fixed
 

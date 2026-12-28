@@ -32,7 +32,8 @@ use codemason_gui::theme::ThemeApplier;
 use codemason_gui::{SharedShell, Shell};
 use codemason_research::recipe::compare::{CellState, Comparison, Reason, render_report};
 use codemason_types::event::Event;
-use craft_ui::docking::Action;
+use craft_ui::docking::{Action, Node};
+use craft_ui::layout::SplitSize;
 use egui_kittest::Harness;
 
 /// The window's size in points at 100 per cent zoom. README.md shows it at
@@ -224,20 +225,24 @@ fn picture_of(name: &str, shot: Shot, set_up: impl FnOnce(&mut App), is_ready: f
 
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
-    let dock = shot.pane.map(|panel| {
-        let mut layout = default_layout();
+    // The left column is narrower here than by default: at this zoom its tabs
+    // have room enough, and the transcript shows more of itself.
+    let mut layout = default_layout();
+    let Some(Node::Split { size, .. }) = &mut layout.root else {
+        panic!("the left column is split off at the root");
+    };
+    *size = SplitSize::Ratio(0.20);
+    if let Some(panel) = shot.pane {
         layout
             .apply(Action::Activate { panel })
             .expect("the panel in front");
-        let file = scratch.dir().join("gui-layout.json");
-        save_dock(&file, &layout, &HiddenPanes::new()).expect("the layout is saved");
-        file
-    });
-    let dialog = shot.dialog;
-    let mut shell = Shell::new(app).with_sources(events, logs, runtime.handle().clone());
-    if let Some(file) = dock {
-        shell = shell.with_layout_file(file);
     }
+    let layout_file = scratch.dir().join("gui-layout.json");
+    save_dock(&layout_file, &layout, &HiddenPanes::new()).expect("the layout is saved");
+    let dialog = shot.dialog;
+    let shell = Shell::new(app)
+        .with_sources(events, logs, runtime.handle().clone())
+        .with_layout_file(layout_file);
     let about = name == "about";
     let mut harness = Harness::builder()
         // At the zoom the window shows this many points, and the picture the
