@@ -12,8 +12,9 @@
 //!   stream-error classification.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1043,18 +1044,46 @@ fn fallback_global_config() -> codemason_config::Config {
     }
     match codemason_config::Config::load_file(&path) {
         Ok(overlay) => {
+            config_loaded(&path);
             let base = codemason_config::Config::default();
             codemason_config::Config::merge(base, overlay)
         }
         Err(e) => {
-            tracing::warn!(
-                error = %e,
-                path = %path.display(),
-                "user-global config failed to load; using built-in defaults"
-            );
+            let message = "user-global config failed to load; using built-in defaults";
+            config_broken(&path, &e, message);
             codemason_config::Config::default()
         }
     }
+}
+
+/// Names the config of the folder the process was launched in, in the log.
+const LAUNCH_CONFIG: &str = "launch folder";
+
+const CONFIG_LOAD_FAILED: &str = "config load failed; using user-global config only";
+
+/// The configs whose last load failed, by their file or folder, each with its
+/// error. One for the process, as its log is.
+static BROKEN_CONFIGS: LazyLock<parking_lot::Mutex<HashMap<PathBuf, String>>> =
+    LazyLock::new(parking_lot::Mutex::default);
+
+/// Logs that the config of `place` cannot be loaded, as `message`. A config is
+/// read again and again, for some views and the scheduled jobs twice a minute,
+/// so the same `error` is a warning only the first time.
+fn config_broken(place: &Path, error: &anyhow::Error, message: &str) {
+    let text = format!("{error:#}");
+    let known = BROKEN_CONFIGS
+        .lock()
+        .insert(place.to_path_buf(), text.clone());
+    if known.as_ref() == Some(&text) {
+        tracing::debug!(%error, place = %place.display(), "{message}");
+    } else {
+        tracing::warn!(%error, place = %place.display(), "{message}");
+    }
+}
+
+/// Notes that the config of `place` was loaded: if it breaks again, that is news.
+fn config_loaded(place: &Path) {
+    BROKEN_CONFIGS.lock().remove(place);
 }
 
 impl SessionProcessor {
@@ -2655,12 +2684,12 @@ impl SessionProcessor {
         // codemason.json must not drop the user's global deny rules and hooks,
         // so the fallback is the user-global config alone rather than defaults.
         let (cfg, load_error) = match codemason_config::Config::load() {
-            Ok(cfg) => (cfg, None),
+            Ok(cfg) => {
+                config_loaded(Path::new(LAUNCH_CONFIG));
+                (cfg, None)
+            }
             Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    "config load failed; using user-global config only"
-                );
+                config_broken(Path::new(LAUNCH_CONFIG), &e, CONFIG_LOAD_FAILED);
                 (fallback_global_config(), Some(format!("{e:#}")))
             }
         };
@@ -3122,13 +3151,12 @@ impl SessionProcessor {
             return self.load_config_cached();
         }
         match codemason_config::Config::load_for(directory) {
-            Ok(cfg) => Arc::new(cfg),
+            Ok(cfg) => {
+                config_loaded(directory);
+                Arc::new(cfg)
+            }
             Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    directory = %directory.display(),
-                    "config load failed; using user-global config only"
-                );
+                config_broken(directory, &e, CONFIG_LOAD_FAILED);
                 Arc::new(fallback_global_config())
             }
         }

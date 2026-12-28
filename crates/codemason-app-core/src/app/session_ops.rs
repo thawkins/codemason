@@ -4431,7 +4431,7 @@ impl App {
             // FR-027: the agent is already stopped, so the row resumes the
             // interrupted work instead of halting.
             if !self.session.agent_halted {
-                self.status = "Nothing to resume - agent was not halted".to_string();
+                self.status = crate::status_text::NOTHING_TO_RESUME.to_string();
             } else if !self.dispatch_resume_continuation() {
                 self.status = "No active session".to_string();
             }

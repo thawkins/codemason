@@ -1240,6 +1240,7 @@ async fn run_default_mode(cli: &Cli, ctx: CommandContext<'_>) -> Result<()> {
             ctx.gui_log_rx,
             ctx.db_path.clone(),
             &ctx.config,
+            cli.config.is_some(),
             ctx.startup,
             ctx.gui_launcher,
         )
@@ -1334,6 +1335,7 @@ async fn run_session_command(
                 ctx.gui_log_rx,
                 ctx.db_path.clone(),
                 &ctx.config,
+                cli.config.is_some(),
                 ctx.startup,
                 ctx.gui_launcher,
             )
@@ -1641,6 +1643,10 @@ fn load_startup_config(cli: &Cli) -> Result<Config> {
         // user-global `codemason.json` is never read in `--config` mode and a write
         // there would never round-trip (the "/yolo does not persist" report).
         codemason_config::Config::set_config_write_target(Some(path.clone()));
+        // As a loaded config file has it, so that the app can name the file.
+        if let Some(scheduled) = parsed.scheduled.as_mut() {
+            scheduled.file = std::path::absolute(&path).ok();
+        }
         parsed.config_paths.push(path);
         parsed
     } else {
@@ -2214,9 +2220,17 @@ async fn launch_gui(
     gui_log_rx: Option<codemason_app_core::log_channel::TuiLogReceiver>,
     db_path: PathBuf,
     config: &tokio::sync::RwLock<Config>,
+    is_explicit_config: bool,
     timings: StartupTimings,
     launcher: codemason_gui::GuiLauncher,
 ) -> Result<()> {
+    let (config_paths, scheduled) = {
+        let config = config.read().await;
+        // The app reads the config files again when they change, but never the
+        // one that `--config` names.
+        let scheduled = is_explicit_config.then(|| service_config(&config));
+        (config.config_paths.clone(), scheduled)
+    };
     // `run_gui`'s future is large; box it so it is heap-allocated
     // rather than inlined into this caller's future
     // (clippy::large_futures).
@@ -2230,7 +2244,8 @@ async fn launch_gui(
         startup,
         log_rx: gui_log_rx.unwrap_or_else(|| tui_log_channel(1).1),
         db_path,
-        config_paths: config.read().await.config_paths.clone(),
+        config_paths,
+        scheduled,
         timings,
         launcher,
     }))

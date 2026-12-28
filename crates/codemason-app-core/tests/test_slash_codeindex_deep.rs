@@ -18,6 +18,7 @@
 use std::sync::Arc;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use codemason_codeindex::CodeIndex;
 use codemason_codeindex::types::CodeIndexConfig;
 
@@ -49,6 +50,9 @@ fn project_app() -> (
     (guard, env, temp, app)
 }
 
+/// The symbols of `src/lib.rs`: two functions, the struct and its field.
+const SYMBOLS: usize = 4;
+
 /// Attach an in-memory index built from a temp copy of the project, so the
 /// graph queries run against real derived edges.
 fn attach_indexed(app: &mut App, dir: &std::path::Path) -> Arc<CodeIndex> {
@@ -75,7 +79,7 @@ async fn on_creates_index_and_saves_config() {
     let (_g, _e, _t, mut app) = project_app();
     app.code_index = None;
     app.execute_slash_command("/codeindex on").await;
-    assert_eq!(app.status, "codeindex: on");
+    assert_eq!(app.status, status_text::CODEINDEX_ON);
     assert!(app.code_index.is_some(), "index must be attached");
     assert!(app.code_index_enabled);
     let text = last_message(&app);
@@ -87,7 +91,7 @@ async fn on_when_already_active_reports_active() {
     let (_g, _e, temp, mut app) = project_app();
     attach_indexed(&mut app, temp.path());
     app.execute_slash_command("/codeindex on").await;
-    assert_eq!(app.status, "codeindex: on");
+    assert_eq!(app.status, status_text::CODEINDEX_ON);
     let text = last_message(&app);
     assert!(text.contains("already active"), "text: {text}");
 }
@@ -97,7 +101,7 @@ async fn off_when_active_deactivates() {
     let (_g, _e, temp, mut app) = project_app();
     attach_indexed(&mut app, temp.path());
     app.execute_slash_command("/codeindex off").await;
-    assert_eq!(app.status, "codeindex: off");
+    assert_eq!(app.status, status_text::CODEINDEX_OFF);
     assert!(app.code_index.is_none(), "index must be dropped");
     assert!(!app.code_index_enabled);
     assert!(last_message(&app).contains("disabled and deactivated"));
@@ -108,7 +112,7 @@ async fn off_when_inactive_reports_not_active() {
     let (_g, _e, _t, mut app) = project_app();
     app.code_index = None;
     app.execute_slash_command("/codeindex off").await;
-    assert_eq!(app.status, "codeindex: off");
+    assert_eq!(app.status, status_text::CODEINDEX_OFF);
     assert!(last_message(&app).contains("was not currently active"));
 }
 
@@ -121,11 +125,7 @@ async fn reindex_with_index_starts_background_run() {
     let (_g, _e, temp, mut app) = project_app();
     attach_indexed(&mut app, temp.path());
     app.execute_slash_command("/codeindex reindex").await;
-    assert!(
-        app.status.starts_with("[wait] codeindex: reindexing"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::CODEINDEX_REINDEXING);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -133,11 +133,7 @@ async fn graph_build_with_index_starts_background_run() {
     let (_g, _e, temp, mut app) = project_app();
     attach_indexed(&mut app, temp.path());
     app.execute_slash_command("/codeindex graph build").await;
-    assert!(
-        app.status.starts_with("[wait] codeindex: building graph"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::CODEINDEX_BUILDING_GRAPH);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -146,11 +142,9 @@ async fn graph_lang_with_language_and_index() {
     attach_indexed(&mut app, temp.path());
     app.execute_slash_command("/codeindex graph lang rust")
         .await;
-    assert!(
-        app.status
-            .starts_with("[wait] codeindex: building graph (rust)"),
-        "got {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::codeindex_building_graph_for("rust")
     );
 }
 
@@ -159,15 +153,11 @@ async fn rebuild_with_index_reports_count() {
     let (_g, _e, temp, mut app) = project_app();
     attach_indexed(&mut app, temp.path());
     app.execute_slash_command("/codeindex rebuild").await;
-    assert!(
-        app.status.starts_with("codeindex: FTS rebuilt"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::codeindex_fts_rebuilt(SYMBOLS));
 }
 
 // ---------------------------------------------------------------------------
-// graph queries on an indexed (still empty-graph) tree
+// graph queries on an indexed tree
 // ---------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -175,21 +165,25 @@ async fn godnodes_and_friends_report_on_indexed_tree() {
     let (_g, _e, temp, mut app) = project_app();
     attach_indexed(&mut app, temp.path());
 
-    // Every graph query must answer with a codeindex: status and a message;
-    // whether it reports real nodes or the empty-graph guard depends on how
-    // many edges the derivation produced for this one-file tree.
-    for cmd in [
-        "/codeindex godnodes",
-        "/codeindex explain add_one",
-        "/codeindex path add_one helper",
-        "/codeindex communities",
+    // Indexing the file links `add_one` to the `helper` it calls, so every
+    // graph query has an answer.
+    for (cmd, status) in [
+        ("/codeindex godnodes", status_text::codeindex_godnodes(2)),
+        (
+            "/codeindex explain add_one",
+            status_text::CODEINDEX_EXPLAIN.to_string(),
+        ),
+        (
+            "/codeindex path add_one helper",
+            status_text::CODEINDEX_PATH.to_string(),
+        ),
+        (
+            "/codeindex communities",
+            status_text::codeindex_communities(1),
+        ),
     ] {
         app.execute_slash_command(cmd).await;
-        assert!(
-            app.status.starts_with("codeindex: "),
-            "{cmd} -> {}",
-            app.status
-        );
+        assert_eq!(app.status, status, "{cmd}");
         assert_ne!(last_message(&app), "", "{cmd} produced no message");
     }
 }
@@ -199,7 +193,10 @@ async fn show_with_active_index_renders_statistics() {
     let (_g, _e, temp, mut app) = project_app();
     attach_indexed(&mut app, temp.path());
     app.execute_slash_command("/codeindex show").await;
-    assert!(app.status.starts_with("codeindex:"), "got {}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::codeindex_shown(1, SYMBOLS, SYMBOLS)
+    );
     let text = last_message(&app);
     assert!(text.contains("Files indexed"), "text: {text}");
 }
@@ -210,13 +207,14 @@ async fn show_with_active_index_renders_statistics() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn skillgen_writes_graphify_skill() {
-    let (_g, _e, _t, mut app) = project_app();
+    let (_g, _e, temp, mut app) = project_app();
     app.execute_slash_command("/codeindex skillgen").await;
-    assert!(
-        app.status.starts_with("codeindex: skillgen") || app.status == "codeindex: skillgen failed",
-        "got {}",
-        app.status
-    );
+    let skill = temp.path().join(".config/codemason/skills/graphify");
+    assert!(skill.join("SKILL.md").is_file());
+    let references = std::fs::read_dir(skill.join("references"))
+        .expect("the references of the skill")
+        .count();
+    assert_eq!(app.status, status_text::codeindex_skillgen(1 + references));
     let text = last_message(&app);
     assert!(text.contains("graphify"), "text: {text}");
 }
@@ -229,14 +227,15 @@ async fn skillgen_writes_graphify_skill() {
 async fn router_on_off_and_status() {
     let (_g, _e, _t, mut app) = project_app();
     app.execute_slash_command("/router on").await;
-    assert!(app.status.starts_with("router:"), "got {}", app.status);
+    assert_eq!(app.status, status_text::ROUTER_ON);
     assert!(app.router_enabled, "router must be enabled");
 
     app.execute_slash_command("/router status").await;
-    assert_eq!(app.status, "router: status");
+    assert_eq!(app.status, status_text::ROUTER_STATUS);
     assert!(last_message(&app).contains("Router status:"));
 
     app.execute_slash_command("/router off").await;
+    assert_eq!(app.status, status_text::ROUTER_OFF);
     assert!(!app.router_enabled, "router must be disabled");
 }
 
@@ -244,7 +243,7 @@ async fn router_on_off_and_status() {
 async fn router_reload_reports_outcome() {
     let (_g, _e, _t, mut app) = project_app();
     app.execute_slash_command("/router reload").await;
-    assert!(app.status.starts_with("router:"), "got {}", app.status);
+    assert_eq!(app.status, status_text::ROUTER_NO_CONFIG);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -252,15 +251,15 @@ async fn router_tiers_weights_boundaries_render_tables() {
     let (_g, _e, _t, mut app) = project_app();
 
     app.execute_slash_command("/router tiers").await;
-    assert_eq!(app.status, "router: tiers");
+    assert_eq!(app.status, status_text::ROUTER_TIERS);
     assert!(last_message(&app).contains("Tier"));
 
     app.execute_slash_command("/router weights").await;
-    assert_eq!(app.status, "router: weights");
+    assert_eq!(app.status, status_text::ROUTER_WEIGHTS);
     assert!(last_message(&app).contains("Weight"));
 
     app.execute_slash_command("/router boundaries").await;
-    assert_eq!(app.status, "router: boundaries");
+    assert_eq!(app.status, status_text::ROUTER_BOUNDARIES);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -268,11 +267,8 @@ async fn router_test_classifies_a_prompt() {
     let (_g, _e, _t, mut app) = project_app();
     app.execute_slash_command("/router test summarise the release notes")
         .await;
-    assert!(
-        app.status.starts_with("router: test ->"),
-        "got {}",
-        app.status
-    );
+    let tier = app.session.router_current_tier.clone().expect("a tier");
+    assert_eq!(app.status, status_text::router_tested(tier));
     assert!(last_message(&app).contains("composite"));
 }
 
@@ -280,7 +276,7 @@ async fn router_test_classifies_a_prompt() {
 async fn router_unknown_subcommand_warns() {
     let (_g, _e, _t, mut app) = project_app();
     app.execute_slash_command("/router frobnicate").await;
-    assert_eq!(app.status, "router: unknown");
+    assert_eq!(app.status, status_text::ROUTER_UNKNOWN);
 }
 
 // ---------------------------------------------------------------------------
@@ -292,19 +288,19 @@ async fn mouse_on_off_and_state() {
     let (_g, _e, _t, mut app) = project_app();
 
     app.execute_slash_command("/mouse on").await;
-    assert_eq!(app.status, "mouse: enabled");
+    assert_eq!(app.status, status_text::mouse_state(true));
     assert!(app.mouse_enabled);
 
     app.execute_slash_command("/mouse off").await;
-    assert_eq!(app.status, "mouse: disabled (keyboard-only mode)");
+    assert_eq!(app.status, status_text::MOUSE_OFF);
     assert!(!app.mouse_enabled);
 
     // A bare `/mouse` reports the current state.
     app.execute_slash_command("/mouse").await;
-    assert_eq!(app.status, "mouse: disabled");
+    assert_eq!(app.status, status_text::mouse_state(false));
 
     app.execute_slash_command("/mouse help").await;
-    assert_eq!(app.status, "mouse: help");
+    assert_eq!(app.status, status_text::MOUSE_HELP);
 }
 
 // ---------------------------------------------------------------------------
@@ -316,14 +312,14 @@ async fn websearch_help_and_usage() {
     let (_g, _e, _t, mut app) = project_app();
 
     app.execute_slash_command("/websearch help").await;
-    assert_eq!(app.status, "websearch: help");
+    assert_eq!(app.status, status_text::WEBSEARCH_HELP);
 
     // `search` without a query is a usage error, not a network call.
     app.execute_slash_command("/websearch search").await;
-    assert_eq!(app.status, "websearch: search needs a query");
+    assert_eq!(app.status, status_text::WEBSEARCH_NEEDS_QUERY);
 
     app.execute_slash_command("/websearch frobnicate").await;
-    assert_eq!(app.status, "websearch: unknown");
+    assert_eq!(app.status, status_text::WEBSEARCH_UNKNOWN);
 }
 
 // ---------------------------------------------------------------------------

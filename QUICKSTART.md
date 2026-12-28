@@ -2871,7 +2871,8 @@ cdmn scheduled run nightly   # run it to its end and print the reply
 ```
 
 `cdmn scheduled run` exits with 0 on success, 1 when the run failed or could not
-start, and 2 for an unknown id or one that two jobs share. See
+start, and 2 for an unknown id or one that two jobs share. Started with
+`--config <file>`, the app and `cdmn scheduled` use the config jobs of that file. See
 [the `/scheduled` page](docs/howtos/slashcommands/scheduled.md) for all the rules.
 
 ### The Scheduled Dialog

@@ -98,7 +98,7 @@ path = "tests/all.rs"
 ```rust
 // crates/<crate>/tests/all.rs
 #[path = "test_activity_event.rs"] mod test_activity_event;
-#[path = "test_automation_run.rs"] mod test_automation_run;
+#[path = "test_scheduled_engine.rs"] mod test_scheduled_engine;
 // ... one `#[path = ...] mod ...;` line per former top-level test file
 ```
 

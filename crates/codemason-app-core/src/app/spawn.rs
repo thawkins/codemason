@@ -44,7 +44,7 @@ impl App {
                  Use `/cancel <id-prefix>` or its Delete icon in the Sessions pane to stop it. \
                  Example: `/spawn general Summarise the src/ directory layout`.",
             );
-            self.status = "spawn: help".to_string();
+            self.status = crate::status_text::SPAWN_HELP.to_string();
             return;
         }
 
@@ -52,7 +52,7 @@ impl App {
             self.append_assistant_text(
                 "From: /spawn\nUsage: `/spawn <agent> <prompt...>` - see `/spawn help`.",
             );
-            self.status = "spawn: usage".to_string();
+            self.status = crate::status_text::SPAWN_USAGE.to_string();
             return;
         };
         let agent_name = agent_name.trim();
@@ -62,7 +62,7 @@ impl App {
             self.append_assistant_text(
                 "From: /spawn\nUsage: `/spawn <agent> <prompt...>` - the prompt must not be empty.",
             );
-            self.status = "spawn: usage".to_string();
+            self.status = crate::status_text::SPAWN_USAGE.to_string();
             return;
         }
 
@@ -79,7 +79,7 @@ impl App {
                 } else {
                     available.join(", ")
                 };
-                self.status = format!("spawn: unknown agent '{agent_name}'");
+                self.status = crate::status_text::spawn_unknown_agent(agent_name);
                 self.push_log_no_agent(
                     LogLevel::Warn,
                     format!("spawn: unknown agent '{agent_name}' - available: {list}"),

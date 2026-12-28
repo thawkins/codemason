@@ -255,6 +255,291 @@ pub const GITHUB_HELP: &str = "github: help";
 /// `/gitlab help` ran.
 pub const GITLAB_HELP: &str = "gitlab: help";
 
+/// `/codeindex help` ran.
+pub const CODEINDEX_HELP: &str = "codeindex: help";
+
+/// The code index is on, and that is saved.
+pub const CODEINDEX_ON: &str = "codeindex: on";
+
+/// The code index is off, and that is saved.
+pub const CODEINDEX_OFF: &str = "codeindex: off";
+
+/// A `/codeindex` command that needs the index was used without one.
+pub const CODEINDEX_NOT_ACTIVE: &str = "codeindex: not active";
+
+/// `/codeindex reindex` started.
+pub const CODEINDEX_REINDEXING: &str = "[wait] codeindex: reindexing...";
+
+/// `/codeindex graph build` started.
+pub const CODEINDEX_BUILDING_GRAPH: &str = "[wait] codeindex: building graph...";
+
+/// `/codeindex graph lang` lacks its language.
+pub const CODEINDEX_GRAPH_LANG_USAGE: &str = "codeindex: graph lang (usage)";
+
+/// `/codeindex godnodes` found no graph.
+pub const CODEINDEX_GODNODES_EMPTY: &str = "codeindex: godnodes (empty graph)";
+
+/// `/codeindex explain` lacks its symbol.
+pub const CODEINDEX_EXPLAIN_USAGE: &str = "codeindex: explain (usage)";
+
+/// `/codeindex explain` found no graph.
+pub const CODEINDEX_EXPLAIN_EMPTY: &str = "codeindex: explain (empty graph)";
+
+/// `/codeindex explain` described a symbol.
+pub const CODEINDEX_EXPLAIN: &str = "codeindex: explain";
+
+/// `/codeindex path` lacks a symbol.
+pub const CODEINDEX_PATH_USAGE: &str = "codeindex: path (usage)";
+
+/// `/codeindex path` found no graph.
+pub const CODEINDEX_PATH_EMPTY: &str = "codeindex: path (empty graph)";
+
+/// `/codeindex path` found a path.
+pub const CODEINDEX_PATH: &str = "codeindex: path";
+
+/// `/codeindex communities` found no graph.
+pub const CODEINDEX_COMMUNITIES_EMPTY: &str = "codeindex: communities (empty graph)";
+
+/// `/router on` ran.
+pub const ROUTER_ON: &str = "router: on";
+
+/// `/router off` ran.
+pub const ROUTER_OFF: &str = "router: off";
+
+/// `/router status` ran.
+pub const ROUTER_STATUS: &str = "router: status";
+
+/// `/router reload` found no settings of the router.
+pub const ROUTER_NO_CONFIG: &str = "router: no config";
+
+/// `/router tiers` ran.
+pub const ROUTER_TIERS: &str = "router: tiers";
+
+/// `/router weights` ran.
+pub const ROUTER_WEIGHTS: &str = "router: weights";
+
+/// `/router boundaries` ran.
+pub const ROUTER_BOUNDARIES: &str = "router: boundaries";
+
+/// `/router` got a sub-command it does not have.
+pub const ROUTER_UNKNOWN: &str = "router: unknown";
+
+/// `/mouse help` ran.
+pub const MOUSE_HELP: &str = "mouse: help";
+
+/// `/mouse off` ran.
+pub const MOUSE_OFF: &str = "mouse: disabled (keyboard-only mode)";
+
+/// `/websearch help` ran.
+pub const WEBSEARCH_HELP: &str = "websearch: help";
+
+/// `/websearch search` lacks its query.
+pub const WEBSEARCH_NEEDS_QUERY: &str = "websearch: search needs a query";
+
+/// `/websearch show` ran.
+pub const WEBSEARCH_STATUS_SHOWN: &str = "websearch: status shown";
+
+/// `/websearch` got a sub-command it does not have.
+pub const WEBSEARCH_UNKNOWN: &str = "websearch: unknown";
+
+/// `/init help` ran.
+pub const INIT_HELP: &str = "init: help";
+
+/// `/init config` wrote the configuration.
+pub const INIT_CONFIG_CREATED: &str = "init config: created";
+
+/// `/init config` was refused, because there is a configuration.
+pub const INIT_CONFIG_EXISTS: &str = "init config: already exists";
+
+/// `/editlog help` ran.
+pub const EDITLOG_HELP: &str = "editlog: help";
+
+/// `/editlog on` ran.
+pub const EDITLOG_ENABLED: &str = "editlog: enabled";
+
+/// `/editlog off` ran.
+pub const EDITLOG_DISABLED: &str = "editlog: disabled";
+
+/// `/editlog show` or `/editlog analyse` found no log.
+pub const EDITLOG_NO_LOGS: &str = "editlog: no logs";
+
+/// `/editlog clear` ran.
+pub const EDITLOG_CLEARED: &str = "editlog: cleared";
+
+/// `/editlog` got a sub-command it does not have.
+pub const EDITLOG_USAGE: &str = "editlog: usage";
+
+/// `/alog help` ran.
+pub const ALOG_HELP: &str = "alog: help";
+
+/// `/alog config` ran.
+pub const ALOG_CONFIG: &str = "alog: config";
+
+/// `/alog list` ran.
+pub const ALOG_LIST: &str = "alog: list";
+
+/// `/alog status` ran.
+pub const ALOG_STATUS: &str = "alog: status";
+
+/// An `/alog` command failed; its message says why.
+pub const ALOG_ERROR: &str = "alog: error";
+
+/// `/alog` got a sub-command it does not have.
+pub const ALOG_USAGE: &str = "alog: usage";
+
+/// `/security help` ran.
+pub const SECURITY_HELP: &str = "security: help";
+
+/// `/security status` ran.
+pub const SECURITY_STATUS: &str = "security: status";
+
+/// `/security` got a sub-command it does not have.
+pub const SECURITY_USAGE: &str = "security: usage";
+
+/// `/about` ran.
+pub const ABOUT: &str = "about";
+
+/// `/agents` ran.
+pub const AGENTS: &str = "agents";
+
+/// `/context help` ran.
+pub const CONTEXT_HELP: &str = "context: help";
+
+/// `/context refresh` ran.
+pub const CONTEXT_REFRESHED: &str = "context refreshed";
+
+/// `/mode help` ran.
+pub const MODE_HELP: &str = "mode: help";
+
+/// No role mode is active any more.
+pub const MODE_NORMAL: &str = "mode: normal";
+
+/// `/yolo help` ran.
+pub const YOLO_HELP: &str = "yolo: help";
+
+/// `/clear` ran.
+pub const MESSAGES_CLEARED: &str = "messages cleared";
+
+/// `/clip` found an empty message window.
+pub const CLIP_NOTHING: &str = "clip: nothing to copy";
+
+/// `/cost` found no request to report on.
+pub const COST_UNAVAILABLE: &str = "cost unavailable";
+
+/// `/startup` ran.
+pub const STARTUP_SHOWN: &str = "startup: timings shown";
+
+/// `/startup` found no timings.
+pub const STARTUP_UNAVAILABLE: &str = "startup: unavailable";
+
+/// `/history help` ran.
+pub const HISTORY_HELP: &str = "history: help";
+
+/// `/toolchain help` ran.
+pub const TOOLCHAIN_HELP: &str = "toolchain: help";
+
+/// `/toolchain list` ran.
+pub const TOOLCHAIN_LIST: &str = "toolchain: list";
+
+/// `/toolchain` got a sub-command it does not have.
+pub const TOOLCHAIN_USAGE: &str = "toolchain: usage";
+
+/// `/prompt help` ran.
+pub const PROMPT_HELP: &str = "prompt: help";
+
+/// `/skills help` ran.
+pub const SKILLS_HELP: &str = "skills: help";
+
+/// `/blueprints help` ran.
+pub const BLUEPRINTS_HELP: &str = "blueprints: help";
+
+/// `/blueprints list` ran.
+pub const BLUEPRINTS_LIST: &str = "blueprints: list";
+
+/// `/template help` ran.
+pub const TEMPLATE_HELP: &str = "template: help";
+
+/// `/template` listed the templates.
+pub const TEMPLATE_LISTED: &str = "template: listed";
+
+/// `/goal clear` ran.
+pub const GOAL_CLEARED: &str = "goal: cleared";
+
+/// `/goal show` found no goal.
+pub const GOAL_NONE: &str = "goal: none";
+
+/// `/goal test` found no goal.
+pub const GOAL_TEST_NONE: &str = "goal: test (none)";
+
+/// `/resume help` ran.
+pub const RESUME_HELP: &str = "resume: help";
+
+/// A resume was asked for, but no turn was halted.
+pub const NOTHING_TO_RESUME: &str = "Nothing to resume - agent was not halted";
+
+/// `/reload help` ran.
+pub const RELOAD_HELP: &str = "reload: help";
+
+/// `/tools help` ran.
+pub const TOOLS_HELP: &str = "tools help";
+
+/// `/tools` listed the tools.
+pub const TOOLS: &str = "tools";
+
+/// `/tools` got arguments it cannot use.
+pub const TOOLS_ERROR: &str = "tools error";
+
+/// `/tools lazy` set the loading mode.
+pub const TOOLS_LAZY: &str = "tools lazy";
+
+/// `/tools lazy help` ran.
+pub const TOOLS_LAZY_HELP: &str = "tools lazy help";
+
+/// `/tools lazy show` ran.
+pub const TOOLS_LAZY_SHOW: &str = "tools lazy show";
+
+/// `/tools lazy` got arguments it cannot use.
+pub const TOOLS_LAZY_ERROR: &str = "tools lazy error";
+
+/// `/thinking` reported the level.
+pub const THINKING: &str = "thinking";
+
+/// `/thinking` got a level it does not have.
+pub const THINKING_USAGE: &str = "Usage: /thinking [auto|off|low|medium|high]";
+
+/// `/plan help` ran.
+pub const PLAN_HELP: &str = "plan: help";
+
+/// `/plan` lacks its task.
+pub const PLAN_USAGE: &str = "plan: usage";
+
+/// `/autopilot help` ran.
+pub const AUTOPILOT_HELP: &str = "autopilot: help";
+
+/// `/autopilot on` got an argument it cannot use.
+pub const AUTOPILOT_INVALID_ARGUMENT: &str = "autopilot: invalid argument";
+
+/// `/memory clear` waits for an answer.
+pub const MEMORY_CLEAR_CONFIRM: &str = "confirm clearing memory";
+
+/// `/spawn help` ran.
+pub const SPAWN_HELP: &str = "spawn: help";
+
+/// `/spawn` lacks its agent or prompt.
+pub const SPAWN_USAGE: &str = "spawn: usage";
+
+/// `/log help` ran.
+pub const LOG_HELP: &str = "log: help";
+
+/// `/log` got a sub-command it does not have.
+pub const LOG_USAGE: &str = "log: usage";
+
+/// `/queue help` ran.
+pub const QUEUE_HELP: &str = "queue: help";
+
+/// `/queue` got a sub-command it does not have.
+pub const QUEUE_UNKNOWN: &str = "queue: unknown";
+
 /// "enabled" or "disabled".
 const fn on_off(enabled: bool) -> &'static str {
     if enabled { "enabled" } else { "disabled" }
@@ -742,4 +1027,128 @@ pub fn no_task_matching(prefix: &str) -> String {
 #[must_use]
 pub fn service_not_started(service: &str) -> String {
     format!("{service} {SERVICE_NOT_STARTED}")
+}
+
+/// `/codeindex show` ran without an index; `enabled` is the setting.
+#[must_use]
+pub fn codeindex_state(enabled: bool) -> String {
+    format!("codeindex: {}", on_off(enabled))
+}
+
+/// `/codeindex show` ran for an index of `files`, `symbols` and search `docs`.
+#[must_use]
+pub fn codeindex_shown(
+    files: impl std::fmt::Display,
+    symbols: impl std::fmt::Display,
+    docs: impl std::fmt::Display,
+) -> String {
+    format!("codeindex: {files} files, {symbols} symbols, {docs} FTS docs")
+}
+
+/// `/codeindex lang` listed `count` languages.
+#[must_use]
+pub fn codeindex_languages(count: usize) -> String {
+    format!("codeindex: {count} languages supported")
+}
+
+/// `/codeindex graph lang` started for the language `lang`.
+#[must_use]
+pub fn codeindex_building_graph_for(lang: &str) -> String {
+    format!("[wait] codeindex: building graph ({lang})...")
+}
+
+/// `/codeindex rebuild` put `docs` documents into the search index.
+#[must_use]
+pub fn codeindex_fts_rebuilt(docs: impl std::fmt::Display) -> String {
+    format!("codeindex: FTS rebuilt ({docs} docs)")
+}
+
+/// `/codeindex skillgen` wrote `files` files.
+#[must_use]
+pub fn codeindex_skillgen(files: impl std::fmt::Display) -> String {
+    format!("codeindex: skillgen ({files} files)")
+}
+
+/// `/router test` put the prompt into `tier`.
+#[must_use]
+pub fn router_tested(tier: impl std::fmt::Display) -> String {
+    format!("router: test -> {tier}")
+}
+
+/// `/mouse` or `/mouse on` ran; `enabled` is the setting.
+#[must_use]
+pub fn mouse_state(enabled: bool) -> String {
+    format!("mouse: {}", on_off(enabled))
+}
+
+/// `/editlog status` ran; `on` is the setting.
+#[must_use]
+pub fn editlog_state(on: bool) -> String {
+    format!("editlog: {}", if on { "on" } else { "off" })
+}
+
+/// The security analyser was switched `on` or off.
+#[must_use]
+pub fn security_state(on: bool) -> String {
+    format!("security: {}", if on { "on" } else { "off" })
+}
+
+/// The role mode `label` is active.
+#[must_use]
+pub fn mode_set(icon: &str, label: &str) -> String {
+    format!("{icon} mode: {label}")
+}
+
+/// `/prompt list` listed `count` agents.
+#[must_use]
+pub fn prompt_listed(count: usize) -> String {
+    format!("prompt: list ({count} agents)")
+}
+
+/// `/prompt` has no sub-command `command`.
+#[must_use]
+pub fn prompt_unknown_subcommand(command: &str) -> String {
+    format!("prompt: unknown subcommand `{command}`")
+}
+
+/// There is no blueprint `name`.
+#[must_use]
+pub fn blueprint_not_found(name: &str) -> String {
+    format!("Blueprint '{name}' not found")
+}
+
+/// There is no template `name`.
+#[must_use]
+pub fn template_not_found(name: &str) -> String {
+    format!("template: '{name}' not found")
+}
+
+/// `/goal set` set `goal`.
+#[must_use]
+pub fn goal_set(goal: &str) -> String {
+    format!("goal: set '{goal}'")
+}
+
+/// `/goal` has no sub-command `command`.
+#[must_use]
+pub fn goal_unknown(command: &str) -> String {
+    format!("goal: unknown '{command}'")
+}
+
+/// `/spawn` was given an `agent` that does not exist.
+#[must_use]
+pub fn spawn_unknown_agent(agent: &str) -> String {
+    format!("spawn: unknown agent '{agent}'")
+}
+
+/// `/codeindex godnodes` listed `count` symbols.
+#[must_use]
+pub fn codeindex_godnodes(count: usize) -> String {
+    format!("codeindex: godnodes ({count} symbols)")
+}
+
+/// `/codeindex communities` found `count` communities.
+#[must_use]
+pub fn codeindex_communities(count: usize) -> String {
+    format!("codeindex: communities ({count} found)")
 }

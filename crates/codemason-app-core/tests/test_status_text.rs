@@ -315,6 +315,165 @@ fn test_status_text_team_inbox_and_queue() {
 }
 
 #[test]
+fn test_status_text_codeindex_and_router() {
+    assert_eq!(CODEINDEX_HELP, "codeindex: help");
+    assert_eq!(CODEINDEX_ON, "codeindex: on");
+    assert_eq!(CODEINDEX_OFF, "codeindex: off");
+    assert_eq!(CODEINDEX_NOT_ACTIVE, "codeindex: not active");
+    assert_eq!(CODEINDEX_REINDEXING, "[wait] codeindex: reindexing...");
+    assert_eq!(
+        CODEINDEX_BUILDING_GRAPH,
+        "[wait] codeindex: building graph..."
+    );
+    assert_eq!(CODEINDEX_GRAPH_LANG_USAGE, "codeindex: graph lang (usage)");
+    assert_eq!(
+        CODEINDEX_GODNODES_EMPTY,
+        "codeindex: godnodes (empty graph)"
+    );
+    assert_eq!(CODEINDEX_EXPLAIN_USAGE, "codeindex: explain (usage)");
+    assert_eq!(CODEINDEX_EXPLAIN_EMPTY, "codeindex: explain (empty graph)");
+    assert_eq!(CODEINDEX_PATH_USAGE, "codeindex: path (usage)");
+    assert_eq!(CODEINDEX_EXPLAIN, "codeindex: explain");
+    assert_eq!(CODEINDEX_PATH, "codeindex: path");
+    assert_eq!(CODEINDEX_PATH_EMPTY, "codeindex: path (empty graph)");
+    assert_eq!(
+        CODEINDEX_COMMUNITIES_EMPTY,
+        "codeindex: communities (empty graph)"
+    );
+    assert_eq!(ROUTER_ON, "router: on");
+    assert_eq!(ROUTER_OFF, "router: off");
+    assert_eq!(ROUTER_STATUS, "router: status");
+    assert_eq!(ROUTER_NO_CONFIG, "router: no config");
+    assert_eq!(ROUTER_TIERS, "router: tiers");
+    assert_eq!(ROUTER_WEIGHTS, "router: weights");
+    assert_eq!(ROUTER_BOUNDARIES, "router: boundaries");
+    assert_eq!(ROUTER_UNKNOWN, "router: unknown");
+}
+
+#[test]
+fn test_status_text_logs_and_settings() {
+    assert_eq!(MOUSE_HELP, "mouse: help");
+    assert_eq!(MOUSE_OFF, "mouse: disabled (keyboard-only mode)");
+    assert_eq!(WEBSEARCH_HELP, "websearch: help");
+    assert_eq!(WEBSEARCH_NEEDS_QUERY, "websearch: search needs a query");
+    assert_eq!(WEBSEARCH_STATUS_SHOWN, "websearch: status shown");
+    assert_eq!(WEBSEARCH_UNKNOWN, "websearch: unknown");
+    assert_eq!(INIT_HELP, "init: help");
+    assert_eq!(INIT_CONFIG_CREATED, "init config: created");
+    assert_eq!(INIT_CONFIG_EXISTS, "init config: already exists");
+    assert_eq!(EDITLOG_HELP, "editlog: help");
+    assert_eq!(EDITLOG_ENABLED, "editlog: enabled");
+    assert_eq!(EDITLOG_DISABLED, "editlog: disabled");
+    assert_eq!(EDITLOG_NO_LOGS, "editlog: no logs");
+    assert_eq!(EDITLOG_CLEARED, "editlog: cleared");
+    assert_eq!(EDITLOG_USAGE, "editlog: usage");
+    assert_eq!(ALOG_HELP, "alog: help");
+    assert_eq!(ALOG_CONFIG, "alog: config");
+    assert_eq!(ALOG_LIST, "alog: list");
+    assert_eq!(ALOG_STATUS, "alog: status");
+    assert_eq!(ALOG_ERROR, "alog: error");
+    assert_eq!(ALOG_USAGE, "alog: usage");
+    assert_eq!(SECURITY_HELP, "security: help");
+    assert_eq!(SECURITY_STATUS, "security: status");
+    assert_eq!(SECURITY_USAGE, "security: usage");
+    assert_eq!(TOOLCHAIN_HELP, "toolchain: help");
+    assert_eq!(TOOLCHAIN_LIST, "toolchain: list");
+    assert_eq!(TOOLCHAIN_USAGE, "toolchain: usage");
+    assert_eq!(TOOLS_HELP, "tools help");
+    assert_eq!(TOOLS, "tools");
+    assert_eq!(TOOLS_ERROR, "tools error");
+    assert_eq!(TOOLS_LAZY, "tools lazy");
+    assert_eq!(TOOLS_LAZY_HELP, "tools lazy help");
+    assert_eq!(TOOLS_LAZY_SHOW, "tools lazy show");
+    assert_eq!(TOOLS_LAZY_ERROR, "tools lazy error");
+    assert_eq!(THINKING, "thinking");
+    assert_eq!(
+        THINKING_USAGE,
+        "Usage: /thinking [auto|off|low|medium|high]"
+    );
+    assert_eq!(LOG_HELP, "log: help");
+    assert_eq!(LOG_USAGE, "log: usage");
+}
+
+#[test]
+fn test_status_text_sessions_and_help() {
+    assert_eq!(ABOUT, "about");
+    assert_eq!(AGENTS, "agents");
+    assert_eq!(CONTEXT_HELP, "context: help");
+    assert_eq!(CONTEXT_REFRESHED, "context refreshed");
+    assert_eq!(MODE_HELP, "mode: help");
+    assert_eq!(MODE_NORMAL, "mode: normal");
+    assert_eq!(YOLO_HELP, "yolo: help");
+    assert_eq!(MESSAGES_CLEARED, "messages cleared");
+    assert_eq!(CLIP_NOTHING, "clip: nothing to copy");
+    assert_eq!(COST_UNAVAILABLE, "cost unavailable");
+    assert_eq!(STARTUP_SHOWN, "startup: timings shown");
+    assert_eq!(STARTUP_UNAVAILABLE, "startup: unavailable");
+    assert_eq!(HISTORY_HELP, "history: help");
+    assert_eq!(PROMPT_HELP, "prompt: help");
+    assert_eq!(SKILLS_HELP, "skills: help");
+    assert_eq!(BLUEPRINTS_HELP, "blueprints: help");
+    assert_eq!(BLUEPRINTS_LIST, "blueprints: list");
+    assert_eq!(TEMPLATE_HELP, "template: help");
+    assert_eq!(TEMPLATE_LISTED, "template: listed");
+    assert_eq!(GOAL_CLEARED, "goal: cleared");
+    assert_eq!(GOAL_NONE, "goal: none");
+    assert_eq!(GOAL_TEST_NONE, "goal: test (none)");
+    assert_eq!(RESUME_HELP, "resume: help");
+    assert_eq!(
+        NOTHING_TO_RESUME,
+        "Nothing to resume - agent was not halted"
+    );
+    assert_eq!(RELOAD_HELP, "reload: help");
+    assert_eq!(PLAN_HELP, "plan: help");
+    assert_eq!(PLAN_USAGE, "plan: usage");
+    assert_eq!(AUTOPILOT_HELP, "autopilot: help");
+    assert_eq!(AUTOPILOT_INVALID_ARGUMENT, "autopilot: invalid argument");
+    assert_eq!(MEMORY_CLEAR_CONFIRM, "confirm clearing memory");
+    assert_eq!(SPAWN_HELP, "spawn: help");
+    assert_eq!(SPAWN_USAGE, "spawn: usage");
+    assert_eq!(QUEUE_HELP, "queue: help");
+    assert_eq!(QUEUE_UNKNOWN, "queue: unknown");
+}
+
+#[test]
+fn test_status_text_builders_of_the_info_commands() {
+    assert_eq!(codeindex_state(true), "codeindex: enabled");
+    assert_eq!(codeindex_state(false), "codeindex: disabled");
+    assert_eq!(
+        codeindex_shown(1, 2, 3),
+        "codeindex: 1 files, 2 symbols, 3 FTS docs"
+    );
+    assert_eq!(codeindex_languages(4), "codeindex: 4 languages supported");
+    assert_eq!(
+        codeindex_building_graph_for("rust"),
+        "[wait] codeindex: building graph (rust)..."
+    );
+    assert_eq!(codeindex_fts_rebuilt(5), "codeindex: FTS rebuilt (5 docs)");
+    assert_eq!(codeindex_skillgen(6), "codeindex: skillgen (6 files)");
+    assert_eq!(codeindex_godnodes(2), "codeindex: godnodes (2 symbols)");
+    assert_eq!(codeindex_communities(3), "codeindex: communities (3 found)");
+    assert_eq!(router_tested("simple"), "router: test -> simple");
+    assert_eq!(mouse_state(true), "mouse: enabled");
+    assert_eq!(mouse_state(false), "mouse: disabled");
+    assert_eq!(editlog_state(true), "editlog: on");
+    assert_eq!(editlog_state(false), "editlog: off");
+    assert_eq!(security_state(true), "security: on");
+    assert_eq!(security_state(false), "security: off");
+    assert_eq!(mode_set("[x]", "coder"), "[x] mode: coder");
+    assert_eq!(prompt_listed(7), "prompt: list (7 agents)");
+    assert_eq!(
+        prompt_unknown_subcommand("a"),
+        "prompt: unknown subcommand `a`"
+    );
+    assert_eq!(blueprint_not_found("a"), "Blueprint 'a' not found");
+    assert_eq!(template_not_found("a"), "template: 'a' not found");
+    assert_eq!(goal_set("a b"), "goal: set 'a b'");
+    assert_eq!(goal_unknown("a"), "goal: unknown 'a'");
+    assert_eq!(spawn_unknown_agent("a"), "spawn: unknown agent 'a'");
+}
+
+#[test]
 fn test_status_text_from_the_specs_crate() {
     assert_eq!(
         codemason_specs::manager::read_failed("a", &"why"),

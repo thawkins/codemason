@@ -483,3 +483,96 @@ fn the_newest_runs_are_listed_of_one_source_or_of_both() {
     assert_eq!(ids(Some(JobSource::App), 10), ["new", "old"]);
     assert_eq!(ids(Some(JobSource::Config), 10), ["config"]);
 }
+
+/// The id of a config job is the same in any letter case.
+#[test]
+fn a_timer_is_found_in_any_letter_case() {
+    let storage = with_timer();
+    let once = run("once", RunTrigger::Schedule);
+    let claimed = storage.claim_scheduled_timer(&claim(&once, None), owner("a"));
+    assert_eq!(claimed.unwrap(), ClaimOutcome::Started);
+
+    storage
+        .set_scheduled_timer("JOB", "", SCHEDULE, at(0))
+        .unwrap();
+
+    let renamed = storage.scheduled_timer("JOB", "").unwrap().unwrap();
+    assert!(renamed.done, "it has run already");
+    assert_eq!(renamed, timer(&storage));
+    storage
+        .set_scheduled_timer("JOB", "", "every 2h", at(9))
+        .unwrap();
+    assert_eq!(timer(&storage).next_due, at(9), "another schedule counts");
+    let passed = storage.pass_scheduled_timer("Job", "", at(9), Some(at(10)));
+    assert!(passed.unwrap());
+}
+
+/// Versions that minded the letter case stored a timer for each.
+#[test]
+fn several_timers_of_one_job_become_one() {
+    let storage = Storage::open_in_memory().unwrap();
+    let count = |storage: &Storage| -> i64 {
+        let conn = storage.conn_lock_for_test().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM scheduled_timers", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+    {
+        let conn = storage.conn_lock_for_test().unwrap();
+        for (id, due, done) in [("Job", at(5), 1), ("job", at(0), 0), ("jOB", at(9), 0)] {
+            conn.execute(
+                "INSERT INTO scheduled_timers (id, directory, schedule, next_due, done) \
+                 VALUES (?1, '', ?2, ?3, ?4)",
+                (id, SCHEDULE, due.to_rfc3339(), done),
+            )
+            .unwrap();
+        }
+    }
+    storage
+        .set_scheduled_timer("other", "", SCHEDULE, at(1))
+        .unwrap();
+    assert_eq!(count(&storage), 4);
+
+    storage
+        .set_scheduled_timer("Job", "", SCHEDULE, at(20))
+        .unwrap();
+
+    assert_eq!(count(&storage), 2);
+    let kept = timer(&storage);
+    assert_eq!(
+        (kept.id.as_str(), kept.next_due, kept.done),
+        ("Job", at(5), true)
+    );
+}
+
+#[test]
+fn a_config_run_holds_and_prunes_in_any_letter_case() {
+    let storage = Storage::open_in_memory().unwrap();
+    assert!(start(&storage, "lower", RunTrigger::Manual));
+    let upper = ScheduledRun {
+        job_id: "JOB".into(),
+        ..run("upper", RunTrigger::Manual)
+    };
+    let of_app = ScheduledRun {
+        source: JobSource::App,
+        ..run("app", RunTrigger::Manual)
+    };
+    let of_app_upper = ScheduledRun {
+        job_id: "JOB".into(),
+        ..ScheduledRun {
+            id: "app-upper".into(),
+            ..of_app.clone()
+        }
+    };
+    let begin = |run| storage.start_scheduled_run(run, owner("a")).unwrap();
+    assert!(!begin(&upper), "it is the same job");
+    assert!(begin(&of_app) && begin(&of_app_upper), "app ids are exact");
+
+    let finish = |id| storage.finish_scheduled_run(id, "a", RunOutcome::Success, None, None);
+    assert!(finish("lower").unwrap());
+    assert!(begin(&upper));
+    assert!(finish("upper").unwrap());
+    let pruned = storage.prune_scheduled_runs(JobSource::Config, "Job", 1);
+    assert_eq!(pruned.unwrap(), 1);
+}

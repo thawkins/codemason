@@ -50,7 +50,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use codemason_config::{Config, ConfigJob, ExecutionBackendKind, ScheduledConfig};
-use codemason_storage::{AppJobClaim, ClaimOutcome, RunOwner, Storage, TimerClaim};
+use codemason_storage::{AppJobClaim, ClaimOutcome, DamagedAppJob, RunOwner, Storage, TimerClaim};
 use codemason_types::sanitize::redact_secrets;
 use codemason_types::schedule::{ParsedSchedule, parse_schedule};
 use codemason_types::{AppJob, JobSource, RunTrigger, ScheduledRun};
@@ -159,7 +159,8 @@ impl EngineHandle {
     }
 }
 
-/// Names a timer: the job id and the timer's folder.
+/// Names a timer: the job id in lower case, as the storage finds it in any ASCII
+/// letter case, and the timer's folder.
 type TimerKey = (String, String);
 
 /// A due time that was overdue while the job was switched off.
@@ -330,7 +331,9 @@ impl JobEngine {
     /// the app by next time, then those of the config in their order. A config
     /// job is shown for the folder this process was launched in.
     ///
-    /// Only reads, so a view may call it as often as it likes.
+    /// A job of the app that cannot be read is left out; see
+    /// [`Self::damaged_jobs`]. Only reads, so a view may call it as often as it
+    /// likes.
     ///
     /// # Errors
     ///
@@ -353,6 +356,17 @@ impl JobEngine {
             .await
     }
 
+    /// The jobs of the app that cannot be read, which never run.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub async fn damaged_jobs(&self) -> anyhow::Result<Vec<DamagedAppJob>> {
+        self.processor
+            .storage_op(|s| Ok(s.list_readable_app_jobs()?.1))
+            .await
+    }
+
     /// The jobs of the config alone, as [`Self::read_jobs`] shows them. The
     /// jobs of the app are not read, so one that cannot be read does no harm.
     ///
@@ -370,7 +384,7 @@ impl JobEngine {
     fn read_app_jobs(&self, storage: &Storage) -> anyhow::Result<Vec<ListedJob>> {
         let owner = self.run_owner();
         let mut listed = Vec::new();
-        for job in storage.list_app_jobs()? {
+        for job in storage.list_readable_app_jobs()?.0 {
             // As in `of_handled_job`: this work is done on this computer.
             let handled = job.agent == RESEARCH_AGENT || self.handler_for(&job.agent).is_some();
             let backend = if handled {
@@ -906,16 +920,21 @@ impl JobEngine {
         }
     }
 
-    /// Every job of the app; none, logged, when the database does not answer.
+    /// Every job of the app that can be read, any other being logged once; none,
+    /// logged, when the database does not answer.
     async fn app_jobs(&self) -> Vec<AppJob> {
-        let listing = self.processor.storage_op(Storage::list_app_jobs);
+        let listing = self.processor.storage_op(Storage::list_readable_app_jobs);
         let listed = tokio::time::timeout(APP_JOBS_WAIT, listing).await;
-        listed
+        let (jobs, damaged) = listed
             .unwrap_or_else(|_| Err(anyhow::anyhow!("the database is busy")))
             .unwrap_or_else(|e| {
                 tracing::warn!(error = %e, "scheduled jobs: could not read those of the app");
-                Vec::new()
-            })
+                (Vec::new(), Vec::new())
+            });
+        for job in damaged {
+            self.warn_once(damaged_job_warning(&job));
+        }
+        jobs
     }
 
     /// Starts the app job `job`, which is due at `now`, unless `stopped` is true
@@ -1008,17 +1027,17 @@ impl JobEngine {
     ) -> anyhow::Result<()> {
         let job = Job::from_config(def, &self.launch_dir);
         let folder = job::timer_folder(&parsed.schedule, &job);
-        let key = (job.id.clone(), folder.clone());
+        let key = (job.id.to_ascii_lowercase(), folder.clone());
         let known = self.schedules.lock().get(&key).is_some_and(|t| t == text);
         if !known {
-            let ((id, folder), schedule) = (key.clone(), text.to_string());
+            let (id, folder, schedule) = (job.id.clone(), folder.clone(), text.to_string());
             let first_due = parsed.next_due;
             self.processor
                 .storage_op(move |s| s.set_scheduled_timer(&id, &folder, &schedule, first_due))
                 .await?;
             self.schedules.lock().insert(key.clone(), text.to_string());
         }
-        let (id, timer_folder) = key.clone();
+        let (id, timer_folder) = (job.id.clone(), folder.clone());
         let timer = self
             .processor
             .storage_op(move |s| s.scheduled_timer(&id, &timer_folder))
@@ -1147,6 +1166,16 @@ impl JobEngine {
     }
 }
 
+/// What to tell about a job of the app that cannot be read.
+#[must_use]
+pub fn damaged_job_warning(job: &DamagedAppJob) -> String {
+    let DamagedAppJob { id, reason } = job;
+    format!(
+        "scheduled job `{id}` cannot be read and never runs ({reason}): \
+         delete it with `/scheduled remove app:{id}`"
+    )
+}
+
 /// The record of a run of `job` that starts now and works in `backend`.
 fn new_run(job: &Job, trigger: RunTrigger, backend: String) -> ScheduledRun {
     ScheduledRun::start(
@@ -1161,15 +1190,29 @@ fn new_run(job: &Job, trigger: RunTrigger, backend: String) -> ScheduledRun {
 
 /// The definition of the job that `name` means, as [`find_job`] finds it among
 /// the app jobs of `storage` and the jobs of `config`.
+///
+/// An app job that cannot be read keeps its id: that never means a config job.
 fn find_definition_in(
     storage: &Storage,
     config: ScheduledConfig,
     name: &str,
 ) -> Result<JobDefinition, StartError> {
-    let app_jobs = storage.list_app_jobs()?.into_iter().map(JobDefinition::App);
+    let (app_jobs, damaged) = storage.list_readable_app_jobs()?;
+    let is_damaged = |id: &str| damaged.iter().any(|job| job.id == id);
+    if let Some((JobSource::App, id)) = listing::split_name(name)
+        && is_damaged(id)
+    {
+        return Err(NameError::Unknown(name.to_string()).into());
+    }
+    let app_jobs = app_jobs.into_iter().map(JobDefinition::App);
     let config_jobs = config.jobs.into_iter().map(JobDefinition::Config);
     let jobs: Vec<_> = app_jobs.chain(config_jobs).collect();
-    Ok(listing::find_named(&jobs, |job| job, name)?.clone())
+    let found = listing::find_named(&jobs, |job| job, name)?;
+    // Not after `config:`, which is no part of the id.
+    if found.source() == JobSource::Config && found.has_id(name) && is_damaged(name) {
+        return Err(NameError::Shared(name.to_string()).into());
+    }
+    Ok(found.clone())
 }
 
 /// The job `id` of `config`. The first of several jobs with one id counts, so

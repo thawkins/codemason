@@ -12,6 +12,7 @@
 #![allow(clippy::await_holding_lock)]
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -40,18 +41,18 @@ fn isolated_app() -> (
 async fn init_config_creates_then_reports_existing() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/init config").await;
-    assert_eq!(app.status, "init config: created");
+    assert_eq!(app.status, status_text::INIT_CONFIG_CREATED);
 
     // A second invocation finds the file and skips.
     app.execute_slash_command("/init config").await;
-    assert_eq!(app.status, "init config: already exists");
+    assert_eq!(app.status, status_text::INIT_CONFIG_EXISTS);
 }
 
 #[tokio::test]
 async fn init_help_renders_usage() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/init help").await;
-    assert_eq!(app.status, "init: help");
+    assert_eq!(app.status, status_text::INIT_HELP);
     assert!(last_message(&app).contains("/init config"));
 }
 
@@ -173,33 +174,33 @@ async fn bash_unknown_list_type_and_subcommand() {
 async fn editlog_on_off_status_help() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/editlog on").await;
-    assert_eq!(app.status, "editlog: enabled");
+    assert_eq!(app.status, status_text::EDITLOG_ENABLED);
 
     app.execute_slash_command("/editlog status").await;
-    assert_eq!(app.status, "editlog: on");
+    assert_eq!(app.status, status_text::editlog_state(true));
 
     app.execute_slash_command("/editlog off").await;
-    assert_eq!(app.status, "editlog: disabled");
+    assert_eq!(app.status, status_text::EDITLOG_DISABLED);
 
     app.execute_slash_command("/editlog help").await;
-    assert_eq!(app.status, "editlog: help");
+    assert_eq!(app.status, status_text::EDITLOG_HELP);
 }
 
 #[tokio::test]
 async fn editlog_show_and_analyse_without_logs() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/editlog show").await;
-    assert_eq!(app.status, "editlog: no logs");
+    assert_eq!(app.status, status_text::EDITLOG_NO_LOGS);
 
     app.execute_slash_command("/editlog analyse").await;
-    assert_eq!(app.status, "editlog: no logs");
+    assert_eq!(app.status, status_text::EDITLOG_NO_LOGS);
 }
 
 #[tokio::test]
 async fn editlog_clear_reports_count() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/editlog clear").await;
-    assert_eq!(app.status, "editlog: cleared");
+    assert_eq!(app.status, status_text::EDITLOG_CLEARED);
     assert!(last_message(&app).contains("Cleared"));
 }
 
@@ -207,7 +208,7 @@ async fn editlog_clear_reports_count() {
 async fn editlog_unknown_subcommand_shows_usage() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/editlog frobnicate").await;
-    assert_eq!(app.status, "editlog: usage");
+    assert_eq!(app.status, status_text::EDITLOG_USAGE);
 }
 
 // ---------------------------------------------------------------------------
@@ -218,30 +219,30 @@ async fn editlog_unknown_subcommand_shows_usage() {
 async fn alog_config_list_status_and_help() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/alog help").await;
-    assert_eq!(app.status, "alog: help");
+    assert_eq!(app.status, status_text::ALOG_HELP);
 
     app.execute_slash_command("/alog config").await;
-    assert_eq!(app.status, "alog: config");
+    assert_eq!(app.status, status_text::ALOG_CONFIG);
 
     app.execute_slash_command("/alog list").await;
-    assert_eq!(app.status, "alog: list");
+    assert_eq!(app.status, status_text::ALOG_LIST);
 
     app.execute_slash_command("/alog status").await;
-    assert_eq!(app.status, "alog: status");
+    assert_eq!(app.status, status_text::ALOG_STATUS);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn alog_delete_without_run_id_reports_error() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/alog delete").await;
-    assert_eq!(app.status, "alog: error");
+    assert_eq!(app.status, status_text::ALOG_ERROR);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn alog_export_without_run_id_reports_error() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/alog export").await;
-    assert_eq!(app.status, "alog: error");
+    assert_eq!(app.status, status_text::ALOG_ERROR);
 }
 
 // ---------------------------------------------------------------------------
@@ -252,14 +253,14 @@ async fn alog_export_without_run_id_reports_error() {
 async fn security_on_off_and_revert() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/security on").await;
-    assert_eq!(app.status, "security: on");
+    assert_eq!(app.status, status_text::security_state(true));
 
     app.execute_slash_command("/security status").await;
-    assert_eq!(app.status, "security: status");
+    assert_eq!(app.status, status_text::SECURITY_STATUS);
 
     app.execute_slash_command("/security off").await;
-    assert_eq!(app.status, "security: off");
+    assert_eq!(app.status, status_text::security_state(false));
 
     app.execute_slash_command("/security revert").await;
-    assert_eq!(app.status, "security: off");
+    assert_eq!(app.status, status_text::security_state(false));
 }
