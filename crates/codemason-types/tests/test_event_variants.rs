@@ -846,13 +846,18 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
             "WorkflowRunUpdated",
             Some("s"),
         ),
+        variant(
+            Event::WorkflowDeskCalled { session_id: s("s") },
+            "WorkflowDeskCalled",
+            Some("s"),
+        ),
     ]
 }
 
 #[test]
 fn type_name_matches_every_variant() {
     let all = all_variants();
-    assert_eq!(all.len(), 83, "variant table drifted from the enum");
+    assert_eq!(all.len(), 84, "variant table drifted from the enum");
     // The enum declares the same number of labels in `type_name`.
     for (event, expected, _) in &all {
         assert_eq!(
