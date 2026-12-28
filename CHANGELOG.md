@@ -37,6 +37,9 @@
 
 ### Fixed
 
+- `docs/howtos/permissions.md` showed permission rules that had no effect: the key in
+  `codemason.json` is `permission`, not `permissions`; a `bash` pattern matches the program
+  name only (`git`, not `git status*`); and a general `**` rule goes before the specific ones.
 - The left column with `Sessions`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can no
   longer be torn off as a whole. Floating the `Sessions` tab took the other tabs along, and
   the window could not be moved, resized or docked again. A column that was saved like
