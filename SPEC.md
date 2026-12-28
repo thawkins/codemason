@@ -4081,7 +4081,7 @@ spec runs as one picture, says what waits for the person, and goes there. Design
 | `/status` / `/mouse` | UI preferences |
 | `/skill` / `/skills` | Load or inspect skill packs |
 | `/mcp [status]\|config\|discover\|connect <id>\|disconnect <id>` | MCP server status, discovery location report, and enable/disable |
-| `/update` / `/update install` | Check GitHub for a newer release, or install it (see [section 20](#20-auto-update-mechanism)) |
+| `/update` / `/update install` / `/update help` | Check GitHub releases for a newer version, install it (SHA-256 verified), or show usage ([section 20](#20-auto-update-mechanism)) |
 
 ### 6.3 GUI Component Architecture
 
@@ -9213,24 +9213,38 @@ side.
 
 ## 20. Auto-Update Mechanism
 
-`/update` asks the GitHub releases of codemason for the latest version and compares
-it with the version built into the binary (`crates/codemason-agent/src/updater/`).
-A newer release is reported with its version and the first 500 characters of its
-notes. `/doctor` makes the same check. Nothing checks at startup or on a schedule.
-A check that fails, for example without a network connection, says so and why.
+`codemason_agent::updater` checks the GitHub releases of the repository and can
+replace the running binary. `CURRENT_VERSION` is the version compiled into the
+binary (`CARGO_PKG_VERSION`). Nothing checks at startup or on a schedule.
 
-`/update install` downloads the binary of a newer release and replaces the running
-one; a restart picks it up. Releases have a binary for Linux x86_64, macOS arm64 and
-Windows x86_64, with the names that `.github/workflows/release.yml` gives them. On
-other platforms the command links to the releases page.
+- `check_for_update()` reads
+  `https://api.github.com/repos/<repo>/releases/latest` and returns
+  `Ok(Some(ReleaseInfo))` (version, notes, the asset's download URL and its
+  `sha256`, taken from the asset's `digest` of the form `sha256:<hex>`) when
+  that release is newer than `CURRENT_VERSION` (`is_newer`), and `Ok(None)` when
+  the running binary is up to date. A request that fails is an error: nothing is
+  known about the latest version then.
+- `release_asset_name(tag, os, arch)` is the name of the binary, as
+  `.github/workflows/release.yml` gives it. Releases have one for Linux x86_64,
+  macOS arm64 and Windows x86_64.
+- `download_and_replace_verified(url, expected)` downloads the asset and replaces
+  the executable in place; a restart picks the new binary up. The download is
+  verified against a SHA-256 digest before anything is written or replaced
+  (SEC-043): the digest from the release metadata, else `CODEMASON_UPDATE_SHA256`.
+  It refuses the download when neither gives a valid SHA-256 hex digest. The
+  folder of the binary must be writable; where a package manager installed it
+  (`.deb`, `.rpm`), update with the package instead. On Windows the old program
+  stays next to the new one as `cdmn.old` until the next update, because a
+  program that runs cannot be deleted.
 
-- The download must match the SHA-256 digest that the release publishes, or the one in
-  `CODEMASON_UPDATE_SHA256` when the release has none. Without a digest it is refused
-  (SEC-043), and the running binary stays as it is.
-- The folder of the binary must be writable. Where a package manager installed it
-  (`.deb`, `.rpm`), update with the package instead.
-- On Windows the old program stays next to the new one as `cdmn.old` until the next
-  update, because a program that runs cannot be deleted.
+The slash commands (section 6.2) drive it: `/update` checks, prints the version,
+the first 500 characters of the release notes and the install hint; `/update
+install` downloads and replaces the binary; `/update help` prints the usage
+table; any other word prints `[warn] Unknown subcommand` with the usage and
+starts no check. The check and the download run asynchronously, and their
+results arrive as event-bus notices. A check that fails says so and why, also in
+`/doctor`. Where the release publishes no binary for the platform, the
+manual-download message is shown instead.
 
 ---
 

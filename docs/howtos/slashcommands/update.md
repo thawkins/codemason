@@ -25,10 +25,11 @@ Restart codemason to use the new version.
 | Form | Description |
 |------|-------------|
 | (bare) | Check for a newer release; print the version and release notes |
-| `install` | Download the newer release and replace the running program |
-| `help` | Show the forms of the command |
+| `install` | Download the newer release and replace the running binary |
+| `help` | Show the usage table |
 
-Any other word shows the usage.
+Any other word prints `[warn] Unknown subcommand` with the usage and starts no
+check.
 
 ## Examples
 

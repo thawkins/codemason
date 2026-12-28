@@ -17,24 +17,35 @@ mod items;
 mod support;
 
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use codemason_agent::message::{Message, MessagePart, Role, ToolCallState, ToolCallStatus};
 use codemason_app_core::app::{App, ConfiguredProvider, ProviderSetupStep, ProviderSource};
-use codemason_app_core::theme_tokens::ThemeSelection;
+use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_app_core::transcript_prefs::Verbosity;
-use codemason_gui::Shell;
-use codemason_gui::dock::PaneId;
+use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
+use codemason_gui::palette::{Palette, rgb};
+use codemason_gui::panel_windows::{TearOff, viewport_id};
+use codemason_gui::theme::ThemeApplier;
+use codemason_gui::{SharedShell, Shell};
 use codemason_research::recipe::compare::{CellState, Comparison, Reason, render_report};
 use codemason_types::event::Event;
+use craft_ui::docking::Action;
 use egui_kittest::Harness;
 
-/// The window's size in points. README.md shows it at about half of its pixels.
+/// The window's size in points at 100 per cent zoom. README.md shows it at
+/// about half of its pixels.
 const SIZE: egui::Vec2 = egui::vec2(1280.0, 840.0);
 
 /// The margin of the harness, in pixels.
 const MARGIN: u32 = 16;
+
+/// The interface zoom the pictures are taken at, as the status bar's zoom
+/// slider sets it: at 20 per cent the window shows more of itself in one
+/// picture than it does at 100.
+const ZOOM: f32 = 0.20;
 
 const OLD: &str = "pub async fn get_parcel(id: ParcelId, db: Db) -> Result<Json<Parcel>> {
     let parcel = db.parcel(id).await?;
@@ -141,8 +152,28 @@ fn repository(folder: &Path) {
 
 /// Draws the window in the dark theme over the made-up project after `set_up`, and writes the picture
 /// `<name>.png`.
+/// What a picture shows besides the window itself.
+#[derive(Default)]
+struct Shot {
+    /// The pane brought to the front in the dock.
+    pane: Option<PaneId>,
+    /// The dialog opened over the window.
+    dialog: Option<fn(&egui::Context)>,
+    /// The pane torn off into a window of its own: the picture is that window.
+    tear: Option<PaneId>,
+}
+
 fn picture(name: &str, set_up: impl FnOnce(&mut App), is_ready: fn(&App) -> bool) {
+    picture_of(name, Shot::default(), set_up, is_ready);
+}
+
+/// Draw the window for `name`, with what `shot` adds to it.
+fn picture_of(name: &str, shot: Shot, set_up: impl FnOnce(&mut App), is_ready: fn(&App) -> bool) {
     let _config = support::scratch_global_config("{}");
+    // The pictures show the LAZY status-bar chip: lazy tool loading on.
+    codemason_config::tools_lazy_load::set_mode(
+        codemason_config::tools_lazy_load::LazyLoadMode::On,
+    );
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let _enter = runtime.enter();
     let scratch = support::Scratch::new();
@@ -193,30 +224,71 @@ fn picture(name: &str, set_up: impl FnOnce(&mut App), is_ready: fn(&App) -> bool
 
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
-    let shell = Shell::new(app).with_sources(events, logs, runtime.handle().clone());
+    let dock = shot.pane.map(|panel| {
+        let mut layout = default_layout();
+        layout
+            .apply(Action::Activate { panel })
+            .expect("the panel in front");
+        let file = scratch.dir().join("gui-layout.json");
+        save_dock(&file, &layout, &HiddenPanes::new()).expect("the layout is saved");
+        file
+    });
+    let dialog = shot.dialog;
+    let mut shell = Shell::new(app).with_sources(events, logs, runtime.handle().clone());
+    if let Some(file) = dock {
+        shell = shell.with_layout_file(file);
+    }
     let about = name == "about";
     let mut harness = Harness::builder()
-        .with_size(SIZE)
+        // At the zoom the window shows this many points, and the picture the
+        // same number of pixels as it does at 100 per cent.
+        .with_size(SIZE / ZOOM)
         .with_pixels_per_point(2.0)
         .allow_missing_glyphs()
         .with_context_setup(move |ctx| {
+            // The interface scale, as `main_thread` sets it before the first
+            // frame when the window restores the zoom the user chose.
+            ctx.set_zoom_factor(ZOOM);
             // As the app's window does it (`main_thread`).
             codemason_gui::fonts::install(ctx, craft_ui::fonts::SystemFonts::AfterCraft);
             // The dialog is state of the window, not of the App.
             if about {
                 codemason_gui::dialogs::about::open(ctx);
             }
+            if let Some(dialog) = dialog {
+                dialog(ctx);
+            }
         })
         .wgpu()
-        .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
+        .build_ui_state(
+            |ui, shell: &mut SharedShell| shell.update(ui),
+            SharedShell::new(shell),
+        );
+    let windows = shot
+        .tear
+        .map(|_| support::windows::FakeWindows::install(&harness.ctx));
     let deadline = Instant::now() + Duration::from_secs(30);
-    while !is_ready(harness.state().app()) {
+    while !is_ready(harness.state().shell().borrow().app()) {
         assert!(Instant::now() < deadline, "{name}: never ready");
         std::thread::sleep(Duration::from_millis(5));
         harness.step();
     }
     harness.event(egui::Event::PointerGone);
     harness.run_steps(20);
+    if let (Some(pane), Some(windows)) = (shot.tear, windows) {
+        let ctx = harness.ctx.clone();
+        harness.state().shell().borrow_mut().tear_off(
+            &ctx,
+            TearOff {
+                pane,
+                pointer: None,
+            },
+        );
+        harness.run_steps(6);
+        let window = windows.drawing(viewport_id(pane));
+        torn_window_picture(name, move |ui| window(ui));
+        return;
+    }
     let image = harness.render().expect("the window is rendered");
     // Without the margin that the harness leaves around the window.
     let (width, height) = (image.width() - 2 * MARGIN, image.height() - 2 * MARGIN);
@@ -225,6 +297,118 @@ fn picture(name: &str, set_up: impl FnOnce(&mut App), is_ready: fn(&App) -> bool
     std::fs::create_dir_all(&folder).expect("folder");
     let path = folder.join(format!("codemason-gui-{name}.png"));
     image.save(&path).expect("the picture is written");
+}
+
+/// The picture of a panel drawn in a window of its own.
+///
+/// # Arguments
+///
+/// * `name` - the file name, after `codemason-gui-`.
+/// * `draw` - draws the panel, as the shell draws it in its window.
+fn torn_window_picture(name: &str, draw: impl Fn(&mut egui::Ui) + 'static) {
+    let tokens = Arc::new(
+        ThemeCatalog::builtin()
+            .get("document-dark")
+            .expect("a built-in theme"),
+    );
+    let palette = Palette::from_tokens(&tokens);
+    // The window's own size: a torn-off fixed tab opens 480 by 640 points, so
+    // the picture is that window, not the main one at the interface zoom.
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(480.0, 640.0))
+        .with_pixels_per_point(2.0)
+        .allow_missing_glyphs()
+        .with_context_setup(move |ctx| {
+            codemason_gui::fonts::install(ctx, craft_ui::fonts::SystemFonts::AfterCraft);
+            ThemeApplier::default().sync(ctx, &tokens);
+        })
+        .wgpu()
+        .build_ui(move |ui| {
+            let window = ui.ctx().content_rect();
+            ui.ctx()
+                .layer_painter(egui::LayerId::background())
+                .rect_filled(window, 0.0, rgb(palette.m3.surface));
+            draw(ui);
+        });
+    harness.run_steps(20);
+    harness.event(egui::Event::PointerGone);
+    harness.run_steps(8);
+    let image = harness.render().expect("the window is rendered");
+    let (width, height) = (image.width() - 2 * MARGIN, image.height() - 2 * MARGIN);
+    let image = image::imageops::crop_imm(&image, MARGIN, MARGIN, width, height).to_image();
+    let folder = crate::test_temp_root().join("screenshots/readme");
+    std::fs::create_dir_all(&folder).expect("folder");
+    image
+        .save(folder.join(format!("codemason-gui-{name}.png")))
+        .expect("the picture is written");
+}
+
+/// The session map: every active session, what works and what waits.
+#[test]
+fn test_picture_readme_session_map() {
+    picture_of(
+        "session-map",
+        Shot {
+            pane: Some(PaneId::SessionMap),
+            ..Shot::default()
+        },
+        |app| {
+            let map = codemason_app_core::session_map::snapshot(
+                app,
+                codemason_app_core::session_map::Filters::default(),
+            );
+            app.session_map.snapshot = Some(Arc::new(map));
+        },
+        |_| true,
+    );
+}
+
+/// The Code Index dialog over the window.
+#[test]
+fn test_picture_readme_code_index() {
+    picture_of(
+        "code-index",
+        Shot {
+            dialog: Some(codemason_gui::dialogs::code_index::open),
+            ..Shot::default()
+        },
+        |app| {
+            let root = app.cwd_path.clone();
+            std::fs::write(
+                root.join("rate_limit.rs"),
+                "pub struct Limiter;\n\npub fn check(id: u64) -> bool {\n    id > 0\n}\n",
+            )
+            .expect("a source file");
+            let config = codemason_codeindex::types::CodeIndexConfig {
+                enabled: true,
+                project_root: root.clone(),
+                index_dir: root.join(".codemason").join("codeindex"),
+                ..codemason_codeindex::types::CodeIndexConfig::default()
+            };
+            let index = codemason_codeindex::CodeIndex::open_in_memory(&config)
+                .expect("an in-memory index");
+            index
+                .index_file(&root.join("rate_limit.rs"))
+                .expect("the file is indexed");
+            app.code_index = Some(Arc::new(index));
+            app.code_index_enabled = true;
+        },
+        |_| true,
+    );
+}
+
+/// A panel in a window of its own: the Context panel torn off.
+#[test]
+fn test_picture_readme_tear_off() {
+    picture_of(
+        "tear-off",
+        Shot {
+            tear: Some(PaneId::Context),
+            ..Shot::default()
+        },
+        |app| codemason_gui::dock::set_flag(app, PaneId::Context, true),
+        |app| app.show_context_panel && !app.session.context_refresh_inflight,
+    );
 }
 
 /// The picture at the top of README.md: the About dialog over the window.
