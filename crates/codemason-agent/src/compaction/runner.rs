@@ -748,8 +748,9 @@ pub async fn compact(
 ///
 /// Returns `Err` when there is nothing to summarise, the summary prompt would
 /// overflow, the LLM call fails or is cancelled, or the summary comes back
-/// empty. On error the `chat_messages` slice is left unchanged so the caller
-/// can surface the original overflow error.
+/// empty or was cut off, also when it was asked for once more. On error
+/// `chat_messages` is left unchanged so the caller can surface the original
+/// overflow error.
 pub async fn emergency_compact(
     session_id: &str,
     chat_messages: &mut Vec<ChatMessage>,

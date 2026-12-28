@@ -160,13 +160,21 @@ impl SessionProcessor {
         }
 
         self.measure_fixed_tokens(session_id, model_ref).await;
+        // What is kept goes to the session's model, so it takes a share of that
+        // window. The runner takes it of the window of the model that it asks.
+        let own_window = self.resolve_context_window(model_ref).await;
+        let mut fitted = self.fitted_compaction(session_id, &cfg.compaction, own_window);
+        if context_window > 0 && context_window != own_window {
+            let kept_tokens = fitted.keep_fraction() * own_window as f64;
+            fitted.keep.tokens = Some(kept_tokens / context_window as f64);
+        }
         let outcome = crate::compaction::compact(
             session_id,
             messages,
             &effective_model_ref.model_id,
             context_window,
             self.resolve_max_output(&effective_model_ref).await,
-            &self.fitted_compaction(session_id, &cfg.compaction, context_window),
+            &fitted,
             previous_summary.as_deref(),
             &compaction_client,
             &self.event_bus,

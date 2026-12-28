@@ -667,8 +667,9 @@ fn chunk_frame(
 /// chunks terminated by `data: [DONE]` (FR-012).
 ///
 /// The turn runs in a spawned task so the SSE response returns immediately; the
-/// stream mirrors the session's `TextDelta` events as content chunks and maps
-/// the terminal `MessageEnd` reason onto the final chunk's `finish_reason`. The
+/// stream mirrors the session's `TextDelta` events as content chunks. The final
+/// chunk's `finish_reason` is that of the terminal `MessageEnd`, or, when the
+/// processor has recorded that the turn was cut off, that of the record. The
 /// turn's completion is signalled over a oneshot so a turn that fails without
 /// publishing a `MessageEnd` still terminates the stream rather than hanging.
 fn stream_completion(state: AppState, prepared: PreparedTurn) -> axum::response::Response {

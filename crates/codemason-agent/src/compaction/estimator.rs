@@ -588,6 +588,8 @@ pub fn compaction_hold(
 ) -> Option<usize> {
     let share = |fraction: f64| (context_window as f64 * fraction) as usize;
     let limit = compaction_threshold(context_window, 0, config.buffer, config.threshold);
+    // The first is an estimate, the second mostly a count of the provider. The
+    // larger one is taken, so an estimate that is too high makes the wait longer.
     let start = fixed_tokens.max(compacted_tokens.unwrap_or(0));
     if start + share(COMPACTION_MIN_ROOM_FRACTION) <= limit {
         return None;
