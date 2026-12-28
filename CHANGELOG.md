@@ -14,6 +14,12 @@
   nothing is open there; otherwise the workflow is closed, after a question about unsaved
   changes. The windows are not opened again after a restart. See SPEC.md section 6.1f and
   "Workflows in windows of their own" in GUI-QUICKSTART.md.
+- `Sessions` can have a window of its own, like the tabs beside it: drag the tab out, or
+  use `Move to own window` in its right-click menu, or `Move Sessions to Own Window` in the
+  command palette. The keys and the menu of the list work there, `Alt+S` brings the window
+  to the front, and closing it puts the tab back.
+- A pane that floats inside the main window has a close button, also `Workflow`. Closing the
+  floating window docks its panes where they were.
 - A two-minute animation of the CodeMason features in `assets/animations/`: a video, a page
   for the browser, and the AniCraft project to change it.
 
@@ -29,6 +35,10 @@
 
 ### Fixed
 
+- The left column with `Sessions`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can no
+  longer be torn off as a whole. Floating the `Sessions` tab took the other tabs along, and
+  the window could not be moved, resized or docked again. A column that was saved like
+  that is docked again at the next start.
 - Holding Enter on a workflow's `Cancel run` no longer confirms the question that it
   brings up. A cancelled run cannot be resumed.
 - Code index: the database (`.codemason/codeindex/index.db`) gives unused space back to

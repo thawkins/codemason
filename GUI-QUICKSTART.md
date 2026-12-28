@@ -1583,7 +1583,8 @@ A workflow can have a window of its own too.
 
 - **Drag a tab** to move a pane: next to another pane or into another pane's tab
   group. Hold `Ctrl` | `Cmd` while you let go to float it over the other panes.
-  The tabs beside **Sessions** in the left column keep their place.
+  **Sessions** and the tabs beside it in the left column keep their place.
+- **Close a floating pane** with the cross in its title bar to dock it where it was.
 - **Drag a tab out of the window** to give it a window of its own (see "Tabs in
   windows of their own", "Sessions in windows of their own" and "Workflows in windows of
   their own" below).
@@ -1610,8 +1611,8 @@ The panes and their shortcuts:
 
 ### Tabs in windows of their own
 
-`Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can each have a window of
-their own, for example on a second monitor. (`Transcript` and `Workflow` stay in the main
+`Diff`, `Sessions`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can each have a
+window of their own, for example on a second monitor. (`Transcript` and `Workflow` stay in the main
 window and open windows for sessions and workflows; see the next two sections.) There are
 three ways to open one:
 
@@ -1639,6 +1640,9 @@ What is different in such a window:
   dimmed and say where the answer is wanted, such as
   `Waiting for an answer in the main window`. A permission request does not dim them,
   and no key you press there answers it.
+- In the window of `Sessions` the keys work as in the sidebar. A session that you open
+  there comes up in the main window. `Alt+S` brings the window to the front and does not
+  hide the list.
 - Hiding the sessions sidebar does not close the windows. Closing the main window
   closes them all.
 - You can minimize the main window and go on working in the others. A window that you
@@ -1648,7 +1652,6 @@ What is different in such a window:
 If a tab cannot be dragged out, use its menu or the command palette:
 
 - A maximized window on a single screen leaves no place to let go.
-- While the sessions sidebar floats, the tabs beside it cannot be dragged out.
 - The top edge of the left column's tabs belongs to the whole group, which stays where
   it is. Drag a tab by its name.
 

@@ -14,7 +14,7 @@
 //! A tab that is let go outside the window gets a window of its own. Where the
 //! release outside never arrives (X11, Windows), leaving the window is enough.
 //! craft-ui asks about every drag through [`DockContent::resolve_drag`]. For that,
-//! the fixed tabs of the left column and the transcript are drawn as if they could be
+//! the tabs of the left column and the transcript are drawn as if they could be
 //! moved (`permissions`), and a drop of one inside the window does nothing. The tab of
 //! the transcript stays also when it is let go outside: the selected session gets the
 //! window. So does that of the workflow, which gets the window and leaves an empty tab.
@@ -65,7 +65,7 @@ use craft_ui::docking::{
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, Id, Pos2, Rect, WidgetText};
 
-use crate::dock::{PaneId, drawn_permissions};
+use crate::dock::{PaneId, drawn_permissions, is_floating};
 use crate::material::feedback::drag_tooltip;
 use crate::material::menu::{menu_frame, menu_item_selected};
 use crate::metrics::text_size;
@@ -324,15 +324,16 @@ fn is_fixed_group(request: &DropRequest<'_, PaneId>) -> bool {
     let first = *request.panel;
     let mut groups = request.targets.iter().map(|target| &target.tabs);
     let group = groups.find(|tabs| tabs.iter().any(|(pane, _)| *pane == first));
-    first == PaneId::Sessions
-        || first.is_left_tab()
+    first.is_fixed_tab()
         || group.is_some_and(|tabs| tabs.iter().any(|(pane, _)| !pane.permissions().movable))
 }
 
 /// The permissions that the dock draws `pane` with now: [`drawn_permissions`], or
 /// [`PaneId::permissions`] where a tab that can be moved would offer more than to
 /// drag it out. That is in an open menu, which would list groups to move it to,
-/// and in a floating pane window, which could then be moved and resized.
+/// and in a floating pane window, which could then be moved and resized. Every pane in
+/// such a window can be closed, which docks it again, so that the window has the button
+/// for it.
 ///
 /// # Arguments
 ///
@@ -348,11 +349,15 @@ pub(crate) fn permissions(
     layout: &Layout<PaneId>,
     pane: PaneId,
 ) -> Permissions {
-    let floats = || layout.floating.iter().any(|window| window.contains(&pane));
-    if pane.is_fixed_tab() && (egui::Popup::is_any_open(ctx) || floats()) {
+    let floats = is_floating(layout, pane);
+    let permissions = if pane.is_fixed_tab() && (egui::Popup::is_any_open(ctx) || floats) {
         pane.permissions()
     } else {
         drawn_permissions(pane)
+    };
+    Permissions {
+        closable: permissions.closable || floats,
+        ..permissions
     }
 }
 

@@ -26,8 +26,8 @@ It is built in three parts, each a pull request that is useful by itself:
 - Dragging a window back into the app. Wayland gives no window positions, so it could
   not work there; closing the window does the same everywhere.
 - Joining torn-off tabs into one window, and splitting a torn-off window.
-- Tearing off `Sessions`, `Prompt` or `Queue`. The session list steers the main
-  window, and the prompt goes with its transcript.
+- Tearing off `Prompt` or `Queue`. The prompt goes with its transcript. (`Sessions` was
+  in this list as well; the user asked for its window on 2026-12-28.)
 - The terminal frontend.
 
 It must never lose a draft, an attachment, a queued prompt or a workflow change

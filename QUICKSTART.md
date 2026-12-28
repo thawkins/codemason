@@ -2574,8 +2574,8 @@ The GUI supports mouse interaction:
 - **Drag a pane tab** — move, split or float a dockable pane; the layout is
   saved and restored on the next start (see `GUI-QUICKSTART.md`, "Panes and
   layout").
-- **Drag a tab out of the window** — `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks`
-  and `Memory` open in a window of their own. `Move to own window` in
+- **Drag a tab out of the window** — `Diff`, `Sessions`, `Context`, `Auto-fix`,
+  `Log`, `Tasks` and `Memory` open in a window of their own. `Move to own window` in
   the tab's right-click menu does the same. Close the window to put the tab back (see
   `GUI-QUICKSTART.md`, "Tabs in windows of their own").
 - **Drag the `Transcript` tab out of the window** — the selected session opens in a

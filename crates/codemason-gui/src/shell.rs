@@ -82,7 +82,7 @@ use codemason_app_core::app::{App, UiCommand, WorkflowId};
 use codemason_app_core::input_event::KeyInput;
 use codemason_app_core::log_channel::TuiLogReceiver;
 use codemason_app_core::sessions_sidebar_state;
-use craft_ui::docking::{Action, Layout};
+use craft_ui::docking::{Action, Layout, Location};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -158,6 +158,10 @@ pub struct Shell {
     /// The tab of the left column whose window was closed, until its panel is
     /// turned on.
     came_back: Option<PaneId>,
+    /// Where the floating panes were docked before, to go back there.
+    docked_places: BTreeMap<PaneId, Location<PaneId>>,
+    /// Whether the session list had the keyboard when that was last looked at.
+    list_had_keys: bool,
     /// What to do about the keyboards of the workflows' windows, each when it is drawn
     /// next.
     workflow_calls: BTreeMap<WorkflowId, WorkflowCall>,
@@ -291,6 +295,8 @@ impl Shell {
             windows: PanelWindows::default(),
             session_windows: BTreeMap::new(),
             came_back: None,
+            docked_places: BTreeMap::new(),
+            list_had_keys: false,
             workflow_calls: BTreeMap::new(),
             uncalled_workflows: BTreeSet::new(),
             known_workflows: Vec::new(),
@@ -870,6 +876,9 @@ impl Shell {
         // before the prompt reads this frame's input.
         dialogs::context_menu::apply_pending(ui.ctx());
         self.take_tab_menu_keys(ui.ctx());
+        if self.windows.has_pane(PaneId::Sessions) {
+            self.leave_session_list(ui.ctx());
+        }
         // Before anything else looks at the keys.
         self.split_at_tab_key(ui.ctx());
         dialogs::workflow_editor::drop_held_keys(ui.ctx(), &self.app);

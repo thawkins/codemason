@@ -148,6 +148,19 @@ impl Shell {
         }
         for action in output.actions {
             match action {
+                // Closing a floating window docks what is in it.
+                Action::CloseWindow { panel }
+                | Action::CloseGroup { panel }
+                | Action::CloseOthers { panel }
+                    if dock::is_floating(&self.layout, panel) =>
+                {
+                    self.dock_closed(ui.ctx(), &action);
+                }
+                Action::Close { panel }
+                    if dock::is_floating(&self.layout, panel) && !panel.permissions().closable =>
+                {
+                    self.dock_closed(ui.ctx(), &action);
+                }
                 // The App's flag owns visibility: hide the pane through
                 // app-core, and the next sync hides it where it is.
                 Action::Close { panel } => {
@@ -171,11 +184,15 @@ impl Shell {
                     // makes a row in the centre column only, as its preview shows.
                     // With craft-ui's defaults the row went over the whole window,
                     // the sidebar included.
+                    let before = self.layout.clone();
                     match self
                         .layout
                         .apply_with_permissions(other, |pane| pane.permissions())
                     {
-                        Ok(_) => self.layout_dirty = true,
+                        Ok(_) => {
+                            self.layout_dirty = true;
+                            self.note_docked_places(&before);
+                        }
                         Err(err) => tracing::debug!(%err, "dock action rejected"),
                     }
                     // A tab picked in the left column turns its panel on (or,
@@ -203,6 +220,31 @@ impl Shell {
             self.open_own_window(ui.ctx(), tear);
         }
         sessions_rect
+    }
+
+    /// Remember where the panes were docked that float since `before`.
+    fn note_docked_places(&mut self, before: &Layout<PaneId>) {
+        for pane in PaneId::ALL {
+            if dock::is_floating(&self.layout, pane)
+                && !dock::is_floating(before, pane)
+                && let Ok(place) = before.location(&pane)
+            {
+                self.docked_places.insert(pane, place);
+            }
+        }
+    }
+
+    /// Dock the floating panes that `close` would remove, where they were before.
+    fn dock_closed(&mut self, ctx: &egui::Context, close: &Action<PaneId>) {
+        let panes = self.layout.closed_by(close).unwrap_or_default();
+        for pane in panes {
+            let place = self.docked_places.remove(&pane);
+            match dock::dock_floating(&mut self.layout, pane, place) {
+                Ok(is_changed) => self.layout_dirty |= is_changed,
+                Err(err) => tracing::debug!(?pane, %err, "floating pane not docked"),
+            }
+        }
+        ctx.request_repaint();
     }
 }
 
