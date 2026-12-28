@@ -2244,6 +2244,11 @@ Levels: `auto`, `off`, `low`, `medium`, `high`. `budget_tokens` is optional.
 
 ### 5.6 Message Retention (`storage.retention`)
 
+Whatever these settings say, the database keeps at most 64 KiB of each text in the output
+or the error of a tool call: the start and the end, with the note
+`[... N chars not stored ...]` between them. The results of `wait_agents` and
+`list_agents`, the input of a call, messages and reasoning are kept whole.
+
 Codemason keeps the whole transcript forever unless the operator opts in to
 age-based expiry. The `storage` section makes that opt-in explicit:
 

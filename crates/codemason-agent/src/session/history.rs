@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
+use codemason_types::stored_output::{UNCUT_TOOLS, original_chars};
 use serde_json::Value;
 use tracing::warn;
 
@@ -24,13 +25,6 @@ use crate::message::{Message, MessagePart, Role, ToolCallState};
 const MAX_TOOL_RESULT_CHARS_FOR_LLM: usize = 12_000;
 const TOOL_RESULT_HEAD_CHARS_FOR_LLM: usize = 10_000;
 const TOOL_RESULT_TAIL_CHARS_FOR_LLM: usize = 4_000;
-
-/// Tools whose output may contain sub-agent reports that must never be
-/// silently cut by the generic 12 000-char budget. For these tools, the
-/// full `content` is written to disk when it exceeds the budget and only
-/// per-task summaries plus file paths are left inline, so no sub-agent
-/// finding is lost even when 8 background tasks finish in one batch.
-const TOOL_RESULT_EXEMPT_TOOLS: &[&str] = &["wait_agents", "list_agents"];
 
 /// Size above which exempt-tool results are diverted to a sidecar file.
 /// 32 000 chars comfortably holds ~4 full reports inline; beyond that the
@@ -328,7 +322,7 @@ const TRUNCATION_NOTE_BYTES: usize = 600;
 pub fn tool_result_bytes_for_llm(tool: &str, state: &ToolCallState) -> usize {
     let text = tool_result_text(state);
     let len = text.len();
-    if TOOL_RESULT_EXEMPT_TOOLS.contains(&tool) {
+    if UNCUT_TOOLS.contains(&tool) {
         return len.min(EXEMPT_TOOL_INLINE_LIMIT);
     }
     if len <= MAX_TOOL_RESULT_BYTES_FOR_LLM || fits_head_and_tail(&text) {
@@ -399,7 +393,7 @@ pub fn tool_result_content_for_llm(
     // combined report grows past the inline budget we divert the full text
     // to `log/subagents/wait-batch-<hash>.md` and hand the model a summary
     // that names every task and the file to re-read, so nothing is lost.
-    if TOOL_RESULT_EXEMPT_TOOLS.contains(&tool) {
+    if UNCUT_TOOLS.contains(&tool) {
         return exempt_tool_result_for_llm(tool, content, metadata);
     }
 
@@ -440,7 +434,9 @@ pub fn tool_result_content_for_llm(
 fn head_tail_truncated(tool: &str, content: &str, metadata: Option<&Value>) -> String {
     let head = truncate_at_char_boundary(content, TOOL_RESULT_HEAD_CHARS_FOR_LLM);
     let tail = trailing_at_char_boundary(content, TOOL_RESULT_TAIL_CHARS_FOR_LLM);
-    let total_chars = content.chars().count();
+    // A stored result can be cut already. The note must not change with that, or
+    // the provider's prompt cache ends at it.
+    let total_chars = original_chars(content);
     let omitted_chars = total_chars.saturating_sub(head.chars().count() + tail.chars().count());
 
     let line_info = metadata

@@ -52,6 +52,11 @@
 
 ### Changed
 
+- The database keeps at most 64 KB of each text in a tool result: the start and the end,
+  with a note of how much is missing. The model gets the same as before, and reports of
+  sub-agents stay whole. A longer result is cut in the transcript once its session is
+  read from the database again.
+- Opening a code index that is up to date no longer runs its 27 schema statements.
 - A conversation is compacted at 40 % of the model's context window by default, no longer
   at 70 %: at 400,000 tokens of a window of one million. Your own `compaction.threshold`
   still applies as you wrote it. A `codemason.json` that codemason created, at the first
@@ -270,6 +275,8 @@
   test accepts a run on a machine without a GitHub token, as CI has.
 - The other status texts that tests compare, among them those of `/sandboxes`, research
   plans, the deletion of a project and the workflow windows, come from the same place.
+- The foreign keys of the database are pinned by a test, and set by codemason itself
+  instead of only by the SQLite it is built with.
 - Session map: a workflow dry run is covered as neither a wait nor work, alone and beside
   a run that waits (`test_session_map_workflows`, `test_session_map_approvals`), and the
   timed scene of 100 sessions now includes sessions that wait for an approval.

@@ -174,6 +174,8 @@ mod test_write_atomic;
 
 #[path = "test_credential_prefixes.rs"]
 mod test_credential_prefixes;
+#[path = "test_stored_output.rs"]
+mod test_stored_output;
 #[path = "test_unified_redaction.rs"]
 mod test_unified_redaction;
 

@@ -60,3 +60,37 @@ fn arc_str_is_cheaply_cloneable() {
         assert!(Arc::ptr_eq(&original, c));
     }
 }
+
+/// The database keeps less of a long result. The request must not change with
+/// that, or the provider's prompt cache ends there (SQLITE T-02).
+#[test]
+fn a_result_cut_for_the_database_gives_the_same_request() {
+    use codemason_types::message::{MessagePart, ToolCallState, ToolCallStatus};
+    use codemason_types::stored_output::parts_for_storage;
+
+    for unit in ["0123456789", "\u{1f600}"] {
+        let content = format!("start{}end", unit.repeat(30_000));
+        let parts = [MessagePart::ToolCall {
+            tool: "Read".to_string(),
+            call_id: "c1".to_string(),
+            state: Box::new(ToolCallState {
+                status: ToolCallStatus::Completed,
+                input: json!({}),
+                output: Some(json!({ "content": content })),
+                error: None,
+                duration_ms: None,
+            }),
+        }];
+        let stored = parts_for_storage(&parts);
+        let MessagePart::ToolCall { state, .. } = &stored[0] else {
+            panic!("not a tool call");
+        };
+        let output = state.output.as_ref().unwrap();
+        let kept = output["content"].as_str().unwrap();
+        assert!(kept.len() < content.len());
+        assert_eq!(
+            tool_result_content_for_llm("Read", kept, None),
+            tool_result_content_for_llm("Read", &content, None)
+        );
+    }
+}

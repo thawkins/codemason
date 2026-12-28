@@ -66,6 +66,8 @@ mod test_deleted_sessions;
 mod test_discovered_models;
 #[path = "test_drift_checks.rs"]
 mod test_drift_checks;
+#[path = "test_foreign_keys_enforced.rs"]
+mod test_foreign_keys_enforced;
 #[path = "test_format_version_cache.rs"]
 mod test_format_version_cache;
 #[path = "test_initiative_lifecycle.rs"]
@@ -86,6 +88,8 @@ mod test_message_parts_update;
 mod test_message_retention;
 #[path = "test_message_search.rs"]
 mod test_message_search;
+#[path = "test_message_size_cap.rs"]
+mod test_message_size_cap;
 #[path = "test_ms04_diff_boundary.rs"]
 mod test_ms04_diff_boundary;
 #[path = "test_pr_reviews.rs"]
