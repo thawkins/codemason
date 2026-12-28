@@ -29,6 +29,7 @@ use codemason_agent::team::{
     MAX_MESSAGE_BYTES, MemberStatus, Task as TeamTask, TaskStatus as TeamTaskStatus, TeamMember,
     TeamStore,
 };
+use codemason_agent::updater::set_update_source;
 use codemason_app_core::app::App;
 use codemason_app_core::app::{ConfiguredProvider, ProviderSource};
 use codemason_app_core::status_text;
@@ -1414,7 +1415,9 @@ async fn gitlab_status_reports_configured_and_partial_states() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn update_install_and_check_start_background_work() {
-    let (_g, _e, _t, mut app) = isolated_app();
+    let (_g, _e, temp, mut app) = isolated_app();
+    // Not the real releases: a newer one would replace this test binary.
+    set_update_source("http://127.0.0.1:0/latest", temp.path().join("cdmn"));
 
     app.execute_slash_command("/update install").await;
     assert!(
@@ -1818,14 +1821,17 @@ async fn webapi_enable_with_an_invalid_address_logs_a_server_error() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn update_check_publishes_an_outcome() {
-    let (_g, _e, _t, mut app) = isolated_app();
+    let (_g, _e, temp, mut app) = isolated_app();
     let mut rx = app.event_bus.subscribe();
+    let url =
+        crate::test_update_command::release_server("v0.0.1", axum::http::StatusCode::OK, "").await;
+    set_update_source(&url, temp.path().join("cdmn"));
 
     app.execute_slash_command("/update").await;
     let mut outcome = None;
     for _ in 0..600 {
-        if let Ok(codemason_agent::event::Event::AgentError { error, .. }) = rx.try_recv() {
-            outcome = Some(error);
+        if let Ok(codemason_agent::event::Event::AgentNotice { message, .. }) = rx.try_recv() {
+            outcome = Some(message);
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;

@@ -3880,7 +3880,7 @@ Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 3.
 | `/status` / `/mouse` | UI preferences |
 | `/skill` / `/skills` | Load or inspect skill packs |
 | `/mcp [status]\|config\|discover\|connect <id>\|disconnect <id>` | MCP server status, discovery location report, and enable/disable |
-| `/update` / `/update install` | Check GitHub for a newer release; `install` does not work yet (see [section 20](#20-auto-update-mechanism)) |
+| `/update` / `/update install` | Check GitHub for a newer release, or install it (see [section 20](#20-auto-update-mechanism)) |
 
 ### 6.3 GUI Component Architecture
 
@@ -8977,20 +8977,20 @@ side.
 it with the version built into the binary (`crates/codemason-agent/src/updater/`).
 A newer release is reported with its version and the first 500 characters of its
 notes. `/doctor` makes the same check. Nothing checks at startup or on a schedule.
-A check that fails, for example without a network connection, is logged at debug
-level and reported as up to date.
+A check that fails, for example without a network connection, says so and why.
 
-`/update install` is meant to download the release binary and replace the running
-one, but it does not install anything yet:
+`/update install` downloads the binary of a newer release and replaces the running
+one; a restart picks it up. Releases have a binary for Linux x86_64, macOS arm64 and
+Windows x86_64, with the names that `.github/workflows/release.yml` gives them. On
+other platforms the command links to the releases page.
 
-- It looks for an asset named after the Rust target, such as
-  `x86_64-unknown-linux-musl`. The releases use names such as
-  `codemason-v1.0.196-linux-x86_64`, so it reports that there is no binary for the
-  platform and links to the releases page.
-- It does not pass on the SHA-256 digest that the release publishes. A download
-  without a digest is refused (SEC-043), unless `CODEMASON_UPDATE_SHA256` is set.
-
-Until then, update with `cargo install` or download the latest release by hand.
+- The download must match the SHA-256 digest that the release publishes, or the one in
+  `CODEMASON_UPDATE_SHA256` when the release has none. Without a digest it is refused
+  (SEC-043), and the running binary stays as it is.
+- The folder of the binary must be writable. Where a package manager installed it
+  (`.deb`, `.rpm`), update with the package instead.
+- On Windows the old program stays next to the new one as `cdmn.old` until the next
+  update, because a program that runs cannot be deleted.
 
 ---
 

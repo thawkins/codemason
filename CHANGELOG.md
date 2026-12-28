@@ -61,6 +61,14 @@
   770 MB was empty. The next full reindex, which also runs when a project opens,
   compacts it when at least 64 MB and half of the file is unused. That takes a few
   seconds in the background.
+- `/update install` installs the latest release. It looked for file names that no release
+  has, so it always said that there is no binary for the platform, and it did not pass on
+  the SHA-256 digest that the download needs. Earlier versions cannot update themselves to
+  this one, so install it by hand once.
+- `/update` and `/doctor` say when the check for a newer release failed. They said that
+  codemason is up to date.
+- The report of `/update` is shown in full and is no error any more. It was cut off after
+  120 characters and marked an answer that was running as ended.
 - `/update` with a word it does not know shows its usage. It started a check for updates.
 - Refused `/spec` commands, such as `/spec validate` with an invalid id or a change to an
   archived spec, no longer start their status line with `spec: spec:`.
