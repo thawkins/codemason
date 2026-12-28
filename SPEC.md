@@ -8513,7 +8513,8 @@ Design: `docs/superpowers/specs/2026-12-21-workflow-runner-design.md`; plan:
 commands (phase 1), a live view of a run in the app (phase 2, 19H.7; design:
 `docs/superpowers/specs/2026-12-22-workflow-live-view-design.md`), and an editor in
 the app (first part of phase 3, 19H.8; design:
-`docs/superpowers/specs/2026-12-23-workflow-editor-design.md`).
+`docs/superpowers/specs/2026-12-23-workflow-editor-design.md`) with a dry run (second
+part, 19H.8; design: `docs/superpowers/specs/2026-12-28-workflow-dry-run-design.md`).
 
 ### 19H.1 Files and format
 
@@ -8815,11 +8816,11 @@ a name whose file exists already there. It does not look in the user config fold
 the new file can hide a user file of the same name (19H.1).
 
 **Layout.** From top to bottom: the name, the switch and `Close`; the count of problems
-and `Unsaved changes`; `Undo edit`, `Redo edit`, `Arrange`, `Fit`, `Save` and `Run`; then
-the buttons that add a step, the step list, the graph and the settings. In a pane of
-776 points or more (760 inside its margins) these last ones are side by side, in a
-narrower one they are stacked. When `Save` or `Run` is not available, the reason is
-written below them.
+and `Unsaved changes`; `Undo edit`, `Redo edit`, `Arrange`, `Fit`, `Save`, `Dry run` and
+`Run`; then the buttons that add a step, the step list, the graph and the settings. In a
+pane of 776 points or more (760 inside its margins) these last ones are side by side, in
+a narrower one they are stacked. When `Save`, `Run` or `Dry run` is not available, the
+reason is written below them.
 
 **Editing**
 
@@ -8863,6 +8864,60 @@ that is not a number, blocks both. If the `name` in the file is not the file nam
 is an error, the settings of the workflow have the button `Use the file name`, which
 corrects it.
 
+**Dry run.** `Dry run` walks the open workflow as it is on screen: a person says how each
+step ends and sees what a real run would do next. Nothing is started, written or sent; no
+agent is asked and no command is run. The path comes from `DryRun`
+(`codemason-workflow/src/dry_run.rs`), which uses the `RunState` of the real runner and
+states the runner's start rules again.
+
+- **Start.** It needs no error and no unfinished field, not a saved file: unsaved changes
+  are walked, and a name that is being typed is used first. It is not available while
+  another workflow is being opened or a run is being prepared or started.
+- **Layout.** The name, the switch and `Close` stay. Below them: `DRY RUN - nothing is
+  started`, `Agent starts: N of M`, the count of warnings, and `Back`, `Restart`, `Fit`
+  and `Close dry run`. Then `Path so far` (a numbered row for each result chosen, then
+  each open step), the graph, and the selected step. In a pane of 776 points or more the
+  three are side by side; in a narrower one they are stacked as path, step, graph, and
+  scroll below the buttons. The graph shows the present state and is for looking and
+  selecting only.
+- **A step** shows its name, `Result` with one button for each of its exits, what it does
+  (the agent and model of its role, `command` or `asks you to approve`), `attempt 2 of 3`
+  on a repeating check, its command, prompt or message, and `Inputs`. The buttons are
+  above the text, so a long prompt does not hide them. A check by an agent adds `The agent
+  is also told how to give its verdict.`
+- **States.** An open step reads `now` or, for an approval, `waiting`; `queued` is beyond
+  `parallel`. Else a step shows its exit, `skipped` or `not reached`. Several open steps
+  can be answered in any order.
+- **Earlier choices.** Selecting a row of the path shows that step as it was then, with
+  `Chosen: <exit>` and no buttons; `Back` changes it. A press on a card selects the step
+  if it is open, else its last choice; a step that has not run shows what it would do.
+- **Text.** A command is shown as it is. In a prompt or message an input has its value, a
+  required one without reads `(input goal)`, and the output of a step reads `(output of
+  build)` or, for a skipped step, as in a real run. Hidden characters are written out.
+- **Inputs.** The fields begin with the defaults. The values are kept while the workflow
+  is open, also across edits and further dry runs, are not written to the file and are not
+  passed to a real run.
+- **Limits.** `parallel` and `agent_starts` count as in a real run. The `minutes` limit is
+  not simulated.
+- **End.** `The run would complete` or `The run would fail`, the latter with the step and
+  exit or the agent step that found no start left. Steps that would still be running at a
+  failure are named. An approval that is still unanswered reads `not reached`.
+- **`Back` and `Restart`** take back the last result and all results.
+- **While it is open** the workflow cannot be edited, saved or run from the side, and the
+  editor's keys do nothing. `Close dry run` returns to the editor with its selection and
+  undo history. A question of the editor, such as about unsaved changes, comes first and
+  its `Save` still saves. `Close`, opening another file, quitting and `Load from disk` end
+  the dry run.
+- **Keyboard.** `Enter` or `Space` on a focused result chooses it; a held key chooses once,
+  and so does a double click. After a choice by key the first result of the next step has
+  the focus, so `Enter` walks the first exits; at the end the path list has it. Arrows go
+  between the results, the cards and the rows of the path.
+- **Windows.** Each workflow window has its own dry run. Closing the window brings the
+  workflow back to an empty `Workflow` tab with its dry run; if the tab is not empty, the
+  workflow and its dry run are closed.
+- **Not shown:** whether a command needs permission, time and cost. Nothing says whether
+  a prompt is good.
+
 **Saving.** The file is replaced in one operation and keeps its permissions. A read-only
 file is refused, and so is a link that leads nowhere or out of its workflows folder. In
 a project a file that is any link is refused when `.codemason` or `workflows` is a link
@@ -8890,8 +8945,7 @@ side.
   shown.
 - A workflow file cannot be renamed, copied or deleted here, and a run that has started
   cannot be edited.
-- There is no dry run, and no agent can draft a workflow or use the editor. Both are
-  planned as the second part of phase 3.
+- No agent can draft a workflow or use the editor. Drafting is planned for phase 3.
 
 ---
 

@@ -4,10 +4,10 @@ Status: direction agreed 2026-12-21 (section 7). Phase 1 (file format, runner,
 `/workflow` and `cdmn workflow`) is built on branch `claude/visual-workflow-management-17747f`
 and documented in SPEC.md section 19H; a run with a real model completed on
 2026-12-22. Phase 2 (live view) was merged on 2026-12-23 (pull request 319) and is
-documented in SPEC.md section 19H.7. Phase 3 is split into two pull requests: the
-editor is built on branch `claude/workflow-editor`, not merged, and documented in
-SPEC.md section 19H.8; the dry run and drafting by an agent are not started. A look at
-phases 2 and 3 in a real window is still to be done. Phases 4 and 5 are planned in
+documented in SPEC.md section 19H.7. Phase 3: the editor was merged (pull request 335)
+and the dry run is built on branch `claude/workflow-dry-run`, not merged; both are
+documented in SPEC.md section 19H.8. Drafting by an agent is open. A look at phases 2
+and 3 in a real window is still to be done. Phases 4 and 5 are planned in
 section 6.
 Reviewed: [DeskDive](https://github.com/lymvista/DeskDive) v0.4.1 on 2026-12-21
 (README, architecture and CLI docs, `SKILL.md`, and parts of `src/control`,
@@ -267,7 +267,7 @@ and treat its published performance figures as unverified.
 | --- | --- | --- | --- |
 | 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built and merged 2026-12-22 |
 | 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Built and merged 2026-12-23; look in a real window still to be done |
-| 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | First part (editor) built 2026-12-24, not merged; second part (dry run, drafting by an agent) not started |
+| 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Editor merged; dry run built 2026-12-28, not merged; drafting by an agent open |
 | 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Not started |
 | 5. Desktop | MCP image support, DeskDive step | A workflow checks a real application window and stops cleanly | Not started |
 
@@ -355,14 +355,16 @@ events; a run owned by another process; `egui_kittest` tests of the pane by keyb
 
 **Not included:** any change to a workflow file.
 
-### 6.3 Phase 3: editor (first part built, not merged)
+### 6.3 Phase 3: editor (editor merged, dry run built, drafting open)
 
 Design: [2026-12-23-workflow-editor-design.md](../superpowers/specs/2026-12-23-workflow-editor-design.md).
+Design of the dry run:
+[2026-12-28-workflow-dry-run-design.md](../superpowers/specs/2026-12-28-workflow-dry-run-design.md).
 User documentation: SPEC.md section 19H.8 and QUICKSTART.md.
 
-The phase is split into two pull requests. The first has points 1 to 7 below and is
-built. The second has points 8 (dry run) and 9 (drafting by an agent) and is not
-started. Both problems under "Fix first" are fixed.
+The first pull request has points 1 to 7 below and is merged. Point 8 (dry run) is built
+and has its own pull request. Point 9 (drafting by an agent) is open and gets its own
+design. Both problems under "Fix first" are fixed.
 
 The editor was driven in the window test harness, by mouse and by keyboard only, with
 real files and a real runner but without a model. That harness has no real window, so
