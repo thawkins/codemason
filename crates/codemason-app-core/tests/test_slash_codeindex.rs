@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use codemason_codeindex::CodeIndex;
 use codemason_codeindex::types::CodeIndexConfig;
 
@@ -55,7 +56,7 @@ fn last_message(app: &App) -> String {
 async fn help_lists_all_subcommands() {
     let mut app = app();
     app.execute_slash_command("/codeindex help").await;
-    assert_eq!(app.status, "codeindex: help");
+    assert_eq!(app.status, status_text::CODEINDEX_HELP);
     let text = last_message(&app);
     for needle in [
         "/codeindex on",
@@ -83,11 +84,8 @@ async fn unknown_subcommand_prints_usage() {
 async fn lang_lists_supported_languages() {
     let mut app = app();
     app.execute_slash_command("/codeindex lang").await;
-    assert!(
-        app.status.starts_with("codeindex:") && app.status.contains("languages"),
-        "got {}",
-        app.status
-    );
+    let languages = codemason_codeindex::scanner::SUPPORTED_LANGUAGES.len();
+    assert_eq!(app.status, status_text::codeindex_languages(languages));
     assert!(last_message(&app).contains("Supported Languages"));
 }
 
@@ -101,7 +99,7 @@ async fn show_without_index_reports_inactive() {
     app.code_index = None;
     app.code_index_enabled = false;
     app.execute_slash_command("/codeindex show").await;
-    assert_eq!(app.status, "codeindex: disabled");
+    assert_eq!(app.status, status_text::codeindex_state(false));
     assert!(last_message(&app).contains("not currently active"));
 }
 
@@ -111,7 +109,7 @@ async fn status_alias_without_index_reports_inactive() {
     app.code_index = None;
     app.code_index_enabled = false;
     app.execute_slash_command("/codeindex status").await;
-    assert_eq!(app.status, "codeindex: disabled");
+    assert_eq!(app.status, status_text::codeindex_state(false));
 }
 
 #[tokio::test]
@@ -120,7 +118,7 @@ async fn bare_codeindex_shows_status() {
     app.code_index = None;
     app.code_index_enabled = false;
     app.execute_slash_command("/codeindex").await;
-    assert!(app.status.starts_with("codeindex:"));
+    assert_eq!(app.status, status_text::codeindex_state(false));
 }
 
 #[tokio::test]
@@ -129,11 +127,7 @@ async fn show_with_active_empty_index_renders_status() {
     attach_empty_index(&mut app);
     app.code_index_enabled = true;
     app.execute_slash_command("/codeindex show").await;
-    assert!(
-        app.status.starts_with("codeindex:") && app.status.contains("files"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::codeindex_shown(0, 0, 0));
     let text = last_message(&app);
     assert!(text.contains("Code Index Status"), "status body: {text}");
     assert!(text.contains("Graph Dataset"), "graph section: {text}");
@@ -148,7 +142,7 @@ async fn godnodes_empty_graph_guard() {
     let mut app = app();
     attach_empty_index(&mut app);
     app.execute_slash_command("/codeindex godnodes").await;
-    assert_eq!(app.status, "codeindex: godnodes (empty graph)");
+    assert_eq!(app.status, status_text::CODEINDEX_GODNODES_EMPTY);
     assert!(last_message(&app).contains("/codeindex graph build"));
 }
 
@@ -157,7 +151,7 @@ async fn godnodes_without_index_reports_inactive() {
     let mut app = app();
     app.code_index = None;
     app.execute_slash_command("/codeindex godnodes").await;
-    assert_eq!(app.status, "codeindex: not active");
+    assert_eq!(app.status, status_text::CODEINDEX_NOT_ACTIVE);
 }
 
 #[tokio::test]
@@ -165,7 +159,7 @@ async fn explain_without_symbol_shows_usage() {
     let mut app = app();
     attach_empty_index(&mut app);
     app.execute_slash_command("/codeindex explain").await;
-    assert_eq!(app.status, "codeindex: explain (usage)");
+    assert_eq!(app.status, status_text::CODEINDEX_EXPLAIN_USAGE);
 }
 
 #[tokio::test]
@@ -174,7 +168,7 @@ async fn explain_empty_graph_guard() {
     attach_empty_index(&mut app);
     app.execute_slash_command("/codeindex explain some_symbol")
         .await;
-    assert_eq!(app.status, "codeindex: explain (empty graph)");
+    assert_eq!(app.status, status_text::CODEINDEX_EXPLAIN_EMPTY);
 }
 
 #[tokio::test]
@@ -183,7 +177,7 @@ async fn explain_without_index_reports_inactive() {
     app.code_index = None;
     app.execute_slash_command("/codeindex explain some_symbol")
         .await;
-    assert_eq!(app.status, "codeindex: not active");
+    assert_eq!(app.status, status_text::CODEINDEX_NOT_ACTIVE);
 }
 
 #[tokio::test]
@@ -191,7 +185,7 @@ async fn path_without_two_symbols_shows_usage() {
     let mut app = app();
     attach_empty_index(&mut app);
     app.execute_slash_command("/codeindex path only_one").await;
-    assert_eq!(app.status, "codeindex: path (usage)");
+    assert_eq!(app.status, status_text::CODEINDEX_PATH_USAGE);
 }
 
 #[tokio::test]
@@ -200,7 +194,7 @@ async fn path_empty_graph_guard() {
     attach_empty_index(&mut app);
     app.execute_slash_command("/codeindex path alpha beta")
         .await;
-    assert_eq!(app.status, "codeindex: path (empty graph)");
+    assert_eq!(app.status, status_text::CODEINDEX_PATH_EMPTY);
 }
 
 #[tokio::test]
@@ -209,7 +203,7 @@ async fn path_without_index_reports_inactive() {
     app.code_index = None;
     app.execute_slash_command("/codeindex path alpha beta")
         .await;
-    assert_eq!(app.status, "codeindex: not active");
+    assert_eq!(app.status, status_text::CODEINDEX_NOT_ACTIVE);
 }
 
 #[tokio::test]
@@ -217,7 +211,7 @@ async fn communities_empty_graph_guard() {
     let mut app = app();
     attach_empty_index(&mut app);
     app.execute_slash_command("/codeindex communities").await;
-    assert_eq!(app.status, "codeindex: communities (empty graph)");
+    assert_eq!(app.status, status_text::CODEINDEX_COMMUNITIES_EMPTY);
 }
 
 #[tokio::test]
@@ -225,7 +219,7 @@ async fn communities_without_index_reports_inactive() {
     let mut app = app();
     app.code_index = None;
     app.execute_slash_command("/codeindex communities").await;
-    assert_eq!(app.status, "codeindex: not active");
+    assert_eq!(app.status, status_text::CODEINDEX_NOT_ACTIVE);
 }
 
 // ---------------------------------------------------------------------------
@@ -237,7 +231,7 @@ async fn graph_build_without_index_reports_inactive() {
     let mut app = app();
     app.code_index = None;
     app.execute_slash_command("/codeindex graph build").await;
-    assert_eq!(app.status, "codeindex: not active");
+    assert_eq!(app.status, status_text::CODEINDEX_NOT_ACTIVE);
 }
 
 #[tokio::test]
@@ -245,7 +239,7 @@ async fn graph_lang_without_language_shows_usage() {
     let mut app = app();
     attach_empty_index(&mut app);
     app.execute_slash_command("/codeindex graph lang").await;
-    assert_eq!(app.status, "codeindex: graph lang (usage)");
+    assert_eq!(app.status, status_text::CODEINDEX_GRAPH_LANG_USAGE);
 }
 
 #[tokio::test]
@@ -254,7 +248,7 @@ async fn graph_lang_without_index_reports_inactive() {
     app.code_index = None;
     app.execute_slash_command("/codeindex graph lang rust")
         .await;
-    assert_eq!(app.status, "codeindex: not active");
+    assert_eq!(app.status, status_text::CODEINDEX_NOT_ACTIVE);
 }
 
 #[tokio::test]
@@ -275,7 +269,7 @@ async fn reindex_without_index_reports_inactive() {
     let mut app = app();
     app.code_index = None;
     app.execute_slash_command("/codeindex reindex").await;
-    assert_eq!(app.status, "codeindex: not active");
+    assert_eq!(app.status, status_text::CODEINDEX_NOT_ACTIVE);
 }
 
 #[tokio::test]
@@ -291,9 +285,5 @@ async fn rebuild_with_empty_index_indexes_zero_documents() {
     let mut app = app();
     attach_empty_index(&mut app);
     app.execute_slash_command("/codeindex rebuild").await;
-    assert!(
-        app.status.starts_with("codeindex: FTS rebuilt"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::codeindex_fts_rebuilt(0));
 }

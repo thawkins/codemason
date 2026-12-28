@@ -6,6 +6,7 @@
 #![cfg(test)]
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -34,7 +35,7 @@ fn last_message(app: &App) -> String {
 async fn plan_help_renders_usage() {
     let mut app = app();
     app.execute_slash_command("/plan help").await;
-    assert_eq!(app.status, "plan: help");
+    assert_eq!(app.status, status_text::PLAN_HELP);
     assert!(last_message(&app).contains("/plan <task description>"));
 }
 
@@ -42,7 +43,7 @@ async fn plan_help_renders_usage() {
 async fn plan_without_task_shows_usage() {
     let mut app = app();
     app.execute_slash_command("/plan").await;
-    assert_eq!(app.status, "plan: usage");
+    assert_eq!(app.status, status_text::PLAN_USAGE);
 }
 
 #[tokio::test]
@@ -68,7 +69,7 @@ async fn plan_with_task_delegates_to_plan_agent() {
 async fn autopilot_help_renders_table() {
     let mut app = app();
     app.execute_slash_command("/autopilot help").await;
-    assert_eq!(app.status, "autopilot: help");
+    assert_eq!(app.status, status_text::AUTOPILOT_HELP);
     assert!(last_message(&app).contains("/autopilot on"));
 }
 
@@ -76,7 +77,7 @@ async fn autopilot_help_renders_table() {
 async fn autopilot_bare_is_help() {
     let mut app = app();
     app.execute_slash_command("/autopilot").await;
-    assert_eq!(app.status, "autopilot: help");
+    assert_eq!(app.status, status_text::AUTOPILOT_HELP);
 }
 
 #[tokio::test]
@@ -107,7 +108,7 @@ async fn autopilot_on_rejects_non_numeric_budget() {
     let mut app = app();
     app.execute_slash_command("/autopilot on --max-tokens abc")
         .await;
-    assert_eq!(app.status, "autopilot: invalid argument");
+    assert_eq!(app.status, status_text::AUTOPILOT_INVALID_ARGUMENT);
     assert!(
         !app.session.autopilot_enabled,
         "invalid arg must not enable autopilot"
@@ -143,7 +144,7 @@ async fn memory_clear_opens_confirmation() {
         app.memory_clear_confirm_open,
         "confirmation dialog should open"
     );
-    assert_eq!(app.status, "confirm clearing memory");
+    assert_eq!(app.status, status_text::MEMORY_CLEAR_CONFIRM);
 }
 
 #[tokio::test]
@@ -164,15 +165,15 @@ async fn memory_help_and_unknown_print_usage() {
 async fn spawn_help_bare_and_empty_prompt() {
     let mut app = app();
     app.execute_slash_command("/spawn help").await;
-    assert_eq!(app.status, "spawn: help");
+    assert_eq!(app.status, status_text::SPAWN_HELP);
 
     // Bare `/spawn` is help too.
     app.execute_slash_command("/spawn").await;
-    assert_eq!(app.status, "spawn: help");
+    assert_eq!(app.status, status_text::SPAWN_HELP);
 
     // An agent name with no prompt is the usage error.
     app.execute_slash_command("/spawn general").await;
-    assert_eq!(app.status, "spawn: usage");
+    assert_eq!(app.status, status_text::SPAWN_USAGE);
     assert!(last_message(&app).contains("Usage"));
 }
 
@@ -181,12 +182,11 @@ async fn spawn_unknown_agent_is_rejected() {
     let mut app = app();
     app.execute_slash_command("/spawn no-such-agent-xyz do something")
         .await;
-    assert!(
-        last_message(&app).contains("Unknown") || app.status.contains("unknown"),
-        "unknown agent must be rejected: status={} msg={}",
+    assert_eq!(
         app.status,
-        last_message(&app)
+        status_text::spawn_unknown_agent("no-such-agent-xyz")
     );
+    assert!(last_message(&app).contains("Unknown agent"));
 }
 
 // ---------------------------------------------------------------------------
@@ -204,14 +204,14 @@ async fn log_toggles_panel_and_help() {
     assert_eq!(app.status, before);
 
     app.execute_slash_command("/log help").await;
-    assert_eq!(app.status, "log: help");
+    assert_eq!(app.status, status_text::LOG_HELP);
 }
 
 #[tokio::test]
 async fn log_unknown_subcommand_prints_usage() {
     let mut app = app();
     app.execute_slash_command("/log frobnicate").await;
-    assert_eq!(app.status, "log: usage");
+    assert_eq!(app.status, status_text::LOG_USAGE);
 }
 
 #[tokio::test]
@@ -237,7 +237,7 @@ async fn startup_reports_recorded_timings() {
     timings.finish();
     app.startup_timings = Some(timings);
     app.execute_slash_command("/startup").await;
-    assert_eq!(app.status, "startup: timings shown");
+    assert_eq!(app.status, status_text::STARTUP_SHOWN);
     assert!(last_message(&app).contains("test stage"));
 }
 
@@ -249,8 +249,8 @@ async fn startup_reports_recorded_timings() {
 async fn queue_help_and_unknown() {
     let mut app = app();
     app.execute_slash_command("/queue help").await;
-    assert_eq!(app.status, "queue: help");
+    assert_eq!(app.status, status_text::QUEUE_HELP);
 
     app.execute_slash_command("/queue frobnicate").await;
-    assert_eq!(app.status, "queue: unknown");
+    assert_eq!(app.status, status_text::QUEUE_UNKNOWN);
 }
