@@ -398,6 +398,7 @@ fn pane_body(
                 selected_link: None,
                 fit,
                 reveal: false,
+                keeps_arrows: false,
                 exits: None,
             };
             let event = ui
@@ -591,7 +592,7 @@ fn run_actions(
 }
 
 /// The icon and colours of a step's state.
-const fn look(state: StepState) -> (Icon, StepTone) {
+pub(super) const fn look(state: StepState) -> (Icon, StepTone) {
     match state {
         StepState::NotStarted => (Icon::Maximize, StepTone::Idle),
         StepState::Running => (Icon::Autofix, StepTone::Active),

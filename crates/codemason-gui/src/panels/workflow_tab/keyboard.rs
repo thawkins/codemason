@@ -124,13 +124,26 @@ pub(in crate::panels) fn pane_id() -> Id {
     Id::unique("codemason_workflow_tab_pane")
 }
 
-/// Let `control` have the keyboard to itself while it has the focus, and bring
-/// it into view when it gets the focus: Tab also reaches what is scrolled away.
+/// Whether `control` has got the focus in this frame, and not by a press of the
+/// mouse on it.
+///
+/// Only then may it be brought into view. What is pressed is in sight, and its text
+/// would move under the pointer, which egui takes for a selection by dragging: the
+/// next key would overwrite it. A press elsewhere that leads to `control` counts, as
+/// one on a row does for its list.
+pub(in crate::panels) fn is_entered(control: &Response) -> bool {
+    // There is a position also in the frame of the release, and for a press that is
+    // over within one frame.
+    control.gained_focus() && control.interact_pointer_pos().is_none()
+}
+
+/// Let `control` have the keyboard to itself while it has the focus, and bring it
+/// into view when it [is entered](is_entered): Tab also reaches what is scrolled away.
 pub(in crate::panels) fn takes_keyboard(ui: &egui::Ui, control: &Response) {
     if control.enabled() {
         keyboard_owner::register_all_keys(ui.ctx(), control.id);
     }
-    if control.gained_focus() {
+    if is_entered(control) {
         // With the focus ring and the label on the edge of a field.
         ui.scroll_to_rect(control.rect.expand(space::SM), None);
     }

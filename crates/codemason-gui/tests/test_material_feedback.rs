@@ -388,6 +388,29 @@ fn test_material_error_banner_states_the_error_and_its_actions() {
     harness.get_by_label("Retry");
 }
 
+/// A notice is as wide as its text needs, and stays inside a narrow pane.
+#[test]
+fn test_material_notice_fits_its_text_and_its_pane() {
+    let drawn = |width: f32| {
+        let palette = support_material::palette();
+        let place = std::rc::Rc::new(std::cell::Cell::new(egui::Rect::NOTHING));
+        let seen = std::rc::Rc::clone(&place);
+        let harness = support_material::builder()
+            .with_size(egui::vec2(width, 100.0))
+            .build_ui(move |ui| {
+                let icon = codemason_gui::icons::Icon::Info;
+                let text = "DRY RUN - nothing is started";
+                let notice = codemason_gui::material::feedback::notice(ui, &palette, icon, text);
+                seen.set(notice.rect);
+            });
+        let text = harness.get_by_role_and_label(Role::Label, "DRY RUN - nothing is started");
+        assert!(place.get().contains_rect(text.rect()), "at {width}");
+        place.get()
+    };
+    assert!(drawn(800.0).width() < 400.0);
+    assert!(drawn(120.0).right() <= 120.0);
+}
+
 /// A banner without actions ends with its text: no empty row is left for them.
 #[test]
 fn test_material_error_banner_without_actions_is_only_its_text() {

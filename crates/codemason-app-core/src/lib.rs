@@ -54,6 +54,7 @@ pub mod tool_list_view;
 pub mod tracing_layer;
 pub mod transcript_prefs;
 pub mod usage_stats;
+pub mod workflow_dry_run;
 pub mod workflow_editor;
 pub mod workflow_pane;
 

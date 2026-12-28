@@ -1015,6 +1015,8 @@ mod test_team_idle_give_up;
 mod test_team_write_cancellation;
 #[path = "test_workflow_discovery.rs"]
 mod test_workflow_discovery;
+#[path = "test_workflow_dry_run.rs"]
+mod test_workflow_dry_run;
 #[path = "test_workflow_files.rs"]
 mod test_workflow_files;
 #[path = "test_workflow_render.rs"]

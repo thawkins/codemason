@@ -893,6 +893,8 @@ mod test_ui_command_toggle_parity;
 mod test_workflow_command;
 #[path = "test_workflow_document.rs"]
 mod test_workflow_document;
+#[path = "test_workflow_dry_run.rs"]
+mod test_workflow_dry_run;
 #[path = "test_workflow_editor.rs"]
 mod test_workflow_editor;
 #[path = "test_workflow_pane.rs"]

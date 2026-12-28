@@ -21,6 +21,7 @@
 //!   centre of the window.
 //! - [`error_banner`] states an error in full, wrapped, on an
 //!   `error_container` surface, with room for the actions that answer it.
+//! - [`notice`] says in which mode a pane is, on an `inverse_surface`.
 //!
 //! Dependencies: `egui`, `codemason-app-core` (the tip a card tooltip draws)
 //! and this crate's palette and metrics.
@@ -34,9 +35,11 @@ use egui::{
     Response, Role, Sense, Stroke, Vec2, WidgetInfo, text::LayoutJob,
 };
 
+use super::strip::{Weight, line};
 use super::{
     HOVER_OPACITY, content_colour, elevation_shadow, label_font, label_large, paint_focus_ring,
 };
+use crate::icons::{Icon, icon_label};
 use crate::metrics::{radius, text_size};
 use crate::palette::{Palette, rgb};
 use codemason_app_core::agent_rows::{RowTip, TipTone};
@@ -517,6 +520,40 @@ pub fn error_banner<R>(
 
 /// Padding inside an [`error_banner`], in points.
 const ERROR_BANNER_PADDING: i8 = 8;
+
+/// Draw one line that says in which mode a pane is, on an `inverse_surface` as wide
+/// as its content.
+///
+/// That surface stands out from the pane in every theme, and unlike a container
+/// role it is not that of a tonal button, a selected row or an error.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `icon` - drawn before the text.
+/// * `text` - what the notice says, cut where the ui ends.
+///
+/// # Returns
+///
+/// The response of the surface.
+pub fn notice(ui: &mut egui::Ui, palette: &Palette, icon: Icon, text: &str) -> Response {
+    let ink = rgb(palette.m3.inverse_on_surface);
+    Frame::new()
+        .fill(rgb(palette.m3.inverse_surface))
+        .corner_radius(CornerRadius::same(radius::SM))
+        .inner_margin(Margin::symmetric(NOTICE_PADDING.0, NOTICE_PADDING.1))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(icon_label(ui.ctx(), icon, text_size::LARGE, ink));
+                line(ui, palette, text, text_size::BODY, ink, Weight::Strong);
+            });
+        })
+        .response
+}
+
+/// Padding beside and above the content of a [`notice`], in points.
+const NOTICE_PADDING: (i8, i8) = (12, 4);
 
 /// Show a plain tooltip under `response` while it is hovered.
 ///

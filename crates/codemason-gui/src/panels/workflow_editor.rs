@@ -5,7 +5,8 @@
 //! workflow, the buttons for the whole document, and then the palette that adds steps, the
 //! list of steps, the graph ([`super::workflow_canvas`]) and the settings of what is
 //! selected. In a wide pane these four are side by side; else they are stacked
-//! and scroll. Without a document the pane is a start screen.
+//! and scroll. Without a document the pane is a start screen, and while a dry run is
+//! open that takes the place of the editor ([`dry_run`]).
 //!
 //! The pane draws `App::workflow_editor` and changes nothing while it draws:
 //! what a person asks for is collected as `Command`s and done afterwards. A
@@ -19,17 +20,20 @@
 //! Dependencies: `egui`, `codemason-app-core` for the document, and
 //! [`crate::material`].
 
+pub mod dry_run;
 mod keyboard;
 pub mod settings;
 
 use codemason_agent::workflow::Scope;
 use codemason_app_core::app::App;
+use codemason_app_core::workflow_dry_run::{DryRunView, Shown};
 use codemason_app_core::workflow_editor::{
     Document, Edit, EditError, Field, Issue, Named, Selection, Severity, StepKind, Unfinished,
 };
-use codemason_app_core::workflow_pane::Link;
-use egui::{Id, Key, Rect, Response, ScrollArea, Sense, Vec2};
+use codemason_app_core::workflow_pane::{Exit, Link};
+use egui::{Id, Key, Rect, Response, ScrollArea, Sense, Vec2, ViewportId};
 
+use dry_run::dry_run_ui;
 pub(crate) use keyboard::{drop_waiting_input, has_waiting_input, take_pane_keys};
 use keyboard::{list_id, name_id};
 use settings::{Change, settings_ui};
@@ -39,6 +43,7 @@ use super::workflow::{APART_HEIGHT, StepList};
 use super::workflow_canvas::{self, Canvas, CanvasEvent, canvas};
 use super::workflow_tab::keyboard::{keep, pane_id, takes_keyboard};
 use super::workflow_tab::{header as tab_header, no_active_workflow};
+use crate::dialogs::is_multiple_click;
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, HEIGHT, button};
 use crate::material::feedback::error_banner;
@@ -49,6 +54,7 @@ use crate::material::strip::{Weight, line, paragraph};
 use crate::material::text_field::outlined_text_field_with_id;
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
+use crate::panel_windows::frame_nr;
 use crate::workflow_slot::workflow_slot;
 
 /// The name under which the graph keeps its view.
@@ -72,6 +78,9 @@ pub const SAVE: &str = "Save";
 
 /// The button that asks whether to run the workflow.
 pub const RUN: &str = "Run";
+
+/// The button that starts a dry run, in which nothing is run.
+pub const DRY_RUN: &str = "Dry run";
 
 /// The button that adds an agent step.
 pub const ADD_AGENT: &str = "Add agent";
@@ -187,15 +196,36 @@ enum Command {
     AddRole,
     /// Give the workflow the name of its file.
     UseFileName,
+    StartDryRun,
+    CloseDryRun,
+    /// Say how the selected step of the dry run ends. After a key the first result
+    /// of the next one gets the keyboard.
+    Choose {
+        exit: Exit,
+        by_key: bool,
+    },
+    /// Take the last result back.
+    Back,
+    /// Take all results back.
+    Restart,
+    /// Select a row of the path.
+    ShowInPath(Shown),
+    /// Select what the card of this step stands for.
+    ShowStep(String),
+    /// The value of an input of the dry run was typed.
+    TypeInput(String, String),
 }
 
-/// What the graph does once, in the next frame.
+/// What the graph and the results of a dry run do once, in the next frame.
 #[derive(Debug, Clone, Copy, Default)]
 struct View {
     /// Show all of it.
     fit: bool,
     /// Bring the selected card into view.
     reveal: bool,
+    /// The window and its frame in which the first result gets the keyboard, and in
+    /// no later one: the person can have gone elsewhere by then.
+    focus_result: Option<(ViewportId, u64)>,
 }
 
 impl View {
@@ -203,6 +233,40 @@ impl View {
     fn slot(ctx: &egui::Context) -> Id {
         workflow_slot(ctx, Id::unique("codemason_workflow_editor_view"))
     }
+}
+
+/// Which of the two the pane shows, the editor or a dry run, for [`takes_click`].
+#[derive(Debug, Clone, Copy)]
+struct Side {
+    is_dry_run: bool,
+    /// Whether a click that began on this side has come since it is shown.
+    has_own_click: bool,
+}
+
+impl Side {
+    /// The egui memory slot of the side that was drawn last.
+    fn slot(ctx: &egui::Context) -> Id {
+        workflow_slot(ctx, Id::unique("codemason_workflow_editor_side"))
+    }
+}
+
+/// Note which side is drawn now, and say whether a click of this frame is for it.
+///
+/// The second click of a double click is not, when the first one made the switch:
+/// it was meant for the button that was there. It would save the file where
+/// [`dry_run::CLOSE_DRY_RUN`] was. Other double clicks are as everywhere.
+fn takes_click(ctx: &egui::Context, is_dry_run: bool) -> bool {
+    let slot = Side::slot(ctx);
+    let is_repeated = is_multiple_click(ctx);
+    let is_own = ctx.input(|i| i.pointer.primary_clicked()) && !is_repeated;
+    let last: Option<Side> = ctx.data(|d| d.get_temp(slot));
+    let had_own = last.is_none_or(|it| it.is_dry_run == is_dry_run && it.has_own_click);
+    let side = Side {
+        is_dry_run,
+        has_own_click: had_own || is_own,
+    };
+    ctx.data_mut(|d| d.insert_temp(slot, side));
+    side.has_own_click || !is_repeated
 }
 
 /// Draw the `Edit` side of the Workflow tab, filling `ui`, and do what was asked for in it.
@@ -232,19 +296,29 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     let header = tab_header(ui, app, palette, name);
     notices(ui, app, palette);
     let mut commands = Vec::new();
-    let top = ui.cursor().top() + space::SM;
-    ScrollArea::vertical()
-        .id_salt("workflow_editor_pane")
-        .auto_shrink(false)
-        .show(ui, |ui| {
-            egui::Frame::new()
-                .inner_margin(egui::Margin::same(space::SM as i8))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
-                    pane_body(ui, app, palette, (top, middle), &mut commands);
-                });
-        });
+    let document = app.workflow_editor.document.as_ref();
+    let dry_run = document.and_then(|it| Some((it, it.dry_run()?)));
+    let takes_click = takes_click(ui.ctx(), dry_run.is_some());
+    if let Some((document, view)) = dry_run {
+        dry_run_ui(ui, app, document, view, palette, &mut commands);
+    } else {
+        let top = ui.cursor().top() + space::SM;
+        ScrollArea::vertical()
+            .id_salt("workflow_editor_pane")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::same(space::SM as i8))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
+                        pane_body(ui, app, palette, (top, middle), &mut commands);
+                    });
+            });
+    }
     keep(ui, app, home);
+    if !takes_click {
+        commands.clear();
+    }
 
     if let Some(pressed) = header.pressed {
         pressed.perform(ui.ctx(), app);
@@ -291,8 +365,12 @@ pub(super) fn forget(ctx: &egui::Context) {
     keyboard::forget(ctx);
     settings::forget(ctx);
     workflow_canvas::forget(ctx, CANVAS);
-    let slot = View::slot(ctx);
-    ctx.data_mut(|d| d.remove::<View>(slot));
+    workflow_canvas::forget(ctx, dry_run::CANVAS);
+    let (view, side) = (View::slot(ctx), Side::slot(ctx));
+    ctx.data_mut(|d| {
+        d.remove::<View>(view);
+        d.remove::<Side>(side);
+    });
 }
 
 /// Give what a name was typed for that name.
@@ -442,6 +520,24 @@ fn perform(ctx: &egui::Context, app: &mut App, command: Command, view: &mut View
                 document.edit(&Edit::SetName(name), None)
             });
         }
+        Command::StartDryRun => {
+            // Each one begins with the whole graph in view.
+            workflow_canvas::forget(ctx, dry_run::CANVAS);
+            app.start_workflow_dry_run();
+        }
+        Command::CloseDryRun => app.close_workflow_dry_run(),
+        Command::Choose { exit, by_key } => app.change_workflow_dry_run(|dry_run| {
+            if dry_run.choose(exit) && by_key {
+                view.focus_result = Some((ctx.viewport_id(), frame_nr(ctx) + 1));
+            }
+        }),
+        Command::Back => app.change_workflow_dry_run(|view| {
+            view.back();
+        }),
+        Command::Restart => app.change_workflow_dry_run(DryRunView::restart),
+        Command::ShowInPath(shown) => app.change_workflow_dry_run(|view| view.select(shown)),
+        Command::ShowStep(id) => app.change_workflow_dry_run(|view| view.select_step(&id)),
+        Command::TypeInput(name, value) => app.set_dry_run_input(&name, value),
     }
 }
 
@@ -665,6 +761,7 @@ fn header(
     }
 
     let can_save = document.can_save();
+    let can_dry_run = app.edited_workflow_can_dry_run();
     let can_run = app.edited_workflow_can_run();
     ui.horizontal_wrapped(|ui| {
         ui.set_row_height(HEIGHT);
@@ -685,6 +782,7 @@ fn header(
             (text, ARRANGE, true, Command::Arrange),
             (text, FIT, true, Command::Fit),
             (ButtonKind::Tonal, SAVE, can_save.is_ok(), Command::Save),
+            (text, DRY_RUN, can_dry_run.is_ok(), Command::StartDryRun),
             (ButtonKind::Filled, RUN, can_run.is_ok(), Command::Run),
         ] {
             if pane_button(ui, palette, kind, None, label, enabled).clicked() {
@@ -698,7 +796,9 @@ fn header(
         (Ok(()), Err(why)) => Some(format!("{RUN} is not available: {why}")),
         (Ok(()), Ok(())) => None,
     };
-    if let Some(reason) = reason {
+    let dry_run_reason = can_dry_run.err();
+    let dry_run_reason = dry_run_reason.map(|why| format!("{DRY_RUN} is not available: {why}"));
+    for reason in reason.into_iter().chain(dry_run_reason) {
         let supporting = rgb(palette.m3.on_surface_variant);
         paragraph(ui, &reason, text_size::SMALL, supporting);
     }
@@ -899,6 +999,7 @@ fn graph(
         selected_link,
         fit: view.fit,
         reveal: view.reveal,
+        keeps_arrows: true,
         exits: Some(exits),
     };
     let mut own = ui.new_child(egui::UiBuilder::new().max_rect(place));
