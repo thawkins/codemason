@@ -10,12 +10,12 @@ use std::sync::Arc;
 use codemason_config::{CompactionConfig, StreamConfig};
 use codemason_llm::llm::{ChatRequest, LlmClient, StreamEvent};
 use codemason_llm::providers::mock_llm_client::{MockLlmClient, MockScenario};
-use codemason_types::event::EventBus;
+use codemason_types::event::{EventBus, FinishReason};
 use codemason_types::message::{Message, Role};
 use codemason_types::strutil::floor_char_boundary;
 
 use crate::compaction::runner::{
-    MAX_COMPACTION_PROMPT_CHARS, build_compaction_message, build_summary_request,
+    MAX_COMPACTION_PROMPT_CHARS, SummaryCutOff, build_compaction_message, build_summary_request,
     cap_head_transcript, compact, compaction_prompt_cap, resolve_compaction_model, select,
     summarize_via_client,
 };
@@ -605,4 +605,86 @@ async fn test_summarize_via_client_stall_timeout_fires() {
         started.elapsed() < std::time::Duration::from_secs(30),
         "stall detection must fail fast, not wait for the overall timeout"
     );
+}
+
+/// Ends each summary at its length limit, and keeps the limits.
+#[derive(Default)]
+struct CutOffClient(std::sync::Mutex<Vec<Option<u32>>>);
+
+#[async_trait::async_trait]
+impl LlmClient for CutOffClient {
+    async fn chat(
+        &self,
+        request: ChatRequest,
+    ) -> anyhow::Result<std::pin::Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
+        self.0.lock().expect("limits").push(request.max_tokens);
+        Ok(Box::pin(futures::stream::iter([
+            StreamEvent::TextDelta {
+                text: "half a summ".to_string(),
+            },
+            StreamEvent::Finish {
+                reason: FinishReason::Length,
+            },
+        ])))
+    }
+}
+
+/// The second summary may be four times as long, but not longer than the model
+/// and the window allow. Without more room there is no second one.
+#[tokio::test]
+async fn test_compact_asks_once_more_for_a_summary_that_was_too_long() {
+    // The window, the most that the model writes (0: unknown), and the limits.
+    for (window, max_output, limits) in [
+        (100_000, 0, vec![1_500, 6_000]),
+        (100_000, 2_000, vec![1_500, 2_000]),
+        (100_000, 1_500, vec![1_500]),
+        (100_000, 1_000, vec![1_000]),
+    ] {
+        let client = Arc::new(CutOffClient::default());
+        let error = compact_with(Arc::clone(&client), window, max_output).await;
+        assert!(error.is::<SummaryCutOff>(), "{error}");
+        let asked: Vec<u32> = client
+            .0
+            .lock()
+            .expect("limits")
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+        assert_eq!(asked, limits, "{window}, {max_output}");
+    }
+    let client = Arc::new(CutOffClient::default());
+    compact_with(Arc::clone(&client), 4_000, 0).await;
+    let asked = client.0.lock().expect("limits").clone();
+    assert_eq!(asked.len(), 2);
+    assert!(asked[1] > asked[0] && asked[1] < Some(4_000), "{asked:?}");
+}
+
+/// Compacts a short history with `client` and returns the error.
+async fn compact_with(
+    client: Arc<CutOffClient>,
+    context_window: usize,
+    max_output: usize,
+) -> anyhow::Error {
+    let client: Arc<dyn LlmClient> = client;
+    compact(
+        "sess",
+        vec![
+            user_msg("first"),
+            assistant_msg("second"),
+            user_msg("third"),
+        ],
+        "mock-model",
+        context_window,
+        max_output,
+        &CompactionConfig::default(),
+        None,
+        &client,
+        &EventBus::new(64),
+        "auto",
+        &StreamConfig::default(),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .await
+    .expect_err("each summary is cut off")
 }

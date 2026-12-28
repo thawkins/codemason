@@ -74,17 +74,18 @@ fn test_session_state_clears_the_reported_pair_after_compaction() {
 fn test_session_state_holds_a_compaction_that_cannot_help() {
     let config = CompactionConfig::default();
     let mut state = SessionState::new("test-session");
-    state.note_request(200_000, 50_000, 90_000);
+    state.note_request(200_000, 50_000);
     assert!(!state.holds_compaction(&config, 200_000, 90_000));
 
     state.set_reported_input_tokens(90_000, None);
-    state.clear_reported_input_tokens();
+    state.note_compaction(35_000);
+    assert_eq!(state.last_reported_input_tokens(), 0);
     assert!(
         state.holds_compaction(&config, 200_000, 190_000),
         "not sent"
     );
-    state.note_request(200_000, 50_000, 85_000);
-    state.note_request(200_000, 50_000, 86_000);
+    state.note_request(200_000, 50_000);
+    state.note_request(200_000, 50_000);
     assert!(state.holds_compaction(&config, 200_000, 125_000));
     assert!(!state.holds_compaction(&config, 200_000, 125_001));
 
@@ -97,4 +98,48 @@ fn test_session_state_holds_a_compaction_that_cannot_help() {
     assert!(!state.holds_compaction(&config, 180_000, 100_000));
     state.clear();
     assert!(!state.holds_compaction(&config, 200_000, 100_000));
+}
+
+/// The prompt that follows a compaction is not a part of what that one left.
+#[test]
+fn test_session_state_measures_a_compaction_without_the_next_prompt() {
+    let config = CompactionConfig::default();
+    // The size that the provider reports for a request of 82,000 tokens by the
+    // local estimate, 15,000 of them new, and the size up to which it holds.
+    for (reported, held) in [(82_000, None), (95_000, Some(120_000))] {
+        let mut state = SessionState::new("test-session");
+        state.note_compaction(17_000);
+        state.note_request(200_000, 50_000);
+        state.set_reported_input_tokens(reported, Some(82_000));
+        let holds = |size| state.holds_compaction(&config, 200_000, size);
+        assert_eq!(holds(80_001), held.is_some(), "{reported}");
+        if let Some(size) = held {
+            assert!(holds(size) && !holds(size + 1), "{reported}");
+        }
+    }
+}
+
+/// Another summary would be cut off, too, until there is more to leave out.
+#[test]
+fn test_session_state_holds_after_a_summary_that_was_cut_off() {
+    let config = CompactionConfig::default();
+    let mut state = SessionState::new("test-session");
+    state.note_request(200_000, 50_000);
+    state.set_reported_input_tokens(100_000, Some(100_000));
+    state.note_cut_off_compaction(200_000, 100_000);
+    state.note_request(200_000, 50_000);
+    state.set_reported_input_tokens(104_000, Some(104_000));
+    assert!(state.holds_compaction(&config, 200_000, 140_000));
+    assert!(!state.holds_compaction(&config, 200_000, 140_001));
+    assert!(!state.holds_compaction(&config, 180_000, 100_000));
+}
+
+#[test]
+fn test_session_state_assumes_the_fixed_part_only_until_it_is_measured() {
+    let mut state = SessionState::new("test-session");
+    state.assume_fixed_tokens(60_000);
+    assert_eq!(state.fixed_tokens(), 60_000);
+    state.note_request(200_000, 50_000);
+    state.assume_fixed_tokens(60_000);
+    assert_eq!(state.fixed_tokens(), 50_000);
 }

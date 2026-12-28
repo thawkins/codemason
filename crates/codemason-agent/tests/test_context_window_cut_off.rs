@@ -90,6 +90,12 @@ impl Rig {
 
     /// Gives the session a history that a summary makes shorter.
     fn with_history(self) -> Self {
+        self.converse();
+        self
+    }
+
+    /// Adds about 21,000 tokens of conversation.
+    fn converse(&self) {
         let storage = self.processor.session_manager.storage();
         for turn in 0..6 {
             let text = format!("turn {turn}: {}", "some earlier words ".repeat(400));
@@ -100,7 +106,6 @@ impl Rig {
                 storage.create_message(&message).expect("seed");
             }
         }
-        self
     }
 
     /// Runs one turn of a primary agent and returns its reply.
@@ -326,6 +331,18 @@ const CUTS: [FinishReason; 4] = [
     FinishReason::ContentFilter,
 ];
 
+/// The replies of a compaction whose summary ends with `cut` each time. One that
+/// reached its own length is asked for twice.
+fn cut_summary(cut: &FinishReason) -> Vec<ScriptedReply> {
+    (0..summary_calls(cut))
+        .map(|_| ScriptedReply::Ends("half a summ", cut.clone()))
+        .collect()
+}
+
+fn summary_calls(cut: &FinishReason) -> u32 {
+    if *cut == FinishReason::Length { 2 } else { 1 }
+}
+
 fn failed_compressions(events: &[Event]) -> Vec<&str> {
     let mut said = notices(events);
     said.retain(|n| n.contains("Context compression failed"));
@@ -333,29 +350,37 @@ fn failed_compressions(events: &[Event]) -> Vec<&str> {
 }
 
 /// A part of a summary would replace the history for good. The turn goes on
-/// with the whole history, says so once, and does not try again at each step.
+/// with the whole history, says so once, and does not try again at each step or turn until the
+/// conversation has grown.
 #[tokio::test]
 async fn a_summary_that_was_cut_off_does_not_replace_the_history() {
     for cut in CUTS {
+        let asked = summary_calls(&cut);
+        let mut replies = cut_summary(&cut);
+        replies.extend([
+            think(),
+            think(),
+            ScriptedReply::TextOnly("Done."),
+            ScriptedReply::TextOnly("Done again."),
+            ScriptedReply::TextOnly("a whole summary"),
+            ScriptedReply::TextOnly("Done at last."),
+        ]);
         let mut rig = Rig::with_threshold(
-            vec![
-                ScriptedReply::Ends("half a summ", cut.clone()),
-                think(),
-                think(),
-                ScriptedReply::TextOnly("Done."),
-                ScriptedReply::TextOnly("a whole summary"),
-                ScriptedReply::TextOnly("Done again."),
-            ],
+            replies,
             // Over the system prompt and the tools, and under them with the history.
             0.5,
         )
         .with_history();
 
         assert_eq!(rig.turn().await, "Done.", "{cut}");
-        assert_eq!(rig.calls(), 4, "{cut}: the summary, two tools, the answer");
+        assert_eq!(
+            rig.calls(),
+            asked + 3,
+            "{cut}: the summary, two tools, the answer"
+        );
         {
             let requests = rig.requests.lock().expect("requests");
-            for request in &requests[1..] {
+            for request in &requests[asked as usize..] {
                 let sent = format!("{:?}", request.messages);
                 assert!(sent.contains("turn 0: some earlier words"), "{cut}");
                 assert!(!sent.contains("half a summ"), "{cut}");
@@ -381,19 +406,51 @@ async fn a_summary_that_was_cut_off_does_not_replace_the_history() {
         };
         assert!(!events.iter().any(compressed), "{cut}");
 
-        // It did not count as a compaction, so the next turn is not held back.
+        // Another try would end the same way, so the next one waits for growth.
         assert_eq!(rig.turn().await, "Done again.", "{cut}");
-        assert_eq!(rig.calls(), 6, "{cut}: the summary and the answer");
+        assert_eq!(rig.calls(), asked + 4, "{cut}: only the answer");
+        assert_eq!(failed_compressions(&rig.events()), Vec::<&str>::new());
+
+        rig.converse();
+        rig.converse();
+        assert_eq!(rig.turn().await, "Done at last.", "{cut}");
+        assert_eq!(rig.calls(), asked + 6, "{cut}: the summary and the answer");
         let events = rig.events();
         assert!(events.iter().any(compressed), "{cut}");
         assert_eq!(failed_compressions(&events), Vec::<&str>::new(), "{cut}");
     }
 }
 
+/// A model that writes more than `compaction.summary_tokens` gets four times
+/// the room before the compaction fails.
+#[tokio::test]
+async fn a_summary_that_was_too_long_is_asked_for_once_more() {
+    let mut rig = Rig::with_threshold(
+        vec![
+            ScriptedReply::Ends("half a summ", FinishReason::Length),
+            ScriptedReply::TextOnly("a long summary"),
+            ScriptedReply::TextOnly("Done."),
+        ],
+        0.5,
+    )
+    .with_history();
+
+    assert_eq!(rig.turn().await, "Done.");
+
+    assert_eq!(rig.calls(), 3, "two summaries and the answer");
+    assert_eq!(failed_compressions(&rig.events()), Vec::<&str>::new());
+    let requests = rig.requests.lock().expect("requests");
+    let limits: Vec<_> = requests[..2].iter().map(|r| r.max_tokens).collect();
+    assert_eq!(limits, [Some(1_500), Some(6_000)]);
+    let sent = format!("{:?}", requests[2].messages);
+    assert!(sent.contains("a long summary"), "{sent}");
+    assert!(!sent.contains("half a summ"), "{sent}");
+}
+
 #[tokio::test]
 async fn a_compaction_by_hand_with_a_cut_off_summary_fails() {
     for cut in CUTS {
-        let rig = Rig::new(vec![ScriptedReply::Ends("half a summ", cut.clone())]).with_history();
+        let rig = Rig::new(cut_summary(&cut)).with_history();
         let storage = rig.processor.session_manager.storage();
         let before = storage.get_messages(&rig.session).expect("messages");
         let error = rig
@@ -402,6 +459,7 @@ async fn a_compaction_by_hand_with_a_cut_off_summary_fails() {
             .await
             .expect_err("a part of a summary is not one");
         assert!(error.to_string().contains("cut off"), "{error}");
+        assert_eq!(rig.calls(), summary_calls(&cut), "{cut}");
         let after = storage.get_messages(&rig.session).expect("messages");
         let ids = |list: &[Message]| list.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&after), ids(&before), "{cut}");
@@ -415,13 +473,14 @@ async fn a_full_window_with_a_cut_off_summary_ends_the_turn() {
         think(),
         ScriptedReply::Ends("First part.", FULL),
         ScriptedReply::Ends("half a summ", FinishReason::Length),
+        ScriptedReply::Ends("half a summ", FinishReason::Length),
         ScriptedReply::TextOnly("never asked"),
     ])
     .with_history();
 
     assert_eq!(rig.turn().await, "First part.");
 
-    assert_eq!(rig.calls(), 3, "the tool, the cut, the summary");
+    assert_eq!(rig.calls(), 4, "the tool, the cut, two summaries");
     let events = rig.events();
     assert_eq!(failed_compressions(&events).len(), 1);
     assert_says_full(&events);

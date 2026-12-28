@@ -181,11 +181,26 @@ impl App {
         let sid = session_id.to_string();
         let reason = if auto_triggered { "auto" } else { "manual" };
         let cancel = Arc::new(AtomicBool::new(false));
+        // The numbers that `should_auto_compact_before_send` goes by.
+        let request_tokens = self.session.last_input_tokens as usize;
+        let context_window = self.selected_model_context_window();
         tokio::spawn(async move {
             // Only the result ends the compaction, so there must be one: without
             // it the prompt that waits for it would be held for good.
             let run = processor.compact_session(&sid, &model_ref, reason, cancel.as_ref());
-            let outcome = match AssertUnwindSafe(run).catch_unwind().await {
+            let outcome = AssertUnwindSafe(run).catch_unwind().await;
+            if auto_triggered
+                && let Some(context_window) = context_window
+                && let Ok(Err(e)) = &outcome
+                && e.is::<codemason_agent::compaction::SummaryCutOff>()
+            {
+                recover_poisoned(
+                    processor.session_manager.session_state_cache(&sid).lock(),
+                    "session_state",
+                )
+                .note_cut_off_compaction(context_window, request_tokens);
+            }
+            let outcome = match outcome {
                 Ok(result) => result
                     .map(|o: CompactionOutcome| o.new_messages)
                     .map_err(|e| e.to_string()),

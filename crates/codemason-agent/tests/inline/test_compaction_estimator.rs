@@ -793,7 +793,10 @@ fn test_compaction_hold_waits_for_growth_when_a_compaction_cannot_help() {
     let hold = |window, fixed, compacted| compaction_hold(&config, window, fixed, compacted);
     // Room for a conversation under the limit: the limit alone decides.
     assert_eq!(hold(200_000, FIXED, None), None);
-    assert_eq!(hold(200_000, FIXED, Some(80_000)), None);
+    assert_eq!(hold(200_000, FIXED, Some(70_000)), None);
+    // Less than 5 % of the window is left under the limit.
+    assert_eq!(hold(200_000, FIXED, Some(70_001)), Some(110_001));
+    assert_eq!(hold(200_000, 74_000, None), Some(114_000));
     // The last compaction left more than the limit: a fifth of the window.
     assert_eq!(hold(200_000, FIXED, Some(90_000)), Some(130_000));
     // The fixed part is over the limit: it counts as the starting size.
@@ -832,4 +835,7 @@ fn test_fit_keep_to_limit_halves_the_room_under_the_limit() {
     assert_eq!(kept(1_000_000, FIXED, 0.2), 174_000);
     assert_eq!(kept(1_000_000, 0, 0.2), 200_000);
     assert_eq!(kept(128_000, FIXED, 0.2), 25_600);
+    // Over the limit: half of what the buffer limit of 115,200 leaves.
+    assert_eq!(kept(128_000, 88_000, 0.2), 13_600);
+    assert_eq!(kept(32_000, FIXED, 0.2), 6_400, "over both");
 }

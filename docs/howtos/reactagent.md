@@ -328,7 +328,7 @@ Validation: both timeouts >= 5; `initial_response_timeout_secs >= timeout_secs`.
 | Key | Type | Default | Behaviour |
 |---|---|---|---|
 | `compaction.auto` | `bool` | `true` | Auto-compact before a send when the trigger fires (once per turn). |
-| `compaction.threshold` | `f32` | `0.4` | Fraction of context window that triggers compaction. Where a compaction cannot get below it, the next one waits until the request has grown by 20 % of the window. |
+| `compaction.threshold` | `f32` | `0.4` | Fraction of context window that triggers compaction. Where a compaction cannot get at least 5 % of the window below it, the next one waits until the request has grown by 20 % of the window. |
 | `compaction.buffer` | `f32` | `0.10` | Headroom kept after compaction. |
 | `compaction.keep.tokens` | `f32` | `0.20` | Fraction of recent tokens kept verbatim after compaction. |
 

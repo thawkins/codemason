@@ -964,32 +964,54 @@ impl SessionProcessor {
         {
             return window;
         }
+        self.discovered_model(model_ref)
+            .await
+            .map(|m| m.context_window)
+            .filter(|w| *w > 0)
+            .unwrap_or(128_000)
+    }
+
+    /// The most tokens a reply of the model may have, or `0` when unknown. The
+    /// sources are those of [`Self::resolve_context_window`].
+    ///
+    /// # Arguments
+    ///
+    /// * `model_ref` - the provider and model to look up.
+    pub(crate) async fn resolve_max_output(&self, model_ref: &crate::agent::ModelRef) -> usize {
+        if let Some(max_output) = self
+            .provider_registry
+            .resolve_model(&model_ref.provider_id, &model_ref.model_id)
+            .and_then(|m| m.max_output)
+        {
+            return max_output;
+        }
+        self.discovered_model(model_ref)
+            .await
+            .and_then(|m| m.max_output)
+            .unwrap_or(0)
+    }
+
+    /// The model's entry in the stored list of runtime-discovered models.
+    async fn discovered_model(
+        &self,
+        model_ref: &crate::agent::ModelRef,
+    ) -> Option<crate::provider::ModelInfo> {
         let provider_id = model_ref.provider_id.clone();
-        let model_id = model_ref.model_id.clone();
-        let discovered = match self
+        let json = self
             .storage_op(move |s| s.get_discovered_models(&provider_id))
             .await
-        {
-            Ok(Some(json)) => {
-                match serde_json::from_str::<Vec<crate::provider::ModelInfo>>(&json) {
-                    Ok(models) => models
-                        .into_iter()
-                        .find(|m| m.id == model_id)
-                        .map(|m| m.context_window)
-                        .filter(|w| *w > 0),
-                    Err(e) => {
-                        tracing::debug!(
-                            provider_id = %model_ref.provider_id,
-                            error = %e,
-                            "ignoring unreadable discovered-model cache while resolving context window"
-                        );
-                        None
-                    }
-                }
+            .ok()??;
+        match serde_json::from_str::<Vec<crate::provider::ModelInfo>>(&json) {
+            Ok(models) => models.into_iter().find(|m| m.id == model_ref.model_id),
+            Err(e) => {
+                tracing::debug!(
+                    provider_id = %model_ref.provider_id,
+                    error = %e,
+                    "ignoring unreadable discovered-model cache"
+                );
+                None
             }
-            _ => None,
-        };
-        discovered.unwrap_or(128_000)
+        }
     }
 
     /// Load the session history and convert to provider-facing `ChatMessage`s
@@ -2008,7 +2030,7 @@ impl SessionProcessor {
             Arc::make_mut(&mut loop_state.chat_messages),
             &turn.model_ref.model_id,
             context_window,
-            0,
+            self.resolve_max_output(&turn.model_ref).await,
             &self.fitted_compaction(session_id, &turn.session_config.compaction, context_window),
             &turn.client,
             &self.event_bus,
@@ -2040,7 +2062,7 @@ impl SessionProcessor {
                 // again. Clear both so the local estimate decides until the
                 // provider reports a real count for the compacted history.
                 loop_state.last_reported_input_tokens = 0;
-                self.persist_reported_input_tokens(session_id, 0, None);
+                self.note_compaction(session_id, outcome.compressed_tokens);
                 if from_stream {
                     tracing::info!(
                         original_tokens = outcome.original_tokens,

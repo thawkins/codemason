@@ -31,8 +31,8 @@ pub use estimator::{
 };
 pub use prompt::build_prompt;
 pub use runner::{
-    CompactionOutcome, SelectedSplit, build_compaction_message, build_summary_request, compact,
-    compaction_prompt_cap, emergency_compact, resolve_compaction_model, select,
-    summarize_via_client,
+    CompactionOutcome, SelectedSplit, SummaryCutOff, build_compaction_message,
+    build_summary_request, compact, compaction_prompt_cap, emergency_compact,
+    resolve_compaction_model, select, summarize_via_client,
 };
 pub use serializer::{TOOL_OUTPUT_MAX_CHARS, serialize_message, serialize_messages, truncate};

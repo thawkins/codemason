@@ -1001,7 +1001,7 @@ Context-window compaction configuration (OpenCode-derived summarisation).
 | `buffer` | `f64` | `0.10` | Token buffer as a fraction of context window. When `threshold` is `None`, triggers when tokens exceed `context_window - max(output_tokens, context_window * buffer)`. |
 | `keep` | `KeepConfig` | `{ tokens: Some(0.20) }` | Recent turns kept verbatim after compaction. |
 | `model` | `Option<CompactionModelRef>` | `None` | Optional fast/cheap model override (`provider_id` + `model_id`) for the `/compact` summarisation call. The session's primary model is used when unset, and the pre-send auto-compaction path always uses the session's primary model (an `AgentNotice` is published when an override is configured). |
-| `summary_tokens` | `usize` | `1500` | Maximum tokens requested for the compaction summary output. A summary that needs more is cut off, and the compaction fails without a change to the conversation. |
+| `summary_tokens` | `usize` | `1500` | Maximum tokens requested for the compaction summary output. A summary that needs more is asked for once more with four times as many. If that one is cut off too, the compaction fails without a change to the conversation, and the next automatic one waits for growth as described below. |
 | `tool_output_max_chars` | `usize` | `2000` | Truncation limit for each tool output serialised into the summarisation prompt. |
 
 **`KeepConfig`**: `tokens: Option<f64>` (default `Some(0.20)`) — max fraction
@@ -1009,18 +1009,18 @@ of context window preserved as the verbatim tail.
 
 A compaction makes only the conversation shorter. The system prompt and the
 tool definitions, about 52,000 tokens with the built-in tools, go out with every
-request. Where they alone are over the limit, as with the default and a window of
-128,000 tokens, or where the last compaction left the request over it, another
-one would not help. The next automatic compaction then waits until the request
-has grown by 20 % of the window. It waits at most up to the limit that applies
-when `threshold` is null, so that the reply still fits, unless the compacted
-request is over that limit too. This applies to an explicit `threshold` as well.
-`/compact` and the compaction after a reply that filled the window do not wait.
+request. So a compaction cannot help when they, or the request that the last
+compaction left, leave less than 5 % of the window free under the limit, or when
+the summary was cut off. The next automatic one then waits until the request has
+grown by 20 % of the window, but at most up to the limit that applies when
+`threshold` is null, unless the request is over that one too. The kept tail is
+at most half of the room that the limit (or, where they are over it, the limit
+for a null `threshold`) leaves beside the system prompt and the tool
+definitions, and never more than `keep.tokens`.
 
-The kept tail is at most half of what the limit leaves beside the system prompt
-and the tool definitions, and never more than `keep.tokens`, so that a compacted
-conversation has room to grow. When the fixed part alone is over the limit,
-`keep.tokens` applies as it is.
+This applies to an explicit `threshold` as well. With the built-in tools, a
+window of 128,000 tokens is over the default limit from the start. `/compact` and
+the compactions after an overflow or a reply that filled the window do not wait.
 
 Runtime behaviour:
 - The trigger compares the provider-reported `input_tokens` of the last request

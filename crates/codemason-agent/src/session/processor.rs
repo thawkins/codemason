@@ -1648,10 +1648,6 @@ impl SessionProcessor {
     /// the raw local estimate - which charges every tool definition - against
     /// the compaction threshold.
     ///
-    /// Passing `0` for `tokens` records "the provider has reported nothing that
-    /// describes the current history", which is what a compaction that replaced
-    /// the history leaves behind.
-    ///
     /// # Arguments
     ///
     /// * `session_id` - the session the report belongs to.
@@ -1676,6 +1672,21 @@ impl SessionProcessor {
                 "session state cache lock poisoned; input-token figure not persisted"
             );
         }
+    }
+
+    /// Record that a compaction replaced the history of `session_id`
+    /// ([`crate::session::cache::SessionState::note_compaction`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the compacted session.
+    /// * `history_tokens` - estimate of the compacted conversation.
+    pub(crate) fn note_compaction(&self, session_id: &str, history_tokens: usize) {
+        self.session_manager
+            .session_state_cache(session_id)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .note_compaction(history_tokens);
     }
 
     /// Write a mutated loop tracker back to `active_loops` so budget gates
@@ -3697,6 +3708,7 @@ impl SessionProcessor {
         // request really is over the window and the tools survive on a turn
         // compaction brings back under it.
         self.fit_tools_for_step(env, state).await;
+        self.note_request(env, state);
         // After the fit, so `ToolsSent` advertises the surface this step sends.
         self.publish_tools_sent(env, state, step);
 
@@ -4001,7 +4013,6 @@ impl SessionProcessor {
                 &state.tool_definitions[..],
                 self.get_cached_tool_definition_bytes(),
             );
-            self.note_request(env, state, estimate);
             let current_tokens = crate::compaction::anchored_request_tokens(
                 state.last_reported_input_tokens,
                 state.reported_anchor_estimate,
@@ -4026,22 +4037,34 @@ impl SessionProcessor {
                     "pre-send compaction trigger fired"
                 );
             }
-            if decision.should_compact
-                && !self
-                    .session_manager
-                    .session_state_cache(session_id)
+            let session_state = self.session_manager.session_state_cache(session_id);
+            let held = {
+                let mut session_state = session_state
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .holds_compaction(
-                        &turn.session_config.compaction,
-                        context_window,
-                        current_tokens,
-                    )
-            {
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                session_state.assume_fixed_tokens(
+                    state
+                        .token_tracker
+                        .fixed_tokens(Some(state.system_prompt.as_ref())),
+                );
+                session_state.holds_compaction(
+                    &turn.session_config.compaction,
+                    context_window,
+                    current_tokens,
+                )
+            };
+            if decision.should_compact && !held {
                 // Summarise the stored history, replace it in storage
                 // with the compaction message plus the verbatim recent
                 // tail, and send that from this step on.
-                self.compact_history(env, state, decision.threshold).await;
+                if let Err(e) = self.compact_history(env, state, decision.threshold).await
+                    && e.is::<crate::compaction::SummaryCutOff>()
+                {
+                    session_state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .note_cut_off_compaction(context_window, current_tokens as usize);
+                }
             }
         }
     }
@@ -4060,16 +4083,20 @@ impl SessionProcessor {
     /// # Returns
     ///
     /// `true` when the history is shorter than it was.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of a compaction that failed, which has been reported.
     async fn compact_history(
         &self,
         env: &TurnEnv<'_>,
         state: &mut TurnState,
         threshold: usize,
-    ) -> bool {
+    ) -> Result<bool> {
         let session_id = env.session_id;
         let turn = env.turn;
         state.compaction_attempted_this_turn = true;
-        let Some(outcome) = self
+        let outcome = self
             .run_pre_send_compaction(
                 session_id,
                 turn,
@@ -4077,10 +4104,7 @@ impl SessionProcessor {
                 env.context_window,
                 &env.assistant_msg_id,
             )
-            .await
-        else {
-            return false;
-        };
+            .await?;
         let new_chat = crate::compaction::convert::messages_to_chat_messages(&outcome.new_messages);
         state.chat_messages = Arc::new(new_chat);
         state.compressed_this_turn = true;
@@ -4116,32 +4140,32 @@ impl SessionProcessor {
             state.rearm_below_threshold = Some(threshold.max(full));
         }
         state.last_reported_input_tokens = 0;
-        self.persist_reported_input_tokens(session_id, 0, None);
-        let estimate = state.token_tracker.estimate(
-            Some(state.system_prompt.as_ref()),
-            &state.chat_messages,
-            &state.tool_definitions[..],
-            self.get_cached_tool_definition_bytes(),
-        );
-        self.note_request(env, state, estimate);
+        self.note_compaction(session_id, outcome.compressed_tokens);
         tracing::info!(
             original_tokens = outcome.original_tokens,
             compressed_tokens = outcome.compressed_tokens,
             kept_messages = outcome.kept_message_count,
             "pre-send compaction applied"
         );
-        shrunk
+        Ok(shrunk)
     }
 
-    /// Tell the session state about the request of this step
+    /// Tell the session state about the request that this step sends, with the
+    /// tools that were fitted to it
     /// ([`crate::session::cache::SessionState::note_request`]).
     ///
     /// # Arguments
     ///
     /// * `env` - the turn's read-only context.
-    /// * `state` - the turn's loop state, whose token tracker made `estimate`.
-    /// * `estimate` - local estimate of the request.
-    fn note_request(&self, env: &TurnEnv<'_>, state: &TurnState, estimate: usize) {
+    /// * `state` - the turn's loop state.
+    fn note_request(&self, env: &TurnEnv<'_>, state: &mut TurnState) {
+        // The tracker counts the tools as part of an estimate.
+        state.token_tracker.estimate(
+            Some(state.system_prompt.as_ref()),
+            &state.chat_messages,
+            &state.tool_definitions[..],
+            self.get_cached_tool_definition_bytes(),
+        );
         let fixed = state
             .token_tracker
             .fixed_tokens(Some(state.system_prompt.as_ref()));
@@ -4149,7 +4173,7 @@ impl SessionProcessor {
             .session_state_cache(env.session_id)
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .note_request(env.context_window, fixed, estimate);
+            .note_request(env.context_window, fixed);
     }
 
     /// The compaction settings for `session_id`, with the verbatim tail made to
@@ -4206,7 +4230,10 @@ impl SessionProcessor {
             config.buffer,
             config.threshold,
         );
-        self.compact_history(env, state, threshold).await
+        // A failure has been reported; without room the turn ends.
+        self.compact_history(env, state, threshold)
+            .await
+            .unwrap_or(false)
     }
 
     /// Fit this step's tool surface to the model's request budget.
@@ -5494,7 +5521,9 @@ impl SessionProcessor {
     /// failure leaves the stored history unchanged and is reported as a
     /// notice; the turn still sends the compacted request.
     ///
-    /// Returns `None` when summarisation failed; the turn then continues
+    /// # Errors
+    ///
+    /// Returns the error when summarisation failed; the turn then continues
     /// with the uncompressed history.
     async fn run_pre_send_compaction(
         &self,
@@ -5503,7 +5532,7 @@ impl SessionProcessor {
         chat_messages: &[ChatMessage],
         context_window: usize,
         assistant_msg_id: &str,
-    ) -> Option<crate::compaction::CompactionOutcome> {
+    ) -> Result<crate::compaction::CompactionOutcome> {
         let messages = crate::compaction::convert::chat_messages_to_messages(chat_messages);
         let previous_summary = messages
             .iter()
@@ -5524,7 +5553,7 @@ impl SessionProcessor {
             messages,
             &turn.model_ref.model_id,
             context_window,
-            0,
+            self.resolve_max_output(&turn.model_ref).await,
             &config,
             previous_summary.as_deref(),
             &turn.client,
@@ -5552,14 +5581,14 @@ impl SessionProcessor {
                 // against: start a new lazy-load cache epoch (spec
                 // `metatoolspec` FR-016).
                 self.reset_epoch(session_id, crate::tool::lazy_load::EpochReason::Compaction);
-                Some(outcome)
+                Ok(outcome)
             }
             Err(e) => {
                 warn!(
                     error = %e,
                     "pre-send compaction failed; continuing with uncompressed history"
                 );
-                None
+                Err(e)
             }
         }
     }

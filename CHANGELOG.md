@@ -40,8 +40,9 @@
   change it to `0.4` or delete the line.
 - An automatic compaction does not run at every prompt where it cannot help. The system
   prompt and the tool definitions, about 52,000 tokens, stay in every request. Where they
-  alone are over the limit, as with a window of 128,000 tokens, or a compaction leaves more
-  than the limit, the next one waits until the request has grown by 20 % of the window.
+  alone are over the limit, as with a window of 128,000 tokens, or a compaction does not get
+  at least 5 % of the window below it, the next one waits until the request has grown by
+  20 % of the window.
 - A compaction keeps fewer of the latest messages where `compaction.keep.tokens` does not
   fit under the limit, such as about 14,000 tokens of a window of 200,000.
 - The `Workflow` tab stays in the main window when you move a workflow out, and is empty
@@ -124,8 +125,11 @@
   agent runs is judged the same way, also at the agent's limit of steps.
 - `cdmn run` prints a reply that was cut off, says so on stderr and exits with 1, not 0.
 - A compaction whose summary was cut off no longer replaces the conversation with a part of
-  a summary. It fails, says so once, and the next turn tries again. If the summary is too
-  long each time, raise `compaction.summary_tokens`.
+  a summary. A summary that is too long is asked for once more with four times
+  `compaction.summary_tokens`. If that is cut off too, the compaction fails and says so, a
+  prompt that waited for it goes back into the input, and the next automatic compaction
+  waits until the request has grown by 20 % of the window. If that goes on, raise
+  `compaction.summary_tokens`.
 - `/research cluster` no longer writes a list that was cut off as `CONCEPTS.md`, nor replaces
   a complete one with it. It fails and keeps the part in `CONCEPTS.partial.md`.
 - A reply that was cut off is not taken for a whole one in the other single calls to a model

@@ -372,14 +372,7 @@ pub async fn summarize_via_client(
                 // The summary replaces the history for good, so a part of one
                 // is of no use.
                 StreamEvent::Finish { reason } if reason.cut_off().is_some() => {
-                    let remedy = if reason == FinishReason::Length {
-                        "; raise `compaction.summary_tokens` if this goes on"
-                    } else {
-                        ""
-                    };
-                    bail!(
-                        "the summary was cut off ({reason}), so the history stays as it is{remedy}"
-                    )
+                    return Err(SummaryCutOff { reason }.into());
                 }
                 StreamEvent::Finish { .. } => break,
                 // Tool calls, reasoning deltas, usage, and rate-limit events are
@@ -400,6 +393,25 @@ pub async fn summarize_via_client(
         ),
     }
 }
+
+/// The summary of a compaction was cut off, so the history stays as it is.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "the summary was cut off ({reason}), so the history stays as it is{}",
+    if *.reason == FinishReason::Length {
+        "; raise `compaction.summary_tokens` if this goes on"
+    } else {
+        ""
+    }
+)]
+pub struct SummaryCutOff {
+    /// Why the summary ended early.
+    pub reason: FinishReason,
+}
+
+/// How much longer a summary may be the second time, when its first one
+/// reached the limit.
+const SUMMARY_RETRY_FACTOR: usize = 4;
 
 /// Build the summarisation [`ChatRequest`] for a given prompt.
 ///
@@ -540,8 +552,6 @@ pub async fn compact(
     //    proportionally smaller prompt instead of a fixed 60k-char one.
     let head_transcript = cap_head_transcript(&split.head_transcript, context_window);
 
-    let prompt = build_prompt(previous_summary, &[head_transcript.as_str()]);
-
     // 4. Overflow guard: bail if the prompt alone would not leave room for the
     //    summary output. The summary budget defaults to
     //    `CompactionConfig::summary_output_tokens` and honours any explicit
@@ -552,6 +562,11 @@ pub async fn compact(
     } else {
         output_tokens.min(configured_summary)
     };
+    let prompt = build_prompt(
+        previous_summary,
+        &[head_transcript.as_str()],
+        summary_output_cap,
+    );
     let prompt_tokens = estimate_text_tokens(&prompt);
     let prompt_budget = context_window.saturating_sub(summary_output_cap);
     if context_window > 0 && prompt_tokens > prompt_budget {
@@ -571,23 +586,45 @@ pub async fn compact(
 
     // 5. Emit compaction-started and call the LLM.
     publish_compaction_started(event_bus, session_id, reason);
-    let request = build_summary_request(
-        model,
-        &prompt,
-        summary_output_cap as u32,
-        Some(stream_config.initial_response_timeout_secs),
-        Some(0.2),
-    );
-    let summary = match summarize_via_client(
-        client,
-        request,
-        stream_config,
-        event_bus,
-        session_id,
-        cancel,
-    )
-    .await
-    {
+    let summarize = |max_tokens: usize| {
+        let request = build_summary_request(
+            model,
+            &prompt,
+            max_tokens as u32,
+            Some(stream_config.initial_response_timeout_secs),
+            Some(0.2),
+        );
+        summarize_via_client(
+            client,
+            request,
+            stream_config,
+            event_bus,
+            session_id,
+            cancel,
+        )
+    };
+    let mut summary = summarize(summary_output_cap).await;
+    // Some models always write more than they are asked for. They get more
+    // room once, as far as the model and the window allow.
+    let mut longer = summary_output_cap.saturating_mul(SUMMARY_RETRY_FACTOR);
+    if output_tokens > 0 {
+        longer = longer.min(output_tokens);
+    }
+    if context_window > 0 {
+        longer = longer.min(context_window.saturating_sub(prompt_tokens));
+    }
+    let too_long = summary.as_ref().err().is_some_and(|e| {
+        e.downcast_ref::<SummaryCutOff>()
+            .is_some_and(|cut| cut.reason == FinishReason::Length)
+    });
+    if too_long && longer > summary_output_cap {
+        info!(
+            session_id,
+            longer, "summary cut off at {summary_output_cap} tokens; asking once more"
+        );
+        summary = summarize(longer).await;
+    }
+    let summary = match summary {
         Ok(s) => s,
         Err(e) => {
             let msg = format!("LLM summarisation call failed: {e}");

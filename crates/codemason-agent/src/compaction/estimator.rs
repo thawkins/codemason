@@ -497,27 +497,31 @@ pub fn compaction_threshold(
 }
 
 /// Fraction of the context window by which a request must grow before the next
-/// automatic compaction, when a compaction cannot bring it under the limit.
+/// automatic compaction, when a compaction cannot help.
 pub const COMPACTION_GROWTH_FRACTION: f64 = 0.2;
 
+/// Fraction of the context window that a compaction must leave free under the
+/// limit to be of help. With less, the next one would follow after a turn or two.
+pub const COMPACTION_MIN_ROOM_FRACTION: f64 = 0.05;
+
 /// The request size up to which an automatic compaction is held back, because
-/// it cannot bring the request under the limit.
+/// it cannot help.
 ///
 /// A request holds more than the conversation: the system prompt and the tool
 /// definitions go out each time, and no summary makes them smaller. When they
-/// are over the limit, or when the last compaction left the request over it,
-/// another one is no use until the request has grown by
-/// [`COMPACTION_GROWTH_FRACTION`] of the window. The wait ends early at the
-/// buffer limit (the one of `threshold: null`), so that the reply still fits,
-/// unless the request starts over that limit already.
+/// or the request that the last compaction left do not stay under the limit by
+/// [`COMPACTION_MIN_ROOM_FRACTION`] of the window, another one is no use until
+/// the request has grown by [`COMPACTION_GROWTH_FRACTION`] of it. The wait ends
+/// early at the buffer limit (the one of `threshold: null`), so that the reply
+/// still fits, unless the request starts over that limit already.
 ///
 /// # Arguments
 ///
 /// * `config` - compaction configuration.
 /// * `context_window` - the model's context window in tokens.
 /// * `fixed_tokens` - size of the system prompt and the tool definitions.
-/// * `compacted_tokens` - size of the first request after the last compaction,
-///   or `None` when there was none on this window.
+/// * `compacted_tokens` - size of the request that the last compaction left, or
+///   `None` when there was none on this window.
 ///
 /// # Returns
 ///
@@ -529,12 +533,13 @@ pub fn compaction_hold(
     fixed_tokens: usize,
     compacted_tokens: Option<usize>,
 ) -> Option<usize> {
+    let share = |fraction: f64| (context_window as f64 * fraction) as usize;
     let limit = compaction_threshold(context_window, 0, config.buffer, config.threshold);
     let start = fixed_tokens.max(compacted_tokens.unwrap_or(0));
-    if start <= limit {
+    if start + share(COMPACTION_MIN_ROOM_FRACTION) <= limit {
         return None;
     }
-    let grown = start + (context_window as f64 * COMPACTION_GROWTH_FRACTION) as usize;
+    let grown = start + share(COMPACTION_GROWTH_FRACTION);
     let cap = compaction_threshold(context_window, 0, config.buffer, None);
     Some(if start < cap { grown.min(cap) } else { grown })
 }
@@ -543,8 +548,11 @@ pub fn compaction_hold(
 ///
 /// The tail may take half of what the limit leaves beside the system prompt
 /// and the tool definitions, so that the conversation has room to grow before
-/// the next compaction. It is never more than the configured `keep.tokens`,
-/// which stays as it is when the fixed part alone is over the limit.
+/// the next compaction. When these alone are over the limit, the buffer limit
+/// (the one of `threshold: null`) takes its place, because that is where the
+/// next compaction comes at the latest ([`compaction_hold`]). The tail is never
+/// more than the configured `keep.tokens`, which stays as it is when the fixed
+/// part does not fit under the buffer limit either.
 ///
 /// # Arguments
 ///
@@ -558,9 +566,15 @@ pub fn fit_keep_to_limit(
     fixed_tokens: usize,
 ) -> CompactionConfig {
     let mut fitted = config.clone();
-    let limit = compaction_threshold(context_window, 0, config.buffer, config.threshold);
-    if fixed_tokens < limit && context_window > 0 {
-        let share = (limit - fixed_tokens) as f64 / 2.0 / context_window as f64;
+    let room = [config.threshold, None]
+        .into_iter()
+        .map(|threshold| compaction_threshold(context_window, 0, config.buffer, threshold))
+        .find(|limit| fixed_tokens < *limit)
+        .map(|limit| limit - fixed_tokens);
+    if let Some(room) = room
+        && context_window > 0
+    {
+        let share = room as f64 / 2.0 / context_window as f64;
         fitted.keep.tokens = Some(config.keep_fraction().min(share));
     }
     fitted

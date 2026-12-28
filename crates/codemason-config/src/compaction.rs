@@ -64,11 +64,11 @@ pub struct CompactionConfig {
     /// back to the buffer-based trigger described on `buffer`, which is raised
     /// to at least 70 % of the context window.
     ///
-    /// Where a compaction cannot bring the request under this limit, because
-    /// the system prompt and the tool definitions alone are over it or the
-    /// last compaction left more than it, the next automatic one waits until
-    /// the request has grown by 20 % of the context window, at most up to the
-    /// limit that applies when this is `None`.
+    /// Where a compaction cannot bring the request at least 5 % of the context
+    /// window under this limit, because of the system prompt and the tool
+    /// definitions, or where its summary was cut off, the next automatic one
+    /// waits until the request has grown by 20 % of the context window, at most
+    /// up to the limit that applies when this is `None`.
     ///
     /// The effective count is the provider-reported `input_tokens` of the last
     /// request (the figure the status bar shows) plus any growth since it, so a
@@ -96,7 +96,8 @@ pub struct CompactionConfig {
     /// Default: `1500`. Generation time is the dominant compaction cost -
     /// halving this budget roughly halves worst-case latency. The structured
     /// summary template (Objective / Details / Work State / Next Move /
-    /// Relevant Files) fits comfortably in ~1500 tokens.
+    /// Relevant Files) fits comfortably in ~1500 tokens. A summary that does
+    /// not fit is asked for once more with four times as many.
     pub summary_tokens: Option<usize>,
     /// Truncation limit in characters for individual tool outputs that are
     /// serialised into the compaction prompt.
@@ -165,7 +166,8 @@ pub struct KeepConfig {
     /// Fraction of the context window reserved verbatim for recent turns
     /// (0.0-1.0). Default: `0.20` (20 %). Less is kept where that does not fit:
     /// at most half of what the limit leaves beside the system prompt and the
-    /// tool definitions.
+    /// tool definitions. Where these are over the limit, the one that applies
+    /// when `threshold` is `None` counts.
     pub tokens: Option<f64>,
 }
 

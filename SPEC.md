@@ -2110,22 +2110,25 @@ overflow compaction is not subject to this floor.
 
 A compaction makes only the conversation shorter. The system prompt and the
 tool definitions, about 52,000 tokens with the built-in tools, go out with every
-request. Where they alone are over the limit, as with the default and a window of
-128,000 tokens, or where the last compaction left the request over it, another
-one would not help. The next automatic compaction then waits until the request
-has grown by 20 % of the window. It waits at most up to the limit that applies
-when `threshold` is null, so that the reply still fits, unless the compacted
-request is over that limit too. This applies to an explicit `threshold` as well.
-`/compact` and the compaction after a reply that filled the window do not wait.
+request. So a compaction cannot help when they, or the request that the last
+compaction left, leave less than 5 % of the window free under the limit, or when
+the summary was cut off. The next automatic one then waits until the request has
+grown by 20 % of the window, but at most up to the limit that applies when
+`threshold` is null, unless the request is over that one too. The kept tail is
+at most half of the room that the limit (or, where they are over it, the limit
+for a null `threshold`) leaves beside the system prompt and the tool
+definitions, and never more than `keep.tokens`.
+
+This applies to an explicit `threshold` as well. With the built-in tools, a
+window of 128,000 tokens is over the default limit from the start. `/compact` and
+the compactions after an overflow or a reply that filled the window do not wait.
 Both checks ask `SessionState::holds_compaction`: the one before a prompt is sent
 (`App::should_auto_compact_before_send`) and the one before each request of a
-turn. The first request after a compaction is never compacted, so one prompt is
-not compacted by both.
-
-The kept tail is at most half of what the limit leaves beside the system prompt
-and the tool definitions, and never more than `keep.tokens`, so that a compacted
-conversation has room to grow. When the fixed part alone is over the limit,
-`keep.tokens` applies as it is.
+turn. The size that a compaction left is the provider's count of the first
+request after it, without what was added since. That first request is never
+compacted; a later one of the same turn can be, when tool results filled the
+window again. In a session that has sent no request since the start, `/compact`
+measures the system prompt and the tools of the default agent.
 
 The model's context window is resolved by
 `SessionProcessor::resolve_context_window` from the provider registry's static
@@ -2167,18 +2170,21 @@ compacted history instead of compacting the whole history again. A storage
 failure leaves the stored history unchanged and is published as an
 `AgentNotice`; `/compact` returns it as an error.
 
-A summary that was cut off fails the compaction, because it would replace the
-history for good: the stored history stays, the compaction is not counted as
-one, and the `AgentNotice` names `compaction.summary_tokens` where the length of
-the summary was the limit. The turn goes on without another try; the next turn
-tries again.
+A summary that reached its own length limit is asked for once more with four
+times the limit, but no more than the model and the window allow. A summary that
+is still cut off, or was for another reason, fails the compaction, because it
+would replace the history for good: the stored history stays, and the `AgentNotice` names `compaction.summary_tokens`
+where the length of the summary was the limit. The turn goes on without another
+try, and so do the next ones until the request has grown as described above. A
+prompt that waited for the compaction goes back into the input once. After any
+other failure the next turn tries again.
 
 The compaction summary output length defaults to `1500` tokens (configurable
-via `compaction.summary_tokens`) and tool outputs are truncated to `2000`
-characters (`compaction.tool_output_max_chars`) before being serialised into
+via `compaction.summary_tokens`), a limit that the summary prompt names. Tool
+outputs are truncated to `2000` characters (`compaction.tool_output_max_chars`) before being serialised into
 the summarisation prompt. The prompt itself is capped adaptively at
 `min(60,000 chars, context_window * 4 / 2)` so small local models are not
-swamped. The summarisation stream has a hard 180-second overall cap plus a
+swamped. Each summarisation stream has a hard 180-second overall cap plus a
 60-second per-chunk stall timeout, and progress is reported every 10 seconds
 with the elapsed time and character count received so far. When
 `compaction.model` is set, the `/compact` path builds a dedicated client for

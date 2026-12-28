@@ -19,7 +19,7 @@ use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
-use codemason_agent::tool::create_default_registry;
+use codemason_agent::tool::{Tool, ToolContext, ToolOutput, create_default_registry};
 use codemason_config::{Capabilities, Config, Cost};
 use codemason_types::message::Message;
 use futures::stream;
@@ -119,6 +119,10 @@ struct Rig {
 
 impl Rig {
     fn new(window: usize) -> Self {
+        Self::with_config(window, Config::default())
+    }
+
+    fn with_config(window: usize, config: Config) -> Self {
         let model = Model {
             window,
             sizes: Arc::default(),
@@ -134,7 +138,7 @@ impl Rig {
             Arc::new(create_default_registry()),
             Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
             Arc::clone(&bus),
-            Some(Config::default()),
+            Some(config),
         );
         let dir = crate::test_temp_dir().expect("tempdir");
         let session = processor
@@ -171,11 +175,31 @@ impl Rig {
         }
     }
 
+    /// Makes the system prompt longer, as project instructions do.
+    fn with_longer_prompt(mut self, tokens: usize) -> Self {
+        let prompt = self.agent.prompt.as_deref().unwrap_or_default();
+        self.agent.prompt = Some(format!("{prompt}\n{}", "x".repeat(tokens * 4)).into());
+        self
+    }
+
+    async fn compact(&self) {
+        let model = self.agent.model.clone().expect("model");
+        self.processor
+            .compact_session(&self.session, &model, "manual", &AtomicBool::new(false))
+            .await
+            .expect("compacted");
+    }
+
     /// Runs one turn. Returns how often it compacted, and the size of its request.
     async fn turn(&mut self) -> (usize, usize) {
+        self.send("go on").await
+    }
+
+    /// The same with a prompt.
+    async fn send(&mut self, prompt: &str) -> (usize, usize) {
         let cancel = Arc::new(AtomicBool::new(false));
         self.processor
-            .process_message(&self.session, "go on", &self.agent, cancel)
+            .process_message(&self.session, prompt, &self.agent, cancel)
             .await
             .expect("the turn ends");
         let compactions = std::iter::from_fn(|| self.events.try_recv().ok())
@@ -318,5 +342,105 @@ async fn a_compaction_by_hand_always_runs() {
             .await
             .expect("compacted");
         assert_eq!(rig.turn().await.0, 1, "only the one by hand");
+    }
+}
+
+/// Compactions in four turns that each add `tokens`, and the size of the last
+/// request.
+async fn four_growing_turns(rig: &mut Rig, tokens: usize) -> ([usize; 4], usize) {
+    let mut compactions = [0; 4];
+    let mut size = 0;
+    for turn in &mut compactions {
+        rig.converse(tokens);
+        (*turn, size) = rig.turn().await;
+    }
+    (compactions, size)
+}
+
+/// The system prompt and the tools are just under the limit of 80,000 tokens,
+/// so a compaction leaves hardly any room.
+#[tokio::test]
+async fn a_compaction_that_leaves_little_room_does_not_run_at_every_turn() {
+    let mut rig = Rig::new(200_000).with_longer_prompt(22_000);
+    rig.converse(42_000);
+    let (compactions, size) = four_growing_turns(&mut rig, 4_000).await;
+    assert_eq!(compactions, [1, 0, 0, 0]);
+    assert!(size > 80_000, "over the limit again: {size}");
+}
+
+/// The system prompt and the tools take 88,000 of the 115,200 tokens that fit.
+#[tokio::test]
+async fn a_large_fixed_part_leaves_room_for_several_turns_on_128k() {
+    let mut rig = Rig::new(128_000).with_longer_prompt(36_000);
+    rig.converse(26_000);
+    let (compactions, size) = four_growing_turns(&mut rig, 2_000).await;
+    assert!(size < 115_200, "the reply fits: {size}");
+    assert_eq!(compactions, [1, 0, 0, 0]);
+}
+
+/// A long prompt after a compaction is not a part of what that one left.
+#[tokio::test]
+async fn a_long_prompt_after_a_compaction_does_not_hold_back_the_next_one() {
+    let mut rig = Rig::new(200_000);
+    rig.converse(40_000);
+    rig.compact().await;
+    let log = "x".repeat(72_000);
+    let (compactions, size) = rig.send(&log).await;
+    assert_eq!(compactions, 1, "the one by hand");
+    assert!(size > 80_000, "the prompt is over the limit: {size}");
+    let (compactions, size) = rig.turn().await;
+    assert_eq!(compactions, 1);
+    assert!(size < 80_000, "it helped: {size}");
+}
+
+/// No request was measured since the start of the program.
+#[tokio::test]
+async fn a_compaction_by_hand_of_a_resumed_session_leaves_room() {
+    let mut rig = Rig::new(200_000);
+    rig.converse(60_000);
+    rig.compact().await;
+    let (_, size) = rig.turn().await;
+    assert!(size < 70_000, "{size}");
+}
+
+/// A bridged tool that is too large for the window.
+struct HugeTool;
+
+#[async_trait::async_trait]
+impl Tool for HugeTool {
+    fn name(&self) -> &'static str {
+        "mcp_srv_huge"
+    }
+    fn description(&self) -> &'static str {
+        "huge"
+    }
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({ "type": "object", "description": "x".repeat(400_000) })
+    }
+    fn permission_category(&self) -> &'static str {
+        "mcp"
+    }
+    async fn execute(&self, _: serde_json::Value, _: &ToolContext) -> Result<ToolOutput> {
+        unreachable!("never called")
+    }
+}
+
+/// Tools that are left out of a request are no part of its size, and the size
+/// is known with automatic compaction off, too.
+#[tokio::test]
+async fn the_fixed_part_is_the_one_of_the_request_that_was_sent() {
+    for auto in [true, false] {
+        let config = serde_json::json!({ "compaction": { "auto": auto } });
+        let config = serde_json::from_value(config).expect("config");
+        let mut rig = Rig::with_config(128_000, config);
+        rig.processor.tool_registry.register(Arc::new(HugeTool));
+        let (_, size) = rig.turn().await;
+        assert!(size < 100_000, "the huge tool is not sent: {size}");
+        let state = rig
+            .processor
+            .session_manager
+            .session_state_cache(&rig.session);
+        let fixed = state.lock().expect("state").fixed_tokens();
+        assert!((50_000..size).contains(&fixed), "auto {auto}: {fixed}");
     }
 }
