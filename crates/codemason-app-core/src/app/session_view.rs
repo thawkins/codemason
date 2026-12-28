@@ -49,8 +49,8 @@ use crate::session_map::spec_is_paused;
 pub(crate) enum TurnError {
     /// No error came since the last start or end of a turn.
     None,
-    /// The turn still holds its flag, so it goes on: its own `MessageEnd` ends
-    /// it, or else the housekeeping pass once the flag is free.
+    /// The turn still holds its flag, or has said that it failed, so its own
+    /// `MessageEnd` ends it, or else the housekeeping pass once the flag is free.
     Running,
     /// The error has ended the turn. All its events were out by then, so what
     /// comes before the next `MessageStart` is of that turn and not of one that
@@ -303,6 +303,9 @@ pub struct SessionView {
     pub spec_impl_state: Option<SpecImplState>,
     /// Whether that run was paused since it last sent a task.
     pub(crate) spec_pause: SpecPause,
+    /// The message that says so after an error, until the end of its turn or the
+    /// start of the next one.
+    pub(crate) spec_pause_line: Option<String>,
     /// Currently active spec ID for context injection.
     pub active_spec: Option<String>,
     /// True when autopilot mode is active. Agent continues autonomously until
@@ -662,6 +665,7 @@ impl SessionView {
             pending_reverse_answer: String::new(),
             spec_impl_state: None,
             spec_pause: SpecPause::None,
+            spec_pause_line: None,
             active_spec: None,
             autopilot_enabled: false,
             autopilot_token_budget: None,
@@ -923,6 +927,7 @@ impl std::fmt::Debug for SessionView {
             .field("cut_off_message", &self.cut_off_message)
             .field("cut_off", &self.cut_off)
             .field("spec_pause", &self.spec_pause)
+            .field("spec_pause_line", &self.spec_pause_line)
             .field("directory", &self.directory)
             .finish_non_exhaustive()
     }

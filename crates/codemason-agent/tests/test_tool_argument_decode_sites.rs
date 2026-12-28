@@ -125,11 +125,9 @@ fn dispatch_pipeline_holds_the_single_shared_decode_of_arguments() {
          (FR-007); found {pipeline_sites} call sites in session/dispatch.rs"
     );
 
-    // The agent loop may inspect a pending call's arguments for decisions it
-    // makes *before* dispatch - `writes_in_spec_dir` gates the spec
-    // task-completion heuristic on whether a write tool actually touched the
-    // spec's own directory - but it must do so through the one shared helper,
-    // never with a second JSON rule of its own.
+    // The agent loop does not decode a call's arguments now. If it has to look
+    // at them again, it must do so through the one shared helper, never with a
+    // second JSON rule of its own.
     let loop_source = read_workspace_file("crates/codemason-agent/src/session/processor.rs");
     let loop_sites = loop_source
         .lines()

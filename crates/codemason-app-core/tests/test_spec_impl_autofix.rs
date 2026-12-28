@@ -686,6 +686,7 @@ async fn a_local_turn_ends_once_for_the_queue() {
 async fn a_remote_turn_ends_once_for_the_queue() {
     let faults = [
         Fault::Remote,
+        Fault::RemoteFails,
         Fault::RemoteSteps,
         Fault::RemoteLength,
         Fault::RemoteBlocked,
@@ -1299,7 +1300,13 @@ async fn a_forked_skill_that_cannot_start_marks_its_session() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_of_a_web_client_ends_once_for_the_queue() {
     let mut wrong = Vec::new();
-    for fault in [Fault::Client, Fault::Remote, Fault::Length, Fault::None] {
+    for fault in [
+        Fault::Client,
+        Fault::Remote,
+        Fault::RemoteFails,
+        Fault::Length,
+        Fault::None,
+    ] {
         for waiting in [&[][..], &["later"][..]] {
             let mut run = Box::pin(idle(fault)).await;
             let processor = run.app.session_processor.clone();
@@ -1324,6 +1331,89 @@ async fn a_turn_of_a_web_client_ends_once_for_the_queue() {
         }
     }
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// A turn that failed says so before its error: the session then knows that its
+/// end is still to come.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_says_that_it_failed_before_its_error() {
+    for fault in [Fault::Client, Fault::Remote, Fault::RemoteFails, Fault::Acp] {
+        let mut run = Box::pin(idle(fault)).await;
+        run.dispatch_prompt("go");
+        let events = events_of_turn(&mut run).await;
+        let at = |is: fn(&Event) -> bool| events.iter().position(is).expect("it came");
+        let failed = at(|e| matches!(e, Event::TurnFailed { .. }));
+        let error = at(|e| matches!(e, Event::AgentError { .. }));
+        assert!(failed < error, "{fault:?}: {events:#?}");
+    }
+}
+
+/// The end of a failed turn of a web client is late: the next turn could start
+/// before it, and that end would be taken for the end of the next one. So the
+/// queue goes on at that end, and not at the error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_queue_waits_for_the_end_of_a_failed_turn_without_a_flag() {
+    let mut run = watched(Fault::AcpHangs).await;
+    run.app.session.spec_impl_state = None;
+    drop(turn_with_two_prompts(&mut run));
+    run.app.session.cancel_flag = None;
+    let failed = Event::TurnFailed {
+        session_id: "s".to_string(),
+        message_id: "old".to_string(),
+    };
+    run.app.handle_event(failed).await;
+    report(&mut run, "no client").await;
+    poll(&mut run).await;
+    assert_eq!(queued(&run), ["go on", "later"], "its end is still to come");
+    end_well(&mut run).await;
+    assert_eq!(queued(&run), ["later"]);
+    assert!(
+        run.view().cancel_flag.is_some(),
+        "Stop reaches the next one"
+    );
+}
+
+/// A compaction that fails, and a failed turn whose end never comes, say nothing
+/// of the turns after them: the error of the next one ends that, and the queue
+/// goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_older_failure_does_not_hold_the_queue_of_a_later_turn() {
+    for (failed, has_end, has_start) in [
+        ("compaction", true, true),
+        ("compaction", true, false),
+        ("lost", false, true),
+    ] {
+        let case = format!("{failed}, end: {has_end}, start: {has_start}");
+        let mut run = idle(Fault::AcpHangs).await;
+        let (session_id, message_id) = ("s".to_string(), failed.to_string());
+        let event = Event::TurnFailed {
+            session_id: session_id.clone(),
+            message_id: message_id.clone(),
+        };
+        run.app.handle_event(event).await;
+        report(&mut run, "no client").await;
+        if has_end {
+            let end = Event::MessageEnd {
+                session_id: session_id.clone(),
+                message_id,
+                reason: codemason_agent::event::FinishReason::Stop,
+            };
+            run.app.handle_event(end).await;
+        }
+        drop(turn_with_two_prompts(&mut run));
+        run.app.session.cancel_flag = None;
+        if has_start {
+            let start = Event::MessageStart {
+                session_id,
+                message_id: "old".to_string(),
+            };
+            run.app.handle_event(start).await;
+        }
+        report(&mut run, "HTTP 401").await;
+        poll(&mut run).await;
+        assert_eq!(queued(&run), ["later"], "{case}");
+        assert!(run.view().cancel_flag.is_some(), "{case}: Stop reaches it");
+    }
 }
 
 /// What is remembered of a turn without a flag ends with the start of the next

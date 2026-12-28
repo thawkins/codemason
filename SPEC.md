@@ -4893,22 +4893,28 @@ implementation (`codemason_specs::converge`).
   and `wait_agents`. The driver derives the group from its runner snapshot:
   when the turn ends it stops on any blocked group task, auto-completes the
   rest and advances past the group. Without the flag every group is one task.
-  A turn that failed (`Event::TurnFailed` before its `MessageEnd`) or was
+  A turn that failed (`Event::TurnFailed` before its `AgentError` and `MessageEnd`) or was
   stopped changes no task: the run is paused at the group. The next good turn can
   be about anything, so it completes no task (`SpecPause`): the run then sends the
-  prompt of the group again, and only that turn completes it. If the agent has
+  prompt of the group again, and only that turn completes it. A Stop that comes when
+  the reply is already done counts too, whatever the reason of the `MessageEnd`: after
+  a stopped turn `on_message_end` starts nothing, neither the next task nor an
+  autopilot continuation, a `/reverse --create` chain, the plan agent or a queued
+  entry (`Next` excepted), and the session is halted. If the agent has
   marked every task of the group as completed by then, the run advances; if one is
   blocked, it stops. A turn that was cut off or whose reply was blocked pauses the
   run in the same way: its `MessageEnd` has the reason `Length`,
   `ContextWindow`, `Truncation` or `ContentFilter`, or
   `Event::TurnCutOff` came before it (a local turn at its step limit, an ACP
   `max_tokens`, `max_turn_requests` or `refusal`). The session has not failed
-  by that. For a turn that was cut off, and for a failed one that reports its end
-  with a `MessageEnd`, the transcript names the tasks that are still open and one
-  cause (`report_paused_spec_impl`). An ordinary error of the model, such as an
-  API error or a broken stream, gives only an `AgentError` and no `MessageEnd`:
-  the transcript then shows the error without that line, and the run is paused
-  all the same. A task that the agent marked before the cut keeps its status; if
+  by that. For a failed turn as for one that was cut off, the transcript names the
+  tasks that are still open and one cause (`report_paused_spec_impl`). An ordinary
+  error of the model, such as an API error or a broken stream, gives only an
+  `AgentError` and no `MessageEnd`: the line is then written once that turn is over
+  (`end_turn_after_error`), below the error and before a queued entry goes out. If
+  the `MessageEnd` of that turn comes after all, the same line is corrected, not
+  written twice. A stopped turn has no such line, and holds the queue too when it ends
+  with its error alone. A task that the agent marked before the cut keeps its status; if
   it is marked `blocked`, the transcript says that the run stops there after the
   next prompt.
 - **Plan artifacts.** The plan prompt also asks for `research.md` (Decision,
@@ -4971,17 +4977,13 @@ an empty placeholder. Frontmatter regeneration via `update_frontmatter`
 preserves keys the lifecycle manager does not model (e.g. `research:`
 linkage), quoting values that contain YAML-special characters.
 
-### 10.10c Automatic Task Completion on Spec-Directory Writes
+### 10.10c What Completes a Task
 
-When an agent turn writes files inside the active spec's directory
-(`specs/<id>/`) and the session has an active spec, tasks in the `in_progress`
-state are automatically advanced to `completed` with a completion timestamp.
-The heuristic is guarded by `writes_in_spec_dir`: only file-writing tools
-(`Write`, `Edit`, `multiedit`, `patch`, `apply_patch`, `create`,
-`append_to_file`) whose resolved target path sits inside the spec directory
-count. Writes elsewhere in the workspace (docs, scratch files, snapshots)
-never complete spec tasks, preventing unrelated edits from silently corrupting
-`PLAN.md`.
+Three things set the status of a spec task to `completed` in `PLAN.md`: the
+agent's `spec_task_update` tool, the user's `/spec task <spec-id> <task-id>
+completed`, and the `/spec impl` driver, at the end of a turn that finished its
+task. A write into the folder of the active spec (`specs/<id>/`) changes no
+status: it changes only the file that it names.
 
 ### 10.10d Session Task Tracker Sync
 

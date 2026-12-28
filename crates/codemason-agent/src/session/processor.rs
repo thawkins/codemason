@@ -190,87 +190,6 @@ enum ToolTaskError {
 /// with the real call id without re-parsing a display string.
 type WatchdogIdentity = (String, String);
 
-/// Tools whose successful call is a file write for the spec auto-completion
-/// heuristic. One list for both the outer gate and the path check.
-const SPEC_WRITE_TOOLS: &[&str] = &[
-    "Write",
-    "Edit",
-    "multiedit",
-    "multi_edit",
-    "patch",
-    "apply_patch",
-    "create",
-    "append_to_file",
-];
-
-/// Whether `name` is a file-writing tool for spec auto-completion.
-fn is_spec_write_tool(name: &str) -> bool {
-    SPEC_WRITE_TOOLS.contains(&name)
-}
-
-/// Returns `true` when at least one of `tool_calls` is a file-writing tool
-/// whose path argument resolves inside the given spec directory.
-///
-/// Guards the auto task-completion heuristic so writes elsewhere in the
-/// workspace cannot complete spec tasks.
-fn writes_in_spec_dir(
-    tool_calls: &[crate::session::history::PendingToolCall],
-    working_dir: &std::path::Path,
-    specs_root: &std::path::Path,
-    spec_id: &codemason_specs::spec::SpecId,
-) -> bool {
-    let spec_dir =
-        crate::session::loop_state::lexical_normalize(&specs_root.join(spec_id.as_str()));
-    tool_calls.iter().any(|tc| {
-        if !is_spec_write_tool(tc.name.as_str()) {
-            return false;
-        }
-        // FR-007: the shared decoder, so this check reads the same argument
-        // object the call ran with (an encoded-string payload included) rather
-        // than carrying a second JSON rule of its own.
-        let Ok(args) = codemason_types::tool_args::decode_tool_arguments(&tc.args_json) else {
-            tracing::warn!(
-                tool = %tc.name,
-                "unparseable args in spec-dir write check; treating as no-match"
-            );
-            // Fail-safe: do not auto-complete on a write whose args cannot be read.
-            return false;
-        };
-        let mut args_paths: Vec<String> = ["path", "file_path"]
-            .iter()
-            .filter_map(|k| args[k].as_str().map(str::to_string))
-            .collect();
-        // The multiedit family carries one path per edit entry.
-        for edit in args["edits"].as_array().into_iter().flatten() {
-            for key in ["path", "file_path"] {
-                if let Some(path) = edit[key].as_str() {
-                    args_paths.push(path.to_string());
-                }
-            }
-        }
-        // `patch` and `apply_patch` name their targets inside the patch text,
-        // which the tools' own parsers resolve for the permission layer too.
-        match tc.name.as_str() {
-            "apply_patch" => {
-                args_paths.extend(codemason_tools_core::apply_patch::permission_paths(&args))
-            }
-            "patch" => args_paths.extend(codemason_tools_core::patch::permission_paths(&args)),
-            _ => {}
-        }
-        args_paths.iter().any(|p| {
-            let joined = if std::path::Path::new(p).is_absolute() {
-                std::path::PathBuf::from(p)
-            } else {
-                working_dir.join(p)
-            };
-            // `..` must not make a path outside the spec directory look like
-            // one inside it (`specs/testspec/../docs/notes.md`).
-            let resolved = crate::session::loop_state::lexical_normalize(&joined);
-            resolved.starts_with(&spec_dir)
-        })
-    })
-}
-
 /// Whether a dispatched call's result may be appended to history (FR-013 of
 /// spec `uniformtools`).
 ///
@@ -6028,51 +5947,6 @@ impl SessionProcessor {
         std::ops::ControlFlow::Continue(())
     }
 
-    /// Auto task status updates (P-10): when a file-write tool touched the
-    /// active spec's own directory, mark its in-progress tasks completed.
-    async fn auto_complete_spec_tasks(
-        &self,
-        active_spec_id: Option<&str>,
-        tool_calls: &[crate::session::history::PendingToolCall],
-        working_dir: &std::path::Path,
-    ) {
-        if let Some(spec_id_str) = active_spec_id
-                        && let Some(ref spec_mgr) = self.spec_manager.get()
-                        && tool_calls
-                            .iter()
-                            .any(|tc| is_spec_write_tool(tc.name.as_str()))
-                        && let Some(id) = codemason_specs::spec::SpecId::new(spec_id_str)
-                        && let Ok(mut spec) = spec_mgr.read_spec(&id).await
-                        // Only auto-complete tasks when a write tool actually
-                        // touched a path inside this spec's own directory: an
-                        // unrelated write elsewhere in the workspace (docs,
-                        // scratch files, snapshots) must not silently complete
-                        // spec tasks and corrupt PLAN.md.
-                        && writes_in_spec_dir(tool_calls, working_dir, spec_mgr.root(), &id)
-        {
-            let mut updated = false;
-            for task in spec.tasks.iter_mut() {
-                if task.status == codemason_specs::spec::TaskStatus::InProgress {
-                    task.status = codemason_specs::spec::TaskStatus::Completed;
-                    task.completed_at = Some(
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_secs(),
-                    );
-                    updated = true;
-                }
-            }
-            if updated {
-                if let Err(e) = spec_mgr.write_spec(&spec).await {
-                    tracing::warn!(error = %e, "Auto task update: failed to write spec");
-                } else {
-                    tracing::info!(spec_id = %spec_id_str, "Auto-updated in_progress tasks to completed after file write");
-                }
-            }
-        }
-    }
-
     /// Background task injection (sub-agents): append each completed
     /// background sub-agent's report to the history as a user turn.
     async fn inject_background_task_results(
@@ -6333,6 +6207,9 @@ impl SessionProcessor {
 
     /// Say that the turn whose `MessageEnd` is published next has failed.
     ///
+    /// Before the `AgentError` of that turn, if it is published here: a session
+    /// then knows at the error that the end is still to come.
+    ///
     /// # Arguments
     ///
     /// * `session_id` - the session of the turn.
@@ -6360,16 +6237,16 @@ impl SessionProcessor {
         });
     }
 
-    /// Publish the `AgentError`, the `TurnFailed` and the terminal `MessageEnd`
+    /// Publish the `TurnFailed`, the `AgentError` and the terminal `MessageEnd`
     /// of a turn whose setup failed before the loop could run, so the UI leaves
     /// the processing state instead of waiting for a message end that never
     /// comes, and does not take that end for a success.
     pub(crate) fn publish_turn_error(&self, session_id: &str, message_id: &str, error: &str) {
+        self.publish_turn_failed(session_id, message_id);
         self.event_bus.publish(Event::AgentError {
             session_id: session_id.to_string(),
             error: error.to_string(),
         });
-        self.publish_turn_failed(session_id, message_id);
         self.event_bus.publish(Event::MessageEnd {
             session_id: session_id.to_string(),
             message_id: message_id.to_string(),
@@ -7115,8 +6992,7 @@ mod tool_phase {
             // P-8/P-9: build a single `ToolContext` for this step and clone
             // it per tool call. `active_spec` is read once here (P-9) so
             // the async lock is acquired at most once per step instead of
-            // once per tool call. The cloned value is also reused by the
-            // auto-spec-task-update block below (P-10).
+            // once per tool call.
             let active_spec_id = self.active_spec.read().await.clone();
             let allowed_roots = turn
                 .session_config
@@ -7945,27 +7821,6 @@ mod tool_phase {
                     return ControlFlow::Break(StepExit::Break);
                 }
             }
-            // Auto task status updates (P-10: reuse the `active_spec_id`
-            // already read above for the `ToolContext`, and short-circuit
-            // when no spec is active or no file-write tool was called). Only
-            // calls that actually succeeded count: a refused, denied or
-            // non-executed call must not complete spec tasks for work that
-            // never happened.
-            let completed_calls: Vec<crate::session::history::PendingToolCall> = batch_entries
-                .iter()
-                .filter(|entry| entry.success)
-                .map(|entry| crate::session::history::PendingToolCall {
-                    id: entry.call_id.clone(),
-                    name: entry.tool.clone(),
-                    args_json: entry.args.clone(),
-                })
-                .collect();
-            self.auto_complete_spec_tasks(
-                active_spec_id.as_deref(),
-                &completed_calls,
-                &turn.working_dir,
-            )
-            .await;
             // Append to chat history (P-17: `std::mem::take` moves the
             // contents into `ChatContent::Parts` while leaving the Vec
             // buffer allocated for reuse on the next step). P-6: mutate the

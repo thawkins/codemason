@@ -1654,6 +1654,9 @@ impl App {
         // Every turn reports its start here, whoever sent it.
         self.session.turn_failed = false;
         self.session.turn_error = TurnError::None;
+        // Of an older turn: this one says that it failed after its start.
+        self.session.failed_message = None;
+        self.session.spec_pause_line = None;
         if self.session.spec_pause == SpecPause::ByError {
             self.session.spec_pause = SpecPause::Paused;
         }
@@ -1710,6 +1713,8 @@ impl App {
         // prepared. It ends no turn; the result of the compaction, which
         // `poll_compaction_result` takes, says what happens next.
         if message_id == "compaction" {
+            let failed = &mut self.session.failed_message;
+            failed.take_if(|id| id == message_id);
             self.session.force_new_message = true;
             return;
         }
@@ -1720,20 +1725,24 @@ impl App {
             || (failed
                 && self.session.turn_error == TurnError::EndedWithoutFlag
                 && self.session.turn_in_flight());
-        self.session.turn_error = TurnError::None;
         // Its error has let go of the flag of a stopped turn, and keeps this.
-        let was_halted = self.session.agent_halted;
+        let had_error = failed || self.session.turn_error != TurnError::None;
+        let was_halted = had_error && self.session.agent_halted;
+        self.session.turn_error = TurnError::None;
         let mut stopped = *reason == FinishReason::Cancelled;
         if !next_in_flight {
             self.session.is_processing = false;
             let flag = self.session.cancel_flag.take();
+            // The Stop can come when the reply is done: the reason is then that
+            // of a normal end, but nothing may start after it all the same.
             stopped |= flag.is_some_and(|flag| flag.load(Ordering::Relaxed));
+            stopped |= was_halted;
         }
         if failed {
-            self.session.turn_failed = true;
+            self.session.turn_failed = !stopped;
         }
         let reported = self.session.cut_off_message.take();
-        let cut_off = if *reason == FinishReason::Cancelled {
+        let cut_off = if stopped {
             None
         } else {
             let reported = reported.filter(|(id, _)| id == message_id);
@@ -1741,14 +1750,19 @@ impl App {
         };
         self.session.cut_off = cut_off.is_some();
         if !next_in_flight {
-            if *reason == FinishReason::Cancelled || failed || cut_off.is_some() {
+            if stopped || failed || cut_off.is_some() {
                 self.session.spec_pause = SpecPause::Paused;
-            } else if self.session.spec_pause == SpecPause::ByError {
+            } else {
                 // The turn has survived the error that it reported.
-                self.session.spec_pause = SpecPause::None;
+                if self.session.spec_pause == SpecPause::ByError {
+                    self.session.spec_pause = SpecPause::None;
+                }
+                if self.session.spec_pause_line.is_some() {
+                    self.write_spec_pause_line(crate::status_text::SPEC_RUN_SURVIVED);
+                }
             }
         }
-        if *reason == FinishReason::Cancelled {
+        if stopped {
             self.session.agent_halted = true;
             self.status = crate::status_text::HALTED.to_string();
             self.push_log_no_agent(LogLevel::Warn, "Agent halted by user".to_string());
@@ -1765,7 +1779,10 @@ impl App {
         self.schedule_context_snapshot_refresh();
 
         // Handle pending plan delegation: switch agent and auto-send task
-        if !next_in_flight && let Some((task, context)) = self.session.pending_plan_task.take() {
+        if !next_in_flight
+            && let Some((task, context)) = self.session.pending_plan_task.take()
+            && !stopped
+        {
             self.execute_plan_delegation(session_id, task, context);
         }
 
@@ -1792,7 +1809,7 @@ impl App {
             && let Some(spec_name) = self.session.pending_reverse_create.take()
         {
             let scaffold_folder = self.session.pending_reverse_create_folder.take();
-            if *reason != FinishReason::Cancelled {
+            if !stopped {
                 let answer = std::mem::take(&mut self.session.pending_reverse_answer);
                 let prompt = crate::app::helpers::sanitize_for_display(&answer);
                 if prompt.trim().is_empty() {
@@ -1821,15 +1838,15 @@ impl App {
 
         // /spec impl sequential driver: after each agent turn ends,
         // check the just-run task's status and dispatch the next task
-        // (or finish the run). Skip when the turn was cancelled so the
+        // (or finish the run). Skip when the turn was stopped so the
         // user can resume manually with `/spec impl`, and when it failed:
         // its task is not done, and the next one would fail the same way.
         // The task of a turn that was cut off is not known to be done either.
         // The first good turn after any of these sends the task again.
-        if self.session.spec_impl_state.is_some() && *reason != FinishReason::Cancelled {
+        if self.session.spec_impl_state.is_some() && !stopped {
             use crate::status_text::{SPEC_RUN_TURN_FAILED, spec_run_cut_off};
             match cut_off {
-                _ if failed && (stopped || was_halted) => {}
+                _ if was_halted => {}
                 _ if failed => self.report_paused_spec_impl(SPEC_RUN_TURN_FAILED).await,
                 Some(cause) => self.report_paused_spec_impl(spec_run_cut_off(cause)).await,
                 // The end of the turn in flight takes the run on.
@@ -1837,6 +1854,7 @@ impl App {
                 None => self.advance_spec_impl(),
             }
         }
+        self.session.spec_pause_line = None;
 
         // Autopilot auto-continue: after agent completes a turn without calling
         // agent_complete, automatically send a continuation prompt so the agent
@@ -1844,7 +1862,7 @@ impl App {
         // If TaskCompleted was consumed before us, autopilot_enabled will already
         // be false and this block is unreachable - this is just a defensive fallback.
         if self.session.autopilot_enabled
-            && *reason != FinishReason::Cancelled
+            && !stopped
             && self.session.last_task_completed_at.is_none()
         {
             // Check time limit
@@ -1889,8 +1907,8 @@ impl App {
             }
         }
 
-        // FR-006/FR-019: after a non-cancelled turn the oldest queued
-        // message becomes the next user turn (FIFO). A cancelled turn
+        // FR-006/FR-019: after a turn that was not stopped the oldest queued
+        // message becomes the next user turn (FIFO). A stopped turn
         // retains the queue (FR-018), so the drain is skipped then; it
         // is also a no-op while compaction or a run still owns the turn
         // (FR-016), deferring to the next boundary.
@@ -1899,9 +1917,7 @@ impl App {
         // precisely so the oldest entry can run, so it forces the drain at
         // the very boundary its own cancel opened - otherwise the deferred
         // run would never fire on the cancelled path.
-        if !self.session.turn_in_flight()
-            && (*reason != FinishReason::Cancelled || self.session.queue_next_pending)
-        {
+        if !self.session.turn_in_flight() && (!stopped || self.session.queue_next_pending) {
             self.advance_input_queue().await;
         }
     }
@@ -2419,8 +2435,10 @@ impl App {
         // Without a turn in flight this reports something else (`/update`), or
         // the same failure again.
         let of_an_old_turn = self.session.end_is_of_an_old_turn();
-        // A turn that has started and holds its flag goes on after this.
-        let goes_on = self.session.is_processing && !self.session.turn_task_is_over();
+        // A turn that has started and holds its flag goes on after this, and one
+        // that has said that it failed still has its end to come.
+        let goes_on = self.session.is_processing
+            && (!self.session.turn_task_is_over() || self.session.failed_message.is_some());
         if self.session.turn_in_flight() && !of_an_old_turn {
             let cancel = self.session.cancel_flag.as_ref();
             let stopped = cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
@@ -2471,10 +2489,20 @@ impl App {
 
     /// End the turn that an `AgentError` came in, and let the queue go on.
     pub(super) async fn end_turn_after_error(&mut self) {
-        if self.session.turn_in_flight() && self.session.spec_pause == SpecPause::None {
+        let in_flight = self.session.turn_in_flight();
+        if in_flight && self.session.spec_pause == SpecPause::None {
             self.session.spec_pause = SpecPause::ByError;
         }
+        let flag = self.session.cancel_flag.as_ref();
+        // An error of something else says nothing of a turn that was stopped before.
+        let stopped = in_flight
+            && (self.session.agent_halted || flag.is_some_and(|f| f.load(Ordering::Relaxed)));
         // Not for a turn that was sent and has yet to start: it can still start.
+        let is_over = in_flight && self.session.turn_task_is_over();
+        if is_over && !stopped {
+            use crate::status_text::SPEC_RUN_TURN_FAILED;
+            self.report_paused_spec_impl(SPEC_RUN_TURN_FAILED).await;
+        }
         if self.session.cancel_flag.is_none() && self.session.is_processing {
             self.session.turn_error = TurnError::EndedWithoutFlag;
         } else if let Some(flag) = self.session.cancel_flag.as_ref()
@@ -2495,7 +2523,16 @@ impl App {
         }
         self.session.is_processing = false;
         self.session.cancel_flag = None;
-        self.advance_input_queue().await;
+        if stopped {
+            // The Stop can have come after the error was handled.
+            self.session.agent_halted = true;
+            self.session.turn_failed = false;
+        }
+        // As at a `MessageEnd`: the queue stays after a stop, unless `Next` was
+        // what stopped the turn.
+        if !stopped || self.session.queue_next_pending {
+            self.advance_input_queue().await;
+        }
     }
 
     /// Handle [`Event::TokenUsage`] for the focused session.
@@ -5165,7 +5202,8 @@ impl App {
 
     /// Say in the transcript that the spec run waits at its task, and `why`: the
     /// turn failed or was cut off. The line names the tasks of the group that the
-    /// agent has not marked as completed.
+    /// agent has not marked as completed. It takes the place of the one that the
+    /// error of the same turn has left, if any.
     async fn report_paused_spec_impl(&mut self, why: &str) {
         use codemason_specs::spec::{SpecId, TaskStatus};
 
@@ -5196,7 +5234,27 @@ impl App {
             Some(id) => crate::status_text::spec_run_stops_at(id),
             None => crate::status_text::SPEC_RUN_GOES_ON.to_string(),
         };
-        self.append_assistant_text(&format!("From: /spec impl\n\n{paused}{why}. {next}"));
+        self.write_spec_pause_line(&format!("{paused}{why}. {next}"));
+    }
+
+    /// Writes `text` as the line of the paused spec run: over the one that the
+    /// error of this turn has left, where that still is in the transcript, or else
+    /// as a message of its own. The end of the turn can follow its error, and only
+    /// that end says for sure how the turn went.
+    fn write_spec_pause_line(&mut self, text: &str) {
+        let text = format!("From: /spec impl\n\n{text}");
+        let id = self.session.spec_pause_line.as_ref();
+        let old = id.and_then(|id| self.session.messages.iter().rposition(|m| m.id == *id));
+        if let Some(at) = old {
+            let text = self.prepare_transcript_text(&text);
+            let line = &mut self.session.messages[at];
+            line.parts = vec![MessagePart::Text { text }];
+            line.touch();
+            self.mark_message_dirty(at);
+        } else {
+            self.on_report_block(&text);
+            self.session.spec_pause_line = self.session.messages.last().map(|m| m.id.clone());
+        }
     }
 
     /// Advance the running spec implementation to its next task, or send the

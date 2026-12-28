@@ -347,8 +347,6 @@ pub struct RemoteTurnOutcome {
     /// The terminal reason label (`stop`, `cancelled`, ...); empty if the stream
     /// ended without a `message_end`.
     pub stop_reason: String,
-    /// Whether the server said that the turn failed (`turn_failed`).
-    pub failed: bool,
     /// What the server said cut the turn off (`turn_cut_off`).
     pub cut_off: Option<CutOff>,
     /// How many streamed updates were delivered during the turn.
@@ -945,10 +943,6 @@ pub async fn relay_turn(
                                 };
                                 true
                             }
-                        }
-                        RemoteUpdate::TurnFailed => {
-                            outcome.failed = true;
-                            false
                         }
                         RemoteUpdate::TurnCutOff { cause } => {
                             outcome.cut_off = Some(*cause);
