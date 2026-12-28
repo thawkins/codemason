@@ -74,7 +74,7 @@ impl App {
                     self.append_assistant_text(&output);
                     self.status = format!("team: blueprint {}", rest.trim());
                 } else {
-                    self.status = format!("Blueprint '{}' not found", rest.trim());
+                    self.status = crate::status_text::blueprint_not_found(rest.trim());
                 }
             }
             "message" => {
