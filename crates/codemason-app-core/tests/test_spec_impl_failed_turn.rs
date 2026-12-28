@@ -43,6 +43,10 @@ pub enum Fault {
     Acp,
     /// The external ACP agent hangs until the user stops it.
     AcpHangs,
+    /// The model refuses the request.
+    Refused,
+    /// The stream of the reply breaks in the middle.
+    Broken,
     /// The model never comes to an end within the steps it has.
     Steps,
     /// The reply of the model is longer than it may be.
@@ -118,6 +122,13 @@ impl LlmClient for Answers {
         };
         let fault = *self.0.reply.lock().expect("reply");
         let events = match fault {
+            Some(Fault::Refused) => anyhow::bail!("HTTP 400: invalid_request_error"),
+            Some(Fault::Broken) => vec![
+                text("partial"),
+                StreamEvent::Error {
+                    message: "invalid_request_error: overloaded".to_string(),
+                },
+            ],
             Some(Fault::Steps) => tool("read", serde_json::json!({"path": "missing.txt"})),
             Some(Fault::Completes) => {
                 tool("agent_complete", serde_json::json!({"summary": "done"}))
@@ -228,6 +239,8 @@ fn config(fault: Fault, url: Option<&str>) -> Config {
     let mut config = Config::default();
     match fault {
         Fault::Client
+        | Fault::Refused
+        | Fault::Broken
         | Fault::Steps
         | Fault::Length
         | Fault::Window
@@ -437,7 +450,12 @@ impl Run {
             assert!(tokio::time::Instant::now() < deadline, "the turn ends");
             match tokio::time::timeout(Duration::from_millis(500), self.bus.recv()).await {
                 Ok(event) => self.app.handle_event(event.expect("an event")).await,
-                Err(_) if self.view().is_processing || self.view().cancel_flag.is_some() => {}
+                // A turn that breaks off after its error is ended by the
+                // housekeeping, once its task is over.
+                Err(_) if self.view().is_processing || self.view().cancel_flag.is_some() => {
+                    self.app.resume_queue_after_compaction().await;
+                    self.app.poll_background_sessions().await;
+                }
                 Err(_) => return,
             }
         }
@@ -727,4 +745,160 @@ async fn a_stopped_reverse_reports_no_prompt() {
         .filter(|notice| notice.starts_with("reverse: "))
         .collect();
     assert!(done.is_empty(), "the user stopped it: {done:?}");
+}
+
+/// The turn ends with its error alone: no `MessageEnd` follows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_error_of_the_model_never_completes_a_spec_task() {
+    for fault in [Fault::Refused, Fault::Broken] {
+        for (parallel, in_background) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            Box::pin(fails(fault, parallel, in_background)).await;
+        }
+    }
+}
+
+/// The prompt that continues the run fails as well: that is said once more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_error_of_the_model_is_followed_by_the_line() {
+    let mut run = Box::pin(fails(Fault::Refused, false, false)).await;
+    turn_starts(&mut run.app, "s").await;
+    report_error(&mut run).await;
+    assert_eq!(paused_lines(&run).len(), 2);
+}
+
+/// What the transcript of `s` says, message by message.
+fn transcript(run: &Run) -> Vec<String> {
+    let messages = run.view().messages.iter();
+    messages.map(|m| m.text_content()).collect()
+}
+
+/// Where the only message that contains `text` stands.
+fn position(texts: &[String], text: &str) -> usize {
+    let mut found = (0..texts.len()).filter(|&at| texts[at].contains(text));
+    let first = found.next();
+    assert_eq!(found.next(), None, "{text} once: {texts:#?}");
+    first.unwrap_or_else(|| panic!("no {text}: {texts:#?}"))
+}
+
+/// The turn of the task runs, and holds the flag that this returns.
+async fn running(run: &mut Run) -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    turn_starts(&mut run.app, "s").await;
+    run.app.session.cancel_flag = Some(Arc::clone(&flag));
+    flag
+}
+
+/// Hands the app the error `gone` of the turn.
+async fn report_error(run: &mut Run) {
+    let event = Event::AgentError {
+        session_id: "s".to_string(),
+        error: "the model is gone".to_string(),
+    };
+    run.app.handle_event(event).await;
+}
+
+/// Puts a prompt of the user into the queue.
+fn queue_why(run: &mut Run) {
+    run.app
+        .session
+        .input_queue
+        .push_back(codemason_app_core::app::QueuedInput {
+            text: "why?".to_string(),
+            image_paths: Vec::new(),
+            origin: codemason_app_core::app::MessageOrigin::User,
+        });
+    run.app.configured_provider = Some(ConfiguredProvider {
+        id: "ollama".to_string(),
+        name: "Scripted".to_string(),
+        source: ProviderSource::Database,
+    });
+}
+
+/// The line stands with its error, and the queued prompt comes after it. This
+/// holds when the turn is over as its error is looked at, and when it is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_line_of_an_error_stands_before_the_queued_prompt() {
+    for is_over in [true, false] {
+        let mut run = Box::pin(Run::new(Fault::None, false)).await;
+        let flag = running(&mut run).await;
+        queue_why(&mut run);
+        let flag = (!is_over).then_some(flag);
+        report_error(&mut run).await;
+        if flag.is_some() {
+            assert_eq!(paused_lines(&run).len(), 0, "the turn can still go on");
+            drop(flag);
+            run.app.resume_queue_after_compaction().await;
+        }
+        let texts = transcript(&run);
+        let error = position(&texts, "the model is gone");
+        let line = position(&texts, "Paused at **T-002**: the turn failed");
+        let prompt = position(&texts, "why?");
+        assert!(error < line && line < prompt, "over: {is_over}: {texts:#?}");
+    }
+}
+
+/// The end of the turn was published before the app looked at its error, and
+/// comes after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_end_leaves_one_line_that_is_right() {
+    let failed = || Event::TurnFailed {
+        session_id: "s".to_string(),
+        message_id: "m-1".to_string(),
+    };
+    let cut_off = || Event::TurnCutOff {
+        session_id: "s".to_string(),
+        message_id: "m-1".to_string(),
+        cause: codemason_agent::event::CutOff::StepLimit,
+    };
+    let steps = "the turn reached its limit of steps";
+    let cases = [
+        (Some(failed()), Some("the turn failed")),
+        (Some(cut_off()), Some(steps)),
+        (None, None),
+    ];
+    for (before, why) in cases {
+        for queued in [false, true] {
+            let case = format!("{why:?}, queued: {queued}");
+            let mut run = Box::pin(Run::new(Fault::None, false)).await;
+            drop(running(&mut run).await);
+            if queued {
+                queue_why(&mut run);
+            }
+            report_error(&mut run).await;
+            assert_eq!(paused_lines(&run).len(), 1, "{case}: said at once");
+            if let Some(before) = before.clone() {
+                run.app.handle_event(before).await;
+            }
+            turn_ends(&mut run.app, "s", FinishReason::Stop).await;
+            // Once the queue has gone on, the run stays paused in any case.
+            let why = why.or(queued.then_some("the turn failed"));
+            let lines = paused_lines(&run);
+            assert_eq!(lines.len(), usize::from(why.is_some()), "{case}: {lines:?}");
+            if let Some(why) = why {
+                assert!(lines[0].contains(why), "{case}: {lines:?}");
+            }
+            let rank = run.view().spec_impl_state.as_ref().map(|r| r.current_rank);
+            let expected = if why.is_some() { 2 } else { 3 };
+            assert_eq!(rank, Some(expected), "{case}");
+        }
+    }
+}
+
+/// A turn that the user stopped says nothing of a pause, whether the Stop came
+/// before its error or after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_error_of_a_stopped_turn_has_no_line() {
+    for before in [true, false] {
+        let mut run = Box::pin(Run::new(Fault::None, false)).await;
+        let flag = running(&mut run).await;
+        flag.store(before, Ordering::Relaxed);
+        report_error(&mut run).await;
+        flag.store(true, Ordering::Relaxed);
+        drop(flag);
+        run.app.resume_queue_after_compaction().await;
+        assert!(run.view().cancel_flag.is_none(), "it is over");
+        assert_eq!(paused_lines(&run), Vec::<String>::new(), "before: {before}");
+    }
 }

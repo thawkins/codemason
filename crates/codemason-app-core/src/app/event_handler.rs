@@ -1654,6 +1654,7 @@ impl App {
         // Every turn reports its start here, whoever sent it.
         self.session.turn_failed = false;
         self.session.turn_error = TurnError::None;
+        self.session.spec_pause_line = None;
         if self.session.spec_pause == SpecPause::ByError {
             self.session.spec_pause = SpecPause::Paused;
         }
@@ -1746,9 +1747,14 @@ impl App {
         if !next_in_flight {
             if stopped || failed || cut_off.is_some() {
                 self.session.spec_pause = SpecPause::Paused;
-            } else if self.session.spec_pause == SpecPause::ByError {
+            } else {
                 // The turn has survived the error that it reported.
-                self.session.spec_pause = SpecPause::None;
+                if self.session.spec_pause == SpecPause::ByError {
+                    self.session.spec_pause = SpecPause::None;
+                }
+                if self.session.spec_pause_line.is_some() {
+                    self.write_spec_pause_line(crate::status_text::SPEC_RUN_SURVIVED);
+                }
             }
         }
         if stopped {
@@ -1843,6 +1849,7 @@ impl App {
                 None => self.advance_spec_impl(),
             }
         }
+        self.session.spec_pause_line = None;
 
         // Autopilot auto-continue: after agent completes a turn without calling
         // agent_complete, automatically send a continuation prompt so the agent
@@ -2478,7 +2485,14 @@ impl App {
         if self.session.turn_in_flight() && self.session.spec_pause == SpecPause::None {
             self.session.spec_pause = SpecPause::ByError;
         }
+        let flag = self.session.cancel_flag.as_ref();
+        let stopped = self.session.agent_halted || flag.is_some_and(|f| f.load(Ordering::Relaxed));
         // Not for a turn that was sent and has yet to start: it can still start.
+        let is_over = self.session.turn_in_flight() && self.session.turn_task_is_over();
+        if is_over && !stopped {
+            use crate::status_text::SPEC_RUN_TURN_FAILED;
+            self.report_paused_spec_impl(SPEC_RUN_TURN_FAILED).await;
+        }
         if self.session.cancel_flag.is_none() && self.session.is_processing {
             self.session.turn_error = TurnError::EndedWithoutFlag;
         } else if let Some(flag) = self.session.cancel_flag.as_ref()
@@ -5169,7 +5183,8 @@ impl App {
 
     /// Say in the transcript that the spec run waits at its task, and `why`: the
     /// turn failed or was cut off. The line names the tasks of the group that the
-    /// agent has not marked as completed.
+    /// agent has not marked as completed. It takes the place of the one that the
+    /// error of the same turn has left, if any.
     async fn report_paused_spec_impl(&mut self, why: &str) {
         use codemason_specs::spec::{SpecId, TaskStatus};
 
@@ -5200,7 +5215,27 @@ impl App {
             Some(id) => crate::status_text::spec_run_stops_at(id),
             None => crate::status_text::SPEC_RUN_GOES_ON.to_string(),
         };
-        self.append_assistant_text(&format!("From: /spec impl\n\n{paused}{why}. {next}"));
+        self.write_spec_pause_line(&format!("{paused}{why}. {next}"));
+    }
+
+    /// Writes `text` as the line of the paused spec run: over the one that the
+    /// error of this turn has left, where that still is in the transcript, or else
+    /// as a message of its own. The end of the turn can follow its error, and only
+    /// that end says for sure how the turn went.
+    fn write_spec_pause_line(&mut self, text: &str) {
+        let text = format!("From: /spec impl\n\n{text}");
+        let id = self.session.spec_pause_line.as_ref();
+        let old = id.and_then(|id| self.session.messages.iter().rposition(|m| m.id == *id));
+        if let Some(at) = old {
+            let text = self.prepare_transcript_text(&text);
+            let line = &mut self.session.messages[at];
+            line.parts = vec![MessagePart::Text { text }];
+            line.touch();
+            self.mark_message_dirty(at);
+        } else {
+            self.on_report_block(&text);
+            self.session.spec_pause_line = self.session.messages.last().map(|m| m.id.clone());
+        }
     }
 
     /// Advance the running spec implementation to its next task, or send the

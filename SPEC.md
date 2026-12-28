@@ -4907,12 +4907,13 @@ implementation (`codemason_specs::converge`).
   `ContextWindow`, `Truncation` or `ContentFilter`, or
   `Event::TurnCutOff` came before it (a local turn at its step limit, an ACP
   `max_tokens`, `max_turn_requests` or `refusal`). The session has not failed
-  by that. For a turn that was cut off, and for a failed one that reports its end
-  with a `MessageEnd`, the transcript names the tasks that are still open and one
-  cause (`report_paused_spec_impl`). An ordinary error of the model, such as an
-  API error or a broken stream, gives only an `AgentError` and no `MessageEnd`:
-  the transcript then shows the error without that line, and the run is paused
-  all the same. A task that the agent marked before the cut keeps its status; if
+  by that. For a failed turn as for one that was cut off, the transcript names the
+  tasks that are still open and one cause (`report_paused_spec_impl`). An ordinary
+  error of the model, such as an API error or a broken stream, gives only an
+  `AgentError` and no `MessageEnd`: the line is then written once that turn is over
+  (`end_turn_after_error`), below the error and before a queued entry goes out. If
+  the `MessageEnd` of that turn comes after all, the same line is corrected, not
+  written twice. A stopped turn has no such line. A task that the agent marked before the cut keeps its status; if
   it is marked `blocked`, the transcript says that the run stops there after the
   next prompt.
 - **Plan artifacts.** The plan prompt also asks for `research.md` (Decision,

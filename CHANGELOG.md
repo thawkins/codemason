@@ -142,10 +142,9 @@
   number of steps or by the length of the reply. The run pauses at the task and says why in
   the transcript; a prompt continues it. The HTTP event stream has a new `turn_cut_off`
   event for a turn whose `message_end` does not give that reason.
-- When the turn of a `/spec impl` task fails and reports its end, the transcript says at
-  which task the run is paused, as it does for a turn that was cut off. After an ordinary
-  error of the model, such as an API error or a broken stream, no end is reported: the
-  transcript then shows the error without that line. The run is paused all the same.
+- When the turn of a `/spec impl` task fails, the transcript says at which task the run is
+  paused, as it does for a turn that was cut off. This includes an ordinary error of the
+  model, such as an API error or a broken stream: the line stands below the error.
 - Stop also works when the reply is just about to end. The turn then counted as a normal
   one: a `/spec impl` run marked its task as completed and sent the next one, autopilot went
   on, `/spec reverse --create` ran its second step, and the queue sent its next entry. Now
