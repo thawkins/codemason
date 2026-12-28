@@ -230,6 +230,15 @@
   was to write `SPEC.md` anew with its status header. A task is completed by the agent with
   `spec_task_update`, by you with `/spec task`, or by a `/spec impl` run.
 
+### Tests
+
+- The status texts that the slash-command suites compare now come from one place, so a
+  wording change no longer edits the same string in nine test files. The `/spec reverse`
+  test accepts a run on a machine without a GitHub token, as CI has.
+- Session map: a workflow dry run is covered as neither a wait nor work, alone and beside
+  a run that waits (`test_session_map_workflows`, `test_session_map_approvals`), and the
+  timed scene of 100 sessions now includes sessions that wait for an approval.
+
 ## [1.0.197] - 2026-12-27
 
 ### Added

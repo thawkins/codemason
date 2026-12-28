@@ -4081,7 +4081,7 @@ spec runs as one picture, says what waits for the person, and goes there. Design
 | `/status` / `/mouse` | UI preferences |
 | `/skill` / `/skills` | Load or inspect skill packs |
 | `/mcp [status]\|config\|discover\|connect <id>\|disconnect <id>` | MCP server status, discovery location report, and enable/disable |
-| `/update` / `/update install` | Auto-update (reserved; not implemented) |
+| `/update` / `/update install` / `/update help` | Check GitHub releases for a newer version, install it (SHA-256 verified), or show usage (section 20) |
 
 ### 6.3 GUI Component Architecture
 
@@ -9214,16 +9214,30 @@ side.
 
 ## 20. Auto-Update Mechanism
 
-An automatic update check is on the roadmap. The GUI already reserves the `/update`
-and `/update install` slash commands, but they currently return a "not implemented"
-message. When completed, this subsystem will:
+`codemason_agent::updater` checks the GitHub releases of the repository and can
+replace the running binary. `CURRENT_VERSION` is the version compiled into the
+binary (`CARGO_PKG_VERSION`).
 
-- Query a GitHub releases endpoint for the latest version tag.
-- Compare against the compile-time version baked into the binary.
-- Offer a one-command download-and-replace flow for supported platforms.
+- `check_for_update()` reads
+  `https://api.github.com/repos/<repo>/releases/latest` and returns
+  `Some(ReleaseInfo)` (version, notes, the asset's download URL and its
+  `sha256`, taken from the asset's `digest` of the form `sha256:<hex>`) when
+  that release is newer than `CURRENT_VERSION` (`is_newer`); `None` when the
+  running binary is up to date or the request fails.
+- `download_and_replace(url)` downloads the asset and replaces the executable
+  in place; a restart picks the new binary up. The download is verified against
+  a SHA-256 digest before anything is written or replaced (SEC-043):
+  `download_and_replace_verified(url, expected)` uses the digest from the
+  release metadata, else `CODEMASON_UPDATE_SHA256`, and refuses the download
+  when neither gives a valid SHA-256 hex digest.
 
-Until then, users should update via `cargo install` or by downloading the latest
-release binary manually.
+The slash commands (section 6.2) drive it: `/update` checks, prints the version,
+the first 500 characters of the release notes and the install hint; `/update
+install` downloads and replaces the binary; `/update help` prints the usage
+table; any other word prints `[warn] Unknown subcommand` with the usage and
+starts no check. The check and the download run asynchronously, and their
+results arrive as event-bus messages. Where the release publishes no binary for
+the platform, the manual-download message is shown instead.
 
 ---
 
