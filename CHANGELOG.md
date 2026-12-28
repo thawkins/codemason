@@ -4,6 +4,12 @@
 
 ### Added
 
+- A manual for workflows, `docs/howtos/WORKFLOWS.md`: how they work, how to set them up, and
+  four worked examples, step by step with pictures.
+- `Wrap it`: a `Merge into` selector in its dialog chooses the branch the pull request
+  merges into. The branch yours was derived from is preselected, as before; the remote's
+  default branch and the other branches of `origin`, as last fetched, are below it. A
+  pull request that is already open keeps its target. See SPEC.md and QUICKSTART.md.
 - Workflow editor: `Dry run` steps through the open workflow, also with unsaved changes.
   You choose how each step ends, by mouse or by keyboard only, and see where a real run
   would go, with its `parallel` and agent limits and its repeats. Each step shows its
@@ -72,9 +78,27 @@
   `Discard all` and `Cancel`, once a workflow in a window has some.
 - The saved panel layout has the new `Session map` tab. An older version of codemason cannot
   read it and starts with the default layout, so going back resets yours.
+- The zoom slider in the status bar goes from 10% to 200%. It started at 50%.
 
 ### Fixed
 
+- The `bash` and `dirs` allow and deny lists, and the built-in protection of system folders,
+  now also hold outside the app: in shell commands such as `cdmn workflow run`, and in the
+  server. Only the app loaded them, so a command on your deny list still ran there. With
+  `--config`, the app starts with the lists of that file and no longer with your user config's.
+- Started with `--config <file>`, the app takes the permitted folders from that file.
+  `/reload` and the `Dirs` dialog read it again and no longer your user config, so a folder
+  you add there works at once. `/bash` and `/dirs` save to it.
+- `Dirs` dialog: a long folder path no longer runs under the `Test` and `Remove` buttons, and
+  with `--config` the dialog names that file as the one it saves to. So do the `Websearch`,
+  `Reviews` and `Trust this folder?` dialogs.
+- `/bash` and `/dirs` save to your user config also without `--global`, so what you add
+  applies to all projects. It went to the project config, whose lists are ignored for safety,
+  and was gone after the next `/reload` or restart.
+- `docs/howtos/permissions.md` showed permission rules that had no effect: the key in
+  `codemason.json` is `permission`, not `permissions`; a `bash` pattern matches the program
+  name only (`git`, not `git status*`); and a general `**` rule goes before the specific ones.
+  `docs/howtos/config.md` and `docs/howtos/initiatives.md` had some of the same errors.
 - Anthropic: the context window of a model is the one that the Models API gives, such as
   1,000,000 tokens. It was read from a field that the API does not have, so every model had
   200,000. The list of models that is stored already keeps the old value: open `/model`,
@@ -133,7 +157,7 @@
   client could not be created, or the remote backend or the ACP agent failed. It did so for
   every task that was left and then reported the spec as implemented, with no work done.
   The run now stays at its task until you go on. The HTTP event stream has a new
-  `turn_failed` event before the `message_end` of such a turn.
+  `turn_failed` event before the `agent_error` and the `message_end` of such a turn.
 - The reply of a trigger's run that is shown in the chat (`promote_to_chat`) is not lost when
   the run ends at once, as it does when its model is not available. The chat then said that
   the result was no longer available. The run now has its reader before it starts.
@@ -150,10 +174,15 @@
   number of steps or by the length of the reply. The run pauses at the task and says why in
   the transcript; a prompt continues it. The HTTP event stream has a new `turn_cut_off`
   event for a turn whose `message_end` does not give that reason.
-- When the turn of a `/spec impl` task fails and reports its end, the transcript says at
-  which task the run is paused, as it does for a turn that was cut off. After an ordinary
-  error of the model, such as an API error or a broken stream, no end is reported: the
-  transcript then shows the error without that line. The run is paused all the same.
+- When the turn of a `/spec impl` task fails, the transcript says at which task the run is
+  paused, as it does for a turn that was cut off. This includes an ordinary error of the
+  model, such as an API error or a broken stream: the line stands below the error.
+- Stop also works when the reply is just about to end. The turn then counted as a normal
+  one: a `/spec impl` run marked its task as completed and sent the next one, autopilot went
+  on, `/spec reverse --create` ran its second step, and the queue sent its next entry. Now
+  nothing starts after it, a spec run is paused, and the session is shown as halted. The
+  plan agent that the agent had asked for does not start after any Stop either. The queue
+  also waits when the stopped turn ends with an error of the model.
 - A paused `/spec impl` run no longer takes the next good turn, whatever it was about, for
   the work on its open task. That turn completes nothing: the run sends the task again after
   it, and goes on once that turn has ended well. If the agent has marked the task as
@@ -217,8 +246,8 @@
   ended. Queued messages wait for it and Stop reaches it. If an error ended the first turn,
   the session names the `/spec update` that is left to do.
 - When the model request of a message that a client of the web API sent to an open session
-  fails, two queued messages no longer run at the same time, and Stop reaches the one that
-  was sent.
+  fails, two queued messages no longer run at the same time, also on a busy computer, and
+  Stop reaches the one that was sent.
 - `Next` in the queue menu no longer stops a running `/spec impl` turn when only Auto-fix
   wake-ups are queued. The turn goes on and the status bar says why.
 - Stopping a turn of an external ACP agent ends it as cancelled, like any other turn, and
@@ -226,6 +255,13 @@
 - `/update` with a word it does not know shows its usage. It started a check for updates.
 - Refused `/spec` commands, such as `/spec validate` with an invalid id or a change to an
   archived spec, no longer start their status line with `spec: spec:`.
+
+### Removed
+
+- Removed the automatic completion of spec tasks when the agent wrote a file into the folder
+  of the active spec. It never worked: the new status was not saved to `PLAN.md`. All it did
+  was to write `SPEC.md` anew with its status header. A task is completed by the agent with
+  `spec_task_update`, by you with `/spec task`, or by a `/spec impl` run.
 
 ### Tests
 

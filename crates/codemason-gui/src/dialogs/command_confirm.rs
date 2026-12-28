@@ -190,6 +190,32 @@ impl<'a> Confirmation<'a> {
     /// `true` when the person confirmed this frame (the dialog is then closed
     /// and the caller runs the command), else `false`.
     pub fn show(&self, ctx: &egui::Context, palette: &Palette) -> bool {
+        self.show_with(ctx, palette, true, |_| false)
+    }
+
+    /// [`Self::show`] with a control of the dialog's own between the body and
+    /// the buttons.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the frame's context.
+    /// * `palette` - the colours.
+    /// * `can_confirm` - whether the question can be answered yes already;
+    ///   while it is not, the confirming button is disabled and Enter does
+    ///   nothing.
+    /// * `content` - draws the control and returns whether Enter belongs to it
+    ///   in this frame, so that the key does not also confirm.
+    ///
+    /// # Returns
+    ///
+    /// As [`Self::show`].
+    pub fn show_with(
+        &self,
+        ctx: &egui::Context,
+        palette: &Palette,
+        can_confirm: bool,
+        content: impl FnOnce(&mut egui::Ui) -> bool,
+    ) -> bool {
         if !self.is_open(ctx) {
             return false;
         }
@@ -201,10 +227,14 @@ impl<'a> Confirmation<'a> {
             .is_some();
         let mut confirm = false;
         let mut cancel = false;
+        let mut is_enter_taken = false;
         let modal = material_modal_response(ctx, palette, self.modal_id, self.title, WIDTH, |ui| {
             dialog_body(ui, palette, self.body);
+            is_enter_taken = content(ui);
             dialog_actions(ui, |ui| {
-                confirm = button(ui, palette, ButtonKind::Filled, None, self.confirm).clicked();
+                ui.add_enabled_ui(can_confirm, |ui| {
+                    confirm = button(ui, palette, ButtonKind::Filled, None, self.confirm).clicked();
+                });
                 cancel = button(ui, palette, ButtonKind::Text, None, self.cancel).clicked();
             });
             ui.add_space(space::MD);
@@ -218,6 +248,8 @@ impl<'a> Confirmation<'a> {
         // Escape check reads under the same conditions, so Enter and Escape agree
         // on whose dialog it is ([`egui::ModalResponse::should_close`]).
         let entered = !fresh
+            && can_confirm
+            && !is_enter_taken
             && modal.is_top_modal
             && !modal.any_popup_open
             && ctx.input(|i| i.key_pressed(egui::Key::Enter));

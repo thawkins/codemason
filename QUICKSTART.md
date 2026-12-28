@@ -1555,7 +1555,10 @@ the filled button or `Enter` (`Esc` or Cancel closes the dialog and runs
 nothing) - then asks the focused session to commit
 the changes *it* made (reading `git status` first and leaving another hand's
 edits and untracked files out of the commit), push the branch, open the pull
-request against the branch it was derived from and turn Auto-fix on; it refuses
+request and turn Auto-fix on. **Merge into** in the dialog chooses the branch the
+request merges into: the branch yours was derived from is preselected, then come
+the remote's default branch and the others, as last fetched. A request that is
+already open keeps its target. **Wrap it** refuses
 on a protected branch - `main`, `master`, `devel`, or whatever the checkout's
 remote calls its default branch, read from git itself rather than from a cached
 project row - and it re-checks the branch when the instruction leaves the input
@@ -2271,7 +2274,7 @@ them; `/spec impl` refuses to start while any item is unticked unless given
 `/spec impl` seeds `checklists/requirements.md`.
 
 The `Session map` tab shows how far `/spec impl` has come. A task counts as done
-only when its turn ended well: if the turn failed, was cut off, or its reply was
+only when its turn ended well: if the turn failed, was stopped or cut off, or its reply was
 blocked or refused, the run pauses at that task until your next prompt. That prompt can
 be about anything: once it is answered, the run sends the open task again. Autopilot
 leaves a paused run alone, and Auto-fix messages wait in the queue. When the run
@@ -3257,7 +3260,8 @@ curl http://localhost:3000/orchestrator/metrics \
 
 A workflow is a saved multi-agent process: a JSON file with agent steps,
 commands, checks and approvals. You run it from the app or from a shell. You can write
-the file by hand, as here, or make it in the app (step 7).
+the file by hand, as here, or make it in the app (step 7). For four worked examples with
+pictures, see [`docs/howtos/WORKFLOWS.md`](docs/howtos/WORKFLOWS.md).
 
 **1. Save the file** as `.codemason/workflows/build-and-review.json` in your
 project (the file name must match `name`). A copy in the user config folder's

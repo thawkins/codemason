@@ -12,7 +12,7 @@
 mod support;
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use codemason_app_core::app::App;
@@ -628,4 +628,23 @@ fn test_attach_menu_folder_entry_mentions_the_folder() {
         harness.state().app().session.pending_attachments.is_empty(),
         "a folder is not an image attachment"
     );
+}
+
+/// The trust question names the file that it saves to: the `--config` file, if
+/// there is one.
+#[test]
+fn test_the_trust_question_names_the_file_it_saves_to() {
+    let config = support::scratch_config_target();
+    let file = config.path().display().to_string();
+    let (_runtime, mut harness, _) = rig(Answer::Cancelled);
+    let ctx = harness.ctx.clone();
+    trust_folder::open(&ctx, Path::new("/srv/new"), FileIntent::OpenProject);
+    harness.run();
+    let saved = format!("adds the folder to the --config file {file} under");
+    assert!(harness.query_by_label_contains(&saved).is_some());
+
+    codemason_config::Config::set_config_write_target(None);
+    harness.run();
+    let saved = "adds the folder to the user-global codemason.json under";
+    assert!(harness.query_by_label_contains(saved).is_some());
 }

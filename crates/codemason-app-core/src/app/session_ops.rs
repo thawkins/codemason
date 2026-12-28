@@ -4162,8 +4162,14 @@ impl App {
     ///
     /// Also run for every parked session, by [`App::poll_background_sessions`].
     pub async fn resume_queue_after_compaction(&mut self) {
-        // The turn of an error is over, and no `MessageEnd` of it was handled.
-        if self.session.turn_error == TurnError::Running && self.session.turn_task_is_over() {
+        // The turn of an error is over, and no `MessageEnd` of it was handled. One
+        // without a flag always looks like that, also while its end is to come.
+        let end_is_to_come =
+            self.session.cancel_flag.is_none() && self.session.failed_message.is_some();
+        if self.session.turn_error == TurnError::Running
+            && self.session.turn_task_is_over()
+            && !end_is_to_come
+        {
             self.end_turn_after_error().await;
         }
         let ended = |skill: &mut (tokio::task::JoinHandle<()>, _)| skill.0.is_finished();

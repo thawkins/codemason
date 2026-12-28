@@ -980,7 +980,7 @@ async fn dirs_remove_not_found_warns() {
     app.execute_slash_command("/dirs remove deny never-added-deny")
         .await;
     assert!(
-        last_message(&app).contains("was not in the project denylist"),
+        last_message(&app).contains("was not in the global denylist"),
         "text: {}",
         last_message(&app)
     );
@@ -988,7 +988,7 @@ async fn dirs_remove_not_found_warns() {
     app.execute_slash_command("/dirs remove roots never-added-root")
         .await;
     assert!(
-        last_message(&app).contains("was not in the project allowed_roots"),
+        last_message(&app).contains("was not in the global allowed_roots"),
         "text: {}",
         last_message(&app)
     );
@@ -1063,7 +1063,7 @@ async fn bash_remove_not_found_warns() {
     app.execute_slash_command("/bash remove allow zznever-added")
         .await;
     assert!(
-        last_message(&app).contains("was not in the project allowlist"),
+        last_message(&app).contains("was not in the global allowlist"),
         "text: {}",
         last_message(&app)
     );
@@ -1071,7 +1071,7 @@ async fn bash_remove_not_found_warns() {
     app.execute_slash_command("/bash remove deny zznever-added-deny")
         .await;
     assert!(
-        last_message(&app).contains("was not in the project denylist"),
+        last_message(&app).contains("was not in the global denylist"),
         "text: {}",
         last_message(&app)
     );

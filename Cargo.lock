@@ -1633,6 +1633,7 @@ dependencies = [
  "egui_commonmark",
  "egui_extras",
  "egui_kittest",
+ "futures",
  "image",
  "mermaid-rs-renderer",
  "parking_lot",

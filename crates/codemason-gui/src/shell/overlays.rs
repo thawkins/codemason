@@ -31,8 +31,8 @@ impl Shell {
             if let Some(goal) = dialogs::swarm::show(ctx, palette) {
                 self.app.start_swarm(&goal, None);
             }
-            if dialogs::wrap_it::show(ctx, palette) {
-                self.run_wrap_it(ctx);
+            if let Some(answer) = dialogs::wrap_it::show(ctx, palette) {
+                self.run_wrap_it(ctx, answer);
             }
             if dialogs::review_it::show(ctx, palette) {
                 self.run_review_it(ctx);

@@ -693,6 +693,8 @@ mod test_spec_impl_cut_off;
 mod test_spec_impl_failed_turn;
 #[path = "test_spec_impl_parallel.rs"]
 mod test_spec_impl_parallel;
+#[path = "test_spec_impl_stop_at_end.rs"]
+mod test_spec_impl_stop_at_end;
 #[path = "test_spec_jtbd.rs"]
 mod test_spec_jtbd;
 #[path = "test_spec_menu.rs"]

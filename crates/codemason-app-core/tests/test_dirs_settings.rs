@@ -296,3 +296,145 @@ fn test_add_allowed_root_is_idempotent() {
         "the same folder is listed once"
     );
 }
+
+/// With `--config <file>` that file is the whole configuration: the Dirs dialog
+/// and `/reload` read it again, and never the user config.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // no await is held; the env lock pins the roots
+async fn test_config_flag_file_is_what_the_dialog_and_reload_read() {
+    let config = crate::scratch_config_target();
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let _global = support::GlobalConfigGuard::install(
+        temp.path(),
+        r#"{"bash":{"denylist":["user"]},"dirs":{"allowed_roots":["/srv/user"],"denylist":["user/**"]}}"#,
+    );
+    let write = |deny: &str| {
+        let text = serde_json::json!({
+            "bash": { "denylist": [deny] },
+            "dirs": { "denylist": [format!("{deny}/**")] },
+        });
+        std::fs::write(&config.path, text.to_string()).expect("the --config file");
+    };
+    write("first");
+    codemason_config::sync_runtime_flags(&codemason_config::Config::load().expect("config"));
+    let mut app = support::make_app();
+    let root = outside_folder(&temp);
+    let root_text = root.display().to_string();
+    let denied = |path: &str| dir_lists::get_compiled_denylist().is_match(path);
+
+    app.add_allowed_root(&root_text).expect("the root is added");
+    assert_eq!(app.dirs_settings().allowed_roots, [root_text.as_str()]);
+    assert!(denied("first/a") && !denied("user/a"));
+    app.new_session_in_dir(&root);
+    let canonical = root.canonicalize().expect("canonical folder");
+    assert_eq!(app.session.directory, canonical, "{}", app.status);
+
+    assert!(app.remove_allowed_root(&root_text).expect("removed"));
+    assert_eq!(app.dirs_settings().allowed_roots, [""; 0]);
+    assert!(denied("first/a") && !denied("user/a"));
+
+    write("second");
+    app.execute_slash_command("/reload config").await;
+    assert!(denied("second/a") && !denied("first/a") && !denied("user/a"));
+    assert_eq!(codemason_config::bash_lists::get_denylist(), ["second"]);
+
+    // What a command adds for every project survives the reload.
+    app.execute_slash_command("/bash add deny third --global")
+        .await;
+    app.execute_slash_command("/reload config").await;
+    assert_eq!(
+        codemason_config::bash_lists::get_denylist(),
+        ["second", "third"]
+    );
+    let user = temp.path().join(".config/codemason/codemason.json");
+    let user = std::fs::read_to_string(user).expect("the user config");
+    assert!(!user.contains("third"), "{user}");
+}
+
+/// Makes `dir` the process cwd and restores the old one on drop. The caller
+/// holds the env lock.
+struct CwdGuard(std::path::PathBuf);
+
+impl CwdGuard {
+    fn enter(dir: &std::path::Path) -> Self {
+        let previous = std::env::current_dir().expect("cwd");
+        // env-isolation: the caller holds the crate-wide env lock.
+        std::env::set_current_dir(dir).expect("enter the folder");
+        Self(previous)
+    }
+}
+
+impl Drop for CwdGuard {
+    fn drop(&mut self) {
+        // env-isolation: restores the cwd under the same lock.
+        std::env::set_current_dir(&self.0).expect("restore the cwd");
+    }
+}
+
+/// With `--config <file>` no project config is read, so `/bash` and `/dirs`
+/// save to that file also without `--global`.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // no await is held; the env lock pins the roots
+async fn test_config_flag_file_takes_list_changes_without_global() {
+    let config = crate::scratch_config_target();
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let _global = support::GlobalConfigGuard::install(temp.path(), "{}");
+    let _cwd = CwdGuard::enter(temp.path());
+    std::fs::write(&config.path, r#"{"bash":{"denylist":["first"]}}"#).expect("--config file");
+    let mut app = support::make_app();
+    let denied = |path: &str| dir_lists::get_compiled_denylist().is_match(path);
+
+    for command in [
+        "/reload config",
+        "/bash add deny second",
+        "/dirs add deny private/**",
+        "/reload config",
+    ] {
+        app.execute_slash_command(command).await;
+    }
+    assert_eq!(
+        codemason_config::bash_lists::get_denylist(),
+        ["first", "second"]
+    );
+    assert!(denied("private/a"));
+    let shown: Vec<String> = app
+        .session
+        .messages
+        .iter()
+        .map(codemason_types::message::Message::text_content)
+        .collect();
+    let shown = shown.join("\n");
+    let file = config.path.display().to_string();
+    assert!(shown.contains(&format!("(--config: `{file}`)")), "{shown}");
+
+    for command in [
+        "/bash remove deny first",
+        "/dirs remove deny private/**",
+        "/reload config",
+    ] {
+        app.execute_slash_command(command).await;
+    }
+    assert_eq!(codemason_config::bash_lists::get_denylist(), ["second"]);
+    assert!(!denied("private/a"));
+    assert!(!temp.path().join(".codemason/codemason.json").exists());
+}
+
+/// A `--config` file that cannot be read permits no folder, also none of the
+/// user config.
+#[test]
+fn test_broken_config_flag_file_permits_no_other_folder() {
+    let config = crate::scratch_config_target();
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let root = outside_folder(&temp);
+    let user = serde_json::json!({ "dirs": { "allowed_roots": [root.display().to_string()] } });
+    let _global = support::GlobalConfigGuard::install(temp.path(), &user.to_string());
+    std::fs::write(&config.path, "{").expect("the --config file");
+    let app = support::make_app();
+    app.session_processor.invalidate_config_cache();
+
+    assert!(!app.session_path_permitted(&root));
+
+    std::fs::write(&config.path, user.to_string()).expect("the --config file");
+    app.session_processor.invalidate_config_cache();
+    assert!(app.session_path_permitted(&root));
+}

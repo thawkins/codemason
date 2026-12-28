@@ -1401,6 +1401,10 @@ pub fn spec_run_paused(open: &[&str]) -> String {
 /// Why a `/spec impl` run is paused: its turn failed. The error is above the line.
 pub const SPEC_RUN_TURN_FAILED: &str = "the turn failed";
 
+/// In place of the line of a paused `/spec impl` run, when the turn has ended well
+/// after the error that is above the line.
+pub const SPEC_RUN_SURVIVED: &str = "The turn went on after the error, and so does the run.";
+
 /// Why a `/spec impl` run is paused: `cause` cut its turn off.
 #[must_use]
 pub const fn spec_run_cut_off(cause: CutOff) -> &'static str {

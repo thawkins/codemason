@@ -287,7 +287,8 @@ impl App {
 
     /// The directory whose checkout answers for the focused session's branch
     /// when its record names none.
-    pub(crate) fn branch_directory(&self) -> std::path::PathBuf {
+    #[must_use]
+    pub fn branch_directory(&self) -> std::path::PathBuf {
         if self.session.directory.as_os_str().is_empty() {
             self.cwd_path.clone()
         } else {
