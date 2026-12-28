@@ -6,8 +6,9 @@ and documented in SPEC.md section 19H; a run with a real model completed on
 2026-12-22. Phase 2 (live view) was merged on 2026-12-23 (pull request 319) and is
 documented in SPEC.md section 19H.7. Phase 3: the editor was merged (pull request 335)
 and the dry run is built on branch `claude/workflow-dry-run`, not merged; both are
-documented in SPEC.md section 19H.8. Drafting by an agent is open. A look at phases 2
-and 3 in a real window is still to be done. Phases 4 and 5 are planned in
+documented in SPEC.md section 19H.8. Drafting by an agent is open. The dry run was
+tried in a real window on 2026-12-28; a noted look at the rest of phases 2 and 3 there
+is still to be done. Phases 4 and 5 are planned in
 section 6.
 Reviewed: [DeskDive](https://github.com/lymvista/DeskDive) v0.4.1 on 2026-12-21
 (README, architecture and CLI docs, `SKILL.md`, and parts of `src/control`,
