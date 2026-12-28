@@ -9,6 +9,7 @@
 
 use codemason_app_core::app::{App, SpecOutcome};
 use codemason_app_core::message_blocks::TranscriptBlock;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -60,7 +61,7 @@ async fn converge_hands_prompt_to_agent_with_next_task_id() {
     let prompt = last_message(&app);
     assert!(prompt.contains("specs/sample/CONVERGENCE.md"), "{prompt}");
     assert!(prompt.contains("from T-005 upwards"), "{prompt}");
-    assert_eq!(app.status, "spec: converging sample");
+    assert_eq!(app.status, status_text::spec_converging("sample"));
     // The command itself writes nothing: only the agent's verdict does.
     assert_eq!(
         std::fs::read(temp.path().join("specs/sample/PLAN.md")).unwrap(),
@@ -72,7 +73,7 @@ async fn converge_hands_prompt_to_agent_with_next_task_id() {
 async fn converge_without_id_is_usage_error() {
     let (_g, _e, _t, mut app) = app_with("implemented", None);
     app.execute_slash_command("/spec converge").await;
-    assert_eq!(app.status, "Usage: /spec converge - try /spec help");
+    assert_eq!(app.status, status_text::spec_usage("converge"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

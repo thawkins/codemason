@@ -320,6 +320,7 @@ pub(super) fn pane_to_tear_off(id: &str) -> Option<PaneId> {
         "window.transcript" => Some(PaneId::Messages),
         "window.workflow" => Some(PaneId::Workflow),
         "window.diff" => Some(PaneId::Diff),
+        "window.sessions" => Some(PaneId::Sessions),
         "window.context" => Some(PaneId::Context),
         "window.autofix" => Some(PaneId::Autofix),
         "window.log" => Some(PaneId::Log),

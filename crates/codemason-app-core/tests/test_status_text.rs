@@ -201,6 +201,155 @@ fn test_status_text_team() {
     assert_eq!(ambiguous_teammate(&["a", "b"]), "Ambiguous: matches a, b");
 }
 
+#[test]
+fn test_status_text_spec_constants() {
+    assert_eq!(SPEC_HELP, "spec: help");
+    assert_eq!(SPEC_DEACTIVATED, "spec: deactivated");
+    assert_eq!(NO_ACTIVE_SPEC, "spec: no active spec");
+    assert_eq!(SPEC_REVERSE_USAGE, "spec: reverse usage");
+    assert_eq!(SPEC_GOVCREATE_USAGE, "spec: govcreate usage");
+    assert_eq!(SPEC_GOVCREATE_NO_MODEL, "spec govcreate: no model");
+    assert_eq!(SPEC_VALIDATION_COMPLETE, "spec: validation complete");
+    assert_eq!(SPEC_SEARCH_COMPLETE, "spec: search complete");
+    assert_eq!(SPEC_STATUS_UPDATED, "spec: status updated");
+    assert_eq!(SPEC_TASK_COMPLETE, "spec: task complete");
+    assert_eq!(SPEC_COVERAGE_COMPLETE, "spec: coverage complete");
+    assert_eq!(
+        SPEC_CHECKLIST_NO_NAME,
+        "spec: checklist focus has no usable name"
+    );
+}
+
+#[test]
+fn test_status_text_team_and_queue_constants() {
+    assert_eq!(FORCECLEANUP_CONFIRM, "forcecleanup confirmation required");
+    assert_eq!(TEAM_FORCE_CLEANED_UP, "team force cleaned up");
+    assert_eq!(TEAM_CREATE_FAILED, "Failed to create team");
+    assert_eq!(MESSAGE_SEND_FAILED, "Failed to send message");
+    assert_eq!(INBOX_HELP, "inbox: help");
+    assert_eq!(INBOX_LIST, "inbox: list");
+    assert_eq!(INBOX_CLEARED, "inbox: cleared");
+    assert_eq!(QUEUE_CLEARED, "queue: cleared");
+    assert_eq!(QUEUE_NEXT_EMPTY, "queue: next empty");
+    assert_eq!(LOOP_HELP, "loop: help");
+    assert_eq!(LOOP_INVALID_ARGUMENT, "loop: invalid argument");
+}
+
+#[test]
+fn test_status_text_command_constants() {
+    assert_eq!(CONFIG_HELP, "config: help");
+    assert_eq!(CONFIG_SHOW, "config: show");
+    assert_eq!(CONFIG_LIST_EMPTY, "config: list empty");
+    assert_eq!(CONFIG_USAGE, "config: usage");
+    assert_eq!(
+        NO_MODEL_SELECTED,
+        "[warn] No model selected - use /model to choose"
+    );
+    assert_eq!(NO_ACTIVE_MODEL, "[warn] No active model selected");
+    assert_eq!(MODEL_HELP, "model: help");
+    assert_eq!(MODEL_USAGE, "Usage: /model [show]");
+    assert_eq!(ACTIVE_MODEL_METADATA, "active model metadata");
+    assert_eq!(PROVIDER_HELP, "provider: help");
+    assert_eq!(PROVIDER_USAGE, "provider: usage");
+    assert_eq!(CANCEL_HELP, "cancel: help");
+    assert_eq!(
+        CANCEL_NEEDS_ID,
+        "[warn] Please provide a task ID prefix: /cancel <id>"
+    );
+    assert_eq!(UPDATE_HELP, "update: help");
+    assert_eq!(DOCTOR_HELP, "doctor: help");
+    assert_eq!(GITHUB_HELP, "github: help");
+    assert_eq!(GITLAB_HELP, "gitlab: help");
+}
+
+#[test]
+fn test_status_text_spec_commands() {
+    assert_eq!(
+        spec_unknown_command("x"),
+        "Unknown /spec subcommand: x. Try /spec help"
+    );
+    assert_eq!(spec_flag_needs_value("--a"), "--a needs a value");
+    assert_eq!(spec_unknown_argument("x"), "unknown argument 'x'");
+    assert_eq!(spec_unknown_task_status("x"), "unknown task status 'x'");
+    assert_eq!(spec_task_not_found("T-1", "a"), "task T-1 not found in a");
+    assert_eq!(spec_activated("a"), "spec: a activated");
+    assert_eq!(spec_deleted("a"), "spec: deleted specs/a");
+    assert_eq!(spec_not_found("a"), "spec: spec a not found");
+    assert_eq!(spec_already("a", "verified"), "spec: a is verified");
+    assert_eq!(
+        spec_waits_for_checklists("a", 2),
+        "spec: a waits for 2 checklist item(s)"
+    );
+    assert_eq!(spec_dry_run_complete("a"), "spec: a dry-run complete");
+    assert_eq!(spec_plan_empty("a"), "spec: PLAN.md is empty for a");
+    assert_eq!(spec_no_tasks("a"), "spec: no tasks found in PLAN.md for a");
+    assert_eq!(
+        spec_tasks_written("a", 2),
+        "spec: wrote specs/a/TASKS.md (2 tasks)"
+    );
+    assert_eq!(
+        spec_tasks_written_quickstart_kept("a", 2),
+        "spec: wrote specs/a/TASKS.md (2 tasks); kept the plan's quickstart.md"
+    );
+    assert_eq!(spec_analysed("a", 2), "spec: a analysed, 2 finding(s)");
+    assert_eq!(spec_converging("a"), "spec: converging a");
+    assert_eq!(spec_writing_checklist("a"), "spec: writing checklist for a");
+}
+
+#[test]
+fn test_status_text_team_inbox_and_queue() {
+    assert_eq!(team_create_failed("why"), "Failed to create team: why");
+    assert_eq!(
+        blueprint_not_installed("b"),
+        "blueprint 'b' is not installed"
+    );
+    assert_eq!(message_send_failed("why"), "Failed to send message: why");
+    assert_eq!(inbox_marked("claimed"), "inbox: claimed");
+    assert_eq!(inbox_usage("claimed"), "inbox: claimed usage");
+    assert_eq!(queue_listed("2 entries"), "queue: 2 entries");
+    assert_eq!(no_task_matching("a"), "No task matching 'a'");
+    assert_eq!(
+        codemason_agent::tool::team_create::NO_TEAMMATE_SPAWNED,
+        "spawn-prompts.json lists teammates but none was spawned"
+    );
+}
+
+#[test]
+fn test_status_text_from_the_specs_crate() {
+    assert_eq!(
+        codemason_specs::manager::read_failed("a", &"why"),
+        "failed to read a: why"
+    );
+    assert_eq!(
+        codemason_specs::manager::unknown_status("x"),
+        "unknown status 'x'"
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_create_status("a"),
+        "spec: writing specs/a/SPEC.md + specs/a/PLAN.md + specs/a/TESTPLAN.md..."
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_specify_status("a"),
+        "spec: writing specs/a/SPEC.md..."
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_plan_status("a"),
+        "spec: writing specs/a/PLAN.md..."
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_add_status("a"),
+        "spec: updating specs/a/SPEC.md + specs/a/PLAN.md..."
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_update_status("a"),
+        "spec: updating specs/a/PLAN.md + specs/a/TESTPLAN.md..."
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_feedback_status("a"),
+        "spec: appending feedback to specs/a/FEEDBACK.md..."
+    );
+}
+
 /// The texts of `codemason_agent::team` that a status of the app shows.
 #[test]
 fn test_status_text_from_the_team_module() {

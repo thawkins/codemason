@@ -34,7 +34,7 @@ impl App {
         match cmd {
             SpecCommand::Help => {
                 self.append_assistant_text(SpecCommand::build_help_message());
-                self.status = "spec: help".to_string();
+                self.status = crate::status_text::SPEC_HELP.to_string();
             }
             SpecCommand::Create {
                 specname,
@@ -100,12 +100,12 @@ impl App {
                         "From: /spec deactivate\n\n[ok] Spec **{prev}** deactivated. \
                                  Agent prompts will no longer include spec context."
                     ));
-                    self.status = "spec: deactivated".to_string();
+                    self.status = crate::status_text::SPEC_DEACTIVATED.to_string();
                 } else {
                     self.append_assistant_text(
                         "From: /spec deactivate\n\nNo active spec to deactivate.",
                     );
-                    self.status = "spec: no active spec".to_string();
+                    self.status = crate::status_text::NO_ACTIVE_SPEC.to_string();
                 }
             }
             SpecCommand::Delete { spec_id, yes } => {
@@ -215,9 +215,9 @@ impl App {
                         "From: /spec reverse\n\n[err] **{reason}**\n\n{}",
                         crate::app::reverse::reverse_help_message()
                     ));
-                    self.status = "spec: reverse usage".to_string();
+                    self.status = crate::status_text::SPEC_REVERSE_USAGE.to_string();
                 } else {
-                    self.status = format!("Unknown /spec subcommand: {sub}. Try /spec help");
+                    self.status = crate::status_text::spec_unknown_command(&sub);
                 }
             }
             SpecCommand::Specify {
@@ -311,7 +311,7 @@ impl App {
                     "From: /spec govcreate\n\n[err] **{reason}**\n\n{}",
                     SpecCommand::build_govcreate_help_message()
                 ));
-                self.status = "spec: govcreate usage".to_string();
+                self.status = crate::status_text::SPEC_GOVCREATE_USAGE.to_string();
             }
             SpecCommand::Reverse {
                 repo,
@@ -336,7 +336,7 @@ impl App {
                     "[err] **{reason}**\n\n{}",
                     crate::app::reverse::reverse_help_message()
                 ));
-                self.status = "spec: reverse usage".to_string();
+                self.status = crate::status_text::SPEC_REVERSE_USAGE.to_string();
             }
         }
         std::ops::ControlFlow::Continue(())
@@ -758,7 +758,7 @@ impl App {
                         Some(id) => match mgr.read_spec(&id).await {
                             Ok(spec) => vec![spec],
                             Err(e) => {
-                                return Err(format!("failed to read {}: {}", id_str, e));
+                                return Err(codemason_specs::manager::read_failed(&id_str, &e));
                             }
                         },
                         None => {
@@ -795,7 +795,7 @@ impl App {
         match result {
             Ok(output) => {
                 self.append_assistant_text(&output);
-                self.status = "spec: validation complete".to_string();
+                self.status = crate::status_text::SPEC_VALIDATION_COMPLETE.to_string();
             }
             Err(e) => {
                 self.status = crate::status_text::spec_failed(&e);
@@ -841,7 +841,10 @@ impl App {
                         .or_else(|| tokens.next_if(|t| !t.starts_with("--")))
                         .filter(|v| !v.is_empty())
                     else {
-                        arg_error = Some(format!("{flag} needs a value. {USAGE}"));
+                        arg_error = Some(format!(
+                            "{}. {USAGE}",
+                            crate::status_text::spec_flag_needs_value(flag)
+                        ));
                         break;
                     };
                     if flag == "--prefix" {
@@ -859,12 +862,18 @@ impl App {
                             .map(|s| s.as_str())
                             .collect::<Vec<_>>()
                             .join(", ");
-                        arg_error = Some(format!("unknown status '{val}'. Valid: {valid}"));
+                        arg_error = Some(format!(
+                            "{}. Valid: {valid}",
+                            codemason_specs::manager::unknown_status(val)
+                        ));
                         break;
                     }
                 }
                 _ => {
-                    arg_error = Some(format!("unknown argument '{token}'. {USAGE}"));
+                    arg_error = Some(format!(
+                        "{}. {USAGE}",
+                        crate::status_text::spec_unknown_argument(token)
+                    ));
                     break;
                 }
             }
@@ -962,7 +971,7 @@ impl App {
         match result {
             Ok(output) => {
                 self.append_assistant_text(&output);
-                self.status = format!("spec: search complete");
+                self.status = crate::status_text::SPEC_SEARCH_COMPLETE.to_string();
             }
             Err(e) => {
                 self.status = crate::status_text::spec_failed(&e);
@@ -1049,7 +1058,7 @@ impl App {
         match result {
             Ok(output) => {
                 self.append_assistant_text(&output);
-                self.status = "spec: status updated".to_string();
+                self.status = crate::status_text::SPEC_STATUS_UPDATED.to_string();
             }
             Err(e) => {
                 self.status = crate::status_text::spec_failed(&e);
@@ -1082,14 +1091,16 @@ impl App {
                 let mut spec = match mgr.read_spec(&id).await {
                     Ok(s) => s,
                     Err(e) => {
-                        return Err(format!("failed to read {}: {}", spec_id, e));
+                        return Err(codemason_specs::manager::read_failed(&spec_id, &e));
                     }
                 };
                 if let Some(task_id_str) = task_id {
                     if let Some(new_status_str) = new_status {
                         use codemason_specs::spec::TaskStatus;
                         let Some(new_status) = TaskStatus::parse(&new_status_str) else {
-                            return Err(format!("unknown task status '{new_status_str}'"));
+                            return Err(crate::status_text::spec_unknown_task_status(
+                                &new_status_str,
+                            ));
                         };
                         mgr.update_task_status(&mut spec, &task_id_str, new_status)
                             .await
@@ -1140,7 +1151,10 @@ impl App {
                                 }
                                 Ok(lines.join("\n"))
                             }
-                            None => Err(format!("task {} not found in {}", task_id_str, spec.id)),
+                            None => Err(crate::status_text::spec_task_not_found(
+                                &task_id_str,
+                                spec.id.as_str(),
+                            )),
                         }
                     }
                 } else {
@@ -1175,7 +1189,7 @@ impl App {
         match result {
             Ok(output) => {
                 self.append_assistant_text(&output);
-                self.status = "spec: task complete".to_string();
+                self.status = crate::status_text::SPEC_TASK_COMPLETE.to_string();
             }
             Err(e) => {
                 self.status = crate::status_text::spec_failed(&e);
@@ -1205,7 +1219,7 @@ impl App {
             rt.block_on(async {
                 match mgr.read_spec(&id).await {
                     Ok(spec) => Ok(spec),
-                    Err(e) => Err(format!("failed to read {}: {}", spec_id, e)),
+                    Err(e) => Err(codemason_specs::manager::read_failed(&spec_id, &e)),
                 }
             })
         });
@@ -1254,7 +1268,7 @@ impl App {
                     spec.requirements.len(),
                     spec.tasks.len()
                 ));
-                self.status = format!("spec: {} activated", spec_id);
+                self.status = crate::status_text::spec_activated(&spec_id);
             }
             Err(e) => {
                 self.status = crate::status_text::spec_failed(&e);
@@ -1308,7 +1322,7 @@ impl App {
                 self.append_assistant_text(&format!(
                     "From: /spec delete\n\n[ok] Deleted specs/{spec_id}.{note}"
                 ));
-                self.status = format!("spec: deleted specs/{spec_id}");
+                self.status = crate::status_text::spec_deleted(&spec_id);
             }
             Err(e) => {
                 self.append_assistant_text(&format!("From: /spec delete\n\n**Error:** {e}"));
@@ -1339,7 +1353,7 @@ impl App {
                 let spec = match mgr.read_spec(&id).await {
                     Ok(s) => s,
                     Err(e) => {
-                        return Err(format!("failed to read {}: {}", spec_id, e));
+                        return Err(codemason_specs::manager::read_failed(&spec_id, &e));
                     }
                 };
                 // Rendering lives in `Spec::coverage_report`
@@ -1355,7 +1369,7 @@ impl App {
         match result {
             Ok(output) => {
                 self.append_assistant_text(&output);
-                self.status = "spec: coverage complete".to_string();
+                self.status = crate::status_text::SPEC_COVERAGE_COMPLETE.to_string();
             }
             Err(e) => {
                 self.status = crate::status_text::spec_failed(&e);
@@ -1422,7 +1436,7 @@ impl App {
                                  Available specs:\n{}",
                 spec_id, avail_str
             ));
-            self.status = format!("spec: spec {} not found", spec_id);
+            self.status = crate::status_text::spec_not_found(&spec_id);
             return std::ops::ControlFlow::Break(());
         }
 
@@ -1450,7 +1464,7 @@ impl App {
                                      marked as **{}**.\n\n{hint}",
                     status.as_str()
                 ));
-                self.status = format!("spec: {} is {}", spec_id, status.as_str());
+                self.status = crate::status_text::spec_already(&spec_id, status.as_str());
                 return std::ops::ControlFlow::Break(());
             }
         }
@@ -1529,10 +1543,8 @@ impl App {
                         "From: /spec impl\n\n{}",
                         codemason_specs::checklist::format_blocking_items(&spec_id, &items)
                     ));
-                    self.status = format!(
-                        "spec: {spec_id} waits for {} checklist item(s)",
-                        items.len()
-                    );
+                    self.status =
+                        crate::status_text::spec_waits_for_checklists(&spec_id, items.len());
                     return std::ops::ControlFlow::Break(());
                 }
                 Err(e) => {
@@ -1578,7 +1590,7 @@ impl App {
                         self.append_assistant_text(&impl_result.summary);
 
                         if is_dry_run || impl_result.total_tasks == 0 {
-                            self.status = format!("spec: {} dry-run complete", spec_id);
+                            self.status = crate::status_text::spec_dry_run_complete(&spec_id);
                         } else {
                             // Drive tasks ONE AT A TIME. The previous
                             // implementation injected the entire compound
@@ -2142,7 +2154,7 @@ impl App {
 
         // Check PLAN.md is not empty
         if plan_md.trim().is_empty() {
-            self.status = format!("spec: PLAN.md is empty for {}", spec_id);
+            self.status = crate::status_text::spec_plan_empty(&spec_id);
             self.append_assistant_text(&SpecCommand::build_tasks_no_plan_error(&spec_id));
             return std::ops::ControlFlow::Break(());
         }
@@ -2153,7 +2165,7 @@ impl App {
         let tasks_md = match SpecCommand::build_tasks_md(&spec_id, &title, &plan_md) {
             Ok(Some(md)) => md,
             Ok(None) => {
-                self.status = format!("spec: no tasks found in PLAN.md for {}", spec_id);
+                self.status = crate::status_text::spec_no_tasks(&spec_id);
                 self.append_assistant_text(&SpecCommand::build_tasks_no_tasks_error(&spec_id));
                 return std::ops::ControlFlow::Break(());
             }
@@ -2218,20 +2230,15 @@ impl App {
                 );
                 if quickstart_written {
                     self.status = format!(
-                        "spec: wrote specs/{}/TASKS.md ({} tasks) + \
-                                         quickstart.md",
-                        spec_id, task_count
+                        "{} + quickstart.md",
+                        crate::status_text::spec_tasks_written(&spec_id, task_count)
                     );
                 } else if model_written {
-                    self.status = format!(
-                        "spec: wrote specs/{spec_id}/TASKS.md ({task_count} tasks); \
-                         kept the plan's quickstart.md"
+                    self.status = crate::status_text::spec_tasks_written_quickstart_kept(
+                        &spec_id, task_count,
                     );
                 } else {
-                    self.status = format!(
-                        "spec: wrote specs/{}/TASKS.md ({} tasks)",
-                        spec_id, task_count
-                    );
+                    self.status = crate::status_text::spec_tasks_written(&spec_id, task_count);
                 }
             }
             Err(e) => {
@@ -2410,7 +2417,7 @@ impl App {
 
         let report = codemason_specs::format_analysis(&spec_id, &findings);
         self.append_assistant_text(&format!("From: /spec analyze\n\n{report}"));
-        self.status = format!("spec: {spec_id} analysed, {} finding(s)", findings.len());
+        self.status = crate::status_text::spec_analysed(&spec_id, findings.len());
         if !deep {
             return std::ops::ControlFlow::Continue(());
         }
@@ -2529,7 +2536,7 @@ impl App {
         let flag = Arc::new(AtomicBool::new(false));
         self.session.cancel_flag = Some(flag.clone());
         self.session.is_processing = true;
-        self.status = format!("spec: converging {spec_id}");
+        self.status = crate::status_text::spec_converging(&spec_id);
 
         let event_bus = self.event_bus.clone();
         tokio::spawn(async move {
@@ -2572,7 +2579,7 @@ impl App {
                 "From: /spec checklist\n\n**Error:** the focus needs at least one letter \
                  or digit, e.g. `/spec checklist <spec-id> security`.",
             );
-            self.status = "spec: checklist focus has no usable name".to_string();
+            self.status = crate::status_text::SPEC_CHECKLIST_NO_NAME.to_string();
             return std::ops::ControlFlow::Break(());
         };
         let mgr = spec_manager();
@@ -2637,7 +2644,7 @@ impl App {
         let flag = Arc::new(AtomicBool::new(false));
         self.session.cancel_flag = Some(flag.clone());
         self.session.is_processing = true;
-        self.status = format!("spec: writing checklist for {spec_id}");
+        self.status = crate::status_text::spec_writing_checklist(&spec_id);
 
         let event_bus = self.event_bus.clone();
         tokio::spawn(async move {

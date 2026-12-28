@@ -2532,6 +2532,7 @@ impl SessionsView {
     ///   app-core's sidebar actions.
     /// * `palette` - the colours to draw with.
     pub fn show(&mut self, ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
+        session_menu::note_home(ui.ctx());
         refresh_if_dirty(app);
         let rows = build_rows(app);
         // The request-count column is measured once, from the widest count the

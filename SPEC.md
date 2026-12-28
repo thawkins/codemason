@@ -2821,7 +2821,8 @@ one, cancelling a running agent.
 
 The GUI is a set of dockable panes (Transcript, Workflow, Prompt, Sessions, Log,
 Tasks, Memory, Context, Auto-fix, Queue, Diff): drag a tab to move or
-float a pane; the layout persists. Six of them can have a window of their own
+float a pane; the layout persists. Closing a floating pane window docks what is in it
+where it was (`dock::dock_floating`). Seven of them can have a window of their own
 (6.1d), and so can a session (6.1e) and a workflow (6.1f). The panels below are
 those panes and the modal dialogs:
 
@@ -3543,9 +3544,11 @@ reason it failed (FR-014).
 
 ### 6.1d Tabs in windows of their own
 
-`Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` (`PaneId::can_tear_off`) can
-each be shown in a window of the desktop, one window per tab. `Sessions`, `Prompt` and
-`Queue` cannot. `Transcript` and `Workflow` never leave the main window: they open a window
+`Diff`, `Sessions`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory`
+(`PaneId::can_tear_off`) can each be shown in a window of the desktop, one window per tab.
+`Prompt` and `Queue` cannot. The left column that holds these tabs, except `Diff`, stays in
+the main window: it cannot be moved or floated, and one that an older version saved as
+floating is docked when the layout is loaded. `Transcript` and `Workflow` never leave the main window: they open a window
 for what they show, the selected session (6.1e) or the open workflow (6.1f). The window of a
 tab shows what the tab would show, so it follows the session selected in the main window,
 and its title is the tab's title.
@@ -3556,9 +3559,10 @@ and its title is the tab's title.
   label says `Let go to open in its own window`. `Esc` cancels the drag and does nothing
   else; a dialog that opens ends it. X11 and Windows do not report a release outside, so
   there the window opens when the pointer leaves the main one.
-- `Move to own window` in the tab's right-click menu. For the fixed tabs of the left
-  column, except `Sessions`, it is the only entry (`dock_tabs`).
-- `Move <tab> to Own Window` in the command palette (`window.diff`, `window.context`,
+- `Move to own window` in the tab's right-click menu. For the tabs of the left
+  column it is the only entry (`dock_tabs`).
+- `Move <tab> to Own Window` in the command palette (`window.diff`, `window.sessions`,
+  `window.context`,
   `window.autofix`, `window.log`, `window.tasks`, `window.memory`; no
   default keys). `Diff` needs an open diff.
 
@@ -3581,6 +3585,11 @@ work there, except while a permission request, a rollback offer or a context, se
 tab menu is open in the main window, or while a compaction or the external editor locks
 the prompt (`dialogs::is_in_front`). `Esc` stops no turn there, but `Ctrl+X` without a
 selection stops a running one, as in the main window.
+
+**The session list:** in the window of `Sessions` the keys go to the list
+(`Shell::route_list_keys`), and the menu of a row opens there. Typing in another window
+takes the keyboard from the list. A session chosen there opens in the main window, which
+comes to the front. `Alt+S` raises the window and does not hide the list while it has one.
 
 **Dialogs** open in the main window, which is raised, or in the window of the session where
 they were asked for (6.1e). Meanwhile the panel windows are dimmed, take no input and say
@@ -3608,9 +3617,9 @@ They show what is new, take input, change their titles and run the App's own sho
   restore it on Wayland, so there it asks for attention.
 
 **Limits:** with the main window maximized on a single screen there is no place outside
-to let go. A fixed tab cannot be dragged out while the sidebar floats. The top edge of a
+to let go. The top edge of a
 tab strip drags the whole group, and the group of the left column stays. The menu and
-the palette work in all three cases.
+the palette work in both cases.
 
 ### 6.1e Sessions in windows of their own
 
