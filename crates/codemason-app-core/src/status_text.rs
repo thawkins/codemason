@@ -39,6 +39,489 @@ pub const FOLDER_MISSING: &str = "it does not exist";
 /// How every status of `/review` begins.
 pub const REVIEW_PREFIX: &str = "review: ";
 
+/// A turn is running, before its category icon is put in front.
+pub const PROCESSING: &str = "processing";
+
+/// Autopilot is on.
+pub const AUTOPILOT: &str = " autopilot";
+
+/// Autopilot stopped because its time was up.
+pub const AUTOPILOT_TIME_LIMIT: &str = "autopilot: time limit reached";
+
+/// A message was sent with no provider set up.
+pub const NO_PROVIDER: &str = "[!] No provider configured - use /provider to set up";
+
+/// The swarm was cancelled.
+pub const SWARM_CANCELLED: &str = "swarm: cancelled";
+
+/// `/swarm` was used while a swarm runs.
+pub const SWARM_ALREADY_ACTIVE: &str = "[warn] A swarm is already active - use /swarm cancel first";
+
+/// A new swarm is splitting its goal into tasks.
+pub const SWARM_DECOMPOSING: &str = "[wait] swarm: decomposing goal...";
+
+/// `/research help` ran.
+pub const RESEARCH_HELP: &str = "research: help";
+
+/// `/team help` ran.
+pub const TEAM_HELP: &str = "team: help";
+
+/// `/team status` ran.
+pub const TEAM_STATUS: &str = "team: status";
+
+/// `/team show` listed every team.
+pub const TEAM_SHOW_ALL: &str = "team: show all";
+
+/// The team was closed for this session.
+pub const TEAM_CLOSED: &str = "team closed";
+
+/// A team was deleted.
+pub const TEAM_DELETED: &str = "team deleted";
+
+/// `/team cleanup` removed the active team.
+pub const TEAM_CLEANED_UP: &str = "team cleaned up";
+
+/// `/team clear` emptied the task list.
+pub const TEAM_TASKS_CLEARED: &str = "team tasks cleared";
+
+/// No teammate has the focus any more.
+pub const TEAM_FOCUS_CLEARED: &str = "team: focus cleared";
+
+/// A `/team` command that needs a team was used without one.
+pub const NO_ACTIVE_TEAM: &str = "No active team";
+
+/// As [`NO_ACTIVE_TEAM`], for `/team tasks` and `/team clear`.
+pub const NO_TEAM_FOR_TASKS: &str = "no active team";
+
+/// `/team close` was used without a team.
+pub const NO_TEAM_TO_CLOSE: &str = "No active team to close";
+
+/// A cleanup was asked for without a team.
+pub const NO_TEAM_TO_CLEAN_UP: &str = "No active team to clean up";
+
+/// `/team create` lacks its blueprint.
+pub const TEAM_CREATE_USAGE: &str = "Usage: /team create <blueprint> [name]";
+
+/// `/team delete` lacks its name.
+pub const TEAM_DELETE_USAGE: &str = "Usage: /team delete <name> [--force]";
+
+/// `/team message` lacks its name or text.
+pub const TEAM_MESSAGE_USAGE: &str = "Usage: /team message <teammate-name> <text>";
+
+/// The part of [`team_load_failed`] that does not name the reason.
+pub const TEAM_LOAD_FAILED: &str = "Failed to load team";
+
+/// A prompt went to a teammate whose team has ended.
+pub const TEAMMATE_TEAM_ENDED: &str = "[error] this teammate's team has ended";
+
+/// The part of [`service_not_started`] that does not name the service.
+pub const SERVICE_NOT_STARTED: &str = "failed to start";
+
+/// `/spec help` ran.
+pub const SPEC_HELP: &str = "spec: help";
+
+/// No spec is active any more.
+pub const SPEC_DEACTIVATED: &str = "spec: deactivated";
+
+/// `/spec deactivate` was used with no active spec.
+pub const NO_ACTIVE_SPEC: &str = "spec: no active spec";
+
+/// `/spec reverse` got arguments it cannot use.
+pub const SPEC_REVERSE_USAGE: &str = "spec: reverse usage";
+
+/// `/spec govcreate` got arguments it cannot use.
+pub const SPEC_GOVCREATE_USAGE: &str = "spec: govcreate usage";
+
+/// `/spec govcreate` was used with no model chosen.
+pub const SPEC_GOVCREATE_NO_MODEL: &str = "spec govcreate: no model";
+
+/// `/spec validate` ran.
+pub const SPEC_VALIDATION_COMPLETE: &str = "spec: validation complete";
+
+/// `/spec search` ran.
+pub const SPEC_SEARCH_COMPLETE: &str = "spec: search complete";
+
+/// `/spec status` ran, with or without a new status.
+pub const SPEC_STATUS_UPDATED: &str = "spec: status updated";
+
+/// `/spec task` ran.
+pub const SPEC_TASK_COMPLETE: &str = "spec: task complete";
+
+/// `/spec coverage` ran.
+pub const SPEC_COVERAGE_COMPLETE: &str = "spec: coverage complete";
+
+/// No file name can be made from the focus of `/spec checklist`.
+pub const SPEC_CHECKLIST_NO_NAME: &str = "spec: checklist focus has no usable name";
+
+/// `/team forcecleanup` waits for an answer.
+pub const FORCECLEANUP_CONFIRM: &str = "forcecleanup confirmation required";
+
+/// `/team forcecleanup` removed the team.
+pub const TEAM_FORCE_CLEANED_UP: &str = "team force cleaned up";
+
+/// The part of [`team_create_failed`] that does not name the reason.
+pub const TEAM_CREATE_FAILED: &str = "Failed to create team";
+
+/// The part of [`message_send_failed`] that does not name the reason.
+pub const MESSAGE_SEND_FAILED: &str = "Failed to send message";
+
+/// `/inbox help` ran.
+pub const INBOX_HELP: &str = "inbox: help";
+
+/// `/inbox list` showed the entries.
+pub const INBOX_LIST: &str = "inbox: list";
+
+/// `/inbox clear` emptied the inbox.
+pub const INBOX_CLEARED: &str = "inbox: cleared";
+
+/// `/queue clear` emptied the input queue.
+pub const QUEUE_CLEARED: &str = "queue: cleared";
+
+/// `/queue next` found no entry.
+pub const QUEUE_NEXT_EMPTY: &str = "queue: next empty";
+
+/// `/loop help` ran.
+pub const LOOP_HELP: &str = "loop: help";
+
+/// `/loop` got an argument it cannot use.
+pub const LOOP_INVALID_ARGUMENT: &str = "loop: invalid argument";
+
+/// `/config help` ran.
+pub const CONFIG_HELP: &str = "config: help";
+
+/// `/config show` ran.
+pub const CONFIG_SHOW: &str = "config: show";
+
+/// `/config list` found no saved configuration.
+pub const CONFIG_LIST_EMPTY: &str = "config: list empty";
+
+/// `/config` got a sub-command it does not have.
+pub const CONFIG_USAGE: &str = "config: usage";
+
+/// A command that needs a model was used with none chosen.
+pub const NO_MODEL_SELECTED: &str = "[warn] No model selected - use /model to choose";
+
+/// There is no model to report on.
+pub const NO_ACTIVE_MODEL: &str = "[warn] No active model selected";
+
+/// `/model help` ran.
+pub const MODEL_HELP: &str = "model: help";
+
+/// `/model` got a sub-command it does not have.
+pub const MODEL_USAGE: &str = "Usage: /model [show]";
+
+/// `/model show` ran.
+pub const ACTIVE_MODEL_METADATA: &str = "active model metadata";
+
+/// `/provider help` ran.
+pub const PROVIDER_HELP: &str = "provider: help";
+
+/// `/provider` got a sub-command it does not have.
+pub const PROVIDER_USAGE: &str = "provider: usage";
+
+/// `/cancel help` ran.
+pub const CANCEL_HELP: &str = "cancel: help";
+
+/// `/cancel` lacks its task ID.
+pub const CANCEL_NEEDS_ID: &str = "[warn] Please provide a task ID prefix: /cancel <id>";
+
+/// `/update help` ran.
+pub const UPDATE_HELP: &str = "update: help";
+
+/// `/doctor help` ran.
+pub const DOCTOR_HELP: &str = "doctor: help";
+
+/// `/github help` ran.
+pub const GITHUB_HELP: &str = "github: help";
+
+/// `/gitlab help` ran.
+pub const GITLAB_HELP: &str = "gitlab: help";
+
+/// `/codeindex help` ran.
+pub const CODEINDEX_HELP: &str = "codeindex: help";
+
+/// The code index is on, and that is saved.
+pub const CODEINDEX_ON: &str = "codeindex: on";
+
+/// The code index is off, and that is saved.
+pub const CODEINDEX_OFF: &str = "codeindex: off";
+
+/// A `/codeindex` command that needs the index was used without one.
+pub const CODEINDEX_NOT_ACTIVE: &str = "codeindex: not active";
+
+/// `/codeindex reindex` started.
+pub const CODEINDEX_REINDEXING: &str = "[wait] codeindex: reindexing...";
+
+/// `/codeindex graph build` started.
+pub const CODEINDEX_BUILDING_GRAPH: &str = "[wait] codeindex: building graph...";
+
+/// `/codeindex graph lang` lacks its language.
+pub const CODEINDEX_GRAPH_LANG_USAGE: &str = "codeindex: graph lang (usage)";
+
+/// `/codeindex godnodes` found no graph.
+pub const CODEINDEX_GODNODES_EMPTY: &str = "codeindex: godnodes (empty graph)";
+
+/// `/codeindex explain` lacks its symbol.
+pub const CODEINDEX_EXPLAIN_USAGE: &str = "codeindex: explain (usage)";
+
+/// `/codeindex explain` found no graph.
+pub const CODEINDEX_EXPLAIN_EMPTY: &str = "codeindex: explain (empty graph)";
+
+/// `/codeindex explain` described a symbol.
+pub const CODEINDEX_EXPLAIN: &str = "codeindex: explain";
+
+/// `/codeindex path` lacks a symbol.
+pub const CODEINDEX_PATH_USAGE: &str = "codeindex: path (usage)";
+
+/// `/codeindex path` found no graph.
+pub const CODEINDEX_PATH_EMPTY: &str = "codeindex: path (empty graph)";
+
+/// `/codeindex path` found a path.
+pub const CODEINDEX_PATH: &str = "codeindex: path";
+
+/// `/codeindex communities` found no graph.
+pub const CODEINDEX_COMMUNITIES_EMPTY: &str = "codeindex: communities (empty graph)";
+
+/// `/router on` ran.
+pub const ROUTER_ON: &str = "router: on";
+
+/// `/router off` ran.
+pub const ROUTER_OFF: &str = "router: off";
+
+/// `/router status` ran.
+pub const ROUTER_STATUS: &str = "router: status";
+
+/// `/router reload` found no settings of the router.
+pub const ROUTER_NO_CONFIG: &str = "router: no config";
+
+/// `/router tiers` ran.
+pub const ROUTER_TIERS: &str = "router: tiers";
+
+/// `/router weights` ran.
+pub const ROUTER_WEIGHTS: &str = "router: weights";
+
+/// `/router boundaries` ran.
+pub const ROUTER_BOUNDARIES: &str = "router: boundaries";
+
+/// `/router` got a sub-command it does not have.
+pub const ROUTER_UNKNOWN: &str = "router: unknown";
+
+/// `/mouse help` ran.
+pub const MOUSE_HELP: &str = "mouse: help";
+
+/// `/mouse off` ran.
+pub const MOUSE_OFF: &str = "mouse: disabled (keyboard-only mode)";
+
+/// `/websearch help` ran.
+pub const WEBSEARCH_HELP: &str = "websearch: help";
+
+/// `/websearch search` lacks its query.
+pub const WEBSEARCH_NEEDS_QUERY: &str = "websearch: search needs a query";
+
+/// `/websearch show` ran.
+pub const WEBSEARCH_STATUS_SHOWN: &str = "websearch: status shown";
+
+/// `/websearch` got a sub-command it does not have.
+pub const WEBSEARCH_UNKNOWN: &str = "websearch: unknown";
+
+/// `/init help` ran.
+pub const INIT_HELP: &str = "init: help";
+
+/// `/init config` wrote the configuration.
+pub const INIT_CONFIG_CREATED: &str = "init config: created";
+
+/// `/init config` was refused, because there is a configuration.
+pub const INIT_CONFIG_EXISTS: &str = "init config: already exists";
+
+/// `/editlog help` ran.
+pub const EDITLOG_HELP: &str = "editlog: help";
+
+/// `/editlog on` ran.
+pub const EDITLOG_ENABLED: &str = "editlog: enabled";
+
+/// `/editlog off` ran.
+pub const EDITLOG_DISABLED: &str = "editlog: disabled";
+
+/// `/editlog show` or `/editlog analyse` found no log.
+pub const EDITLOG_NO_LOGS: &str = "editlog: no logs";
+
+/// `/editlog clear` ran.
+pub const EDITLOG_CLEARED: &str = "editlog: cleared";
+
+/// `/editlog` got a sub-command it does not have.
+pub const EDITLOG_USAGE: &str = "editlog: usage";
+
+/// `/alog help` ran.
+pub const ALOG_HELP: &str = "alog: help";
+
+/// `/alog config` ran.
+pub const ALOG_CONFIG: &str = "alog: config";
+
+/// `/alog list` ran.
+pub const ALOG_LIST: &str = "alog: list";
+
+/// `/alog status` ran.
+pub const ALOG_STATUS: &str = "alog: status";
+
+/// An `/alog` command failed; its message says why.
+pub const ALOG_ERROR: &str = "alog: error";
+
+/// `/alog` got a sub-command it does not have.
+pub const ALOG_USAGE: &str = "alog: usage";
+
+/// `/security help` ran.
+pub const SECURITY_HELP: &str = "security: help";
+
+/// `/security status` ran.
+pub const SECURITY_STATUS: &str = "security: status";
+
+/// `/security` got a sub-command it does not have.
+pub const SECURITY_USAGE: &str = "security: usage";
+
+/// `/about` ran.
+pub const ABOUT: &str = "about";
+
+/// `/agents` ran.
+pub const AGENTS: &str = "agents";
+
+/// `/context help` ran.
+pub const CONTEXT_HELP: &str = "context: help";
+
+/// `/context refresh` ran.
+pub const CONTEXT_REFRESHED: &str = "context refreshed";
+
+/// `/mode help` ran.
+pub const MODE_HELP: &str = "mode: help";
+
+/// No role mode is active any more.
+pub const MODE_NORMAL: &str = "mode: normal";
+
+/// `/yolo help` ran.
+pub const YOLO_HELP: &str = "yolo: help";
+
+/// `/clear` ran.
+pub const MESSAGES_CLEARED: &str = "messages cleared";
+
+/// `/clip` found an empty message window.
+pub const CLIP_NOTHING: &str = "clip: nothing to copy";
+
+/// `/cost` found no request to report on.
+pub const COST_UNAVAILABLE: &str = "cost unavailable";
+
+/// `/startup` ran.
+pub const STARTUP_SHOWN: &str = "startup: timings shown";
+
+/// `/startup` found no timings.
+pub const STARTUP_UNAVAILABLE: &str = "startup: unavailable";
+
+/// `/history help` ran.
+pub const HISTORY_HELP: &str = "history: help";
+
+/// `/toolchain help` ran.
+pub const TOOLCHAIN_HELP: &str = "toolchain: help";
+
+/// `/toolchain list` ran.
+pub const TOOLCHAIN_LIST: &str = "toolchain: list";
+
+/// `/toolchain` got a sub-command it does not have.
+pub const TOOLCHAIN_USAGE: &str = "toolchain: usage";
+
+/// `/prompt help` ran.
+pub const PROMPT_HELP: &str = "prompt: help";
+
+/// `/skills help` ran.
+pub const SKILLS_HELP: &str = "skills: help";
+
+/// `/blueprints help` ran.
+pub const BLUEPRINTS_HELP: &str = "blueprints: help";
+
+/// `/blueprints list` ran.
+pub const BLUEPRINTS_LIST: &str = "blueprints: list";
+
+/// `/template help` ran.
+pub const TEMPLATE_HELP: &str = "template: help";
+
+/// `/template` listed the templates.
+pub const TEMPLATE_LISTED: &str = "template: listed";
+
+/// `/goal clear` ran.
+pub const GOAL_CLEARED: &str = "goal: cleared";
+
+/// `/goal show` found no goal.
+pub const GOAL_NONE: &str = "goal: none";
+
+/// `/goal test` found no goal.
+pub const GOAL_TEST_NONE: &str = "goal: test (none)";
+
+/// `/resume help` ran.
+pub const RESUME_HELP: &str = "resume: help";
+
+/// A resume was asked for, but no turn was halted.
+pub const NOTHING_TO_RESUME: &str = "Nothing to resume - agent was not halted";
+
+/// `/reload help` ran.
+pub const RELOAD_HELP: &str = "reload: help";
+
+/// `/tools help` ran.
+pub const TOOLS_HELP: &str = "tools help";
+
+/// `/tools` listed the tools.
+pub const TOOLS: &str = "tools";
+
+/// `/tools` got arguments it cannot use.
+pub const TOOLS_ERROR: &str = "tools error";
+
+/// `/tools lazy` set the loading mode.
+pub const TOOLS_LAZY: &str = "tools lazy";
+
+/// `/tools lazy help` ran.
+pub const TOOLS_LAZY_HELP: &str = "tools lazy help";
+
+/// `/tools lazy show` ran.
+pub const TOOLS_LAZY_SHOW: &str = "tools lazy show";
+
+/// `/tools lazy` got arguments it cannot use.
+pub const TOOLS_LAZY_ERROR: &str = "tools lazy error";
+
+/// `/thinking` reported the level.
+pub const THINKING: &str = "thinking";
+
+/// `/thinking` got a level it does not have.
+pub const THINKING_USAGE: &str = "Usage: /thinking [auto|off|low|medium|high]";
+
+/// `/plan help` ran.
+pub const PLAN_HELP: &str = "plan: help";
+
+/// `/plan` lacks its task.
+pub const PLAN_USAGE: &str = "plan: usage";
+
+/// `/autopilot help` ran.
+pub const AUTOPILOT_HELP: &str = "autopilot: help";
+
+/// `/autopilot on` got an argument it cannot use.
+pub const AUTOPILOT_INVALID_ARGUMENT: &str = "autopilot: invalid argument";
+
+/// `/memory clear` waits for an answer.
+pub const MEMORY_CLEAR_CONFIRM: &str = "confirm clearing memory";
+
+/// `/spawn help` ran.
+pub const SPAWN_HELP: &str = "spawn: help";
+
+/// `/spawn` lacks its agent or prompt.
+pub const SPAWN_USAGE: &str = "spawn: usage";
+
+/// `/log help` ran.
+pub const LOG_HELP: &str = "log: help";
+
+/// `/log` got a sub-command it does not have.
+pub const LOG_USAGE: &str = "log: usage";
+
+/// `/queue help` ran.
+pub const QUEUE_HELP: &str = "queue: help";
+
+/// `/queue` got a sub-command it does not have.
+pub const QUEUE_UNKNOWN: &str = "queue: unknown";
+
 /// "enabled" or "disabled".
 const fn on_off(enabled: bool) -> &'static str {
     if enabled { "enabled" } else { "disabled" }
@@ -121,4 +604,504 @@ pub fn automerge_on(label: &str, note: &str) -> String {
         "Auto-merge on for {label}: it is merged once checks are green, it has no \
          conflicts and every review thread is resolved.{note}"
     )
+}
+
+/// A hook of `tool` warned with `reason`.
+#[must_use]
+pub fn hook_warning(tool: &str, reason: &str) -> String {
+    format!("hook warning: {tool} - {reason}")
+}
+
+/// A hook flagged the result of `tool`.
+#[must_use]
+pub fn tool_flagged(tool: &str) -> String {
+    format!("[warn] {tool} flagged")
+}
+
+/// A prompt could not be sent to an agent for `reason`.
+#[must_use]
+pub fn agent_prompt_failed(reason: impl std::fmt::Display) -> String {
+    format!("[error] {reason}")
+}
+
+/// The team leader `name` is starting and takes no prompt yet.
+#[must_use]
+pub fn leader_still_starting(name: &str) -> String {
+    format!("[warn] {name} is still starting; send again in a moment")
+}
+
+/// A prompt went to the agent `name`.
+#[must_use]
+pub fn sent_to(name: &str) -> String {
+    format!("sent to {name}")
+}
+
+/// The report of the research item `name` is open.
+#[must_use]
+pub fn research_viewing(name: &str) -> String {
+    format!("research: viewing {name}")
+}
+
+/// `/research list` runs; `all` includes the archived items.
+#[must_use]
+pub fn research_listing(all: bool) -> String {
+    let archived = if all { " (including archived)" } else { "" };
+    format!("research: listing items{archived}...")
+}
+
+/// The research item `name` is being opened.
+#[must_use]
+pub fn research_opening(name: &str) -> String {
+    format!("research: opening '{name}'...")
+}
+
+/// `/research show` runs for the item `name`.
+#[must_use]
+pub fn research_showing(name: &str) -> String {
+    format!("research: showing '{name}'...")
+}
+
+/// The research item `name` is being archived.
+#[must_use]
+pub fn research_archiving(name: &str) -> String {
+    format!("research: archiving '{name}'...")
+}
+
+/// A `/spec` command failed for `reason`.
+#[must_use]
+pub fn spec_failed(reason: impl std::fmt::Display) -> String {
+    format!("spec: {reason}")
+}
+
+/// `/spec` `command` was used with missing arguments.
+#[must_use]
+pub fn spec_usage(command: &str) -> String {
+    format!("Usage: /spec {command} - try /spec help")
+}
+
+/// `id` cannot be the ID of a spec.
+#[must_use]
+pub fn spec_invalid_id(id: &str) -> String {
+    format!("spec: invalid spec ID: {id}")
+}
+
+/// Why the spec `id` cannot be used, for [`spec_failed`]: `dir` does not exist.
+#[must_use]
+pub fn spec_missing(id: &str, dir: &std::path::Path) -> String {
+    format!("spec `{id}` not found at {}", dir.display())
+}
+
+/// Why a spec cannot be used, for [`spec_failed`]: its file `path` is empty.
+#[must_use]
+pub fn spec_md_empty(path: &std::path::Path) -> String {
+    format!("SPEC.md is empty: {}", path.display())
+}
+
+/// `/spec jtbd` was refused, because the spec `id` has the file already.
+#[must_use]
+pub fn spec_jtbd_exists(id: &str) -> String {
+    format!("spec jtbd: {id} already has JTBD.md")
+}
+
+/// `/spec` was given an `agent` that does not exist.
+#[must_use]
+pub fn spec_agent_not_found(agent: &str) -> String {
+    format!("spec: agent '{agent}' not found")
+}
+
+/// `action` was refused, because a turn is running.
+#[must_use]
+pub fn spec_deferred(action: &str) -> String {
+    format!("spec: {action} deferred")
+}
+
+/// `/spec list` found `count` specs.
+#[must_use]
+pub fn specs_listed(count: impl std::fmt::Display) -> String {
+    format!("spec: {count} spec(s) listed")
+}
+
+/// Task number `task` of `total` of the spec `id` runs.
+#[must_use]
+pub fn spec_implementing(
+    id: &str,
+    task: impl std::fmt::Display,
+    total: impl std::fmt::Display,
+) -> String {
+    format!("spec: implementing {id} - task {task}/{total}")
+}
+
+/// The tasks `first` to `last` of `total` of the spec `id` run together.
+#[must_use]
+pub fn spec_implementing_parallel(
+    id: &str,
+    first: impl std::fmt::Display,
+    last: impl std::fmt::Display,
+    total: impl std::fmt::Display,
+) -> String {
+    format!("spec: implementing {id} - tasks {first}-{last}/{total} in parallel")
+}
+
+/// Every task of the spec `id` is done.
+#[must_use]
+pub fn spec_implemented(id: &str) -> String {
+    format!("spec: {id} implemented")
+}
+
+/// The tasks of the spec `id` are done, but its status could not be set.
+#[must_use]
+pub fn spec_status_update_failed(id: &str) -> String {
+    format!("spec: {id} status update failed")
+}
+
+/// `/spec` has no sub-command `command`.
+#[must_use]
+pub fn spec_unknown_command(command: &str) -> String {
+    format!("Unknown /spec subcommand: {command}. Try /spec help")
+}
+
+/// Why `/spec list` failed: `flag` came without its value.
+#[must_use]
+pub fn spec_flag_needs_value(flag: &str) -> String {
+    format!("{flag} needs a value")
+}
+
+/// Why `/spec list` failed: it has no option `argument`.
+#[must_use]
+pub fn spec_unknown_argument(argument: &str) -> String {
+    format!("unknown argument '{argument}'")
+}
+
+/// Why `/spec task` failed: a task cannot have this `status`.
+#[must_use]
+pub fn spec_unknown_task_status(status: &str) -> String {
+    format!("unknown task status '{status}'")
+}
+
+/// Why `/spec task` failed: the spec `id` has no `task`.
+#[must_use]
+pub fn spec_task_not_found(task: &str, id: &str) -> String {
+    format!("task {task} not found in {id}")
+}
+
+/// The spec `id` is the active one.
+#[must_use]
+pub fn spec_activated(id: &str) -> String {
+    format!("spec: {id} activated")
+}
+
+/// The folder of the spec `id` was deleted.
+#[must_use]
+pub fn spec_deleted(id: &str) -> String {
+    format!("spec: deleted specs/{id}")
+}
+
+/// `/spec impl` found no spec `id`.
+#[must_use]
+pub fn spec_not_found(id: &str) -> String {
+    format!("spec: spec {id} not found")
+}
+
+/// `/spec impl` was refused, because the spec `id` has this `status` already.
+#[must_use]
+pub fn spec_already(id: &str, status: &str) -> String {
+    format!("spec: {id} is {status}")
+}
+
+/// `/spec impl` was refused, because `count` checklist items of `id` are open.
+#[must_use]
+pub fn spec_waits_for_checklists(id: &str, count: usize) -> String {
+    format!("spec: {id} waits for {count} checklist item(s)")
+}
+
+/// `/spec impl --dry-run` ran for the spec `id`.
+#[must_use]
+pub fn spec_dry_run_complete(id: &str) -> String {
+    format!("spec: {id} dry-run complete")
+}
+
+/// The plan of the spec `id` has no text.
+#[must_use]
+pub fn spec_plan_empty(id: &str) -> String {
+    format!("spec: PLAN.md is empty for {id}")
+}
+
+/// The plan of the spec `id` has no task table.
+#[must_use]
+pub fn spec_no_tasks(id: &str) -> String {
+    format!("spec: no tasks found in PLAN.md for {id}")
+}
+
+/// `/spec tasks` wrote `count` tasks of the spec `id`.
+#[must_use]
+pub fn spec_tasks_written(id: &str, count: impl std::fmt::Display) -> String {
+    format!("spec: wrote specs/{id}/TASKS.md ({count} tasks)")
+}
+
+/// As [`spec_tasks_written`], when the plan had its own quickstart.
+#[must_use]
+pub fn spec_tasks_written_quickstart_kept(id: &str, count: impl std::fmt::Display) -> String {
+    format!(
+        "{}; kept the plan's quickstart.md",
+        spec_tasks_written(id, count)
+    )
+}
+
+/// `/spec analyze` found `findings` problems in the spec `id`.
+#[must_use]
+pub fn spec_analysed(id: &str, findings: usize) -> String {
+    format!("spec: {id} analysed, {findings} finding(s)")
+}
+
+/// The agent compares the spec `id` with the code.
+#[must_use]
+pub fn spec_converging(id: &str) -> String {
+    format!("spec: converging {id}")
+}
+
+/// The agent writes a checklist for the spec `id`.
+#[must_use]
+pub fn spec_writing_checklist(id: &str) -> String {
+    format!("spec: writing checklist for {id}")
+}
+
+/// The team `name` was created.
+#[must_use]
+pub fn team_created(name: &str) -> String {
+    format!("team: {name}")
+}
+
+/// `/team show` ran for the team `name`.
+#[must_use]
+pub fn team_show(name: &str) -> String {
+    format!("team: show {name}")
+}
+
+/// A team could not be read for `reason`.
+#[must_use]
+pub fn team_load_failed(reason: impl std::fmt::Display) -> String {
+    format!("{TEAM_LOAD_FAILED}: {reason}")
+}
+
+/// The team `name` was not deleted; `refusal` says why.
+#[must_use]
+pub fn team_delete_refused(name: &str, refusal: &str) -> String {
+    format!("team delete {name}: {refusal}")
+}
+
+/// `/team cleanup` was refused, because `count` teammates are active.
+#[must_use]
+pub fn team_members_active(count: usize) -> String {
+    format!("{count} teammate(s) still active - shut them down first")
+}
+
+/// `/team` has no sub-command `command`.
+#[must_use]
+pub fn team_unknown_command(command: &str) -> String {
+    format!(
+        "Unknown /team subcommand '{command}'. Usage: /team [help|status|show|create|close|delete|\
+         message|tasks|clear|cleanup|focus|approve|reject|test]"
+    )
+}
+
+/// The team has no teammate `name`.
+#[must_use]
+pub fn teammate_not_found(name: &str) -> String {
+    format!("Teammate '{name}' not found")
+}
+
+/// The teammate `name` has the focus.
+#[must_use]
+pub fn team_focused(name: &str) -> String {
+    format!("team: focused -> {name}")
+}
+
+/// `/team focus` failed for `reason`.
+#[must_use]
+pub fn team_focus_failed(reason: &str) -> String {
+    format!("team focus: {reason}")
+}
+
+/// Why the focus did not move, for [`team_focus_failed`]: no name holds `name`.
+#[must_use]
+pub fn no_teammate_matching(name: &str) -> String {
+    format!("No teammate matching '{name}'")
+}
+
+/// Why the focus did not move, for [`team_focus_failed`]: all of `names` match.
+#[must_use]
+pub fn ambiguous_teammate(names: &[&str]) -> String {
+    format!("Ambiguous: matches {}", names.join(", "))
+}
+
+/// A team could not be created for `reason`.
+#[must_use]
+pub fn team_create_failed(reason: impl std::fmt::Display) -> String {
+    format!("{TEAM_CREATE_FAILED}: {reason}")
+}
+
+/// Why a team could not be created, for [`team_create_failed`].
+#[must_use]
+pub fn blueprint_not_installed(blueprint: &str) -> String {
+    format!("blueprint '{blueprint}' is not installed")
+}
+
+/// A message to a teammate could not be sent for `reason`.
+#[must_use]
+pub fn message_send_failed(reason: impl std::fmt::Display) -> String {
+    format!("{MESSAGE_SEND_FAILED}: {reason}")
+}
+
+/// An inbox entry was marked with `status`.
+#[must_use]
+pub fn inbox_marked(status: &str) -> String {
+    format!("inbox: {status}")
+}
+
+/// The command that marks an inbox entry with `status` lacks the entry.
+#[must_use]
+pub fn inbox_usage(status: &str) -> String {
+    format!("inbox: {status} usage")
+}
+
+/// `/queue list` ran; `entries` is the count with its noun.
+#[must_use]
+pub fn queue_listed(entries: &str) -> String {
+    format!("queue: {entries}")
+}
+
+/// No task has an ID that begins with `prefix`.
+#[must_use]
+pub fn no_task_matching(prefix: &str) -> String {
+    format!("No task matching '{prefix}'")
+}
+
+/// The local service `service` did not start.
+#[must_use]
+pub fn service_not_started(service: &str) -> String {
+    format!("{service} {SERVICE_NOT_STARTED}")
+}
+
+/// `/codeindex show` ran without an index; `enabled` is the setting.
+#[must_use]
+pub fn codeindex_state(enabled: bool) -> String {
+    format!("codeindex: {}", on_off(enabled))
+}
+
+/// `/codeindex show` ran for an index of `files`, `symbols` and search `docs`.
+#[must_use]
+pub fn codeindex_shown(
+    files: impl std::fmt::Display,
+    symbols: impl std::fmt::Display,
+    docs: impl std::fmt::Display,
+) -> String {
+    format!("codeindex: {files} files, {symbols} symbols, {docs} FTS docs")
+}
+
+/// `/codeindex lang` listed `count` languages.
+#[must_use]
+pub fn codeindex_languages(count: usize) -> String {
+    format!("codeindex: {count} languages supported")
+}
+
+/// `/codeindex graph lang` started for the language `lang`.
+#[must_use]
+pub fn codeindex_building_graph_for(lang: &str) -> String {
+    format!("[wait] codeindex: building graph ({lang})...")
+}
+
+/// `/codeindex rebuild` put `docs` documents into the search index.
+#[must_use]
+pub fn codeindex_fts_rebuilt(docs: impl std::fmt::Display) -> String {
+    format!("codeindex: FTS rebuilt ({docs} docs)")
+}
+
+/// `/codeindex skillgen` wrote `files` files.
+#[must_use]
+pub fn codeindex_skillgen(files: impl std::fmt::Display) -> String {
+    format!("codeindex: skillgen ({files} files)")
+}
+
+/// `/router test` put the prompt into `tier`.
+#[must_use]
+pub fn router_tested(tier: impl std::fmt::Display) -> String {
+    format!("router: test -> {tier}")
+}
+
+/// `/mouse` or `/mouse on` ran; `enabled` is the setting.
+#[must_use]
+pub fn mouse_state(enabled: bool) -> String {
+    format!("mouse: {}", on_off(enabled))
+}
+
+/// `/editlog status` ran; `on` is the setting.
+#[must_use]
+pub fn editlog_state(on: bool) -> String {
+    format!("editlog: {}", if on { "on" } else { "off" })
+}
+
+/// The security analyser was switched `on` or off.
+#[must_use]
+pub fn security_state(on: bool) -> String {
+    format!("security: {}", if on { "on" } else { "off" })
+}
+
+/// The role mode `label` is active.
+#[must_use]
+pub fn mode_set(icon: &str, label: &str) -> String {
+    format!("{icon} mode: {label}")
+}
+
+/// `/prompt list` listed `count` agents.
+#[must_use]
+pub fn prompt_listed(count: usize) -> String {
+    format!("prompt: list ({count} agents)")
+}
+
+/// `/prompt` has no sub-command `command`.
+#[must_use]
+pub fn prompt_unknown_subcommand(command: &str) -> String {
+    format!("prompt: unknown subcommand `{command}`")
+}
+
+/// There is no blueprint `name`.
+#[must_use]
+pub fn blueprint_not_found(name: &str) -> String {
+    format!("Blueprint '{name}' not found")
+}
+
+/// There is no template `name`.
+#[must_use]
+pub fn template_not_found(name: &str) -> String {
+    format!("template: '{name}' not found")
+}
+
+/// `/goal set` set `goal`.
+#[must_use]
+pub fn goal_set(goal: &str) -> String {
+    format!("goal: set '{goal}'")
+}
+
+/// `/goal` has no sub-command `command`.
+#[must_use]
+pub fn goal_unknown(command: &str) -> String {
+    format!("goal: unknown '{command}'")
+}
+
+/// `/spawn` was given an `agent` that does not exist.
+#[must_use]
+pub fn spawn_unknown_agent(agent: &str) -> String {
+    format!("spawn: unknown agent '{agent}'")
+}
+
+/// `/codeindex godnodes` listed `count` symbols.
+#[must_use]
+pub fn codeindex_godnodes(count: usize) -> String {
+    format!("codeindex: godnodes ({count} symbols)")
+}
+
+/// `/codeindex communities` found `count` communities.
+#[must_use]
+pub fn codeindex_communities(count: usize) -> String {
+    format!("codeindex: communities ({count} found)")
 }

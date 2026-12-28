@@ -8,6 +8,7 @@
 #![allow(clippy::await_holding_lock)]
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -74,7 +75,7 @@ async fn analyze_clean_spec_reports_no_issues() {
     app.execute_slash_command("/spec analyze sample").await;
     let text = last_message(&app);
     assert!(text.contains("No issues found"), "{text}");
-    assert_eq!(app.status, "spec: sample analysed, 0 finding(s)");
+    assert_eq!(app.status, status_text::spec_analysed("sample", 0));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -92,7 +93,7 @@ async fn analyze_reports_unknown_requirement_and_writes_nothing() {
 async fn analyze_without_id_is_usage_error() {
     let (_g, _e, _t, mut app) = app_with_plan(PLAN_OK);
     app.execute_slash_command("/spec analyze").await;
-    assert_eq!(app.status, "Usage: /spec analyze - try /spec help");
+    assert_eq!(app.status, status_text::spec_usage("analyze"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -105,7 +106,7 @@ async fn impl_warns_on_critical_findings() {
     assert!(text.contains("/spec analyze sample"), "{text}");
     // The warning is its own paragraph, not run into the dry-run summary.
     assert!(text.contains("This does not stop the run.\n\n"), "{text}");
-    assert_eq!(app.status, "spec: sample dry-run complete");
+    assert_eq!(app.status, status_text::spec_dry_run_complete("sample"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

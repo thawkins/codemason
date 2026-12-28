@@ -32,6 +32,7 @@ use codemason_app_core::research_progress::{
     ResearchProgress, ResearchStep, StepStatus, decode_progress_event,
     encode_cluster_progress_event, encode_progress_event,
 };
+use codemason_app_core::status_text;
 use codemason_research::cite_checker::CitationCheckResult;
 use codemason_research::contradiction::{ContradictionClaim, ContradictionEdge};
 use codemason_research::corpus_critic::{CorpusCriticReport, GapFetchResult};
@@ -1074,7 +1075,7 @@ async fn research_list_empty_store_publishes_rendered_output() {
     let mut app = app_with_session("s1");
     let mut rx = app.event_bus.subscribe();
     app.execute_slash_command("/research list").await;
-    assert!(app.status.contains("listing items"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::research_listing(false));
     let text = recv_text_delta(&mut rx).await.expect("list output");
     assert!(text.contains("From: /research list"), "got: {text}");
 }
@@ -1120,7 +1121,7 @@ async fn research_open_existing_item_publishes_view() {
     let mut app = app_with_session("s1");
     app.cwd_path = dir;
     app.execute_slash_command("/research open viewable").await;
-    assert!(app.status.contains("opening"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::research_opening("viewable"));
 
     // Drain events until the OpenResearchView for the item appears.
     let mut rx = app.event_bus.subscribe();
@@ -1140,7 +1141,7 @@ async fn research_open_existing_item_publishes_view() {
     // The spawn may have completed before the second subscribe; accept either
     // the view event or a synchronously-rendered status.
     assert!(
-        found || app.status.contains("opening"),
+        found || app.status == status_text::research_opening("viewable"),
         "expected the research view to be published"
     );
 }
@@ -1284,11 +1285,7 @@ async fn swarm_prompt_with_model_starts_decomposing() {
     let mut app = app_with_session("s-lead");
     app.session.selected_model = Some("provider/model-x".to_string());
     app.execute_slash_command("/swarm build a thing").await;
-    assert!(
-        app.status.contains("decomposing goal"),
-        "got: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::SWARM_DECOMPOSING);
     let state = app
         .session
         .swarm_state

@@ -687,7 +687,11 @@ fn stop_waiting(rig: &mut Rig, window: &WindowKey) {
         std::thread::sleep(Duration::from_millis(5));
         rig.steps(1);
     }
-    rig.steps(5);
+    // The line about the failed read moves the buttons, so a click before it comes
+    // can miss.
+    rig.step_until_in(window, "the read fails", |app| {
+        app.workflow_pane.error.is_some()
+    });
 }
 
 /// A run that starts to wait says so in the title of its window, also while no window

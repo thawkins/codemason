@@ -277,6 +277,12 @@ where
         .collect()
 }
 
+/// Why a prompt cannot reach the teammate `name`: its run has ended.
+#[must_use]
+pub fn teammate_exited(name: &str) -> String {
+    format!("teammate {name} has exited")
+}
+
 /// The single teardown refusal text shared by `/team cleanup`, `/team delete`,
 /// and the `team_cleanup` tool (spec `teamssetup` FR-022), or `None` when the
 /// teardown may proceed.

@@ -70,3 +70,466 @@ fn test_status_text_requests_and_messages() {
          conflicts and every review thread is resolved. Note."
     );
 }
+
+#[test]
+fn test_status_text_run_constants() {
+    assert_eq!(PROCESSING, "processing");
+    assert_eq!(AUTOPILOT, " autopilot");
+    assert_eq!(AUTOPILOT_TIME_LIMIT, "autopilot: time limit reached");
+    assert_eq!(
+        NO_PROVIDER,
+        "[!] No provider configured - use /provider to set up"
+    );
+    assert_eq!(SWARM_CANCELLED, "swarm: cancelled");
+    assert_eq!(
+        SWARM_ALREADY_ACTIVE,
+        "[warn] A swarm is already active - use /swarm cancel first"
+    );
+    assert_eq!(SWARM_DECOMPOSING, "[wait] swarm: decomposing goal...");
+    assert_eq!(RESEARCH_HELP, "research: help");
+    assert_eq!(SERVICE_NOT_STARTED, "failed to start");
+}
+
+#[test]
+fn test_status_text_team_constants() {
+    assert_eq!(TEAM_HELP, "team: help");
+    assert_eq!(TEAM_STATUS, "team: status");
+    assert_eq!(TEAM_SHOW_ALL, "team: show all");
+    assert_eq!(TEAM_CLOSED, "team closed");
+    assert_eq!(TEAM_DELETED, "team deleted");
+    assert_eq!(TEAM_CLEANED_UP, "team cleaned up");
+    assert_eq!(TEAM_TASKS_CLEARED, "team tasks cleared");
+    assert_eq!(TEAM_FOCUS_CLEARED, "team: focus cleared");
+    assert_eq!(NO_ACTIVE_TEAM, "No active team");
+    assert_eq!(NO_TEAM_FOR_TASKS, "no active team");
+    assert_eq!(NO_TEAM_TO_CLOSE, "No active team to close");
+    assert_eq!(NO_TEAM_TO_CLEAN_UP, "No active team to clean up");
+    assert_eq!(TEAM_CREATE_USAGE, "Usage: /team create <blueprint> [name]");
+    assert_eq!(TEAM_DELETE_USAGE, "Usage: /team delete <name> [--force]");
+    assert_eq!(
+        TEAM_MESSAGE_USAGE,
+        "Usage: /team message <teammate-name> <text>"
+    );
+    assert_eq!(TEAM_LOAD_FAILED, "Failed to load team");
+    assert_eq!(
+        TEAMMATE_TEAM_ENDED,
+        "[error] this teammate's team has ended"
+    );
+}
+
+#[test]
+fn test_status_text_agents_hooks_and_services() {
+    assert_eq!(
+        hook_warning("Write", "short"),
+        "hook warning: Write - short"
+    );
+    assert_eq!(tool_flagged("Bash"), "[warn] Bash flagged");
+    assert_eq!(agent_prompt_failed("gone"), "[error] gone");
+    assert_eq!(
+        leader_still_starting("boss"),
+        "[warn] boss is still starting; send again in a moment"
+    );
+    assert_eq!(sent_to("boss"), "sent to boss");
+    assert_eq!(
+        service_not_started("ollama serve"),
+        "ollama serve failed to start"
+    );
+}
+
+#[test]
+fn test_status_text_research_commands() {
+    assert_eq!(research_viewing("a"), "research: viewing a");
+    assert_eq!(research_listing(false), "research: listing items...");
+    assert_eq!(
+        research_listing(true),
+        "research: listing items (including archived)..."
+    );
+    assert_eq!(research_opening("a"), "research: opening 'a'...");
+    assert_eq!(research_showing("a"), "research: showing 'a'...");
+    assert_eq!(research_archiving("a"), "research: archiving 'a'...");
+}
+
+#[test]
+fn test_status_text_spec() {
+    let path = std::path::Path::new("gone");
+    assert_eq!(spec_failed("why"), "spec: why");
+    assert_eq!(spec_usage("jtbd"), "Usage: /spec jtbd - try /spec help");
+    assert_eq!(spec_invalid_id("a!"), "spec: invalid spec ID: a!");
+    assert_eq!(spec_missing("a", path), "spec `a` not found at gone");
+    assert_eq!(spec_md_empty(path), "SPEC.md is empty: gone");
+    assert_eq!(spec_jtbd_exists("a"), "spec jtbd: a already has JTBD.md");
+    assert_eq!(spec_agent_not_found("b"), "spec: agent 'b' not found");
+    assert_eq!(spec_deferred("/spec impl"), "spec: /spec impl deferred");
+    assert_eq!(specs_listed(2), "spec: 2 spec(s) listed");
+    assert_eq!(
+        spec_implementing("a", 2, 3),
+        "spec: implementing a - task 2/3"
+    );
+    assert_eq!(
+        spec_implementing_parallel("a", 1, 2, 3),
+        "spec: implementing a - tasks 1-2/3 in parallel"
+    );
+    assert_eq!(spec_implemented("a"), "spec: a implemented");
+    assert_eq!(
+        spec_status_update_failed("a"),
+        "spec: a status update failed"
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_jtbd_status("a"),
+        "spec jtbd: a"
+    );
+}
+
+#[test]
+fn test_status_text_team() {
+    assert_eq!(team_created("a"), "team: a");
+    assert_eq!(team_show("a"), "team: show a");
+    assert_eq!(team_load_failed("why"), "Failed to load team: why");
+    assert_eq!(team_delete_refused("a", "why"), "team delete a: why");
+    assert_eq!(
+        team_members_active(2),
+        "2 teammate(s) still active - shut them down first"
+    );
+    assert_eq!(
+        team_unknown_command("x"),
+        "Unknown /team subcommand 'x'. Usage: /team [help|status|show|create|close|delete|message|tasks|clear|cleanup|focus|approve|reject|test]"
+    );
+    assert_eq!(teammate_not_found("a"), "Teammate 'a' not found");
+    assert_eq!(team_focused("a"), "team: focused -> a");
+    assert_eq!(team_focus_failed("why"), "team focus: why");
+    assert_eq!(no_teammate_matching("a"), "No teammate matching 'a'");
+    assert_eq!(ambiguous_teammate(&["a", "b"]), "Ambiguous: matches a, b");
+}
+
+#[test]
+fn test_status_text_spec_constants() {
+    assert_eq!(SPEC_HELP, "spec: help");
+    assert_eq!(SPEC_DEACTIVATED, "spec: deactivated");
+    assert_eq!(NO_ACTIVE_SPEC, "spec: no active spec");
+    assert_eq!(SPEC_REVERSE_USAGE, "spec: reverse usage");
+    assert_eq!(SPEC_GOVCREATE_USAGE, "spec: govcreate usage");
+    assert_eq!(SPEC_GOVCREATE_NO_MODEL, "spec govcreate: no model");
+    assert_eq!(SPEC_VALIDATION_COMPLETE, "spec: validation complete");
+    assert_eq!(SPEC_SEARCH_COMPLETE, "spec: search complete");
+    assert_eq!(SPEC_STATUS_UPDATED, "spec: status updated");
+    assert_eq!(SPEC_TASK_COMPLETE, "spec: task complete");
+    assert_eq!(SPEC_COVERAGE_COMPLETE, "spec: coverage complete");
+    assert_eq!(
+        SPEC_CHECKLIST_NO_NAME,
+        "spec: checklist focus has no usable name"
+    );
+}
+
+#[test]
+fn test_status_text_team_and_queue_constants() {
+    assert_eq!(FORCECLEANUP_CONFIRM, "forcecleanup confirmation required");
+    assert_eq!(TEAM_FORCE_CLEANED_UP, "team force cleaned up");
+    assert_eq!(TEAM_CREATE_FAILED, "Failed to create team");
+    assert_eq!(MESSAGE_SEND_FAILED, "Failed to send message");
+    assert_eq!(INBOX_HELP, "inbox: help");
+    assert_eq!(INBOX_LIST, "inbox: list");
+    assert_eq!(INBOX_CLEARED, "inbox: cleared");
+    assert_eq!(QUEUE_CLEARED, "queue: cleared");
+    assert_eq!(QUEUE_NEXT_EMPTY, "queue: next empty");
+    assert_eq!(LOOP_HELP, "loop: help");
+    assert_eq!(LOOP_INVALID_ARGUMENT, "loop: invalid argument");
+}
+
+#[test]
+fn test_status_text_command_constants() {
+    assert_eq!(CONFIG_HELP, "config: help");
+    assert_eq!(CONFIG_SHOW, "config: show");
+    assert_eq!(CONFIG_LIST_EMPTY, "config: list empty");
+    assert_eq!(CONFIG_USAGE, "config: usage");
+    assert_eq!(
+        NO_MODEL_SELECTED,
+        "[warn] No model selected - use /model to choose"
+    );
+    assert_eq!(NO_ACTIVE_MODEL, "[warn] No active model selected");
+    assert_eq!(MODEL_HELP, "model: help");
+    assert_eq!(MODEL_USAGE, "Usage: /model [show]");
+    assert_eq!(ACTIVE_MODEL_METADATA, "active model metadata");
+    assert_eq!(PROVIDER_HELP, "provider: help");
+    assert_eq!(PROVIDER_USAGE, "provider: usage");
+    assert_eq!(CANCEL_HELP, "cancel: help");
+    assert_eq!(
+        CANCEL_NEEDS_ID,
+        "[warn] Please provide a task ID prefix: /cancel <id>"
+    );
+    assert_eq!(UPDATE_HELP, "update: help");
+    assert_eq!(DOCTOR_HELP, "doctor: help");
+    assert_eq!(GITHUB_HELP, "github: help");
+    assert_eq!(GITLAB_HELP, "gitlab: help");
+}
+
+#[test]
+fn test_status_text_spec_commands() {
+    assert_eq!(
+        spec_unknown_command("x"),
+        "Unknown /spec subcommand: x. Try /spec help"
+    );
+    assert_eq!(spec_flag_needs_value("--a"), "--a needs a value");
+    assert_eq!(spec_unknown_argument("x"), "unknown argument 'x'");
+    assert_eq!(spec_unknown_task_status("x"), "unknown task status 'x'");
+    assert_eq!(spec_task_not_found("T-1", "a"), "task T-1 not found in a");
+    assert_eq!(spec_activated("a"), "spec: a activated");
+    assert_eq!(spec_deleted("a"), "spec: deleted specs/a");
+    assert_eq!(spec_not_found("a"), "spec: spec a not found");
+    assert_eq!(spec_already("a", "verified"), "spec: a is verified");
+    assert_eq!(
+        spec_waits_for_checklists("a", 2),
+        "spec: a waits for 2 checklist item(s)"
+    );
+    assert_eq!(spec_dry_run_complete("a"), "spec: a dry-run complete");
+    assert_eq!(spec_plan_empty("a"), "spec: PLAN.md is empty for a");
+    assert_eq!(spec_no_tasks("a"), "spec: no tasks found in PLAN.md for a");
+    assert_eq!(
+        spec_tasks_written("a", 2),
+        "spec: wrote specs/a/TASKS.md (2 tasks)"
+    );
+    assert_eq!(
+        spec_tasks_written_quickstart_kept("a", 2),
+        "spec: wrote specs/a/TASKS.md (2 tasks); kept the plan's quickstart.md"
+    );
+    assert_eq!(spec_analysed("a", 2), "spec: a analysed, 2 finding(s)");
+    assert_eq!(spec_converging("a"), "spec: converging a");
+    assert_eq!(spec_writing_checklist("a"), "spec: writing checklist for a");
+}
+
+#[test]
+fn test_status_text_team_inbox_and_queue() {
+    assert_eq!(team_create_failed("why"), "Failed to create team: why");
+    assert_eq!(
+        blueprint_not_installed("b"),
+        "blueprint 'b' is not installed"
+    );
+    assert_eq!(message_send_failed("why"), "Failed to send message: why");
+    assert_eq!(inbox_marked("claimed"), "inbox: claimed");
+    assert_eq!(inbox_usage("claimed"), "inbox: claimed usage");
+    assert_eq!(queue_listed("2 entries"), "queue: 2 entries");
+    assert_eq!(no_task_matching("a"), "No task matching 'a'");
+    assert_eq!(
+        codemason_agent::tool::team_create::NO_TEAMMATE_SPAWNED,
+        "spawn-prompts.json lists teammates but none was spawned"
+    );
+}
+
+#[test]
+fn test_status_text_codeindex_and_router() {
+    assert_eq!(CODEINDEX_HELP, "codeindex: help");
+    assert_eq!(CODEINDEX_ON, "codeindex: on");
+    assert_eq!(CODEINDEX_OFF, "codeindex: off");
+    assert_eq!(CODEINDEX_NOT_ACTIVE, "codeindex: not active");
+    assert_eq!(CODEINDEX_REINDEXING, "[wait] codeindex: reindexing...");
+    assert_eq!(
+        CODEINDEX_BUILDING_GRAPH,
+        "[wait] codeindex: building graph..."
+    );
+    assert_eq!(CODEINDEX_GRAPH_LANG_USAGE, "codeindex: graph lang (usage)");
+    assert_eq!(
+        CODEINDEX_GODNODES_EMPTY,
+        "codeindex: godnodes (empty graph)"
+    );
+    assert_eq!(CODEINDEX_EXPLAIN_USAGE, "codeindex: explain (usage)");
+    assert_eq!(CODEINDEX_EXPLAIN_EMPTY, "codeindex: explain (empty graph)");
+    assert_eq!(CODEINDEX_PATH_USAGE, "codeindex: path (usage)");
+    assert_eq!(CODEINDEX_EXPLAIN, "codeindex: explain");
+    assert_eq!(CODEINDEX_PATH, "codeindex: path");
+    assert_eq!(CODEINDEX_PATH_EMPTY, "codeindex: path (empty graph)");
+    assert_eq!(
+        CODEINDEX_COMMUNITIES_EMPTY,
+        "codeindex: communities (empty graph)"
+    );
+    assert_eq!(ROUTER_ON, "router: on");
+    assert_eq!(ROUTER_OFF, "router: off");
+    assert_eq!(ROUTER_STATUS, "router: status");
+    assert_eq!(ROUTER_NO_CONFIG, "router: no config");
+    assert_eq!(ROUTER_TIERS, "router: tiers");
+    assert_eq!(ROUTER_WEIGHTS, "router: weights");
+    assert_eq!(ROUTER_BOUNDARIES, "router: boundaries");
+    assert_eq!(ROUTER_UNKNOWN, "router: unknown");
+}
+
+#[test]
+fn test_status_text_logs_and_settings() {
+    assert_eq!(MOUSE_HELP, "mouse: help");
+    assert_eq!(MOUSE_OFF, "mouse: disabled (keyboard-only mode)");
+    assert_eq!(WEBSEARCH_HELP, "websearch: help");
+    assert_eq!(WEBSEARCH_NEEDS_QUERY, "websearch: search needs a query");
+    assert_eq!(WEBSEARCH_STATUS_SHOWN, "websearch: status shown");
+    assert_eq!(WEBSEARCH_UNKNOWN, "websearch: unknown");
+    assert_eq!(INIT_HELP, "init: help");
+    assert_eq!(INIT_CONFIG_CREATED, "init config: created");
+    assert_eq!(INIT_CONFIG_EXISTS, "init config: already exists");
+    assert_eq!(EDITLOG_HELP, "editlog: help");
+    assert_eq!(EDITLOG_ENABLED, "editlog: enabled");
+    assert_eq!(EDITLOG_DISABLED, "editlog: disabled");
+    assert_eq!(EDITLOG_NO_LOGS, "editlog: no logs");
+    assert_eq!(EDITLOG_CLEARED, "editlog: cleared");
+    assert_eq!(EDITLOG_USAGE, "editlog: usage");
+    assert_eq!(ALOG_HELP, "alog: help");
+    assert_eq!(ALOG_CONFIG, "alog: config");
+    assert_eq!(ALOG_LIST, "alog: list");
+    assert_eq!(ALOG_STATUS, "alog: status");
+    assert_eq!(ALOG_ERROR, "alog: error");
+    assert_eq!(ALOG_USAGE, "alog: usage");
+    assert_eq!(SECURITY_HELP, "security: help");
+    assert_eq!(SECURITY_STATUS, "security: status");
+    assert_eq!(SECURITY_USAGE, "security: usage");
+    assert_eq!(TOOLCHAIN_HELP, "toolchain: help");
+    assert_eq!(TOOLCHAIN_LIST, "toolchain: list");
+    assert_eq!(TOOLCHAIN_USAGE, "toolchain: usage");
+    assert_eq!(TOOLS_HELP, "tools help");
+    assert_eq!(TOOLS, "tools");
+    assert_eq!(TOOLS_ERROR, "tools error");
+    assert_eq!(TOOLS_LAZY, "tools lazy");
+    assert_eq!(TOOLS_LAZY_HELP, "tools lazy help");
+    assert_eq!(TOOLS_LAZY_SHOW, "tools lazy show");
+    assert_eq!(TOOLS_LAZY_ERROR, "tools lazy error");
+    assert_eq!(THINKING, "thinking");
+    assert_eq!(
+        THINKING_USAGE,
+        "Usage: /thinking [auto|off|low|medium|high]"
+    );
+    assert_eq!(LOG_HELP, "log: help");
+    assert_eq!(LOG_USAGE, "log: usage");
+}
+
+#[test]
+fn test_status_text_sessions_and_help() {
+    assert_eq!(ABOUT, "about");
+    assert_eq!(AGENTS, "agents");
+    assert_eq!(CONTEXT_HELP, "context: help");
+    assert_eq!(CONTEXT_REFRESHED, "context refreshed");
+    assert_eq!(MODE_HELP, "mode: help");
+    assert_eq!(MODE_NORMAL, "mode: normal");
+    assert_eq!(YOLO_HELP, "yolo: help");
+    assert_eq!(MESSAGES_CLEARED, "messages cleared");
+    assert_eq!(CLIP_NOTHING, "clip: nothing to copy");
+    assert_eq!(COST_UNAVAILABLE, "cost unavailable");
+    assert_eq!(STARTUP_SHOWN, "startup: timings shown");
+    assert_eq!(STARTUP_UNAVAILABLE, "startup: unavailable");
+    assert_eq!(HISTORY_HELP, "history: help");
+    assert_eq!(PROMPT_HELP, "prompt: help");
+    assert_eq!(SKILLS_HELP, "skills: help");
+    assert_eq!(BLUEPRINTS_HELP, "blueprints: help");
+    assert_eq!(BLUEPRINTS_LIST, "blueprints: list");
+    assert_eq!(TEMPLATE_HELP, "template: help");
+    assert_eq!(TEMPLATE_LISTED, "template: listed");
+    assert_eq!(GOAL_CLEARED, "goal: cleared");
+    assert_eq!(GOAL_NONE, "goal: none");
+    assert_eq!(GOAL_TEST_NONE, "goal: test (none)");
+    assert_eq!(RESUME_HELP, "resume: help");
+    assert_eq!(
+        NOTHING_TO_RESUME,
+        "Nothing to resume - agent was not halted"
+    );
+    assert_eq!(RELOAD_HELP, "reload: help");
+    assert_eq!(PLAN_HELP, "plan: help");
+    assert_eq!(PLAN_USAGE, "plan: usage");
+    assert_eq!(AUTOPILOT_HELP, "autopilot: help");
+    assert_eq!(AUTOPILOT_INVALID_ARGUMENT, "autopilot: invalid argument");
+    assert_eq!(MEMORY_CLEAR_CONFIRM, "confirm clearing memory");
+    assert_eq!(SPAWN_HELP, "spawn: help");
+    assert_eq!(SPAWN_USAGE, "spawn: usage");
+    assert_eq!(QUEUE_HELP, "queue: help");
+    assert_eq!(QUEUE_UNKNOWN, "queue: unknown");
+}
+
+#[test]
+fn test_status_text_builders_of_the_info_commands() {
+    assert_eq!(codeindex_state(true), "codeindex: enabled");
+    assert_eq!(codeindex_state(false), "codeindex: disabled");
+    assert_eq!(
+        codeindex_shown(1, 2, 3),
+        "codeindex: 1 files, 2 symbols, 3 FTS docs"
+    );
+    assert_eq!(codeindex_languages(4), "codeindex: 4 languages supported");
+    assert_eq!(
+        codeindex_building_graph_for("rust"),
+        "[wait] codeindex: building graph (rust)..."
+    );
+    assert_eq!(codeindex_fts_rebuilt(5), "codeindex: FTS rebuilt (5 docs)");
+    assert_eq!(codeindex_skillgen(6), "codeindex: skillgen (6 files)");
+    assert_eq!(codeindex_godnodes(2), "codeindex: godnodes (2 symbols)");
+    assert_eq!(codeindex_communities(3), "codeindex: communities (3 found)");
+    assert_eq!(router_tested("simple"), "router: test -> simple");
+    assert_eq!(mouse_state(true), "mouse: enabled");
+    assert_eq!(mouse_state(false), "mouse: disabled");
+    assert_eq!(editlog_state(true), "editlog: on");
+    assert_eq!(editlog_state(false), "editlog: off");
+    assert_eq!(security_state(true), "security: on");
+    assert_eq!(security_state(false), "security: off");
+    assert_eq!(mode_set("[x]", "coder"), "[x] mode: coder");
+    assert_eq!(prompt_listed(7), "prompt: list (7 agents)");
+    assert_eq!(
+        prompt_unknown_subcommand("a"),
+        "prompt: unknown subcommand `a`"
+    );
+    assert_eq!(blueprint_not_found("a"), "Blueprint 'a' not found");
+    assert_eq!(template_not_found("a"), "template: 'a' not found");
+    assert_eq!(goal_set("a b"), "goal: set 'a b'");
+    assert_eq!(goal_unknown("a"), "goal: unknown 'a'");
+    assert_eq!(spawn_unknown_agent("a"), "spawn: unknown agent 'a'");
+}
+
+#[test]
+fn test_status_text_from_the_specs_crate() {
+    assert_eq!(
+        codemason_specs::manager::read_failed("a", &"why"),
+        "failed to read a: why"
+    );
+    assert_eq!(
+        codemason_specs::manager::unknown_status("x"),
+        "unknown status 'x'"
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_create_status("a"),
+        "spec: writing specs/a/SPEC.md + specs/a/PLAN.md + specs/a/TESTPLAN.md..."
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_specify_status("a"),
+        "spec: writing specs/a/SPEC.md..."
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_plan_status("a"),
+        "spec: writing specs/a/PLAN.md..."
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_add_status("a"),
+        "spec: updating specs/a/SPEC.md + specs/a/PLAN.md..."
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_update_status("a"),
+        "spec: updating specs/a/PLAN.md + specs/a/TESTPLAN.md..."
+    );
+    assert_eq!(
+        codemason_specs::SpecCommand::build_feedback_status("a"),
+        "spec: appending feedback to specs/a/FEEDBACK.md..."
+    );
+}
+
+/// The texts of `codemason_agent::team` that a status of the app shows.
+#[test]
+fn test_status_text_from_the_team_module() {
+    use codemason_agent::team::{
+        MemberStatus, cleanup_refusal, teammate_exited, validate_team_name,
+    };
+    assert_eq!(teammate_exited("a"), "teammate a has exited");
+    assert_eq!(
+        cleanup_refusal("t", [("worker", MemberStatus::Working)]).as_deref(),
+        Some(
+            "Cannot clean up team 't': 1 teammate(s) are still live or shutting down: \
+             worker [working].\nShut them down with team_shutdown_teammate on each, then \
+             retry; `/team forcecleanup` deactivates and removes them regardless."
+        )
+    );
+    assert_eq!(
+        validate_team_name("..")
+            .expect_err("an invalid name")
+            .to_string(),
+        "invalid team name \"..\": a team name must match ^[a-z0-9][a-z0-9-]{0,63}$ \
+         (lowercase alphanumerics and hyphens only, starting with an alphanumeric, \
+         at most 64 characters)"
+    );
+}

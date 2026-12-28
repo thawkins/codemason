@@ -572,3 +572,24 @@ async fn a_job_whose_time_has_passed_is_not_enabled() {
     assert!(error.contains("has passed"), "{error}");
     assert!(!storage.app_job("once").expect("read").expect("it").enabled);
 }
+
+#[tokio::test]
+async fn the_list_tells_of_a_damaged_job() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
+    for id in ["broken", "tides"] {
+        let input = json!({"id": id, "agent": "general", "schedule": "every 1h", "prompt": "A"});
+        ScheduledAddTool.execute(input, &ctx).await.expect("add");
+    }
+    storage
+        .conn_lock_for_test()
+        .expect("connection")
+        .execute_batch("UPDATE scheduled_jobs SET next_due = 'never' WHERE id = 'broken'")
+        .expect("damage the row");
+
+    let listed = ScheduledListTool.execute(json!({}), &ctx).await;
+    let text = listed.expect("list").content;
+
+    assert!(text.contains("| `tides` |"), "{text}");
+    assert!(text.contains("`broken` cannot be read"), "{text}");
+}

@@ -774,3 +774,24 @@ fn jobs_are_deleted_together_or_not_at_all() {
     assert_eq!(left[0].id, "kept");
     assert_eq!(runs(&storage).len(), 1, "the history stays");
 }
+
+#[test]
+fn a_damaged_job_does_not_hide_the_others() {
+    let storage = with_job("every 1h");
+    for id in ["broken", "moon"] {
+        assert!(storage.insert_app_job(&job(id, "every 1h")).unwrap());
+    }
+    storage
+        .conn_lock_for_test()
+        .unwrap()
+        .execute_batch("UPDATE scheduled_jobs SET next_due = 'never' WHERE id = 'broken'")
+        .unwrap();
+
+    let (jobs, damaged) = storage.list_readable_app_jobs().unwrap();
+
+    let ids: Vec<_> = jobs.iter().map(|job| job.id.as_str()).collect();
+    assert_eq!(ids, ["moon", "tides"]);
+    assert_eq!(damaged.len(), 1);
+    assert_eq!(damaged[0].id, "broken");
+    assert_ne!(damaged[0].reason, "");
+}

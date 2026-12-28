@@ -818,15 +818,12 @@ async fn test_checker_fetches_robots_txt_success_and_failures() {
         );
     }
 
-    // Connection failure -> allow by default.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    let addr = listener.local_addr().expect("local addr");
-    drop(listener);
+    // Connection failure -> allow by default. Nothing listens on port 1, and the
+    // system never hands it out to another test.
     let checker = RobotsChecker::with_client(RobotsCache::new(), client);
-    let url = format!("http://{addr}/private/secret");
     assert!(
         checker
-            .is_allowed(&url, "*")
+            .is_allowed("http://127.0.0.1:1/private/secret", "*")
             .await
             .expect("connection failure allows by default")
     );

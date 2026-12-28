@@ -680,8 +680,8 @@ fn test_dock_closing_the_sessions_tab_hides_the_sidebar() {
     rig.harness.run();
     focus_prompt(&mut rig.harness);
 
-    // The left column's tabs take no secondary-click menu, the sidebar's own
-    // included, so the dock's `Close Panel` is never offered there.
+    // The left column's tabs take no secondary-click menu of the dock, the sidebar's
+    // own included, so its `Close Panel` is never offered there.
     let tab = tab_title(rig.harness.state_mut().app_mut());
     rig.harness
         .get_by_role_and_label(Role::Tab, &tab)
@@ -689,6 +689,10 @@ fn test_dock_closing_the_sessions_tab_hides_the_sidebar() {
     rig.harness.run();
     assert!(rig.harness.query_by_label("Close Panel").is_none());
     assert!(rig.harness.state().app().sidebar.visible);
+
+    // The menu that the tab has instead takes the keys until it closes.
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
 
     // Alt+S focuses the sidebar; a second Alt+S hides it, as in the TUI.
     alt(&mut rig.harness, egui::Key::S, "s");

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use codemason_agent::event::Event;
 use codemason_agent::team::{MemberStatus, TeamManager, TeamMember, TeamStore};
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use codemason_storage::SessionKind;
 use support::make_app;
 
@@ -417,8 +418,9 @@ async fn test_teams_multi_cleanup_while_viewing_the_leader() {
     assert_eq!(names, ["beta"], "the cleaned-up team left the pane");
 
     app.execute_slash_command("/swarm build a thing").await;
-    assert!(
-        app.status.contains("decomposing goal"),
+    assert_eq!(
+        app.status,
+        status_text::SWARM_DECOMPOSING,
         "a new swarm is accepted: {}",
         app.status
     );

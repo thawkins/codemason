@@ -492,6 +492,8 @@ struct State {
     /// Why the last request or read failed, or that the job of the open view is
     /// gone.
     problem: Option<String>,
+    /// What to tell about each stored job that cannot be read.
+    damaged: Vec<String>,
     /// What the last request did, when it succeeded.
     message: Option<String>,
     /// Which view is up.
@@ -517,6 +519,7 @@ impl State {
             config_place: String::new(),
             history: Ok(Vec::new()),
             problem: None,
+            damaged: Vec::new(),
             message: None,
             view: View::List,
             form: Form::default(),
@@ -531,6 +534,7 @@ impl State {
     fn read(&mut self, app: &App) -> Result<(), String> {
         self.read_at = Instant::now();
         let jobs = app.scheduled_jobs()?.into_iter();
+        self.damaged = app.damaged_scheduled_jobs()?;
         self.rows = jobs.map(|job| Card::new(job, app)).collect();
         self.config_place = app.scheduled_config_place();
         Ok(())
@@ -814,6 +818,10 @@ fn list_ui(
     state: &mut State,
     request: &mut Option<ScheduledRequest>,
 ) {
+    for warning in &state.damaged {
+        dialog_error(ui, palette, warning);
+        ui.add_space(space::MD);
+    }
     if state.rows.is_empty() {
         dialog_body(ui, palette, EMPTY_TEXT);
         ui.label(
