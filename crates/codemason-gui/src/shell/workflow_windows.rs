@@ -124,6 +124,26 @@ impl Shell {
         }
     }
 
+    /// The workflows that the App has given a window, which is not open yet: the drafts
+    /// that a person opens from the transcript.
+    pub(super) fn new_workflow_windows(&self) -> Vec<WorkflowId> {
+        let mut all = self.app.workflow_windows();
+        all.retain(|id| !self.windows.contains(&WindowKey::Workflow(*id)));
+        all
+    }
+
+    /// Open the windows of [`Self::new_workflow_windows`], with the keyboard, as a person
+    /// has asked for them. Only a frame of the main window does that. Call it when no
+    /// workflow is entered.
+    pub(super) fn open_new_workflow_windows(&mut self, ctx: &egui::Context) {
+        for id in self.new_workflow_windows() {
+            // As in `tear_off_workflow`.
+            self.in_workflow(ctx, id, |shell| shell.app.note_workflow_tab_front(true));
+            self.workflow_calls.insert(id, keyboard::take);
+            self.windows.open(ctx, &WindowKey::Workflow(id), None);
+        }
+    }
+
     /// A person wants to close the window of the workflow `id`. It stays while the App
     /// asks something in it or saves, and until the main window is drawn. Call it when
     /// no workflow is entered.

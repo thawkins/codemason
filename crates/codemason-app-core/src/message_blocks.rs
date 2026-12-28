@@ -28,6 +28,9 @@
 //! progress once per task; the card says it once, and carries whether the run
 //! is still executing or was halted where it could be resumed.
 //!
+//! [`TranscriptBlock::Workflow`] is the line about a draft or a proposal that an agent
+//! handed to the workflow editor. It stays, and says what became of it.
+//!
 //! Every text a block carries is passed through `sanitize_terminal` first
 //! (SEC-080), as the line renderer does.
 //!
@@ -35,7 +38,8 @@
 //! `pulldown-cmark` (finding code blocks) and [`crate::message_lines`]
 //! (tool-call and notice lines). The question and plan blocks read
 //! [`crate::app::QuestionRequest`], [`crate::app::SettledQuestion`] and
-//! [`crate::app::PlanDecision`]; `app` does not depend on this module, so the
+//! [`crate::app::PlanDecision`], the workflow block
+//! [`crate::app::WorkflowCard`]; `app` does not depend on this module, so the
 //! reference is one-way.
 
 use std::collections::HashMap;
@@ -423,6 +427,13 @@ pub enum TranscriptBlock {
         /// The decision the reader took.
         decision: crate::app::PlanDecision,
     },
+    /// What an agent handed to the workflow editor, drawn as a card.
+    Workflow {
+        /// Which one, and what became of it.
+        card: crate::app::WorkflowCard,
+        /// Whether what it is about is open, so that it can be shown.
+        can_show: bool,
+    },
     /// A `/spec impl` run in progress, drawn as a progress card where the run
     /// was asked for.
     ///
@@ -600,6 +611,7 @@ impl TranscriptBlock {
             Self::PlanSettled { decision } => {
                 format!("Plan decided: {}", decision.label())
             }
+            Self::Workflow { card, .. } => card.state.sentence(&card.name),
             Self::Spec {
                 spec_id,
                 tasks,
@@ -733,6 +745,24 @@ impl TranscriptBlock {
     #[must_use]
     pub fn plan_settled(decision: crate::app::PlanDecision) -> Self {
         Self::PlanSettled { decision }
+    }
+
+    /// The block of a draft or a proposal of a workflow.
+    ///
+    /// # Arguments
+    ///
+    /// * `card` - the line that its session kept.
+    /// * `can_show` - whether what it is about is open.
+    ///
+    /// # Returns
+    ///
+    /// A [`TranscriptBlock::Workflow`] of it, sanitised like every other block's text
+    /// (SEC-080).
+    #[must_use]
+    pub fn workflow(card: &crate::app::WorkflowCard, can_show: bool) -> Self {
+        let mut card = card.clone();
+        card.name = sanitize_terminal(&card.name).into_owned();
+        Self::Workflow { card, can_show }
     }
 
     /// The progress-card block of a `/spec impl` run.

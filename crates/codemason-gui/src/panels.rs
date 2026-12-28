@@ -55,3 +55,4 @@ pub mod workflow;
 pub mod workflow_canvas;
 pub mod workflow_editor;
 pub mod workflow_tab;
+pub mod workflow_widget;

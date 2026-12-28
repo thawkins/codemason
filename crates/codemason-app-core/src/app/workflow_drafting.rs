@@ -85,6 +85,30 @@ pub enum CardState {
 }
 
 impl CardState {
+    /// What the line in the transcript says.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the name of the workflow, as it is to be shown.
+    ///
+    /// # Returns
+    ///
+    /// One sentence, or two.
+    #[must_use]
+    pub fn sentence(self, name: &str) -> String {
+        let changes = "The proposed changes to the workflow";
+        match self {
+            Self::DraftOpened => format!("Drafted the workflow {name}. It is not saved."),
+            Self::DraftWaiting => format!("A draft of the workflow {name} is ready."),
+            Self::DraftReplaced => format!("The draft of the workflow {name} was replaced."),
+            Self::DraftDiscarded => format!("The draft of the workflow {name} was discarded."),
+            Self::Proposed => format!("Proposed changes to the workflow {name}."),
+            Self::Accepted => format!("{changes} {name} were accepted."),
+            Self::Refused => format!("{changes} {name} were refused."),
+            Self::Ended => format!("{changes} {name} ended without a decision."),
+        }
+    }
+
     /// Whether the person has still to decide.
     const fn waits(self) -> bool {
         match self {
@@ -950,6 +974,17 @@ impl App {
         let decisions = &mut self.workflow_drafting.decisions;
         decisions.push((asker.session_id, decision));
         true
+    }
+
+    /// Whether [`Self::show_workflow_card`] has something to show. Cheap enough for
+    /// every frame.
+    ///
+    /// # Arguments
+    ///
+    /// * `number` - that of the card.
+    #[must_use]
+    pub fn can_show_workflow_card(&self, number: u64) -> bool {
+        self.workflow_of_card(number).is_some()
     }
 
     /// Bring what the card is about to the front, with the keyboard: the draft, or the

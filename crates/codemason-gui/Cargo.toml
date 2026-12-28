@@ -80,6 +80,8 @@ codemason-research = { path = "../codemason-research" }
 # The Sandboxes dialog is tested over a sandbox host of its own.
 async-trait = { workspace = true }
 egui_kittest = { workspace = true }
+# The stream of a scripted model.
+futures = { workspace = true }
 parking_lot = { workspace = true }
 tempfile = "3.5"
 tracing-subscriber = { workspace = true }

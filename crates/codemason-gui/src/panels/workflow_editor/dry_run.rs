@@ -195,7 +195,7 @@ pub(super) fn plain(ui: &egui::Ui, text: &str) -> String {
 
 /// Whether Enter or Space presses a button in this frame, and not the mouse: with
 /// `true` if it only repeats, because a person holds it.
-pub(super) fn key_press(ctx: &egui::Context) -> Option<bool> {
+pub(in crate::panels) fn key_press(ctx: &egui::Context) -> Option<bool> {
     ctx.input(|i| {
         let presses = i.events.iter().filter_map(|event| match event {
             Event::Key {

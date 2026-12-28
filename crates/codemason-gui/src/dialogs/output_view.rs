@@ -187,6 +187,8 @@ fn show_with(ctx: &egui::Context, app: &mut App, state: &mut OutputView) -> bool
                         spec_anchor: None,
                         spec_settled: None,
                         halted: false,
+                        // Nor a draft or proposal of a workflow to decide about.
+                        workflows: &[],
                         answerable: &[],
                     };
                     // The node is made before the transcript, so its messages

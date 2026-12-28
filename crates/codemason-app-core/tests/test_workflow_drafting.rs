@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use codemason_agent::event::Event;
 use codemason_agent::workflow::{Scope, WorkflowFile};
+use codemason_app_core::app::workflow_editor::Answer;
 use codemason_app_core::app::{App, CardState, WorkflowTabRequest};
 use codemason_app_core::workflow_editor::Document;
 use codemason_storage::SessionKind;
@@ -552,4 +553,21 @@ async fn a_draft_outlasts_the_view_of_its_session() {
     };
     f.app.handle_event(reset).await;
     assert_eq!(cards(&f.app, &second), []);
+}
+
+#[tokio::test]
+async fn a_card_can_be_shown_while_its_draft_is_open() {
+    let mut f = Fixture::drafting();
+    f.draft(&named("first")).await.expect("handed over");
+    let first = last_number(&f.app, SESSION);
+    f.draft(&named("second")).await.expect("handed over");
+    let second = last_number(&f.app, SESSION);
+    let can_show = |f: &Fixture| [first, second].map(|it| f.app.can_show_workflow_card(it));
+    assert_eq!(can_show(&f), [true, false], "the second only waits");
+    assert!(f.app.open_workflow_draft(second));
+    assert_eq!(can_show(&f), [true, true]);
+    f.app.close_workflow_editor();
+    f.app.answer_workflow_question(Answer::Discard);
+    f.finish(None).await;
+    assert_eq!(can_show(&f), [false, true], "it is closed");
 }

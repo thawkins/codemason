@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use codemason_agent::provider::ProviderRegistry;
 use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::{Answer, Question};
 use codemason_app_core::workflow_editor::{Document, Selection};
@@ -76,7 +77,18 @@ pub fn rig() -> Rig {
 /// [`rig`] with the events of a run led to the window, as in the real app: it
 /// then asks for permission for a command, and tells how the run goes on.
 pub fn rig_with_events() -> Rig {
-    let rig = rig();
+    with_events(rig())
+}
+
+/// [`rig_with_events`] with these providers instead of the real ones.
+pub fn rig_with_providers(providers: ProviderRegistry) -> Rig {
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let make_app = || support::make_app_with_providers(providers);
+    with_events(rig_of(runtime, &default_layout(), make_app))
+}
+
+/// `rig` with the events of the agent led to the window.
+fn with_events(rig: Rig) -> Rig {
     let app = rig.app();
     let inside = rig.runtime.enter();
     let bus = app.event_bus.subscribe();
@@ -107,13 +119,22 @@ fn rig_beside(runtime: tokio::runtime::Runtime) -> Rig {
 
 /// [`rig_on`] with this layout of the window.
 fn rig_in(runtime: tokio::runtime::Runtime, layout: &Layout<PaneId>) -> Rig {
+    rig_of(runtime, layout, support::make_app)
+}
+
+/// [`rig_in`] with this App, which is made with the test's configuration.
+fn rig_of(
+    runtime: tokio::runtime::Runtime,
+    layout: &Layout<PaneId>,
+    make_app: impl FnOnce() -> App,
+) -> Rig {
     let config = support::scratch_global_config("{}");
     let dir = crate::scratch_tempdir("workflow-editor-");
     // Without it the folder of the checkout around `target/temp` is found.
     std::fs::create_dir_all(dir.path().join(".codemason/workflows")).expect("folder");
     let app = {
         let _enter = runtime.enter();
-        let mut app = support::make_app();
+        let mut app = make_app();
         let folder = dir.path().canonicalize().expect("folder");
         app.cwd_path = folder.clone();
         app.session.directory = folder.clone();

@@ -288,8 +288,8 @@ fn role_facts(Role { agent, model }: &Role) -> Vec<Fact> {
 }
 
 /// `text` with its line breaks and other controls written out, so that it cannot look
-/// like another line of the list.
-fn one_line(text: &str) -> String {
+/// like another line of a list or a sentence.
+pub(in crate::panels) fn one_line(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if c.is_control() {
