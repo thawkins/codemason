@@ -246,6 +246,12 @@ pub enum Misfit {
         /// Index of the change.
         item: usize,
     },
+    /// A link to delete is there more than once, so it would stay.
+    #[error("change {} would leave the link: the workflow has it more than once", .item + 1)]
+    Repeated {
+        /// Index of the change.
+        item: usize,
+    },
     /// A change no longer has the effects that were shown.
     #[error("change {} no longer fits: the workflow was edited", .item + 1)]
     Differs {
@@ -269,8 +275,9 @@ impl Proposal {
     ///
     /// # Errors
     /// [`Misfit::Empty`] without changes, [`Misfit::Refused`] when one cannot
-    /// be made (also, for the first, when `text` is not a workflow), and
-    /// [`Misfit::NoEffect`] when one changes nothing.
+    /// be made (also, for the first, when `text` is not a workflow),
+    /// [`Misfit::NoEffect`] when one changes nothing, and [`Misfit::Repeated`]
+    /// when a link to delete is there more than once.
     pub fn new(text: &str, changes: Vec<Change>) -> Result<(Self, Edited), Misfit> {
         if changes.is_empty() {
             return Err(Misfit::Empty);
@@ -282,6 +289,9 @@ impl Proposal {
             let effects = effects(&now.workflow, &next.workflow);
             if effects.is_empty() {
                 return Err(Misfit::NoEffect { item });
+            }
+            if leaves_link(&change, &next.workflow) {
+                return Err(Misfit::Repeated { item });
             }
             items.push(Item { change, effects });
             now = next;
@@ -300,7 +310,8 @@ impl Proposal {
     /// # Errors
     /// [`Misfit::Refused`] when a change cannot be made (also, for the first,
     /// when `text` is not a workflow), and [`Misfit::Differs`] when one does
-    /// something else than it did in [`Proposal::new`].
+    /// something else than it did in [`Proposal::new`], or leaves a link that
+    /// it deletes because the text now has it twice.
     pub fn apply(
         &self,
         text: &str,
@@ -320,13 +331,22 @@ impl Proposal {
                 _ => None,
             };
             let next = make(&now.text, item, &change.edit(at))?;
-            if effects(&now.workflow, &next.workflow) != *shown {
+            if effects(&now.workflow, &next.workflow) != *shown
+                || leaves_link(change, &next.workflow)
+            {
                 return Err(Misfit::Differs { item });
             }
             now = next;
         }
         Ok(now)
     }
+}
+
+/// `change` deletes a link that `after` still has: the file had it twice, so
+/// "this link is gone", which is what a person is shown, is not true.
+fn leaves_link(change: &Change, after: &Workflow) -> bool {
+    matches!(change, Change::DeleteLink { from, on, to }
+        if after.links.iter().any(|l| l.from == *from && l.on == *on && l.to == *to))
 }
 
 /// `text` as it is, and the workflow it holds.

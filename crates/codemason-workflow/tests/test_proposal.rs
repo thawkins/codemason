@@ -320,16 +320,10 @@ fn an_item_without_effect_is_refused() {
         id: "test".into(),
         step: command("cargo nextest run"),
     };
-    for change in [same_name, same_step] {
-        let changes = vec![delete("ask"), change.clone()];
-        // The first item removes `ask`, so it cannot be renamed any more.
-        let changes = match change {
-            Change::RenameStep { .. } => vec![change],
-            _ => changes,
-        };
-        let last = changes.len() - 1;
+    let cases = [(vec![same_name], 0), (vec![delete("ask"), same_step], 1)];
+    for (changes, expected) in cases {
         match Proposal::new(BASE, changes) {
-            Err(Misfit::NoEffect { item }) => assert_eq!(item, last),
+            Err(Misfit::NoEffect { item }) => assert_eq!(item, expected),
             other => panic!("{other:?}"),
         }
     }
@@ -556,4 +550,158 @@ fn preview_of_a_rename_has_both_ids_and_one_stored_position() {
     assert!(!shown.workflow.layout.contains_key("test"));
     // A removed step can still name its role.
     assert_eq!(shown.workflow.roles["builder"], before.roles["builder"]);
+}
+
+/// Each change, what it is shown to do, and an edit of the same thing by the
+/// person, after which it no longer fits.
+#[test]
+fn every_kind_of_change_must_still_fit() {
+    let goal = Input {
+        required: true,
+        default: None,
+    };
+    let new_goal = Input {
+        required: false,
+        default: Some("x".into()),
+    };
+    let builder = Role {
+        agent: "general".into(),
+        model: None,
+    };
+    let explorer = Role {
+        agent: "explore".into(),
+        model: None,
+    };
+    let limits = Limits {
+        parallel: 2,
+        ..Limits::default()
+    };
+    let other_goal = (
+        r#""required": true }"#,
+        r#""required": true, "default": "y" }"#,
+    );
+    let other_role = (r#""general" }"#, r#""general", "model": "a/b" }"#);
+    let version = r#""version": 1,"#;
+    let cases = [
+        (
+            Change::SetInput {
+                name: "goal".into(),
+                input: new_goal.clone(),
+            },
+            Effect::Input {
+                name: "goal".into(),
+                before: Some(goal.clone()),
+                after: Some(new_goal),
+            },
+            other_goal,
+        ),
+        (
+            Change::DeleteInput {
+                name: "goal".into(),
+            },
+            Effect::Input {
+                name: "goal".into(),
+                before: Some(goal),
+                after: None,
+            },
+            other_goal,
+        ),
+        (
+            Change::SetRole {
+                name: "builder".into(),
+                role: explorer.clone(),
+            },
+            Effect::Role {
+                name: "builder".into(),
+                before: Some(builder.clone()),
+                after: Some(explorer),
+            },
+            other_role,
+        ),
+        (
+            Change::DeleteRole {
+                name: "builder".into(),
+            },
+            Effect::Role {
+                name: "builder".into(),
+                before: Some(builder),
+                after: None,
+            },
+            other_role,
+        ),
+        (
+            Change::SetLimits { limits },
+            Effect::Limits {
+                before: Limits::default(),
+                after: limits,
+            },
+            (version, r#""version": 1, "limits": { "minutes": 10 },"#),
+        ),
+        (
+            Change::SetDescription {
+                text: "theirs".into(),
+            },
+            Effect::Description {
+                before: String::new(),
+                after: "theirs".into(),
+            },
+            (version, r#""version": 1, "description": "mine","#),
+        ),
+        (
+            Change::DeleteLink {
+                from: "build".into(),
+                on: Exit::Done,
+                to: "test".into(),
+            },
+            Effect::Link {
+                link: link("build", Exit::Done, "test"),
+                is_added: false,
+            },
+            // The same link once more: after the deletion it would still be there.
+            (
+                r#""links": ["#,
+                r#""links": [ { "from": "build", "on": "done", "to": "test" },"#,
+            ),
+        ),
+    ];
+    for (change, effect, edit) in cases {
+        let proposal = proposal(vec![delete("ask"), change.clone()]);
+        assert_eq!(proposal.items()[1].effects, [effect], "{change:?}");
+        proposal.apply(BASE, |_| None).unwrap();
+        assert_eq!(differs(&proposal, &with(BASE, &[edit])), 1, "{change:?}");
+    }
+}
+
+#[test]
+fn a_link_that_is_there_twice_cannot_be_deleted() {
+    let text = link_written_twice(BASE);
+    let change = Change::DeleteLink {
+        from: "build".into(),
+        on: Exit::Done,
+        to: "test".into(),
+    };
+    match Proposal::new(&text, vec![delete("ask"), change]) {
+        Err(misfit @ Misfit::Repeated { item: 1 }) => assert_eq!(
+            misfit.to_string(),
+            "change 2 would leave the link: the workflow has it more than once"
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// `text` with the link from `build` to `test` written a second time.
+fn link_written_twice(text: &str) -> String {
+    let text = with(
+        text,
+        &[(
+            r#""links": ["#,
+            r#""links": [ { "from": "build", "on": "done", "to": "test" },"#,
+        )],
+    );
+    let twice = link("build", Exit::Done, "test");
+    assert_eq!(
+        parse(&text).links.iter().filter(|l| **l == twice).count(),
+        2
+    );
+    text
 }
