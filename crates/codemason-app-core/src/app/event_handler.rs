@@ -1654,6 +1654,8 @@ impl App {
         // Every turn reports its start here, whoever sent it.
         self.session.turn_failed = false;
         self.session.turn_error = TurnError::None;
+        // Of an older turn: this one says that it failed after its start.
+        self.session.failed_message = None;
         self.session.spec_pause_line = None;
         if self.session.spec_pause == SpecPause::ByError {
             self.session.spec_pause = SpecPause::Paused;
@@ -1711,6 +1713,8 @@ impl App {
         // prepared. It ends no turn; the result of the compaction, which
         // `poll_compaction_result` takes, says what happens next.
         if message_id == "compaction" {
+            let failed = &mut self.session.failed_message;
+            failed.take_if(|id| id == message_id);
             self.session.force_new_message = true;
             return;
         }

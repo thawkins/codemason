@@ -1366,6 +1366,49 @@ async fn the_queue_waits_for_the_end_of_a_failed_turn_without_a_flag() {
     );
 }
 
+/// A compaction that fails, and a failed turn whose end never comes, say nothing
+/// of the turns after them: the error of the next one ends that, and the queue
+/// goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_older_failure_does_not_hold_the_queue_of_a_later_turn() {
+    for (failed, has_end, has_start) in [
+        ("compaction", true, true),
+        ("compaction", true, false),
+        ("lost", false, true),
+    ] {
+        let case = format!("{failed}, end: {has_end}, start: {has_start}");
+        let mut run = idle(Fault::AcpHangs).await;
+        let (session_id, message_id) = ("s".to_string(), failed.to_string());
+        let event = Event::TurnFailed {
+            session_id: session_id.clone(),
+            message_id: message_id.clone(),
+        };
+        run.app.handle_event(event).await;
+        report(&mut run, "no client").await;
+        if has_end {
+            let end = Event::MessageEnd {
+                session_id: session_id.clone(),
+                message_id,
+                reason: codemason_agent::event::FinishReason::Stop,
+            };
+            run.app.handle_event(end).await;
+        }
+        drop(turn_with_two_prompts(&mut run));
+        run.app.session.cancel_flag = None;
+        if has_start {
+            let start = Event::MessageStart {
+                session_id,
+                message_id: "old".to_string(),
+            };
+            run.app.handle_event(start).await;
+        }
+        report(&mut run, "HTTP 401").await;
+        poll(&mut run).await;
+        assert_eq!(queued(&run), ["later"], "{case}");
+        assert!(run.view().cancel_flag.is_some(), "{case}: Stop reaches it");
+    }
+}
+
 /// What is remembered of a turn without a flag ends with the start of the next
 /// one: the failed end of that one is its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
