@@ -34,7 +34,6 @@ use crate::app::helpers::{
     activity_log_db_path, is_cancellable, open_verified_alog, parse_alog_run_id_yes,
     parse_swarm_args, push_alog_expiries, short_id, short_run_id, short_session_id,
 };
-use crate::app::session_ops::NEXT_WAITS_FOR_SPEC;
 use crate::app::swarm_team_test::SWARM_TEST_GOAL;
 use crate::app::toolchain;
 use crate::text_utils::pluralize;
@@ -476,7 +475,7 @@ impl App {
             "From: /spec\n\n**Error:** invalid spec ID `{spec_id}` - use only ASCII letters, \
              digits, `-` and `_`."
         ));
-        self.status = format!("spec: invalid spec ID: {spec_id}");
+        self.status = crate::status_text::spec_invalid_id(spec_id);
     }
 
     /// Clear the active spec on the app and the session processor.
@@ -11158,7 +11157,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 "From: /queue next\n\n[i]  Only Auto-fix wake-ups are queued. They wait until the \
                  paused spec run goes on; your next prompt continues it.",
             );
-            self.status = NEXT_WAITS_FOR_SPEC.to_string();
+            self.status = crate::status_text::QUEUE_NEXT_WAITS_FOR_SPEC.to_string();
             return;
         };
         let text = self

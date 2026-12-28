@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use codemason_agent::event::Event;
 use codemason_app_core::app::{self, MessageOrigin, QueuedInput};
+use codemason_app_core::status_text;
 use codemason_types::Role;
 
 use crate::test_spec_impl_failed_turn::{Fault, Run};
@@ -226,9 +227,9 @@ async fn a_paused_run_changes_neither_the_state_nor_the_time_limit_of_autopilot(
         // Autopilot does not claim to be at work.
         let status = &run.app.status;
         let expected = if on {
-            "ready"
+            status_text::READY
         } else {
-            "autopilot: time limit reached"
+            status_text::AUTOPILOT_TIME_LIMIT
         };
         assert_eq!(status, expected, "limit: {limit}");
     }

@@ -270,6 +270,7 @@ async fn message_end_autopilot_stops_when_the_window_is_full() {
     let text = joined_text(&app);
     assert!(text.contains("Autopilot stopped"), "{text}");
     assert!(text.contains("context window is full"), "{text}");
+    assert_eq!(app.status, status_text::AUTOPILOT_WINDOW_FULL);
 }
 
 #[tokio::test]

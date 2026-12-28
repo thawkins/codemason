@@ -1858,7 +1858,7 @@ impl App {
                 self.session.autopilot_enabled = false;
                 self.session.autopilot_started_at = None;
                 self.session.autopilot_pending_continue = None;
-                self.status = "autopilot: context window is full".to_string();
+                self.status = crate::status_text::AUTOPILOT_WINDOW_FULL.to_string();
                 self.append_assistant_text(
                     " **Autopilot stopped** - the model's context window is full. Make room \
                      with `/compact`.",
@@ -5172,27 +5172,14 @@ impl App {
             .map(String::as_str)
             .filter(|id| !is(id, TaskStatus::Completed))
             .collect();
-        let at = if open.is_empty() {
-            String::new()
-        } else {
-            format!(" at **{}**", open.join(", "))
-        };
+        let paused = crate::status_text::spec_run_paused(&open);
         // The driver ends the run at a blocked task.
         let next = match open.iter().find(|id| is(id, TaskStatus::Blocked)) {
-            Some(id) => {
-                format!("**{id}** is marked as blocked, so the run stops after your next prompt.")
-            }
-            None => "Send a prompt to continue the run.".to_string(),
+            Some(id) => crate::status_text::spec_run_stops_at(id),
+            None => crate::status_text::SPEC_RUN_GOES_ON.to_string(),
         };
-        let why = match cause {
-            CutOff::StepLimit => "the turn reached its limit of steps",
-            CutOff::ReplyLength => "the reply was cut off",
-            CutOff::ContextWindow => "the model's context window is full",
-            CutOff::Blocked => "the reply was blocked or refused",
-        };
-        self.append_assistant_text(&format!(
-            "From: /spec impl\n\n[warn] Paused{at}: {why}. {next}"
-        ));
+        let why = crate::status_text::spec_run_cut_off(cause);
+        self.append_assistant_text(&format!("From: /spec impl\n\n{paused}{why}. {next}"));
     }
 
     /// Advance the running spec implementation to its next task.

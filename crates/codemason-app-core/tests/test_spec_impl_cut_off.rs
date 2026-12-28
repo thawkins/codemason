@@ -9,6 +9,9 @@ use std::panic::AssertUnwindSafe;
 
 use codemason_agent::event::{CutOff, Event, FinishReason};
 use codemason_app_core::session_map::Work;
+use codemason_app_core::status_text::{
+    SPEC_RUN_GOES_ON, spec_run_cut_off, spec_run_paused, spec_run_stops_at,
+};
 use codemason_types::Role;
 use futures::FutureExt;
 
@@ -30,12 +33,10 @@ const CUTS: [(Fault, &str); 12] = [
     (Fault::RemoteBlocked, BLOCKED),
     (Fault::AcpRefuses, BLOCKED),
 ];
-const STEPS: &str = "reached its limit of steps";
-const LENGTH: &str = "reply was cut off";
-const WINDOW: &str = "context window is full";
-const BLOCKED: &str = "reply was blocked or refused";
-/// What the transcript says when a prompt continues the run.
-const GO_ON: &str = "Send a prompt to continue the run.";
+const STEPS: &str = spec_run_cut_off(CutOff::StepLimit);
+const LENGTH: &str = spec_run_cut_off(CutOff::ReplyLength);
+const WINDOW: &str = spec_run_cut_off(CutOff::ContextWindow);
+const BLOCKED: &str = spec_run_cut_off(CutOff::Blocked);
 
 /// Runs `check` on each of `cases`, and reports every case that failed.
 async fn each<T: std::fmt::Debug>(cases: impl IntoIterator<Item = T>, check: impl AsyncFn(&T)) {
@@ -100,7 +101,7 @@ async fn pauses(fault: Fault, cause: &str) {
         let reports = reports(&run);
         assert_eq!(reports.len(), 1, "{case}: {reports:?}");
         let tasks = if parallel { "T-001, T-002" } else { "T-002" };
-        for part in [tasks, cause, "Send a prompt to continue the run."] {
+        for part in [tasks, cause, SPEC_RUN_GOES_ON] {
             assert!(reports[0].contains(part), "{case}: {part}: {reports:?}");
         }
         for other in [STEPS, LENGTH, WINDOW, BLOCKED] {
@@ -197,17 +198,18 @@ async fn a_blocked_reply_at_the_step_limit_names_one_cause() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_line_of_a_pause_goes_by_the_marks_of_the_agent() {
     let marks = [
-        ("completed", false, "Paused: ", true),
-        ("completed", true, "Paused at **T-001**: ", true),
-        ("blocked", false, "Paused at **T-002**: ", false),
-        ("blocked", true, "Paused at **T-001, T-002**: ", false),
-        ("in_progress", true, "Paused at **T-001, T-002**: ", true),
+        ("completed", false, &[][..], true),
+        ("completed", true, &["T-001"][..], true),
+        ("blocked", false, &["T-002"][..], false),
+        ("blocked", true, &["T-001", "T-002"][..], false),
+        ("in_progress", true, &["T-001", "T-002"][..], true),
     ];
     let cases = marks
         .into_iter()
         .flat_map(|mark| [false, true].map(|in_background| (mark, in_background)));
     each(cases, async |&(mark, in_background)| {
-        let (status, parallel, start, goes_on) = mark;
+        let (status, parallel, open, goes_on) = mark;
+        let start = spec_run_paused(open);
         let mut run = Box::pin(Run::new(Fault::Length, parallel)).await;
         run.dispatch();
         let marked = agent_marks(&run, status);
@@ -218,9 +220,13 @@ async fn the_line_of_a_pause_goes_by_the_marks_of_the_agent() {
         run.assert_paused(&marked, status);
         let reports = reports(&run);
         assert_eq!(reports.len(), 1, "{reports:?}");
-        assert!(reports[0].contains(start), "{start}: {reports:?}");
-        assert_eq!(reports[0].contains(GO_ON), goes_on, "{reports:?}");
-        let blocked = reports[0].contains("**T-002** is marked as blocked");
+        assert!(reports[0].contains(&start), "{start}: {reports:?}");
+        assert_eq!(
+            reports[0].contains(SPEC_RUN_GOES_ON),
+            goes_on,
+            "{reports:?}"
+        );
+        let blocked = reports[0].contains(&spec_run_stops_at("T-002"));
         assert_eq!(blocked, !goes_on, "{reports:?}");
     })
     .await;
@@ -237,7 +243,8 @@ async fn a_pause_whose_spec_cannot_be_read_names_every_task() {
     run.settle().await;
     let paused = reports(&run);
     assert_eq!(paused.len(), 1, "{paused:?}");
-    for part in ["Paused at **T-001, T-002**: ", LENGTH, GO_ON] {
+    let start = spec_run_paused(&["T-001", "T-002"]);
+    for part in [start.as_str(), LENGTH, SPEC_RUN_GOES_ON] {
         assert!(paused[0].contains(part), "{part}: {paused:?}");
     }
     assert!(run.view().spec_impl_state.is_some(), "the run stays");

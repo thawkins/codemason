@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 
 use codemason_agent::event::{Event, RequestIdentity};
 use codemason_app_core::app::{ConfiguredProvider, MessageOrigin, ProviderSource, QueuedInput};
+use codemason_app_core::status_text;
 use codemason_types::Role;
 
 use crate::test_session_map::{bind, watch};
@@ -289,7 +290,7 @@ async fn next_does_not_send_a_waiting_wake_up() {
         let mut run = Box::pin(paused_with_two(Fault::Client)).await;
         next(&mut run, by_menu).await;
         let status = run.app.status.clone();
-        if !sent(&run).is_empty() || !status.contains("paused spec run") {
+        if !sent(&run).is_empty() || status != status_text::QUEUE_NEXT_WAITS_FOR_SPEC {
             wrong.push(format!("menu: {by_menu}: {:?}, {status}", sent(&run)));
         }
         queue_prompt(&mut run, "go on");
@@ -447,7 +448,7 @@ async fn next_does_not_stop_a_spec_turn_for_a_wake_up() {
         let flag = run.view().cancel_flag.as_ref().expect("a turn runs");
         let stopped = flag.load(Ordering::Relaxed);
         let pending = run.view().queue_next_pending;
-        let says = run.app.status.contains("only Auto-fix wake-ups");
+        let says = run.app.status == status_text::QUEUE_NEXT_KEEPS_SPEC_TURN;
         if stopped != stops || pending != stops || says == stops {
             wrong.push(format!(
                 "run: {runs}, prompt: {prompt}: stopped: {stopped}, pending: {pending}, {}",

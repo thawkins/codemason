@@ -51,14 +51,6 @@ use crate::app::wrap_it::branch_is_protected;
 /// request.
 pub const PERMISSION_ANSWER_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// The status when `Next` finds only entries that wait for the spec run.
-pub(super) const NEXT_WAITS_FOR_SPEC: &str =
-    "queue: Auto-fix waits until the paused spec run goes on";
-
-/// What `Next` says when it leaves a turn of a `/spec impl` run alone.
-const NEXT_KEEPS_SPEC_TURN: &str =
-    "queue: only Auto-fix wake-ups are waiting - the spec run goes on";
-
 /// The answer published when the user declines to answer a question (spec
 /// `userquestion` FR-011).
 ///
@@ -4374,7 +4366,7 @@ impl App {
             && self.session.spec_impl_state.is_some()
             && queue.all(|entry| entry.origin == MessageOrigin::Autofix)
         {
-            self.status = NEXT_KEEPS_SPEC_TURN.to_string();
+            self.status = crate::status_text::QUEUE_NEXT_KEEPS_SPEC_TURN.to_string();
             self.close_queue_menu();
             return;
         }
@@ -4397,7 +4389,7 @@ impl App {
             // shared asynchronous path (FR-024, NFR-006). The same pending flag
             // drives it so the editable draft is preserved (FR-031).
             let Some(next) = self.session.next_queued() else {
-                self.status = NEXT_WAITS_FOR_SPEC.to_string();
+                self.status = crate::status_text::QUEUE_NEXT_WAITS_FOR_SPEC.to_string();
                 self.close_queue_menu();
                 return;
             };
