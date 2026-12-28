@@ -1708,10 +1708,8 @@ pub(crate) fn handle_provider_setup_key(app: &mut App, key: KeyInput) {
             selected,
         } => on_select_thinking_level(app, key, provider_id, provider_name, model, selected),
         ProviderSetupStep::Done { .. } => {
-            // Any key closes the done screen and triggers a health check
-            app.provider_setup = None;
-            app.clear_review_model_pick();
-            app.check_provider_health();
+            // Any key closes the done screen
+            app.close_provider_done();
         }
         ProviderSetupStep::SelectAgent { agents, selected } => {
             on_select_agent(app, key, agents, selected)

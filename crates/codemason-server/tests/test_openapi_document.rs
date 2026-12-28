@@ -472,3 +472,13 @@ fn test_document_describes_the_research_types() {
     let export = doc["paths"]["/research/{name}/export"]["get"]["parameters"].to_string();
     assert!(export.contains("\"update\""), "{export}");
 }
+
+/// A client that reads the report of a sub-agent can tell a cut off one.
+#[test]
+fn test_document_describes_the_report_status_of_a_task() {
+    let doc = openapi::document();
+    let status = &doc["components"]["schemas"]["Task"]["properties"]["report_status"];
+    let all = serde_json::json!(["complete", "continued", "truncated"]);
+    assert_eq!(status["enum"], all);
+    assert!(status["description"].is_string(), "{status}");
+}

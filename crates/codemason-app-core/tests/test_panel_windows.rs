@@ -213,6 +213,8 @@ fn every_panel_has_a_window_action() {
         ("window.log", "Move Log to Own Window"),
         ("window.tasks", "Move Tasks to Own Window"),
         ("window.memory", "Move Memory to Own Window"),
+        ("window.session_map", "Move Session Map to Own Window"),
+        ("view.session_map", "Show Session Map"),
         ("window.bring_back", "Bring All Tabs Back"),
     ] {
         let spec = action(id).unwrap_or_else(|| panic!("no action {id}"));

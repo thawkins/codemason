@@ -20,6 +20,7 @@ use futures::FutureExt;
 use crate::app::blueprints::{self};
 
 use crate::research_adapter::CodemasonCompleter;
+use codemason_agent::OneShotReply;
 
 // State types from app/state.rs
 use crate::app::state::{
@@ -108,7 +109,13 @@ impl codemason_tools_extended::archdoc::GovCreateStages for TuiGovCreateStages {
         // FR-007 fallback: an unparseable model output degrades to the
         // deterministic mechanical structure - extraction never aborts a
         // non-empty corpus.
-        Ok(parse_architecture_response(&response).unwrap_or_else(|| fallback_structure(corpus)))
+        // The same for one that was cut off, which can parse and lack parts.
+        let parsed = response
+            .into_complete()
+            .inspect_err(|e| tracing::warn!(error = %e, "govcreate: using the fallback structure"))
+            .ok()
+            .and_then(|text| parse_architecture_response(&text));
+        Ok(parsed.unwrap_or_else(|| fallback_structure(corpus)))
     }
 
     async fn author(
@@ -132,6 +139,7 @@ impl codemason_tools_extended::archdoc::GovCreateStages for TuiGovCreateStages {
             .completer
             .complete("You are an expert specification writer.", &prompt)
             .await
+            .and_then(OneShotReply::into_complete)
             .map_err(|e| GovCreateRunError::Author(e.to_string()))?;
 
         // The prompt asks for the three files in one response; the runner
@@ -467,7 +475,7 @@ impl App {
             "From: /spec\n\n**Error:** invalid spec ID `{spec_id}` - use only ASCII letters, \
              digits, `-` and `_`."
         ));
-        self.status = format!("spec: invalid spec ID: {spec_id}");
+        self.status = crate::status_text::spec_invalid_id(spec_id);
     }
 
     /// Clear the active spec on the app and the session processor.
@@ -4660,16 +4668,15 @@ Be concise but comprehensive. This will be injected into future agent sessions a
                 self.session.is_processing = true;
                 self.status = crate::status_text::INIT_ANALYSING.to_string();
 
-                let event_bus = self.event_bus.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = processor.process_message(&sid, &task, &agent, flag).await {
-                        tracing::warn!(error = %e, "init: analysis failed");
-                        event_bus.publish(codemason_agent::event::Event::AgentError {
-                            session_id: sid,
-                            error: format!("init analysis failed: {e}"),
-                        });
-                    }
-                });
+                tokio::spawn(crate::app::command_turn::run_command_turn(
+                    processor,
+                    self.event_bus.clone(),
+                    sid,
+                    task,
+                    agent,
+                    flag,
+                    "init analysis",
+                ));
             }
         }
         std::ops::ControlFlow::Continue(())
@@ -10185,8 +10192,11 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         let flag = Arc::new(AtomicBool::new(false));
         self.session.cancel_flag = Some(flag.clone());
         let working_dir = self.cwd_path.clone();
+        let event_bus = self.event_bus.clone();
+        let forked = skill.is_forked();
+        let fork_flag = forked.then(|| flag.clone());
 
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             match codemason_agent::skill::invoke::invoke_skill(
                 &skill,
                 &args_owned,
@@ -10231,24 +10241,40 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     } else {
                         let message =
                             codemason_agent::skill::invoke::format_skill_message(&invocation);
-                        if let Err(e) = processor
-                            .process_message(&sid, &message, &agent, flag)
-                            .await
-                        {
-                            tracing::debug!(
-                                error = %e,
-                                "Failed to process skill message"
-                            );
-                        }
+                        crate::app::command_turn::run_command_turn(
+                            processor,
+                            event_bus,
+                            sid,
+                            message,
+                            Arc::unwrap_or_clone(agent),
+                            flag,
+                            "skill",
+                        )
+                        .await;
                     }
                 }
                 Err(e) => {
                     // A skill the user asked for did not run: that is a visible
                     // failure, not debug detail.
                     tracing::warn!(error = %e, "Failed to invoke skill");
+                    // No turn starts, so this is what lets the queue go on. A
+                    // forked skill also ends with its task, whichever is seen
+                    // first. A `MessageStart` would hide that it has ended.
+                    let error = format!("skill failed: {e}");
+                    if forked {
+                        event_bus.publish(codemason_agent::event::Event::AgentError {
+                            session_id: sid,
+                            error,
+                        });
+                    } else {
+                        crate::app::command_turn::fail_unstarted_turn(&event_bus, sid, error);
+                    }
                 }
             }
         });
+        if let Some(flag) = fork_flag {
+            self.session.forked_skill = Some((task, flag));
+        }
         true
     }
 
@@ -11143,10 +11169,18 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             self.status = crate::status_text::QUEUE_NEXT_DEFERRED.to_string();
             return;
         }
+        let Some(next) = self.session.next_queued() else {
+            self.append_assistant_text(
+                "From: /queue next\n\n[i]  Only Auto-fix wake-ups are queued. They wait until the \
+                 paused spec run goes on; your next prompt continues it.",
+            );
+            self.status = crate::status_text::QUEUE_NEXT_WAITS_FOR_SPEC.to_string();
+            return;
+        };
         let text = self
             .session
             .input_queue
-            .front()
+            .get(next)
             .map(|e| crate::app::helpers::truncate_to_char_boundary(&e.text, 120))
             .unwrap_or_default();
         self.advance_input_queue().await;

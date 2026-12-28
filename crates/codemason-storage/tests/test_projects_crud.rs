@@ -223,6 +223,34 @@ fn test_projects_crud_grouped_list_includes_empty_projects() {
 }
 
 #[test]
+fn test_projects_crud_grouped_list_marks_a_session_without_a_project() {
+    let dir = crate::test_temp_dir().expect("scratch dir");
+    let path = dir.path().join("orphan.db");
+    let storage = Storage::open(&path).expect("storage");
+    storage.create_session("kept", "/work/kept").expect("kept");
+    storage.create_session("lost", "/work/lost").expect("lost");
+    let peer = rusqlite::Connection::open(&path).expect("peer");
+    peer.pragma_update(None, "foreign_keys", false)
+        .expect("pragma");
+    let removed = peer
+        .execute("DELETE FROM projects WHERE worktree = '/work/lost'", [])
+        .expect("delete the record");
+    assert_eq!(removed, 1);
+
+    let mut shape: Vec<(String, bool)> = storage
+        .list_sessions_grouped()
+        .expect("grouped")
+        .into_iter()
+        .map(|g| (g.project.name, g.orphan))
+        .collect();
+    shape.sort();
+    assert_eq!(
+        shape,
+        [("kept".to_string(), false), ("lost".to_string(), true)]
+    );
+}
+
+#[test]
 fn test_projects_crud_archive_refuses_live_sessions_and_ensure_restores() {
     let storage = Storage::open_in_memory().expect("storage");
     storage.create_session("s", "/nonexistent/app").expect("s");

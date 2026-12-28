@@ -6,7 +6,7 @@ use codemason_config::CompactionConfig;
 fn test_compaction_config_default() {
     let config = CompactionConfig::default();
     assert!(config.auto);
-    assert_eq!(config.threshold, Some(0.7));
+    assert_eq!(config.threshold, Some(0.4));
     assert!((config.buffer - 0.10).abs() < f64::EPSILON);
     assert_eq!(config.keep.tokens, Some(0.20));
     assert!((config.keep_fraction() - 0.20).abs() < f64::EPSILON);
@@ -24,7 +24,7 @@ fn test_compaction_config_serde_roundtrip() {
     let json = serde_json::to_string(&config).unwrap();
     let deserialized: CompactionConfig = serde_json::from_str(&json).unwrap();
     assert!(deserialized.auto);
-    assert_eq!(deserialized.threshold, Some(0.7));
+    assert_eq!(deserialized.threshold, Some(0.4));
     assert!((deserialized.buffer - 0.10).abs() < f64::EPSILON);
     assert_eq!(deserialized.keep.tokens, Some(0.20));
 }

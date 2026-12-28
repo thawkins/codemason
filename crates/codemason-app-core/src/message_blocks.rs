@@ -476,7 +476,7 @@ pub enum TranscriptBlock {
 }
 
 /// Where one task of a spec run stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SpecTaskState {
     /// The task finished.
     Done,
@@ -533,7 +533,7 @@ pub const SPEC_HALTED_NOTE: &str = "paused - /resume to continue";
 pub const SPEC_CONVERGE_HINT: &str = "next: /spec converge checks the code against the spec";
 
 /// One task row of a spec run's progress card.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SpecTaskRow {
     /// The task's id, e.g. `T-003`.
     pub id: String,

@@ -11,6 +11,7 @@ use anyhow::{Result, bail};
 use codemason_llm::ProviderRegistry;
 use codemason_llm::llm::{ChatContent, ChatMessage, ChatRequest, StreamEvent};
 use codemason_storage::Storage;
+use codemason_types::event::FinishReason;
 use futures::StreamExt;
 use tracing::warn;
 use uuid::Uuid;
@@ -73,8 +74,67 @@ async fn resolve_api_key(provider_id: &str, storage: Option<&Arc<Storage>>) -> R
     )
 }
 
+/// The reply of a one-shot call and how it ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OneShotReply {
+    /// The text that came.
+    pub text: String,
+    /// Why the reply ended.
+    pub finish: FinishReason,
+}
+
+impl OneShotReply {
+    /// Whether the reply was cut off, so that `text` is not all of it.
+    #[must_use]
+    pub const fn is_cut_off(&self) -> bool {
+        self.finish.cut_off().is_some()
+    }
+
+    /// The text of a reply that is complete.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error that says so when the reply was cut off.
+    pub fn into_complete(self) -> Result<String> {
+        if self.is_cut_off() {
+            bail!("the reply of the model was cut off ({})", self.finish);
+        }
+        Ok(self.text)
+    }
+}
+
+/// [`send_one_shot_reply`] for a caller that has no use for a part of a reply.
+///
+/// # Arguments
+///
+/// The ones of [`send_one_shot_reply`].
+///
+/// # Errors
+///
+/// As [`send_one_shot_reply`], and when the reply was cut off.
+pub async fn send_one_shot(
+    provider_registry: Arc<ProviderRegistry>,
+    storage: Option<Arc<Storage>>,
+    model_ref: ModelRef,
+    system: Option<String>,
+    prompt: String,
+    max_tokens: Option<u32>,
+) -> Result<String> {
+    send_one_shot_reply(
+        provider_registry,
+        storage,
+        model_ref,
+        system,
+        prompt,
+        max_tokens,
+    )
+    .await?
+    .into_complete()
+}
+
 /// Send a single user prompt to the model described by `model_ref` and return
-/// the complete response text.
+/// its reply. A reply that was cut off is returned too: the caller decides
+/// what the part that came is good for.
 ///
 /// The call is bounded by a hard 5-minute wall-clock timeout to satisfy
 /// NFR-001. Streaming responses are collected into a single string; only
@@ -94,14 +154,14 @@ async fn resolve_api_key(provider_id: &str, storage: Option<&Arc<Storage>>) -> R
 ///
 /// Returns an error if the provider/model is unknown, no API key is found, the
 /// client cannot be created, or the stream emits an error / times out.
-pub async fn send_one_shot(
+pub async fn send_one_shot_reply(
     provider_registry: Arc<ProviderRegistry>,
     storage: Option<Arc<Storage>>,
     model_ref: ModelRef,
     system: Option<String>,
     prompt: String,
     max_tokens: Option<u32>,
-) -> Result<String> {
+) -> Result<OneShotReply> {
     let provider = provider_registry
         .get(&model_ref.provider_id)
         .ok_or_else(|| anyhow::anyhow!("Provider '{}' not found", model_ref.provider_id))?;
@@ -157,10 +217,11 @@ pub async fn send_one_shot(
     let overall_timeout = std::time::Duration::from_mins(5);
     let response_fut = async {
         let mut stream = client.chat(request).await?;
-        let mut chunks = Vec::new();
+        let mut text = String::new();
+        let mut finish = FinishReason::Stop;
         while let Some(event) = stream.next().await {
             match event {
-                StreamEvent::TextDelta { text } => chunks.push(text),
+                StreamEvent::TextDelta { text: delta } => text.push_str(&delta),
                 StreamEvent::Error { message } => {
                     bail!("LLM stream error: {message}")
                 }
@@ -177,7 +238,10 @@ pub async fn send_one_shot(
                 | StreamEvent::ReasoningDelta { .. }
                 | StreamEvent::ReasoningEnd
                 | StreamEvent::ReasoningSignature { .. } => {}
-                StreamEvent::Finish { .. } => break,
+                StreamEvent::Finish { reason } => {
+                    finish = reason;
+                    break;
+                }
                 other => {
                     // Only the variant name is logged: `StreamEvent` carries
                     // model output (a tool-call argument fragment), and a
@@ -195,7 +259,7 @@ pub async fn send_one_shot(
                 }
             }
         }
-        Ok(chunks.join(""))
+        Ok(OneShotReply { text, finish })
     };
 
     match tokio::time::timeout(overall_timeout, response_fut).await {

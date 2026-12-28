@@ -298,6 +298,8 @@ impl App {
                 ) {
                     self.forget_workflow_run(&report.run.run_session_id);
                 }
+                // Nor do they tell the session map, which has the run as waiting.
+                self.read_waiting_runs();
                 (
                     format!(
                         "{done} {step}. The decision is stored for the process that runs \
@@ -533,6 +535,7 @@ impl App {
         message: Option<&str>,
     ) {
         self.read_workflow_runs_again();
+        self.read_waiting_runs();
         let viewer = self.workflow_viewer(run_session, session_id).to_string();
         let run = render::short_run_id(run_id);
         if let Some(step) = step {

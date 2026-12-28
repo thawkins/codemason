@@ -5,4 +5,4 @@
 //! session: creation, message streaming, tool calls, permission gates,
 //! agent switches, errors, and token usage.
 
-pub use codemason_types::event::{Event, EventBus, FinishReason, RequestIdentity};
+pub use codemason_types::event::{CutOff, Event, EventBus, FinishReason, RequestIdentity};

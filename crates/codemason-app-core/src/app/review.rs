@@ -175,6 +175,14 @@ impl App {
         self.review_model_pick_result = None;
     }
 
+    /// Close the last step of the provider setup, which says what was configured,
+    /// and check whether that provider answers. Call it only while that step is open.
+    pub fn close_provider_done(&mut self) {
+        self.provider_setup = None;
+        self.clear_review_model_pick();
+        self.check_provider_health();
+    }
+
     /// The configured models a review can run on, as `provider/model`,
     /// sorted and deduplicated.
     fn review_model_choices(&self) -> Vec<String> {

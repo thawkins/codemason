@@ -43,6 +43,9 @@ pub fn install() {
         if codemason_types::panic_guard::is_active() {
             return;
         }
+        // An X display that went away can reach us as a panic of the window toolkit.
+        // The GUI knows that apart from a real panic; it then ends the process itself.
+        codemason_gui::display_loss::end_if_lost();
         // Always write the log file first, then chain to the default hook.
         write_panic_log(info);
         default_hook(info);

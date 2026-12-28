@@ -252,7 +252,7 @@ spawned tool task; `ToolCallBatch` at step end) -> `MessageEnd`.
 |---|---|---|
 | 1 | Model answers without tool calls | `GoalAchieved` (plain turns simply return the message) |
 | 2 | `/loop` verification gate passes | `GoalAchieved` with the verify label |
-| 3 | Step budget exhausted | `AgentError "Reached maximum steps (N)"`; default ceiling 1024 (agent override) / `--maxsteps` cap |
+| 3 | Step budget exhausted | `AgentError "Reached maximum steps (N)"`, and the turn is recorded as cut off (`truncation`); default ceiling 1024 (agent override) / `--maxsteps` cap |
 | 4 | `/loop` token cost budget exhausted | `BudgetExhausted`, fired before the next request |
 | 5 | User cancel | `FinishReason::Cancelled`, partial message persisted |
 | 6 | Human interrupt (`Esc` during a `/loop` run) | `HumanIntervention` -> status `interrupted`; takes precedence over budget at safe points |
@@ -328,7 +328,7 @@ Validation: both timeouts >= 5; `initial_response_timeout_secs >= timeout_secs`.
 | Key | Type | Default | Behaviour |
 |---|---|---|---|
 | `compaction.auto` | `bool` | `true` | Auto-compact before a send when the trigger fires (once per turn). |
-| `compaction.threshold` | `f32` | `0.7` | Fraction of context window that triggers compaction. |
+| `compaction.threshold` | `f32` | `0.4` | Fraction of context window that triggers compaction. Where a compaction cannot get at least 5 % of the window below it, the next one waits until the request has grown by 20 % of the window. |
 | `compaction.buffer` | `f32` | `0.10` | Headroom kept after compaction. |
 | `compaction.keep.tokens` | `f32` | `0.20` | Fraction of recent tokens kept verbatim after compaction. |
 
@@ -405,7 +405,7 @@ loop at its safe points. It does not change how a plain per-turn turn runs.
 | `POST /sessions/{id}/abort` | Aborts the running loop. |
 | `POST /sessions/{id}/permission/{req_id}` | Body `{"decision": "allow"\|"always"\|"deny"}`. |
 | `GET /events` | SSE event stream (`MessageStart`, `ModelResponse`, `ToolCallEnd`, ...). |
-| `POST /sessions/{id}/tasks` | Spawn a sub-agent (`agent`, `task`, `background?`, `model?`). |
+| `POST /sessions/{id}/tasks` | Spawn a sub-agent (`agent`, `task`, `background?`, `model?`). Its `report_status` is `complete`, `continued` or `truncated` (`result` is only a part), and says something only once `status` is `completed`. |
 
 ### Keyboard shortcuts
 

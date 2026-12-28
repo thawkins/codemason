@@ -5,6 +5,7 @@
 //! [`crate::keys`] for the router and [`crate::dialogs`].
 
 use codemason_app_core::input_event::Key;
+use codemason_app_core::sessions_sidebar_state;
 
 use super::Shell;
 use crate::dialogs::which_key::WHICH_KEY_DELAY;
@@ -105,8 +106,11 @@ impl Shell {
             Focus::Elsewhere
         };
         self.waiting_for_tab = ctx.input_mut(|input| {
-            self.keys
-                .split_after(input, focus, &["view.transcript", "view.workflow"])
+            self.keys.split_after(
+                input,
+                focus,
+                &["view.transcript", "view.workflow", "view.session_map"],
+            )
         });
         if !self.waiting_for_tab.is_empty() {
             ctx.request_repaint();
@@ -160,6 +164,18 @@ impl Shell {
     ///
     /// Where the keyboard of the window is.
     pub(super) fn prepare_prompt(&mut self, ctx: &egui::Context) -> Focus {
+        // Any key closes this dialog, and text is meant for the prompt behind it. The
+        // text waits for a frame, so that a question which comes up now is seen first:
+        // what waits is dropped for a dialog. Without attached sources no key acts.
+        if self.sources.is_some()
+            && dialogs::provider::closes_on_any_key(&self.app)
+            && ctx.input(|i| crate::keys::starts_with_text(&i.events))
+        {
+            self.app.close_provider_done();
+            // The session list would take the text for its own keys.
+            sessions_sidebar_state::unfocus(&mut self.app);
+            return self.prompt.defer_typed(ctx);
+        }
         // An image pasted with Ctrl+V/Cmd+V is staged as Alt+V stages one.
         clipboard::attach_pasted_images(ctx, &mut self.app);
         self.queue_dropped_files(ctx);

@@ -827,7 +827,7 @@ async fn count_auto_compactions(replies: Vec<ScriptedReply>) -> Result<usize> {
 /// Auto-compaction re-arms within a turn once the provider's first report
 /// after a compaction confirms usage is back under the threshold, so a
 /// tool-heavy turn that fills up again compacts again. The scripted model has
-/// a 128k window; the default 70% threshold is 89.6k.
+/// a 128k window; the default 40% threshold is 51.2k.
 #[tokio::test]
 async fn test_pre_send_compaction_rearms_within_one_turn() -> Result<()> {
     let auto_compactions = count_auto_compactions(vec![

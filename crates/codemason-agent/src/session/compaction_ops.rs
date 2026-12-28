@@ -22,9 +22,10 @@ use tracing::info;
 use std::sync::Arc;
 
 use crate::agent::{AgentInfo, AgentMode, ModelRef};
-use crate::compaction::CompactionOutcome;
+use crate::compaction::{CompactionOutcome, estimate_text_tokens, estimate_tool_tokens};
 use crate::message::Role;
 use crate::session::processor::SessionProcessor;
+use crate::tool::alias_table::AliasTable;
 
 impl SessionProcessor {
     /// Compact a session's history via the dedicated compaction runner.
@@ -158,13 +159,22 @@ impl SessionProcessor {
             bail!("compaction cancelled");
         }
 
+        self.measure_fixed_tokens(session_id, model_ref).await;
+        // What is kept goes to the session's model, so it takes a share of that
+        // window. The runner takes it of the window of the model that it asks.
+        let own_window = self.resolve_context_window(model_ref).await;
+        let mut fitted = self.fitted_compaction(session_id, &cfg.compaction, own_window);
+        if context_window > 0 && context_window != own_window {
+            let kept_tokens = fitted.keep_fraction() * own_window as f64;
+            fitted.keep.tokens = Some(kept_tokens / context_window as f64);
+        }
         let outcome = crate::compaction::compact(
             session_id,
             messages,
             &effective_model_ref.model_id,
             context_window,
-            0,
-            &cfg.compaction,
+            self.resolve_max_output(&effective_model_ref).await,
+            &fitted,
             previous_summary.as_deref(),
             &compaction_client,
             &self.event_bus,
@@ -203,7 +213,7 @@ impl SessionProcessor {
         // describe the pre-compaction request, so leaving them cached would
         // make the next turn's pre-send check fire another automatic
         // compaction on the history just compacted.
-        self.persist_reported_input_tokens(session_id, 0, None);
+        self.note_compaction(session_id, outcome.compressed_tokens);
         let outcome = CompactionOutcome {
             new_messages,
             compaction_message,
@@ -238,6 +248,55 @@ impl SessionProcessor {
         // FR-016).
         self.reset_epoch(session_id, crate::tool::lazy_load::EpochReason::Compaction);
         Ok(outcome)
+    }
+
+    /// Measure the system prompt and the tool definitions of a session that has
+    /// sent no request since the program started, so that the kept tail fits
+    /// beside them. They are those of the default agent with all tools: the
+    /// session does not store its agent, and its next request corrects the size.
+    async fn measure_fixed_tokens(&self, session_id: &str, model_ref: &ModelRef) {
+        let state = self.session_manager.session_state_cache(session_id);
+        let known = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .fixed_tokens();
+        if known > 0 {
+            return;
+        }
+        let Ok(Some(session)) = self.session_manager.get_session(session_id) else {
+            return;
+        };
+        let config = self.load_config_for(&session.directory);
+        let agents = crate::agent::builtin_agents();
+        let agent = agents.iter().find(|a| a.name == config.default_agent);
+        let Some(agent) = agent.or(agents.first()) else {
+            return;
+        };
+        let aliases = AliasTable::default();
+        let prompt = self
+            .collect_turn_prompt(
+                session_id,
+                agent,
+                model_ref,
+                &config,
+                &session.directory,
+                None,
+                &aliases,
+            )
+            .await;
+        let prompt = match prompt {
+            Ok(prompt) => prompt.render(&std::collections::HashSet::new()),
+            Err(e) => {
+                tracing::debug!(session_id, error = %e, "system prompt not measured");
+                return;
+            }
+        };
+        let tools = self.tool_registry_for(&session.directory).definitions();
+        let fixed = estimate_text_tokens(&prompt) + estimate_tool_tokens(&tools);
+        state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .assume_fixed_tokens(fixed);
     }
 
     /// Replace a session's stored history with `messages`, a compaction's

@@ -92,6 +92,19 @@ pub struct WorkflowRunHead {
     pub has_waiting_step: bool,
 }
 
+/// A run with an approval that nobody has decided yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingWorkflowRun {
+    /// Unique run id.
+    pub id: String,
+    /// The run's own session, parent of the step sessions.
+    pub run_session_id: String,
+    /// Session the run was started from, if any.
+    pub starter_session_id: Option<String>,
+    /// Since when the approval waits that has waited longest.
+    pub waiting_since_ms: i64,
+}
+
 /// Where a workflow run stands.
 ///
 /// A run whose owner died still reads [`Self::Running`]; its old heartbeat is
@@ -743,6 +756,33 @@ impl Storage {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let rows = stmt
             .query_map(params![folder, limit], head_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Every run with an approval that nobody has decided yet, once, the longest
+    /// wait first. A run that ends has none left.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn waiting_workflow_runs(&self) -> Result<Vec<WaitingWorkflowRun>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT r.id, r.run_session_id, r.starter_session_id, \
+             MIN(s.started_ms) AS waiting_since_ms \
+             FROM workflow_steps s JOIN workflow_runs r ON r.id = s.run_id \
+             WHERE s.status = 'waiting' GROUP BY r.id ORDER BY waiting_since_ms, r.id",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(WaitingWorkflowRun {
+                    id: row.get("id")?,
+                    run_session_id: row.get("run_session_id")?,
+                    starter_session_id: row.get("starter_session_id")?,
+                    waiting_since_ms: row.get("waiting_since_ms")?,
+                })
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }

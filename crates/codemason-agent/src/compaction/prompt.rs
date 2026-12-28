@@ -82,8 +82,9 @@ Rules:
 /// * `previous_summary` - an existing compaction summary, if any.
 /// * `context` - one or more context strings (typically the serialised recent
 ///   turns plus the head of the conversation to summarise).
+/// * `max_tokens` - the length that the summary is asked to stay under.
 #[must_use]
-pub fn build_prompt(previous_summary: Option<&str>, context: &[&str]) -> String {
+pub fn build_prompt(previous_summary: Option<&str>, context: &[&str], max_tokens: usize) -> String {
     // PERF-038: assemble into one pre-sized buffer instead of building a
     // `Vec<String>` of clones and joining it (two full copies of the whole
     // prompt). `build_prompt` runs once per compaction, on the largest prompt
@@ -105,6 +106,9 @@ pub fn build_prompt(previous_summary: Option<&str>, context: &[&str]) -> String 
     }
     out.push_str("\n\n");
     out.push_str(SUMMARY_TEMPLATE);
+    out.push_str(&format!(
+        "\n- Keep the whole summary under {max_tokens} tokens."
+    ));
     for ctx in context {
         out.push_str("\n\n");
         out.push_str(ctx);

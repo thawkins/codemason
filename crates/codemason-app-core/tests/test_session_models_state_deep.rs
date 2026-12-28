@@ -19,12 +19,15 @@
 
 use crate::term_events::CrosstermAppExt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 
 use codemason_agent::event::Event;
+use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
 use codemason_agent::message::Message;
+use codemason_agent::provider::{ModelInfo, Provider};
 use codemason_agent::team::{MemberStatus, TeamConfig, TeamMember};
 use codemason_app_core::app::App;
 use codemason_app_core::app::{
@@ -36,6 +39,7 @@ use codemason_app_core::input_field::InputField;
 use codemason_app_core::status_text;
 use codemason_codeindex::CodeIndex;
 use codemason_codeindex::types::{CodeIndexConfig, ScanConfig};
+use codemason_config::{Capabilities, Cost};
 use codemason_connectors::{CatalogueBrowser, ConnectorSession, store_and_config};
 use codemason_plugins::{StoreEntry, StoreKind};
 
@@ -335,7 +339,7 @@ async fn auto_compact_not_triggered_below_the_threshold() {
     app.session
         .messages
         .push(Message::user_text("slash-support", "earlier turn"));
-    // A 200k window with 40k reported usage: 20%, far under the 70% default.
+    // A 200k window with 40k reported usage: 20%, under the 40% default.
     app.session.selected_model_ctx_window = Some(200_000);
     app.session.last_input_tokens = 40_000;
 
@@ -345,6 +349,40 @@ async fn auto_compact_not_triggered_below_the_threshold() {
         app.session.pending_send_after_compact.is_none(),
         "20% usage must be sent without compacting"
     );
+}
+
+/// A compaction that left the request over the limit is not repeated before
+/// the next prompt, but once the request has grown by a fifth of the window.
+#[tokio::test]
+async fn auto_compact_waits_when_the_last_one_could_not_help() {
+    for (reported, deferred) in [(119_000, false), (131_000, true)] {
+        let (_g, _e, _t, mut app) = isolated_app();
+        configure_provider(&mut app, "ollama", "ollama/qwen3:latest");
+        app.session
+            .messages
+            .push(Message::user_text("slash-support", "earlier turn"));
+        app.session.selected_model_ctx_window = Some(200_000);
+        app.session.last_input_tokens = reported;
+        let id = app.session.session_id.clone().expect("session");
+        let state = app
+            .session_processor
+            .session_manager
+            .session_state_cache(&id);
+        {
+            let mut state = state.lock().expect("state");
+            state.note_compaction(40_000);
+            state.note_request(200_000, 50_000);
+            state.set_reported_input_tokens(90_000, None);
+        }
+
+        type_and_enter(&mut app, "next turn").await;
+
+        assert_eq!(
+            app.session.pending_send_after_compact.is_some(),
+            deferred,
+            "{reported} tokens, 90,000 after the last compaction"
+        );
+    }
 }
 
 /// `compaction.auto: false` disables the automatic pre-send path entirely; the
@@ -414,6 +452,153 @@ async fn a_prompt_comes_back_once_when_its_compaction_has_no_client() {
         "{}",
         app.status
     );
+}
+
+/// A model whose summaries are always longer than their limit, and whose other
+/// replies are whole.
+#[derive(Clone, Default)]
+struct WordyModel {
+    summaries: Arc<AtomicUsize>,
+    replies: Arc<AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl LlmClient for WordyModel {
+    async fn chat(
+        &self,
+        request: ChatRequest,
+    ) -> anyhow::Result<std::pin::Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
+        let (calls, reason) = if request.tools.is_empty() {
+            (&self.summaries, LlmFinishReason::Length)
+        } else {
+            (&self.replies, LlmFinishReason::Stop)
+        };
+        calls.fetch_add(1, Ordering::SeqCst);
+        let size = codemason_agent::compaction::estimate_chat_request_tokens(&request);
+        Ok(Box::pin(futures::stream::iter([
+            StreamEvent::TextDelta {
+                text: "words".to_string(),
+            },
+            StreamEvent::Usage {
+                input_tokens: size as u64,
+                output_tokens: 5,
+            },
+            StreamEvent::Finish { reason },
+        ])))
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for WordyModel {
+    fn id(&self) -> &'static str {
+        "router"
+    }
+    fn name(&self) -> &'static str {
+        "Wordy"
+    }
+    fn default_models(&self) -> Vec<ModelInfo> {
+        vec![ModelInfo {
+            id: "wordy".to_string(),
+            provider_id: "router".to_string(),
+            name: "Wordy".to_string(),
+            cost: Cost {
+                input: 0.0,
+                output: 0.0,
+            },
+            capabilities: Capabilities {
+                vision: false,
+                tool_use: true,
+                thinking_levels: vec![],
+                reasoning: false,
+                streaming: true,
+            },
+            context_window: 200_000,
+            max_output: Some(8_192),
+            request_multiplier: None,
+            thinking_config: None,
+            max_context_window: None,
+        }]
+    }
+    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
+        self
+    }
+    async fn create_client(
+        &self,
+        _api_key: &str,
+        _base_url: Option<&str>,
+        _options: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> anyhow::Result<Box<dyn LlmClient>> {
+        Ok(Box::new(self.clone()))
+    }
+}
+
+/// Handles the events of the session up to the end of its turn.
+async fn finish_turn(app: &mut App, events: &mut tokio::sync::broadcast::Receiver<Event>) {
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(60), events.recv())
+            .await
+            .expect("the turn ends")
+            .expect("event");
+        let ended = matches!(event, Event::MessageEnd { .. });
+        app.handle_event(event).await;
+        if ended {
+            return;
+        }
+    }
+}
+
+/// Another try would end the same way, so only the first prompt is handed back
+/// and the ones after it cost no summary.
+#[tokio::test]
+async fn prompts_go_out_after_a_summary_that_was_cut_off() {
+    let (_g, _e, _t) = enter_project(r#"{ "defaultAgent": "general" }"#);
+    let model = WordyModel::default();
+    let mut app = support::make_app_with_provider(Box::new(model.clone()));
+    configure_provider(&mut app, "router", "router/wordy");
+    let sessions = Arc::clone(&app.session_processor.session_manager);
+    let id = sessions
+        .create_session(app.cwd_path.clone())
+        .expect("session")
+        .id
+        .clone();
+    app.session.session_id = Some(id.clone());
+    for turn in 0..50 {
+        let text = format!("{turn:04} {}", "x".repeat(3_995));
+        let message = Message::user_text(&id, &text);
+        sessions.storage().create_message(&message).expect("seed");
+        app.session.messages.push(message);
+    }
+    app.session.selected_model_ctx_window = Some(200_000);
+    app.session.last_input_tokens = 100_000;
+    let summaries = || model.summaries.load(Ordering::SeqCst);
+    let replies = || model.replies.load(Ordering::SeqCst);
+
+    type_and_enter(&mut app, "first").await;
+    assert!(app.session.compact_in_progress, "{}", app.status);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while app.session.compact_in_progress {
+        assert!(std::time::Instant::now() < deadline, "a result arrives");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        app.poll_compaction_result();
+    }
+    assert_eq!(app.session.input, "first", "handed back");
+    assert_eq!((summaries(), replies()), (2, 0), "asked twice, not sent");
+
+    for (sent, prompt) in ["first", "second"].into_iter().enumerate() {
+        let mut events = app.event_bus.subscribe();
+        type_and_enter(&mut app, prompt).await;
+        assert!(!app.session.compact_in_progress, "{prompt}: {}", app.status);
+        assert_eq!(
+            app.session.input, "",
+            "{prompt} goes straight out: {}",
+            app.status
+        );
+        finish_turn(&mut app, &mut events).await;
+        // The first key that is typed closes the cost of the turn.
+        app.handle_key_event(key(KeyCode::Left)).await;
+        assert!(app.session.last_input_tokens > 80_000, "over the limit");
+        assert_eq!((summaries(), replies()), (2, sent + 1), "{prompt}");
+    }
 }
 
 /// An unreadable config must not become `Config::default()` (whose default

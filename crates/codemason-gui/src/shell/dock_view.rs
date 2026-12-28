@@ -99,7 +99,7 @@ impl Shell {
                         sessions_rect = Some(ui.max_rect());
                     }
                     PaneId::Queue => placeholder(ui, *pane),
-                    PaneId::Workflow => {
+                    PaneId::Workflow | PaneId::SessionMap => {
                         // What a field clears its border with, behind its label.
                         let surface = if ui.layer_id() == dock_layer {
                             palette.m3.surface_container_low
@@ -108,6 +108,11 @@ impl Shell {
                         };
                         ui.visuals_mut().panel_fill = crate::palette::rgb(surface);
                         panel_body(ui, app, *pane, palette);
+                        // What it has just read can change its title, which was
+                        // drawn already.
+                        if titles.get(pane) != Some(&tab_title(app, *pane, is_covered)) {
+                            ui.ctx().request_repaint();
+                        }
                     }
                     PaneId::Log
                     | PaneId::Tasks
@@ -200,7 +205,9 @@ impl Shell {
                     // frame, so the panel the user is looking at is the one the
                     // flags say. See `sync_pinned_tabs` for the hide side
                     // effects the toggle chords carry.
-                    if let Some(PaneId::Messages | PaneId::Workflow) = activated {
+                    if let Some(PaneId::Messages | PaneId::Workflow | PaneId::SessionMap) =
+                        activated
+                    {
                         go_to = activated;
                     }
                     if activated.is_some() {

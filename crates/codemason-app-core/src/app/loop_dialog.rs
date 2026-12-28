@@ -603,6 +603,8 @@ impl App {
             return;
         };
 
+        self.note_loop_start(&sid, &spec);
+
         // User-message bookkeeping (mirrors dispatch_user_message).
         let goal_text = spec.goal.clone();
         let display_text = format!("[loop {}] {}", spec.agent, goal_text);
