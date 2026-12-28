@@ -370,7 +370,7 @@ pub(crate) fn summarise_error(raw: &str) -> String {
     if cleaned.contains("not accessible via the /chat/completions endpoint")
         || cleaned.contains("unsupported_api_for_model")
     {
-        return "Selected model is not available for chat/completions; use /model and pick a non-Codex chat model".to_string();
+        return crate::status_text::CHAT_MODEL_NEEDED.to_string();
     }
 
     // Truncate to a reasonable length for the status bar.

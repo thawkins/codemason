@@ -140,7 +140,7 @@ impl App {
                 self.bench_last_summary = Some(format!("Benchmark run failed: {msg}"));
                 self.bench_last_finished_at = Some(chrono::Utc::now());
                 self.show_job_status(origin.as_deref(), "bench", |app| {
-                    app.status = format!("[warn] bench failed: {msg}");
+                    app.status = crate::status_text::bench_failed(&msg);
                 });
                 self.report_outcome(
                     origin.as_deref(),
@@ -516,7 +516,7 @@ impl App {
         ) {
             Ok(selection) => selection,
             Err(e) => {
-                self.status = format!("[warn] Invalid model selection: {e}");
+                self.status = crate::status_text::bench_invalid_model(&e);
                 return;
             }
         };

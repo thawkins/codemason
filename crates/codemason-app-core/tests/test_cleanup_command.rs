@@ -14,6 +14,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::app::cleanup::{
     CleanupEntry, CleanupKind, SWARM_PREFIX, WorktreeLink, path_is_within,
 };
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -1366,8 +1367,12 @@ async fn test_delete_session_with_a_dirty_worktree_keeps_it_and_says_so() {
         "the session is gone"
     );
     assert!(worktree.is_dir(), "the dirty checkout was kept");
-    assert!(
-        app.status.contains("its worktree") && app.status.contains("uncommitted changes"),
+    assert_eq!(
+        app.status,
+        status_text::session_worktree_kept(
+            &worktree,
+            codemason_agent::project::worktree::UNCOMMITTED_CHANGES
+        ),
         "the status line says what was kept: {}",
         app.status
     );

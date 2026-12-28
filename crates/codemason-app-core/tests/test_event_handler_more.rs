@@ -93,7 +93,7 @@ async fn permission_replied_removes_request_and_restores_working_status() {
         "the answered request is removed"
     );
     assert!(
-        app.status.contains("processing"),
+        app.status.contains(status_text::PROCESSING),
         "an empty permission queue restores the working status, got: {}",
         app.status
     );
@@ -793,11 +793,7 @@ async fn model_download_finished_error_surfaces_status_and_message() {
     })
     .await;
     assert!(app.model_download_state.is_none());
-    assert!(
-        app.status.contains("download failed"),
-        "got: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::download_failed("llama3"));
     let text = joined_text(&app);
     assert!(text.contains("Model download failed"), "got: {text}");
 }
@@ -849,11 +845,7 @@ async fn provider_loading_finished_with_models_advances_no_dialog_when_absent() 
     })
     .await;
     assert!(app.model_loading_state.is_none());
-    assert!(
-        app.status.contains("discovery failed"),
-        "got: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::discovery_failed("Ollama"));
 }
 
 // ===========================================================================
@@ -1118,7 +1110,7 @@ async fn loop_change_summary_rejects_rollback_when_no_files() {
     })
     .await;
     assert!(app.session.pending_rollback.is_some());
-    assert!(app.status.contains("roll back"));
+    assert_eq!(app.status, status_text::LOOP_ROLLBACK_OFFER);
 }
 
 #[tokio::test]

@@ -74,7 +74,9 @@ impl App {
                 given_back = self.give_waiting_prompt_back();
                 if given_back {
                     let note = self.returned_prompt_note();
-                    self.refuse_in_session(format!("[warn] compact failed, {note}: {err}"));
+                    self.refuse_in_session(crate::status_text::compact_failed_prompt_returned(
+                        note, &err,
+                    ));
                 } else {
                     self.status = crate::status_text::compact_failed(&err);
                 }
@@ -143,7 +145,7 @@ impl App {
     /// Where the prompt of a failed compaction is, for the status line.
     pub(super) fn returned_prompt_note(&self) -> &'static str {
         if self.session.input_queue.is_empty() {
-            "your prompt is back in the input"
+            crate::status_text::PROMPT_RETURNED
         } else {
             "your prompt is back in the input and the queue waits for it"
         }

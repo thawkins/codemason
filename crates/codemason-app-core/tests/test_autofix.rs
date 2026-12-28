@@ -338,7 +338,7 @@ async fn test_autofix_bind_without_remote_and_unknown_subcommand() {
 
     app.execute_slash_command("/autofix frobnicate").await;
     assert!(
-        last_message(&app).contains("[err] unknown subcommand"),
+        last_message(&app).contains(&status_text::subcommand_unknown("autofix", "frobnicate")),
         "{}",
         last_message(&app)
     );

@@ -238,13 +238,17 @@ async fn test_multisession_new_session_outside_permitted_roots_is_refused() {
     let (mut app, _a, b) = app_with_two_sessions().await;
 
     app.execute_slash_command("/session new /").await;
-    assert!(app.status.contains("outside"), "status was: {}", app.status);
+    assert!(
+        app.status.contains(status_text::OUTSIDE_FOLDERS),
+        "{}",
+        app.status
+    );
 
     app.execute_slash_command("/session new ./no-such-directory-here")
         .await;
     assert!(
-        app.status.starts_with("[warn] session:"),
-        "status was: {}",
+        app.status.starts_with(&status_text::session_refused("")),
+        "{}",
         app.status
     );
     assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
@@ -639,12 +643,12 @@ async fn test_multisession_websearch_reports_land_in_their_own_sessions() {
         let mut queue = app.websearch_test_result.lock().expect("queue");
         queue.push(codemason_app_core::app::WebsearchReport {
             origin_session: Some(a.clone()),
-            status: "websearch: engine test complete",
+            status: status_text::WEBSEARCH_TESTED,
             report: "engine table for A".to_string(),
         });
         queue.push(codemason_app_core::app::WebsearchReport {
             origin_session: Some(b.clone()),
-            status: "websearch: search complete",
+            status: status_text::WEBSEARCH_SEARCHED,
             report: "search hits for B".to_string(),
         });
     }
@@ -700,7 +704,7 @@ async fn test_multisession_focus_change_recomputes_the_progress_line() {
         .expect("switch back to the running session B");
     assert_eq!(
         app.status,
-        codemason_app_core::status::StatusCategory::Working.format("processing"),
+        codemason_app_core::status::StatusCategory::Working.format(status_text::PROCESSING),
         "the running session's turn is shown again: {}",
         app.status
     );
@@ -741,7 +745,7 @@ async fn test_multisession_focus_change_leaves_a_notice_alone() {
     app.switch_to_session(&a).expect("switch to A");
     assert_eq!(app.status, "codeindex: indexing");
 
-    app.status = "[warn] backend: switch not saved".to_string();
+    app.status = status_text::BACKEND_NOT_SAVED.to_string();
     app.switch_to_session(&b).expect("switch back to B");
     assert_eq!(
         app.status,

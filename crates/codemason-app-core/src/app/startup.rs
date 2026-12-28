@@ -243,7 +243,7 @@ impl super::App {
             .unknown_execution_backend_warning()
             .map_or_else(
                 || crate::status_text::READY.to_string(),
-                |warning| format!("[warn] {warning}"),
+                |warning| crate::status_text::startup_warning(&warning),
             );
     }
 

@@ -1451,11 +1451,8 @@ impl App {
         self.session.last_input_tokens = compressed_tokens as u64;
         if did_compress {
             let saved = original_tokens.saturating_sub(compressed_tokens);
-            self.status = format!(
-                "compress: saved {} tokens ({:.0}%)",
-                saved,
-                (1.0 - 1.0 / compression_ratio) * 100.0
-            );
+            self.status =
+                crate::status_text::compress_saved(saved, (1.0 - 1.0 / compression_ratio) * 100.0);
             self.push_log_no_agent(
                 LogLevel::Info,
                 format!(
@@ -1464,10 +1461,7 @@ impl App {
                 ),
             );
         } else {
-            self.status = format!(
-                "compress: no change ({} tokens, {:.0}% threshold)",
-                original_tokens, 80.0
-            );
+            self.status = crate::status_text::compress_unchanged(original_tokens);
             self.push_log_no_agent(
                 LogLevel::Info,
                 format!(
@@ -2452,8 +2446,7 @@ impl App {
             diffstat: diffstat.to_string(),
             files: files.to_vec(),
         });
-        self.status =
-            "loop ended - Enter: roll back to pre-loop snapshot, Esc: keep changes".to_string();
+        self.status = crate::status_text::LOOP_ROLLBACK_OFFER.to_string();
     }
 
     /// Handle [`Event::RunCostSummary`] for the focused session.
@@ -3192,7 +3185,7 @@ impl App {
                 LogLevel::Error,
                 format!("{} model discovery failed: {}", provider_name, err),
             );
-            self.status = format!("{}: discovery failed", provider_name);
+            self.status = crate::status_text::discovery_failed(provider_name);
         } else {
             self.push_log_no_agent(
                 LogLevel::Info,
@@ -3313,7 +3306,7 @@ impl App {
                 format!("Download failed for {}/{}: {}", provider_id, model_id, err),
             );
             if self.is_current_session(session_id) {
-                self.status = format!("download failed: {}", model_id);
+                self.status = crate::status_text::download_failed(model_id);
                 self.append_assistant_text(&format!(
                     "[warn] **Model download failed**\n\nProvider: `{}`\nModel: `{}`\nError: {}",
                     display_name, model_id, err

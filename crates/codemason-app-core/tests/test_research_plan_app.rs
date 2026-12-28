@@ -4,6 +4,7 @@
 mod support;
 
 use codemason_app_core::app::research_plan::{AppPlanGate, PlanKey, PlanNotice};
+use codemason_app_core::status_text;
 use codemason_research::{PlanDecision, PlanGate, PlanProposal};
 use codemason_types::event::Event;
 
@@ -115,5 +116,5 @@ async fn test_research_plan_dropped_review_closes_the_dialog() {
             .is_none(),
         "the gate is freed"
     );
-    assert!(app.status.contains("no longer waits"), "{}", app.status);
+    assert_eq!(app.status, status_text::research_plan_closed("runtimes"));
 }

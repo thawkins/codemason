@@ -10,6 +10,7 @@ use codemason_agent::event::{Event, FinishReason};
 use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
 use codemason_app_core::app::App;
 use codemason_app_core::app::SpecImplState;
+use codemason_app_core::status_text;
 use codemason_storage::SessionKind;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -98,7 +99,10 @@ async fn test_session_menu_fork_refuses_a_running_session() {
     app.execute_slash_command("/session fork").await;
 
     assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
-    assert!(app.status.contains("running"), "{}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::session_refused(status_text::OTHER_SESSION_BUSY)
+    );
     app.session.is_processing = false;
 }
 
@@ -110,7 +114,10 @@ async fn test_session_menu_fork_refuses_a_session_with_a_compacting_turn() {
     app.execute_slash_command("/session fork").await;
 
     assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
-    assert!(app.status.contains("running"), "{}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::session_refused(status_text::OTHER_SESSION_BUSY)
+    );
     app.session.compact_in_progress = false;
 }
 
@@ -140,7 +147,10 @@ async fn test_session_menu_delete_refuses_a_running_session() {
         !app.row_action_confirm_open(),
         "no dialog for a running session"
     );
-    assert!(app.status.contains("running"), "{}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::session_refused(status_text::OTHER_SESSION_BUSY)
+    );
     app.session.is_processing = false;
 }
 
@@ -164,7 +174,10 @@ async fn test_session_menu_section_slash_commands() {
     assert_eq!(app.storage.session_sections().expect("placed")[&b], alpha);
 
     app.execute_slash_command("/session section nope").await;
-    assert!(app.status.contains("no section named"), "{}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::session_refused(status_text::section_unknown("nope"))
+    );
 
     app.execute_slash_command("/session section delete Beta")
         .await;
@@ -213,7 +226,7 @@ async fn test_session_menu_reset_asks_first_and_removes_the_transcript() {
         "the session itself stays"
     );
     assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
-    assert!(app.status.contains("session reset"), "{}", app.status);
+    assert_eq!(app.status, status_text::session_reset(1));
 }
 
 #[tokio::test]
@@ -275,8 +288,9 @@ async fn test_session_reset_stops_the_spec_run_whose_card_it_emptied() {
         reason: FinishReason::Stop,
     })
     .await;
-    assert!(
-        !app.status.contains("spec: implementing"),
+    assert_eq!(
+        app.status,
+        status_text::READY,
         "an abandoned run is not advanced by a later turn: {}",
         app.status
     );
@@ -328,8 +342,9 @@ async fn test_session_menu_reset_refuses_a_busy_session() {
             !app.row_action_confirm_open(),
             "no dialog while {what} is in flight"
         );
-        assert!(
-            app.status.contains("still working"),
+        assert_eq!(
+            app.status,
+            status_text::session_refused(status_text::SESSION_RESET_BUSY),
             "the refusal for {what} says what to wait for: {}",
             app.status
         );
@@ -479,7 +494,10 @@ async fn test_session_menu_delete_refuses_while_a_sub_agent_runs() {
         .await;
 
     assert!(!app.row_action_confirm_open(), "no dialog");
-    assert!(app.status.contains("still running"), "{}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::session_refused(status_text::SESSION_AGENT_BUSY)
+    );
     assert!(app.storage.get_session(&a).expect("get").is_some());
 }
 
@@ -712,8 +730,9 @@ async fn test_session_menu_reset_refuses_a_run_in_a_closed_session() {
         !app.row_action_confirm_open(),
         "no dialog while the run is in flight"
     );
-    assert!(
-        app.status.contains("still working"),
+    assert_eq!(
+        app.status,
+        status_text::session_refused(status_text::SESSION_RESET_BUSY),
         "the refusal says what to wait for: {}",
         app.status
     );
@@ -744,7 +763,10 @@ async fn test_session_menu_reset_refuses_a_registry_run_in_a_closed_session() {
         !app.row_action_confirm_open(),
         "no dialog while the registry run is in flight"
     );
-    assert!(app.status.contains("still working"), "{}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::session_refused(status_text::SESSION_RESET_BUSY)
+    );
 }
 
 /// The started-elsewhere exemption applies only to the run itself: a user
@@ -773,7 +795,10 @@ async fn test_session_menu_delete_refuses_a_user_turn_beside_a_scheduled_run() {
         !app.row_action_confirm_open(),
         "the user's own running turn is not exempt from the delete guard"
     );
-    assert!(app.status.contains("running"), "{}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::session_refused(status_text::OTHER_SESSION_BUSY)
+    );
 }
 
 /// Deleting a parent closes the focused view of a child in the same tree too,
@@ -816,7 +841,10 @@ async fn test_session_menu_archive_refuses_a_session_with_a_running_child() {
 
     app.execute_slash_command("/session archive").await;
 
-    assert!(app.status.contains("still running"), "{}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::session_refused(status_text::SESSION_AGENT_BUSY)
+    );
     let row = app
         .storage
         .get_session(&b)

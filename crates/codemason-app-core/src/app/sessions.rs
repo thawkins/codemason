@@ -41,7 +41,7 @@ const DEFAULT_LEADER_AGENT: &str = "team-leader";
 /// while nothing looks like it is running (a compaction or a dispatched turn
 /// that has not started yet), and the reader needs to know what to wait for.
 fn reset_busy_message() -> String {
-    "that session is still working; wait for it to finish, or stop it, before resetting".to_string()
+    crate::status_text::SESSION_RESET_BUSY.to_string()
 }
 
 /// Whether `status` is a turn's progress line - the text
@@ -1275,9 +1275,7 @@ impl App {
         if roots.iter().any(|root| canonical.starts_with(root)) {
             Ok(canonical)
         } else {
-            Err(format!(
-                "`{shown}` is outside the launch directory and every `dirs.allowed_roots` entry"
-            ))
+            Err(format!("`{shown}` {}", crate::status_text::OUTSIDE_FOLDERS))
         }
     }
 
@@ -1309,7 +1307,7 @@ impl App {
             .allowed_session_path(dir)
             .and_then(|dir| self.open_new_session_in(dir));
         if let Err(message) = result {
-            self.status = format!("[warn] session: {message}");
+            self.status = crate::status_text::session_refused(message);
         }
         self.sidebar.dirty = true;
         // As after a typed command: the status returns to "ready" after the
@@ -1442,7 +1440,7 @@ impl App {
     /// created.
     fn close_focused_session_allowing(&mut self, allow_processing: bool) -> Result<(), String> {
         if self.session.is_processing && !allow_processing {
-            return Err("this session is running; press Esc to stop it first".to_string());
+            return Err(crate::status_text::SESSION_BUSY.to_string());
         }
         let closing = self.session.session_id.clone();
         self.note_dialog_sessions(Some(closing.as_deref().unwrap_or_default()));
@@ -1992,7 +1990,7 @@ impl App {
             .map_err(|e| e.to_string())?
             .into_iter()
             .find(|s| s.name.eq_ignore_ascii_case(name.trim()))
-            .ok_or_else(|| format!("no section named `{}`", name.trim()))
+            .ok_or_else(|| crate::status_text::section_unknown(name.trim()))
     }
 
     /// The focused session's section id, or an error when it has none.
@@ -2284,7 +2282,7 @@ impl App {
         // its id, so a surviving mapping would keep continuing it remotely.
         codemason_agent::backend::forget_remote_sessions_for_local(id);
         self.reset_open_view_history(id);
-        self.status = format!("session reset: {removed} message(s) removed");
+        self.status = crate::status_text::session_reset(removed);
         Ok(())
     }
 
@@ -2372,7 +2370,7 @@ impl App {
     /// Returns a message when the session is running or storage fails.
     pub(crate) fn fork_session_by_id(&mut self, id: &str) -> Result<(), String> {
         if self.session_is_busy(id) {
-            return Err("that session is running; stop it first".to_string());
+            return Err(crate::status_text::OTHER_SESSION_BUSY.to_string());
         }
         let title = match self.session_title(id) {
             t if t.is_empty() => format!("{} (fork)", short_session_id(id)),
@@ -2559,10 +2557,10 @@ impl App {
             .filter(|v| v.session_id.as_deref() == Some(id))
             .any(|v| v.is_processing && v.cancel_flag.is_some());
         if self.session_is_busy(id) && started_elsewhere.is_empty() {
-            return Err("that session is running; stop it first".to_string());
+            return Err(crate::status_text::OTHER_SESSION_BUSY.to_string());
         }
         if own_view_turn || other_run {
-            return Err("that session is running; stop it first".to_string());
+            return Err(crate::status_text::OTHER_SESSION_BUSY.to_string());
         }
         let busy = tree
             .iter()
@@ -2572,10 +2570,7 @@ impl App {
                 !task.status.is_terminal() && tree.iter().any(|sid| &task.parent_session_id == sid)
             });
         if busy {
-            return Err(
-                "a sub-agent or teammate of that session is still running; stop it first"
-                    .to_string(),
-            );
+            return Err(crate::status_text::SESSION_AGENT_BUSY.to_string());
         }
         Ok(())
     }
@@ -2832,10 +2827,7 @@ impl App {
                 }
             }
             Err(reason) => {
-                self.status = format!(
-                    "session deleted; its worktree `{}` was kept: {reason}",
-                    path.display()
-                );
+                self.status = crate::status_text::session_worktree_kept(&path, &reason);
             }
         }
     }
@@ -2853,7 +2845,7 @@ impl App {
     /// elsewhere was cancelled, which makes its processing state closable.
     fn archive_focused_checked(&mut self, cancelled: bool) -> Result<(), String> {
         if self.session.is_processing && !cancelled {
-            return Err("this session is running; press Esc to stop it first".to_string());
+            return Err(crate::status_text::SESSION_BUSY.to_string());
         }
         let id = self.focused_session_id()?;
         self.storage
@@ -2988,16 +2980,14 @@ impl App {
                 .resolve_session_query(rest)
                 .or_else(|_| self.resolve_archived_query(rest))
                 .and_then(|id| self.request_delete_session(&id)),
-            other => Err(format!(
-                "unknown subcommand `{other}` (/session help lists them)"
-            )),
+            other => Err(crate::status_text::subcommand_unknown("session", other)),
         };
         match result {
             Ok(()) if matches!(sub, "close" | "archive") => {
                 self.note_main_outcome(MainOutcome::Done);
             }
             Ok(()) => {}
-            Err(message) => self.status = format!("[warn] session: {message}"),
+            Err(message) => self.status = crate::status_text::session_refused(message),
         }
         self.sidebar.dirty = true;
     }

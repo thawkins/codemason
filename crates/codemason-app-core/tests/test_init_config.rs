@@ -131,8 +131,9 @@ async fn test_slash_init_config_produces_status_message() {
     app.execute_slash_command("/init config").await;
 
     // Status should be one of the known init-config statuses.
-    assert!(
-        app.status.starts_with("init config:"),
+    assert_eq!(
+        app.status,
+        status_text::INIT_CONFIG_CREATED,
         "status should start with 'init config:': {}",
         app.status
     );

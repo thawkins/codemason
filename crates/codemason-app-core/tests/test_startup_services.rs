@@ -380,12 +380,13 @@ async fn test_run_startup_warns_about_an_unknown_execution_backend() {
     )
     .await;
 
+    let warning = app
+        .session_processor
+        .load_config_for(&app.cwd_path)
+        .unknown_execution_backend_warning()
+        .expect("the backend is not known");
     // `[warn]` keeps the line up until the setting is fixed.
-    assert!(
-        app.status.starts_with("[warn] execution_backend `dockerr`"),
-        "{}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::startup_warning(&warning));
 }
 
 #[tokio::test(flavor = "multi_thread")]

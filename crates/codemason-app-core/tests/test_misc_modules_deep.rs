@@ -1104,7 +1104,7 @@ async fn slash_bench_help_and_list() {
     assert!(text.contains("bench"), "got {text}");
 
     let (app, text) = run_slash("/bench list").await;
-    assert!(app.status.starts_with("bench"), "got {}", app.status);
+    assert_eq!(app.status, status_text::BENCH_LIST);
     assert_ne!(text, "");
     drop(temp);
 }
@@ -1143,7 +1143,7 @@ async fn slash_new_help_renders_the_scaffold_usage() {
     let _lock = crate::global_env_lock();
     let (_env, temp) = enter_project_pair();
     let (app, text) = run_slash("/new help").await;
-    assert!(app.status.starts_with("new"), "got {}", app.status);
+    assert_eq!(app.status, status_text::NEW_HELP);
     assert!(text.contains("--language"), "got {text}");
     drop(temp);
 }
@@ -1236,11 +1236,7 @@ fn spawn_poll_surfaces_launch_success_and_failure() {
         Ok("s2-explore-abc123456789".to_string()),
     );
     codemason_app_core::app::poll_spawn_result_for_tests(&mut app);
-    assert!(
-        app.status.starts_with("spawn: detached task"),
-        "{}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::spawn_running("s2-explo"));
     let text = app
         .session
         .messages
@@ -1261,10 +1257,9 @@ fn spawn_poll_surfaces_launch_success_and_failure() {
         Err("AgentManager not initialized".to_string()),
     );
     codemason_app_core::app::poll_spawn_result_for_tests(&mut app);
-    assert!(
-        app.status.starts_with("[warn] spawn failed"),
-        "{}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::spawn_failed("AgentManager not initialized")
     );
     let text = app
         .session
@@ -1313,11 +1308,7 @@ fn spawn_poll_releases_only_the_finished_launch() {
         1
     );
     assert_eq!(app.subagent_launches[0].id, launch.id);
-    assert!(
-        app.status.starts_with("spawn: detached task s2-explo"),
-        "{}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::spawn_running("s2-explo"));
 }
 
 #[test]
@@ -1364,10 +1355,12 @@ fn compaction_poll_surfaces_a_failure_and_clears_the_auto_flag() {
     assert!(!app.session.compact_in_progress);
     assert!(!app.session.auto_compact_in_progress);
     assert!(app.session.auto_compact_failed);
-    assert!(
-        app.status.starts_with("[warn] compact failed"),
-        "{}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::compact_failed_prompt_returned(
+            status_text::PROMPT_RETURNED,
+            "provider refused"
+        )
     );
 }
 
@@ -1425,11 +1418,7 @@ fn bench_poll_surfaces_a_failure() {
         *slot = Some(Err("no benchmark data".to_string()));
     }
     app.poll_pending_bench();
-    assert!(
-        app.status.starts_with("[warn] bench failed"),
-        "{}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::bench_failed("no benchmark data"));
     let summary = app.bench_last_summary.clone().unwrap_or_default();
     assert!(summary.contains("no benchmark data"), "got {summary}");
 }
@@ -1460,7 +1449,7 @@ async fn slash_bench_status_and_open_last_report_the_empty_state() {
     let (_env, temp) = enter_project_pair();
     let (app, status) = run_slash("/bench status").await;
     assert!(status.contains("No benchmark runs yet."), "got {status}");
-    assert!(app.status.starts_with("bench"), "got {}", app.status);
+    assert_eq!(app.status, status_text::BENCH_STATUS);
 
     let (_app, open_last) = run_slash("/bench open last").await;
     assert!(
@@ -1749,11 +1738,9 @@ async fn agent_error_rewrites_the_chat_completions_mismatch() {
         error: "model is not accessible via the /chat/completions endpoint".to_string(),
     })
     .await;
-    assert!(
-        app.status
-            .contains("use /model and pick a non-Codex chat model"),
-        "got {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::agent_error(status_text::CHAT_MODEL_NEEDED)
     );
 }
 
@@ -1769,7 +1756,7 @@ async fn agent_error_truncates_a_very_long_message() {
     // `truncate_to_char_boundary` caps the status-bar summary at 120 bytes plus
     // the ellipsis.
     assert!(
-        app.status.len() <= "error: ".len() + 130,
+        app.status.len() <= status_text::agent_error("").len() + 130,
         "status too long: {}",
         app.status.len()
     );
@@ -1993,12 +1980,12 @@ async fn slash_new_bare_and_invalid_language_report_usage() {
     let (_env, temp) = enter_project_pair();
 
     let (app, bare) = run_slash("/new").await;
-    assert!(app.status.starts_with("new"), "got {}", app.status);
+    assert_eq!(app.status, status_text::NEW_HELP);
     assert!(!bare.is_empty(), "the bare form must render usage");
 
     // An unsupported language is refused before any file is written.
     let (app, invalid) = run_slash("/new --language nosuchlang --type cmdline").await;
-    assert!(app.status.starts_with("new"), "got {}", app.status);
+    assert_eq!(app.status, status_text::NEW_USAGE);
     assert!(!invalid.is_empty(), "got {invalid}");
     // The temp project stays empty: no scaffold was emitted.
     assert!(!temp.path().join("README.md").exists());
@@ -2080,15 +2067,13 @@ async fn slash_spawn_guards_a_pending_launch() {
     }
     app.execute_slash_command("/spawn general do the thing")
         .await;
-    assert!(
-        app.status.starts_with("[warn] spawn: already launching"),
-        "{}",
-        app.status
-    );
-    assert!(
-        app.status.contains("explore (/spawn)"),
-        "the refusal must name the busy launch: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::spawn_refused(status_text::launches_full(
+            cap,
+            cap,
+            &vec!["explore (/spawn)"; cap].join(", ")
+        ))
     );
     drop(temp);
 }
@@ -2122,15 +2107,9 @@ async fn slash_spawn_reports_a_missing_sub_agent_manager() {
         0,
         "the launch slot must be released after the failure is reported"
     );
-    assert!(
-        app.status.starts_with("[warn] spawn failed:"),
-        "{}",
-        app.status
-    );
-    assert!(
-        app.status.contains("sub-agent manager unavailable"),
-        "{}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::spawn_failed(status_text::AGENTS_UNAVAILABLE)
     );
     drop(temp);
 }
@@ -2200,8 +2179,9 @@ async fn slash_swarm_parses_the_agent_flag_via_helpers() {
     // configured the decomposition then reports rather than spawning.
     let (app, _text) = run_slash("/swarm --agent build refactor the module").await;
     // Without a configured model the swarm decomposition refuses up front.
-    assert!(
-        app.status.contains("swarm"),
+    assert_eq!(
+        app.status,
+        status_text::SWARM_NEEDS_MODEL,
         "the swarm refusal must name the command: {}",
         app.status
     );
@@ -2220,16 +2200,16 @@ async fn slash_alog_export_validates_the_run_id() {
     // through `helpers::parse_alog_run_id_yes`. The reply is Markdown source,
     // so the placeholder is a code span (`<run-id>`), not a bare tag.
     let (app, text) = run_slash("/alog export").await;
-    assert!(app.status.starts_with("alog"), "got {}", app.status);
+    assert_eq!(app.status, status_text::ALOG_ERROR);
     assert!(text.contains("Missing `<run-id>` argument"), "got {text}");
 
     let (app, text) = run_slash("/alog export run-alpha").await;
-    assert!(app.status.starts_with("alog"), "got {}", app.status);
+    assert_eq!(app.status, status_text::ALOG_ERROR);
     assert!(text.contains("`--yes` flag is required"), "got {text}");
 
     // A path-shaped run id is refused before any file is written.
     let (app, text) = run_slash("/alog export ../../evil --yes").await;
-    assert!(app.status.starts_with("alog"), "got {}", app.status);
+    assert_eq!(app.status, status_text::ALOG_ERROR);
     assert!(text.contains("Invalid run id"), "got {text}");
     assert!(
         !temp.path().join("log/exports").exists(),
@@ -2238,7 +2218,7 @@ async fn slash_alog_export_validates_the_run_id() {
 
     // An unknown but well-formed run id is reported from `open_verified_alog`.
     let (app, text) = run_slash("/alog export run-does-not-exist --yes").await;
-    assert!(app.status.starts_with("alog"), "got {}", app.status);
+    assert_eq!(app.status, status_text::ALOG_ERROR);
     assert!(text.contains("No run with id"), "got {text}");
     drop(temp);
 }

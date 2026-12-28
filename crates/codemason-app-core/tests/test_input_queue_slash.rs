@@ -118,8 +118,9 @@ async fn test_slash_command_enqueue_respects_capacity() {
         app.session.input, "/about",
         "FR-004/FR-018: the rejected command is restored, not lost"
     );
-    assert!(
-        app.status.contains("queue full"),
+    assert_eq!(
+        app.status,
+        status_text::queue_full(app.input_queue_capacity),
         "a status message explains the rejection, got: {}",
         app.status
     );

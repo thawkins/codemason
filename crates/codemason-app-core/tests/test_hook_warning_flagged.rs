@@ -24,19 +24,10 @@ async fn test_hook_warning_current_session_sets_transient_status_and_logs() {
     })
     .await;
 
-    assert!(
-        app.status.contains("hook warning"),
+    assert_eq!(
+        app.status,
+        status_text::hook_warning("Bash", "suspicious network call"),
         "status should show hook warning toast, got: {}",
-        app.status
-    );
-    assert!(
-        app.status.contains("Bash"),
-        "status should name the tool, got: {}",
-        app.status
-    );
-    assert!(
-        app.status.contains("suspicious network call"),
-        "status should contain the short reason, got: {}",
         app.status
     );
     assert!(
@@ -156,13 +147,9 @@ async fn test_tool_result_flagged_current_session_logs_marker_and_sets_status() 
     })
     .await;
 
-    assert!(
-        app.status.contains("Bash"),
-        "status should name the flagged tool, got: {}",
-        app.status
-    );
-    assert!(
-        app.status.contains("flagged"),
+    assert_eq!(
+        app.status,
+        status_text::tool_flagged("Bash"),
         "status should show flagged marker, got: {}",
         app.status
     );

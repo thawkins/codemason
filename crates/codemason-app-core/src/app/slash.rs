@@ -424,7 +424,7 @@ impl App {
         self.govcreate_progress_text = None;
         self.govcreate_progress_slug = None;
         self.show_job_status(origin.as_deref(), "spec govcreate", |app| {
-            app.status = format!("spec govcreate: {status}");
+            app.status = crate::status_text::spec_govcreate(status);
             app.arm_status_expiry();
         });
     }
@@ -447,7 +447,7 @@ impl App {
         };
         if !token.is_cancelled() {
             token.cancel();
-            self.status = "spec govcreate: cancelling...".to_string();
+            self.status = crate::status_text::SPEC_GOVCREATE_CANCELLING.to_string();
             self.push_log_no_agent(
                 LogLevel::Warn,
                 "govcreate: user pressed Esc - cancelling at the next stage boundary".to_string(),
@@ -7054,8 +7054,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
             "hide" => Some(ThinkingDisplay::Hidden),
             "collapse" => Some(ThinkingDisplay::Collapsed),
             other => {
-                self.status =
-                    format!("thinking-display: unknown `{other}`, use show, hide or collapse");
+                self.status = crate::status_text::thinking_display_unknown(other);
                 return;
             }
         };

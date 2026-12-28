@@ -91,12 +91,10 @@ async fn test_undo_removes_turn_from_storage_and_restores_files() {
     assert_eq!(stored_texts(&app), ["first question", "first answer"]);
     assert_eq!(read(&project, "a.txt").as_deref(), Some("before"));
     assert_eq!(read(&project, "new.txt"), None);
-    assert!(
-        app.status.contains("removed 2 message(s)"),
-        "{}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::undone(2, &status_text::files_changed(2))
     );
-    assert!(app.status.contains("2 file(s) changed"), "{}", app.status);
 
     app.execute_slash_command("/redo").await;
 
@@ -107,10 +105,9 @@ async fn test_undo_removes_turn_from_storage_and_restores_files() {
     assert_eq!(app.session.messages.len(), 4);
     assert_eq!(read(&project, "a.txt").as_deref(), Some("after"));
     assert_eq!(read(&project, "new.txt").as_deref(), Some("created"));
-    assert!(
-        app.status.contains("restored 2 message(s)"),
-        "{}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::redone(2, &status_text::files_changed(2))
     );
 
     // The redone turn can be undone again.
@@ -132,7 +129,7 @@ async fn test_undo_without_snapshot_leaves_files_alone() {
     assert!(app.session.messages.is_empty());
     assert_eq!(stored_texts(&app), [] as [std::string::String; 0]);
     assert_eq!(read(&project, "a.txt").as_deref(), Some("user edit"));
-    assert!(!app.status.contains("file(s) changed"), "{}", app.status);
+    assert_eq!(app.status, status_text::undone(2, ""));
 }
 
 #[tokio::test]
@@ -267,11 +264,7 @@ async fn test_undo_of_an_unstored_turn_leaves_storage_alone() {
 
     assert_eq!(app.session.messages.len(), 2);
     assert_eq!(stored_texts(&app), ["stored question", "stored answer"]);
-    assert!(
-        app.status.contains("removed 1 message(s)"),
-        "{}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::undone(1, ""));
 
     app.execute_slash_command("/redo").await;
     assert_eq!(app.session.messages.len(), 3);

@@ -662,15 +662,15 @@ fn poll_rollback_result_handles_all_three_outcomes() {
 
     *app.session.rollback_result.lock().expect("slot") = Some(Ok(true));
     app.poll_rollback_result();
-    assert!(app.status.contains("rollback complete"));
+    assert_eq!(app.status, status_text::ROLLBACK_COMPLETE);
 
     *app.session.rollback_result.lock().expect("slot") = Some(Ok(false));
     app.poll_rollback_result();
-    assert!(app.status.contains("nothing to restore"));
+    assert_eq!(app.status, status_text::ROLLBACK_NOTHING);
 
     *app.session.rollback_result.lock().expect("slot") = Some(Err("io error".to_string()));
     app.poll_rollback_result();
-    assert!(app.status.contains("rollback failed"));
+    assert_eq!(app.status, status_text::rollback_failed("io error"));
 }
 
 #[test]
@@ -696,8 +696,9 @@ fn poll_rollback_result_recovers_a_poisoned_slot_and_applies_it() {
     .join();
 
     app.poll_rollback_result();
-    assert!(
-        app.status.contains("rollback complete"),
+    assert_eq!(
+        app.status,
+        status_text::ROLLBACK_COMPLETE,
         "a poisoned slot is recovered and applied, got: {}",
         app.status
     );
@@ -709,7 +710,7 @@ fn poll_websearch_test_result_appends_report_and_sets_status() {
     app.websearch_test_result.lock().expect("slot").push(
         codemason_app_core::app::WebsearchReport {
             origin_session: Some("s1".to_string()),
-            status: "websearch: engine test complete",
+            status: status_text::WEBSEARCH_TESTED,
             report: "websearch engine report body".to_string(),
         },
     );
@@ -1123,7 +1124,11 @@ async fn user_input_event_sets_working_status_for_current_session() {
         response: "the answer".to_string(),
     })
     .await;
-    assert!(app.status.contains("processing"), "got: {}", app.status);
+    assert!(
+        app.status.contains(status_text::PROCESSING),
+        "{}",
+        app.status
+    );
 }
 
 #[tokio::test]

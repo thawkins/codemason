@@ -1033,7 +1033,7 @@ impl App {
                 });
             }
             ResearchCliCommand::Search { query, json } => {
-                self.status = format!("research: searching for '{query}'...");
+                self.status = crate::status_text::research_searching(&query);
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "search", async move {
                     let hits = mgr
@@ -1097,7 +1097,7 @@ impl App {
                 // into the delete task, so an `update` or `continue` cannot
                 // claim the name while the background delete is pending.
                 let Some(item) = self.claim_research_item(&name) else {
-                    self.status = format!("research: '{name}' is running; not deleted");
+                    self.status = crate::status_text::research_not_deleted(&name);
                     self.append_assistant_text(&format!(
                         "From: /research delete\n\nNot deleted. A research run for `{name}` is \
                          still in progress; delete it after the run finishes."
@@ -1108,7 +1108,7 @@ impl App {
                 // no cancel handle and `/research cancel` reports it as not
                 // running.
                 let guard = self.live_run_guard_without_cancel(&name, item);
-                self.status = format!("research: deleting '{name}'...");
+                self.status = crate::status_text::research_deleting(&name);
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "delete", async move {
                     let _guard = guard;

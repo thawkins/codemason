@@ -118,8 +118,8 @@ async fn test_research_alert_event_sets_the_app_alert_whatever_the_session() {
         message: alert.to_notice(),
     })
     .await;
-    assert_eq!(app.research_alert, Some(alert));
-    assert!(app.status.contains("2 items changed"), "{}", app.status);
+    assert_eq!(app.research_alert.as_ref(), Some(&alert));
+    assert_eq!(app.status, alert.message(&app.cwd_path));
 }
 
 /// An App whose research root holds an item named `name`.

@@ -1036,6 +1036,109 @@ pub const WEBSEARCH_TESTED: &str = "websearch: engine test complete";
 /// `/websearch search` finished.
 pub const WEBSEARCH_SEARCHED: &str = "websearch: search complete";
 
+/// Part of each refusal to push a protected branch.
+pub const PROTECTED_BRANCH: &str = "is a protected branch";
+
+/// Part of each refusal of a folder that no session may use.
+pub const OUTSIDE_FOLDERS: &str =
+    "is outside the launch directory and every `dirs.allowed_roots` entry";
+
+/// `/project add` lacks its folder or URL.
+pub const PROJECT_ADD_USAGE: &str = "usage: /project add <path-or-url>";
+
+/// `/project rename` lacks its name.
+pub const PROJECT_RENAME_USAGE: &str = "usage: /project rename <name>";
+
+/// `/session new` got an argument too many.
+pub const SESSION_NEW_USAGE: &str = "usage: /session new [path] [--project <name>] [--branch <branch>] (quote a value that contains spaces)";
+
+/// `/session new` got two places to work in.
+pub const SESSION_NEW_PATH_AND_PROJECT: &str =
+    "give a path or --project, not both (quote a value that contains spaces)";
+
+/// A quoted value has no closing quote.
+pub const UNCLOSED_QUOTE: &str = "unclosed quote";
+
+/// The session in use works, so it stays as it is.
+pub const SESSION_BUSY: &str = "this session is running; press Esc to stop it first";
+
+/// The named session works, so it stays as it is.
+pub const OTHER_SESSION_BUSY: &str = "that session is running; stop it first";
+
+/// An agent of the named session works, so it stays as it is.
+pub const SESSION_AGENT_BUSY: &str =
+    "a sub-agent or teammate of that session is still running; stop it first";
+
+/// The named session works, so it is not reset.
+pub const SESSION_RESET_BUSY: &str =
+    "that session is still working; wait for it to finish, or stop it, before resetting";
+
+/// The session watches no request.
+pub const AUTOFIX_NOT_BOUND: &str = "autofix: nothing to remove (not bound)";
+
+/// The session watches another request by now.
+pub const AUTOFIX_BINDING_CHANGED: &str = "autofix: nothing to remove (the binding changed)";
+
+/// A loop ended, and its changes can be undone.
+pub const LOOP_ROLLBACK_OFFER: &str =
+    "loop ended - Enter: roll back to pre-loop snapshot, Esc: keep changes";
+
+/// The rebuild of the index or graph failed.
+pub const CODEINDEX_TASK_FAILED: &str = "[warn] codeindex: background task failed";
+
+/// The changes of the loop were undone.
+pub const ROLLBACK_COMPLETE: &str = "rollback complete";
+
+/// No snapshot of the time before the loop was found.
+pub const ROLLBACK_NOTHING: &str = "rollback: nothing to restore";
+
+/// The `/spec govcreate` run is asked to stop.
+pub const SPEC_GOVCREATE_CANCELLING: &str = "spec govcreate: cancelling...";
+
+/// The code for the sign-in was copied.
+pub const DEVICE_CODE_COPIED: &str = "[ok] Device code copied to clipboard";
+
+/// Where the prompt of a failed compaction is.
+pub const PROMPT_RETURNED: &str = "your prompt is back in the input";
+
+/// The session has nothing that can start an agent.
+pub const AGENTS_UNAVAILABLE: &str = "sub-agent manager unavailable in this session";
+
+/// The chosen model cannot chat.
+pub const CHAT_MODEL_NEEDED: &str = "Selected model is not available for chat/completions; use /model and pick a non-Codex chat model";
+
+/// The status line when the chosen theme could not be saved as the startup
+/// theme.
+///
+/// A `[warn]` line never expires, so the switch that saves clears this exact
+/// message again (`App::clear_resolved_status`).
+pub const THEME_NOT_SAVED: &str = "[warn] theme: ";
+
+/// The status line when the edited theme could not be written.
+///
+/// A `[warn]` line never expires, so the save that finally succeeds clears
+/// this exact message again (`App::clear_resolved_status`).
+pub const THEME_EDIT_NOT_SAVED: &str = "[warn] theme not saved: ";
+
+/// The status line when a built-in theme could not be reset.
+///
+/// Cleared by the reset that finally succeeds, like [`THEME_EDIT_NOT_SAVED`].
+pub const THEME_EDIT_NOT_RESET: &str = "[warn] theme not reset: ";
+
+/// The status line when the reset deleted the file but another one still
+/// replaces the theme.
+///
+/// Cleared by the reset that finally leaves nothing replacing it - the user
+/// removes the second file and presses reset again - like
+/// [`THEME_EDIT_NOT_RESET`].
+pub const THEME_EDIT_STILL_REPLACED: &str = "[warn] theme reset: ";
+
+/// The status line asking for a second Esc to discard unsaved edits.
+///
+/// Not a warning, but it describes an editor that is now open with edits, so
+/// the save that closes the editor clears it as well.
+pub const THEME_EDIT_UNSAVED: &str = "unsaved theme edits: press Esc again to discard them";
+
 /// "enabled" or "disabled".
 const fn on_off(enabled: bool) -> &'static str {
     if enabled { "enabled" } else { "disabled" }
@@ -1922,4 +2025,294 @@ pub fn verbosity(shown: impl std::fmt::Display) -> String {
 #[must_use]
 pub fn compact_failed(reason: impl std::fmt::Display) -> String {
     format!("[warn] compact failed: {reason}")
+}
+
+/// An action on a row of the agent list failed for `reason`.
+#[must_use]
+pub fn agent_action_failed(reason: impl std::fmt::Display) -> String {
+    format!("[error] {reason}")
+}
+
+/// The request `label` is no longer watched.
+#[must_use]
+pub fn autofix_removed(label: &str) -> String {
+    autofix(format!("removed {label}"))
+}
+
+/// The queued check was not started, for `reason`.
+#[must_use]
+pub fn check_it_dropped(reason: &str) -> String {
+    format!("[warn] check it: the queued instruction was dropped - {reason}")
+}
+
+/// The session is gone, but not its worktree at `path`, for `reason`.
+#[must_use]
+pub fn session_worktree_kept(path: &std::path::Path, reason: &str) -> String {
+    format!(
+        "session deleted; its worktree `{}` was kept: {reason}",
+        path.display()
+    )
+}
+
+/// `/session` could not do what it was asked, for `reason`.
+#[must_use]
+pub fn session_refused(reason: impl std::fmt::Display) -> String {
+    format!("[warn] session: {reason}")
+}
+
+/// `/project` answered with `shown`: the sub-command, or the reason it failed.
+#[must_use]
+pub fn project(shown: impl std::fmt::Display) -> String {
+    format!("project: {shown}")
+}
+
+/// There is no project `name`.
+#[must_use]
+pub fn project_unknown(name: &str) -> String {
+    format!("no project named `{name}` (/project list shows them)")
+}
+
+/// The slash command `command` has no sub-command `sub`.
+#[must_use]
+pub fn subcommand_unknown(command: &str, sub: &str) -> String {
+    format!("unknown subcommand `{sub}` (/{command} help lists them)")
+}
+
+/// `target` cannot be cloned.
+#[must_use]
+pub fn not_a_repository_url(target: &str) -> String {
+    format!("`{target}` is not a GitHub or GitLab repository URL")
+}
+
+/// `option` of `/session new` came without its value.
+#[must_use]
+pub fn option_needs_value(option: &str) -> String {
+    format!("{option} needs a value")
+}
+
+/// `/session new` has no `option`.
+#[must_use]
+pub fn session_new_unknown_option(option: &str) -> String {
+    format!("unknown option `{option}`; use --project <name> or --branch <branch>")
+}
+
+/// The sidebar has no section `name`.
+#[must_use]
+pub fn section_unknown(name: &str) -> String {
+    format!("no section named `{name}`")
+}
+
+/// The session lost its `removed` messages.
+#[must_use]
+pub fn session_reset(removed: impl std::fmt::Display) -> String {
+    format!("session reset: {removed} message(s) removed")
+}
+
+/// The download of `model` failed.
+#[must_use]
+pub fn download_failed(model: &str) -> String {
+    format!("download failed: {model}")
+}
+
+/// The models of `provider` could not be read.
+#[must_use]
+pub fn discovery_failed(provider: &str) -> String {
+    format!("{provider}: discovery failed")
+}
+
+/// The external editor failed for `reason`.
+#[must_use]
+pub fn editor_failed(reason: impl std::fmt::Display) -> String {
+    format!("editor: {reason}")
+}
+
+/// The `/spec govcreate` run ended in `state`.
+#[must_use]
+pub fn spec_govcreate(state: &str) -> String {
+    format!("spec govcreate: {state}")
+}
+
+/// The settings of the provider `name` are shown.
+#[must_use]
+pub fn provider_shown(name: &str) -> String {
+    format!("provider show: {name}")
+}
+
+/// The provider `name` was reset.
+#[must_use]
+pub fn provider_reset(name: &str) -> String {
+    format!("[ok] Provider {name} reset - credentials removed")
+}
+
+/// The stored credential of the provider `name` is gone.
+#[must_use]
+pub fn credential_cleared(name: &str) -> String {
+    format!("[ok] Cleared the stored credential for {name}")
+}
+
+/// The stored credential of the provider `name` is still there.
+#[must_use]
+pub fn credential_not_cleared(name: &str) -> String {
+    format!("[err] Could not clear the stored credential for {name}")
+}
+
+/// The input queue holds its `capacity` of entries.
+#[must_use]
+pub fn queue_full(capacity: usize) -> String {
+    format!("queue full (max {capacity}) - wait for the current turn to finish")
+}
+
+/// The memory `id` was changed.
+#[must_use]
+pub fn memory_updated(id: i64) -> String {
+    format!("memory #{id} updated")
+}
+
+/// An agent did not start, for `reason`.
+#[must_use]
+pub fn spawn_failed(reason: impl std::fmt::Display) -> String {
+    format!("[warn] spawn failed: {reason}")
+}
+
+/// `/spawn` was refused for `reason`.
+#[must_use]
+pub fn spawn_refused(reason: impl std::fmt::Display) -> String {
+    format!("[warn] spawn: {reason}")
+}
+
+/// No more than `cap` agents may start at once; `busy` names those that do.
+#[must_use]
+pub fn launches_full(count: usize, cap: usize, busy: &str) -> String {
+    format!("already launching {count}/{cap} sub-agent(s) - {busy} - try again when one lands")
+}
+
+/// A benchmark run failed for `reason`.
+#[must_use]
+pub fn bench_failed(reason: impl std::fmt::Display) -> String {
+    format!("[warn] bench failed: {reason}")
+}
+
+/// `/bench run` cannot use the chosen model, for `reason`.
+#[must_use]
+pub fn bench_invalid_model(reason: impl std::fmt::Display) -> String {
+    format!("[warn] Invalid model selection: {reason}")
+}
+
+/// The research `name` is being deleted.
+#[must_use]
+pub fn research_deleting(name: &str) -> String {
+    format!("research: deleting '{name}'...")
+}
+
+/// The research `name` runs, so it is not deleted.
+#[must_use]
+pub fn research_not_deleted(name: &str) -> String {
+    format!("research: '{name}' is running; not deleted")
+}
+
+/// The research items are searched for `query`.
+#[must_use]
+pub fn research_searching(query: &str) -> String {
+    format!("research: searching for '{query}'...")
+}
+
+/// The plan of the research `name` needs no answer any more.
+#[must_use]
+pub fn research_plan_closed(name: &str) -> String {
+    format!("research: '{name}' no longer waits for plan approval")
+}
+
+/// The changes of the loop could not be undone, for `reason`.
+#[must_use]
+pub fn rollback_failed(reason: impl std::fmt::Display) -> String {
+    format!("[err] rollback failed: {reason}")
+}
+
+/// The model of the last run, `model`, is gone.
+#[must_use]
+pub fn model_unavailable(model: &str) -> String {
+    format!("Previous model `{model}` is no longer available - please choose a new one")
+}
+
+/// The start of the app found a problem in the settings.
+#[must_use]
+pub fn startup_warning(warning: &str) -> String {
+    format!("[warn] {warning}")
+}
+
+/// The context lost `tokens` tokens, `percent` of its size.
+#[must_use]
+pub fn compress_saved(tokens: usize, percent: f64) -> String {
+    format!("compress: saved {tokens} tokens ({percent:.0}%)")
+}
+
+/// The context of `tokens` tokens was not compressed.
+#[must_use]
+pub fn compress_unchanged(tokens: usize) -> String {
+    format!("compress: no change ({tokens} tokens, 80% threshold)")
+}
+
+/// The theme `name` is in use, but not stored, for `reason`.
+#[must_use]
+pub fn theme_not_saved(name: &str, reason: impl std::fmt::Display) -> String {
+    format!("{THEME_NOT_SAVED}{name} (not saved: {reason})")
+}
+
+/// The theme `name` was reset, but the file `other` replaces it.
+#[must_use]
+pub fn theme_still_replaced(name: &str, other: &std::path::Path) -> String {
+    format!(
+        "{THEME_EDIT_STILL_REPLACED}{name}, but it is still replaced by {}",
+        other.display()
+    )
+}
+
+/// `/thinking-display` has no `mode`.
+#[must_use]
+pub fn thinking_display_unknown(mode: &str) -> String {
+    format!("thinking-display: unknown `{mode}`, use show, hide or collapse")
+}
+
+/// What `/undo` and `/redo` add when they changed `count` files.
+#[must_use]
+pub fn files_changed(count: usize) -> String {
+    format!(", {count} file(s) changed")
+}
+
+/// `/redo` brought back `restored` messages; `files` says what happened to the files.
+#[must_use]
+pub fn redone(restored: usize, files: &str) -> String {
+    format!("Redid last turn (restored {restored} message(s){files})")
+}
+
+/// **Wrap it** does not push `branch`.
+#[must_use]
+pub fn wrap_it_protected(branch: &str) -> String {
+    format!("[warn] wrap it: `{branch}` {PROTECTED_BRANCH} - it can only be pushed by hand")
+}
+
+/// The queued **Wrap it** was not started: the checkout is on `branch` now.
+#[must_use]
+pub fn wrap_it_dropped(branch: &str) -> String {
+    format!(
+        "[warn] wrap it: `{branch}` {PROTECTED_BRANCH} - the queued instruction was dropped, it can only be pushed by hand"
+    )
+}
+
+/// How to tell git which branch is the default one of `remote`.
+#[must_use]
+pub fn record_default_branch(remote: &str) -> String {
+    format!("record it with `git remote set-head {remote} -a` in the checkout and try again")
+}
+
+/// The compaction failed for `reason`; `note` says where the prompt that waited for it is.
+#[must_use]
+pub fn compact_failed_prompt_returned(note: &str, reason: impl std::fmt::Display) -> String {
+    format!("[warn] compact failed, {note}: {reason}")
+}
+
+/// The turn of the ribbon entry `label` was not queued: the queue is full.
+#[must_use]
+pub fn turn_queue_full(label: &str) -> String {
+    format!("[warn] {label}: the queue is full - wait for the current turn to finish")
 }

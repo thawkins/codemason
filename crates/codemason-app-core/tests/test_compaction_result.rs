@@ -104,7 +104,13 @@ async fn test_poll_compaction_result_err_blocks_queued_send() {
         app.session.pending_send_after_compact.is_none(),
         "queued send must be dropped on failure"
     );
-    assert!(app.status.contains("compact failed"));
+    assert_eq!(
+        app.status,
+        status_text::compact_failed_prompt_returned(
+            status_text::PROMPT_RETURNED,
+            "LLM summarisation call failed"
+        )
+    );
 }
 
 // =========================================================================

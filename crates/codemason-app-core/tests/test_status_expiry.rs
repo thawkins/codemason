@@ -65,7 +65,7 @@ async fn test_slash_status_expiry_skips_if_status_changed() {
     assert_eq!(app.status, status_text::HELP);
 
     // Simulate the agent starting to process and setting a "busy" status.
-    app.status = "busy - wait for the current turn to finish".to_string();
+    app.status = status_text::BUSY.to_string();
     // Backdate the timer so the grace period has elapsed.
     app.status_set_at = Some(
         std::time::Instant::now()
@@ -213,7 +213,7 @@ async fn test_slash_error_status_not_armed() {
     // /cancel with no argument produces an error status.
     app.execute_slash_command("/cancel").await;
 
-    assert!(app.status.starts_with("[warn]"));
+    assert_eq!(app.status, status_text::CANCEL_NEEDS_ID);
     assert!(
         app.status_set_at.is_none(),
         "error statuses should not arm the expiry timer"

@@ -410,7 +410,7 @@ async fn a_prompt_comes_back_once_when_its_compaction_has_no_client() {
 
     assert_eq!(app.session.input, "next turn");
     assert!(
-        app.status.contains("your prompt is back in the input"),
+        app.status.contains(status_text::PROMPT_RETURNED),
         "{}",
         app.status
     );
@@ -1611,11 +1611,7 @@ fn try_restore_provider_model_restores_and_prunes() {
         app.try_restore_provider_model("gemini", "Google Gemini")
             .is_none()
     );
-    assert!(
-        app.status.contains("no longer available"),
-        "status: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::model_unavailable("retired-model"));
     assert_eq!(
         app.storage
             .get_setting("provider_gemini_last_model")

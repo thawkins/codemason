@@ -190,7 +190,7 @@ fn test_poll_codeindex_bg_result_drains_completion() {
 
     let payload = Ok((
         "\u{2705} Graph built: 42 edges (30 EXTRACTED, 12 INFERRED) in 100ms.".to_string(),
-        "codeindex: graph built (42 edges)".to_string(),
+        status_text::codeindex_graph_built(42),
     ));
     {
         let mut guard = app.code_index_bg_result.lock().unwrap();
@@ -227,8 +227,9 @@ fn test_poll_codeindex_bg_result_reports_error() {
     app.poll_codeindex_bg_result();
 
     assert!(!app.code_index_reindex_spawned);
-    assert!(
-        app.status.contains("failed"),
+    assert_eq!(
+        app.status,
+        status_text::CODEINDEX_TASK_FAILED,
         "status must surface the failure; got: {}",
         app.status
     );

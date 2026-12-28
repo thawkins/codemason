@@ -281,8 +281,9 @@ fn bench_run_guards_refuse_before_spawning() {
     app.session.selected_model = Some("no-such-provider-no-such-model".to_string());
     let _ = app_execute(&mut app, "/bench run humaneval");
     assert!(
-        app.status.starts_with("[warn] Invalid model selection:"),
-        "status: {}",
+        app.status
+            .starts_with(&status_text::bench_invalid_model("")),
+        "{}",
         app.status
     );
     assert!(app.active_bench_task_id.is_none());

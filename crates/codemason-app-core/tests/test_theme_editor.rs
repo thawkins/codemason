@@ -174,7 +174,7 @@ fn test_theme_editor_save_failure_keeps_editor() {
     let editor = app.theme_editor.as_ref().expect("editor stays open");
     assert_eq!(editor.draft.accent, RED);
     assert!(
-        app.status.starts_with("[warn] theme not saved: "),
+        app.status.starts_with(status_text::THEME_EDIT_NOT_SAVED),
         "{}",
         app.status
     );
@@ -264,10 +264,9 @@ fn test_theme_editor_reset_reports_a_remaining_override() {
     app.open_theme_editor("nord");
     app.reset_theme_to_default();
     assert!(!scratch.themes().join("b-nord.json").exists());
-    assert!(
-        app.status.contains("still replaced by") && app.status.contains("a-nord.json"),
-        "{}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::theme_still_replaced("nord", &scratch.themes().join("a-nord.json"))
     );
 
     // The user removes the other file and presses reset again: nothing
@@ -297,7 +296,7 @@ async fn test_theme_editor_esc_with_unsaved_edits_asks_first() {
     let _ = app.handle_key(esc).await;
     let editor = app.theme_editor.as_ref().expect("first Esc keeps the edit");
     assert_eq!(editor.draft.accent, RED);
-    assert!(app.status.contains("Esc again"), "{}", app.status);
+    assert_eq!(app.status, status_text::THEME_EDIT_UNSAVED);
     let _ = app.handle_key(esc).await;
     assert!(app.theme_editor.is_none(), "second Esc discards");
 }
@@ -346,7 +345,7 @@ fn assert_reset_refused_for_project_theme(scratch: &ScratchThemes, symlink: bool
     assert!(user_copy.is_file());
     assert!(app.theme_editor.is_some());
     assert!(
-        app.status.starts_with("[warn] theme not reset: "),
+        app.status.starts_with(status_text::THEME_EDIT_NOT_RESET),
         "{}",
         app.status
     );
@@ -383,7 +382,7 @@ fn test_theme_editor_successful_save_clears_the_save_warning() {
     app.set_theme_colour("accent", RED);
     app.save_theme_edit();
     assert!(
-        app.status.starts_with("[warn] theme not saved: "),
+        app.status.starts_with(status_text::THEME_EDIT_NOT_SAVED),
         "{}",
         app.status
     );
@@ -411,7 +410,11 @@ fn test_theme_editor_successful_save_leaves_an_unrelated_status_alone() {
     app.open_theme_editor("nord");
     app.set_theme_colour("accent", RED);
     app.save_theme_edit();
-    assert!(app.status.starts_with("[warn] theme not saved: "));
+    assert!(
+        app.status.starts_with(status_text::THEME_EDIT_NOT_SAVED),
+        "{}",
+        app.status
+    );
 
     std::fs::remove_file(scratch.themes()).expect("clear the obstruction");
     app.status = "codeindex: indexing".to_string();
@@ -436,7 +439,7 @@ async fn test_theme_editor_esc_prompt_is_cleared_by_the_close() {
         mods: Modifiers::default(),
     };
     let _ = app.handle_key(esc).await;
-    assert!(app.status.contains("Esc again"), "{}", app.status);
+    assert_eq!(app.status, status_text::THEME_EDIT_UNSAVED);
     let _ = app.handle_key(esc).await;
     assert!(app.theme_editor.is_none());
     assert_eq!(
@@ -456,7 +459,7 @@ fn test_theme_editor_save_clears_the_esc_prompt() {
     app.open_theme_editor("nord");
     app.set_theme_colour("accent", RED);
     app.escape_theme_edit();
-    assert!(app.status.contains("Esc again"), "{}", app.status);
+    assert_eq!(app.status, status_text::THEME_EDIT_UNSAVED);
     app.save_theme_edit();
     assert!(app.theme_editor.is_none());
     assert_eq!(
@@ -494,7 +497,7 @@ fn test_theme_editor_successful_reset_clears_the_reset_warning() {
     app.open_theme_editor("nord");
     app.reset_theme_to_default();
     assert!(
-        app.status.starts_with("[warn] theme not reset: "),
+        app.status.starts_with(status_text::THEME_EDIT_NOT_RESET),
         "{}",
         app.status
     );
@@ -537,7 +540,7 @@ fn test_theme_editor_reset_retry_rereads_the_catalog_after_a_project_file_goes()
     app.open_theme_editor("nord");
     app.reset_theme_to_default();
     assert!(
-        app.status.starts_with("[warn] theme not reset: "),
+        app.status.starts_with(status_text::THEME_EDIT_NOT_RESET),
         "{}",
         app.status
     );

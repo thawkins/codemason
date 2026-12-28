@@ -27,13 +27,6 @@ const AUTOFIX_CHROME_ROWS: usize = 4;
 
 // Re-export status types from theme
 
-/// The status line when the chosen theme could not be saved as the startup
-/// theme.
-///
-/// A `[warn]` line never expires, so the switch that saves clears this exact
-/// message again ([`App::clear_resolved_status`]).
-const THEME_NOT_SAVED: &str = "[warn] theme: ";
-
 /// Default autopilot wall-clock limit applied by the `Alt+O` toggle.
 ///
 /// The key toggle is a one-keystroke action with no way to pass flags, so it
@@ -90,10 +83,10 @@ impl App {
         self.theme = selection;
         let name = self.theme.display_name().to_string();
         match crate::theme_tokens::persist(&name) {
-            Ok(()) => self.clear_resolved_status(THEME_NOT_SAVED),
+            Ok(()) => self.clear_resolved_status(crate::status_text::THEME_NOT_SAVED),
             Err(err) => {
                 tracing::warn!(theme = %name, error = %err, "failed to save the theme");
-                self.status = format!("{THEME_NOT_SAVED}{name} (not saved: {err})");
+                self.status = crate::status_text::theme_not_saved(&name, &err);
             }
         }
     }

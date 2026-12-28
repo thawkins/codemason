@@ -247,7 +247,7 @@ async fn test_new_scaffolds_project_foreground() {
         assert!(text.contains("Created"));
         assert!(text.contains("initialised new repository"));
         assert!(text.contains("Remote: none"));
-        assert!(app.status.starts_with("new: scaffolded"));
+        assert_eq!(app.status, status_text::NEW_SCAFFOLDED);
     })
     .await;
 }
@@ -325,7 +325,7 @@ async fn test_new_github_hosting_without_token_fails_contained() {
             !origin.status.success(),
             "failed auth must not register a remote"
         );
-        assert!(app.status.starts_with("new: scaffolded"));
+        assert_eq!(app.status, status_text::NEW_SCAFFOLDED);
     })
     .await;
 }
@@ -399,7 +399,7 @@ async fn test_new_gitlab_hosting_without_token_fails_contained() {
             !origin.status.success(),
             "failed auth must not register a remote"
         );
-        assert!(app.status.starts_with("new: scaffolded"));
+        assert_eq!(app.status, status_text::NEW_SCAFFOLDED);
     })
     .await;
 }
@@ -446,7 +446,7 @@ async fn test_new_unknown_stack_warns_and_continues_with_base_layout() {
         assert!(text.contains("[warn] unknown stack 'nosuchstack'"));
         assert!(text.contains("continuing with the base layout"));
         assert!(text.contains("Scaffolded"));
-        assert!(app.status.starts_with("new: scaffolded"));
+        assert_eq!(app.status, status_text::NEW_SCAFFOLDED);
 
         // Base layout verbatim: no framework dependency or snippet.
         let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).expect("manifest");

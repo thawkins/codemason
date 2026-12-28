@@ -14,6 +14,7 @@
 use crate::term_events::CrosstermAppExt;
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -186,10 +187,10 @@ async fn connectors_list_and_help_render() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/connectors help").await;
-    assert!(app.status.starts_with("connectors"), "got {}", app.status);
+    assert_eq!(app.status, status_text::CONNECTORS);
 
     app.execute_slash_command("/connectors list").await;
-    assert!(app.status.starts_with("connectors"), "got {}", app.status);
+    assert_eq!(app.status, status_text::CONNECTORS);
     assert_ne!(last_message(&app), "");
 }
 
@@ -197,7 +198,7 @@ async fn connectors_list_and_help_render() {
 async fn connectors_unknown_subcommand_is_reported() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/connectors frobnicate").await;
-    assert!(app.status.starts_with("connectors"), "got {}", app.status);
+    assert_eq!(app.status, status_text::CONNECTORS);
 }
 
 // ---------------------------------------------------------------------------
@@ -209,10 +210,10 @@ async fn plugins_list_and_help_render() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/plugins help").await;
-    assert!(app.status.starts_with("plugins"), "got {}", app.status);
+    assert_eq!(app.status, status_text::PLUGINS);
 
     app.execute_slash_command("/plugins list").await;
-    assert!(app.status.starts_with("plugins"), "got {}", app.status);
+    assert_eq!(app.status, status_text::PLUGINS);
     assert_ne!(last_message(&app), "");
 }
 
@@ -220,10 +221,10 @@ async fn plugins_list_and_help_render() {
 async fn bench_help_list_show_and_status_render() {
     let (_g, _e, _t, mut app) = isolated_app();
     for (cmd, expected) in [
-        ("/bench help", "bench help"),
-        ("/bench list", "bench list"),
-        ("/bench show", "bench show"),
-        ("/bench status", "bench status"),
+        ("/bench help", status_text::BENCH_HELP),
+        ("/bench list", status_text::BENCH_LIST),
+        ("/bench show", status_text::BENCH_SHOW),
+        ("/bench status", status_text::BENCH_STATUS),
     ] {
         app.execute_slash_command(cmd).await;
         assert_eq!(app.status, expected, "{cmd}");

@@ -197,10 +197,7 @@ impl App {
             };
         }
 
-        self.status = format!(
-            "Redid last turn (restored {restored_count} message(s){})",
-            files_note(&files)
-        );
+        self.status = crate::status_text::redone(restored_count, &files_note(&files));
         self.push_log_no_agent(
             LogLevel::Info,
             format!(
@@ -258,7 +255,7 @@ impl App {
 fn files_note(files: &Result<Vec<String>, String>) -> String {
     match files {
         Ok(changed) if changed.is_empty() => String::new(),
-        Ok(changed) => format!(", {} file(s) changed", changed.len()),
+        Ok(changed) => crate::status_text::files_changed(changed.len()),
         Err(_) => ", files NOT restored - see log".to_string(),
     }
 }

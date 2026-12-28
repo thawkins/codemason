@@ -497,7 +497,7 @@ pub fn consequence(verb: AgentVerb, target: &AgentTarget) -> String {
 
 /// Reports `message` on the status line as an error.
 fn error(app: &mut App, message: &str) {
-    app.status = format!("[error] {message}");
+    app.status = crate::status_text::agent_action_failed(message);
 }
 
 /// Asks to pause, run or delete `target`: opens the yes/no confirmation,

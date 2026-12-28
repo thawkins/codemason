@@ -172,17 +172,15 @@ pub fn resolve_wrap_verdict(dir: &Path) -> WrapVerdict {
         Err(reason) => {
             return WrapVerdict::Refuse {
                 status: format!(
-                    "[warn] wrap it: {reason} - record it with `git remote set-head {REMOTE} -a` \
-                     in the checkout and try again"
+                    "[warn] wrap it: {reason} - {}",
+                    crate::status_text::record_default_branch(REMOTE)
                 ),
             };
         }
     };
     if branch_is_protected(&branch, default_branch.as_deref()) {
         return WrapVerdict::Refuse {
-            status: format!(
-                "[warn] wrap it: `{branch}` is a protected branch - it can only be pushed by hand"
-            ),
+            status: crate::status_text::wrap_it_protected(&branch),
         };
     }
     WrapVerdict::Wrap {
@@ -342,10 +340,7 @@ impl App {
             || self.session.pending_send_after_compact.is_some();
         if busy {
             if self.session.input_queue.len() >= self.input_queue_capacity {
-                return Some(
-                    "[warn] wrap it: the queue is full - wait for the current turn to finish"
-                        .to_string(),
-                );
+                return Some(crate::status_text::turn_queue_full("wrap it"));
             }
             self.session.input_queue.push_back(QueuedInput {
                 text: WRAP_IT_PROMPT.to_string(),

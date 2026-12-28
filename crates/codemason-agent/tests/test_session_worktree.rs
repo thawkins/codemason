@@ -491,3 +491,20 @@ fn test_session_worktree_comparable_path_resolves_a_missing_child() {
         "a missing child resolves through its existing ancestor"
     );
 }
+
+/// The reasons the app's status line shows, which its tests take from here.
+#[test]
+fn test_session_worktree_reason_wording() {
+    use codemason_agent::project::worktree::{
+        UNCOMMITTED_CHANGES, invalid_branch_name, worktree_exists,
+    };
+    assert_eq!(UNCOMMITTED_CHANGES, "has uncommitted changes");
+    assert_eq!(
+        invalid_branch_name("a..b"),
+        "'a..b' is not a valid branch name"
+    );
+    assert_eq!(
+        worktree_exists("a", Path::new("/w")),
+        "a worktree for branch 'a' already exists at /w"
+    );
+}

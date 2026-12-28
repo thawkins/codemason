@@ -2104,9 +2104,9 @@ fn on_clear_credential_confirm(
             // stored-credential markers from storage, and a credential that
             // survived the delete must not be reported as cleared (FUNC-027).
             app.status = if app.clear_provider_credential(&provider_id) {
-                format!("[ok] Cleared the stored credential for {provider_name}")
+                crate::status_text::credential_cleared(&provider_name)
             } else {
-                format!("[err] Could not clear the stored credential for {provider_name}")
+                crate::status_text::credential_not_cleared(&provider_name)
             };
             app.provider_setup = Some(ProviderSetupStep::SelectProvider {
                 selected,
@@ -2287,7 +2287,7 @@ fn on_device_flow_pending(
         }
         Key::Char('c') if !user_code.is_empty() => {
             crate::clipboard::set_clipboard_text(&user_code);
-            app.status = "[ok] Device code copied to clipboard".to_string();
+            app.status = crate::status_text::DEVICE_CODE_COPIED.to_string();
             app.provider_setup = Some(ProviderSetupStep::DeviceFlowPending {
                 flow,
                 user_code,
@@ -2755,7 +2755,7 @@ fn on_show_provider_config(
                     app.provider_config_report(&prov)
                 };
                 app.append_assistant_text(&report);
-                app.status = format!("provider show: {}", prov.name);
+                app.status = crate::status_text::provider_shown(&prov.name);
             }
             app.provider_setup = None;
         }
@@ -2786,7 +2786,7 @@ fn on_reset_provider(app: &mut App, key: KeyInput, selected: usize) {
         Key::Enter => {
             let (pid, pname) = PROVIDER_LIST[selected];
             app.status = if app.clear_provider_credential(pid) {
-                format!("[ok] Provider {pname} reset - credentials removed")
+                crate::status_text::provider_reset(pname)
             } else {
                 format!("[err] Could not clear the stored credentials for {pname}")
             };

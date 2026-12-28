@@ -292,7 +292,11 @@ async fn test_theme_command_retry_clears_the_save_warning() {
         named("nord"),
         "the switch applies even when it cannot be saved"
     );
-    assert!(app.status.starts_with("[warn] theme: "), "{}", app.status);
+    assert!(
+        app.status.starts_with(status_text::THEME_NOT_SAVED),
+        "{}",
+        app.status
+    );
     assert_eq!(saved_theme(&target), None, "nothing was written");
 
     // The retry, once the config can be written, saves and clears it.
@@ -320,7 +324,11 @@ async fn test_theme_command_retry_leaves_an_unrelated_status_alone() {
     std::fs::remove_dir(&parent).expect("drop the empty dir");
     std::fs::write(&parent, "not a directory").expect("obstruct the parent");
     app.execute_slash_command("/theme nord").await;
-    assert!(app.status.starts_with("[warn] theme: "), "{}", app.status);
+    assert!(
+        app.status.starts_with(status_text::THEME_NOT_SAVED),
+        "{}",
+        app.status
+    );
 
     std::fs::remove_file(&parent).expect("clear the obstruction");
     app.status = "codeindex: indexing".to_string();

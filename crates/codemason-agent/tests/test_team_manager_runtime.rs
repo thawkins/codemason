@@ -500,3 +500,12 @@ async fn test_suspend_teammate_refused_status_keeps_mail_polling() {
         MemberStatus::PlanPending
     );
 }
+
+/// The reason the app's status line shows, which its tests take from here.
+#[test]
+fn test_team_manager_cannot_suspend_wording() {
+    assert_eq!(
+        codemason_agent::team::manager::cannot_suspend("tm-1", "t", MemberStatus::PlanPending),
+        "teammate 'tm-1' in team 't' is plan_pending and cannot be suspended"
+    );
+}

@@ -5,6 +5,7 @@
 //! terminal report landing on the result slot, and the Escape-driven cancel
 //! token being reachable from the input layer.
 
+use codemason_app_core::status_text;
 use support::make_app;
 
 mod support;
@@ -91,8 +92,9 @@ fn test_poll_govcreate_result_streams_then_renders_terminal_report() {
         terminal.contains("[ ok ] write"),
         "terminal report shows the completed stage: {terminal}"
     );
-    assert!(
-        app.status.contains("spec govcreate: complete"),
+    assert_eq!(
+        app.status,
+        status_text::spec_govcreate("complete"),
         "status reports success: {}",
         app.status
     );
@@ -130,8 +132,9 @@ fn test_poll_govcreate_result_renders_stage_failure_report() {
         "failed stage with cause is reported: {terminal}"
     );
     assert!(terminal.contains("From: /spec govcreate"));
-    assert!(
-        app.status.contains("spec govcreate: failed"),
+    assert_eq!(
+        app.status,
+        status_text::spec_govcreate("failed"),
         "status reports failure: {}",
         app.status
     );
@@ -152,8 +155,9 @@ fn test_poll_govcreate_cancel_cancels_active_run() {
     app.poll_govcreate_cancel();
 
     assert!(token.is_cancelled(), "Escape cancelled the active run");
-    assert!(
-        app.status.contains("cancel"),
+    assert_eq!(
+        app.status,
+        status_text::SPEC_GOVCREATE_CANCELLING,
         "status reflects the cancel: {}",
         app.status
     );

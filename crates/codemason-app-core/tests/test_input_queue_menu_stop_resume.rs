@@ -214,7 +214,7 @@ async fn test_resume_row_dispatches_the_continuation_message() {
         "FR-027: resuming must clear the halted flag"
     );
     assert!(
-        app.status.contains("processing"),
+        app.status.contains(status_text::PROCESSING),
         "FR-027: resuming must put the agent back to work, got {:?}",
         app.status
     );

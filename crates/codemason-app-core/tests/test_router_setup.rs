@@ -1125,8 +1125,9 @@ async fn test_provider_picker_router_no_concrete_providers_keeps_picker() {
             }
         )
     );
-    assert!(
-        app.status.contains("No concrete providers"),
+    assert_eq!(
+        app.status,
+        status_text::NO_CONCRETE_PROVIDERS,
         "status should warn about missing concrete providers: {}",
         app.status
     );

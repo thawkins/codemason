@@ -215,11 +215,7 @@ async fn research_delete_with_yes_sets_deleting_status() {
     app.cwd_path = dir;
     app.execute_slash_command("/research delete topic-a --yes")
         .await;
-    assert!(
-        app.status.contains("deleting 'topic-a'"),
-        "got: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::research_deleting("topic-a"));
 }
 
 /// R-09: deleting an item whose run is still live would pull its directory
@@ -235,13 +231,9 @@ async fn research_delete_refuses_a_live_run() {
         .insert("topic-a".to_string());
     app.execute_slash_command("/research delete topic-a --yes")
         .await;
-    assert!(
-        !app.status.contains("deleting"),
-        "a live run must not be deleted; got: {}",
-        app.status
-    );
-    assert!(
-        app.status.contains("running"),
+    assert_eq!(
+        app.status,
+        status_text::research_not_deleted("topic-a"),
         "the status names the live run; got: {}",
         app.status
     );
@@ -258,14 +250,10 @@ async fn research_subcommands_with_all_flag_set_status_line() {
     app.cwd_path = dir;
 
     app.execute_slash_command("/research list --all").await;
-    assert!(
-        app.status.contains("including archived"),
-        "got: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::research_listing(true));
 
     app.execute_slash_command("/research show topic-a").await;
-    assert!(app.status.contains("showing"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::research_showing("topic-a"));
 }
 
 /// R-10: trackers are app-wide but each belongs to one session. Starting a

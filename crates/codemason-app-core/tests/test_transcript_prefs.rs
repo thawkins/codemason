@@ -64,7 +64,10 @@ async fn test_transcript_prefs_verbosity_command() {
 
     app.execute_slash_command("/verbosity loud").await;
     assert_eq!(app.transcript_prefs.verbosity, Verbosity::High);
-    assert!(app.status.contains("low, medium or high"), "{}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::verbosity("loud".parse::<Verbosity>().expect_err("no level"))
+    );
 }
 
 #[tokio::test]
@@ -78,11 +81,7 @@ async fn test_transcript_prefs_thinking_display_command() {
         .await;
     assert_eq!(app.transcript_prefs.thinking, ThinkingDisplay::Collapsed);
     app.execute_slash_command("/thinking-display nope").await;
-    assert!(
-        app.status.contains("show, hide or collapse"),
-        "{}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::thinking_display_unknown("nope"));
     assert_eq!(app.transcript_prefs.thinking, ThinkingDisplay::Collapsed);
 }
 

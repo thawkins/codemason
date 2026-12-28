@@ -1250,7 +1250,7 @@ fn reverse_usage_and_invalid_repo_and_depth() {
     codemason_app_core::app::reverse_command_for_tests(&mut app, "octocat/Hello-World --tech \"\"");
     // The empty tech value parses; the GitHub gate then reports the missing token.
     assert!(
-        app.status == "reverse: no token" || app.status == "reverse: usage",
+        app.status == status_text::REVERSE_NO_TOKEN || app.status == status_text::REVERSE_USAGE,
         "status: {}",
         app.status
     );

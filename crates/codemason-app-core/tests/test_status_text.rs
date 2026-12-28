@@ -798,6 +798,200 @@ fn test_status_text_shared_builders() {
     assert_eq!(verbosity("high"), "verbosity: high");
 }
 
+/// The texts that tests check only in part, or build from parts.
+#[test]
+fn test_status_text_fragments_constants() {
+    assert_eq!(PROTECTED_BRANCH, "is a protected branch");
+    assert_eq!(
+        OUTSIDE_FOLDERS,
+        "is outside the launch directory and every `dirs.allowed_roots` entry"
+    );
+    assert_eq!(PROJECT_ADD_USAGE, "usage: /project add <path-or-url>");
+    assert_eq!(PROJECT_RENAME_USAGE, "usage: /project rename <name>");
+    assert_eq!(
+        SESSION_NEW_USAGE,
+        "usage: /session new [path] [--project <name>] [--branch <branch>] (quote a value that contains spaces)"
+    );
+    assert_eq!(
+        SESSION_NEW_PATH_AND_PROJECT,
+        "give a path or --project, not both (quote a value that contains spaces)"
+    );
+    assert_eq!(UNCLOSED_QUOTE, "unclosed quote");
+    assert_eq!(
+        SESSION_BUSY,
+        "this session is running; press Esc to stop it first"
+    );
+    assert_eq!(OTHER_SESSION_BUSY, "that session is running; stop it first");
+    assert_eq!(
+        SESSION_AGENT_BUSY,
+        "a sub-agent or teammate of that session is still running; stop it first"
+    );
+    assert_eq!(
+        SESSION_RESET_BUSY,
+        "that session is still working; wait for it to finish, or stop it, before resetting"
+    );
+    assert_eq!(AUTOFIX_NOT_BOUND, "autofix: nothing to remove (not bound)");
+    assert_eq!(
+        AUTOFIX_BINDING_CHANGED,
+        "autofix: nothing to remove (the binding changed)"
+    );
+    assert_eq!(
+        LOOP_ROLLBACK_OFFER,
+        "loop ended - Enter: roll back to pre-loop snapshot, Esc: keep changes"
+    );
+    assert_eq!(
+        CODEINDEX_TASK_FAILED,
+        "[warn] codeindex: background task failed"
+    );
+    assert_eq!(ROLLBACK_COMPLETE, "rollback complete");
+    assert_eq!(ROLLBACK_NOTHING, "rollback: nothing to restore");
+    assert_eq!(SPEC_GOVCREATE_CANCELLING, "spec govcreate: cancelling...");
+    assert_eq!(DEVICE_CODE_COPIED, "[ok] Device code copied to clipboard");
+    assert_eq!(PROMPT_RETURNED, "your prompt is back in the input");
+    assert_eq!(
+        AGENTS_UNAVAILABLE,
+        "sub-agent manager unavailable in this session"
+    );
+    assert_eq!(
+        CHAT_MODEL_NEEDED,
+        "Selected model is not available for chat/completions; use /model and pick a non-Codex chat model"
+    );
+    assert_eq!(THEME_NOT_SAVED, "[warn] theme: ");
+    assert_eq!(THEME_EDIT_NOT_SAVED, "[warn] theme not saved: ");
+    assert_eq!(THEME_EDIT_NOT_RESET, "[warn] theme not reset: ");
+    assert_eq!(THEME_EDIT_STILL_REPLACED, "[warn] theme reset: ");
+    assert_eq!(
+        THEME_EDIT_UNSAVED,
+        "unsaved theme edits: press Esc again to discard them"
+    );
+}
+
+#[test]
+fn test_status_text_fragments_builders() {
+    assert_eq!(
+        compact_failed_prompt_returned(PROMPT_RETURNED, "no"),
+        "[warn] compact failed, your prompt is back in the input: no"
+    );
+    assert_eq!(
+        turn_queue_full("a"),
+        "[warn] a: the queue is full - wait for the current turn to finish"
+    );
+    assert_eq!(agent_action_failed("no"), "[error] no");
+    assert_eq!(autofix_removed("PR #1"), "autofix: removed PR #1");
+    assert_eq!(
+        check_it_dropped("no"),
+        "[warn] check it: the queued instruction was dropped - no"
+    );
+    assert_eq!(
+        session_worktree_kept(std::path::Path::new("/a"), "no"),
+        "session deleted; its worktree `/a` was kept: no"
+    );
+    assert_eq!(session_refused("no"), "[warn] session: no");
+    assert_eq!(project("show"), "project: show");
+    assert_eq!(
+        project_unknown("a"),
+        "no project named `a` (/project list shows them)"
+    );
+    assert_eq!(
+        subcommand_unknown("project", "a"),
+        "unknown subcommand `a` (/project help lists them)"
+    );
+    assert_eq!(
+        not_a_repository_url("a"),
+        "`a` is not a GitHub or GitLab repository URL"
+    );
+    assert_eq!(option_needs_value("--a"), "--a needs a value");
+    assert_eq!(
+        session_new_unknown_option("--a"),
+        "unknown option `--a`; use --project <name> or --branch <branch>"
+    );
+    assert_eq!(section_unknown("a"), "no section named `a`");
+    assert_eq!(session_reset(2), "session reset: 2 message(s) removed");
+    assert_eq!(download_failed("a"), "download failed: a");
+    assert_eq!(discovery_failed("a"), "a: discovery failed");
+    assert_eq!(editor_failed("no"), "editor: no");
+    assert_eq!(spec_govcreate("complete"), "spec govcreate: complete");
+    assert_eq!(provider_shown("a"), "provider show: a");
+    assert_eq!(
+        provider_reset("a"),
+        "[ok] Provider a reset - credentials removed"
+    );
+    assert_eq!(
+        credential_cleared("a"),
+        "[ok] Cleared the stored credential for a"
+    );
+    assert_eq!(
+        credential_not_cleared("a"),
+        "[err] Could not clear the stored credential for a"
+    );
+    assert_eq!(
+        queue_full(5),
+        "queue full (max 5) - wait for the current turn to finish"
+    );
+    assert_eq!(memory_updated(3), "memory #3 updated");
+    assert_eq!(spawn_failed("no"), "[warn] spawn failed: no");
+    assert_eq!(spawn_refused("no"), "[warn] spawn: no");
+    assert_eq!(
+        launches_full(3, 4, "a, b"),
+        "already launching 3/4 sub-agent(s) - a, b - try again when one lands"
+    );
+    assert_eq!(bench_failed("no"), "[warn] bench failed: no");
+    assert_eq!(
+        bench_invalid_model("no"),
+        "[warn] Invalid model selection: no"
+    );
+    assert_eq!(research_deleting("a"), "research: deleting 'a'...");
+    assert_eq!(
+        research_not_deleted("a"),
+        "research: 'a' is running; not deleted"
+    );
+    assert_eq!(research_searching("a"), "research: searching for 'a'...");
+    assert_eq!(
+        research_plan_closed("a"),
+        "research: 'a' no longer waits for plan approval"
+    );
+    assert_eq!(rollback_failed("no"), "[err] rollback failed: no");
+    assert_eq!(
+        model_unavailable("a"),
+        "Previous model `a` is no longer available - please choose a new one"
+    );
+    assert_eq!(startup_warning("no"), "[warn] no");
+    assert_eq!(compress_saved(10, 49.6), "compress: saved 10 tokens (50%)");
+    assert_eq!(
+        compress_unchanged(10),
+        "compress: no change (10 tokens, 80% threshold)"
+    );
+    assert_eq!(
+        theme_not_saved("a", "no"),
+        "[warn] theme: a (not saved: no)"
+    );
+    assert_eq!(
+        theme_still_replaced("a", std::path::Path::new("/a")),
+        "[warn] theme reset: a, but it is still replaced by /a"
+    );
+    assert_eq!(
+        thinking_display_unknown("a"),
+        "thinking-display: unknown `a`, use show, hide or collapse"
+    );
+    assert_eq!(files_changed(2), ", 2 file(s) changed");
+    assert_eq!(
+        redone(2, ", 1 file(s) changed"),
+        "Redid last turn (restored 2 message(s), 1 file(s) changed)"
+    );
+    assert_eq!(
+        wrap_it_protected("main"),
+        "[warn] wrap it: `main` is a protected branch - it can only be pushed by hand"
+    );
+    assert_eq!(
+        wrap_it_dropped("main"),
+        "[warn] wrap it: `main` is a protected branch - the queued instruction was dropped, it can only be pushed by hand"
+    );
+    assert_eq!(
+        record_default_branch("origin"),
+        "record it with `git remote set-head origin -a` in the checkout and try again"
+    );
+}
+
 #[test]
 fn test_status_text_from_the_specs_crate() {
     assert_eq!(

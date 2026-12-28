@@ -521,7 +521,7 @@ impl App {
         let request = match self.session_request_of(session_id) {
             Ok(Some(request)) => request,
             Ok(None) => {
-                self.status = "autofix: nothing to remove (not bound)".to_string();
+                self.status = crate::status_text::AUTOFIX_NOT_BOUND.to_string();
                 return;
             }
             Err(e) => {
@@ -677,9 +677,7 @@ impl App {
             // Its own argument is not part of the command: `/autofix help me`
             // asks for help with `me`, and gets the help text.
             "help" => Ok(AUTOFIX_HELP.to_string()),
-            other => Err(format!(
-                "unknown subcommand `{other}` (/autofix help lists them)"
-            )),
+            other => Err(crate::status_text::subcommand_unknown("autofix", other)),
         };
         let shown = if sub.is_empty() { "status" } else { sub };
         // Every arm reports its failure in the transcript, not only in the
