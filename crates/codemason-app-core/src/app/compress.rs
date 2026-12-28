@@ -161,7 +161,7 @@ impl App {
             .and_then(ModelRef::split_slash)
             .or_else(|| self.session.agent_info.model.clone());
         let Some(model_ref) = resolved_model else {
-            self.status = "[warn] No model selected - use /model to choose".to_string();
+            self.status = crate::status_text::NO_MODEL_SELECTED.to_string();
             return false;
         };
 

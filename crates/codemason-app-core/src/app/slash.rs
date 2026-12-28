@@ -240,7 +240,7 @@ impl App {
                 "From: /spec govcreate\n\n[err] **no model configured** \
                  - select a provider with /model before running govcreate",
             );
-            self.status = "spec govcreate: no model".to_string();
+            self.status = crate::status_text::SPEC_GOVCREATE_NO_MODEL.to_string();
             return;
         };
 
@@ -3979,7 +3979,7 @@ impl App {
                 self.append_assistant_text(
                         "From: /config\nUsage: `/config show` | `/config save` | `/config list` | `/config help`",
                     );
-                self.status = "config: usage".to_string();
+                self.status = crate::status_text::CONFIG_USAGE.to_string();
             }
         }
         std::ops::ControlFlow::Continue(())
@@ -3992,7 +3992,7 @@ impl App {
         self.append_assistant_text(
                 "From: /config help\n\n## /config - Configuration inspection and backup\n\n| Subcommand | Description |\n|---|---|\n| `/config show` | Display application paths and resolved config values (with source: global/project/env) |\n| `/config save` | Back up the global `codemason.json` into the config `saves/` directory |\n| `/config list` | Browse saved backups and restore one (interactive picker) |\n| `/config help` | Show this help |",
             );
-        self.status = "config: help".to_string();
+        self.status = crate::status_text::CONFIG_HELP.to_string();
     }
 
     /// Run `/config show`: render application paths, config files, resolved
@@ -4088,7 +4088,7 @@ impl App {
         self.config_show_locations(&mut output, &cwd);
 
         self.append_assistant_text(&output);
-        self.status = "config: show".to_string();
+        self.status = crate::status_text::CONFIG_SHOW.to_string();
     }
 
     /// Append the `/config show` "Resolved Values" table: every top-level key of
@@ -4461,7 +4461,7 @@ impl App {
                 LogLevel::Info,
                 format!("config list: no saves in {}", saves_dir.display()),
             );
-            self.status = "config: list empty".to_string();
+            self.status = crate::status_text::CONFIG_LIST_EMPTY.to_string();
         } else {
             // Sort newest-first by modification time (FR-010).
             entries.sort_by(|a, b| {
@@ -4726,11 +4726,11 @@ Be concise but comprehensive. This will be injected into future agent sessions a
             self.append_assistant_text(
                         "From: /cancel help\n\n## /cancel \u{2014} Request cancellation of a task\n\n| Subcommand | Description |\n|---|---|\n| `/cancel <task_id_prefix>` | Ask the task registry to cancel a sub-agent task, or stop an active benchmark, by ID prefix. The task keeps running until its next step boundary; an ambiguous prefix is refused and every match listed, and an unmatched prefix lists the live task ids |\n| `/cancel help` | Show this help |",
                     );
-            self.status = "cancel: help".to_string();
+            self.status = crate::status_text::CANCEL_HELP.to_string();
             return std::ops::ControlFlow::Break(());
         }
         if args.is_empty() {
-            self.status = "[warn] Please provide a task ID prefix: /cancel <id>".to_string();
+            self.status = crate::status_text::CANCEL_NEEDS_ID.to_string();
             self.push_log_no_agent(LogLevel::Warn, "No task ID provided".to_string());
             return std::ops::ControlFlow::Break(());
         }
@@ -4777,7 +4777,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
                 } else {
                     live.join(", ")
                 };
-                self.status = format!("No task matching '{}'", args);
+                self.status = crate::status_text::no_task_matching(args);
                 self.push_log_no_agent(
                     LogLevel::Warn,
                     format!("Task not found: {} - live tasks: {}", args, listing),
@@ -5298,7 +5298,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
     /// skips its trailing UI-invariant check exactly as before.
     fn slash_llmstats(&mut self) -> std::ops::ControlFlow<()> {
         let Some(model_ref) = self.active_model_ref_string() else {
-            self.status = "[warn] No active model selected".to_string();
+            self.status = crate::status_text::NO_ACTIVE_MODEL.to_string();
             self.push_log_no_agent(LogLevel::Warn, "llmstats: no active model".to_string());
             return std::ops::ControlFlow::Break(());
         };
@@ -5440,19 +5440,19 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                     self.status = "[warn] Failed to create session".to_string();
                 } else if let Some(report) = self.active_model_metadata_report() {
                     self.append_assistant_text(&report);
-                    self.status = "active model metadata".to_string();
+                    self.status = crate::status_text::ACTIVE_MODEL_METADATA.to_string();
                 } else {
-                    self.status = "[warn] No active model selected".to_string();
+                    self.status = crate::status_text::NO_ACTIVE_MODEL.to_string();
                 }
             }
             "help" => {
                 self.append_assistant_text(
                         "From: /model help\n\n## /model \u{2014} Model selection and metadata\n\n| Subcommand | Description |\n|---|---|\n| `/model` | Open the model picker for the configured provider (or the provider picker when none is configured) |\n| `/model show` | Print the active model's metadata report into the chat |\n| `/model help` | Show this help |",
                     );
-                self.status = "model: help".to_string();
+                self.status = crate::status_text::MODEL_HELP.to_string();
             }
             _ => {
-                self.status = "Usage: /model [show]".to_string();
+                self.status = crate::status_text::MODEL_USAGE.to_string();
             }
         }
         std::ops::ControlFlow::Continue(())
@@ -5464,7 +5464,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
     /// skips its trailing UI-invariant check exactly as before.
     fn slash_thinking(&mut self, args: &str) -> std::ops::ControlFlow<()> {
         if self.session.selected_model.is_none() {
-            self.status = "[warn] No model selected - use /model to choose".to_string();
+            self.status = crate::status_text::NO_MODEL_SELECTED.to_string();
             return std::ops::ControlFlow::Break(());
         }
 
@@ -5555,13 +5555,13 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                 self.append_assistant_text(
                         "From: /provider help\n\n## /provider \u{2014} Provider configuration\n\n| Subcommand | Description |\n|---|---|\n| `/provider` | Open the interactive provider setup dialog |\n| `/provider show` | Show configured providers (and the router virtual provider when configured) |\n| `/provider router` | Open the model-router setup dialog seeded from configured providers |\n| `/provider help` | Show this help |",
                     );
-                self.status = "provider: help".to_string();
+                self.status = crate::status_text::PROVIDER_HELP.to_string();
             }
             _ => {
                 self.append_assistant_text(
                         "From: /provider\nUsage: `/provider` | `/provider show` | `/provider router` | `/provider help`",
                     );
-                self.status = "provider: usage".to_string();
+                self.status = crate::status_text::PROVIDER_USAGE.to_string();
             }
         }
     }
@@ -7606,7 +7606,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(
                         "From: /github help\n\n## /github \u{2014} GitHub authentication\n\n| Subcommand | Description |\n|---|---|\n| `/github login` | Authenticate via the OAuth device flow (opens the pending dialog) |\n| `/github logout` | Remove the stored GitHub token |\n| `/github status` | Show whether a GitHub token is configured (env `GITHUB_TOKEN` or `~/.codemason/github_token`) |\n| `/github help` | Show this help |",
                     );
-                self.status = "github: help".to_string();
+                self.status = crate::status_text::GITHUB_HELP.to_string();
             }
             "login" => {
                 if self.resume_github_login() {
@@ -7760,7 +7760,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(
                         "From: /gitlab help\n\n## /gitlab \u{2014} GitLab authentication\n\n| Subcommand | Description |\n|---|---|\n| `/gitlab setup` | Open the setup dialog for instance URL, username, and personal access token |\n| `/gitlab logout` | Remove the stored token and config |\n| `/gitlab status` | Show the current GitLab configuration state |\n| `/gitlab help` | Show this help |",
                     );
-                self.status = "gitlab: help".to_string();
+                self.status = crate::status_text::GITLAB_HELP.to_string();
             }
             "setup" => {
                 // Pre-fill from existing config if available
@@ -7839,7 +7839,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(
                         "From: /update help\n\n## /update \u{2014} Self-update check and install\n\n| Subcommand | Description |\n|---|---|\n| `/update` | Check the latest GitHub release and report whether an update is available |\n| `/update install` | Download and replace the running binary, then restart codemason |\n| `/update help` | Show this help |",
                     );
-                self.status = "update: help".to_string();
+                self.status = crate::status_text::UPDATE_HELP.to_string();
             }
             "install" => {
                 self.append_assistant_text(
@@ -7940,7 +7940,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                         "doctor help",
                         "## /doctor - System diagnostics\n\n| Subcommand | Description |\n|---|---|\n| `/doctor` | Check git, ripgrep, GitHub token, config, and other environment prerequisites, then print a diagnostic report |\n| `/doctor help` | Show this help |",
                     ));
-            self.status = "doctor: help".to_string();
+            self.status = crate::status_text::DOCTOR_HELP.to_string();
             return std::ops::ControlFlow::Break(());
         }
         self.append_assistant_text("From: /doctor\n[stethoscope] Running diagnostics...");
@@ -10114,7 +10114,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             return true;
         }
         if self.session.selected_model.is_none() {
-            self.status = "[warn] No model selected - use /model to choose".to_string();
+            self.status = crate::status_text::NO_MODEL_SELECTED.to_string();
             return true;
         }
         // Ensure a session exists
@@ -10968,7 +10968,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         }
         output.push_str(&format!("\n**{} finding(s) in inbox.**\n", entries.len()));
         self.append_assistant_text(&output);
-        self.status = "inbox: list".to_string();
+        self.status = crate::status_text::INBOX_LIST.to_string();
     }
 
     /// Handle `/inbox claim <id>` and `/inbox dismiss <id>`.
@@ -10979,7 +10979,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 "From: /inbox {new_status}\n\nUsage: `/inbox {new_status} <entry_id>`\n\n\
                  Use `/inbox list` to see entry IDs."
             ));
-            self.status = format!("inbox: {new_status} usage");
+            self.status = crate::status_text::inbox_usage(new_status);
             return;
         }
         let data_dir = self.cwd_path.clone();
@@ -11000,7 +11000,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     LogLevel::Info,
                     format!("inbox: entry {} {}", entry_id, new_status),
                 );
-                self.status = format!("inbox: {new_status}");
+                self.status = crate::status_text::inbox_marked(new_status);
             }
             Ok(false) => {
                 self.append_assistant_text(&format!(
@@ -11027,7 +11027,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     "From: /inbox clear\n[clr] Cleared {count} finding(s) from the inbox."
                 ));
                 self.push_log_no_agent(LogLevel::Info, format!("inbox: cleared {count} entries"));
-                self.status = "inbox: cleared".to_string();
+                self.status = crate::status_text::INBOX_CLEARED.to_string();
             }
             Err(e) => {
                 self.append_assistant_text(&format!(
@@ -11056,7 +11056,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
              **Entry IDs:** Use `/inbox list` to see entry IDs (short UUID prefix).\n\
              **Statuses:** `open` (default), `claimed`, `dismissed`.",
         );
-        self.status = "inbox: help".to_string();
+        self.status = crate::status_text::INBOX_HELP.to_string();
     }
 
     /// Handle the optional `/queue` command (spec `inputqueue` FR-013).
@@ -11112,7 +11112,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             pluralize(count, "entry", "entries")
         ));
         self.append_assistant_text(&output);
-        self.status = format!("queue: {}", pluralize(count, "entry", "entries"));
+        self.status = crate::status_text::queue_listed(&pluralize(count, "entry", "entries"));
     }
 
     /// `/queue clear` - empty the input queue and repaint the prompt (FR-028).
@@ -11124,7 +11124,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         self.append_assistant_text(&format!(
             "From: /queue clear\n[clr] Cleared {entries} from the input queue."
         ));
-        self.status = "queue: cleared".to_string();
+        self.status = crate::status_text::QUEUE_CLEARED.to_string();
     }
 
     /// `/queue next` - dispatch the oldest queued entry now (FR-024 analogue).
@@ -11138,7 +11138,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             self.append_assistant_text(
                 "From: /queue next\n\n[i]  The input queue is empty - nothing to run.",
             );
-            self.status = "queue: next empty".to_string();
+            self.status = crate::status_text::QUEUE_NEXT_EMPTY.to_string();
             return;
         }
         // Picked by the person, so it does not wait for the prompt that a failed
@@ -11555,7 +11555,7 @@ fn handle_loop_command(app: &mut App, args: &str) {
                      --max-steps N --cost_limit N --timeout N <goal text...>`\nRun \
                      `/loop help` for every option."
             ));
-            app.status = "loop: invalid argument".to_string();
+            app.status = crate::status_text::LOOP_INVALID_ARGUMENT.to_string();
             return;
         }
     };

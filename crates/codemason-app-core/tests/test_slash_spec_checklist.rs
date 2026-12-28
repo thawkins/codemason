@@ -8,6 +8,7 @@
 #![allow(clippy::await_holding_lock)]
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -68,7 +69,10 @@ async fn impl_refuses_while_an_item_is_unticked() {
         "{text}"
     );
     assert!(text.contains("--ignore-checklists"), "{text}");
-    assert_eq!(app.status, "spec: sample waits for 1 checklist item(s)");
+    assert_eq!(
+        app.status,
+        status_text::spec_waits_for_checklists("sample", 1)
+    );
     assert!(
         !app.session.is_processing,
         "no implementation turn may start"
@@ -85,7 +89,7 @@ async fn impl_runs_when_every_item_is_ticked() {
         "{}",
         all_messages(&app)
     );
-    assert_eq!(app.status, "spec: sample dry-run complete");
+    assert_eq!(app.status, status_text::spec_dry_run_complete("sample"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -95,7 +99,7 @@ async fn impl_dry_run_warns_but_completes() {
         .await;
     let text = all_messages(&app);
     assert!(text.contains("a real run will wait for them"), "{text}");
-    assert_eq!(app.status, "spec: sample dry-run complete");
+    assert_eq!(app.status, status_text::spec_dry_run_complete("sample"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -108,7 +112,10 @@ async fn impl_ignore_checklists_starts_anyway() {
         text.contains("starting anyway (--ignore-checklists)"),
         "{text}"
     );
-    assert_ne!(app.status, "spec: sample waits for 1 checklist item(s)");
+    assert_ne!(
+        app.status,
+        status_text::spec_waits_for_checklists("sample", 1)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -124,7 +131,10 @@ async fn quality_checklists_flag_seeds_requirements_checklist() {
     app.execute_slash_command("/spec impl sample").await;
     let body = std::fs::read_to_string(&seeded).expect("seeded checklist");
     assert!(body.contains("Sample Spec"), "{body}");
-    assert_eq!(app.status, "spec: sample waits for 5 checklist item(s)");
+    assert_eq!(
+        app.status,
+        status_text::spec_waits_for_checklists("sample", 5)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -133,7 +143,7 @@ async fn without_the_flag_nothing_is_seeded() {
     app.execute_slash_command("/spec impl sample --dry-run")
         .await;
     assert!(!temp.path().join("specs/sample/checklists").exists());
-    assert_eq!(app.status, "spec: sample dry-run complete");
+    assert_eq!(app.status, status_text::spec_dry_run_complete("sample"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -152,7 +162,7 @@ async fn checklist_command_hands_prompt_to_agent() {
         "{}",
         last_message(&app)
     );
-    assert_eq!(app.status, "spec: writing checklist for sample");
+    assert_eq!(app.status, status_text::spec_writing_checklist("sample"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -176,7 +186,7 @@ async fn checklist_command_rejects_unusable_focus_and_missing_id() {
     let (_g, _e, _t, mut app) = app_with(CFG, &[]);
     app.execute_slash_command("/spec checklist sample !!!")
         .await;
-    assert_eq!(app.status, "spec: checklist focus has no usable name");
+    assert_eq!(app.status, status_text::SPEC_CHECKLIST_NO_NAME);
     app.execute_slash_command("/spec checklist").await;
-    assert_eq!(app.status, "Usage: /spec checklist - try /spec help");
+    assert_eq!(app.status, status_text::spec_usage("checklist"));
 }

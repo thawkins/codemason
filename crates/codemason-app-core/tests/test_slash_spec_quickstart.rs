@@ -7,6 +7,7 @@
 #![allow(clippy::await_holding_lock)]
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -54,7 +55,7 @@ async fn tasks_keeps_model_written_quickstart() {
     assert_eq!(kept, model);
     assert_eq!(
         app.status,
-        "spec: wrote specs/sample/TASKS.md (1 tasks); kept the plan's quickstart.md"
+        status_text::spec_tasks_written_quickstart_kept("sample", 1)
     );
 }
 

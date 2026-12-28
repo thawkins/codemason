@@ -349,13 +349,16 @@ than assumed.
             .iter()
             .any(|installed| installed.name == blueprint);
         if !blueprint_installed {
-            self.status = format!(
-                "Failed to create team: blueprint '{blueprint}' is not installed \
-                 (see /team blueprint)"
-            );
+            self.status = crate::status_text::team_create_failed(format!(
+                "{} (see /team blueprint)",
+                crate::status_text::blueprint_not_installed(&blueprint)
+            ));
             self.push_log_no_agent(
                 LogLevel::Error,
-                format!("team create failed: blueprint '{blueprint}' is not installed"),
+                format!(
+                    "team create failed: {}",
+                    crate::status_text::blueprint_not_installed(&blueprint)
+                ),
             );
             return std::ops::ControlFlow::Continue(());
         }
@@ -363,7 +366,7 @@ than assumed.
         // session creates and leads the team, and reports back here.
         let Some(agent_manager) = self.session_processor.agent_manager.get().cloned() else {
             self.status =
-                "Failed to create team: no agent manager to run its team leader".to_string();
+                crate::status_text::team_create_failed("no agent manager to run its team leader");
             self.push_log_no_agent(
                 LogLevel::Error,
                 "team create failed: no agent manager to run its team leader".to_string(),
@@ -452,7 +455,7 @@ than assumed.
                 self.status = crate::status_text::team_created(&name);
             }
             Err(e) => {
-                self.status = format!("Failed to create team: {e:#}");
+                self.status = crate::status_text::team_create_failed(format!("{e:#}"));
                 self.push_log_no_agent(LogLevel::Error, format!("team create failed: {e:#}"));
             }
         }
@@ -828,7 +831,7 @@ than assumed.
                                         self.status = crate::status_text::message_sent(name);
                                     }
                                     Err(e) => {
-                                        self.status = format!("Failed to send message: {e}");
+                                        self.status = crate::status_text::message_send_failed(&e);
                                     }
                                 }
                             }
@@ -1191,7 +1194,7 @@ than assumed.
                 LogLevel::Info,
                 "forcecleanup confirmation required (modal)".to_string(),
             );
-            self.status = "forcecleanup confirmation required".to_string();
+            self.status = crate::status_text::FORCECLEANUP_CONFIRM.to_string();
             return std::ops::ControlFlow::Break(());
         }
 
@@ -1293,7 +1296,7 @@ than assumed.
                         self.append_assistant_text(&msg);
                     }
 
-                    self.status = "team force cleaned up".to_string();
+                    self.status = crate::status_text::TEAM_FORCE_CLEANED_UP.to_string();
                 }
                 Err(e) => {
                     self.status = format!("Failed to force cleanup team: {}", e);

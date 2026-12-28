@@ -120,7 +120,7 @@ fn seed_only_result(
         )
     }));
     if wants_teammates && members == 0 && reasons.is_empty() {
-        reasons.push("spawn-prompts.json lists teammates but none was spawned".to_string());
+        reasons.push(NO_TEAMMATE_SPAWNED.to_string());
     }
     if reasons.is_empty() {
         return Ok(());
@@ -134,6 +134,9 @@ fn seed_only_result(
         ),
     ))
 }
+
+/// Why a blueprint could not be seeded: its spawn prompts started nobody.
+pub const NO_TEAMMATE_SPAWNED: &str = "spawn-prompts.json lists teammates but none was spawned";
 
 /// Creates a new team directory and initial config.
 pub struct TeamCreateTool;

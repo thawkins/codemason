@@ -9,6 +9,18 @@ use crate::spec::{Spec, SpecId, SpecStatus};
 use crate::validate::{SddFlags, detect_clarification_markers};
 use std::path::{Path, PathBuf};
 
+/// Why a spec command failed: the spec `id` could not be read for `reason`.
+#[must_use]
+pub fn read_failed(id: &str, reason: &impl std::fmt::Display) -> String {
+    format!("failed to read {id}: {reason}")
+}
+
+/// Why a spec command failed: a spec cannot have this `status`.
+#[must_use]
+pub fn unknown_status(status: &str) -> String {
+    format!("unknown status '{status}'")
+}
+
 // -- Transition graph --
 
 /// Returns the list of statuses that `from` is allowed to transition to.
@@ -99,7 +111,7 @@ impl SpecManager {
         let mut spec = self
             .read_spec(&id)
             .await
-            .map_err(|e| format!("failed to read {spec_id}: {e}"))?;
+            .map_err(|e| read_failed(spec_id, &e))?;
         let Some(new_status) = new_status else {
             return Ok(StatusOutcome::Current {
                 id: spec.id.to_string(),
@@ -109,8 +121,9 @@ impl SpecManager {
         };
         let to = SpecStatus::parse(new_status).ok_or_else(|| {
             format!(
-                "unknown status '{new_status}' (valid: draft, in_review, approved, \
-                 in_progress, implemented, verified, archived)"
+                "{} (valid: draft, in_review, approved, \
+                 in_progress, implemented, verified, archived)",
+                unknown_status(new_status)
             )
         })?;
         let from = spec.status;

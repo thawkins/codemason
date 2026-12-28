@@ -397,5 +397,5 @@ pub fn read_coverage(manager: &SpecManager, id: &SpecId) -> Result<String, Strin
     // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
     tokio::task::block_in_place(|| rt.block_on(manager.read_spec(id)))
         .map(|spec| spec.coverage_report())
-        .map_err(|e| format!("failed to read {id}: {e}"))
+        .map_err(|e| codemason_specs::manager::read_failed(id.as_str(), &e))
 }

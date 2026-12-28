@@ -12,6 +12,7 @@
 #![allow(clippy::await_holding_lock)]
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -41,7 +42,7 @@ fn app_in_empty_project() -> (
 async fn help_renders_command_reference() {
     let (_g, _e, _t, mut app) = app_in_empty_project();
     app.execute_slash_command("/spec help").await;
-    assert_eq!(app.status, "spec: help");
+    assert_eq!(app.status, status_text::SPEC_HELP);
     let text = last_message(&app);
     assert!(text.contains("From: /spec help"));
     assert!(text.contains("/spec create"));
@@ -53,7 +54,7 @@ async fn help_renders_command_reference() {
 async fn bare_spec_is_help() {
     let (_g, _e, _t, mut app) = app_in_empty_project();
     app.execute_slash_command("/spec").await;
-    assert_eq!(app.status, "spec: help");
+    assert_eq!(app.status, status_text::SPEC_HELP);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -68,7 +69,7 @@ async fn missing_argument_subcommands_report_usage() {
         app.execute_slash_command(&format!("/spec {sub}")).await;
         assert_eq!(
             app.status,
-            format!("Usage: /spec {sub} - try /spec help"),
+            status_text::spec_usage(sub),
             "/spec {sub} should report usage"
         );
     }
@@ -78,10 +79,7 @@ async fn missing_argument_subcommands_report_usage() {
 async fn unknown_subcommand_status_names_command() {
     let (_g, _e, _t, mut app) = app_in_empty_project();
     app.execute_slash_command("/spec frobnicate").await;
-    assert_eq!(
-        app.status,
-        "Unknown /spec subcommand: frobnicate. Try /spec help"
-    );
+    assert_eq!(app.status, status_text::spec_unknown_command("frobnicate"));
 }
 
 // ---------------------------------------------------------------------------
@@ -92,21 +90,21 @@ async fn unknown_subcommand_status_names_command() {
 async fn list_empty_specs_directory() {
     let (_g, _e, _t, mut app) = app_in_empty_project();
     app.execute_slash_command("/spec list").await;
-    assert_eq!(app.status, "spec: 0 spec(s) listed");
+    assert_eq!(app.status, status_text::specs_listed(0));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn list_with_status_filter() {
     let (_g, _e, _t, mut app) = app_in_empty_project();
     app.execute_slash_command("/spec list --status draft").await;
-    assert_eq!(app.status, "spec: 0 spec(s) listed");
+    assert_eq!(app.status, status_text::specs_listed(0));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn search_no_match() {
     let (_g, _e, _t, mut app) = app_in_empty_project();
     app.execute_slash_command("/spec search nothing-here").await;
-    assert_eq!(app.status, "spec: search complete");
+    assert_eq!(app.status, status_text::SPEC_SEARCH_COMPLETE);
     assert!(last_message(&app).contains("No specs found"));
 }
 
@@ -118,11 +116,7 @@ async fn search_no_match() {
 async fn validate_all_when_empty() {
     let (_g, _e, _t, mut app) = app_in_empty_project();
     app.execute_slash_command("/spec validate").await;
-    assert!(
-        app.status == "spec: validation complete" || app.status.starts_with("spec:"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::SPEC_VALIDATION_COMPLETE);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -130,7 +124,13 @@ async fn validate_specific_missing_spec() {
     let (_g, _e, _t, mut app) = app_in_empty_project();
     app.execute_slash_command("/spec validate missing-spec")
         .await;
-    assert!(app.status.starts_with("spec:"), "got {}", app.status);
+    assert!(
+        app.status.starts_with(&status_text::spec_failed(
+            codemason_specs::manager::read_failed("missing-spec", &"")
+        )),
+        "got {}",
+        app.status
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -142,7 +142,9 @@ async fn status_missing_spec_reports_unknown() {
     let (_g, _e, _t, mut app) = app_in_empty_project();
     app.execute_slash_command("/spec status missing-spec").await;
     assert!(
-        app.status.starts_with("spec:"),
+        app.status.starts_with(&status_text::spec_failed(
+            codemason_specs::manager::read_failed("missing-spec", &"")
+        )),
         "unexpected status {}",
         app.status
     );
@@ -152,14 +154,20 @@ async fn status_missing_spec_reports_unknown() {
 async fn invalid_spec_id_is_rejected() {
     let (_g, _e, _t, mut app) = app_in_empty_project();
     app.execute_slash_command("/spec status bad!id").await;
-    assert!(app.status.contains("invalid spec ID"), "got {}", app.status);
+    assert_eq!(app.status, status_text::spec_invalid_id("bad!id"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_list_missing_spec() {
     let (_g, _e, _t, mut app) = app_in_empty_project();
     app.execute_slash_command("/spec task missing-spec").await;
-    assert!(app.status.starts_with("spec:"), "got {}", app.status);
+    assert!(
+        app.status.starts_with(&status_text::spec_failed(
+            codemason_specs::manager::read_failed("missing-spec", &"")
+        )),
+        "got {}",
+        app.status
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -167,7 +175,13 @@ async fn coverage_missing_spec() {
     let (_g, _e, _t, mut app) = app_in_empty_project();
     app.execute_slash_command("/spec coverage missing-spec")
         .await;
-    assert!(app.status.starts_with("spec:"), "got {}", app.status);
+    assert!(
+        app.status.starts_with(&status_text::spec_failed(
+            codemason_specs::manager::read_failed("missing-spec", &"")
+        )),
+        "got {}",
+        app.status
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -175,7 +189,7 @@ async fn activate_then_deactivate() {
     let (_g, _e, _t, mut app) = app_in_empty_project();
     // No active spec to deactivate.
     app.execute_slash_command("/spec deactivate").await;
-    assert_eq!(app.status, "spec: no active spec");
+    assert_eq!(app.status, status_text::NO_ACTIVE_SPEC);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
