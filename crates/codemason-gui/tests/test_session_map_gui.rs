@@ -13,8 +13,8 @@ use codemason_agent::session::loop_state::{LoopSpec, StopCondition};
 use codemason_app_core::app::{App, SessionView, SpecImplState, SpecOutcome};
 use codemason_app_core::message_blocks::{SpecTaskRow, SpecTaskState};
 use codemason_app_core::session_map::{
-    Counts, LoopEnd, MapAgent, MapEvent, MapLoop, MapProject, MapRequest, MapSession, MapSpec,
-    Outcome, RequestStatus, Snapshot, SpecRunState, Work,
+    Counts, LoopEnd, MapAgent, MapApproval, MapEvent, MapLoop, MapProject, MapRequest, MapSession,
+    MapSpec, Outcome, RequestStatus, Snapshot, SpecRunState, Work,
 };
 use codemason_gui::panels::session_map::session_map_ui;
 use codemason_storage::RequestKey;
@@ -1238,6 +1238,16 @@ async fn a_hundred_sessions_draw_in_time() {
             if n % 10 == 5 {
                 s.work = Work::NeedsPermission;
                 s.agents[0].work = Work::NeedsAnswer;
+            }
+            // Some wait for an approval, alone or besides an answer.
+            if n % 10 == 7 {
+                s.work = Work::NeedsApproval;
+            }
+            if n % 10 == 5 || n % 10 == 7 {
+                s.approvals = vec![MapApproval {
+                    run_id: format!("run-{n}"),
+                    since: Instant::now(),
+                }];
             }
             for agent in &mut s.agents {
                 agent.session_id = Some(format!("{}{n}", agent.name));

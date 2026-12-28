@@ -346,8 +346,8 @@ fn a_card_says_that_a_run_waits() {
 fn a_card_has_room_for_all_that_a_session_waits_for() {
     use Work::{LoopEnded, NeedsAnswer, NeedsApproval, NeedsPermission, NeedsPlan, Paused};
     use Work::{SpecEnded, Working};
-    let now = Instant::now() + Duration::from_secs(7200);
-    let since = now - Duration::from_secs(59 * 60);
+    let since = Instant::now();
+    let now = since + Duration::from_mins(59);
     let mut cards = Vec::new();
     for work in [
         NeedsPermission,
