@@ -9,8 +9,8 @@ consumed by the file-path permission guards. Allowlist patterns auto-approve
 matching file operations before the user permission prompt is shown; denylist
 patterns always reject them, and deny overrides allow. `roots` entries extend
 the set of directories treated as valid roots by the path-escape check.
-Changes are persisted immediately: project scope writes
-`.codemason/codemason.json`, global scope writes `~/.config/codemason/codemason.json`.
+Changes are persisted immediately to the user config,
+`~/.config/codemason/codemason.json`, and apply to all projects.
 
 ## Syntax
 
@@ -28,8 +28,10 @@ Changes are persisted immediately: project scope writes
 Notes:
 
 - `--help`, `-h`, and the empty form also print the help page.
-- `--global` may trail the pattern; it is trimmed off the pattern text and
-  redirects the write to `~/.config/codemason/codemason.json`.
+- `--global` may trail the pattern. It is accepted but not needed: every change
+  is global. The lists of a project config are ignored, because a repository
+  could ship its own.
+- Started with `--config <file>`, codemason writes every change to that file.
 - Pattern matching uses glob syntax: `*` matches any characters except `/`,
   `**` matches any characters including `/`, `?` matches a single character,
   and `[abc]` matches one character from the set.
@@ -123,9 +125,8 @@ suppresses the prompt and a denylist match short-circuits it.
 
 ## Related
 
-- Bash command lists: `/bash` (same add/remove/show model and `--global`
-  scoping).
+- Bash command lists: `/bash` (same add/remove/show model).
 - Permission rules, allow/deny/ask ordering, and YOLO mode:
   `docs/howtos/permissions.md`.
-- Config files written: `.codemason/codemason.json` (project),
-  `~/.config/codemason/codemason.json` (global).
+- Config file written: `~/.config/codemason/codemason.json`, or the `--config`
+  file.

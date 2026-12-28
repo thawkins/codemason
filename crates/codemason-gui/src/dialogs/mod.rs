@@ -100,6 +100,7 @@ pub mod wrap_it;
 use codemason_app_core::app::{App, AppDialog};
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 use codemason_app_core::new_session_dialog;
+use codemason_config::Config;
 use egui::Id;
 
 use self::overlay::Overlay;
@@ -1217,6 +1218,14 @@ pub(crate) const DIALOG_CHROME: f32 = 200.0;
 /// The smallest a dialog's scrolling list or preview shrinks to, in points,
 /// so a few rows still show in a short window.
 const MIN_BODY_HEIGHT: f32 = 72.0;
+
+/// The file that settings are saved in, as a dialog names it.
+pub(crate) fn saved_in() -> String {
+    Config::config_write_target().map_or_else(
+        || "the user-global codemason.json".to_string(),
+        |file| format!("the --config file {}", file.display()),
+    )
+}
 
 /// The height for a scrolling list or preview inside a dialog: `share` of
 /// the window, but short enough that `reserved` points of heading, fields

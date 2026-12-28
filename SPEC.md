@@ -1564,7 +1564,7 @@ The same guard shapes at the remaining call sites: an explicit **cap/budget**, a
 | read-then-check size | `codemason-codeindex::scanner` | the stored byte size is derived from the bytes actually read, closing the stat/read TOCTOU past `max_file_size` |
 | `build_exclude_matcher` | `codemason-codeindex::scanner` | `ScanConfig::extra_exclude_patterns` is compiled into a glob matcher and applied during the walk |
 | `clear_index_dir` symlink refusal | `codemason-codeindex::search` | `FtsIndex::open_or_create` refuses a symlinked index directory before the recovery wipe and surfaces deletion failures |
-| `BUILTIN_DENYLIST` merge | `codemason-config::dir_lists` | the built-in system-directory patterns are merged into the enforced denylist, not merely advertised |
+| `BUILTIN_DENYLIST` merge | `codemason-config::dir_lists` | the built-in system-directory patterns are merged into the enforced denylist, not merely advertised; `sync_runtime_flags` applies it, and the `bash` lists, at startup of every mode |
 | parse-diagnostic redaction | `codemason-config::config`, `src/main.rs` | the echoed problematic source line is passed through `redact_secrets` before it is printed or logged |
 | `is_contained_relative_path` | `codemason-plugins::manifest` | `entry` / `main` / `server.entry` must be a contained relative path inside the plugin root |
 | `https_only_redirects` (shared) | `codemason-plugins::store_fetch` → `add` | the package download stops any non-`https` redirect |
@@ -8471,7 +8471,8 @@ the engine once its port is bound, because a claimed time is used up even if the
 process then ends. The app also keeps the jobs of its start-up config when it was
 started with `--config <file>`. For both, only the jobs come from that file;
 the agents, the model and the `backends` entries of a run come from the normal config
-files. The shell command builds an engine that never ticks.
+files, and the folders it may use (`dirs`) from the `--config` file. The shell command
+builds an engine that never ticks.
 
 A tick runs every `scheduler_tick_secs`. It closes interrupted runs, then claims and
 starts each due job. While there are no jobs of either kind, a tick only reads the

@@ -408,8 +408,23 @@ fn test_a_save_that_cannot_write_stays_open_with_its_reason() {
     );
     assert!(
         harness
-            .query_by_label_contains("websearch-blocker")
+            .query_by_label_contains(&format!("create {}", blocker.display()))
             .is_some(),
         "the refusal names the path it could not write"
     );
+}
+
+/// The dialog names the file that it saves to: the `--config` file, if there is one.
+#[test]
+fn test_the_dialog_names_the_file_it_saves_to() {
+    let config = support::scratch_config_target();
+    let file = config.path().display().to_string();
+    let (_runtime, mut harness) = rig_open(WebsearchSettings::from_config(&configured()));
+    let saved = format!("stored in the --config file {file}.");
+    assert!(harness.query_by_label_contains(&saved).is_some());
+
+    codemason_config::Config::set_config_write_target(None);
+    harness.run();
+    let saved = "stored in the user-global codemason.json.";
+    assert!(harness.query_by_label_contains(saved).is_some());
 }

@@ -35,7 +35,7 @@
 use codemason_app_core::app::{App, WebsearchEngineSettings, WebsearchSettings};
 use egui::Id;
 
-use crate::dialogs::{body_height, locks_prompt, material_hint, material_modal_closable};
+use crate::dialogs::{body_height, locks_prompt, material_hint, material_modal_closable, saved_in};
 use crate::material::button::{ButtonKind, button};
 use crate::material::card::{CardKind, card_frame};
 use crate::material::checkbox::checkbox;
@@ -207,11 +207,13 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) -> bool {
                 palette,
                 // A snapshot that could not be read has no cards, so the hint
                 // about them would describe nothing.
-                if state.draft.engines.is_empty() {
-                    "The search settings could not be read."
+                &if state.draft.engines.is_empty() {
+                    "The search settings could not be read.".to_string()
                 } else {
-                    "Every enabled engine answers a search. A key is stored in the \
-                     user-global codemason.json."
+                    format!(
+                        "Every enabled engine answers a search. A key is stored in {}.",
+                        saved_in()
+                    )
                 },
             );
             ui.add_space(space::MD);

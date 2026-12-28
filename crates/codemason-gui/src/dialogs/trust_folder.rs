@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use codemason_app_core::app::App;
 use egui::Id;
 
-use crate::dialogs::{locks_prompt, material_modal_closable};
+use crate::dialogs::{locks_prompt, material_modal_closable, saved_in};
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::{dialog_actions, dialog_body, dialog_error};
 use crate::metrics::space;
@@ -158,8 +158,11 @@ pub fn show(
             dialog_body(
                 ui,
                 palette,
-                "Trusting it adds the folder to your user codemason.json under \
-                 dirs.allowed_roots, and it becomes available at once.",
+                &format!(
+                    "Trusting it adds the folder to {} under dirs.allowed_roots, and it \
+                     becomes available at once.",
+                    saved_in()
+                ),
             );
             if let Some(error) = state.error.as_deref() {
                 ui.add_space(space::SM);

@@ -38,7 +38,7 @@
 use codemason_app_core::app::{App, ReviewSettings};
 use egui::Id;
 
-use crate::dialogs::{locks_prompt, material_hint, material_modal_closable};
+use crate::dialogs::{locks_prompt, material_hint, material_modal_closable, saved_in};
 use crate::material::button::{ButtonKind, button};
 use crate::material::card::{CardKind, card_frame};
 use crate::material::checkbox::checkbox_row;
@@ -231,8 +231,11 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) -> bool {
             material_hint(
                 ui,
                 palette,
-                "Choose the provider and model reviews run on. Left undefined, reviews run on \
-                 the main agent's model. Settings are saved in the user-global codemason.json.",
+                &format!(
+                    "Choose the provider and model reviews run on. Left undefined, reviews run \
+                     on the main agent's model. Settings are saved in {}.",
+                    saved_in()
+                ),
             );
             ui.add_space(space::MD);
             if let Some(error) = state.error.as_deref() {

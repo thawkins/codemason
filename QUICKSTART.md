@@ -3260,7 +3260,8 @@ curl http://localhost:3000/orchestrator/metrics \
 
 A workflow is a saved multi-agent process: a JSON file with agent steps,
 commands, checks and approvals. You run it from the app or from a shell. You can write
-the file by hand, as here, or make it in the app (step 7).
+the file by hand, as here, or make it in the app (step 7). For four worked examples with
+pictures, see [`docs/howtos/WORKFLOWS.md`](docs/howtos/WORKFLOWS.md).
 
 **1. Save the file** as `.codemason/workflows/build-and-review.json` in your
 project (the file name must match `name`). A copy in the user config folder's

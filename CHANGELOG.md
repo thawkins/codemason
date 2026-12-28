@@ -4,6 +4,8 @@
 
 ### Added
 
+- A manual for workflows, `docs/howtos/WORKFLOWS.md`: how they work, how to set them up, and
+  four worked examples, step by step with pictures.
 - `Wrap it`: a `Merge into` selector in its dialog chooses the branch the pull request
   merges into. The branch yours was derived from is preselected, as before; the remote's
   default branch and the other branches of `origin`, as last fetched, are below it. A
@@ -79,6 +81,23 @@
 
 ### Fixed
 
+- The `bash` and `dirs` allow and deny lists, and the built-in protection of system folders,
+  now also hold outside the app: in shell commands such as `cdmn workflow run`, and in the
+  server. Only the app loaded them, so a command on your deny list still ran there. With
+  `--config`, the app starts with the lists of that file and no longer with your user config's.
+- Started with `--config <file>`, the app takes the permitted folders from that file.
+  `/reload` and the `Dirs` dialog read it again and no longer your user config, so a folder
+  you add there works at once. `/bash` and `/dirs` save to it.
+- `Dirs` dialog: a long folder path no longer runs under the `Test` and `Remove` buttons, and
+  with `--config` the dialog names that file as the one it saves to. So do the `Websearch`,
+  `Reviews` and `Trust this folder?` dialogs.
+- `/bash` and `/dirs` save to your user config also without `--global`, so what you add
+  applies to all projects. It went to the project config, whose lists are ignored for safety,
+  and was gone after the next `/reload` or restart.
+- `docs/howtos/permissions.md` showed permission rules that had no effect: the key in
+  `codemason.json` is `permission`, not `permissions`; a `bash` pattern matches the program
+  name only (`git`, not `git status*`); and a general `**` rule goes before the specific ones.
+  `docs/howtos/config.md` and `docs/howtos/initiatives.md` had some of the same errors.
 - Anthropic: the context window of a model is the one that the Models API gives, such as
   1,000,000 tokens. It was read from a field that the API does not have, so every model had
   200,000. The list of models that is stored already keeps the old value: open `/model`,

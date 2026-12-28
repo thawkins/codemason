@@ -532,3 +532,18 @@ fn test_cancelling_the_model_picker_keeps_the_stored_model() {
         "a cancelled pick changed nothing to save"
     );
 }
+
+/// The dialog names the file that it saves to: the `--config` file, if there is one.
+#[test]
+fn test_the_dialog_names_the_file_it_saves_to() {
+    let config = support::scratch_config_target();
+    let file = config.path().display().to_string();
+    let (_runtime, mut harness) = rig_open(settings(false, None));
+    let saved = format!("saved in the --config file {file}.");
+    assert!(harness.query_by_label_contains(&saved).is_some());
+
+    codemason_config::Config::set_config_write_target(None);
+    harness.run();
+    let saved = "saved in the user-global codemason.json.";
+    assert!(harness.query_by_label_contains(saved).is_some());
+}

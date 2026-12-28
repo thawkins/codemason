@@ -552,18 +552,22 @@ last-match-wins using glob patterns.
   "permission": [
     { "permission": "file:write", "pattern": "src/**", "action": "allow" },
     { "permission": "file:write", "pattern": "secrets/**", "action": "deny" },
-    { "permission": "bash", "pattern": "git push --force", "action": "deny" },
+    { "permission": "bash", "pattern": "docker", "action": "deny" },
     { "permission": "*", "pattern": "/etc/**", "action": "deny" }
   ]
 }
 ```
+
+A `bash` rule is compared with the **program name** only, so `docker` matches every
+`docker` command and a pattern such as `git push --force` never matches. To block only
+some commands of a program, add their text to `bash.denylist`.
 
 #### `PermissionRule` schema
 
 | Field | Type | Description |
 | ----- | ---- | ----------- |
 | `permission` | `String` (parsed to `Permission`) | The permission type. Supports flat names (`read`, `bash`) and namespaced categories (`file:read`, `file:write`). These are permission types, not tool names: the rename left them unchanged. |
-| `pattern` | `Option<String>` | Glob pattern matched against the resource path. `None` matches all. |
+| `pattern` | `Option<String>` | Glob pattern matched against the resource: a path or URL, or for `bash` the program name. Without one, a `deny` rule matches all, and an `allow` or `ask` rule is ignored. |
 | `action` | `PermissionAction` | `allow`, `deny`, or `ask`. |
 
 #### Standard permission types
@@ -587,9 +591,9 @@ last-match-wins using glob patterns.
 
 1. **Permanent grants** (runtime "always allow" recorded via
    `PermissionChecker::record_always`) are checked first.
-2. **Permission-specific rules** are evaluated last-match-wins.
-3. **Wildcard rules** (`permission: "*"`) are evaluated last.
-4. If no rule matches, the result is `ask`.
+2. **Rules** are evaluated in the order of the list, and the last match wins. A
+   **wildcard rule** (`permission: "*"`) counts at its place in the list like any other.
+3. If no rule matches, the result is `ask`.
 
 For the full permission system, YOLO mode, and autopilot, see
 [`docs/howtos/permissions.md`](permissions.md).
@@ -786,9 +790,10 @@ User-defined bash command allowlist and denylist additions.
 | `allowlist` | `Vec<String>` | `[]` | Command prefixes exempted from the banned-command check (e.g. `"curl"`). |
 | `denylist` | `Vec<String>` | `[]` | Substring patterns that always reject a command (e.g. `"git push --force"`). |
 
-Both lists are unioned (deduplicated) across global and project configs. The
-`/bash add` and `/bash remove` slash commands mutate these lists and persist
-changes to the targeted config file.
+The lists of a project config are ignored; those of the other config layers are
+unioned (deduplicated). The `/bash add` and `/bash remove` slash commands mutate
+these lists and persist changes to the user-global config, or to the `--config`
+file.
 
 **Allowlist** entries match the first word of the command. **Denylist**
 entries are substring-matched anywhere in the command string.
@@ -819,7 +824,8 @@ User-defined directory/file path allowlist and denylist additions.
 | `denylist` | `Vec<String>` | `[]` | Glob patterns unconditionally rejected. |
 | `allowed_roots` | `Vec<String>` | `[]` | *Additional* directory roots permitted for path-escape checking (multi-root / sub-agent access); the session's working directory is always allowed whether or not this list is set, and this list only extends it; canonicalized at load. |
 
-Both lists are unioned across config layers. **Denylist takes precedence over
+The lists of a project config are ignored; those of the other config layers are
+unioned. **Denylist takes precedence over
 allowlist.** The `/dirs add` and `/dirs remove` slash commands mutate these
 lists, and the desktop GUI's **Config > Setup > Dirs** dialog
 (`App::add_allowed_root` / `App::remove_allowed_root`) and its **Trust folder**
@@ -2183,8 +2189,7 @@ need all of these — every section has defaults, so an empty `{}` is valid.
 
   "permission": [
     { "permission": "file:write", "pattern": "src/**", "action": "allow" },
-    { "permission": "file:write", "pattern": "secrets/**", "action": "deny" },
-    { "permission": "bash", "pattern": "git push --force", "action": "deny" }
+    { "permission": "file:write", "pattern": "secrets/**", "action": "deny" }
   ],
 
   "command": {

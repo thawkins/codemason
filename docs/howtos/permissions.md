@@ -98,8 +98,16 @@ pub async fn check_permission_with_prompt(
 ## 2. Permission Rule Schema
 
 A permission rule maps a **permission category** and a **glob pattern** to an
-**action**. Rules are defined in the `permissions` array of `codemason.json`
-(global or project) or in a custom agent's `permissions` block.
+**action**. The key depends on the file:
+
+| File | Key |
+|------|-----|
+| `codemason.json` | `permission`, also inside an `agent.<name>` entry. `permissions` is ignored without a warning |
+| Custom agent profile (OASF `.json` or `.md`) | `permissions` |
+
+Put `allow` rules in your global config. In a project's `codemason.json` they are
+dropped, so that a cloned repository cannot grant itself permissions; its `ask` and
+`deny` rules do apply.
 
 ### Rule Object
 
@@ -114,7 +122,7 @@ A permission rule maps a **permission category** and a **glob pattern** to an
 | Field         | Type   | Description                                                       |
 |---------------|--------|-------------------------------------------------------------------|
 | `permission`  | string | Operation category (e.g. `"read"`, `"edit"`, `"bash"`, `"web"`).  |
-| `pattern`     | string | Glob pattern matched against the resource path. `"*"` matches all.|
+| `pattern`     | string | Glob pattern matched against the resource: a path or URL, or for `bash` the program name (see below). `"**"` matches all. An `allow` or `ask` rule without a pattern is ignored; a `deny` rule without one matches all. |
 | `action`      | string | What to do when the rule matches: `allow`, `deny`, or `ask`.      |
 
 The Rust struct lives in `crates/codemason-config/src/permission.rs`
@@ -134,6 +142,20 @@ pub enum PermissionAction {
 }
 ```
 
+### Bash Rules Match the Program Name Only
+
+A command is split at `&&`, `||`, `;`, `|`, `&` and newlines, and each part is checked
+by its **first word**. `git status --short` is checked as `git`, so the pattern `git`
+matches it, and `git status`, `git status*` and `git *` never match anything:
+
+```json
+{ "permission": "bash", "pattern": "git", "action": "allow" }
+```
+
+This allows every `git` command, `git push` included. To block some of them, add their
+text to `bash.denylist`, which is compared with the whole command
+(see [14.5](#145-selective-bash-access)).
+
 ### Evaluation: Last-Match-Wins
 
 Rules are evaluated **top-to-bottom**, and the **last matching rule** wins.
@@ -141,7 +163,7 @@ This is the opposite of first-match-wins systems and is important for writing
 rules correctly. Put general rules first and specific overrides last.
 
 ```json
-"permissions": [
+"permission": [
   { "permission": "edit", "pattern": "**",      "action": "ask"   },
   { "permission": "edit", "pattern": "src/**",  "action": "allow" },
   { "permission": "edit", "pattern": "secrets/**", "action": "deny" }
@@ -160,9 +182,8 @@ If **no rule matches**, the default action is **Ask**.
 
 ### Wildcard Rules
 
-A rule with `permission: "*"` applies to **all** permission categories. These
-are stored in a separate `wildcard_rules` bucket and evaluated after
-permission-specific rules.
+A rule with `permission: "*"` applies to **all** permission categories. They
+count at their place in the list like any other rule: the last match wins.
 
 ```json
 { "permission": "*", "pattern": "**", "action": "allow" }
@@ -250,13 +271,13 @@ thirteen tool *names*; it moved no category, so a rule you wrote against one
 keeps governing the tool:
 
 ```json
-{ "permission": "bash", "action": "allow", "pattern": "git status*" }
+{ "permission": "bash", "action": "allow", "pattern": "git" }
 ```
 
 still allows the tool now called `Bash`, and
 
 ```json
-{ "permission": "ask_user", "action": "allow" }
+{ "permission": "ask_user", "action": "allow", "pattern": "**" }
 ```
 
 still allows the tool now called `AskUserQuestion`.
@@ -436,8 +457,8 @@ How the layers meet the permission system:
   not exempt the command from Layers 5-7.
 - **The denylist is Layer 6.** `/bash add deny <pattern>` (or a
   `bash.denylist` entry) rejects any command containing the pattern.
-- `/bash` changes persist immediately to `.codemason/codemason.json` (project) or
-  `~/.config/codemason/codemason.json` (with `--global`); see
+- `/bash` changes persist immediately to `~/.config/codemason/codemason.json` and
+  apply to all projects; see
   [bash.md - The `/bash` slash commands](bash.md#the-bash-slash-commands).
 - After all seven layers pass, the command goes to the permission check
   (`PermissionChecker` plus the interactive prompt) like any other tool call.
@@ -1062,17 +1083,18 @@ codemason loads configuration with the following precedence (highest first):
 6. Built-in defaults
 
 Global and project configs are **merged** — the union of all entries is
-used. For arrays like `permissions`, `bash.allowlist`, and `dirs.allowlist`,
-entries from all sources are combined.
+used. The `permission` rules of all sources are combined, the project's after the
+global ones. From a project config, `allow` rules, `yolo` and the `bash` and `dirs`
+lists are dropped with a warning in the log.
 
 ### 11.2 Permission-Related Config Fields
 
 ```jsonc
 {
   // Global permission rules applied to all agents
-  "permissions": [
+  "permission": [
     { "permission": "edit", "pattern": "src/**", "action": "allow" },
-    { "permission": "bash", "pattern": "cargo *", "action": "allow" },
+    { "permission": "bash", "pattern": "cargo", "action": "allow" },
     { "permission": "edit", "pattern": "secrets/**", "action": "deny" }
   ],
 
@@ -1133,9 +1155,9 @@ See `docs/howtos/custom-agents.md` for the full custom agent schema.
       "system_prompt": "You are a technical writer...",
       "permissions": [
         { "permission": "read",  "pattern": "**",      "action": "allow" },
+        { "permission": "edit",  "pattern": "**",      "action": "ask"   },
         { "permission": "edit",  "pattern": "docs/**", "action": "allow" },
         { "permission": "edit",  "pattern": "**/*.md", "action": "allow" },
-        { "permission": "edit",  "pattern": "**",      "action": "ask"   },
         { "permission": "bash",  "pattern": "**",      "action": "deny"  }
       ]
     }
@@ -1172,9 +1194,9 @@ You are a security-focused code reviewer...
 ```json
 "permissions": [
   { "permission": "read", "pattern": "**",      "action": "allow" },
+  { "permission": "edit", "pattern": "**",      "action": "ask"   },
   { "permission": "edit", "pattern": "docs/**", "action": "allow" },
   { "permission": "edit", "pattern": "**/*.md", "action": "allow" },
-  { "permission": "edit", "pattern": "**",      "action": "ask"   },
   { "permission": "bash", "pattern": "**",      "action": "deny"  }
 ]
 ```
@@ -1202,8 +1224,7 @@ You are a security-focused code reviewer...
 /bash remove deny <pattern>             Remove from denylist
 /bash help                              Show help
 
-# Append --global to write to ~/.config/codemason/codemason.json
-# instead of .codemason/codemason.json
+# Changes are written to ~/.config/codemason/codemason.json and apply to all projects
 ```
 
 ### 13.2 `/dirs` — Directory/File Permission Management
@@ -1216,7 +1237,7 @@ You are a security-focused code reviewer...
 /dirs remove deny <pattern>             Remove from denylist
 /dirs help                              Show help
 
-# Append --global to write to global config
+# Changes are written to ~/.config/codemason/codemason.json and apply to all projects
 ```
 
 Pattern matching uses glob syntax:
@@ -1247,22 +1268,26 @@ Also toggled with `Alt+Y`. Persists to `codemason.json`.
 
 ## 14. Worked Examples
 
+These go in your global config, `~/.config/codemason/codemason.json`. A project config
+cannot allow anything (see [section 2](#2-permission-rule-schema)). The general `**`
+rule comes first in each category, because the last matching rule wins.
+
 ### 14.1 Safe Development Setup
 
-A typical project config that allows the agent to work freely within `src/`
-but prompts for anything else:
+Lets the agent work freely within `src/`, `tests/` and `docs/`, and run `cargo` and
+`git`, but prompts for anything else:
 
 ```json
 {
-  "permissions": [
+  "permission": [
     { "permission": "read", "pattern": "**", "action": "allow" },
+    { "permission": "edit", "pattern": "**", "action": "ask" },
     { "permission": "edit", "pattern": "src/**", "action": "allow" },
     { "permission": "edit", "pattern": "tests/**", "action": "allow" },
     { "permission": "edit", "pattern": "docs/**", "action": "allow" },
-    { "permission": "edit", "pattern": "**", "action": "ask" },
-    { "permission": "bash", "pattern": "cargo *", "action": "allow" },
-    { "permission": "bash", "pattern": "git *", "action": "allow" },
-    { "permission": "bash", "pattern": "**", "action": "ask" }
+    { "permission": "bash", "pattern": "**", "action": "ask" },
+    { "permission": "bash", "pattern": "cargo", "action": "allow" },
+    { "permission": "bash", "pattern": "git", "action": "allow" }
   ],
   "dirs": {
     "denylist": ["secrets/**", "*.env", ".ssh/**", ".aws/**"]
@@ -1272,19 +1297,19 @@ but prompts for anything else:
 
 ### 14.2 CI/CD Agent with Network Access
 
-An agent that can fetch from the web and push to git, but cannot modify
-files outside the build output:
+An agent that can fetch from the web and run `git` and `cargo`, but cannot use the
+edit tools outside the build output:
 
 ```json
 {
-  "permissions": [
+  "permission": [
     { "permission": "read", "pattern": "**", "action": "allow" },
-    { "permission": "edit", "pattern": "target/**", "action": "allow" },
     { "permission": "edit", "pattern": "**", "action": "deny" },
+    { "permission": "edit", "pattern": "target/**", "action": "allow" },
     { "permission": "web", "pattern": "**", "action": "allow" },
-    { "permission": "bash", "pattern": "git push *", "action": "allow" },
-    { "permission": "bash", "pattern": "cargo *", "action": "allow" },
-    { "permission": "bash", "pattern": "**", "action": "deny" }
+    { "permission": "bash", "pattern": "**", "action": "deny" },
+    { "permission": "bash", "pattern": "git", "action": "allow" },
+    { "permission": "bash", "pattern": "cargo", "action": "allow" }
   ],
   "bash": {
     "allowlist": ["curl"]
@@ -1299,7 +1324,7 @@ access:
 
 ```json
 {
-  "permissions": [
+  "permission": [
     { "permission": "read", "pattern": "**", "action": "allow" },
     { "permission": "edit", "pattern": "**", "action": "deny" },
     { "permission": "bash", "pattern": "**", "action": "deny" },
@@ -1341,21 +1366,20 @@ Then in the GUI:
 
 ### 14.5 Selective Bash Access
 
-Allow specific commands without prompting while keeping everything else
-interactive:
+Allow specific programs without prompting while keeping everything else
+interactive. A rule cannot allow only `git status`, so this allows `git` and blocks
+`git push` with the denylist, which refuses any command that contains that text:
 
 ```json
 {
   "bash": {
     "allowlist": ["curl", "kubectl", "terraform"],
-    "denylist": ["docker rm -f", "kubectl delete"]
+    "denylist": ["docker rm -f", "kubectl delete", "git push"]
   },
-  "permissions": [
-    { "permission": "bash", "pattern": "cargo *", "action": "allow" },
-    { "permission": "bash", "pattern": "git status", "action": "allow" },
-    { "permission": "bash", "pattern": "git diff *", "action": "allow" },
-    { "permission": "bash", "pattern": "git log *", "action": "allow" },
-    { "permission": "bash", "pattern": "**", "action": "ask" }
+  "permission": [
+    { "permission": "bash", "pattern": "**", "action": "ask" },
+    { "permission": "bash", "pattern": "cargo", "action": "allow" },
+    { "permission": "bash", "pattern": "git", "action": "allow" }
   ]
 }
 ```
