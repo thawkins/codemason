@@ -44,15 +44,21 @@ can correct it.
 ### A new draft
 
 - The person asks in the chat. The agent sends a name and a complete workflow.
-- If the `Workflow` tab holds no workflow, the draft opens there as a new workflow with
-  `Unsaved changes`. It does not take the keyboard or bring the tab to the front: the
+- If the `Workflow` tab holds no workflow, and the session that drafted is the selected
+  one or has the same folder, the draft opens there as a new workflow with `Unsaved
+  changes`. It does not take the keyboard or bring the tab to the front: the
   title of the tab says that a draft is there, and the transcript gets a line with
   `Show`.
-- If the tab holds a workflow, that one stays. The line in the transcript says that a
-  draft is ready and has `Open in a window` and `Discard`. A waiting draft is lost on
-  quitting, without a question; the transcript still has what the agent sent.
+- Otherwise the draft waits, and what is in the tab stays. The line in the transcript of
+  the session that drafted says that a draft is ready and has `Open in a window` and
+  `Discard`. The window belongs to that session and its folder, whichever session is
+  selected then. A waiting draft is lost on quitting and when its session is deleted,
+  without a question; the transcript still has what the agent sent.
+- While a draft waits, a new one from the same session takes its place, so that it can be
+  corrected in words before it is opened. Once it is open it is changed by proposals.
 - The name follows the rules of `/workflow new`: a name that is used where the file would
-  be saved is refused, and so is that of a workflow that is open or waiting.
+  be saved is refused, and so is that of a workflow that is open, or that waits from
+  another session.
 - The steps are arranged automatically. A `layout` from the agent is dropped.
 - From then on it is an ordinary unsaved workflow: edit, dry run, undo, save, close.
 
@@ -74,18 +80,23 @@ implement-and-review                      Unsaved changes
 - **What is shown.** Every item in words, with `+`, `~` or `-`. Commands, prompts and
   messages are there in full, a changed one with its text before and after. Hidden
   characters are written out, as in the start question.
+- **Effects on other steps are shown too:** the links that go when a step is deleted, and
+  each prompt, message or role reference that a rename rewrites, before and after.
 - **Accept** applies the whole list to the workflow as it is now, as one undo step.
   Nothing is saved. **Refuse** changes nothing.
 - **Show on canvas** shows the result in the graph, for looking only. Steps and links are
   marked `new`, `changed` or `removed` in words, not by colour alone.
 - **The person can go on editing** while a proposal waits. Each item remembers what it
-  replaces or removes. If that is no longer the same, or the item cannot be applied, then
+  replaces or removes, with its effects on other steps. If that is no longer the same,
+  for example because the person has since linked to a step that would be deleted, or has
+  edited a prompt that a rename would rewrite, or the item cannot be applied, then
   `Accept` changes nothing and says which item no longer fits. The list stays, so that
   the person can undo the edit, or refuse.
 - `Accept` is not available, with the reason written below it, during a dry run, while a
   question of the editor is open, and while a field is unfinished.
 - **One proposal per workflow.** A new one from the same session takes the place of the
-  waiting one. A press that was meant for the old list must not accept the new one. One
+  waiting one. A press that was meant for the old list must not accept the new one; the
+  same holds for the buttons of a waiting draft. One
   from another session is refused while one waits.
 - Closing the workflow, or opening another in its place, ends the proposal without a
   question. So does deleting its session.
@@ -94,7 +105,8 @@ implement-and-review                      Unsaved changes
 
 - **It does not wait.** The tool returns when the draft or proposal has been handed over.
   The agent is told that a person decides, and not to say that the change was made.
-- **The decision** (accepted, refused, or ended because the workflow was closed) goes to
+- **The decision** (a proposal accepted, refused, or ended because the workflow was
+  closed; a waiting draft opened or discarded) goes to
   the agent with the next message the person sends in that session. It starts no turn. It
   can also be read with the reading tool.
 - **Mistakes come back at once.** A draft with errors in the checks of `run`, and a
@@ -106,7 +118,7 @@ implement-and-review                      Unsaved changes
 
 | Tool | Input | Result |
 | --- | --- | --- |
-| `workflow_read` | `name`, optional; `format`, optional | Without a name: the open workflows, each with name, whether it is unsaved, and the state of its last proposal. With one: its text as on screen, its problems and its `revision`. With `format`, or when none is open: the file format with an example, and the names of the agents |
+| `workflow_read` | `name`, optional; `format`, optional | Without a name: the open workflows, each with name, whether it is unsaved, and the state of its last proposal; and the waiting draft of this session. With one: its text as on screen, its problems and its `revision`. With `format`, or when none is open: the file format with an example, and the names of the agents |
 | `workflow_draft` | `name`, `workflow` | Handed over, with warnings; or the reasons for refusal |
 | `workflow_propose` | `name`, `revision`, `changes` | Handed over, with warnings; or the first item that cannot be applied, and why |
 
@@ -128,8 +140,11 @@ implement-and-review                      Unsaved changes
   loaded when needed rather than sent with every request.
 
 **Who has them.** Only the agent a person chats with in the desktop app. Sub-agents,
-teammates, workflow steps, scheduled and triggered runs, `cdmn run`, the server, and
-sessions that run on another machine do not have them. A call from there is refused.
+teammates, workflow steps, scheduled and triggered runs, `cdmn run`, the server, sessions
+that run on another machine, and sessions that use a sandbox do not have them. A call from
+there is refused. In a sandbox session every tool call goes into the sandbox, unless the
+tool only asks the user something; these tools read, so they would need a new exception to
+that rule, which is a security decision of its own.
 
 ## Structure
 
@@ -153,9 +168,12 @@ cannot be made to do so by its input.
   list of runs and the text of an open workflow are unchanged.
 - Applying a list gives the same text as doing the same edits by hand, and one undo
   restores the exact text before. Text that no item touches stays identical.
-- A person's edit of the same step while a proposal waits is kept and named; an edit of
-  another step is kept and the proposal still applies.
+- A person's edit of something that an item replaces, removes or rewrites, also in another
+  step, is kept and named, and nothing is applied. Any other edit is kept and the proposal
+  still applies.
 - A list with one bad item changes nothing. An outdated revision is refused.
+- A draft of a session with another folder never opens in the tab, and its window has the
+  folder of that session.
 - A draft arriving while a workflow with unsaved changes is open leaves that one as it
   is.
 - A press on `Accept` during the exchange of one proposal for another accepts neither.
@@ -192,3 +210,8 @@ These were not discussed. Each can be changed:
 4. At most 50 steps.
 5. The tools do not ask for permission.
 6. A waiting draft is lost on quitting, without a question.
+7. Sessions that use a sandbox do not have the tools.
+8. The draft of a session with another folder than the selected one waits for `Open in a
+   window`.
+9. If the person has edited something a proposal would change, the whole proposal is
+   refused, not merged.
