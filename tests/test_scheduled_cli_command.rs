@@ -336,3 +336,27 @@ fn the_old_command_and_flag_are_unknown() {
     let new = profile.cdmn(&[&export[..], &["--no-scheduled"]].concat());
     assert_eq!(new.status.code(), Some(1), "{}", stderr(&new));
 }
+
+#[test]
+fn list_tells_of_a_damaged_job() {
+    let profile = Profile::new("ollama/none", json!([]));
+    for id in ["broken", "tides"] {
+        profile.add(id, "general", "p");
+    }
+    profile
+        .storage
+        .conn_lock_for_test()
+        .expect("connection")
+        .execute_batch("UPDATE scheduled_jobs SET next_due = 'never' WHERE id = 'broken'")
+        .expect("damage the row");
+
+    let out = profile.cdmn(&["scheduled", "list"]);
+
+    assert!(out.status.success(), "{}", stderr(&out));
+    row(&stdout(&out), "tides");
+    assert!(
+        stderr(&out).contains("`broken` cannot be read"),
+        "{}",
+        stderr(&out)
+    );
+}

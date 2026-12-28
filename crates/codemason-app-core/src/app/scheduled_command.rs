@@ -211,12 +211,18 @@ impl App {
     }
 
     fn show_scheduled_list(&mut self) {
-        match self.scheduled_jobs() {
-            Ok(jobs) if jobs.is_empty() => {
+        let read = self
+            .scheduled_jobs()
+            .and_then(|jobs| Ok((jobs, self.damaged_scheduled_jobs()?)));
+        match read {
+            Ok((jobs, damaged)) if jobs.is_empty() && damaged.is_empty() => {
                 self.answer_scheduled("list", EMPTY_LIST, status_text::SCHEDULED_LIST_EMPTY);
             }
-            Ok(jobs) => {
-                let text = format!("## Scheduled Jobs\n\n{}", jobs_table(&jobs, Utc::now()));
+            Ok((jobs, damaged)) => {
+                let mut text = format!("## Scheduled Jobs\n\n{}", jobs_table(&jobs, Utc::now()));
+                for warning in damaged {
+                    text.push_str(&format!("\n\n[warn] {warning}"));
+                }
                 self.answer_scheduled("list", &text, status_text::SCHEDULED_LIST);
             }
             Err(refused) => self.refuse_scheduled("list", &refused),

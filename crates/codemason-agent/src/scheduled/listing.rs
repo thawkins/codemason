@@ -56,7 +56,7 @@ impl JobDefinition {
     }
 
     /// Whether `id` names this job. The ids of config jobs ignore case.
-    fn has_id(&self, id: &str) -> bool {
+    pub(super) fn has_id(&self, id: &str) -> bool {
         match self {
             Self::App(job) => job.id == id,
             Self::Config(job) => job.id.eq_ignore_ascii_case(id),

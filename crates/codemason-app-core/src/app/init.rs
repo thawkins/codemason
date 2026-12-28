@@ -7,17 +7,11 @@ use std::time::Instant;
 use lru::LruCache;
 
 use codemason_agent::{
-    StartupTimings,
-    agent::AgentInfo,
-    event::EventBus,
-    provider::ProviderRegistry,
-    scheduled::{ConfigSource, JobEngine},
-    session::processor::SessionProcessor,
-    storage::Storage,
+    StartupTimings, agent::AgentInfo, event::EventBus, provider::ProviderRegistry,
+    scheduled::ConfigSource, session::processor::SessionProcessor, storage::Storage,
 };
 
 // State types from app/state.rs
-use crate::app::research_job::ResearchUpdates;
 use crate::app::state::{App, LogLevel};
 
 // Theme status types
@@ -116,11 +110,8 @@ impl App {
         let launch_root = codemason_storage::project_root(&cwd_path.display().to_string());
 
         // `Live`, so that a config change applies at the next tick.
-        let processor = Arc::clone(&session_processor);
-        let job_engine = JobEngine::new(processor, ConfigSource::Live, cwd_path.clone());
-        // Before the engine is started: without it a due update would fail.
-        let updates = ResearchUpdates::new(Arc::clone(&session_processor));
-        job_engine.register(Arc::new(updates));
+        let job_engine =
+            super::scheduled::job_engine(&session_processor, ConfigSource::Live, &cwd_path);
 
         let t0 = Instant::now();
         let git_branch = Self::detect_git_branch(&cwd_path);

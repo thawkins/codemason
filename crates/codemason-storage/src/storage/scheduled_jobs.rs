@@ -31,6 +31,15 @@ pub struct AppJobClaim<'a> {
     pub next_due: Option<DateTime<Utc>>,
 }
 
+/// A stored app job that cannot be read, for example because of a broken time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DamagedAppJob {
+    /// The id, by which it can be deleted.
+    pub id: String,
+    /// Why it cannot be read.
+    pub reason: String,
+}
+
 impl Storage {
     /// Stores a new job. Returns `false`, changing nothing, when its id is
     /// taken.
@@ -96,6 +105,35 @@ impl Storage {
             .query_map([], job_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(jobs)
+    }
+
+    /// [`Self::list_app_jobs`] that goes on after a job that cannot be read, so
+    /// that it does not hide the others.
+    ///
+    /// # Returns
+    ///
+    /// The jobs, the next due first, and those that cannot be read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn list_readable_app_jobs(&self) -> Result<(Vec<AppJob>, Vec<DamagedAppJob>)> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT {JOB_COLUMNS} FROM scheduled_jobs ORDER BY next_due, id"
+        ))?;
+        let mut rows = stmt.query([])?;
+        let (mut jobs, mut damaged) = (Vec::new(), Vec::new());
+        while let Some(row) = rows.next()? {
+            match job_from_row(row) {
+                Ok(job) => jobs.push(job),
+                Err(e) => damaged.push(DamagedAppJob {
+                    id: row.get("id")?,
+                    reason: e.to_string(),
+                }),
+            }
+        }
+        Ok((jobs, damaged))
     }
 
     /// The jobs whose runs live in session `session_id`, the next due first.

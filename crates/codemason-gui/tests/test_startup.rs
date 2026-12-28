@@ -103,6 +103,15 @@ async fn launched_session(
 /// the host received (before the window would be built from it).
 async fn launched_with<T: Send + 'static>(
     startup: impl FnOnce(&str) -> StartupSession,
+    inspect: impl FnMut(&mut codemason_gui::GuiLaunch) -> Option<T> + Send + 'static,
+) -> ((Option<String>, Option<T>), String) {
+    launched_with_jobs(startup, None, inspect).await
+}
+
+/// [`launched_with`] with the config jobs `scheduled` of a `--config` file.
+async fn launched_with_jobs<T: Send + 'static>(
+    startup: impl FnOnce(&str) -> StartupSession,
+    scheduled: Option<codemason_config::ScheduledConfig>,
     mut inspect: impl FnMut(&mut codemason_gui::GuiLaunch) -> Option<T> + Send + 'static,
 ) -> ((Option<String>, Option<T>), String) {
     let seed = support::make_app();
@@ -146,6 +155,7 @@ async fn launched_with<T: Send + 'static>(
         log_rx,
         db_path: PathBuf::new(),
         config_paths: Vec::new(),
+        scheduled,
         timings: StartupTimings::new(),
         launcher,
     }))
@@ -204,4 +214,33 @@ async fn test_run_gui_startup_notice_reaches_the_gui_receiver() {
 
     let focused = focused.expect("a fresh session is focused");
     assert_eq!(notice.as_deref(), Some(focused.as_str()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins DISPLAY/HOME for the whole launch
+async fn test_run_gui_lists_the_jobs_of_an_explicit_config() {
+    let _env = scratch_env("jobs");
+    let block = r#"{ "jobs": [
+        { "id": "from-file", "prompt": "p", "trigger": { "kind": "webhook" } }
+    ] }"#;
+    let mut scheduled: codemason_config::ScheduledConfig =
+        serde_json::from_str(block).expect("block");
+    scheduled.file = Some(PathBuf::from("/given/custom.json"));
+
+    let ((_, seen), _) = Box::pin(launched_with_jobs(
+        |_| StartupSession::New,
+        Some(scheduled),
+        |launch| {
+            let jobs = launch.app.scheduled_jobs().expect("jobs");
+            let ids: Vec<String> = jobs.iter().map(|job| job.id().to_string()).collect();
+            Some((ids, launch.app.scheduled_config_place()))
+        },
+    ))
+    .await;
+
+    let expected = (
+        vec!["from-file".to_string()],
+        "`/given/custom.json`".to_string(),
+    );
+    assert_eq!(seen, Some(expected));
 }

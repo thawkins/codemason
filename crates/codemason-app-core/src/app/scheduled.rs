@@ -15,15 +15,19 @@
 //! `codemason-types` (the jobs and their runs).
 
 use std::path::Path;
+use std::sync::Arc;
 
 use chrono::Utc;
 use codemason_agent::scheduled::handler::RESEARCH_AGENT;
 use codemason_agent::scheduled::{
-    AppJobError, JobDefinition, ListedJob, NewAppJob, StartError, add_app_job, find_job,
-    set_app_job_enabled,
+    AppJobError, ConfigSource, JobDefinition, JobEngine, ListedJob, NameError, NewAppJob,
+    StartError, add_app_job, damaged_job_warning, find_job, set_app_job_enabled,
 };
+use codemason_agent::session::processor::SessionProcessor;
+use codemason_config::ScheduledConfig;
 use codemason_types::{AppJob, JobSource, ScheduledRun};
 
+use super::research_job::ResearchUpdates;
 use super::{App, LogLevel};
 use crate::scheduled_panel::{display_instant, local_zone, session_behaviour};
 
@@ -67,7 +71,28 @@ fn start_refusal(error: &StartError, failed: &str) -> String {
     }
 }
 
+/// The job engine of an app that was launched in `launch_dir`, with the handler
+/// of research updates.
+pub(super) fn job_engine(
+    processor: &Arc<SessionProcessor>,
+    source: ConfigSource,
+    launch_dir: &Path,
+) -> Arc<JobEngine> {
+    let engine = JobEngine::new(Arc::clone(processor), source, launch_dir.to_path_buf());
+    // Before the engine is started: without it a due update would fail.
+    engine.register(Arc::new(ResearchUpdates::new(Arc::clone(processor))));
+    engine
+}
+
 impl App {
+    /// Takes the config jobs from `jobs`, the block of the file that `--config`
+    /// names, instead of the config files. Call it before [`Self::run_startup`],
+    /// which starts the engine.
+    pub fn use_scheduled_config(&mut self, jobs: ScheduledConfig) {
+        let source = ConfigSource::Fixed(jobs);
+        self.job_engine = job_engine(&self.session_processor, source, &self.cwd_path);
+    }
+
     /// Every scheduled job of both sources, of all projects: those of the app
     /// by next time, then those of the config in their order.
     ///
@@ -79,6 +104,20 @@ impl App {
         self.job_engine
             .read_jobs(&self.storage)
             .map_err(|e| format!("failed to read the scheduled jobs: {e}"))
+    }
+
+    /// What to tell about each job of the app that cannot be read, which
+    /// [`Self::scheduled_jobs`] leaves out.
+    ///
+    /// # Errors
+    ///
+    /// Returns the database's message when the jobs cannot be read at all.
+    pub fn damaged_scheduled_jobs(&self) -> Result<Vec<String>, String> {
+        let (_, damaged) = self
+            .storage
+            .list_readable_app_jobs()
+            .map_err(|e| format!("failed to read the scheduled jobs: {e}"))?;
+        Ok(damaged.iter().map(damaged_job_warning).collect())
     }
 
     /// The newest runs, newest first.
@@ -109,8 +148,13 @@ impl App {
     /// Returns a message when `name` does not lead to one job or the read
     /// fails.
     pub(super) fn scheduled_job(&self, name: &str) -> Result<ListedJob, String> {
+        let name = name.trim();
+        // The list leaves out a job that cannot be read, whose id still counts.
+        self.job_engine
+            .find_definition(&self.storage, name)
+            .map_err(|e| start_refusal(&e, "failed to read the scheduled jobs"))?;
         let jobs = self.scheduled_jobs()?;
-        let job = find_job(&jobs, name.trim()).map_err(|e| e.to_string())?;
+        let job = find_job(&jobs, name).map_err(|e| e.to_string())?;
         Ok(job.clone())
     }
 
@@ -144,6 +188,21 @@ impl App {
                 ))
             }
         }
+    }
+
+    /// The id of the app job that `name` means, if that job cannot be read. Its
+    /// bare id does not mean it when a job of the config has that id too.
+    fn damaged_job(&self, name: &str) -> Option<String> {
+        let found = self.job_engine.find_definition(&self.storage, name);
+        if !matches!(found, Err(StartError::Name(NameError::Unknown(_)))) {
+            return None;
+        }
+        let id = name.strip_prefix("app:").unwrap_or(name);
+        let (_, damaged) = self.storage.list_readable_app_jobs().ok()?;
+        damaged
+            .into_iter()
+            .map(|job| job.id)
+            .find(|damaged| damaged == id)
     }
 
     /// Stores a new job of the open project, for [`Self::scheduled_add`] and
@@ -316,7 +375,10 @@ impl App {
     /// Returns a message when `name` does not lead to one job of the app or the
     /// write fails.
     pub fn scheduled_delete(&mut self, name: &str) -> Result<String, String> {
-        let id = self.job_to_change(name)?;
+        let id = match self.damaged_job(name.trim()) {
+            Some(id) => id,
+            None => self.job_to_change(name)?,
+        };
         match self.storage.delete_app_job(&id) {
             Ok(true) => {
                 self.push_log_no_agent(
