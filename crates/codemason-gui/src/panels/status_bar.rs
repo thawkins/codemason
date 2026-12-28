@@ -795,8 +795,10 @@ pub fn status_bar_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) -> Opt
 /// Accessible name of the status bar's zoom slider.
 pub const ZOOM_LABEL: &str = "Zoom";
 
-/// The zoom the status bar's slider covers, as egui zoom factors.
-pub const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.5..=2.0;
+/// The zoom the status bar's slider covers, as egui zoom factors: 10% to 200%.
+/// The floor is low enough that the whole window fits on a small screen, and
+/// that a picture of it shows the whole of the interface.
+pub const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.1..=2.0;
 
 /// The status bar's zoom control (the word-processor layout): the zoom as a
 /// percentage and a compact Material slider over [`ZOOM_RANGE`] that sets
