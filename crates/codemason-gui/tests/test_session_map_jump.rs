@@ -247,6 +247,28 @@ fn the_map_stays_open() {
     }
 }
 
+/// The session list can have the keyboard in a window of its own.
+#[test]
+fn the_window_of_the_session_list_gives_the_keyboard_away() {
+    for has_own_window in [false, true] {
+        let (mut rig, [_, b, _], _) = rig_with_map();
+        if has_own_window {
+            rig.tear_off(MAP);
+        }
+        let list = PaneId::Sessions;
+        rig.tear_off(list);
+        rig.press_in(list, Modifiers::NONE, Key::ArrowDown);
+        assert!(rig.app().sidebar.focused);
+        forget_calls(&rig);
+        reveal(&mut rig, &b);
+        assert_eq!(rig.times_raised(ViewportId::ROOT), 1);
+        assert_eq!(rig.times_raised(viewport_id(list)), 0, "it stays behind");
+        assert!(!rig.app().sidebar.focused);
+        rig.type_text("x");
+        assert_eq!(draft(&rig, &b), "x");
+    }
+}
+
 /// It goes there, and the question is still to be answered.
 #[test]
 fn nothing_is_answered_by_going_there() {

@@ -702,6 +702,27 @@ fn an_older_layout_gets_the_map_tab_once() {
     }
 }
 
+/// Both changes of an older file at once: the left column floats, and the map is new.
+#[test]
+fn an_older_layout_with_a_floating_sidebar_gets_the_map_too() {
+    use craft_ui::docking::{Action, Target};
+    let mut layout = default_layout();
+    let to = Target::Float {
+        rect: Some([300.0, 200.0, 500.0, 400.0]),
+    };
+    let panel = PaneId::Sessions;
+    layout
+        .apply(Action::MoveGroup { panel, to })
+        .expect("float");
+    let panel = PaneId::SessionMap;
+    layout.apply(Action::Close { panel }).expect("no map yet");
+    let path = scratch_dir("floating_before_the_map").join("gui-layout.json");
+    let layout = serde_json::to_value(&layout).expect("encode");
+    let file = serde_json::json!({ "layout": layout, "hidden": {}, "workflow_tab": true });
+    std::fs::write(&path, file.to_string()).expect("write layout");
+    assert_eq!(codemason_gui::dock::load_dock(&path).0, default_layout());
+}
+
 #[test]
 fn a_hidden_pane_that_was_moved_reopens_where_it_was() {
     use craft_ui::docking::{Action, Placement, Zone};

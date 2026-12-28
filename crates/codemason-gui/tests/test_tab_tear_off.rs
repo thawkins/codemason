@@ -935,7 +935,7 @@ const CLOSE_FLOATING: &str = "Close panel window";
 #[test]
 fn closing_a_floating_window_docks_what_is_in_it() {
     for start in [default_layout(), beside()] {
-        for pane in [PaneId::Workflow, PaneId::Diff] {
+        for pane in [PaneId::Workflow, PaneId::SessionMap, PaneId::Diff] {
             let mut rig = rig_with(&start);
             frame(&mut rig, [Event::ModifiersChanged(CTRL)]);
             let to = pos2(700.0, 400.0);
