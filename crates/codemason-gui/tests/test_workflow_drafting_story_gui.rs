@@ -362,6 +362,7 @@ fn drafts_corrects_and_saves() {
     me.go_to_transcript();
     me.say(&model, "Lint before that");
     assert_eq!(me.states(), [CardState::DraftOpened, CardState::Proposed]);
+    assert!(me.is_shown("Drafted the workflow release."), "it is saved");
     assert!(me.is_shown("Proposed changes to the workflow release."));
     assert_eq!(me.document().text(), saved, "nothing before the person");
     me.click_last(SHOW);

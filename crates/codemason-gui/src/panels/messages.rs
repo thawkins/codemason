@@ -55,6 +55,22 @@
 //! the end of the transcript into view. Nothing here may scroll to a question
 //! on its own: that would move a reader who is deliberately reading further up.
 //!
+//! # Workflow cards
+//!
+//! What the session's agent handed to the workflow editor, a draft or a proposal, leaves
+//! a card in `SessionView::workflow_cards`, drawn by
+//! [`crate::panels::workflow_widget::workflow_card_ui`]. It is anchored as a question
+//! is: directly after the message that was last when it arrived, in order of arrival,
+//! above the questions and plans there, and at the top once that message is gone. It is
+//! not a message either, but the welcome of an empty session gives way to it.
+//!
+//! Unlike a question, a card keeps its entry when it settles: the same card says what
+//! became of the draft or the proposal, and has other buttons or none. So it keeps its
+//! measured height until it is drawn again, which corrects it. app-core drops the
+//! oldest settled cards of a long session. A press is only noted while the transcript is
+//! drawn, and done in [`MessagesView::apply_actions`]. A card that
+//! arrives never scrolls the view; only a button that the keyboard enters does.
+//!
 //! # Virtualisation
 //!
 //! Messages have different heights, so the view cannot use
@@ -93,8 +109,8 @@ use codemason_app_core::activity::{ActivityGroup, group_activity};
 use codemason_app_core::app::App;
 use codemason_app_core::app::research_review::PendingReview;
 use codemason_app_core::app::{
-    PendingQuestion, PlanDecision, QuestionRequest, SettledPlan, SettledQuestion, SettledSpec,
-    SpecImplState, WorkflowCard,
+    CardWorkflow, PendingQuestion, PlanDecision, QuestionRequest, SettledPlan, SettledQuestion,
+    SettledSpec, SpecImplState, WorkflowCard,
 };
 use codemason_app_core::markdown::{
     MarkdownPiece, autolink_bare_urls, has_table, split_standalone_images,
@@ -479,14 +495,14 @@ impl Entry {
     /// # Arguments
     ///
     /// * `card` - the line that the session kept.
-    /// * `can_show` - whether what it is about is open.
+    /// * `workflow` - how what it is about is open.
     /// * `rows` - the row heights to estimate the entry's height from.
-    fn workflow(card: &WorkflowCard, can_show: bool, rows: RowHeights) -> Self {
+    fn workflow(card: &WorkflowCard, workflow: CardWorkflow, rows: RowHeights) -> Self {
         let mut entry = Self {
             id: workflow_entry_id(card.number),
             edit_seq: 0,
             kind: EntryKind::Workflow,
-            blocks: vec![TranscriptBlock::workflow(card, can_show)],
+            blocks: vec![TranscriptBlock::workflow(card, workflow)],
             answerable: false,
             source: String::new(),
             height: 0.0,
@@ -577,8 +593,8 @@ impl Entry {
                     } => question_card_height(question, options, expire_at_ms.is_some(), rows),
                     TranscriptBlock::Plan { text } => plan_card_height(text, rows),
                     TranscriptBlock::PlanSettled { .. } => settled_plan_card_height(rows),
-                    TranscriptBlock::Workflow { card, can_show } => {
-                        workflow_widget::card_height(card.state, *can_show, rows.label)
+                    TranscriptBlock::Workflow { card, workflow } => {
+                        workflow_widget::card_height(card.state, *workflow, rows.label)
                     }
                     TranscriptBlock::Spec {
                         spec_id,
@@ -1864,7 +1880,7 @@ impl MessagesView {
     ///
     /// # Arguments
     ///
-    /// * `app` - knows whether what a card is about is open.
+    /// * `app` - knows how what a card is about is open.
     /// * `cards` - the session's cards, oldest first.
     /// * `rows` - the row heights to estimate each entry's height from.
     /// * `previous` - each card's last measured height, by entry id, from
@@ -1880,8 +1896,8 @@ impl MessagesView {
             return;
         }
         let entries = cards.iter().map(|card| {
-            let can_show = app.can_show_workflow_card(card.number);
-            let mut entry = Entry::workflow(card, can_show, rows);
+            let workflow = app.card_workflow(card.number);
+            let mut entry = Entry::workflow(card, workflow, rows);
             if let Some(height) = previous.get(&entry.id) {
                 entry.height = *height;
             }
@@ -2391,8 +2407,8 @@ fn draw_blocks(
             }
             // What an agent handed to the workflow editor. The caller does what is
             // chosen, once the transcript is drawn.
-            TranscriptBlock::Workflow { card, can_show } => {
-                let action = workflow_widget::workflow_card_ui(ui, palette, card, *can_show);
+            TranscriptBlock::Workflow { card, workflow } => {
+                let action = workflow_widget::workflow_card_ui(ui, palette, card, *workflow);
                 if let Some(action) = action {
                     actions.push(BlockAction::Workflow(card.number, action));
                 }

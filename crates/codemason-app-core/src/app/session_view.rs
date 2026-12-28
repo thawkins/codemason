@@ -308,7 +308,8 @@ pub struct SessionView {
     /// transcript at all.
     pub spec_anchor: Option<String>,
     /// The lines about workflows that the agent of this session handed over, oldest
-    /// first. They are not stored.
+    /// first. They are not stored. The oldest go once there are more than
+    /// [`SETTLED_WORKFLOW_CARDS_MAX`](super::SETTLED_WORKFLOW_CARDS_MAX).
     pub workflow_cards: Vec<WorkflowCard>,
     // ---- S5: usage, context snapshot and TODO cache ----
     /// Cumulative (input, output) token counts.

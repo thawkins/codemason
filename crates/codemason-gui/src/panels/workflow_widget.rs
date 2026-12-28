@@ -19,7 +19,7 @@
 //!
 //! Dependencies: `egui`, `codemason-app-core` for the card, and [`crate::material`].
 
-use codemason_app_core::app::{CardState, WorkflowCard};
+use codemason_app_core::app::{CardState, CardWorkflow, WorkflowCard};
 use egui::{CornerRadius, FontId, Id, Label, RichText, Sense, UiBuilder};
 
 use super::keyboard_owner;
@@ -65,14 +65,14 @@ pub enum CardAction {
 /// The buttons of a card, the rightmost first.
 const fn buttons(
     state: CardState,
-    can_show: bool,
+    workflow: CardWorkflow,
 ) -> &'static [(ButtonKind, &'static str, CardAction)] {
     match state {
         CardState::DraftWaiting => &[
             (ButtonKind::Tonal, OPEN_IN_WINDOW, CardAction::OpenInWindow),
             (ButtonKind::Text, DISCARD, CardAction::Discard),
         ],
-        CardState::DraftOpened | CardState::Proposed if can_show => {
+        CardState::DraftOpened | CardState::Proposed if workflow.is_open() => {
             &[(ButtonKind::Tonal, SHOW, CardAction::Show)]
         }
         CardState::DraftOpened
@@ -89,10 +89,10 @@ const fn buttons(
 ///
 /// # Arguments
 ///
-/// * `state`, `can_show` - as for [`workflow_card_ui`].
+/// * `state`, `workflow` - as for [`workflow_card_ui`].
 /// * `row` - the height of a line of text.
-pub(super) fn card_height(state: CardState, can_show: bool, row: f32) -> f32 {
-    let actions = if buttons(state, can_show).is_empty() {
+pub(super) fn card_height(state: CardState, workflow: CardWorkflow, row: f32) -> f32 {
+    let actions = if buttons(state, workflow).is_empty() {
         0.0
     } else {
         space::SM + HEIGHT
@@ -107,7 +107,7 @@ pub(super) fn card_height(state: CardState, can_show: bool, row: f32) -> f32 {
 /// * `ui` - the ui to draw in; the card fills its available width.
 /// * `palette` - the colours.
 /// * `card` - what it is about.
-/// * `can_show` - whether that is open, so that it can be shown.
+/// * `workflow` - how that is open.
 ///
 /// # Returns
 ///
@@ -116,12 +116,12 @@ pub fn workflow_card_ui(
     ui: &mut egui::Ui,
     palette: &Palette,
     card: &WorkflowCard,
-    can_show: bool,
+    workflow: CardWorkflow,
 ) -> Option<CardAction> {
     let ctx = ui.ctx().clone();
     // A session is shown in one window only, so its cards need no id for each.
     let id = Id::unique(("codemason_workflow_card", card.number));
-    let buttons = buttons(card.state, can_show);
+    let buttons = buttons(card.state, workflow);
     // The first label tells the rows of buttons apart.
     let row = buttons.first().map(|(_, label, _)| *label);
     let kind = if buttons.is_empty() {
@@ -144,7 +144,7 @@ pub fn workflow_card_ui(
             ui.set_width(ui.available_width());
             let mut drawn = Drawn {
                 row,
-                sentence: Some(sentence_ui(ui, palette, card, keyboard)),
+                sentence: Some(sentence_ui(ui, palette, card, workflow, keyboard)),
                 buttons: Vec::new(),
             };
             let chosen = row.and_then(|row| {
@@ -190,6 +190,7 @@ fn sentence_ui(
     ui: &mut egui::Ui,
     palette: &Palette,
     card: &WorkflowCard,
+    workflow: CardWorkflow,
     keyboard: Keyboard,
 ) -> Id {
     let font = FontId::proportional(text_size::BODY);
@@ -198,7 +199,7 @@ fn sentence_ui(
         Some((end, _)) => format!("{}...", &name[..end]),
         None => name.clone(),
     };
-    let text = RichText::new(card.state.sentence(&short))
+    let text = RichText::new(card.state.sentence(&short, workflow))
         .size(text_size::BODY)
         .color(rgb(palette.m3.on_surface));
     let mut label = Label::new(text);

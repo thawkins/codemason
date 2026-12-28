@@ -13,9 +13,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use codemason_agent::event::Event;
+use codemason_agent::workflow::desk::revision;
 use codemason_agent::workflow::{Scope, WorkflowFile};
 use codemason_app_core::app::workflow_editor::Answer;
-use codemason_app_core::app::{App, CardState, WorkflowTabRequest};
+use codemason_app_core::app::{
+    App, CardState, CardWorkflow, SETTLED_WORKFLOW_CARDS_MAX, WorkflowTabRequest,
+};
 use codemason_app_core::workflow_editor::Document;
 use codemason_storage::SessionKind;
 use codemason_workflow::Workflow;
@@ -29,7 +32,7 @@ mod windows;
 mod workflow_support;
 
 use drafting::{cards, is_refused, last_number, states};
-use windows::{name, named, text, within};
+use windows::{describe, name, named, text, within};
 use workflow_support::{Fixture, SESSION, approvals, flow};
 
 /// A draft of `count` approvals.
@@ -556,18 +559,89 @@ async fn a_draft_outlasts_the_view_of_its_session() {
 }
 
 #[tokio::test]
-async fn a_card_can_be_shown_while_its_draft_is_open() {
+async fn a_card_knows_how_its_workflow_is_open() {
+    use CardWorkflow::{Closed, NeverSaved, Saved};
     let mut f = Fixture::drafting();
     f.draft(&named("first")).await.expect("handed over");
     let first = last_number(&f.app, SESSION);
     f.draft(&named("second")).await.expect("handed over");
     let second = last_number(&f.app, SESSION);
-    let can_show = |f: &Fixture| [first, second].map(|it| f.app.can_show_workflow_card(it));
-    assert_eq!(can_show(&f), [true, false], "the second only waits");
+    let now = |f: &Fixture| [first, second].map(|it| f.app.card_workflow(it));
+    assert_eq!(now(&f), [NeverSaved, Closed], "the second only waits");
     assert!(f.app.open_workflow_draft(second));
-    assert_eq!(can_show(&f), [true, true]);
+    assert_eq!(now(&f), [NeverSaved, NeverSaved]);
+
+    // What a run would use is only looked up for an editor on screen.
+    f.app.show_workflow_card(first);
+    f.app.save_workflow();
+    f.finish(None).await;
+    assert_eq!(now(&f), [Saved, NeverSaved]);
+    describe(&mut f.app, "mine");
+    assert_eq!(now(&f), [Saved, NeverSaved], "it has a file all the same");
     f.app.close_workflow_editor();
     f.app.answer_workflow_question(Answer::Discard);
     f.finish(None).await;
-    assert_eq!(can_show(&f), [false, true], "it is closed");
+    assert_eq!(now(&f), [Closed, NeverSaved], "it is closed");
+}
+
+#[test]
+fn only_a_draft_without_a_file_is_not_saved() {
+    let says = |workflow| CardState::DraftOpened.sentence("flow", workflow);
+    let not_saved = "Drafted the workflow flow. It is not saved.";
+    assert_eq!(says(CardWorkflow::NeverSaved), not_saved);
+    assert_eq!(says(CardWorkflow::Saved), "Drafted the workflow flow.");
+    assert_eq!(says(CardWorkflow::Closed), "Drafted the workflow flow.");
+}
+
+/// The oldest that wait for nothing go, but not what the person can still show or
+/// decide on.
+#[tokio::test]
+async fn a_session_keeps_so_many_settled_cards() {
+    let mut f = Fixture::drafting();
+    let folder = f.folder();
+    f.draft(&named("open")).await.expect("handed over");
+    let open = last_number(&f.app, SESSION);
+    let input = json!({
+        "name": "open",
+        "revision": revision(text(&f.app)),
+        "changes": [{ "op": "set_description", "text": "faster" }],
+    });
+    let call = f.call("workflow_propose", SESSION, &folder, input);
+    f.answered(call).await.expect("handed over");
+    let proposed = last_number(&f.app, SESSION);
+    // Each takes the place of the one before.
+    for n in 0..SETTLED_WORKFLOW_CARDS_MAX {
+        let answer = f.draft(&named(&format!("draft-{n}"))).await;
+        answer.expect("handed over");
+    }
+    let numbers = |f: &Fixture, id: &str| -> Vec<u64> {
+        cards(&f.app, id).iter().map(|card| card.number).collect()
+    };
+    // The open one and all but the last are settled: as many as may be.
+    let all = numbers(&f, SESSION);
+    assert_eq!(all.len(), SETTLED_WORKFLOW_CARDS_MAX + 2);
+
+    let second = f.select_new_session_in(&folder);
+    let answer = f.draft_from(&second, &folder, &named("other")).await;
+    answer.expect("handed over");
+    let of_second = numbers(&f, &second);
+
+    for n in 0..3 {
+        let answer = f.draft(&named(&format!("more-{n}"))).await;
+        answer.expect("handed over");
+    }
+    let now = numbers(&f, SESSION);
+    assert_eq!(now.len(), SETTLED_WORKFLOW_CARDS_MAX + 2);
+    assert_eq!(now[..2], [open, proposed], "one is open, the other waits");
+    assert_eq!(now[2], all[5], "the three oldest others are gone");
+    let last = states(&f.app, SESSION).pop();
+    assert_eq!(last, Some(CardState::DraftWaiting));
+    assert_eq!(numbers(&f, &second), of_second, "each session has its own");
+
+    // Once that one is closed, it goes as the others do.
+    f.app.close_workflow_editor();
+    f.app.answer_workflow_question(Answer::Discard);
+    f.finish(None).await;
+    f.draft(&named("last")).await.expect("handed over");
+    assert!(!numbers(&f, SESSION).contains(&open));
 }

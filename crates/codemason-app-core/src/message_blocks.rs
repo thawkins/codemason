@@ -431,8 +431,8 @@ pub enum TranscriptBlock {
     Workflow {
         /// Which one, and what became of it.
         card: crate::app::WorkflowCard,
-        /// Whether what it is about is open, so that it can be shown.
-        can_show: bool,
+        /// How what it is about is open.
+        workflow: crate::app::CardWorkflow,
     },
     /// A `/spec impl` run in progress, drawn as a progress card where the run
     /// was asked for.
@@ -611,7 +611,10 @@ impl TranscriptBlock {
             Self::PlanSettled { decision } => {
                 format!("Plan decided: {}", decision.label())
             }
-            Self::Workflow { card, .. } => card.state.sentence(&card.name),
+            Self::Workflow { card, workflow } => {
+                let name = sanitize_terminal(&card.name);
+                card.state.sentence(&name, *workflow)
+            }
             Self::Spec {
                 spec_id,
                 tasks,
@@ -752,17 +755,19 @@ impl TranscriptBlock {
     /// # Arguments
     ///
     /// * `card` - the line that its session kept.
-    /// * `can_show` - whether what it is about is open.
+    /// * `workflow` - how what it is about is open.
     ///
     /// # Returns
     ///
-    /// A [`TranscriptBlock::Workflow`] of it, sanitised like every other block's text
+    /// A [`TranscriptBlock::Workflow`] of it. The name is as the agent gave it, so that
+    /// the card can write hidden characters out; [`Self::plain_text`] sanitises it
     /// (SEC-080).
     #[must_use]
-    pub fn workflow(card: &crate::app::WorkflowCard, can_show: bool) -> Self {
-        let mut card = card.clone();
-        card.name = sanitize_terminal(&card.name).into_owned();
-        Self::Workflow { card, can_show }
+    pub fn workflow(card: &crate::app::WorkflowCard, workflow: crate::app::CardWorkflow) -> Self {
+        Self::Workflow {
+            card: card.clone(),
+            workflow,
+        }
     }
 
     /// The progress-card block of a `/spec impl` run.

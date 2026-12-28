@@ -49,6 +49,13 @@ use crate::workflow_editor::{CheckedProposal, Document, NOTHING_PROPOSED};
 /// How long a tool waits for the app.
 const WAIT: Duration = Duration::from_secs(10);
 
+/// The most settled lines about workflows that one session keeps. One whose workflow is
+/// open counts, but is never dropped.
+///
+/// They are there to look back at, as the records of
+/// [`SETTLED_QUESTIONS_MAX`](super::SETTLED_QUESTIONS_MAX) are.
+pub const SETTLED_WORKFLOW_CARDS_MAX: usize = 32;
+
 /// One line in the transcript of a session, after the message `anchor`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowCard {
@@ -84,21 +91,47 @@ pub enum CardState {
     Ended,
 }
 
+/// How the workflow that a card is about is open now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardWorkflow {
+    /// It is not open: it was closed, or never opened.
+    Closed,
+    /// It is open, and was never saved.
+    NeverSaved,
+    /// It is open, and has a file.
+    Saved,
+}
+
+impl CardWorkflow {
+    /// Whether [`App::show_workflow_card`] has something to show.
+    #[must_use]
+    pub const fn is_open(self) -> bool {
+        match self {
+            Self::Closed => false,
+            Self::NeverSaved | Self::Saved => true,
+        }
+    }
+}
+
 impl CardState {
     /// What the line in the transcript says.
     ///
     /// # Arguments
     ///
     /// * `name` - the name of the workflow, as it is to be shown.
+    /// * `workflow` - how that is open, from [`App::card_workflow`].
     ///
     /// # Returns
     ///
     /// One sentence, or two.
     #[must_use]
-    pub fn sentence(self, name: &str) -> String {
+    pub fn sentence(self, name: &str, workflow: CardWorkflow) -> String {
         let changes = "The proposed changes to the workflow";
         match self {
-            Self::DraftOpened => format!("Drafted the workflow {name}. It is not saved."),
+            Self::DraftOpened if workflow == CardWorkflow::NeverSaved => {
+                format!("Drafted the workflow {name}. It is not saved.")
+            }
+            Self::DraftOpened => format!("Drafted the workflow {name}."),
             Self::DraftWaiting => format!("A draft of the workflow {name} is ready."),
             Self::DraftReplaced => format!("The draft of the workflow {name} was replaced."),
             Self::DraftDiscarded => format!("The draft of the workflow {name} was discarded."),
@@ -821,15 +854,34 @@ impl App {
     }
 
     /// Give the session `id`, if it is open, a card below its last message.
+    ///
+    /// Of more than [`SETTLED_WORKFLOW_CARDS_MAX`] that wait for nothing, the oldest go,
+    /// but none whose workflow is open. Only here, so that no card moves when a person
+    /// decides on one.
     fn add_workflow_card(&mut self, id: &str, number: u64, name: String, state: CardState) {
-        if let Some(view) = self.open_view_mut(id) {
-            let anchor = view.messages.last().map(|message| message.id.clone());
-            view.workflow_cards.push(WorkflowCard {
-                number,
-                name,
-                anchor,
-                state,
-            });
+        let Some(view) = self.open_view_mut(id) else {
+            return;
+        };
+        let anchor = view.messages.last().map(|message| message.id.clone());
+        view.workflow_cards.push(WorkflowCard {
+            number,
+            name,
+            anchor,
+            state,
+        });
+        let cards = view.workflow_cards.iter();
+        let settled = cards.filter(|card| !card.state.waits());
+        let settled: Vec<u64> = settled.map(|card| card.number).collect();
+        let excess = settled.len().saturating_sub(SETTLED_WORKFLOW_CARDS_MAX);
+        let closed = settled
+            .into_iter()
+            .filter(|number| self.workflow_of_card(*number).is_none());
+        let old: Vec<u64> = closed.take(excess).collect();
+        if !old.is_empty()
+            && let Some(view) = self.open_view_mut(id)
+        {
+            let cards = &mut view.workflow_cards;
+            cards.retain(|card| !old.contains(&card.number));
         }
     }
 
@@ -976,15 +1028,20 @@ impl App {
         true
     }
 
-    /// Whether [`Self::show_workflow_card`] has something to show. Cheap enough for
-    /// every frame.
+    /// How the workflow that a card is about is open now. Cheap enough for every frame.
     ///
     /// # Arguments
     ///
     /// * `number` - that of the card.
     #[must_use]
-    pub fn can_show_workflow_card(&self, number: u64) -> bool {
-        self.workflow_of_card(number).is_some()
+    pub fn card_workflow(&self, number: u64) -> CardWorkflow {
+        let mut all = self.every_workflow();
+        let found = all.find(|it| it.editor.is_of_card(number));
+        match found.and_then(|it| it.editor.document.as_ref()) {
+            None => CardWorkflow::Closed,
+            Some(document) if document.saved_text().is_none() => CardWorkflow::NeverSaved,
+            Some(_) => CardWorkflow::Saved,
+        }
     }
 
     /// Bring what the card is about to the front, with the keyboard: the draft, or the

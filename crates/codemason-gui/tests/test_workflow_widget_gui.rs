@@ -13,7 +13,7 @@ mod support;
 
 use codemason_agent::message::Message;
 use codemason_app_core::app::workflow_editor::Answer;
-use codemason_app_core::app::{App, CardState, WorkflowCard};
+use codemason_app_core::app::{App, CardState, CardWorkflow, WorkflowCard};
 use codemason_app_core::status_text::NO_PROVIDER;
 use codemason_app_core::transcript_prefs::Verbosity;
 use codemason_gui::dock::PaneId;
@@ -60,9 +60,14 @@ fn waits(name: &str) -> String {
     format!("A draft of the workflow {name} is ready.")
 }
 
-/// What the line of a draft that was opened says.
+/// What the line of a draft says that is open and was never saved.
 fn opened(name: &str) -> String {
     format!("Drafted the workflow {name}. It is not saved.")
+}
+
+/// What it says once the draft was saved, or closed.
+fn drafted(name: &str) -> String {
+    format!("Drafted the workflow {name}.")
 }
 
 // ------------------------------------------------------------- one card alone
@@ -71,7 +76,7 @@ fn opened(name: &str) -> String {
 struct Alone {
     app: App,
     card: WorkflowCard,
-    can_show: bool,
+    workflow: CardWorkflow,
     chosen: Vec<CardAction>,
 }
 
@@ -79,7 +84,7 @@ fn alone(size: Vec2, card: WorkflowCard) -> Harness<'static, Alone> {
     let state = Alone {
         app: support::make_app(),
         card,
-        can_show: true,
+        workflow: CardWorkflow::NeverSaved,
         chosen: Vec::new(),
     };
     let mut harness = Harness::builder()
@@ -88,7 +93,7 @@ fn alone(size: Vec2, card: WorkflowCard) -> Harness<'static, Alone> {
         .build_ui_state(
             |ui, state: &mut Alone| {
                 let palette = palette_for(&state.app, ui.ctx());
-                let action = workflow_card_ui(ui, &palette, &state.card, state.can_show);
+                let action = workflow_card_ui(ui, &palette, &state.card, state.workflow);
                 let Some(action) = action else { return };
                 state.chosen.push(action);
                 state.card.state = match action {
@@ -175,11 +180,25 @@ async fn each_state_has_its_text_and_buttons() {
         ["Show", "Open in a window", "Discard"]
     );
 
+    // Once it is saved it can still be shown.
+    harness.state_mut().workflow = CardWorkflow::Saved;
+    harness.state_mut().card.state = CardState::DraftOpened;
+    harness.run_steps(2);
+    assert_eq!(labels(&harness, Role::Label), [drafted("flow")]);
+    assert_eq!(labels(&harness, Role::Button), [SHOW]);
+
     // Without anything to show, only the sentence is left.
-    harness.state_mut().can_show = false;
-    for state in [CardState::DraftOpened, CardState::Proposed] {
+    harness.state_mut().workflow = CardWorkflow::Closed;
+    for (state, text) in [
+        (CardState::DraftOpened, drafted("flow")),
+        (
+            CardState::Proposed,
+            "Proposed changes to the workflow flow.".to_string(),
+        ),
+    ] {
         harness.state_mut().card.state = state;
         harness.run_steps(2);
+        assert_eq!(labels(&harness, Role::Label), [text], "{state:?}");
         assert_eq!(labels(&harness, Role::Button), [""; 0], "{state:?}");
     }
 }
@@ -222,6 +241,20 @@ async fn a_name_is_only_a_name() {
             assert!(window.contains_rect(place), "{label} at {size}: {place}");
         }
         assert!(labels(&harness, Role::Label).concat().contains("nnn..."));
+    }
+}
+
+#[tokio::test]
+async fn a_name_that_is_cut_is_whole_in_the_tooltip() {
+    let long = format!("{}-the-end", "n".repeat(100));
+    for (name, is_cut) in [(long.as_str(), true), ("flow", false)] {
+        let mut harness = alone(vec2(900.0, 300.0), card(1, name, CardState::DraftWaiting));
+        let sentence = labels(&harness, Role::Label).concat();
+        assert_eq!(sentence.contains(name), !is_cut);
+        harness.hover_at(harness.get_by_label(&sentence).rect().center());
+        harness.run_steps(3);
+        let whole = harness.query_all_by_label(name).count();
+        assert_eq!(whole, usize::from(is_cut), "{name}");
     }
 }
 
@@ -511,6 +544,33 @@ async fn the_height_follows_the_card() {
         assert!((now - last).abs() > 5.0, "{what} changes it: {now}");
         last = now;
     }
+}
+
+/// In a narrow pane the sentence takes another line until the draft is saved.
+#[test]
+fn the_height_follows_what_is_open() {
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let _enter = runtime.enter();
+    let mut harness = transcript(vec2(320.0, 700.0), 2);
+    let app = &mut harness.state_mut().app;
+    let answer = drafting::draft(app, &sketch("a-sketch"));
+    drafting::answered(app, &answer).expect("handed over");
+    let more = Message::assistant_text("s1", "message 2.");
+    app.session.messages.push(more);
+    let room = |harness: &mut Harness<'_, Transcript>| {
+        harness.run();
+        top(harness, "message 2.") - top(harness, "message 1.")
+    };
+    let never_saved = room(&mut harness);
+    assert!(harness.query_by_label(SHOW).is_some());
+    let editor = &mut harness.state_mut().app.workflow_editor;
+    let document = editor.document.as_mut().expect("the draft");
+    document.mark_saved(document.text().to_string());
+    let saved = room(&mut harness);
+    assert!(saved < never_saved - 5.0, "{never_saved} {saved}");
+    harness.state_mut().app.close_workflow_editor();
+    let closed = room(&mut harness);
+    assert!(closed < saved - 20.0, "{saved} {closed}");
 }
 
 #[tokio::test]
@@ -812,7 +872,57 @@ fn show_goes_with_what_it_shows() {
     });
     rig.steps(5);
     assert_eq!(shown(&rig), 0);
+    assert!(shows(&rig, &drafted("sketch")));
+}
+
+#[test]
+fn a_draft_is_not_saved_only_until_it_is() {
+    let mut rig = rig_with(&beside());
+    open_sessions(&mut rig, ["a"]);
+    draft(&mut rig, "sketch");
     assert!(shows(&rig, &opened("sketch")));
+    press(&mut rig, SAVE);
+    rig.step_until("it is saved", |app| {
+        let document = app.workflow_editor.document.as_ref();
+        document.is_some_and(|it| !it.is_unsaved())
+    });
+    assert!(shows(&rig, &drafted("sketch")) && !shows(&rig, &opened("sketch")));
+    assert!(has_button(&rig, SHOW), "it is still open");
+    rig.act(App::close_workflow_editor);
+    rig.steps(5);
+    assert!(shows(&rig, &drafted("sketch")));
+    assert!(!has_button(&rig, SHOW));
+}
+
+/// The name was free when the draft came, and is not when the person wants to open it.
+#[test]
+fn a_draft_whose_name_was_opened_meanwhile_goes_on_waiting() {
+    for by_mouse in [true, false] {
+        let mut rig = busy();
+        draft(&mut rig, "sketch");
+        rig.write_workflow("sketch");
+        rig.open_workflow("sketch");
+        if by_mouse {
+            press(&mut rig, OPEN_IN_WINDOW);
+        } else {
+            tab_to(&mut rig, OPEN_IN_WINDOW);
+            rig.press_with(Modifiers::NONE, Key::Enter);
+            let open = rig
+                .harness
+                .get_by_role_and_label(Role::Button, OPEN_IN_WINDOW);
+            assert!(open.is_focused(), "the keyboard stays where it was");
+        }
+        let why = "A workflow named `sketch` is open already. \
+                   Close it first, or discard the draft.";
+        assert_eq!(rig.app().status, why);
+        let mut lines = rig.harness.query_all_by_label_contains(why);
+        assert!(lines.next().is_some(), "the status line says so");
+        drop(lines);
+        assert_eq!(states(&rig), [CardState::DraftWaiting]);
+        assert!(shows(&rig, &waits("sketch")));
+        assert!(has_button(&rig, OPEN_IN_WINDOW) && has_button(&rig, DISCARD));
+        assert_eq!(rig.app().workflow_windows().len(), 0);
+    }
 }
 
 #[test]
