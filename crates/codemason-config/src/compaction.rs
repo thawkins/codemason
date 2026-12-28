@@ -55,13 +55,20 @@ pub struct CompactionConfig {
     /// overflow errors trigger emergency compaction. Default: `true`.
     pub auto: bool,
     /// Fraction of the context window at which to trigger compaction
-    /// (0.0-1.0). Default: `0.7` (70 %).
+    /// (0.0-1.0). Default: `0.4` (40 %), which is 400,000 tokens of a window of
+    /// one million.
     ///
     /// When set (e.g. `0.8` = 80%), compaction fires once the effective request
     /// token count exceeds `context_window * threshold`. The value is used
     /// exactly as written, so `0.5` means 50 %. When `None`, the runner falls
     /// back to the buffer-based trigger described on `buffer`, which is raised
     /// to at least 70 % of the context window.
+    ///
+    /// Where a compaction cannot bring the request at least 5 % of the context
+    /// window under this limit, because of the system prompt and the tool
+    /// definitions, or where its summary was cut off, the next automatic one
+    /// waits until the request has grown by 20 % of the context window, at most
+    /// up to the limit that applies when this is `None`.
     ///
     /// The effective count is the provider-reported `input_tokens` of the last
     /// request (the figure the status bar shows) plus any growth since it, so a
@@ -89,7 +96,8 @@ pub struct CompactionConfig {
     /// Default: `1500`. Generation time is the dominant compaction cost -
     /// halving this budget roughly halves worst-case latency. The structured
     /// summary template (Objective / Details / Work State / Next Move /
-    /// Relevant Files) fits comfortably in ~1500 tokens.
+    /// Relevant Files) fits comfortably in ~1500 tokens. A summary that does
+    /// not fit is asked for once more with four times as many.
     pub summary_tokens: Option<usize>,
     /// Truncation limit in characters for individual tool outputs that are
     /// serialised into the compaction prompt.
@@ -102,7 +110,7 @@ impl Default for CompactionConfig {
     fn default() -> Self {
         Self {
             auto: true,
-            threshold: Some(0.7),
+            threshold: Some(0.4),
             buffer: 0.10,
             keep: KeepConfig::default(),
             model: None,
@@ -156,7 +164,12 @@ impl CompactionConfig {
 #[serde(default)]
 pub struct KeepConfig {
     /// Fraction of the context window reserved verbatim for recent turns
-    /// (0.0-1.0). Default: `0.20` (20 %).
+    /// (0.0-1.0). Default: `0.20` (20 %). Less is kept where that does not fit:
+    /// at most half of what the limit leaves beside the system prompt and the
+    /// tool definitions, and so much that 5 % of the window stays free beside
+    /// the summary. Where the system prompt and the tool definitions leave less
+    /// than that themselves, the limit that applies when `threshold` is `None`
+    /// counts. Tool outputs and images count as they are sent.
     pub tokens: Option<f64>,
 }
 

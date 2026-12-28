@@ -258,6 +258,7 @@ impl egui::plugin::Plugin for TranscriptSelection {
     }
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        let _app = crate::display_loss::app_code();
         let id = input.viewport_id;
         let Some(window) = self.windows.get_mut(&id) else {
             return;
@@ -289,6 +290,7 @@ impl egui::plugin::Plugin for TranscriptSelection {
     }
 
     fn on_end_pass(&mut self, ui: &mut egui::Ui) {
+        let _app = crate::display_loss::app_code();
         let ctx = ui.ctx();
         let window = self.windows.entry(ctx.viewport_id()).or_default();
         window.note_layers(ctx);
@@ -312,6 +314,7 @@ impl egui::plugin::Plugin for TranscriptSelection {
     }
 
     fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+        let _app = crate::display_loss::app_code();
         // Forget the windows that were closed.
         self.windows
             .retain(|window, _| output.viewport_output.contains_key(window));

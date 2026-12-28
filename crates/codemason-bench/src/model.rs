@@ -527,6 +527,7 @@ fn finish_reason_label(reason: LlmFinishReason) -> &'static str {
         LlmFinishReason::Stop => "stop",
         LlmFinishReason::ToolUse => "tool_use",
         LlmFinishReason::Length => "length",
+        LlmFinishReason::ContextWindow => "context_window",
         LlmFinishReason::ContentFilter => "content_filter",
         LlmFinishReason::Cancelled => "cancelled",
         LlmFinishReason::Truncation => "truncation",

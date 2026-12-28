@@ -88,6 +88,10 @@ fn test_finish_reason_label_maps_every_variant() {
     assert_eq!(finish_reason_label(LlmFinishReason::ToolUse), "tool_use");
     assert_eq!(finish_reason_label(LlmFinishReason::Length), "length");
     assert_eq!(
+        finish_reason_label(LlmFinishReason::ContextWindow),
+        "context_window"
+    );
+    assert_eq!(
         finish_reason_label(LlmFinishReason::ContentFilter),
         "content_filter"
     );

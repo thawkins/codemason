@@ -83,7 +83,7 @@ pub fn rig_with_events() -> Rig {
 /// [`rig_with_events`] with these providers instead of the real ones.
 pub fn rig_with_providers(providers: ProviderRegistry) -> Rig {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
-    let make_app = || support::make_app_with_providers(providers);
+    let make_app = || support::make_app_with(providers);
     with_events(rig_of(runtime, &default_layout(), make_app))
 }
 

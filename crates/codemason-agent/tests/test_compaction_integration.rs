@@ -156,7 +156,7 @@ async fn test_pre_send_compaction_fires_and_persists_compaction_message() {
     let permission_checker = Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![])));
     let mut config = codemason_config::Config::default();
     // Keep 80% of the small context window verbatim so the head remains small
-    // enough for the summary prompt while still exceeding the 70% trigger.
+    // enough for the summary prompt while still exceeding the 40% trigger.
     config.compaction.keep.tokens = Some(0.8);
 
     let processor = processor_fixture::processor(
@@ -273,7 +273,7 @@ async fn test_pre_send_compaction_fires_and_persists_compaction_message() {
 
     // A second turn loads the compacted history: none of its requests (the
     // conversation call, and a summarisation if the kept tail - 80% of the
-    // window here, above the 70% trigger - compacts again) carries the
+    // window here, above the 40% trigger - compacts again) carries the
     // summarised head, and storage still holds one summary.
     processor
         .process_message(

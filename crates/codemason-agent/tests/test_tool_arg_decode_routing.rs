@@ -111,7 +111,7 @@ fn no_harness_source_parses_argument_text_around_the_shared_helper() {
 #[test]
 fn every_harness_decode_site_names_the_shared_helper() {
     for relative in [
-        "crates/codemason-agent/src/session/processor.rs",
+        "crates/codemason-agent/src/session/dispatch.rs",
         "crates/codemason-agent/src/hooks/mod.rs",
         "crates/codemason-app-core/src/app/event_handler.rs",
     ] {

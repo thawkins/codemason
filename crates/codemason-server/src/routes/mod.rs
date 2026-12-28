@@ -1031,6 +1031,9 @@ struct TaskResponse {
     agent_name: String,
     task_prompt: String,
     status: String,
+    /// Whether `result` is all of the report: `complete`, `continued` or
+    /// `truncated`.
+    report_status: &'static str,
     result: Option<String>,
     error: Option<String>,
     created_at: String,
@@ -1295,6 +1298,7 @@ fn task_entry_to_response(
         agent_name: entry.agent_name,
         task_prompt: entry.task_prompt,
         status: format!("{}", entry.status),
+        report_status: entry.report_status.as_str(),
         result: entry.result.map(|s| s.to_string()),
         error: entry.error.map(|s| s.to_string()),
         created_at: entry.created_at.to_rfc3339(),

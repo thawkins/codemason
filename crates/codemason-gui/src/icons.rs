@@ -144,11 +144,13 @@ pub enum Icon {
     Eye,
     /// Mask a revealed value again (`visibility_off`).
     EyeOff,
+    /// Hold what is running, or held (`pause`).
+    Pause,
 }
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 58] = [
         Self::Read,
         Self::Edit,
         Self::Command,
@@ -206,6 +208,7 @@ impl Icon {
         Self::Database,
         Self::Eye,
         Self::EyeOff,
+        Self::Pause,
     ];
 
     /// The icon's character in the Material Symbols font.
@@ -269,6 +272,7 @@ impl Icon {
             Self::Database => "\u{f20e}",
             Self::Eye => "\u{e8f4}",
             Self::EyeOff => "\u{e8f5}",
+            Self::Pause => "\u{e034}",
         }
     }
 
@@ -333,6 +337,7 @@ impl Icon {
             Self::Database => "db",
             Self::Eye => "eye",
             Self::EyeOff => "eye-",
+            Self::Pause => "||",
         }
     }
 }

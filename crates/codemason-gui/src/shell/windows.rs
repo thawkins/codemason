@@ -17,6 +17,7 @@ use codemason_app_core::app::App;
 use egui::{Align2, Event, Sense, ViewportBuilder, ViewportCommand, ViewportId};
 
 use super::Shell;
+use super::actions::pane_to_show;
 use super::main_requests::MainCall;
 use super::panel_windows::tab_title;
 use crate::dialogs;
@@ -135,13 +136,16 @@ impl Shell {
         }
     }
 
-    /// Give the windows of the sessions and the workflows their titles. The task bar
-    /// shows them also while no window is drawn, when nothing but [`Self::logic`] runs.
+    /// Give the windows of the sessions, the workflows and the session map their titles.
+    /// The task bar shows them also while no window is drawn, when nothing but
+    /// [`Self::logic`] runs.
     pub(super) fn retitle_windows(&mut self, ctx: &egui::Context) {
         let sessions = self.app.session_windows().into_iter();
         let workflows = self.app.workflow_windows().into_iter();
         let sessions = sessions.map(WindowKey::Session);
-        for key in sessions.chain(workflows.map(WindowKey::Workflow)) {
+        let workflows = workflows.map(WindowKey::Workflow);
+        let map = WindowKey::Panel(PaneId::SessionMap);
+        for key in sessions.chain(workflows).chain([map]) {
             let title = self.title_of(ctx, &key);
             self.windows.retitle(ctx, &key, &title);
         }
@@ -194,6 +198,10 @@ impl Shell {
             });
             if is_done {
                 ctx.request_repaint_of(ViewportId::ROOT);
+            } else if let Some(pane) =
+                pane_to_show(&action).filter(|pane| self.windows.has_pane(*pane))
+            {
+                self.go_to_tab(ctx, pane);
             } else {
                 self.window_actions.push(action);
             }
@@ -245,11 +253,20 @@ impl Shell {
         self.note_focused_window(&ctx);
         self.settle_workflows(&ctx);
         let is_first = ctx.cumulative_pass_nr() == 0;
-        let title = self.title_of(&ctx, key);
+        let mut title = self.title_of(&ctx, key);
         match key {
             WindowKey::Panel(pane) => {
                 self.panel_window_ui(ui, *pane, &title, &palette);
                 self.run_dialog_keys(&ctx);
+                self.follow_reveal_request(&ctx);
+                // What the pane has just read can change its title, and the main
+                // window, which gives it otherwise, may not be drawn for a while.
+                let now = self.title_of(&ctx, key);
+                if now != title {
+                    title = now;
+                    self.windows.retitle(&ctx, key, &title);
+                    ctx.request_repaint();
+                }
             }
             WindowKey::Session(id) => self.session_window_ui(ui, id, &title, &palette),
             WindowKey::Workflow(id) => {

@@ -308,3 +308,24 @@ fn test_add_allowlist_recompiles_from_memory() {
 
     dir_lists::remove_allowlist(pattern, Scope::Project).expect("cleanup");
 }
+
+/// Every mode applies its config with `sync_runtime_flags`, so the lists must be
+/// part of that, the built-in system folders included.
+#[test]
+#[serial_test::serial]
+fn test_sync_runtime_flags_applies_the_access_lists() {
+    let config: Config = serde_json::from_value(serde_json::json!({
+        "bash": { "allowlist": ["curl"], "denylist": ["git push"] },
+        "dirs": { "allowlist": ["docs/**"], "denylist": ["secrets/**"] },
+    }))
+    .expect("config");
+
+    codemason_config::sync_runtime_flags(&config);
+
+    assert_eq!(codemason_config::bash_lists::get_allowlist(), ["curl"]);
+    assert_eq!(codemason_config::bash_lists::get_denylist(), ["git push"]);
+    assert!(dir_lists::get_compiled_allowlist().is_match("docs/a.md"));
+    let denied = dir_lists::get_compiled_denylist();
+    assert!(denied.is_match("secrets/key"));
+    assert!(denied.is_match("/etc/passwd"));
+}

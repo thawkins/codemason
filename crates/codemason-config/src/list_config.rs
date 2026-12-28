@@ -23,10 +23,16 @@ pub enum Scope {
 impl Scope {
     /// Resolve the config file path this scope writes to.
     ///
+    /// Every scope is the `--config` file when the process was started with one:
+    /// no other file is read then, so an entry elsewhere would have no effect.
+    ///
     /// # Errors
     ///
     /// Returns an error when the global config directory cannot be determined.
     pub fn config_path(self) -> Result<PathBuf> {
+        if let Some(file) = crate::Config::config_write_target() {
+            return Ok(file);
+        }
         match self {
             Self::Project => Ok(PathBuf::from(".codemason").join("codemason.json")),
             Self::Global => crate::Config::global_config_path()

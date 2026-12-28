@@ -285,8 +285,6 @@ It returns `StepExit::Continue` or `StepExit::Break`.
   Results are applied in the provider's order either way.
 - Publish a single `ToolCallBatch` (PERF-015).
 - Agent switch / task complete / a watchdog timeout break the loop.
-- Auto spec-task update when a file-write tool succeeded inside the active spec's
-  own directory — `auto_complete_spec_tasks`.
 - Append assistant + tool-result `ChatMessage`s to history.
 
 ### 4.11 Background task / shell injection

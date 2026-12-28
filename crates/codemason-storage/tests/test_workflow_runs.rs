@@ -9,7 +9,8 @@ use std::sync::Barrier;
 
 use codemason_storage::{
     CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, SCHEMA_VERSION, SessionKind, Storage,
-    WorkflowRunHead, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
+    WaitingWorkflowRun, WorkflowRunHead, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
+    WorkflowStepStatus,
 };
 
 const START: i64 = 1_000;
@@ -739,6 +740,57 @@ fn run_heads_filter_by_folder_and_count() {
             has_waiting_step: true,
         }
     );
+}
+
+/// A run waits once, since the first of its approvals that is open, until all are
+/// decided or it has ended.
+#[test]
+fn runs_that_wait_for_an_approval_are_listed_once() {
+    let storage = Storage::open_in_memory().unwrap();
+    let wait = |run: &str, step: &str, at| {
+        let waiting = WorkflowStepStatus::Waiting;
+        let started = storage.start_workflow_step(run, "a", step, waiting, false, at);
+        assert_eq!(started.unwrap(), Some(1));
+    };
+    for id in ["late", "early", "works", "ends"] {
+        let mut run = new_run(id);
+        run.run_session_id = format!("{id}-session");
+        run.starter_session_id = (id != "late").then(|| "starter".to_string());
+        storage.insert_workflow_run(&run, "a", START).unwrap();
+    }
+    wait("late", "accept", START + 30);
+    wait("early", "accept", START + 10);
+    wait("early", "ship", START + 20);
+    wait("ends", "accept", START + 5);
+    let running = WorkflowStepStatus::Running;
+    let started = storage.start_workflow_step("works", "a", "build", running, true, START);
+    assert_eq!(started.unwrap(), Some(1));
+    let cancelled = storage.request_workflow_cancel("ends", START + 40, START + 40);
+    assert_eq!(cancelled.unwrap(), CancelOutcome::Cancelled);
+
+    let entry = |id: &str, starter: Option<&str>, since| WaitingWorkflowRun {
+        id: id.into(),
+        run_session_id: format!("{id}-session"),
+        starter_session_id: starter.map(Into::into),
+        waiting_since_ms: since,
+    };
+    let early = entry("early", Some("starter"), START + 10);
+    let late = entry("late", None, START + 30);
+    assert_eq!(storage.waiting_workflow_runs().unwrap(), [early, late]);
+
+    // A parked run waits too.
+    assert!(storage.park_workflow_run("late", "a", 0).unwrap());
+    let decide = |run, step| {
+        let decided = storage.decide_workflow_step(run, step, None, "approved", "", START + 50);
+        assert_eq!(decided.unwrap(), DecideOutcome::Recorded);
+    };
+    decide("early", "accept");
+    let late = entry("late", None, START + 30);
+    let early = entry("early", Some("starter"), START + 20);
+    assert_eq!(storage.waiting_workflow_runs().unwrap(), [early, late]);
+    decide("early", "ship");
+    decide("late", "accept");
+    assert_eq!(storage.waiting_workflow_runs().unwrap(), []);
 }
 
 #[test]

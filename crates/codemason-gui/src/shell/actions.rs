@@ -31,9 +31,11 @@ impl Shell {
             self.open_own_window(ctx, own_window(pane));
             return;
         }
+        if let Some(pane) = pane_to_show(id) {
+            self.go_to_tab(ctx, pane);
+            return;
+        }
         match id {
-            "view.transcript" => self.go_to_tab(ctx, PaneId::Messages),
-            "view.workflow" => self.go_to_tab(ctx, PaneId::Workflow),
             "window.bring_back" => self.bring_all_back(ctx),
             "prompt.editor" => self.external_edit.start(ctx, &mut self.app),
             _ => tracing::debug!(action = id, "no handler for the action"),
@@ -87,7 +89,13 @@ impl Shell {
             MenuAction::Command(UiCommand::WrapIt) => {
                 // Wrap it commits, pushes and opens a request, so it asks first
                 // (`dialogs::wrap_it::show` runs it once the answer is yes).
-                dialogs::wrap_it::open(ctx);
+                // Without a session there is no checkout to choose a branch of.
+                match (self.runtime(), &self.app.session.session_id) {
+                    (Some(runtime), Some(_)) => {
+                        dialogs::wrap_it::open_for(ctx, &runtime, self.app.branch_directory());
+                    }
+                    _ => dialogs::wrap_it::open(ctx),
+                }
             }
             MenuAction::Command(UiCommand::ReviewIt) => {
                 // Review it posts a review on the bound request, so it asks first
@@ -211,19 +219,19 @@ impl Shell {
 
     /// Run the **Wrap it** command, now that its confirmation was answered.
     ///
-    /// The command itself is app-core's ([`App::wrap_it`] through
-    /// `App::run_ui_command`), so the click that answers the dialog reaches the
-    /// same backend as the ribbon entry would have; the difference is only that
-    /// the person said yes first. Without attached sources there is no runtime
-    /// to run it on, so nothing runs.
-    pub(super) fn run_wrap_it(&mut self, ctx: &egui::Context) {
-        let Some(sources) = self.sources.as_ref() else {
+    /// The command itself is app-core's ([`App::wrap_it_into`]), so the click
+    /// that answers the dialog reaches the same backend as
+    /// [`UiCommand::WrapIt`]; the difference is that the person said yes first
+    /// and could choose the branch to merge into. Without attached sources there
+    /// is no runtime to run it on, so nothing runs.
+    pub(super) fn run_wrap_it(&mut self, ctx: &egui::Context, answer: dialogs::wrap_it::Confirmed) {
+        let Some(runtime) = self.runtime() else {
             tracing::debug!("wrap it not run");
             return;
         };
-        sources
-            .runtime
-            .block_on(self.app.run_ui_command(UiCommand::WrapIt));
+        // The branch check is spawned, which needs the runtime.
+        let _entered = runtime.enter();
+        self.app.wrap_it_into(answer.target);
         ctx.request_repaint();
     }
 
@@ -313,6 +321,17 @@ impl Shell {
     }
 }
 
+/// The pane that the catalog action `id` brings to the front, in the dock or in its
+/// window.
+pub(super) fn pane_to_show(id: &str) -> Option<PaneId> {
+    match id {
+        "view.transcript" => Some(PaneId::Messages),
+        "view.workflow" => Some(PaneId::Workflow),
+        "view.session_map" => Some(PaneId::SessionMap),
+        _ => None,
+    }
+}
+
 /// The pane that the catalog action `id` shows in a window of its own. The transcript
 /// stands for the selected session.
 pub(super) fn pane_to_tear_off(id: &str) -> Option<PaneId> {
@@ -326,6 +345,7 @@ pub(super) fn pane_to_tear_off(id: &str) -> Option<PaneId> {
         "window.log" => Some(PaneId::Log),
         "window.tasks" => Some(PaneId::Tasks),
         "window.memory" => Some(PaneId::Memory),
+        "window.session_map" => Some(PaneId::SessionMap),
         _ => None,
     }
 }

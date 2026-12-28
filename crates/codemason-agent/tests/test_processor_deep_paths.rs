@@ -15,8 +15,8 @@
 //! - `prepare_client` provider-not-found inside an active loop;
 //! - a blocking `on_session_end` Stop hook feeding guidance back to the model,
 //!   bounded by `MAX_STOP_CONTINUATIONS`;
-//! - automatic `in_progress` -> `completed` spec task completion after a write
-//!   inside the active spec's own directory;
+//! - a write inside the active spec's own directory, which leaves SPEC.md and
+//!   PLAN.md as they are;
 //! - a silent end-of-stream recorded as `Truncation` with the interactive
 //!   "response may be incomplete" notice;
 //! - emergency overflow compaction triggered by a pre-stream `chat()` error
@@ -609,18 +609,15 @@ async fn test_stop_hook_continuation_does_not_resurrect_terminated_loop() -> Res
 }
 
 // ---------------------------------------------------------------------------
-// Automatic spec-task completion after a spec-dir write
+// A write into the folder of the active spec
 // ---------------------------------------------------------------------------
 
-/// A write inside the active spec's own directory reaches the auto-complete
-/// branch (the `writes_in_spec_dir` guard passes) and rewrites the spec
-/// (`write_spec` normalises the SPEC.md frontmatter). The spec is seeded with
-/// no frontmatter, so the rewrite is observable: `SPEC.md` gains a frontmatter
-/// block only if the branch ran. The `in_progress` -> `completed` transition is
-/// applied to the in-memory task list only, so the PLAN.md task table itself is
-/// not rewritten by this path.
+/// A write inside the active spec's own directory changes only the file that it
+/// names: a task is completed by the driver of `/spec impl`, `spec_task_update` or
+/// `/spec task`. The spec is seeded with no frontmatter, so a rewrite of it would
+/// show in SPEC.md.
 #[tokio::test]
-async fn test_spec_task_auto_completed_after_spec_dir_write() -> Result<()> {
+async fn test_spec_is_untouched_after_spec_dir_write() -> Result<()> {
     use codemason_specs::{SpecIo, SpecManager};
 
     let event_bus = Arc::new(EventBus::new(4096));
@@ -640,8 +637,7 @@ async fn test_spec_task_auto_completed_after_spec_dir_write() -> Result<()> {
     )?;
 
     // Build a spec under `<working_dir>/specs` with one `in_progress` task and
-    // deliberately NO frontmatter, so the auto-update's `write_spec` rewrite is
-    // observable on disk.
+    // deliberately NO frontmatter, so a rewrite would be observable on disk.
     let specs_root = working_dir.join("specs");
     std::fs::create_dir_all(&specs_root).expect("specs root");
     let id = codemason_specs::spec::SpecId::new("testspec").expect("valid id");
@@ -685,79 +681,12 @@ async fn test_spec_task_auto_completed_after_spec_dir_write() -> Result<()> {
     assert_eq!(reply.text_content(), "wrote a spec note");
     assert_eq!(captured_count(&captured), 2);
 
-    // The auto-complete branch ran `write_spec`, which normalises the
-    // frontmatter: SPEC.md now carries a `---\nstatus: ...\n---` block.
-    let spec_after = std::fs::read_to_string(&spec_path).expect("read spec after");
-    assert!(
-        spec_after.starts_with("---\nstatus:"),
-        "the auto-complete branch rewrote SPEC.md frontmatter: {spec_after:?}"
-    );
-    Ok(())
-}
-
-/// A write OUTSIDE the active spec directory must NOT reach the auto-complete
-/// branch (the `writes_in_spec_dir` guard fails), so the spec's SPEC.md is left
-/// untouched - a frontmatter-less SPEC.md stays frontmatter-less.
-#[tokio::test]
-async fn test_spec_task_not_completed_for_unrelated_write() -> Result<()> {
-    use codemason_specs::{SpecIo, SpecManager};
-
-    let event_bus = Arc::new(EventBus::new(4096));
-    let (processor, working_dir, _captured, _dir) = make_processor(
-        event_bus.clone(),
-        vec![
-            ScriptedReply::ToolCall {
-                name: "Write".into(),
-                args: r#"{"path": "scratch/notes.md", "content": "note"}"#.into(),
-            },
-            ScriptedReply::Text("wrote a scratch note".into()),
-        ],
-        true,
-        no_retry(),
-        128_000,
-        default_config(),
-    )?;
-
-    let specs_root = working_dir.join("specs");
-    std::fs::create_dir_all(&specs_root).expect("specs root");
-    let id = codemason_specs::spec::SpecId::new("testspec").expect("valid id");
-    let spec_md = "# Test Spec\n";
-    let plan_md = "# Plan\n\n## Tasks\n\n\
-                   | ID | Title | Requirement | Effort | Priority | Status | Dependencies |\n\
-                   |----|-------|-------------|--------|----------|--------|--------------|\n\
-                   | T-001 | Do X | — | S | High | in_progress | — |\n";
-    SpecIo::create_spec_dir(&specs_root, &id, spec_md, plan_md)
-        .await
-        .expect("create spec dir");
-    let spec_path = specs_root.join("testspec").join("SPEC.md");
-
-    let manager = Arc::new(SpecManager::new(specs_root.clone()));
-    processor
-        .spec_manager
-        .set(Arc::clone(&manager))
-        .map_err(|_| anyhow::anyhow!("spec_manager already set"))?;
-    *processor.active_spec.write().await = Some("testspec".to_string());
-
-    let session = processor
-        .session_manager
-        .create_session(working_dir.clone())
-        .expect("session created");
-
-    processor
-        .process_message(
-            &session.id,
-            "scratch write",
-            &make_agent(),
-            Arc::new(AtomicBool::new(false)),
-        )
-        .await
-        .expect("scratch-write turn succeeds");
-
-    let spec_after = std::fs::read_to_string(&spec_path).expect("read spec after");
-    assert!(
-        !spec_after.starts_with("---"),
-        "an unrelated write must not trigger the auto-complete rewrite: {spec_after:?}"
-    );
+    let read = |name: &str| {
+        std::fs::read_to_string(specs_root.join("testspec").join(name)).expect("read it")
+    };
+    assert_eq!(read("notes.md"), "note", "the write ran");
+    assert_eq!(read("SPEC.md"), spec_md);
+    assert_eq!(read("PLAN.md"), plan_md);
     Ok(())
 }
 
@@ -1248,169 +1177,8 @@ async fn test_token_overflow_after_pre_send_compaction_is_not_retried() -> Resul
 }
 
 // ---------------------------------------------------------------------------
-// Spec auto-completion guards, loop/turn error bookkeeping and cache invalidation
+// Loop/turn error bookkeeping and cache invalidation
 // ---------------------------------------------------------------------------
-
-/// Seed a spec with one `in_progress` task and no frontmatter, so a rewrite by
-/// the auto-complete path is observable on disk.
-async fn seed_spec_for_auto_complete(
-    processor: &SessionProcessor,
-    working_dir: &std::path::Path,
-) -> Result<std::path::PathBuf> {
-    use codemason_specs::{SpecIo, SpecManager};
-
-    let specs_root = working_dir.join("specs");
-    std::fs::create_dir_all(&specs_root).expect("specs root");
-    let id = codemason_specs::spec::SpecId::new("testspec").expect("valid id");
-    let spec_md = "# Test Spec\n";
-    let plan_md = "# Plan\n\n## Tasks\n\n\
-                   | ID | Title | Requirement | Effort | Priority | Status | Dependencies |\n\
-                   |----|-------|-------------|--------|----------|--------|--------------|\n\
-                   | T-001 | Do X | — | S | High | in_progress | — |\n";
-    SpecIo::create_spec_dir(&specs_root, &id, spec_md, plan_md)
-        .await
-        .expect("create spec dir");
-    let manager = Arc::new(SpecManager::new(&specs_root));
-    processor
-        .spec_manager
-        .set(manager)
-        .map_err(|_| anyhow::anyhow!("spec_manager already set"))?;
-    *processor.active_spec.write().await = Some("testspec".to_string());
-    Ok(specs_root.join("testspec").join("SPEC.md"))
-}
-
-/// A write whose `..` spelling lands outside the spec directory must not
-/// auto-complete the spec's tasks.
-#[tokio::test]
-async fn spec_task_not_completed_for_dotdot_path_outside_spec_dir() -> Result<()> {
-    let event_bus = Arc::new(EventBus::new(4096));
-    // Auto-approve so the write really runs: the test is that a completed
-    // write outside the spec directory does not complete its tasks.
-    let (processor, working_dir, _captured, _dir) = make_processor(
-        event_bus,
-        vec![
-            ScriptedReply::ToolCall {
-                name: "Write".into(),
-                args: r#"{"path": "specs/testspec/../docs/notes.md", "content": "note"}"#.into(),
-            },
-            ScriptedReply::Text("wrote".into()),
-        ],
-        true,
-        no_retry(),
-        128_000,
-        default_config(),
-    )?;
-    std::fs::create_dir_all(working_dir.join("docs")).expect("docs dir");
-    let spec_path = seed_spec_for_auto_complete(&processor, &working_dir).await?;
-    let session = processor
-        .session_manager
-        .create_session(working_dir.clone())
-        .expect("session created");
-
-    processor
-        .process_message(
-            &session.id,
-            "write notes",
-            &make_agent(),
-            Arc::new(AtomicBool::new(false)),
-        )
-        .await
-        .expect("turn succeeds");
-
-    let spec_after = std::fs::read_to_string(&spec_path).expect("read spec");
-    assert!(
-        !spec_after.starts_with("---"),
-        "a `..` spelling outside the spec dir must not trigger auto-completion: {spec_after:?}"
-    );
-    Ok(())
-}
-
-/// A refused write (schema violation) never executed, so it must not
-/// auto-complete the spec's tasks.
-#[tokio::test]
-async fn spec_task_not_completed_for_refused_write() -> Result<()> {
-    let event_bus = Arc::new(EventBus::new(4096));
-    let (processor, working_dir, _captured, _dir) = make_plain(
-        event_bus,
-        vec![
-            ScriptedReply::ToolCall {
-                name: "Write".into(),
-                // Missing the required `content` parameter: the schema refuses it.
-                args: r#"{"path": "specs/testspec/notes.md"}"#.into(),
-            },
-            ScriptedReply::Text("done".into()),
-        ],
-    )?;
-    let spec_path = seed_spec_for_auto_complete(&processor, &working_dir).await?;
-    let session = processor
-        .session_manager
-        .create_session(working_dir)
-        .expect("session created");
-
-    processor
-        .process_message(
-            &session.id,
-            "write notes",
-            &make_agent(),
-            Arc::new(AtomicBool::new(false)),
-        )
-        .await
-        .expect("turn completes after the refusal");
-
-    let spec_after = std::fs::read_to_string(&spec_path).expect("read spec");
-    assert!(
-        !spec_after.starts_with("---"),
-        "a refused write must not auto-complete spec tasks: {spec_after:?}"
-    );
-    Ok(())
-}
-
-/// An `apply_patch` call that adds a file inside the spec directory is a
-/// spec-dir write and auto-completes the spec's tasks.
-#[tokio::test]
-async fn spec_task_auto_completed_for_apply_patch_in_spec_dir() -> Result<()> {
-    let event_bus = Arc::new(EventBus::new(4096));
-    let patch_args = serde_json::json!({
-        "patch": "*** Begin Patch\n*** Add File: specs/testspec/notes.md\n+hello\n*** End Patch"
-    })
-    .to_string();
-    let (processor, working_dir, _captured, _dir) = make_processor(
-        event_bus,
-        vec![
-            ScriptedReply::ToolCall {
-                name: "apply_patch".into(),
-                args: patch_args,
-            },
-            ScriptedReply::Text("patched".into()),
-        ],
-        true,
-        no_retry(),
-        128_000,
-        default_config(),
-    )?;
-    let spec_path = seed_spec_for_auto_complete(&processor, &working_dir).await?;
-    let session = processor
-        .session_manager
-        .create_session(working_dir)
-        .expect("session created");
-
-    processor
-        .process_message(
-            &session.id,
-            "work the spec",
-            &make_agent(),
-            Arc::new(AtomicBool::new(false)),
-        )
-        .await
-        .expect("turn succeeds");
-
-    let spec_after = std::fs::read_to_string(&spec_path).expect("read spec");
-    assert!(
-        spec_after.starts_with("---\nstatus:"),
-        "an apply_patch write inside the spec dir must auto-complete: {spec_after:?}"
-    );
-    Ok(())
-}
 
 /// A failure preparing the turn loop publishes `AgentError` + `MessageEnd`,
 /// terminates the active loop and leaves no tracker armed.

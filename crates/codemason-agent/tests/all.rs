@@ -133,6 +133,10 @@ mod test_cancel_agent_status;
 
 #[path = "test_compacted_stored_history.rs"]
 mod test_compacted_stored_history;
+
+#[path = "test_compaction_default_threshold.rs"]
+mod test_compaction_default_threshold;
+
 #[path = "test_compaction_flow.rs"]
 mod test_compaction_flow;
 
@@ -159,6 +163,9 @@ mod test_concurrent_store_writes;
 
 #[path = "test_container_backend.rs"]
 mod test_container_backend;
+
+#[path = "test_context_window_cut_off.rs"]
+mod test_context_window_cut_off;
 
 #[path = "test_conversation_search.rs"]
 mod test_conversation_search;
@@ -884,6 +891,9 @@ mod test_unified_dispatch;
 
 #[path = "test_updater.rs"]
 mod test_updater;
+
+#[path = "test_updater_assets.rs"]
+mod test_updater_assets;
 
 #[path = "test_updater_extra.rs"]
 mod test_updater_extra;

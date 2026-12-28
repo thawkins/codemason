@@ -75,8 +75,13 @@ impl Provider for CompactSessionMockProvider {
     }
 
     fn default_models(&self) -> Vec<ModelInfo> {
-        vec![ModelInfo {
-            id: "qwen3:latest".to_string(),
+        let models = [
+            ("qwen3:latest", 100_000),
+            ("small", 32_000),
+            ("large", 1_000_000),
+        ];
+        let model = |(id, context_window): (&str, usize)| ModelInfo {
+            id: id.to_string(),
             provider_id: "ollama".to_string(),
             name: "Qwen3".to_string(),
             cost: Cost {
@@ -90,12 +95,13 @@ impl Provider for CompactSessionMockProvider {
                 tool_use: true,
                 thinking_levels: vec![],
             },
-            context_window: 100_000,
+            context_window,
             max_output: Some(8_192),
             request_multiplier: None,
             thinking_config: None,
             max_context_window: None,
-        }]
+        };
+        models.map(model).to_vec()
     }
 
     fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
@@ -148,14 +154,24 @@ fn make_processor_with_hooks(
     event_bus: Arc<EventBus>,
     hooks: Vec<serde_json::Value>,
 ) -> SessionProcessor {
+    let mut config = codemason_config::Config::default();
+    config.hooks = hooks;
+    make_processor_with(provider_registry, storage, event_bus, config)
+}
+
+/// [`make_processor`] with `config`, but for its `compaction.keep`.
+fn make_processor_with(
+    provider_registry: ProviderRegistry,
+    storage: Arc<Storage>,
+    event_bus: Arc<EventBus>,
+    mut config: codemason_config::Config,
+) -> SessionProcessor {
     let session_manager = Arc::new(SessionManager::new(storage.clone(), event_bus.clone()));
     let tool_registry = Arc::new(tool::create_default_registry());
     let permission_checker = Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![])));
-    let mut config = codemason_config::Config::default();
     // Keep only 5% of the context verbatim so most of the seeded history is
     // summarised into the head and the compacted form is genuinely shorter.
     config.compaction.keep.tokens = Some(0.05);
-    config.hooks = hooks;
     processor_fixture::processor(
         session_manager,
         Arc::new(provider_registry),
@@ -225,6 +241,44 @@ async fn test_compact_session_single_llm_call_and_history_replacement() {
         stored.len() < pre_count,
         "compacted history must be shorter than the original"
     );
+}
+
+/// The messages that are kept go to the model of the session, so they take their share
+/// of its window, whatever model writes the summary.
+#[tokio::test]
+async fn test_compact_session_keeps_what_fits_the_model_of_the_session() {
+    let mut kept = Vec::new();
+    for summariser in [None, Some("small"), Some("large")] {
+        let mut provider_registry = ProviderRegistry::new();
+        provider_registry.register(Box::new(CompactSessionMockProvider {
+            captured_requests: Arc::default(),
+        }));
+        let mut config = codemason_config::Config::default();
+        config.compaction.model = summariser.map(|id| codemason_config::CompactionModelRef {
+            provider_id: "ollama".to_string(),
+            model_id: id.to_string(),
+        });
+        let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
+        let bus = Arc::new(EventBus::new(32));
+        let processor = make_processor_with(provider_registry, storage.clone(), bus, config);
+        let working_dir = crate::test_temp_dir().expect("tempdir");
+        let sessions = &processor.session_manager;
+        let session = sessions.create_session(working_dir.path().to_path_buf());
+        let session = session.expect("session should be created");
+        seed_long_history(&storage, &session.id);
+        let model_ref = ModelRef {
+            provider_id: "ollama".to_string(),
+            model_id: "qwen3:latest".to_string(),
+        };
+        let cancel = AtomicBool::new(false);
+        let outcome = processor
+            .compact_session(&session.id, &model_ref, "manual", &cancel)
+            .await
+            .expect("compact_session should succeed");
+        kept.push(outcome.kept_message_count);
+    }
+    assert!(kept[0] > 1 && kept[0] < 9, "{kept:?}");
+    assert_eq!(kept, [kept[0]; 3], "as without a model of its own");
 }
 
 #[tokio::test]

@@ -31,12 +31,12 @@ pub mod windows;
 ///
 #[must_use]
 pub fn make_app() -> App {
-    make_app_with_providers(provider::create_default_registry())
+    make_app_with(provider::create_default_registry())
 }
 
-/// [`make_app`] with these providers, for a test with a model of its own.
+/// [`make_app`] with these model providers, such as a scripted one.
 #[must_use]
-pub fn make_app_with_providers(providers: provider::ProviderRegistry) -> App {
+pub fn make_app_with(providers: provider::ProviderRegistry) -> App {
     codemason_app_core::app::use_scratch_log_root_for_tests();
     let event_bus = Arc::new(EventBus::default());
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));

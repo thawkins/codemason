@@ -15,7 +15,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_config::BackendConfig;
 
@@ -41,7 +41,8 @@ pub fn remote_backend_for_config(config: &codemason_config::Config) -> Option<Ba
 /// Every event is re-published under the **local** session id, because the TUI
 /// filters on it; the remote session id is an implementation detail of the
 /// transport. `MessageEnd` is handled by the caller, which knows the assistant
-/// placeholder id, so it is a no-op here.
+/// placeholder id, so it is a no-op here, and so are `TurnFailed`, which the
+/// caller publishes with that id, and `TurnCutOff`.
 fn publish_update(bus: &EventBus, session_id: &str, update: RemoteUpdate) {
     match update {
         RemoteUpdate::SessionCreated => {}
@@ -152,7 +153,9 @@ fn publish_update(bus: &EventBus, session_id: &str, update: RemoteUpdate) {
                 ),
             });
         }
-        RemoteUpdate::MessageEnd { .. } => {}
+        RemoteUpdate::TurnFailed
+        | RemoteUpdate::TurnCutOff { .. }
+        | RemoteUpdate::MessageEnd { .. } => {}
         RemoteUpdate::Other { .. } => {}
     }
 }
@@ -347,7 +350,15 @@ impl SessionProcessor {
         let prompt = user_msg.text_content();
         let bus = self.event_bus.clone();
         let sid = session_id.to_string();
-        let mut on_update = move |update: RemoteUpdate| {
+        // Said as soon as the server says it: its error can follow at once, and a
+        // session has to know by then that the end is still to come.
+        let failed_there = AtomicBool::new(false);
+        let mut on_update = |update: RemoteUpdate| {
+            if matches!(update, RemoteUpdate::TurnFailed)
+                && !failed_there.swap(true, Ordering::Relaxed)
+            {
+                self.publish_turn_failed(session_id, &assistant_msg_id);
+            }
             if let RemoteUpdate::PermissionRequested { request_id, .. } = &update {
                 pending_for_update
                     .lock()
@@ -408,8 +419,13 @@ impl SessionProcessor {
         .await;
 
         // 4. Persist the final assistant message (the mirrored text).
+        let failed_there = failed_there.into_inner();
+        let mut cut_off = None;
         let (text, reason, failure): (String, FinishReason, Option<RemoteError>) = match outcome {
-            Ok(outcome) => (outcome.text, finish_reason_for(&outcome.stop_reason), None),
+            Ok(outcome) => {
+                cut_off = outcome.cut_off;
+                (outcome.text, finish_reason_for(&outcome.stop_reason), None)
+            }
             Err(error) => (String::new(), FinishReason::Stop, Some(error)),
         };
         let mut assistant_msg = Message::new(
@@ -419,12 +435,26 @@ impl SessionProcessor {
         );
         assistant_msg.id = assistant_msg_id.clone();
         let stored = assistant_msg.clone();
-        self.storage_op(move |s| s.update_message(&stored)).await?;
+        if let Err(error) = self.storage_op(move |s| s.update_message(&stored)).await {
+            // A session that was told of the failure waits for this end.
+            if failed_there {
+                self.publish_dispatch_turn_end(
+                    session_id,
+                    assistant_msg_id,
+                    reason,
+                    None,
+                    run_id,
+                    codemason_types::activity::TerminationReason::Interrupted,
+                )
+                .await;
+            }
+            return Err(error);
+        }
 
         // 5. Publish the terminal event and, on failure, the error.
         match failure {
             None => {
-                let termination = if matches!(reason, FinishReason::Cancelled) {
+                let termination = if failed_there || matches!(reason, FinishReason::Cancelled) {
                     codemason_types::activity::TerminationReason::Interrupted
                 } else {
                     codemason_types::activity::TerminationReason::Completed
@@ -433,6 +463,7 @@ impl SessionProcessor {
                     session_id,
                     assistant_msg_id,
                     reason,
+                    cut_off,
                     run_id,
                     termination,
                 )
@@ -452,14 +483,18 @@ impl SessionProcessor {
                         session_id,
                         assistant_msg_id,
                         FinishReason::Cancelled,
+                        None,
                         run_id,
                         codemason_types::activity::TerminationReason::Interrupted,
                     )
                     .await;
                     return Ok(assistant_msg);
                 }
+                if !failed_there {
+                    self.publish_turn_failed(session_id, &assistant_msg_id);
+                }
                 Err(self
-                    .fail_turn(
+                    .end_failed_turn(
                         session_id,
                         &assistant_msg_id,
                         error,
@@ -472,9 +507,31 @@ impl SessionProcessor {
         }
     }
 
-    /// Publish the `AgentError` + terminal `MessageEnd` for a failed remote relay,
-    /// then return the backend error (FR-034).
+    /// Publish the `TurnFailed`, the `AgentError` and the terminal `MessageEnd` of
+    /// a failed remote relay, then return the backend error (FR-034).
     async fn fail_turn(
+        &self,
+        session_id: &str,
+        assistant_msg_id: &str,
+        error: RemoteError,
+        display_name: &str,
+        reason: FinishReason,
+        run_id: &codemason_types::id::RunId,
+    ) -> anyhow::Error {
+        self.publish_turn_failed(session_id, assistant_msg_id);
+        self.end_failed_turn(
+            session_id,
+            assistant_msg_id,
+            error,
+            display_name,
+            reason,
+            run_id,
+        )
+        .await
+    }
+
+    /// [`Self::fail_turn`] for a turn whose `TurnFailed` has been published.
+    async fn end_failed_turn(
         &self,
         session_id: &str,
         assistant_msg_id: &str,
@@ -492,6 +549,7 @@ impl SessionProcessor {
             session_id,
             assistant_msg_id.to_string(),
             reason,
+            None,
             run_id,
             codemason_types::activity::TerminationReason::Interrupted,
         )

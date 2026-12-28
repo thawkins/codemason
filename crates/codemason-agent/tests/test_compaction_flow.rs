@@ -299,7 +299,7 @@ fn test_select_single_long_turn_with_zero_budget() {
 
 #[test]
 fn test_build_prompt_without_previous_summary_asks_for_new() {
-    let prompt = build_prompt(None, &["[User]: do thing"]);
+    let prompt = build_prompt(None, &["[User]: do thing"], 1_500);
     assert!(prompt.contains("Create a new anchored summary"));
     assert!(!prompt.contains("<previous-summary>"));
     assert!(prompt.contains("## Objective"));
@@ -308,7 +308,7 @@ fn test_build_prompt_without_previous_summary_asks_for_new() {
 
 #[test]
 fn test_build_prompt_with_previous_summary_asks_to_update() {
-    let prompt = build_prompt(Some("## Objective\n- old goal"), &["[User]: more"]);
+    let prompt = build_prompt(Some("## Objective\n- old goal"), &["[User]: more"], 1_500);
     assert!(prompt.contains("Update the anchored summary"));
     assert!(prompt.contains("<previous-summary>"));
     assert!(prompt.contains("old goal"));

@@ -495,7 +495,7 @@ fn map_analysis_outcome(outcome: AnalysisOutcome) -> SynthesizeOutcome {
 /// The run-visible note for a synthesis whose answer was cut short, if any.
 fn truncation_detail(outcome: AnalysisOutcome) -> Option<String> {
     (outcome == AnalysisOutcome::LlmTruncated).then(|| {
-        "the model's answer stopped at its output-token limit; \
+        "the model's answer was cut off before it was complete; \
          later report sections may be missing"
             .to_string()
     })

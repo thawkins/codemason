@@ -1052,3 +1052,41 @@ fn test_status_text_from_the_team_module() {
          at most 64 characters)"
     );
 }
+
+/// The texts for a spec run that waits, and for autopilot at a full window.
+#[test]
+fn test_status_text_paused_and_cut_off_runs() {
+    use codemason_agent::event::CutOff;
+    assert_eq!(AUTOPILOT_WINDOW_FULL, "autopilot: context window is full");
+    assert_eq!(
+        QUEUE_NEXT_WAITS_FOR_SPEC,
+        "queue: Auto-fix waits until the paused spec run goes on"
+    );
+    assert_eq!(
+        QUEUE_NEXT_KEEPS_SPEC_TURN,
+        "queue: only Auto-fix wake-ups are waiting - the spec run goes on"
+    );
+    assert_eq!(
+        SPEC_RUN_GOES_ON,
+        "Send a prompt to continue the run. After the reply, a task that is still open is sent \
+         again."
+    );
+    assert_eq!(spec_run_paused(&[]), "[warn] Paused: ");
+    assert_eq!(SPEC_RUN_TURN_FAILED, "the turn failed");
+    assert_eq!(
+        spec_run_paused(&["T-001", "T-002"]),
+        "[warn] Paused at **T-001, T-002**: "
+    );
+    assert_eq!(
+        spec_run_stops_at("T-002"),
+        "**T-002** is marked as blocked, so the run stops after your next prompt."
+    );
+    for (cause, text) in [
+        (CutOff::StepLimit, "the turn reached its limit of steps"),
+        (CutOff::ReplyLength, "the reply was cut off"),
+        (CutOff::ContextWindow, "the model's context window is full"),
+        (CutOff::Blocked, "the reply was blocked or refused"),
+    ] {
+        assert_eq!(spec_run_cut_off(cause), text);
+    }
+}

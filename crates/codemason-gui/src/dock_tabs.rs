@@ -439,6 +439,7 @@ impl egui::plugin::Plugin for StripMenuGuard {
     }
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        let _app = crate::display_loss::app_code();
         // The strip is in the main window; the plugin sees every window's input.
         if input.viewport_id != egui::ViewportId::ROOT {
             // For the menu, a press there is one elsewhere.

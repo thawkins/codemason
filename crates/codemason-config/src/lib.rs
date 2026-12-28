@@ -74,7 +74,8 @@ pub use trigger::{McpNotificationMode, TriggerConfig};
 pub use websearch::{SEARCH_ENGINES, WebsearchConfig};
 
 /// Re-synchronise every process-wide runtime flag (`yolo`, `edit_log`,
-/// `activity_log`, `gcf`, `tools.lazy_load`) from an already-loaded [`Config`].
+/// `activity_log`, `gcf`, `tools.lazy_load`) and the `bash` and `dirs` access
+/// lists from an already-loaded [`Config`].
 ///
 /// Callers that have just loaded or rewritten the config pass the values they
 /// already hold here instead of reaching into each module, so the "which
@@ -92,4 +93,8 @@ pub fn sync_runtime_flags(config: &Config) {
     // loaded section (or the ambient locale when the section is absent) so the
     // status bar and help surface render the configured language immediately.
     i18n::sync_from_config(config);
+    // Every mode starts with this call, so the user's deny lists and the
+    // built-in system folders also hold outside the app.
+    bash_lists::sync_from_config(config);
+    dir_lists::sync_from_config(config);
 }

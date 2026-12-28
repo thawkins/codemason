@@ -15,7 +15,8 @@ use anyhow::Result;
 use codemason_agent::agent::ModelRef;
 use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
 use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
-use codemason_agent::send_one_shot;
+use codemason_agent::research_adapter::OneShotAskModel;
+use codemason_agent::{send_one_shot, send_one_shot_reply};
 use codemason_config::{Capabilities, Cost};
 use futures::stream;
 use serde_json::Value;
@@ -30,6 +31,8 @@ enum Reply {
     StreamError(String),
     /// A thinking model: reasoning, one tool call, then the answer.
     Thinking,
+    /// A text that the provider ends with the reason.
+    Ends(String, LlmFinishReason),
 }
 
 struct ScriptedClient {
@@ -65,6 +68,10 @@ impl LlmClient for ScriptedClient {
                 ];
                 Ok(Box::pin(stream::iter(events)))
             }
+            Reply::Ends(text, reason) => Ok(Box::pin(stream::iter([
+                StreamEvent::TextDelta { text },
+                StreamEvent::Finish { reason },
+            ]))),
             Reply::StreamError(message) => {
                 let events: [StreamEvent; 2] = [
                     StreamEvent::TextDelta {
@@ -337,4 +344,45 @@ async fn send_one_shot_warns_of_a_tool_call_but_not_of_reasoning() {
         *warnings.lock().expect("warnings lock"),
         ["ToolCallEnd".to_string()]
     );
+}
+
+/// A caller gets a part of a reply only if it asks how the reply ended.
+#[tokio::test]
+async fn a_cut_off_reply_is_never_returned_as_a_complete_one() {
+    use codemason_research::AskModel as _;
+    for (reason, cut) in [
+        (LlmFinishReason::Length, true),
+        (LlmFinishReason::ContextWindow, true),
+        (LlmFinishReason::Truncation, true),
+        (LlmFinishReason::ContentFilter, true),
+        (LlmFinishReason::Stop, false),
+    ] {
+        let registry = || {
+            let reply = Reply::Ends("part".to_string(), reason.clone());
+            registry("router", vec![reply], false)
+        };
+        let to = model("router");
+        let text = send_one_shot(registry(), None, to.clone(), None, "q".into(), None).await;
+        match text {
+            Ok(text) => assert_eq!((cut, text.as_str()), (false, "part"), "{reason}"),
+            Err(e) => assert!(cut && e.to_string().contains("cut off"), "{reason}: {e}"),
+        }
+        let reply = send_one_shot_reply(registry(), None, to.clone(), None, "q".into(), None);
+        let reply = reply.await.expect("a reply");
+        assert_eq!((reply.text.as_str(), reply.is_cut_off()), ("part", cut));
+
+        let ask = OneShotAskModel {
+            provider_registry: registry(),
+            storage: None,
+            model_ref: to.clone(),
+            max_tokens: 10,
+        };
+        let reply = ask.reply("s", "p").await.expect("a reply");
+        assert_eq!((reply.text.as_str(), reply.cut_off), ("part", cut));
+        let ask = OneShotAskModel {
+            provider_registry: registry(),
+            ..ask
+        };
+        assert_eq!(ask.complete("s", "p").await.is_err(), cut, "{reason}");
+    }
 }

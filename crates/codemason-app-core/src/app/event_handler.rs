@@ -1,12 +1,12 @@
 //! Event bus event handling for the TUI and GUI.
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_agent::team::{self, Mailbox, MailboxMessage, MessageType, TeamMember, TeamStore};
 use codemason_agent::{
     agent::ModelRef,
-    event::{Event, FinishReason},
+    event::{CutOff, Event, FinishReason},
     message::{Message, MessagePart, Role},
     permission::PermissionRequest,
     provider::ModelInfo,
@@ -17,15 +17,17 @@ use crate::app::state::{
     App, BgTaskView, DeviceFlowKind, LlmRequestStat, LogLevel, ModelDownloadState,
     ModelLoadingState, OutputViewLineCache, OutputViewState, OutputViewTarget, PendingQuestion,
     PlanApprovalState, ProviderSetupStep, QuestionRequest, ResearchViewState, RollbackOfferState,
-    TeamSection,
+    SpecOutcome, TeamSection,
 };
 
 // Helpers
 use crate::app::helpers::{hard_break_lines, short_id, short_session_id, summarise_error};
 use crate::app::session_ops::recover_poisoned;
+use crate::app::session_view::{SpecPause, TurnError};
 // The header the transcript recognises a progress message by lives beside its
 // detector, so the writer and the reader of the line cannot drift apart.
 use crate::message_blocks::RESEARCH_PROGRESS_HEADER;
+use crate::session_map::{Outcome, spec_is_paused};
 use crate::text_utils::truncate_str;
 use codemason_research::RecipeEvent;
 
@@ -157,15 +159,17 @@ impl App {
             // Spawn async processing
             let processor = self.session_processor.clone();
             let agent = self.session.agent_info.clone();
-            let task_text = full_task;
-            tokio::spawn(async move {
-                if let Err(e) = processor
-                    .process_message(&sid, &task_text, &agent, Arc::new(AtomicBool::new(false)))
-                    .await
-                {
-                    tracing::warn!(error = %e, "Plan agent failed");
-                }
-            });
+            let flag = Arc::new(AtomicBool::new(false));
+            self.session.cancel_flag = Some(flag.clone());
+            tokio::spawn(crate::app::command_turn::run_command_turn(
+                processor,
+                self.event_bus.clone(),
+                sid,
+                full_task,
+                agent,
+                flag,
+                "plan",
+            ));
         } else {
             self.push_log_no_agent(LogLevel::Error, "plan agent not found".to_string());
             // Pop the agent we just pushed since we can't delegate
@@ -500,6 +504,19 @@ impl App {
                 ref session_id,
                 ref error,
             } => self.report_closed_session_error(session_id, error),
+            Event::TurnFailed {
+                ref session_id,
+                ref message_id,
+            } if self.is_current_session(session_id) => {
+                self.session.failed_message = Some(message_id.clone());
+            }
+            Event::TurnCutOff {
+                ref session_id,
+                ref message_id,
+                cause,
+            } if self.is_current_session(session_id) => {
+                self.session.cut_off_message = Some((message_id.clone(), cause));
+            }
             Event::TokenUsage {
                 ref session_id,
                 input_tokens,
@@ -1634,6 +1651,15 @@ impl App {
     /// Handle [`Event::MessageStart`] for the focused session.
     fn on_message_start(&mut self, message_id: &str) {
         self.session.is_processing = true;
+        // Every turn reports its start here, whoever sent it.
+        self.session.turn_failed = false;
+        self.session.turn_error = TurnError::None;
+        // Of an older turn: this one says that it failed after its start.
+        self.session.failed_message = None;
+        self.session.spec_pause_line = None;
+        if self.session.spec_pause == SpecPause::ByError {
+            self.session.spec_pause = SpecPause::Paused;
+        }
         // Only a turn that autopilot is still driving may clear the
         // completion latch. `agent_complete` switches autopilot off and
         // sets the latch from inside the tool phase, but the loop keeps
@@ -1662,6 +1688,15 @@ impl App {
         ));
     }
 
+    /// Say that the second turn of `/spec add` does not follow the first one,
+    /// because that one `ended` without doing all of its work.
+    fn report_spec_add_without_update(&mut self, spec_id: &str, ended: &str) {
+        self.on_report_block(&format!(
+            "From: /spec add\n\n[warn] The turn {ended}, so the plan was not \
+             written anew. `/spec update {spec_id}` does that."
+        ));
+    }
+
     /// Handle [`Event::MessageEnd`] for the focused session.
     async fn on_message_end(&mut self, session_id: &str, message_id: &str, reason: &FinishReason) {
         // The "init" message_id is used exclusively by the AGENTS.md
@@ -1678,12 +1713,56 @@ impl App {
         // prepared. It ends no turn; the result of the compaction, which
         // `poll_compaction_result` takes, says what happens next.
         if message_id == "compaction" {
+            let failed = &mut self.session.failed_message;
+            failed.take_if(|id| id == message_id);
             self.session.force_new_message = true;
             return;
         }
-        self.session.is_processing = false;
-        self.session.cancel_flag = None;
-        if *reason == FinishReason::Cancelled {
+        let failed = self.session.failed_message.take().as_deref() == Some(message_id);
+        // The error of this turn has let the queue go on already. What is in
+        // flight is the next turn, so nothing here may end it or start another.
+        let next_in_flight = self.session.end_is_of_an_old_turn()
+            || (failed
+                && self.session.turn_error == TurnError::EndedWithoutFlag
+                && self.session.turn_in_flight());
+        // Its error has let go of the flag of a stopped turn, and keeps this.
+        let had_error = failed || self.session.turn_error != TurnError::None;
+        let was_halted = had_error && self.session.agent_halted;
+        self.session.turn_error = TurnError::None;
+        let mut stopped = *reason == FinishReason::Cancelled;
+        if !next_in_flight {
+            self.session.is_processing = false;
+            let flag = self.session.cancel_flag.take();
+            // The Stop can come when the reply is done: the reason is then that
+            // of a normal end, but nothing may start after it all the same.
+            stopped |= flag.is_some_and(|flag| flag.load(Ordering::Relaxed));
+            stopped |= was_halted;
+        }
+        if failed {
+            self.session.turn_failed = !stopped;
+        }
+        let reported = self.session.cut_off_message.take();
+        let cut_off = if stopped {
+            None
+        } else {
+            let reported = reported.filter(|(id, _)| id == message_id);
+            reason.cut_off().or(reported.map(|(_, cause)| cause))
+        };
+        self.session.cut_off = cut_off.is_some();
+        if !next_in_flight {
+            if stopped || failed || cut_off.is_some() {
+                self.session.spec_pause = SpecPause::Paused;
+            } else {
+                // The turn has survived the error that it reported.
+                if self.session.spec_pause == SpecPause::ByError {
+                    self.session.spec_pause = SpecPause::None;
+                }
+                if self.session.spec_pause_line.is_some() {
+                    self.write_spec_pause_line(crate::status_text::SPEC_RUN_SURVIVED);
+                }
+            }
+        }
+        if stopped {
             self.session.agent_halted = true;
             self.status = crate::status_text::HALTED.to_string();
             self.push_log_no_agent(LogLevel::Warn, "Agent halted by user".to_string());
@@ -1700,21 +1779,46 @@ impl App {
         self.schedule_context_snapshot_refresh();
 
         // Handle pending plan delegation: switch agent and auto-send task
-        if let Some((task, context)) = self.session.pending_plan_task.take() {
+        if !next_in_flight
+            && let Some((task, context)) = self.session.pending_plan_task.take()
+            && !stopped
+        {
             self.execute_plan_delegation(session_id, task, context);
+        }
+
+        // Each step from here on can start a turn, and so can the plan above.
+        // One that finds a turn in flight leaves its work to the end of that.
+        if !self.session.turn_in_flight()
+            && let Some(update) = self.session.pending_spec_add_update.take()
+            && !stopped
+        {
+            if failed {
+                self.report_spec_add_without_update(&update.spec_id, "reported an error");
+            } else if cut_off.is_some() {
+                self.report_spec_add_without_update(&update.spec_id, "was cut off");
+            } else {
+                self.start_spec_add_update(session_id, update).await;
+            }
         }
 
         // FR-012: /spec reverse --create <name> chaining - after the LLM
         // finishes generating the synthetic prompt, invoke
         // `/spec create <name> <generated-prompt>` using what the model
         // answered in this turn as the prompt text.
-        if let Some(spec_name) = self.session.pending_reverse_create.take() {
+        if !self.session.turn_in_flight()
+            && let Some(spec_name) = self.session.pending_reverse_create.take()
+        {
             let scaffold_folder = self.session.pending_reverse_create_folder.take();
-            if *reason != FinishReason::Cancelled {
+            if !stopped {
                 let answer = std::mem::take(&mut self.session.pending_reverse_answer);
                 let prompt = crate::app::helpers::sanitize_for_display(&answer);
                 if prompt.trim().is_empty() {
                     self.report_reverse_without_answer(&spec_name);
+                } else if cut_off.is_some() {
+                    self.on_report_block(&format!(
+                        "From: /reverse\n\n[warn] The creation prompt was cut off, so \
+                         `/spec create {spec_name}` was not run."
+                    ));
                 } else {
                     // FR-027: a `--folder` run already scaffolded the
                     // project, so its `specs/` root must receive the
@@ -1734,11 +1838,23 @@ impl App {
 
         // /spec impl sequential driver: after each agent turn ends,
         // check the just-run task's status and dispatch the next task
-        // (or finish the run). Skip when the turn was cancelled so the
-        // user can resume manually with `/spec impl`.
-        if self.session.spec_impl_state.is_some() && *reason != FinishReason::Cancelled {
-            self.advance_spec_impl();
+        // (or finish the run). Skip when the turn was stopped so the
+        // user can resume manually with `/spec impl`, and when it failed:
+        // its task is not done, and the next one would fail the same way.
+        // The task of a turn that was cut off is not known to be done either.
+        // The first good turn after any of these sends the task again.
+        if self.session.spec_impl_state.is_some() && !stopped {
+            use crate::status_text::{SPEC_RUN_TURN_FAILED, spec_run_cut_off};
+            match cut_off {
+                _ if was_halted => {}
+                _ if failed => self.report_paused_spec_impl(SPEC_RUN_TURN_FAILED).await,
+                Some(cause) => self.report_paused_spec_impl(spec_run_cut_off(cause)).await,
+                // The end of the turn in flight takes the run on.
+                None if self.session.turn_in_flight() => {}
+                None => self.advance_spec_impl(),
+            }
         }
+        self.session.spec_pause_line = None;
 
         // Autopilot auto-continue: after agent completes a turn without calling
         // agent_complete, automatically send a continuation prompt so the agent
@@ -1746,7 +1862,7 @@ impl App {
         // If TaskCompleted was consumed before us, autopilot_enabled will already
         // be false and this block is unreachable - this is just a defensive fallback.
         if self.session.autopilot_enabled
-            && *reason != FinishReason::Cancelled
+            && !stopped
             && self.session.last_task_completed_at.is_none()
         {
             // Check time limit
@@ -1766,8 +1882,24 @@ impl App {
                 self.status = crate::status_text::AUTOPILOT_TIME_LIMIT.to_string();
                 self.append_assistant_text(" **Autopilot stopped** - time limit reached.");
                 self.push_log_no_agent(LogLevel::Warn, "autopilot stopped: time limit".to_string());
-            } else {
-                // Schedule a continuation on the next render tick
+            } else if cut_off == Some(CutOff::ContextWindow) {
+                // The next turn could end the same way, and so on without end.
+                self.session.autopilot_enabled = false;
+                self.session.autopilot_started_at = None;
+                self.session.autopilot_pending_continue = None;
+                self.status = crate::status_text::AUTOPILOT_WINDOW_FULL.to_string();
+                self.append_assistant_text(
+                    " **Autopilot stopped** - the model's context window is full. Make room \
+                     with `/compact`.",
+                );
+                self.push_log_no_agent(
+                    LogLevel::Warn,
+                    "autopilot stopped: context window is full".to_string(),
+                );
+            } else if !spec_is_paused(&self.session) {
+                // Schedule a continuation on the next render tick. A paused
+                // `/spec impl` run waits for the user, and the turn that takes
+                // it up again schedules the next continuation.
                 self.session.autopilot_pending_continue = Some(
                                 "Continue working on the task. When fully done, call agent_complete with a summary.".to_string()
                             );
@@ -1775,8 +1907,8 @@ impl App {
             }
         }
 
-        // FR-006/FR-019: after a non-cancelled turn the oldest queued
-        // message becomes the next user turn (FIFO). A cancelled turn
+        // FR-006/FR-019: after a turn that was not stopped the oldest queued
+        // message becomes the next user turn (FIFO). A stopped turn
         // retains the queue (FR-018), so the drain is skipped then; it
         // is also a no-op while compaction or a run still owns the turn
         // (FR-016), deferring to the next boundary.
@@ -1785,7 +1917,7 @@ impl App {
         // precisely so the oldest entry can run, so it forces the drain at
         // the very boundary its own cancel opened - otherwise the deferred
         // run would never fire on the cancelled path.
-        if *reason != FinishReason::Cancelled || self.session.queue_next_pending {
+        if !self.session.turn_in_flight() && (!stopped || self.session.queue_next_pending) {
             self.advance_input_queue().await;
         }
     }
@@ -2300,9 +2432,24 @@ impl App {
 
     /// Handle [`Event::AgentError`] for the focused session.
     async fn on_agent_error(&mut self, error: &str) {
-        self.session.is_processing = false;
-        self.session.cancel_flag = None;
-        self.session.agent_halted = false;
+        // Without a turn in flight this reports something else (`/update`), or
+        // the same failure again.
+        let of_an_old_turn = self.session.end_is_of_an_old_turn();
+        // A turn that has started and holds its flag goes on after this, and one
+        // that has said that it failed still has its end to come.
+        let goes_on = self.session.is_processing
+            && (!self.session.turn_task_is_over() || self.session.failed_message.is_some());
+        if self.session.turn_in_flight() && !of_an_old_turn {
+            let cancel = self.session.cancel_flag.as_ref();
+            let stopped = cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+            self.session.turn_failed = !stopped;
+            // A `/spec impl` run is paused by either, so that the queue below
+            // sends no wake-up of Auto-fix.
+            self.session.agent_halted = stopped;
+            if goes_on {
+                self.session.turn_error = TurnError::Running;
+            }
+        }
         // A compaction that runs goes on: this can be the report of anything
         // else in the session (`/update`), and only its own result ends it.
         // Full details go to the log panel only
@@ -2329,13 +2476,63 @@ impl App {
             self.session.pending_reverse_create_folder = None;
             self.report_reverse_without_answer(&spec_name);
         }
-        // FR-007/FR-018: an errored turn must not strand the queue. The
-        // processing guard the drain checks has just been cleared above,
-        // so unless a compaction runs or a prompt that it gave back waits
-        // in the input, the oldest entry becomes the next user
+        // FR-007/FR-018: an errored turn must not strand the queue. A turn
+        // that is over is ended here, which clears the processing guard that
+        // the drain checks. So unless a compaction runs or a prompt that it
+        // gave back waits in the input, the oldest entry becomes the next user
         // turn via the shared asynchronous dispatch path; a failed turn
         // never discards the remaining entries.
-        self.advance_input_queue().await;
+        if !of_an_old_turn && !goes_on {
+            self.end_turn_after_error().await;
+        }
+    }
+
+    /// End the turn that an `AgentError` came in, and let the queue go on.
+    pub(super) async fn end_turn_after_error(&mut self) {
+        let in_flight = self.session.turn_in_flight();
+        if in_flight && self.session.spec_pause == SpecPause::None {
+            self.session.spec_pause = SpecPause::ByError;
+        }
+        let flag = self.session.cancel_flag.as_ref();
+        // An error of something else says nothing of a turn that was stopped before.
+        let stopped = in_flight
+            && (self.session.agent_halted || flag.is_some_and(|f| f.load(Ordering::Relaxed)));
+        // Not for a turn that was sent and has yet to start: it can still start.
+        let is_over = in_flight && self.session.turn_task_is_over();
+        if is_over && !stopped {
+            use crate::status_text::SPEC_RUN_TURN_FAILED;
+            self.report_paused_spec_impl(SPEC_RUN_TURN_FAILED).await;
+        }
+        if self.session.cancel_flag.is_none() && self.session.is_processing {
+            self.session.turn_error = TurnError::EndedWithoutFlag;
+        } else if let Some(flag) = self.session.cancel_flag.as_ref()
+            && self.session.turn_task_is_over()
+        {
+            let stopped = flag.load(Ordering::Relaxed);
+            self.session.turn_error = TurnError::Ended;
+            // Left pending, a chain would be taken for that of the next turn.
+            if let Some(update) = self.session.pending_spec_add_update.take()
+                && !stopped
+            {
+                self.report_spec_add_without_update(&update.spec_id, "reported an error");
+            }
+            if let Some(spec_name) = self.session.pending_reverse_create.take() {
+                self.session.pending_reverse_create_folder = None;
+                self.report_reverse_without_answer(&spec_name);
+            }
+        }
+        self.session.is_processing = false;
+        self.session.cancel_flag = None;
+        if stopped {
+            // The Stop can have come after the error was handled.
+            self.session.agent_halted = true;
+            self.session.turn_failed = false;
+        }
+        // As at a `MessageEnd`: the queue stays after a stop, unless `Next` was
+        // what stopped the turn.
+        if !stopped || self.session.queue_next_pending {
+            self.advance_input_queue().await;
+        }
     }
 
     /// Handle [`Event::TokenUsage`] for the focused session.
@@ -4916,7 +5113,9 @@ impl App {
     /// busy, when autopilot is disabled, or when the task was already marked
     /// as completed by the agent (TaskCompleted consumed before or after us).
     /// It waits while the prompt that a failed compaction gave back is in the
-    /// input, and leaves what is in the input there.
+    /// input, and leaves what is in the input there. A message that was pending
+    /// when the `/spec impl` run of the session paused is dropped: only a
+    /// prompt of the user takes that run up again.
     pub fn poll_autopilot_continue(&mut self) {
         if self.session.autopilot_continued_this_wake {
             return;
@@ -4936,6 +5135,7 @@ impl App {
         if !self.session.autopilot_enabled
             || self.session.is_processing
             || self.session.cancel_flag.is_some()
+            || spec_is_paused(&self.session)
         {
             self.session.autopilot_pending_continue = None;
             return;
@@ -4967,6 +5167,7 @@ impl App {
         total: usize,
     ) {
         let session_id = self.session.session_id.clone().unwrap_or_default();
+        self.session.spec_pause = SpecPause::None;
 
         // Use the coder agent for implementation.
         let mut agent = self.session.agent_info.clone();
@@ -4986,24 +5187,82 @@ impl App {
             crate::status_text::spec_implementing(&spec_id, rank, total)
         };
 
-        let event_bus = self.event_bus.clone();
-        let sid = session_id;
-        tokio::spawn(async move {
-            if let Err(e) = processor.process_message(&sid, &prompt, &agent, flag).await {
-                tracing::warn!(error = %e, "spec: implementation failed");
-                event_bus.publish(codemason_agent::event::Event::AgentError {
-                    session_id: sid,
-                    error: format!("spec implementation failed: {e}"),
-                });
-            }
-        });
+        // Exactly one error: a second one would end the turn that the queue has
+        // started after the first.
+        tokio::spawn(crate::app::command_turn::run_command_turn(
+            processor,
+            self.event_bus.clone(),
+            session_id,
+            prompt,
+            agent,
+            flag,
+            "spec implementation",
+        ));
     }
 
-    /// Advance the running spec implementation to its next task.
+    /// Say in the transcript that the spec run waits at its task, and `why`: the
+    /// turn failed or was cut off. The line names the tasks of the group that the
+    /// agent has not marked as completed. It takes the place of the one that the
+    /// error of the same turn has left, if any.
+    async fn report_paused_spec_impl(&mut self, why: &str) {
+        use codemason_specs::spec::{SpecId, TaskStatus};
+
+        let Some(state) = self.session.spec_impl_state.as_ref() else {
+            return;
+        };
+        let first = state.current_rank.saturating_sub(1);
+        let group = state.runner.group_len(state.current_rank).max(1);
+        let mgr = codemason_specs::SpecManager::new(&state.specs_root);
+        // A spec that cannot be read says nothing about its tasks: they count as
+        // open here, and the next good turn reports the failure and ends the run.
+        let tasks = match SpecId::new(&state.spec_id) {
+            Some(id) => mgr
+                .read_spec(&id)
+                .await
+                .map_or_else(|_| vec![], |s| s.tasks),
+            None => vec![],
+        };
+        let is = |id: &str, status| tasks.iter().any(|t| t.id == id && t.status == status);
+        let ids = state.task_ids.iter().skip(first).take(group);
+        let open: Vec<&str> = ids
+            .map(String::as_str)
+            .filter(|id| !is(id, TaskStatus::Completed))
+            .collect();
+        let paused = crate::status_text::spec_run_paused(&open);
+        // The driver ends the run at a blocked task.
+        let next = match open.iter().find(|id| is(id, TaskStatus::Blocked)) {
+            Some(id) => crate::status_text::spec_run_stops_at(id),
+            None => crate::status_text::SPEC_RUN_GOES_ON.to_string(),
+        };
+        self.write_spec_pause_line(&format!("{paused}{why}. {next}"));
+    }
+
+    /// Writes `text` as the line of the paused spec run: over the one that the
+    /// error of this turn has left, where that still is in the transcript, or else
+    /// as a message of its own. The end of the turn can follow its error, and only
+    /// that end says for sure how the turn went.
+    fn write_spec_pause_line(&mut self, text: &str) {
+        let text = format!("From: /spec impl\n\n{text}");
+        let id = self.session.spec_pause_line.as_ref();
+        let old = id.and_then(|id| self.session.messages.iter().rposition(|m| m.id == *id));
+        if let Some(at) = old {
+            let text = self.prepare_transcript_text(&text);
+            let line = &mut self.session.messages[at];
+            line.parts = vec![MessagePart::Text { text }];
+            line.touch();
+            self.mark_message_dirty(at);
+        } else {
+            self.on_report_block(&text);
+            self.session.spec_pause_line = self.session.messages.last().map(|m| m.id.clone());
+        }
+    }
+
+    /// Advance the running spec implementation to its next task, or send the
+    /// open one again if the run was paused since it was sent.
     pub fn advance_spec_impl(&mut self) {
         use codemason_specs::SpecManager;
 
-        let Some(state) = self.session.spec_impl_state.clone() else {
+        let Some(mut state) = self.session.spec_impl_state.clone() else {
             return;
         };
         let rt = tokio::runtime::Handle::current();
@@ -5011,7 +5270,8 @@ impl App {
         let sid = match codemason_specs::spec::SpecId::new(&state.spec_id) {
             Some(id) => id,
             None => {
-                self.session.spec_impl_state = None;
+                let why = format!("invalid spec ID `{}`", state.spec_id);
+                self.end_spec_impl(&state, SpecOutcome::Stopped(why));
                 self.append_assistant_text(&format!(
                     "From: /spec impl\n\n[warn] Invalid spec ID `{}` - run stopped.",
                     state.spec_id,
@@ -5026,7 +5286,8 @@ impl App {
         let spec = match spec {
             Ok(s) => s,
             Err(e) => {
-                self.session.spec_impl_state = None;
+                let why = format!("the spec could not be read: {e}");
+                self.end_spec_impl(&state, SpecOutcome::Stopped(why));
                 self.append_assistant_text(&format!(
                     "From: /spec impl\n\n[warn] Failed to read spec `{}` after task {}: {}",
                     state.spec_id, state.current_rank, e,
@@ -5068,15 +5329,16 @@ impl App {
         // `agent_complete`), but don't update the spec task status.
         if let Some(current_task_id) = blocked {
             let anchor = self.session.spec_anchor.take();
-            self.session.spec_impl_state = None;
+            let outcome = SpecOutcome::Stopped(format!(
+                "task `{}` is blocked; re-run `/spec impl {}` to resume",
+                current_task_id, state.spec_id,
+            ));
+            self.end_spec_impl(&state, outcome.clone());
             self.session.spec_settled = Some(crate::app::SettledSpec {
                 spec_id: state.spec_id.clone(),
                 done: state.current_rank.saturating_sub(1),
                 total: state.total,
-                outcome: crate::app::SpecOutcome::Stopped(format!(
-                    "task `{}` is blocked; re-run `/spec impl {}` to resume",
-                    current_task_id, state.spec_id,
-                )),
+                outcome,
                 anchor,
             });
             self.push_log_no_agent(
@@ -5086,46 +5348,44 @@ impl App {
             return;
         }
 
+        // The turn that ended after a pause was not that of the task.
+        if self.session.spec_pause == SpecPause::Paused && !unfinished.is_empty() {
+            self.push_log_no_agent(
+                LogLevel::Info,
+                format!("spec impl: sending {} again", group_ids.join(", ")),
+            );
+            self.send_spec_group(&state);
+            return;
+        }
+
         // If the agent didn't mark the task as completed itself, do it now
         // so the PLAN.md reflects reality and the run can continue.
         let mut spec = spec;
         for task_id in &unfinished {
-            if !self.auto_complete_spec_task(&mgr, &rt, &mut spec, task_id) {
+            if !self.auto_complete_spec_task(&state, &mgr, &rt, &mut spec, task_id) {
                 return;
             }
         }
 
         // Task completed - advance to the next task or finish the run.
+        if let Some(id) = self.session.session_id.clone() {
+            let tasks = group_ids.join(", ");
+            let text = format!("{tasks} done ({last_rank} of {})", state.total);
+            self.note_event(&id, None, "spec", text, Outcome::Notice);
+        }
         let next_rank = last_rank + 1;
+        // How a run that ends from here on stands: this group is done.
+        state.current_rank = next_rank;
         if next_rank > state.total {
             self.finish_spec_impl(&state, &mgr, &rt, spec);
             return;
         }
 
-        // Dispatch the next task's prompt using the original runner so the
-        // rank/total reflect the original execution plan, even as tasks are
-        // completed and filtered out of a rebuilt runner.
         let next_task_id = state
             .task_ids
             .get(next_rank.saturating_sub(1))
             .cloned()
             .unwrap_or_default();
-        let prompt = match state.runner.task_prompt(next_rank) {
-            Some(p) => p,
-            None => {
-                self.session.spec_impl_state = None;
-                self.append_assistant_text(&format!(
-                    "From: /spec impl\n\n[warn] No task at rank {} - run stopped.",
-                    next_rank,
-                ));
-                return;
-            }
-        };
-
-        // Update the state's current_rank before dispatching.
-        if let Some(s) = self.session.spec_impl_state.as_mut() {
-            s.current_rank = next_rank;
-        }
         // The run's progress card in the transcript already reports this, so
         // the advance is a log line rather than a message: one card whose bar
         // moves says more than a line of chatter per task.
@@ -5136,8 +5396,30 @@ impl App {
                 current_task_id, last_rank, state.total, next_task_id,
             ),
         );
-        let next_last = next_rank + state.runner.group_len(next_rank).max(1) - 1;
-        self.dispatch_spec_impl_task(prompt, &state.spec_id, next_rank, next_last, state.total);
+        self.send_spec_group(&state);
+    }
+
+    /// Sends the prompt of the task or group at the rank of `run`, and stores
+    /// that rank. Ends the run if there is no such task.
+    ///
+    /// The prompt is made with the original runner so the rank/total reflect the
+    /// original execution plan, even as tasks are completed and filtered out of
+    /// a rebuilt runner.
+    fn send_spec_group(&mut self, run: &crate::app::state::SpecImplState) {
+        let rank = run.current_rank;
+        let Some(prompt) = run.runner.task_prompt(rank) else {
+            let why = format!("no task at rank {rank}");
+            self.end_spec_impl(run, SpecOutcome::Stopped(why));
+            self.append_assistant_text(&format!(
+                "From: /spec impl\n\n[warn] No task at rank {rank} - run stopped.",
+            ));
+            return;
+        };
+        if let Some(live) = self.session.spec_impl_state.as_mut() {
+            live.current_rank = rank;
+        }
+        let last = rank + run.runner.group_len(rank).max(1) - 1;
+        self.dispatch_spec_impl_task(prompt, &run.spec_id, rank, last, run.total);
     }
 
     /// Marks `current_task_id` `Completed` in `spec` for an agent that ended
@@ -5149,6 +5431,7 @@ impl App {
     /// shown.
     fn auto_complete_spec_task(
         &mut self,
+        state: &crate::app::state::SpecImplState,
         mgr: &codemason_specs::SpecManager,
         rt: &tokio::runtime::Handle,
         spec: &mut codemason_specs::spec::Spec,
@@ -5165,7 +5448,8 @@ impl App {
                 .await
             })
         }) {
-            self.session.spec_impl_state = None;
+            let why = format!("task `{current_task_id}` could not be marked as completed: {e}");
+            self.end_spec_impl(state, SpecOutcome::Stopped(why));
             self.append_assistant_text(&format!(
                 "From: /spec impl\n\n[warn] Failed to auto-complete task **{}**: {e}",
                 current_task_id,
@@ -5194,7 +5478,6 @@ impl App {
         use codemason_specs::spec::SpecStatus;
 
         // All tasks done - transition the spec to `implemented`.
-        self.session.spec_impl_state = None;
         // Capture the status before transitioning: `transition` mutates
         // the in-memory spec before its disk write, so a failed write
         // must not be read back as success.
@@ -5212,7 +5495,7 @@ impl App {
         };
         let (outcome, status_line) = match transition_result {
             Some(Ok(())) => (
-                crate::app::SpecOutcome::Implemented,
+                SpecOutcome::Implemented,
                 crate::status_text::spec_implemented(&state.spec_id),
             ),
             Some(Err(e)) => {
@@ -5221,7 +5504,7 @@ impl App {
                     format!("spec impl: failed to transition to implemented: {e}"),
                 );
                 (
-                    crate::app::SpecOutcome::Stopped(format!(
+                    SpecOutcome::Stopped(format!(
                         "every task completed, but the spec status could not be set to \
                          `implemented`: {e} (SPEC.md still says `{}`)",
                         prior_status.as_str()
@@ -5230,7 +5513,7 @@ impl App {
                 )
             }
             None => (
-                crate::app::SpecOutcome::LeftAs(format!(
+                SpecOutcome::LeftAs(format!(
                     "every task completed; the spec status is left as `{}` (only an \
                      `in_progress` spec moves to `implemented`)",
                     prior_status.as_str()
@@ -5238,6 +5521,7 @@ impl App {
                 format!("spec: {} tasks complete", state.spec_id),
             ),
         };
+        self.end_spec_impl(state, outcome.clone());
         // One settled card in place of the progress card and the per-task
         // chatter, rather than another message restating the run.
         let anchor = self.session.spec_anchor.take();

@@ -4,7 +4,11 @@
 //! take the text from here, so a change of wording is made in one place.
 //! `tests/test_status_text.rs` pins the exact wording of each.
 //!
-//! Dependencies: none.
+//! The line of a paused `/spec impl` run, which goes to the transcript, is here too.
+//!
+//! Dependencies: `codemason-agent` for what cut a turn off.
+
+use codemason_agent::event::CutOff;
 
 /// The idle status.
 pub const READY: &str = "ready";
@@ -47,6 +51,21 @@ pub const AUTOPILOT: &str = " autopilot";
 
 /// Autopilot stopped because its time was up.
 pub const AUTOPILOT_TIME_LIMIT: &str = "autopilot: time limit reached";
+
+/// Autopilot stopped because the next turn would end at the full window too.
+pub const AUTOPILOT_WINDOW_FULL: &str = "autopilot: context window is full";
+
+/// `Next` finds only entries that wait for a paused `/spec impl` run.
+pub const QUEUE_NEXT_WAITS_FOR_SPEC: &str =
+    "queue: Auto-fix waits until the paused spec run goes on";
+
+/// `Next` leaves a running turn of a `/spec impl` run alone.
+pub const QUEUE_NEXT_KEEPS_SPEC_TURN: &str =
+    "queue: only Auto-fix wake-ups are waiting - the spec run goes on";
+
+/// How a paused `/spec impl` run goes on, for the end of its line.
+pub const SPEC_RUN_GOES_ON: &str = "Send a prompt to continue the run. After the reply, a task that is still open is sent \
+     again.";
 
 /// A message was sent with no provider set up.
 pub const NO_PROVIDER: &str = "[!] No provider configured - use /provider to set up";
@@ -1366,6 +1385,42 @@ pub fn spec_implementing_parallel(
     total: impl std::fmt::Display,
 ) -> String {
     format!("spec: implementing {id} - tasks {first}-{last}/{total} in parallel")
+}
+
+/// The start of the line of a paused `/spec impl` run, before the cause. `open` are the
+/// tasks it waits at, if any.
+#[must_use]
+pub fn spec_run_paused(open: &[&str]) -> String {
+    if open.is_empty() {
+        "[warn] Paused: ".to_string()
+    } else {
+        format!("[warn] Paused at **{}**: ", open.join(", "))
+    }
+}
+
+/// Why a `/spec impl` run is paused: its turn failed. The error is above the line.
+pub const SPEC_RUN_TURN_FAILED: &str = "the turn failed";
+
+/// In place of the line of a paused `/spec impl` run, when the turn has ended well
+/// after the error that is above the line.
+pub const SPEC_RUN_SURVIVED: &str = "The turn went on after the error, and so does the run.";
+
+/// Why a `/spec impl` run is paused: `cause` cut its turn off.
+#[must_use]
+pub const fn spec_run_cut_off(cause: CutOff) -> &'static str {
+    match cause {
+        CutOff::StepLimit => "the turn reached its limit of steps",
+        CutOff::ReplyLength => "the reply was cut off",
+        CutOff::ContextWindow => "the model's context window is full",
+        CutOff::Blocked => "the reply was blocked or refused",
+    }
+}
+
+/// A paused `/spec impl` run ends at its blocked `task`, in place of
+/// [`SPEC_RUN_GOES_ON`].
+#[must_use]
+pub fn spec_run_stops_at(task: &str) -> String {
+    format!("**{task}** is marked as blocked, so the run stops after your next prompt.")
 }
 
 /// Every task of the spec `id` is done.

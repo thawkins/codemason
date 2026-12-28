@@ -66,6 +66,7 @@ mod input;
 mod main_requests;
 mod overlays;
 mod panel_windows;
+mod reveal;
 mod session_windows;
 mod shared;
 mod tab_menu;
@@ -716,6 +717,7 @@ impl Shell {
         let mut sessions_rect = None;
         egui::CentralPanel::default().show(ui, |ui| {
             sessions_rect = self.show_dock(ui, &palette);
+            self.follow_reveal_request(ui.ctx());
             self.windows.follow_raised(ui.ctx());
             self.show_tab_menu(ui.ctx(), &palette);
         });
@@ -839,6 +841,7 @@ impl Shell {
         let runtime = self.runtime();
         let _context = runtime.as_ref().map(Handle::enter);
         crate::label_selection::install(ui.ctx());
+        crate::text_cursor::install(ui.ctx());
         self.awaits_frame = false;
         self.main_call_state = MainCall::None;
         self.settle_workflows(ui.ctx());

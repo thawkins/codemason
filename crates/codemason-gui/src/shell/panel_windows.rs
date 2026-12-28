@@ -20,10 +20,11 @@ use crate::dialogs;
 use crate::dock::{self, PaneId};
 use crate::keys::{Focus, take_keyboard_input};
 use crate::material::sheet;
+use crate::metrics::space;
 use crate::palette::{Palette, rgb};
 use crate::panel_windows::{TearOff, forget_old_focus};
 use crate::panels::workflow_tab::workflow_tab_ui;
-use crate::panels::{autofix, context, diff, log, memory, prompt, sessions, tasks};
+use crate::panels::{autofix, context, diff, log, memory, prompt, session_map, sessions, tasks};
 use crate::platform::clipboard;
 use crate::ribbon::window_strip_ui;
 use crate::title_bar;
@@ -412,6 +413,12 @@ pub(super) fn panel_body(ui: &mut egui::Ui, app: &mut App, pane: PaneId, palette
         PaneId::Log => log::log_ui(ui, app, palette),
         PaneId::Tasks => tasks::tasks_ui(ui, app, palette),
         PaneId::Memory => memory::memory_ui(ui, app, palette),
+        PaneId::SessionMap => {
+            // The map draws up to the edges of its ui, and those are lines here.
+            let margin = egui::Margin::symmetric(space::SM as i8, 0);
+            let frame = egui::Frame::NONE.inner_margin(margin);
+            frame.show(ui, |ui| session_map::session_map_ui(ui, app, palette));
+        }
         PaneId::Messages | PaneId::Prompt | PaneId::Sessions | PaneId::Queue => {
             tracing::debug!(?pane, "the pane is not drawn here");
         }
@@ -419,7 +426,8 @@ pub(super) fn panel_body(ui: &mut egui::Ui, app: &mut App, pane: PaneId, palette
 }
 
 /// The title of a pane's tab, and of its window: its name with what it holds
-/// (`Context (42%)`, `Auto-fix (2)`, `Tasks (4)`, `Memory (12)`) or with what
+/// (`Context (42%)`, `Auto-fix (2)`, `Tasks (4)`, `Memory (12)`,
+/// `Session map (3 waiting)`) or with what
 /// waits for a person, as the tab can be covered by another one.
 ///
 /// # Arguments
@@ -435,6 +443,7 @@ pub(super) fn tab_title(app: &mut App, pane: PaneId, is_transcript_covered: bool
         PaneId::Autofix => return autofix::tab_title(app),
         PaneId::Tasks => return tasks::tab_title(app),
         PaneId::Memory => return memory::tab_title(app),
+        PaneId::SessionMap => return session_map::tab_title(app),
         PaneId::Messages => {
             let asks =
                 !app.session.questions.is_empty() || app.session.plan_approval_pending.is_some();

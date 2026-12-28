@@ -3,8 +3,8 @@
 //! teammate rows under their leader; opening a row and typing sends a direct
 //! user turn to that agent.
 //!
-//! Sessions live in in-memory storage; teams are written under the
-//! git-ignored `target/temp/test_sidebar_team_rows/` tree only.
+//! Sessions live in in-memory storage; teams are written to a
+//! scratch directory of each test only.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -25,14 +25,12 @@ use codemason_storage::SessionKind;
 #[path = "support/mod.rs"]
 mod support;
 
-/// A fresh scratch project under `target/temp/test_sidebar_team_rows/<test>`.
-fn workspace(test: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/temp/test_sidebar_team_rows")
-        .join(test);
-    let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
-    std::fs::create_dir_all(dir.join(".codemason")).expect("workspace");
-    dir.canonicalize().expect("canonical workspace")
+/// A scratch project of its own, which is there as long as the first value is.
+fn workspace() -> (tempfile::TempDir, PathBuf) {
+    let scratch = crate::test_temp_dir().expect("scratch dir");
+    std::fs::create_dir_all(scratch.path().join(".codemason")).expect("workspace");
+    let dir = scratch.path().canonicalize().expect("canonical workspace");
+    (scratch, dir)
 }
 
 /// Points `app` at `ws` and turns the sidebar on.
@@ -179,7 +177,7 @@ async fn submit(app: &mut App, text: &str) {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_nested_under_parent() {
-    let ws = workspace("nested");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1", "rev-2"]);
     let b = add_leader(&mut app, &ws, &primary, "beta", &["writer-1"]);
@@ -216,7 +214,7 @@ async fn test_sidebar_team_rows_nested_under_parent() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_leader_not_listed_as_subagent() {
-    let ws = workspace("not_subagent");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1"]);
     app.active_tasks
@@ -234,7 +232,7 @@ async fn test_sidebar_team_rows_leader_not_listed_as_subagent() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_running_leader_found_by_role_before_its_team() {
-    let ws = workspace("by_role");
+    let (_scratch, ws) = workspace();
     install_custom_leader(&ws);
     let (mut app, primary) = app_with_primary(&ws);
     let leader = app
@@ -268,7 +266,7 @@ async fn test_sidebar_team_rows_running_leader_found_by_role_before_its_team() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_crashed_leader_greyed() {
-    let ws = workspace("crashed");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1", "rev-2"]);
     app.active_tasks
@@ -293,7 +291,7 @@ async fn test_sidebar_team_rows_crashed_leader_greyed() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_rebuilt_after_restart() {
-    let ws = workspace("restart");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1"]);
     app.active_tasks
@@ -322,7 +320,7 @@ async fn test_sidebar_team_rows_rebuilt_after_restart() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_teammates_hidden_when_team_closed() {
-    let ws = workspace("closed");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1", "rev-2"]);
     app.active_tasks
@@ -363,7 +361,7 @@ async fn test_sidebar_team_rows_teammates_hidden_when_team_closed() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_leader_collapses() {
-    let ws = workspace("collapse");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1", "rev-2"]);
     let _ = fresh_rows(&mut app);
@@ -385,7 +383,7 @@ async fn test_sidebar_team_rows_leader_collapses() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_rows_open_their_session() {
-    let ws = workspace("open");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1"]);
     let rows = fresh_rows(&mut app);
@@ -410,7 +408,7 @@ async fn test_sidebar_team_rows_rows_open_their_session() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_prompt_to_teammate() {
-    let ws = workspace("prompt");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1"]);
     let manager = bind_manager(&app, "alpha", &a);
@@ -441,7 +439,7 @@ async fn test_sidebar_team_rows_prompt_to_teammate() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_prompt_to_exited_teammate_errors() {
-    let ws = workspace("exited");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1"]);
     let _manager = bind_manager(&app, "alpha", &a);
@@ -466,7 +464,7 @@ async fn test_sidebar_team_rows_prompt_to_exited_teammate_errors() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_prompt_to_finished_leader_resumes_once() {
-    let ws = workspace("resume");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &[]);
     let agents = support::attach_leader_runtime(&mut app);
@@ -519,7 +517,7 @@ async fn test_sidebar_team_rows_prompt_to_finished_leader_resumes_once() {
 /// emptied prompt and the status line.
 #[tokio::test]
 async fn test_sidebar_team_rows_leader_resumed_from_its_window() {
-    let ws = workspace("resume_window");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &[]);
     let _agents = support::attach_leader_runtime(&mut app);
@@ -583,7 +581,7 @@ fn install_custom_leader(ws: &Path) {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_done_leader_listed_after_restart() {
-    let ws = workspace("done_restart");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1"]);
     app.active_tasks
@@ -611,7 +609,7 @@ async fn test_sidebar_team_rows_done_leader_listed_after_restart() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_custom_leader_resumes_as_itself_after_restart() {
-    let ws = workspace("custom_resume");
+    let (_scratch, ws) = workspace();
     install_custom_leader(&ws);
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &[]);
@@ -648,7 +646,7 @@ async fn test_sidebar_team_rows_custom_leader_resumes_as_itself_after_restart() 
 
 #[tokio::test]
 async fn test_sidebar_team_rows_prompt_to_ended_teammate_refused() {
-    let ws = workspace("ended_mate");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1"]);
     let rows = fresh_rows(&mut app);
@@ -677,7 +675,7 @@ async fn test_sidebar_team_rows_prompt_to_ended_teammate_refused() {
 /// nothing is.
 #[tokio::test]
 async fn test_sidebar_team_rows_records_kept_until_sessions_load() {
-    let ws = workspace("records_kept");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1"]);
     app.active_tasks
@@ -711,7 +709,7 @@ async fn test_sidebar_team_rows_records_kept_until_sessions_load() {
 /// leaders from an incomplete list and erase the leader's record.
 #[tokio::test]
 async fn test_sidebar_team_rows_failed_read_keeps_the_recorded_leader() {
-    let ws = workspace("failed_read_keeps_leader");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let leader = app
         .session_processor
@@ -755,7 +753,7 @@ async fn test_sidebar_team_rows_failed_read_keeps_the_recorded_leader() {
 /// A malformed recorded-leaders value must not be replaced by a fresh map.
 #[tokio::test]
 async fn test_sidebar_team_rows_malformed_record_is_not_overwritten() {
-    let ws = workspace("malformed_leaders");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1"]);
     app.active_tasks
@@ -793,7 +791,7 @@ fn add_unstarted_member(leader: &Leader, name: &str, agent_id: &str) {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_lists_not_yet_started_member() {
-    let ws = workspace("unstarted");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["swarm-s1"]);
     add_unstarted_member(&a, "swarm-s3", "tm-003");
@@ -820,7 +818,7 @@ async fn test_sidebar_team_rows_lists_not_yet_started_member() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_not_yet_started_member_does_not_open() {
-    let ws = workspace("unstarted_open");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["swarm-s1"]);
     add_unstarted_member(&a, "swarm-s3", "tm-003");
@@ -841,7 +839,7 @@ async fn test_sidebar_team_rows_not_yet_started_member_does_not_open() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_unstarted_member_becomes_full_row_once_started() {
-    let ws = workspace("unstarted_started");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["swarm-s1"]);
     add_unstarted_member(&a, "swarm-s3", "tm-003");
@@ -947,7 +945,7 @@ fn finished_child(app: &App, ws: &Path, parent: &str) -> String {
 async fn test_sidebar_team_rows_leader_spawned_by_finished_subagent_listed() {
     // The user prompts a finished swarm leader's session after a restart and
     // it spawns a new team-leader: the new leader's direct parent has no row.
-    let ws = workspace("leader_under_finished");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let old = finished_child(&app, &ws, &primary);
     let leader = app
@@ -972,7 +970,7 @@ async fn test_sidebar_team_rows_leader_spawned_by_finished_subagent_listed() {
 
 #[tokio::test]
 async fn test_sidebar_team_rows_leader_spawned_by_running_subagent_listed() {
-    let ws = workspace("leader_under_running");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let mid = finished_child(&app, &ws, &primary);
     app.active_tasks
@@ -997,7 +995,7 @@ async fn test_sidebar_team_rows_leader_spawned_by_running_subagent_listed() {
 async fn test_sidebar_team_rows_subagent_of_finished_parent_listed_after_restart() {
     // `subagent_parents` is in memory only; after a restart the chain comes
     // from the stored sessions.
-    let ws = workspace("subagent_after_restart");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let old = finished_child(&app, &ws, &primary);
     let child = finished_child(&app, &ws, &old);
@@ -1016,7 +1014,7 @@ async fn test_sidebar_team_rows_subagent_of_finished_parent_listed_after_restart
 async fn test_sidebar_team_rows_finished_leader_without_record_found_from_teammates() {
     // A finished leader whose team was cleaned up and whose record is gone is
     // still a sub-agent session with teammate children in storage.
-    let ws = workspace("leader_from_teammates");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1", "rev-2"]);
     std::fs::remove_dir_all(&a.team_dir).expect("remove team dir");
@@ -1037,7 +1035,7 @@ async fn test_sidebar_team_rows_finished_leader_without_record_found_from_teamma
 async fn test_sidebar_team_rows_leader_record_survives_parent_unlisted() {
     // Archiving the parent hides the leader; unarchiving must bring it back
     // after a restart, so hiding it must not erase its record.
-    let ws = workspace("record_survives");
+    let (_scratch, ws) = workspace();
     let (mut app, primary) = app_with_primary(&ws);
     let leader = app
         .session_processor

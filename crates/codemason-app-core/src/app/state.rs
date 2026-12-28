@@ -3972,6 +3972,8 @@ pub struct App {
     pub background: super::SessionRegistry,
     /// Left-hand session sidebar (spec MULTISESSION, M5).
     pub sidebar: crate::sessions_sidebar_state::SidebarState,
+    /// What the session map keeps between two snapshots.
+    pub session_map: crate::session_map::SessionMapState,
     /// Pull/merge request counts per session branch (spec `projects`).
     pub request_counts: Arc<codemason_agent::project::requests::PullRequestCounts>,
     /// Sessions whose worktrees were created on a background task and are
@@ -5172,7 +5174,7 @@ impl SpecImplState {
 }
 
 /// How a `/spec impl` run ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SpecOutcome {
     /// Every task completed and the spec moved to `implemented`.
     Implemented,
@@ -6427,7 +6429,11 @@ impl App {
                 // refresh that only copied the status would leave the Agents
                 // panel showing a stale count.
                 existing.waiter_count = entry.waiter_count;
-            } else if entry.status == TaskStatus::Running {
+            } else if entry.status == TaskStatus::Running
+                // The snapshot can be older than the completion: a finished
+                // task never runs again under its id, so it is not added.
+                && self.agents_history.iter().all(|done| &done.id != id)
+            {
                 self.active_tasks.push(entry.clone());
                 added.push(entry);
             }

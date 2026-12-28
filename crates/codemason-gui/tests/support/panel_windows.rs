@@ -29,7 +29,7 @@ use super::support::{self, windows::FakeWindows};
 
 /// The panes that can have a window, with the actions that give them one. The
 /// Workflow tab stays, and what it shows gets one: [`Rig::tear_off_workflow`].
-pub const PANES: [(PaneId, &str); 7] = [
+pub const PANES: [(PaneId, &str); 8] = [
     (PaneId::Diff, "window.diff"),
     (PaneId::Sessions, "window.sessions"),
     (PaneId::Context, "window.context"),
@@ -37,6 +37,7 @@ pub const PANES: [(PaneId, &str); 7] = [
     (PaneId::Log, "window.log"),
     (PaneId::Tasks, "window.tasks"),
     (PaneId::Memory, "window.memory"),
+    (PaneId::SessionMap, "window.session_map"),
 ];
 
 pub const CTRL: Modifiers = Modifiers {
@@ -560,4 +561,11 @@ pub fn draft(rig: &Rig, id: &str) -> String {
 /// The session that the main window works on.
 pub fn selected(rig: &Rig) -> Option<String> {
     rig.app().session.session_id.clone()
+}
+
+/// The middle of the prompt's text field in the main window.
+pub fn prompt_center(rig: &Rig) -> egui::Pos2 {
+    let ctx = &rig.harness.ctx;
+    let field = ctx.read_response(codemason_gui::panels::prompt::prompt_id(ctx));
+    field.expect("the prompt is drawn").rect.center()
 }

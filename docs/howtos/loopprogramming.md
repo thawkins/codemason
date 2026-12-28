@@ -280,6 +280,7 @@ the tracker becomes stopped, after which no further stage may run.
 | Token budget reached | accumulated input + output tokens >= `cost_limit` | `budget_exhausted` |
 | Verification failing with budget breached | verify keeps failing once the budget is spent | `budget_exhausted` |
 | Unrecoverable error | Provider/client failure during turn setup or the LLM stream | `error` |
+| Reply cut off | The model's last reply was cut off (its length, a full context window, a content filter) and no verify command passed | `error` (with the cause) |
 | Consecutive recoverable failures exceeded | more than 3 (retry allowance) consecutive recoverable failures | `error` |
 | User interrupt | `Esc` during a loop run | `interrupted` |
 
@@ -300,6 +301,10 @@ The GUI renders a status-aware banner from
 When present, the message window also appends `Verification: {outcome}` and
 `Reason: {why}`; the log panel records one line
 `loop terminated · {status} · {N} iteration(s)`.
+
+The `Session map` tab shows a loop while it runs. When it ends, a card says how, and
+stays, also after a restart, until you press `Acknowledged` or start a new loop in the
+session.
 
 ---
 

@@ -20,6 +20,7 @@ use futures::FutureExt;
 use crate::app::blueprints::{self};
 
 use crate::research_adapter::CodemasonCompleter;
+use codemason_agent::OneShotReply;
 
 // State types from app/state.rs
 use crate::app::state::{
@@ -108,7 +109,13 @@ impl codemason_tools_extended::archdoc::GovCreateStages for TuiGovCreateStages {
         // FR-007 fallback: an unparseable model output degrades to the
         // deterministic mechanical structure - extraction never aborts a
         // non-empty corpus.
-        Ok(parse_architecture_response(&response).unwrap_or_else(|| fallback_structure(corpus)))
+        // The same for one that was cut off, which can parse and lack parts.
+        let parsed = response
+            .into_complete()
+            .inspect_err(|e| tracing::warn!(error = %e, "govcreate: using the fallback structure"))
+            .ok()
+            .and_then(|text| parse_architecture_response(&text));
+        Ok(parsed.unwrap_or_else(|| fallback_structure(corpus)))
     }
 
     async fn author(
@@ -132,6 +139,7 @@ impl codemason_tools_extended::archdoc::GovCreateStages for TuiGovCreateStages {
             .completer
             .complete("You are an expert specification writer.", &prompt)
             .await
+            .and_then(OneShotReply::into_complete)
             .map_err(|e| GovCreateRunError::Author(e.to_string()))?;
 
         // The prompt asks for the three files in one response; the runner
@@ -181,6 +189,61 @@ pub(super) fn load_menu_skills(
         .map(|c| c.skill_dirs)
         .unwrap_or_default();
     codemason_agent::skill::SkillRegistry::load(directory, &skill_dirs)
+}
+
+/// The report of `/update`.
+async fn describe_update() -> String {
+    match codemason_agent::updater::check_for_update().await {
+        Ok(Some(info)) => {
+            let notes = if info.body.is_empty() {
+                "No release notes.".to_string()
+            } else {
+                info.body.chars().take(500).collect::<String>()
+            };
+            format!(
+                "[new] Update available: **v{}**\n\n{notes}\n\nRun `/update install` to install.",
+                info.version
+            )
+        }
+        Ok(None) => format!(
+            "[ok] codemason is up to date (v{}).",
+            codemason_agent::updater::CURRENT_VERSION
+        ),
+        Err(e) => update_check_failed(&e),
+    }
+}
+
+/// Install the latest release if it is newer. The report of `/update install`.
+async fn install_update() -> String {
+    let info = match codemason_agent::updater::check_for_update().await {
+        Ok(Some(info)) => info,
+        Ok(None) => {
+            return format!(
+                "[ok] Already up to date (v{}).",
+                codemason_agent::updater::CURRENT_VERSION
+            );
+        }
+        Err(e) => return update_check_failed(&e),
+    };
+    let Some(url) = &info.download_url else {
+        return format!(
+            "[warn]  Update v{} found but no binary available for this platform.\n\n\
+             Visit https://github.com/thawkins/codemason/releases to download manually.",
+            info.version
+        );
+    };
+    let digest = info.sha256.as_deref();
+    match codemason_agent::updater::download_and_replace_verified(url, digest).await {
+        Ok(()) => format!(
+            "[ok] Updated to v{}! Please restart codemason to use the new version.",
+            info.version
+        ),
+        Err(e) => format!("[err] Install failed: {e:#}"),
+    }
+}
+
+fn update_check_failed(error: &anyhow::Error) -> String {
+    format!("[warn] Could not check for updates: {error:#}")
 }
 
 impl App {
@@ -467,7 +530,7 @@ impl App {
             "From: /spec\n\n**Error:** invalid spec ID `{spec_id}` - use only ASCII letters, \
              digits, `-` and `_`."
         ));
-        self.status = format!("spec: invalid spec ID: {spec_id}");
+        self.status = crate::status_text::spec_invalid_id(spec_id);
     }
 
     /// Clear the active spec on the app and the session processor.
@@ -742,6 +805,16 @@ async fn websearch_search_query(query: &str) -> String {
 /// the same three spellings (some arms previously accepted only `help`).
 fn is_help_args(args: &str) -> bool {
     matches!(args.trim(), "help" | "--help" | "-h")
+}
+
+/// The scope and the file that `/bash` and `/dirs` change, as their replies
+/// name them. Never the project config: its lists are ignored, because a
+/// repository could ship its own.
+fn list_config_target() -> (&'static str, String) {
+    codemason_config::Config::config_write_target().map_or_else(
+        || ("global", "~/.config/codemason/codemason.json".to_string()),
+        |file| ("--config", file.display().to_string()),
+    )
 }
 
 /// Build the `/mcp` display list from the merged MCP server set.
@@ -4660,16 +4733,15 @@ Be concise but comprehensive. This will be injected into future agent sessions a
                 self.session.is_processing = true;
                 self.status = crate::status_text::INIT_ANALYSING.to_string();
 
-                let event_bus = self.event_bus.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = processor.process_message(&sid, &task, &agent, flag).await {
-                        tracing::warn!(error = %e, "init: analysis failed");
-                        event_bus.publish(codemason_agent::event::Event::AgentError {
-                            session_id: sid,
-                            error: format!("init analysis failed: {e}"),
-                        });
-                    }
-                });
+                tokio::spawn(crate::app::command_turn::run_command_turn(
+                    processor,
+                    self.event_bus.clone(),
+                    sid,
+                    task,
+                    agent,
+                    flag,
+                    "init analysis",
+                ));
             }
         }
         std::ops::ControlFlow::Continue(())
@@ -5620,7 +5692,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
 
         // -- reload config --------------------------------------------------
         if do_config {
-            match codemason_agent::Config::load_for(&self.cwd_path) {
+            match codemason_agent::Config::reload_for(&self.cwd_path) {
                 Ok(cfg) => {
                     // Refresh cached provider and model selections
                     self.configured_provider = Self::detect_provider(&self.storage);
@@ -5650,7 +5722,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
 
         // -- reload mcp -----------------------------------------------------
         if do_mcp {
-            match codemason_agent::Config::load_for(&self.cwd_path) {
+            match codemason_agent::Config::reload_for(&self.cwd_path) {
                 Ok(cfg) => {
                     // Rebuild the display list from the merged server set
                     // (`codemason.json` + plugin-contributed), preserving the
@@ -6426,8 +6498,9 @@ built-in safety rules.
 | `/bash show` | Show the current allowlist and denylist |
 | `/bash help` | Show this help text |
 
-Append `--global` to write the change to the global config
-(`~/.config/codemason/codemason.json`) instead of the project `.codemason/codemason.json`.
+Changes are written to the global config (`~/.config/codemason/codemason.json`) and apply to
+all projects, with or without `--global`. Started with `--config <file>`, codemason writes
+them to that file.
 
 ### How it works
 
@@ -6436,7 +6509,7 @@ check.  Use this to re-enable tools like `curl` without entering YOLO mode.
 - **denylist**: substring patterns that always reject a command, \
 supplementing the built-in denied-patterns list.
 
-Changes are persisted immediately to `.codemason/codemason.json` and take effect at once.
+Changes are persisted immediately and take effect at once.
 ";
                 self.append_assistant_text(help);
             }
@@ -6522,12 +6595,8 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                     .split_once(char::is_whitespace)
                     .map_or((rest, ""), |(l, e)| (l.trim(), e.trim()));
 
-                let is_global = entry_with_flag.ends_with("--global");
-                let entry = if is_global {
-                    entry_with_flag.trim_end_matches("--global").trim()
-                } else {
-                    entry_with_flag
-                };
+                // Every change is global; the flag is accepted for old habits.
+                let entry = entry_with_flag.trim_end_matches("--global").trim();
 
                 if entry.is_empty() {
                     self.append_assistant_text(&format!(
@@ -6537,17 +6606,8 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                     return std::ops::ControlFlow::Break(());
                 }
 
-                let scope = if is_global {
-                    codemason_agent::bash_lists::Scope::Global
-                } else {
-                    codemason_agent::bash_lists::Scope::Project
-                };
-                let scope_label = if is_global { "global" } else { "project" };
-                let config_file = if is_global {
-                    "~/.config/codemason/codemason.json"
-                } else {
-                    ".codemason/codemason.json"
-                };
+                let scope = codemason_agent::bash_lists::Scope::Global;
+                let (scope_label, config_file) = list_config_target();
 
                 match (sub, list_type) {
                     ("add", "allow") => {
@@ -6681,8 +6741,8 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
 
             ### Flags
 
-            - `--global` - Persist to global config (`~/.config/codemason/codemason.json`)
-            - (default) - Persist to project config (`./.codemason/codemason.json`)
+            - `--global` - Accepted, but not needed: changes are always written to the global config (`~/.config/codemason/codemason.json`) and apply to all projects
+            - Started with `--config <file>`, codemason writes every change to that file
 
             ### Examples
 
@@ -6813,12 +6873,8 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
             .split_once(char::is_whitespace)
             .map_or((rest, ""), |(l, p)| (l.trim(), p.trim()));
 
-        let is_global = pattern_with_flag.ends_with("--global");
-        let pattern = if is_global {
-            pattern_with_flag.trim_end_matches("--global").trim()
-        } else {
-            pattern_with_flag
-        };
+        // Every change is global; the flag is accepted for old habits.
+        let pattern = pattern_with_flag.trim_end_matches("--global").trim();
 
         if pattern.is_empty() {
             self.append_assistant_text(&format!(
@@ -6827,17 +6883,8 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
             return std::ops::ControlFlow::Break(());
         }
 
-        let scope = if is_global {
-            codemason_agent::dir_lists::Scope::Global
-        } else {
-            codemason_agent::dir_lists::Scope::Project
-        };
-        let scope_label = if is_global { "global" } else { "project" };
-        let config_file = if is_global {
-            "~/.config/codemason/codemason.json"
-        } else {
-            ".codemason/codemason.json"
-        };
+        let scope = codemason_agent::dir_lists::Scope::Global;
+        let (scope_label, config_file) = list_config_target();
 
         match (sub, list_type) {
             ("add", "allow") => match codemason_agent::dir_lists::add_allowlist(pattern, scope) {
@@ -7847,87 +7894,11 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(
                     "From: /update install\nv Downloading latest release...",
                 );
-                let event_bus = self.event_bus.clone();
-                let sid = self.session.session_id.clone().unwrap_or_default();
-                tokio::spawn(async move {
-                    match codemason_agent::updater::check_for_update().await {
-                        Some(info) => match info.download_url {
-                            Some(ref url) => {
-                                match codemason_agent::updater::download_and_replace(url).await {
-                                    Ok(()) => {
-                                        event_bus.publish(
-                                                    codemason_agent::event::Event::AgentError {
-                                                        session_id: sid,
-                                                        error: format!(
-                                                            "[ok] Updated to v{}! Please restart codemason to use the new version.",
-                                                            info.version
-                                                        ),
-                                                    },
-                                                );
-                                    }
-                                    Err(e) => {
-                                        event_bus.publish(
-                                            codemason_agent::event::Event::AgentError {
-                                                session_id: sid,
-                                                error: format!("[err] Install failed: {e}"),
-                                            },
-                                        );
-                                    }
-                                }
-                            }
-                            None => {
-                                event_bus.publish(codemason_agent::event::Event::AgentError {
-                                            session_id: sid,
-                                            error: format!(
-                                                "[warn]  Update v{} found but no binary available for this platform.\n\nVisit https://github.com/thawkins/codemason/releases to download manually.",
-                                                info.version
-                                            ),
-                                        });
-                            }
-                        },
-                        None => {
-                            event_bus.publish(codemason_agent::event::Event::AgentError {
-                                session_id: sid,
-                                error: format!(
-                                    "[ok] Already up to date (v{}).",
-                                    codemason_agent::updater::CURRENT_VERSION
-                                ),
-                            });
-                        }
-                    }
-                });
+                self.report_update(install_update());
             }
             "" => {
                 self.append_assistant_text("From: /update\n[search] Checking for updates...");
-                let event_bus = self.event_bus.clone();
-                let sid = self.session.session_id.clone().unwrap_or_default();
-                tokio::spawn(async move {
-                    match codemason_agent::updater::check_for_update().await {
-                        Some(info) => {
-                            let notes = if info.body.is_empty() {
-                                "No release notes.".to_string()
-                            } else {
-                                info.body.chars().take(500).collect::<String>()
-                            };
-                            event_bus.publish(codemason_agent::event::Event::AgentError {
-                                        session_id: sid,
-                                        error: format!(
-                                            "[new] Update available: **v{}**\n\n{}\n\nRun `/update install` to install.",
-                                            info.version, notes
-                                        ),
-                                    });
-                        }
-                        None => {
-                            event_bus.publish(codemason_agent::event::Event::AgentError {
-                                session_id: sid,
-                                error: format!(
-                                    "[ok] codemason is up to date (v{}).",
-                                    codemason_agent::updater::CURRENT_VERSION
-                                ),
-                            });
-                        }
-                    }
-                });
+                self.report_update(describe_update());
             }
             other => {
                 self.append_assistant_text(&format!(
@@ -7937,6 +7908,22 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.status = crate::status_text::UPDATE_UNKNOWN.to_string();
             }
         }
+    }
+
+    /// Run `update` in the background and show its report in this session.
+    ///
+    /// A notice, not an agent error: that would cut the report short and mark
+    /// the answer that runs in the session as ended.
+    fn report_update(&self, update: impl Future<Output = String> + Send + 'static) {
+        let event_bus = self.event_bus.clone();
+        let session_id = self.session.session_id.clone().unwrap_or_default();
+        tokio::spawn(async move {
+            let message = update.await;
+            event_bus.publish(codemason_agent::event::Event::AgentNotice {
+                session_id,
+                message,
+            });
+        });
     }
 
     /// Run the `/doctor` slash command.
@@ -8169,13 +8156,14 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             // Check for update
             lines.push("\n**Checking for updates...**".to_string());
             let update_msg = match codemason_agent::updater::check_for_update().await {
-                Some(info) => format!("[warn]  Update available: v{}", info.version),
-                None => {
+                Ok(Some(info)) => format!("[warn]  Update available: v{}", info.version),
+                Ok(None) => {
                     format!(
                         "[ok] Up to date (v{})",
                         codemason_agent::updater::CURRENT_VERSION
                     )
                 }
+                Err(e) => update_check_failed(&e),
             };
             lines.push(update_msg);
 
@@ -10185,8 +10173,11 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         let flag = Arc::new(AtomicBool::new(false));
         self.session.cancel_flag = Some(flag.clone());
         let working_dir = self.cwd_path.clone();
+        let event_bus = self.event_bus.clone();
+        let forked = skill.is_forked();
+        let fork_flag = forked.then(|| flag.clone());
 
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             match codemason_agent::skill::invoke::invoke_skill(
                 &skill,
                 &args_owned,
@@ -10231,24 +10222,40 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     } else {
                         let message =
                             codemason_agent::skill::invoke::format_skill_message(&invocation);
-                        if let Err(e) = processor
-                            .process_message(&sid, &message, &agent, flag)
-                            .await
-                        {
-                            tracing::debug!(
-                                error = %e,
-                                "Failed to process skill message"
-                            );
-                        }
+                        crate::app::command_turn::run_command_turn(
+                            processor,
+                            event_bus,
+                            sid,
+                            message,
+                            Arc::unwrap_or_clone(agent),
+                            flag,
+                            "skill",
+                        )
+                        .await;
                     }
                 }
                 Err(e) => {
                     // A skill the user asked for did not run: that is a visible
                     // failure, not debug detail.
                     tracing::warn!(error = %e, "Failed to invoke skill");
+                    // No turn starts, so this is what lets the queue go on. A
+                    // forked skill also ends with its task, whichever is seen
+                    // first. A `MessageStart` would hide that it has ended.
+                    let error = format!("skill failed: {e}");
+                    if forked {
+                        event_bus.publish(codemason_agent::event::Event::AgentError {
+                            session_id: sid,
+                            error,
+                        });
+                    } else {
+                        crate::app::command_turn::fail_unstarted_turn(&event_bus, sid, error);
+                    }
                 }
             }
         });
+        if let Some(flag) = fork_flag {
+            self.session.forked_skill = Some((task, flag));
+        }
         true
     }
 
@@ -11143,10 +11150,18 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             self.status = crate::status_text::QUEUE_NEXT_DEFERRED.to_string();
             return;
         }
+        let Some(next) = self.session.next_queued() else {
+            self.append_assistant_text(
+                "From: /queue next\n\n[i]  Only Auto-fix wake-ups are queued. They wait until the \
+                 paused spec run goes on; your next prompt continues it.",
+            );
+            self.status = crate::status_text::QUEUE_NEXT_WAITS_FOR_SPEC.to_string();
+            return;
+        };
         let text = self
             .session
             .input_queue
-            .front()
+            .get(next)
             .map(|e| crate::app::helpers::truncate_to_char_boundary(&e.text, 120))
             .unwrap_or_default();
         self.advance_input_queue().await;

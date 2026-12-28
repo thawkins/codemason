@@ -847,6 +847,7 @@ fn deliver_wrap(app: &mut App, id: &str, verdict: WrapVerdict) {
     *app.wrap_it_check.lock().expect("slot") = Some(WrapCheck {
         session_id: id.to_string(),
         verdict,
+        target: None,
     });
     assert!(app.poll_wrap_it_result());
 }
@@ -1527,7 +1528,12 @@ async fn a_stopped_queue_waits_for_the_turn_of_autopilot() {
                 })
                 .await;
             }
-            None => agent_error(&mut app, &a, "no answer").await,
+            None => {
+                // An error ends a turn only once its task has let go of the flag. The
+                // real one tries again for a while, so nobody holds this flag.
+                app.session.cancel_flag = Some(std::sync::Arc::default());
+                agent_error(&mut app, &a, "no answer").await;
+            }
         }
         if !app.session.input_queue.is_empty() {
             app.history_dirty = false;

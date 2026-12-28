@@ -445,7 +445,13 @@ fn report_status_display_and_classification() {
     assert_eq!(ReportStatus::Continued.to_string(), "continued");
     assert_eq!(ReportStatus::Truncated.to_string(), "truncated");
 
-    for label in ["length", "truncation", "content_filter", "truncated"] {
+    for label in [
+        "length",
+        "context_window",
+        "truncation",
+        "content_filter",
+        "truncated",
+    ] {
         assert_eq!(
             ReportStatus::from_finish_reason_label(label),
             ReportStatus::Truncated,

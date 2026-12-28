@@ -3,7 +3,8 @@
 //! same style as the `## Findings` sources lists in `RESEARCH.md`.
 
 use codemason_research::{
-    WebSourceMeta, format_concepts_md_with_sources, load_web_source_metadata,
+    ResearchName, WebSourceMeta, format_concepts_md_with_sources, keep_partial_concepts,
+    load_web_source_metadata, write_concepts_md,
 };
 
 fn meta(index: usize, url: &str, title: &str, author: &str, published: &str) -> WebSourceMeta {
@@ -213,4 +214,27 @@ fn test_format_concepts_md_with_sources_escapes_page_titles() {
     )];
     let out = format_concepts_md_with_sources(raw, &sources);
     assert!(out.contains(r"\<img src=x\> \[a\](b) [\*J\*]"), "{out}");
+}
+
+/// The part of a list that was cut off goes when a whole list is written. A file of
+/// that name which the user has written stays.
+#[tokio::test]
+async fn test_a_complete_concept_list_removes_the_part_of_an_earlier_one() {
+    let root = crate::test_temp_dir().expect("scratch dir");
+    let name = ResearchName::new("item").expect("name");
+    let item = root.path().join("item");
+    std::fs::create_dir_all(&item).expect("item");
+    let partial = item.join("CONCEPTS.partial.md");
+
+    keep_partial_concepts(root.path(), &name, "## Half").await;
+    assert!(partial.exists());
+    let written = write_concepts_md(root.path(), &name, "## Whole").await;
+    assert!(written.expect("written").exists());
+    assert!(!partial.exists());
+
+    std::fs::write(&partial, "my own notes").expect("write");
+    let written = write_concepts_md(root.path(), &name, "## Whole").await;
+    written.expect("written");
+    let kept = std::fs::read_to_string(&partial).expect("it stays");
+    assert_eq!(kept, "my own notes");
 }

@@ -339,13 +339,13 @@ repository cannot grant itself permissions:
 
 ```json
 {
-  "permissions": [
+  "permission": [
     { "permission": "storage:write", "pattern": "tool:initiative", "action": "allow" }
   ]
 }
 ```
 
-If the file already has a `permissions` list, add the rule to the end of it: the
+If the file already has a `permission` list, add the rule to the end of it: the
 last matching rule wins. Use `"deny"` to block the tool. A rule covers the whole
 tool; it cannot allow listing but refuse closing.
 

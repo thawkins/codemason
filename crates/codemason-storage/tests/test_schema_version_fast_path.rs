@@ -296,3 +296,152 @@ fn test_version_21_database_gains_the_autofix_columns_it_lacks() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A version-30 database gains what the session map stores, and one that
+/// already has it opens unchanged.
+#[test]
+fn test_a_version_30_database_gains_the_map_columns() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/schema_version_30_map_columns");
+    let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
+    std::fs::create_dir_all(&dir).expect("create fixture dir");
+    let path = dir.join("codemason.db");
+
+    {
+        let storage = Storage::open(&path).expect("first open");
+        storage
+            .create_session("src", "/nonexistent/p")
+            .expect("session");
+        storage
+            .conn_lock_for_test()
+            .expect("lock")
+            .execute_batch(
+                "ALTER TABLE sessions DROP COLUMN forked_from;
+                 ALTER TABLE session_request_history DROP COLUMN base_branch;
+                 DROP TABLE session_run_ends;
+                 UPDATE settings SET value = '30' WHERE key = 'schema_version';",
+            )
+            .expect("rewind to the v30 shape");
+    }
+
+    {
+        let storage = Storage::open(&path).expect("reopen");
+        storage.fork_session("src", "copy", "copy").expect("fork");
+        assert!(storage.request_bases().expect("bases").is_empty());
+        assert_eq!(storage.run_ends().expect("ends"), []);
+        storage
+            .conn_lock_for_test()
+            .expect("lock")
+            .execute(
+                "UPDATE settings SET value = '30' WHERE key = 'schema_version'",
+                [],
+            )
+            .expect("claim v30 while the columns exist");
+    }
+
+    let storage = Storage::open(&path).expect("migrate again");
+    assert_eq!(storage.session_forks().expect("forks")["copy"], "src");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A version-31 database, which has the jobs created in the app but nothing of
+/// the session map, gains what the map stores and keeps its jobs and their
+/// sessions. A version-30 one, which has neither, gains both. A version-31 one of
+/// the branch that brought the map has its data, and the old scheduler in place of
+/// the jobs of the app.
+#[test]
+fn test_a_version_31_database_gains_the_map_columns_and_keeps_its_jobs() {
+    use codemason_storage::{AppJob, SessionKind};
+
+    let job = |id: &str| {
+        AppJob::new(
+            id.into(),
+            "general".into(),
+            "check the tides".into(),
+            "/nonexistent/p".into(),
+            "every 1h",
+            chrono::DateTime::from_timestamp(1_800_000_000, 0).expect("time"),
+        )
+        .expect("job")
+    };
+    for (version, has_jobs, has_map) in [
+        ("30", false, false),
+        ("31", false, true),
+        ("31", true, false),
+    ] {
+        let case = format!("{version}, jobs: {has_jobs}, map: {has_map}");
+        let dir = crate::test_temp_dir().expect("temp dir");
+        let path = dir.path().join("codemason.db");
+        {
+            let storage = Storage::open(&path).expect("first open");
+            storage
+                .create_session("src", "/nonexistent/p")
+                .expect("session");
+            storage
+                .create_session_with("tides", "/nonexistent/p", None, SessionKind::Scheduled)
+                .expect("session of the job");
+            assert!(storage.insert_app_job(&job("tides")).expect("insert"));
+            let guard = storage.conn_lock_for_test().expect("lock");
+            guard
+                .execute_batch(&format!(
+                    "UPDATE settings SET value = '{version}' WHERE key = 'schema_version';"
+                ))
+                .expect("rewind the version");
+            if has_map {
+                guard
+                    .execute_batch(
+                        "UPDATE sessions SET forked_from = 'gone' WHERE id = 'tides';
+                         INSERT INTO session_run_ends (session_id, kind, data, ended_at)
+                             VALUES ('tides', 'loop', '{}', 1);",
+                    )
+                    .expect("data of the map");
+            } else {
+                guard
+                    .execute_batch(
+                        "ALTER TABLE sessions DROP COLUMN forked_from;
+                         ALTER TABLE session_request_history DROP COLUMN base_branch;
+                         DROP TABLE session_run_ends;",
+                    )
+                    .expect("no map yet");
+            }
+            if !has_jobs {
+                guard
+                    .execute_batch(
+                        "DROP TABLE scheduled_jobs;
+                         CREATE TABLE cron_events (id TEXT PRIMARY KEY);", // old-name-ok: a table of an old database
+                    )
+                    .expect("no jobs of the app yet");
+            }
+        }
+
+        let storage = Storage::open(&path).expect("reopen");
+        assert_eq!(
+            storage.get_setting("schema_version").expect("setting"),
+            Some(SCHEMA_VERSION.to_string()),
+            "{case}"
+        );
+        storage.fork_session("src", "copy", "copy").expect("fork");
+        assert_eq!(storage.session_forks().expect("forks")["copy"], "src");
+        assert!(storage.request_bases().expect("bases").is_empty());
+        let ends = storage.run_ends().expect("ends").len();
+        assert_eq!(ends, usize::from(has_map), "{case}");
+        let forks = storage.session_forks().expect("forks");
+        assert_eq!(forks.contains_key("tides"), has_map, "{case}");
+        storage.delete_session("src").expect("delete");
+        let kept = storage.app_job("tides").expect("jobs");
+        assert_eq!(kept.is_some(), has_jobs, "{case}");
+        let sessions = storage.scheduled_session_ids().expect("ids");
+        assert!(sessions.contains("tides"), "{case}: its session stays");
+        assert!(storage.insert_app_job(&job("new")).expect("insert"));
+        let guard = storage.conn_lock_for_test().expect("lock");
+        let left: i64 = guard
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'cron_events'", // old-name-ok: proves that it is gone
+                [],
+                |row| row.get(0),
+            )
+            .expect("tables");
+        assert_eq!(left, 0, "{case}: the old scheduler is gone");
+    }
+}

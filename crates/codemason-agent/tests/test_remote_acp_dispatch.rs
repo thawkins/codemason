@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use axum::{
     Json, Router,
@@ -32,13 +33,14 @@ use axum::{
 };
 use codemason_agent::agent::AgentInfo;
 use codemason_agent::backend::{BackendError, BackendErrorKind};
-use codemason_agent::event::{Event, EventBus, FinishReason};
+use codemason_agent::event::{CutOff, Event, EventBus, FinishReason};
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::scheduled::backend::{clear_session_backend, register_session_backend};
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
+use codemason_agent::task::{AgentManager, ReportStatus, TaskStatus};
 use codemason_agent::tool::create_default_registry;
 use codemason_config::{
     AcpAgentConfig, AcpConfig, Config as CodemasonConfig, ExecutionBackend,
@@ -61,8 +63,14 @@ fn uid() -> String {
 /// storage and no provider. The remote/ACP dispatch paths return before any
 /// provider or model resolution, so no provider is needed.
 fn make_processor(config: CodemasonConfig) -> SessionProcessor {
+    let storage = Storage::open_in_memory().expect("in-memory storage");
+    make_processor_on(storage, config)
+}
+
+/// [`make_processor`] with its messages in `storage`.
+fn make_processor_on(storage: Storage, config: CodemasonConfig) -> SessionProcessor {
     let event_bus = Arc::new(EventBus::new(2048));
-    let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
+    let storage = Arc::new(storage);
     let session_manager = Arc::new(SessionManager::new(storage, event_bus.clone()));
 
     processor_fixture::processor(
@@ -533,6 +541,352 @@ async fn no_dispatch_when_local_and_unbound() {
         error.to_string().contains("no model configured"),
         "unexpected error: {error}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// A failed turn says so before it ends
+// ---------------------------------------------------------------------------
+
+/// Whether `events` say of the turn that they end that it failed: once, and
+/// right before the `MessageEnd` with the same message id. Only the error of the
+/// turn can stand between them.
+fn turn_failed(events: &[Event]) -> bool {
+    let ends: Vec<usize> = (0..events.len())
+        .filter(|&i| matches!(events[i], Event::MessageEnd { .. }))
+        .collect();
+    assert_eq!(ends.len(), 1, "one end: {events:?}");
+    let failures = events
+        .iter()
+        .filter(|e| matches!(e, Event::TurnFailed { .. }))
+        .count();
+    if failures == 0 {
+        return false;
+    }
+    assert_eq!(failures, 1, "said once: {events:?}");
+    let Event::MessageEnd { message_id, .. } = &events[ends[0]] else {
+        unreachable!("filtered above");
+    };
+    let last = ends[0] - 1;
+    let at = last - usize::from(matches!(events[last], Event::AgentError { .. }));
+    assert!(
+        matches!(&events[at], Event::TurnFailed { message_id: id, .. } if id == message_id),
+        "right before its end: {events:?}"
+    );
+    true
+}
+
+/// Runs one turn of `agent` under `config` and returns what it published.
+async fn events_of_turn(config: CodemasonConfig, agent: AgentInfo) -> Vec<Event> {
+    events_of_turn_on(&make_processor(config), agent).await
+}
+
+/// [`events_of_turn`] by `processor`.
+async fn events_of_turn_on(processor: &SessionProcessor, agent: AgentInfo) -> Vec<Event> {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(processor, dir.path());
+    let mut rx = processor.event_bus.subscribe();
+    let cancel = Arc::new(AtomicBool::new(false));
+    // The events are what is looked at.
+    let _ = processor
+        .process_message(&session_id, "go", &agent, cancel)
+        .await;
+    drain(&mut rx)
+}
+
+/// [`turn_failed`], with the error of the turn between that and its end.
+fn failed_with_its_error(events: &[Event]) -> bool {
+    turn_failed(events)
+        && matches!(
+            events,
+            [.., Event::AgentError { .. }, Event::MessageEnd { .. }]
+        )
+}
+
+#[tokio::test]
+async fn every_failed_dispatch_says_that_the_turn_failed() {
+    let general = || AgentInfo::new("general", "General");
+    // No model: the client of a local turn cannot be made.
+    let events = events_of_turn(CodemasonConfig::default(), general()).await;
+    assert!(failed_with_its_error(&events), "client: {events:?}");
+    let events = events_of_turn(remote_config(&uid(), &dead_url()), general()).await;
+    assert!(failed_with_its_error(&events), "remote: {events:?}");
+    let script = write_script("rad_fail_agent.py", "import sys\nsys.exit(7)\n");
+    let agent = AgentInfo::new("rad-acp-fail", "Rad ACP");
+    let events = events_of_turn(acp_config("rad-acp-fail", &script), agent).await;
+    assert!(failed_with_its_error(&events), "ACP: {events:?}");
+}
+
+/// The relay itself works; it is the server's own turn that fails.
+#[tokio::test]
+async fn a_turn_that_failed_on_the_remote_server_has_failed_here() {
+    let failed = "event: agent_error\ndata: {\"error\":\"no client\"}\n\n\
+                  event: turn_failed\ndata: {\"message_id\":\"m1\"}\n\n\
+                  event: message_end\ndata: {\"message_id\":\"m1\",\"reason\":\"stop\"}\n\n";
+    for (body, expected) in [(failed, true), (REMOTE_ALL_UPDATES, false)] {
+        let (url, handle) = start_mock_server(body.to_string()).await;
+        let agent = AgentInfo::new("general", "General");
+        let events = events_of_turn(remote_config(&uid(), &url), agent).await;
+        assert_eq!(turn_failed(&events), expected, "{body}");
+        handle.abort();
+    }
+}
+
+/// It is said here as soon as the server says it, and only once, whatever ends
+/// the turn then.
+#[tokio::test]
+async fn a_failure_on_the_remote_server_is_passed_on_at_once() {
+    let start = "event: message_start\ndata: {\"message_id\":\"m1\"}\n\n\
+                 event: turn_failed\ndata: {\"message_id\":\"m1\"}\n\n\
+                 event: agent_error\ndata: {\"error\":\"no client\"}\n\n";
+    let end = "event: message_end\ndata: {\"message_id\":\"m1\",\"reason\":\"stop\"}\n\n";
+    // The stream of the second one breaks off.
+    for (body, errors) in [(format!("{start}{end}"), 1), (start.to_string(), 2)] {
+        let (url, handle) = start_mock_server(body).await;
+        let agent = AgentInfo::new("general", "General");
+        let events = events_of_turn(remote_config(&uid(), &url), agent).await;
+        handle.abort();
+        let is_error = |e: &&Event| matches!(e, Event::AgentError { .. });
+        assert_eq!(events.iter().filter(is_error).count(), errors, "{events:?}");
+        let failures: Vec<_> = (0..events.len())
+            .filter(|&i| matches!(events[i], Event::TurnFailed { .. }))
+            .collect();
+        assert_eq!(failures.len(), 1, "said once: {events:?}");
+        let rest = &events[failures[0]..];
+        let Some(Event::MessageEnd { message_id, .. }) = rest.last() else {
+            panic!("it ends: {events:?}");
+        };
+        assert!(
+            matches!(&rest[0], Event::TurnFailed { message_id: id, .. } if id == message_id),
+            "of this turn: {events:?}"
+        );
+        assert_eq!(rest.iter().filter(is_error).count(), errors, "{events:?}");
+    }
+}
+
+/// A session waits for the end of a turn that has said that it failed, so that
+/// comes also when the reply cannot be stored.
+#[tokio::test]
+async fn a_failure_on_the_remote_server_ends_when_the_reply_cannot_be_stored() {
+    let body = "event: turn_failed\ndata: {\"message_id\":\"m1\"}\n\n\
+                event: agent_error\ndata: {\"error\":\"no client\"}\n\n\
+                event: message_end\ndata: {\"message_id\":\"m1\",\"reason\":\"stop\"}\n\n";
+    let (url, handle) = start_mock_server(body.to_string()).await;
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let path = dir.path().join("messages.db");
+    let storage = Storage::open(&path).expect("storage");
+    rusqlite::Connection::open(&path)
+        .expect("connection")
+        .execute_batch(
+            "CREATE TRIGGER full BEFORE UPDATE ON messages \
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
+        )
+        .expect("trigger");
+    let processor = make_processor_on(storage, remote_config(&uid(), &url));
+    let events = events_of_turn_on(&processor, AgentInfo::new("general", "General")).await;
+    handle.abort();
+    assert!(failed_with_its_error(&events), "{events:?}");
+}
+
+/// What the events of a turn say cut it off, right before its end.
+fn cut_off(events: &[Event]) -> Option<CutOff> {
+    let cuts = events.iter().enumerate().filter_map(|(at, event)| {
+        let Event::TurnCutOff {
+            message_id, cause, ..
+        } = event
+        else {
+            return None;
+        };
+        assert!(
+            matches!(&events[at + 1], Event::MessageEnd { message_id: id, .. } if id == message_id),
+            "right before its end: {events:?}"
+        );
+        Some(*cause)
+    });
+    let cuts: Vec<CutOff> = cuts.collect();
+    assert!(cuts.len() <= 1, "said once: {events:?}");
+    cuts.first().copied()
+}
+
+#[tokio::test]
+async fn a_turn_that_was_cut_off_on_the_remote_server_was_cut_off_here() {
+    for (cause, expected) in [
+        ("step_limit", Some(CutOff::StepLimit)),
+        ("reply_length", Some(CutOff::ReplyLength)),
+        ("context_window", Some(CutOff::ContextWindow)),
+        ("blocked", Some(CutOff::Blocked)),
+        ("a cause of a later version", Some(CutOff::ReplyLength)),
+    ] {
+        let body = format!(
+            "event: turn_cut_off\ndata: {{\"message_id\":\"m1\",\"cause\":\"{cause}\"}}\n\n\
+             event: message_end\ndata: {{\"message_id\":\"m1\",\"reason\":\"tool_use\"}}\n\n"
+        );
+        let (url, handle) = start_mock_server(body).await;
+        let agent = AgentInfo::new("general", "General");
+        let events = events_of_turn(remote_config(&uid(), &url), agent).await;
+        assert_eq!(cut_off(&events), expected, "{cause}");
+        assert!(!turn_failed(&events), "{cause}: it has not failed");
+        handle.abort();
+    }
+}
+
+/// An ACP agent that refuses says so in an event. The reason of the end stays,
+/// so a sub-agent that is one has the status that it always had.
+#[tokio::test]
+async fn an_acp_agent_that_refuses_is_blocked_and_ends_as_before() {
+    let refuses = ACP_HANGING_AGENT.replace(
+        "    else:",
+        "        send({\"id\": req[\"id\"], \"result\": {\"stopReason\": \"refusal\"}})\n    else:",
+    );
+    let script = write_script("rad_refusing_agent.py", &refuses);
+    let agent = AgentInfo::new("general", "General");
+    let events = events_of_turn(acp_config("general", &script), agent).await;
+    assert_eq!(cut_off(&events), Some(CutOff::Blocked));
+    assert!(!turn_failed(&events), "it has not failed");
+    let stop =
+        |e: &Event| matches!(e, Event::MessageEnd { reason, .. } if *reason == FinishReason::Stop);
+    assert!(events.iter().any(stop), "{events:?}");
+
+    let processor = Arc::new(make_processor(acp_config("general", &script)));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let parent = new_session(&processor, dir.path());
+    let bus = Arc::clone(&processor.event_bus);
+    let manager = AgentManager::new(bus, Arc::clone(&processor), 4, 300);
+    let run = manager.spawn_sync(&parent, "general", "go", None, dir.path(), None);
+    let entry = run.await.expect("it ends").entry;
+    assert_eq!(entry.status, TaskStatus::Completed);
+}
+
+/// The reason of the end does not tell, so the status of the report does.
+#[tokio::test]
+async fn a_sub_agent_that_an_acp_agent_cuts_off_has_a_truncated_report() {
+    for (stop_reason, expected) in [
+        ("max_tokens", ReportStatus::Truncated),
+        ("max_turn_requests", ReportStatus::Truncated),
+        ("refusal", ReportStatus::Truncated),
+        ("end_turn", ReportStatus::Complete),
+    ] {
+        let ends = format!(
+            "        send({{\"id\": req[\"id\"], \"result\": {{\"stopReason\": \"{stop_reason}\"}}}})\n    else:"
+        );
+        let script = write_script(
+            &format!("rad_{stop_reason}_agent.py"),
+            &ACP_HANGING_AGENT.replace("    else:", &ends),
+        );
+        let processor = Arc::new(make_processor(acp_config("general", &script)));
+        let dir = crate::test_temp_dir().expect("tempdir");
+        let parent = new_session(&processor, dir.path());
+        let bus = Arc::clone(&processor.event_bus);
+        let manager = AgentManager::new(bus, Arc::clone(&processor), 4, 300);
+        let run = manager.spawn_sync(&parent, "general", "go", None, dir.path(), None);
+        let result = run.await.expect("it ends");
+        assert_eq!(result.entry.report_status, expected, "{stop_reason}");
+        assert_eq!(result.response, "partial", "{stop_reason}: the text stays");
+    }
+}
+
+/// An ACP agent that answers the handshake, starts to reply and then hangs.
+const ACP_HANGING_AGENT: &str = r#"
+import sys, json
+
+def send(obj):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **obj}) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    req = json.loads(line)
+    if req["method"] == "session/prompt":
+        send({"method": "session/update", "params": {"sessionId": "s-1", "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "partial"}}}})
+    else:
+        send({"id": req["id"], "result": {"protocolVersion": 1, "sessionId": "s-1"}})
+"#;
+
+/// Waits until a turn whose agent hangs has started to reply.
+async fn reply_starts(rx: &mut tokio::sync::broadcast::Receiver<Event>) {
+    let started = async { while !matches!(rx.recv().await, Ok(Event::TextDelta { .. })) {} };
+    tokio::time::timeout(Duration::from_secs(60), started)
+        .await
+        .expect("the agent starts to reply");
+}
+
+/// The user stopped it, so it is cancelled, as a local or a remote turn is.
+#[tokio::test]
+async fn a_stopped_acp_turn_is_cancelled_and_has_not_failed() {
+    let script = write_script("rad_stopped_agent.py", ACP_HANGING_AGENT);
+    let processor = make_processor(acp_config("rad-acp-stopped", &script));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    let agent = AgentInfo::new("rad-acp-stopped", "Rad ACP Stopped");
+    let mut rx = processor.event_bus.subscribe();
+    let cancel = Arc::new(AtomicBool::new(false));
+
+    let turn = processor.process_message(&session_id, "go", &agent, Arc::clone(&cancel));
+    let stop = async {
+        reply_starts(&mut rx).await;
+        cancel.store(true, Ordering::SeqCst);
+    };
+    let (result, ()) = tokio::join!(turn, stop);
+
+    let events = drain(&mut rx);
+    assert!(!turn_failed(&events), "it has not failed: {events:?}");
+    let errors = events
+        .iter()
+        .filter(|e| matches!(e, Event::AgentError { .. }))
+        .count();
+    assert_eq!(errors, 0, "nothing is reported as an error: {events:?}");
+    let cancelled = events.iter().any(|e| {
+        matches!(
+            e,
+            Event::MessageEnd {
+                reason: FinishReason::Cancelled,
+                ..
+            }
+        )
+    });
+    assert!(cancelled, "it ends as cancelled: {events:?}");
+    result.expect("a stopped turn is no error");
+    let last = processor.last_message_end_reason(&session_id);
+    assert_eq!(last, Some(FinishReason::Cancelled));
+}
+
+/// Workflow steps and scheduled jobs read the same status.
+#[tokio::test]
+async fn a_stopped_acp_sub_agent_is_cancelled_and_not_completed() {
+    let script = write_script("rad_stopped_sub_agent.py", ACP_HANGING_AGENT);
+    let processor = Arc::new(make_processor(acp_config("general", &script)));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let parent = new_session(&processor, dir.path());
+    let bus = Arc::clone(&processor.event_bus);
+    let manager = AgentManager::new(bus, Arc::clone(&processor), 4, 300);
+
+    let mut rx = processor.event_bus.subscribe();
+    let run = manager.spawn_sync(&parent, "general", "go", None, dir.path(), None);
+    let stop = async {
+        reply_starts(&mut rx).await;
+        manager.cancel_all(&parent).await;
+    };
+    let (result, ()) = tokio::join!(run, stop);
+    let entry = result.expect("a stopped sub-agent is no error").entry;
+    assert_eq!(entry.status, TaskStatus::Cancelled);
+
+    let task = manager
+        .spawn_background(&parent, "general", "go", None, dir.path(), None)
+        .await
+        .expect("spawn");
+    reply_starts(&mut rx).await;
+    manager.cancel_agent(&task.id).await.expect("cancel");
+    let ended = async {
+        loop {
+            match rx.recv().await.expect("an event") {
+                Event::SubagentCancelled { task_id, .. } if task_id == task.id => return true,
+                Event::SubagentComplete { task_id, .. } if task_id == task.id => return false,
+                _ => {}
+            }
+        }
+    };
+    let cancelled = tokio::time::timeout(Duration::from_secs(60), ended).await;
+    assert!(cancelled.expect("it ends"), "it is not completed");
 }
 
 // ---------------------------------------------------------------------------

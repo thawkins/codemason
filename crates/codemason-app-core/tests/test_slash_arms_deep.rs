@@ -29,6 +29,7 @@ use codemason_agent::team::{
     MAX_MESSAGE_BYTES, MemberStatus, Task as TeamTask, TaskStatus as TeamTaskStatus, TeamMember,
     TeamStore,
 };
+use codemason_agent::updater::set_update_source;
 use codemason_app_core::app::App;
 use codemason_app_core::app::{ConfiguredProvider, ProviderSource};
 use codemason_app_core::status_text;
@@ -455,30 +456,64 @@ async fn team_cleanup_reports_a_persisted_member_the_cached_roster_lacks() {
     );
 }
 
+/// The longest path the system takes, with the zero that ends it.
+#[cfg(unix)]
+const PATH_MAX: usize = if cfg!(target_os = "linux") {
+    4096
+} else {
+    1024
+};
+
+/// Creates folders in `base` down to one whose path is `length` bytes long.
+#[cfg(unix)]
+fn with_path_length(base: &std::path::Path, length: usize) -> std::path::PathBuf {
+    let mut dir = base.to_path_buf();
+    loop {
+        let missing = length - dir.as_os_str().len();
+        if missing == 0 {
+            break;
+        }
+        // A name takes a slash too, so 1 must never be left over.
+        let name = if missing > 202 { 200 } else { missing - 1 };
+        dir.push("d".repeat(name));
+    }
+    std::fs::create_dir_all(&dir).expect("long path");
+    dir
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn team_cleanup_keeps_session_state_when_the_config_write_fails() {
     let (_g, _e, temp, mut app) = team_app();
     active_team_on_disk(&mut app, "unwritable").await;
-    let dir = temp.path().join(".codemason/teams/unwritable");
-    assert!(dir.is_dir());
+    assert!(temp.path().join(".codemason/teams/unwritable").is_dir());
 
     // Make the atomic rewrite impossible without disturbing the roster read that
-    // runs first: `TeamStore::update` reads `config.json` and then writes a synced
-    // temp file beside it, so a read-only team directory fails the write while
-    // the earlier load still succeeds.
+    // runs first: `TeamStore::update` reads `config.json` and then writes a temp
+    // file with a longer name beside it. In a folder whose path leaves room for
+    // the first name only, that write fails, for root too, which a read-only
+    // folder does not stop.
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
-            .expect("make the team dir read-only");
-    }
+    let dir = {
+        let project = temp.path().canonicalize().expect("project path");
+        let project = with_path_length(
+            &project,
+            PATH_MAX - 30 - "/.codemason/teams/unwritable".len(),
+        );
+        std::fs::rename(temp.path().join(".codemason"), project.join(".codemason"))
+            .expect("move the team");
+        app.cwd = project.display().to_string();
+        app.cwd_path = project.clone();
+        let dir = project.join(".codemason/teams/unwritable");
+        TeamStore::load(&dir).expect("the config can be read");
+        let temp_name = format!(".config.json.{}", uuid::Uuid::new_v4());
+        std::fs::write(dir.join(temp_name), "").expect_err("no temp file fits");
+        dir
+    };
 
     app.execute_slash_command("/team cleanup").await;
 
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let text = all_messages(&app);
         assert!(
             text.contains("was not cleaned up"),
@@ -503,10 +538,6 @@ async fn team_cleanup_keeps_session_state_when_the_config_write_fails() {
             dir.is_dir(),
             "a folder whose config could not be rewritten must be kept"
         );
-
-        // Leave the fixture removable for the tempdir's own cleanup.
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
-            .expect("restore permissions");
     }
 }
 
@@ -949,7 +980,7 @@ async fn dirs_remove_not_found_warns() {
     app.execute_slash_command("/dirs remove deny never-added-deny")
         .await;
     assert!(
-        last_message(&app).contains("was not in the project denylist"),
+        last_message(&app).contains("was not in the global denylist"),
         "text: {}",
         last_message(&app)
     );
@@ -957,7 +988,7 @@ async fn dirs_remove_not_found_warns() {
     app.execute_slash_command("/dirs remove roots never-added-root")
         .await;
     assert!(
-        last_message(&app).contains("was not in the project allowed_roots"),
+        last_message(&app).contains("was not in the global allowed_roots"),
         "text: {}",
         last_message(&app)
     );
@@ -1032,7 +1063,7 @@ async fn bash_remove_not_found_warns() {
     app.execute_slash_command("/bash remove allow zznever-added")
         .await;
     assert!(
-        last_message(&app).contains("was not in the project allowlist"),
+        last_message(&app).contains("was not in the global allowlist"),
         "text: {}",
         last_message(&app)
     );
@@ -1040,7 +1071,7 @@ async fn bash_remove_not_found_warns() {
     app.execute_slash_command("/bash remove deny zznever-added-deny")
         .await;
     assert!(
-        last_message(&app).contains("was not in the project denylist"),
+        last_message(&app).contains("was not in the global denylist"),
         "text: {}",
         last_message(&app)
     );
@@ -1414,7 +1445,9 @@ async fn gitlab_status_reports_configured_and_partial_states() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn update_install_and_check_start_background_work() {
-    let (_g, _e, _t, mut app) = isolated_app();
+    let (_g, _e, temp, mut app) = isolated_app();
+    // Not the real releases: a newer one would replace this test binary.
+    set_update_source("http://127.0.0.1:0/latest", temp.path().join("cdmn"));
 
     app.execute_slash_command("/update install").await;
     assert!(
@@ -1818,14 +1851,17 @@ async fn webapi_enable_with_an_invalid_address_logs_a_server_error() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn update_check_publishes_an_outcome() {
-    let (_g, _e, _t, mut app) = isolated_app();
+    let (_g, _e, temp, mut app) = isolated_app();
     let mut rx = app.event_bus.subscribe();
+    let url =
+        crate::test_update_command::release_server("v0.0.1", axum::http::StatusCode::OK, "").await;
+    set_update_source(&url, temp.path().join("cdmn"));
 
     app.execute_slash_command("/update").await;
     let mut outcome = None;
     for _ in 0..600 {
-        if let Ok(codemason_agent::event::Event::AgentError { error, .. }) = rx.try_recv() {
-            outcome = Some(error);
+        if let Ok(codemason_agent::event::Event::AgentNotice { message, .. }) = rx.try_recv() {
+            outcome = Some(message);
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;

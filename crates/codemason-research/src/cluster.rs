@@ -920,6 +920,43 @@ fn renumber_concept_headings(body: &str) -> String {
     out
 }
 
+/// The file that keeps a part of a concept list, in the folder of its item.
+const PARTIAL_CONCEPTS: &str = "CONCEPTS.partial.md";
+
+/// The first line of that file, by which it is known as ours.
+const PARTIAL_HEADER: &str =
+    "<!-- The reply of the model was cut off: this list is incomplete. -->";
+
+/// Keep a concept extraction response that was cut off as `CONCEPTS.partial.md`
+/// in the research item folder. `CONCEPTS.md` is not touched: a part must not
+/// pass for the whole list, nor replace one.
+///
+/// # Arguments
+///
+/// * `research_root` - the research root.
+/// * `name` - the research item.
+/// * `content` - the part that came.
+///
+/// # Returns
+///
+/// What to tell the user: that the run has failed, and where the part is.
+pub async fn keep_partial_concepts(
+    research_root: &Path,
+    name: &ResearchName,
+    content: &str,
+) -> String {
+    const FAILED: &str = "the reply of the model was cut off, so `CONCEPTS.md` was not written";
+    if content.trim().is_empty() {
+        return FAILED.to_string();
+    }
+    let path = ResearchIo::item_dir(research_root, name).join(PARTIAL_CONCEPTS);
+    let text = format!("{PARTIAL_HEADER}\n\n{}\n", content.trim());
+    match ResearchIo::atomic_write(&path, &text).await {
+        Ok(()) => format!("{FAILED}; the part that came is in `{}`", path.display()),
+        Err(e) => format!("{FAILED}, and the part that came could not be kept: {e}"),
+    }
+}
+
 /// Write the LLM-generated concept extraction response as `CONCEPTS.md` in the
 /// research item folder (FR-007).
 ///
@@ -931,7 +968,8 @@ fn renumber_concept_headings(body: &str) -> String {
 /// The caller is responsible for the overwrite guard (FR-008); this function
 /// will overwrite an existing `CONCEPTS.md` if one is present. Writes are
 /// performed atomically via [`ResearchIo::atomic_write`] so readers never see
-/// a partially written file (NFR-002).
+/// a partially written file (NFR-002). The part of an earlier list
+/// ([`keep_partial_concepts`]) is of no use any more and is removed.
 ///
 /// # Errors
 ///
@@ -970,7 +1008,25 @@ pub async fn write_concepts_md(
     };
     let formatted = format_concepts_md_with_sources(content, &sources);
     ResearchIo::atomic_write(&path, &formatted).await?;
+    remove_partial_concepts(research_root, name).await;
     Ok(path)
+}
+
+/// Remove what [`keep_partial_concepts`] has kept. A file without its first line is
+/// not ours and stays. The complete list is written, so a failure is only logged.
+async fn remove_partial_concepts(research_root: &Path, name: &ResearchName) {
+    let path = ResearchIo::item_dir(research_root, name).join(PARTIAL_CONCEPTS);
+    let is_ours = match tokio::fs::read_to_string(&path).await {
+        Ok(text) => text.starts_with(PARTIAL_HEADER),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "partial concept list not read");
+            false
+        }
+    };
+    if is_ours && let Err(e) = tokio::fs::remove_file(&path).await {
+        tracing::warn!(path = %path.display(), error = %e, "partial concept list not removed");
+    }
 }
 
 #[cfg(test)]

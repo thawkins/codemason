@@ -260,7 +260,8 @@ fn verdict_label(decision: &PermissionAction) -> &'static str {
 /// Sends a single no-tools completion through `client` and drains the streamed
 /// text within `timeout_secs`. Any provider error, stream stall, empty response,
 /// or unparseable output yields a fail-safe `ask` verdict so the caller falls
-/// back to the standard permission flow.
+/// back to the standard permission flow. So does an answer that was cut off,
+/// unless it denies the action: what is missing may be the reason against it.
 pub async fn analyze_tool_action(
     client: &Arc<dyn LlmClient>,
     model_id: &str,
@@ -274,21 +275,31 @@ pub async fn analyze_tool_action(
     let call = async {
         let mut stream = client.chat(request).await?;
         let mut raw = String::new();
+        let mut cut = None;
         while let Some(event) = stream.next().await {
             match event {
                 StreamEvent::TextDelta { text } => raw.push_str(&text),
                 StreamEvent::Error { message } => {
                     anyhow::bail!("analyzer provider error: {message}");
                 }
-                StreamEvent::Finish { .. } => break,
+                StreamEvent::Finish { reason } => {
+                    cut = reason.cut_off().is_some().then_some(reason);
+                    break;
+                }
                 _ => {}
             }
         }
-        Ok::<String, anyhow::Error>(raw)
+        let verdict = parse_verdict(&raw);
+        if let Some(reason) = cut
+            && verdict.decision != PermissionAction::Deny
+        {
+            anyhow::bail!("the answer was cut off ({reason})");
+        }
+        Ok(verdict)
     };
 
     match tokio::time::timeout(budget, call).await {
-        Ok(Ok(raw)) => parse_verdict(&raw),
+        Ok(Ok(verdict)) => verdict,
         Ok(Err(e)) => SecurityVerdict::fail_safe(format!("{e:#}")),
         Err(_) => SecurityVerdict::fail_safe(format!("timed out after {timeout_secs}s")),
     }
