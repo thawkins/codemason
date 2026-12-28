@@ -2114,10 +2114,13 @@ request. So a compaction cannot help when they, or the request that the last
 compaction left, leave less than 5 % of the window free under the limit, or when
 the summary was cut off. The next automatic one then waits until the request has
 grown by 20 % of the window, but at most up to the limit that applies when
-`threshold` is null, unless the request is over that one too. The kept tail is
-at most half of the room that the limit (or, where they are over it, the limit
-for a null `threshold`) leaves beside the system prompt and the tool
-definitions, and never more than `keep.tokens`.
+`threshold` is null, unless the request is over that one too; after a cut off
+summary it waits at most up to 98 % of the window. The kept tail, measured as it
+is sent, takes at most half of the room that the limit leaves beside the system
+prompt and the tool definitions, leaves 5 % of the window and the length of the
+summary free, and is never more than `keep.tokens`. Where the system prompt and
+the tool definitions alone make the next compaction wait, the limit for a null
+`threshold` takes the place of the limit here.
 
 This applies to an explicit `threshold` as well. With the built-in tools, a
 window of 128,000 tokens is over the default limit from the start. `/compact` and

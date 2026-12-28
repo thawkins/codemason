@@ -52,7 +52,8 @@
   at least 5 % of the window below it, the next one waits until the request has grown by
   20 % of the window.
 - A compaction keeps fewer of the latest messages where `compaction.keep.tokens` does not
-  fit under the limit, such as about 14,000 tokens of a window of 200,000.
+  fit under the limit, such as about 14,000 tokens of a window of 200,000. Tool results and
+  pictures count there with the size that they have in a request.
 - The `Workflow` tab stays in the main window when you move a workflow out, and is empty
   for the next one. `Alt+2` (`Cmd+2` on macOS) always goes to that tab, and no longer to a
   window. `Bring All Tabs Back` brings back one workflow, if the tab is empty.

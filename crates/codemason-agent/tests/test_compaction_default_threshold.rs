@@ -21,7 +21,9 @@ use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_agent::tool::{Tool, ToolContext, ToolOutput, create_default_registry};
 use codemason_config::{Capabilities, Config, Cost};
-use codemason_types::message::Message;
+use codemason_types::message::{
+    ImageData, Message, MessagePart, Role, ToolCallState, ToolCallStatus,
+};
 use futures::stream;
 
 #[path = "support/processor_fixture.rs"]
@@ -35,6 +37,8 @@ struct Model {
     sizes: Arc<Mutex<Vec<usize>>>,
     /// What it reports, in percent of the local estimate.
     count_percent: Arc<AtomicUsize>,
+    /// Whether its summaries are cut off.
+    cuts_summaries: Arc<AtomicBool>,
 }
 
 #[async_trait::async_trait]
@@ -45,9 +49,11 @@ impl LlmClient for Model {
     ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
         let percent = self.count_percent.load(Ordering::SeqCst);
         let size = estimate_chat_request_tokens(&request) * percent / 100;
-        if !request.tools.is_empty() {
+        let summary = request.tools.is_empty();
+        if !summary {
             self.sizes.lock().expect("sizes").push(size);
         }
+        let cut = summary && self.cuts_summaries.load(Ordering::SeqCst);
         Ok(Box::pin(stream::iter(vec![
             StreamEvent::TextDelta {
                 text: "All is well.".to_string(),
@@ -57,7 +63,11 @@ impl LlmClient for Model {
                 output_tokens: 5,
             },
             StreamEvent::Finish {
-                reason: LlmFinishReason::Stop,
+                reason: if cut {
+                    LlmFinishReason::Length
+                } else {
+                    LlmFinishReason::Stop
+                },
             },
         ])))
     }
@@ -114,7 +124,7 @@ struct Rig {
     events: tokio::sync::broadcast::Receiver<Event>,
     session: String,
     agent: AgentInfo,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Rig {
@@ -127,6 +137,7 @@ impl Rig {
             window,
             sizes: Arc::default(),
             count_percent: Arc::new(AtomicUsize::new(100)),
+            cuts_summaries: Arc::default(),
         };
         let mut providers = ProviderRegistry::new();
         providers.register(Box::new(model.clone()));
@@ -157,7 +168,7 @@ impl Rig {
             events: bus.subscribe(),
             session: session.id,
             agent,
-            _dir: dir,
+            dir,
         }
     }
 
@@ -173,6 +184,44 @@ impl Rig {
                 storage.create_message(&message).expect("seed");
             }
         }
+    }
+
+    /// Stores `count` tool calls with results of 12,000 characters, about 3,000
+    /// tokens, which is the most that a request carries in full.
+    fn call_tools(&self, count: usize) {
+        for call in 0..count {
+            let part = MessagePart::ToolCall {
+                tool: "Read".to_string(),
+                call_id: format!("call-{call}"),
+                state: Box::new(ToolCallState {
+                    status: ToolCallStatus::Completed,
+                    input: serde_json::json!({ "path": "notes.txt" }),
+                    output: Some("x".repeat(12_000).into()),
+                    error: None,
+                    duration_ms: None,
+                }),
+            };
+            self.store(Role::Assistant, part);
+        }
+    }
+
+    /// Stores `count` messages with a picture, which costs about 1,000 tokens.
+    fn show_pictures(&self, count: usize) {
+        let path = self.dir.path().join("picture.png");
+        std::fs::write(&path, b"png").expect("picture");
+        for _ in 0..count {
+            let image = ImageData {
+                mime_type: "image/png".to_string(),
+                path: path.clone(),
+            };
+            self.store(Role::User, MessagePart::Image(Box::new(image)));
+        }
+    }
+
+    fn store(&self, role: Role, part: MessagePart) {
+        let message = Message::new(&self.session, role, vec![part]);
+        let storage = self.processor.session_manager.storage();
+        storage.create_message(&message).expect("seed");
     }
 
     /// Makes the system prompt longer, as project instructions do.
@@ -443,4 +492,88 @@ async fn the_fixed_part_is_the_one_of_the_request_that_was_sent() {
         let fixed = state.lock().expect("state").fixed_tokens();
         assert!((50_000..size).contains(&fixed), "auto {auto}: {fixed}");
     }
+}
+
+/// What is kept is measured as it is sent: a tool result in full, not as the
+/// summary shows it, and a picture at the cost of its pixels.
+#[tokio::test]
+async fn a_tail_of_tool_results_or_pictures_fits_under_the_limit() {
+    for pictures in [false, true] {
+        let mut rig = Rig::new(200_000);
+        if pictures {
+            rig.show_pictures(60);
+        } else {
+            rig.call_tools(30);
+        }
+        let mut compactions = [0; 4];
+        for turn in &mut compactions {
+            let size;
+            (*turn, size) = rig.turn().await;
+            assert!(size < 80_000, "pictures {pictures}: {size}");
+        }
+        assert_eq!(compactions, [1, 0, 0, 0], "pictures {pictures}");
+    }
+}
+
+/// The user's 40 % hold for each compaction, not only for the first: 52,000 and
+/// 60,000 tokens of system prompt and tools leave room for a conversation.
+#[tokio::test]
+async fn the_second_compaction_on_200k_comes_near_the_limit_too() {
+    for (longer, tools) in [(0, true), (0, false), (8_000, false)] {
+        let mut rig = Rig::new(200_000).with_longer_prompt(longer);
+        let mut before = 0;
+        let mut at = Vec::new();
+        while at.len() < 3 {
+            if tools {
+                rig.call_tools(1);
+            } else {
+                rig.converse(2_000);
+            }
+            let (compactions, size) = rig.turn().await;
+            if compactions > 0 {
+                at.push(before);
+            }
+            before = size;
+            assert!(size < 90_000, "{longer}, {tools}: {size} after {at:?}");
+        }
+        for size in at {
+            assert!(
+                (74_000..=80_000).contains(&size),
+                "{longer}, {tools}: {size}"
+            );
+        }
+    }
+}
+
+/// A summary that was cut off in a window that is nearly full is tried again
+/// before nothing fits any more.
+#[tokio::test]
+async fn a_cut_off_summary_is_tried_again_before_the_window_is_full() {
+    let mut rig = Rig::new(200_000);
+    rig.model.cuts_summaries.store(true, Ordering::SeqCst);
+    rig.converse(130_000);
+    let (compactions, size) = rig.turn().await;
+    assert!((181_000..186_000).contains(&size), "{size}");
+    assert_eq!(compactions, 1);
+
+    rig.converse(6_000);
+    assert_eq!(rig.turn().await.0, 0, "not at each turn");
+
+    rig.converse(8_000);
+    let (compactions, size) = rig.turn().await;
+    assert!((196_000..200_000).contains(&size), "{size}");
+    assert_eq!(compactions, 1);
+}
+
+/// Where the system prompt and the tools are over the limit from the start, the
+/// next compaction waits for 20 % of the window, also when tool results are kept.
+#[tokio::test]
+async fn kept_tool_results_do_not_count_as_growth() {
+    let mut rig = Rig::new(128_000);
+    let mut compactions = Vec::new();
+    for calls in [20, 5, 5] {
+        rig.call_tools(calls);
+        compactions.push(rig.turn().await.0);
+    }
+    assert_eq!(compactions, [1, 0, 1], "15,000 tokens more, then 30,000");
 }

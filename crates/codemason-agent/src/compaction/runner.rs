@@ -43,7 +43,8 @@ use codemason_types::message::{Message, MessagePart, Role};
 use codemason_types::strutil::floor_char_boundary;
 
 use crate::compaction::{
-    build_prompt, estimate_text_tokens, publish_compaction_started, serialize_message,
+    build_prompt, estimate_history_message_tokens, estimate_text_tokens,
+    publish_compaction_started, serialize_message,
 };
 use crate::llm::LlmClient;
 
@@ -120,7 +121,7 @@ pub struct SelectedSplit {
     pub head_messages: Vec<Message>,
     /// Messages to keep verbatim (recent tail), in original order.
     pub recent_messages: Vec<Message>,
-    /// Estimated token cost of the serialised recent tail.
+    /// Estimated token cost of the recent tail in a request.
     pub recent_tokens: usize,
     /// Pre-serialised transcript of the head messages, joined with blank lines.
     /// Reused by [`compact`] to avoid re-serialising the head.
@@ -154,10 +155,11 @@ pub struct CompactionOutcome {
 /// Select the verbatim recent tail to preserve after compaction.
 ///
 /// Walks the non-compaction messages in reverse, accumulating the estimated
-/// token cost of each serialised message until the `keep_tokens` budget is
-/// exhausted. At least the last message is always kept verbatim so the active
-/// turn is never dropped. Compaction messages in the input are dropped (their
-/// summary is passed separately via `previous_summary` to [`compact`]).
+/// token cost of each message in a request until the `keep_tokens` budget is
+/// exhausted. That is more than the transcript shows of it, where tool outputs
+/// are cut short. At least the last message is always kept verbatim so the
+/// active turn is never dropped. Compaction messages in the input are dropped
+/// (their summary is passed separately via `previous_summary` to [`compact`]).
 ///
 /// # Arguments
 ///
@@ -188,7 +190,7 @@ pub fn select(
         if serialized.is_empty() {
             continue;
         }
-        let cost = estimate_text_tokens(&serialized);
+        let cost = estimate_history_message_tokens(m);
         conv.push((i, cost, serialized));
     }
 
@@ -520,7 +522,6 @@ pub async fn compact(
         .iter()
         .filter(|m| m.role != Role::Compaction)
         .count();
-    let tool_max = config.tool_output_max_chars();
 
     // 1. Select verbatim recent tail + head to summarise. `select` consumes the
     //    history, moving the retained messages instead of cloning them
@@ -684,7 +685,7 @@ pub async fn compact(
     let original_tokens = split.original_tokens;
     let compressed_tokens: usize = new_messages
         .iter()
-        .map(|m| estimate_text_tokens(&serialize_message(m, tool_max)))
+        .map(estimate_history_message_tokens)
         .sum();
     let did_compress = compressed_tokens < original_tokens;
     let compression_ratio = if compressed_tokens == 0 {

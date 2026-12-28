@@ -223,6 +223,8 @@ struct CompactedRequest {
     tokens: usize,
     /// The context window it was made for, `0` until the first request goes out.
     context_window: usize,
+    /// Whether the compaction failed because its summary was cut off.
+    cut_off: bool,
 }
 
 impl SessionState {
@@ -352,12 +354,14 @@ impl SessionState {
         self.compacted = Some(CompactedRequest {
             tokens: history_tokens,
             context_window: 0,
+            cut_off: false,
         });
     }
 
     /// Record an automatic compaction that failed because its summary was cut
     /// off. Another try would end the same way, so it counts as one that could
-    /// not make the request smaller.
+    /// not make the request smaller, but is made before the window is full
+    /// ([`crate::compaction::estimator::CUT_OFF_HOLD_MAX_FRACTION`]).
     ///
     /// # Arguments
     ///
@@ -367,6 +371,7 @@ impl SessionState {
         self.compacted = Some(CompactedRequest {
             tokens: request_tokens,
             context_window,
+            cut_off: true,
         });
     }
 
@@ -417,6 +422,15 @@ impl SessionState {
             self.fixed_tokens,
             compacted.map(|c| c.tokens),
         )
+        .map(|size| {
+            if compacted.is_some_and(|c| c.cut_off) {
+                let latest =
+                    context_window as f64 * crate::compaction::estimator::CUT_OFF_HOLD_MAX_FRACTION;
+                size.min(latest as usize)
+            } else {
+                size
+            }
+        })
         .is_some_and(|size| current_tokens <= size as u64)
     }
 

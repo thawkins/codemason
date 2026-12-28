@@ -8,11 +8,14 @@
 
 use codemason_config::compaction::CompactionConfig;
 use codemason_types::llm::{ChatContent, ChatMessage, ContentPart, ToolDefinition};
+use codemason_types::message::{
+    ImageData, Message, MessagePart, Role, ToolCallState, ToolCallStatus,
+};
 
 use crate::compaction::estimator::{
     IMAGE_TOKEN_ESTIMATE, compaction_hold, compaction_threshold, effective_request_tokens,
-    estimate_message_tokens, estimate_request_tokens, estimate_text_tokens, evaluate_trigger,
-    fit_keep_to_limit,
+    estimate_history_message_tokens, estimate_message_tokens, estimate_request_tokens,
+    estimate_text_tokens, evaluate_trigger, fit_keep_to_limit,
 };
 
 fn user_msg(text: &str) -> ChatMessage {
@@ -835,7 +838,70 @@ fn test_fit_keep_to_limit_halves_the_room_under_the_limit() {
     assert_eq!(kept(1_000_000, FIXED, 0.2), 174_000);
     assert_eq!(kept(1_000_000, 0, 0.2), 200_000);
     assert_eq!(kept(128_000, FIXED, 0.2), 25_600);
+    // With 60,000 it is the 5 % of the window and the summary that must fit.
+    assert_eq!(kept(200_000, 60_000, 0.2), 8_500, "20,000 - 10,000 - 1,500");
+    // A few tokens more do not change much where the wait applies anyway.
+    assert_eq!(kept(128_000, 50_000, 0.2), 25_600);
     // Over the limit: half of what the buffer limit of 115,200 leaves.
     assert_eq!(kept(128_000, 88_000, 0.2), 13_600);
     assert_eq!(kept(32_000, FIXED, 0.2), 6_400, "over both");
+}
+
+/// The size of a stored message is that of the chat messages it is sent as.
+#[tokio::test]
+async fn test_estimate_history_message_tokens_is_the_size_that_is_sent() {
+    let call = |input, output: Option<String>| MessagePart::ToolCall {
+        tool: "Read".to_string(),
+        call_id: "call-1".to_string(),
+        state: Box::new(ToolCallState {
+            status: ToolCallStatus::Completed,
+            input,
+            output: output.map(Into::into),
+            error: None,
+            duration_ms: None,
+        }),
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/compaction-estimator");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("picture.png");
+    std::fs::write(&path, b"png").expect("picture");
+    let image = ImageData {
+        mime_type: "image/png".to_string(),
+        path,
+    };
+    let text = |text: &str| MessagePart::Text {
+        text: text.to_string(),
+    };
+    for (role, parts, at_least) in [
+        (Role::User, vec![text(&"a".repeat(400))], 100),
+        (Role::Compaction, vec![text("summary")], 1),
+        (
+            Role::User,
+            vec![text("see"), MessagePart::Image(Box::new(image))],
+            IMAGE_TOKEN_ESTIMATE,
+        ),
+        (
+            Role::Assistant,
+            vec![
+                text("reading"),
+                call(serde_json::json!({ "path": "a" }), Some("x".repeat(12_000))),
+                call(serde_json::Value::Null, None),
+            ],
+            3_000,
+        ),
+    ] {
+        let message = Message::new("s", role, parts);
+        let sent =
+            crate::session::history::history_to_chat_messages(std::slice::from_ref(&message)).await;
+        let expected: usize = sent.iter().map(estimate_message_tokens).sum();
+        assert!(expected >= at_least, "{expected}");
+        assert_eq!(estimate_history_message_tokens(&message), expected);
+    }
+
+    // A longer result is cut when it is sent; the note in it is a rough size.
+    let long = call(serde_json::json!({}), Some("x".repeat(200_000)));
+    let long = Message::new("s", Role::Assistant, vec![long]);
+    let size = estimate_history_message_tokens(&long);
+    assert!((3_000..4_500).contains(&size), "{size}");
 }

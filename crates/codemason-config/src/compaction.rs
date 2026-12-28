@@ -166,8 +166,10 @@ pub struct KeepConfig {
     /// Fraction of the context window reserved verbatim for recent turns
     /// (0.0-1.0). Default: `0.20` (20 %). Less is kept where that does not fit:
     /// at most half of what the limit leaves beside the system prompt and the
-    /// tool definitions. Where these are over the limit, the one that applies
-    /// when `threshold` is `None` counts.
+    /// tool definitions, and so much that 5 % of the window stays free beside
+    /// the summary. Where the system prompt and the tool definitions leave less
+    /// than that themselves, the limit that applies when `threshold` is `None`
+    /// counts. Tool outputs and images count as they are sent.
     pub tokens: Option<f64>,
 }
 

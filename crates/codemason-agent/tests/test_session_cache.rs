@@ -143,3 +143,19 @@ fn test_session_state_assumes_the_fixed_part_only_until_it_is_measured() {
     state.assume_fixed_tokens(60_000);
     assert_eq!(state.fixed_tokens(), 50_000);
 }
+
+/// The wait after a summary that was cut off ends before the window is full.
+#[test]
+fn test_session_state_tries_a_cut_off_summary_again_before_the_window_is_full() {
+    let config = CompactionConfig::default();
+    let mut state = SessionState::new("test-session");
+    state.note_request(200_000, 50_000);
+    state.note_cut_off_compaction(200_000, 182_000);
+    assert!(state.holds_compaction(&config, 200_000, 196_000));
+    assert!(!state.holds_compaction(&config, 200_000, 196_001));
+
+    // A compaction that ran and left as much is no use before it has grown.
+    state.note_compaction(132_000);
+    state.note_request(200_000, 50_000);
+    assert!(state.holds_compaction(&config, 200_000, 199_000));
+}
