@@ -546,6 +546,23 @@ fn results_are_in_sight_with_a_long_prompt() {
     }
 }
 
+/// The count of agent starts is on the row of the title where it fits. Else it
+/// takes a row, by which the results move out of a low pane.
+#[test]
+fn agent_starts_are_beside_the_title_if_they_fit() {
+    let mut rig = dry_run_of(&short());
+    for (width, is_beside) in [(1600.0, true), (500.0, true), (440.0, false)] {
+        rig.harness.set_size(vec2(width, 900.0));
+        rig.harness.run_steps(20);
+        let title = rig.harness.get_by_label(DRY_RUN_TITLE).rect();
+        let starts = format!("{AGENT_STARTS}: 1 of 50");
+        let starts = rig.harness.get_by_label(&starts).rect();
+        assert_eq!(starts.left() > title.right(), is_beside, "{width}");
+        assert_eq!(starts.top() > title.bottom(), !is_beside, "{width}");
+        assert!(starts.right() < width, "{width}: {starts}");
+    }
+}
+
 #[test]
 fn a_narrow_pane_stacks_its_parts() {
     let mut rig = dry_run_of(&short());

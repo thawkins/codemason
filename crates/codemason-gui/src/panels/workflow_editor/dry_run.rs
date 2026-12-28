@@ -89,6 +89,10 @@ const TEXT_HEIGHT: f32 = 240.0;
 /// The height of a field for an input with several lines.
 const AREA_HEIGHT: f32 = 96.0;
 
+/// The least width of the pane at which the title has room for the count of agent
+/// starts beside it.
+const TITLE_ROW: f32 = 440.0;
+
 /// Draw the open dry run, filling `ui`.
 ///
 /// # Arguments
@@ -198,7 +202,9 @@ impl Pane<'_> {
         // Only warnings are left: a workflow with errors has no dry run.
         let warnings = count(self.document.issues().iter());
         facts.extend(warnings.map(|(severity, text)| (severity_icon(severity), text)));
-        if ui.available_width() < WIDE {
+        // A row less, so that the results are higher up in a low pane.
+        let least = if facts.len() == 1 { TITLE_ROW } else { WIDE };
+        if ui.available_width() < least {
             notice(ui, palette, Icon::Info, DRY_RUN_TITLE);
             for (icon, text) in &facts {
                 icon_line(ui, palette, *icon, text, Weight::Regular);
