@@ -542,7 +542,8 @@ async fn no_dispatch_when_local_and_unbound() {
 // ---------------------------------------------------------------------------
 
 /// Whether `events` say of the turn that they end that it failed: once, and
-/// right before the `MessageEnd` with the same message id.
+/// right before the `MessageEnd` with the same message id. Only the error of the
+/// turn can stand between them.
 fn turn_failed(events: &[Event]) -> bool {
     let ends: Vec<usize> = (0..events.len())
         .filter(|&i| matches!(events[i], Event::MessageEnd { .. }))
@@ -559,8 +560,10 @@ fn turn_failed(events: &[Event]) -> bool {
     let Event::MessageEnd { message_id, .. } = &events[ends[0]] else {
         unreachable!("filtered above");
     };
+    let last = ends[0] - 1;
+    let at = last - usize::from(matches!(events[last], Event::AgentError { .. }));
     assert!(
-        matches!(&events[ends[0] - 1], Event::TurnFailed { message_id: id, .. } if id == message_id),
+        matches!(&events[at], Event::TurnFailed { message_id: id, .. } if id == message_id),
         "right before its end: {events:?}"
     );
     true
@@ -580,18 +583,27 @@ async fn events_of_turn(config: CodemasonConfig, agent: AgentInfo) -> Vec<Event>
     drain(&mut rx)
 }
 
+/// [`turn_failed`], with the error of the turn between that and its end.
+fn failed_with_its_error(events: &[Event]) -> bool {
+    turn_failed(events)
+        && matches!(
+            events,
+            [.., Event::AgentError { .. }, Event::MessageEnd { .. }]
+        )
+}
+
 #[tokio::test]
 async fn every_failed_dispatch_says_that_the_turn_failed() {
     let general = || AgentInfo::new("general", "General");
     // No model: the client of a local turn cannot be made.
     let events = events_of_turn(CodemasonConfig::default(), general()).await;
-    assert!(turn_failed(&events), "client");
+    assert!(failed_with_its_error(&events), "client: {events:?}");
     let events = events_of_turn(remote_config(&uid(), &dead_url()), general()).await;
-    assert!(turn_failed(&events), "remote");
+    assert!(failed_with_its_error(&events), "remote: {events:?}");
     let script = write_script("rad_fail_agent.py", "import sys\nsys.exit(7)\n");
     let agent = AgentInfo::new("rad-acp-fail", "Rad ACP");
     let events = events_of_turn(acp_config("rad-acp-fail", &script), agent).await;
-    assert!(turn_failed(&events), "ACP");
+    assert!(failed_with_its_error(&events), "ACP: {events:?}");
 }
 
 /// The relay itself works; it is the server's own turn that fails.
