@@ -23,15 +23,14 @@
 //! shell sends no keys to the App.
 //!
 //! Dependencies: `codemason-app-core` (the App, its roots snapshot and root
-//! checks), `codemason-config` (whether there is a `--config` file), `egui`, and this crate's Material components and palette.
+//! checks), `egui`, and this crate's Material components and palette.
 
 use std::collections::HashMap;
 
 use codemason_app_core::app::{App, DirsSettings, RootTest};
-use codemason_config::Config;
 use egui::Id;
 
-use crate::dialogs::{body_height, material_hint, material_modal_closable};
+use crate::dialogs::{body_height, material_hint, material_modal_closable, saved_in};
 use crate::material::button::{ButtonKind, button};
 use crate::material::card::{CardKind, card_frame};
 use crate::material::dialog::{dialog_actions, dialog_error};
@@ -79,14 +78,6 @@ struct State {
     tested: HashMap<String, RootTest>,
     /// What the last read or add refused with, shown above the cards.
     error: Option<String>,
-}
-
-/// The file that the roots are saved in, as the dialog names it.
-fn saved_in() -> String {
-    Config::config_write_target().map_or_else(
-        || "the user-global codemason.json".to_string(),
-        |file| format!("the --config file {}", file.display()),
-    )
 }
 
 /// The egui memory slot of the dialog's state; present while it is open.
