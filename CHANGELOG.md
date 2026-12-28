@@ -126,9 +126,6 @@
   every task that was left and then reported the spec as implemented, with no work done.
   The run now stays at its task until you go on. The HTTP event stream has a new
   `turn_failed` event before the `agent_error` and the `message_end` of such a turn.
-- When a turn that a web client sent to an open session failed, the queue could send two
-  entries at once on a busy computer, and Stop did not reach the turn that ran. The next
-  entry now waits for the end of the failed turn.
 - The reply of a trigger's run that is shown in the chat (`promote_to_chat`) is not lost when
   the run ends at once, as it does when its model is not available. The chat then said that
   the result was no longer available. The run now has its reader before it starts.
@@ -216,8 +213,8 @@
   ended. Queued messages wait for it and Stop reaches it. If an error ended the first turn,
   the session names the `/spec update` that is left to do.
 - When the model request of a message that a client of the web API sent to an open session
-  fails, two queued messages no longer run at the same time, and Stop reaches the one that
-  was sent.
+  fails, two queued messages no longer run at the same time, also on a busy computer, and
+  Stop reaches the one that was sent.
 - `Next` in the queue menu no longer stops a running `/spec impl` turn when only Auto-fix
   wake-ups are queued. The turn goes on and the status bar says why.
 - Stopping a turn of an external ACP agent ends it as cancelled, like any other turn, and
