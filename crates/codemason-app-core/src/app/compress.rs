@@ -19,6 +19,7 @@ use std::sync::atomic::AtomicBool;
 
 use futures::FutureExt;
 
+use codemason_agent::workflow::desk::drop_notes;
 use codemason_agent::{
     agent::ModelRef,
     compaction::CompactionOutcome,
@@ -201,13 +202,14 @@ impl App {
     /// Replace the in-memory session history with the compacted form
     /// (`[compaction_message, ...recent]`). Storage was already replaced by
     /// [`SessionProcessor::compact_session`]; this only mirrors it into the UI.
-    pub(crate) fn apply_compaction_messages(&mut self, new_messages: Vec<Message>) {
+    pub(crate) fn apply_compaction_messages(&mut self, mut new_messages: Vec<Message>) {
         if new_messages.is_empty() {
             return;
         }
         let summary_present = new_messages
             .iter()
             .any(|m| m.role == Role::Compaction || m.role == Role::Assistant);
+        new_messages.iter_mut().for_each(drop_notes);
         self.session.messages = new_messages;
         // Structural change: the cache must be rebuilt from scratch because
         // the whole timeline was replaced by the summary message.  Resetting

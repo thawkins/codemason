@@ -592,7 +592,8 @@ impl App {
     /// `codemason - <workflow>`: the open file, with `*` for unsaved changes, or the
     /// workflow of the run, whichever side is shown, or `Workflow` when nothing is
     /// open. `(answer needed)` follows while the workflow asks something, or shows a run
-    /// that waits for an approval.
+    /// that waits for an approval, and else `(proposal waiting)` while an agent's
+    /// changes to the open file wait for the person.
     ///
     /// A run that is not read yet has its name from the list of runs. One that is
     /// not listed either is `Workflow` until it is read.
@@ -620,6 +621,8 @@ impl App {
         }
         if editor.question.is_some() || workflow.shows_waiting_run() {
             title.push_str(" (answer needed)");
+        } else if editor.proposal_number().is_some() {
+            title.push_str(" (proposal waiting)");
         }
         title
     }
@@ -692,6 +695,14 @@ impl App {
         std::iter::once(current).chain(windows.parked.iter().map(Parked::as_any))
     }
 
+    /// The editors of [`Self::every_workflow`], to change one of them.
+    pub(super) fn every_workflow_editor_mut(
+        &mut self,
+    ) -> impl Iterator<Item = &mut WorkflowEditor> {
+        let parked = self.workflow_windows.parked.iter_mut();
+        std::iter::once(&mut *self.workflow_editor).chain(parked.map(|it| &mut *it.editor))
+    }
+
     /// [`Self::every_workflow`], and those that only wait for their work.
     fn every_workflow_and_leaving(&self) -> impl Iterator<Item = AnyWorkflow<'_>> {
         let leaving = self.workflow_windows.leaving.iter();
@@ -712,7 +723,10 @@ impl App {
     /// Each one is entered for it, so that its result finds the folder and session
     /// that it was made for. That also notes the id of a session that was stored
     /// since ([`Self::note_home_session_ids`]).
+    ///
+    /// It also reads the requests of the agents' tools, in case their event was lost.
     pub(super) async fn poll_workflows(&mut self) {
+        self.answer_workflow_desk();
         self.poll_workflow_editor().await;
         self.poll_workflow_action().await;
         self.refresh_workflow_pane();
@@ -747,12 +761,14 @@ impl App {
                 leaving.editor.log_unseen();
             }
         }
+        self.end_left_workflow_proposals();
         self.go_on_with_quit();
     }
 
     /// Whether the housekeeping pass has something to do for a workflow.
     pub(super) fn workflows_pending(&self) -> bool {
         !self.workflow_windows.leaving.is_empty()
+            || self.workflow_drafting_pending()
             || self
                 .every_workflow()
                 .any(|it| it.is_pending(&self.folder_of(it.home)))

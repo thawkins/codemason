@@ -1,21 +1,27 @@
 //! Workflows that an agent hands to the editor ([`WorkflowDesk`]).
 //!
 //! An agent's tool runs outside the thread that owns the [`App`]. The app's desk
-//! looks files up and checks the draft in the tool's task, sends a [`Request`], and
+//! looks files up and checks the draft, or the result of the changes to an open
+//! workflow, in the tool's task, sends a [`Request`], and
 //! publishes [`Event::WorkflowDeskCalled`], which wakes the app also when its window
 //! is idle or minimized. [`App::answer_workflow_desk`] then only compares and adopts.
 //! A request is carried out only by who claims it ([`Claim`]), so one that the tool
 //! has given up is not carried out later.
 //!
 //! A draft opens in an empty main tab, unsaved, or waits until the person opens it in
-//! a window. Whenever it is in doubt it waits. Nothing here saves, runs or asks
-//! anything, takes the keyboard or brings a tab to the front, except the functions
-//! for a person's press on a [`WorkflowCard`].
+//! a window. Whenever it is in doubt it waits. Changes wait in the document, so they
+//! end with it: [`App::end_left_workflow_proposals`] finds that out, however the
+//! document was left. What the person decided goes to the agent with the next message
+//! that they type in its session ([`App::take_workflow_decisions`]).
+//!
+//! Nothing here saves, runs or asks anything, takes the keyboard or brings a tab to
+//! the front, except the functions for a person's press on a [`WorkflowCard`]. Only
+//! such a press accepts or refuses changes, too.
 //!
 //! Dependencies: `codemason_agent::workflow::desk` (the interface of the tools),
 //! `workflow_editor.rs` and `workflow_windows.rs`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -25,7 +31,7 @@ use codemason_agent::event::Event;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::tool::workflow_draft::register_workflow_tools;
 use codemason_agent::workflow::desk::{
-    Asker, DeskError, DeskView, MAX_TEXT, OpenWorkflow, WorkflowDesk,
+    Asker, DeskError, DeskView, MAX_TEXT, OpenWorkflow, ProposalState, WorkflowDesk, note, revision,
 };
 use codemason_agent::workflow::{Scope, WorkflowFile, WorkflowService};
 use codemason_storage::SessionKind;
@@ -33,11 +39,12 @@ use codemason_workflow::{Change, Issue, Severity, Workflow};
 use tokio::sync::{mpsc, oneshot};
 
 use super::App;
+use super::helpers::short_session_id;
 use super::session_origin::SessionOrigin;
 use super::session_view::SessionView;
 use super::workflow_editor::{WorkflowEditor, one_spelling, path_of};
 use super::workflow_pane::blocking;
-use crate::workflow_editor::Document;
+use crate::workflow_editor::{CheckedProposal, Document, NOTHING_PROPOSED};
 
 /// How long a tool waits for the app.
 const WAIT: Duration = Duration::from_secs(10);
@@ -99,6 +106,11 @@ pub(super) struct WorkflowDrafting {
     requests: Option<mpsc::UnboundedReceiver<Request>>,
     /// The drafts that are not open yet, one per session.
     waiting: Vec<WaitingDraft>,
+    /// The proposals that wait for the person, each in an open document.
+    proposals: Vec<WaitingProposal>,
+    /// What the person decided and the agent has not heard of, in order: the session,
+    /// and a sentence.
+    decisions: Vec<(String, String)>,
     /// How many cards there were, which is the number of the last one.
     cards: u64,
 }
@@ -113,12 +125,35 @@ struct WaitingDraft {
     draft: NewDraft,
 }
 
+/// A proposal that the person has not decided about.
+#[derive(Debug)]
+struct WaitingProposal {
+    /// The number of its card, and of the proposal in the document.
+    number: u64,
+    /// The session that proposed.
+    session: String,
+    /// The name of the workflow.
+    workflow: String,
+}
+
 /// A checked draft, ready to be opened.
 #[derive(Debug)]
 struct NewDraft {
     document: Box<Document>,
     /// Its file as [`one_spelling`] writes it.
     path: PathBuf,
+}
+
+/// A checked proposal, ready to be shown.
+#[derive(Debug)]
+struct NewProposal {
+    /// The name of the workflow, for the agent.
+    workflow: String,
+    /// Its file as [`one_spelling`] writes it.
+    path: PathBuf,
+    /// The text that the changes were made in.
+    made_for: String,
+    checked: Box<CheckedProposal>,
 }
 
 /// Who may act on a request: the first who takes it.
@@ -158,6 +193,8 @@ enum Ask {
     Look(Reply<Sight>),
     /// Open the draft, or keep it until the person does.
     Draft(NewDraft, Reply<()>),
+    /// Show the changes to an open workflow.
+    Propose(NewProposal, Reply<()>),
 }
 
 type Reply<T> = oneshot::Sender<Result<T, DeskError>>;
@@ -165,9 +202,18 @@ type Reply<T> = oneshot::Sender<Result<T, DeskError>>;
 /// What is open in the app, of whichever project.
 #[derive(Debug)]
 struct Sight {
-    open: Vec<(WorkflowFile, OpenWorkflow)>,
+    open: Vec<Seen>,
     /// The name of the draft of the asker's session that waits.
     waiting_draft: Option<String>,
+}
+
+/// An open workflow.
+#[derive(Debug)]
+struct Seen {
+    file: WorkflowFile,
+    /// The agent names that its document knows.
+    agents: Vec<String>,
+    open: OpenWorkflow,
 }
 
 /// The app's end of the tools.
@@ -198,6 +244,25 @@ impl AppDesk {
             )
             | None => Err(DeskError::NotAvailable),
         }
+    }
+
+    /// What a person calls the session of `asker`.
+    async fn title_of(
+        &self,
+        asker: &Asker,
+        service: &Arc<WorkflowService>,
+    ) -> Result<String, DeskError> {
+        let processor = self.processor.upgrade().ok_or(DeskError::NotAvailable)?;
+        let storage = Arc::clone(processor.session_manager.storage());
+        let id = asker.session_id.clone();
+        let session = blocking(service, move |_| storage.get_session(&id)).await;
+        let title = session.map_err(internal)?.map_err(internal)?;
+        let title = title.map(|session| session.title).unwrap_or_default();
+        Ok(if title.is_empty() {
+            format!("untitled {}", short_session_id(&asker.session_id))
+        } else {
+            title
+        })
     }
 
     /// Send a request to the app and wait for its reply, at most [`WAIT`].
@@ -243,8 +308,8 @@ impl WorkflowDesk for AppDesk {
             let open = sight.open.into_iter();
             DeskView {
                 open: open
-                    .filter(|(file, _)| belongs_to(service, file))
-                    .map(|(_, open)| open)
+                    .filter(|it| belongs_to(service, &it.file))
+                    .map(|it| it.open)
                     .collect(),
                 waiting_draft: sight.waiting_draft,
                 agents: service.agent_names(),
@@ -270,13 +335,23 @@ impl WorkflowDesk for AppDesk {
 
     async fn propose(
         &self,
-        _asker: &Asker,
-        _name: &str,
-        _revision: &str,
-        _changes: Vec<Change>,
+        asker: &Asker,
+        name: &str,
+        read: &str,
+        changes: Vec<Change>,
     ) -> Result<Vec<Issue>, DeskError> {
-        let why = "changes to an open workflow cannot be proposed yet";
-        Err(DeskError::Refused(why.to_string()))
+        let service = self.service_for(asker).await?;
+        let sight = self.ask(asker, Ask::Look).await?;
+        let from = self.title_of(asker, &service).await?;
+        let (name, read) = (name.to_string(), read.to_string());
+        let made = blocking(&service, move |it| {
+            new_proposal(it, sight, name, &read, changes, from)
+        });
+        let proposal = made.await.map_err(internal)??;
+        let warnings = proposal.checked.warnings.clone();
+        self.ask(asker, |reply| Ask::Propose(proposal, reply))
+            .await?;
+        Ok(warnings)
     }
 }
 
@@ -321,6 +396,33 @@ fn new_draft(
     Ok(NewDraft { document, path })
 }
 
+/// Make `changes` in the workflow `name` of `sight`, whose text must still be the one
+/// with the revision `read`, and check the result as a run would.
+fn new_proposal(
+    service: &WorkflowService,
+    sight: Sight,
+    name: String,
+    read: &str,
+    changes: Vec<Change>,
+    from: String,
+) -> Result<NewProposal, DeskError> {
+    let mut open = sight.open.into_iter();
+    let found = open.find(|it| it.open.name == name && belongs_to(service, &it.file));
+    let Some(Seen { file, agents, open }) = found else {
+        return Err(DeskError::NotOpen(name));
+    };
+    if revision(&open.text) != read {
+        return Err(DeskError::Outdated);
+    }
+    let checked = CheckedProposal::new(&file, &agents, &open.text, &open.issues, changes, from)?;
+    Ok(NewProposal {
+        workflow: name,
+        path: one_spelling(&file.path),
+        made_for: open.text,
+        checked: Box::new(checked),
+    })
+}
+
 impl App {
     /// Give the agents of this app's sessions the tools that hand a workflow to the
     /// editor. Only the desktop app calls it, once, before any session has a turn.
@@ -357,8 +459,24 @@ impl App {
                     };
                     let _ = reply.send(taken); // INTENTIONAL: see above
                 }
+                Ask::Propose(proposal, reply) => {
+                    let taken = if is_open {
+                        self.take_workflow_proposal(asker, proposal)
+                    } else {
+                        Err(DeskError::NotAvailable)
+                    };
+                    let _ = reply.send(taken); // INTENTIONAL: see above
+                }
             }
         }
+    }
+
+    /// Whether the housekeeping pass has a request to answer, or finds a proposal
+    /// whose workflow was left.
+    pub(super) fn workflow_drafting_pending(&self) -> bool {
+        let requests = self.workflow_drafting.requests.as_ref();
+        requests.is_some_and(|requests| !requests.is_empty())
+            || self.first_left_workflow_proposal().is_some()
     }
 
     fn next_desk_request(&mut self) -> Option<Request> {
@@ -369,14 +487,17 @@ impl App {
     fn look_at_workflows(&self, asker: &Asker) -> Sight {
         let open = self.every_workflow().filter_map(|it| {
             let document = it.editor.document.as_ref()?;
-            let seen = OpenWorkflow {
-                name: document.file().name.clone(),
-                text: document.text().to_string(),
-                is_unsaved: it.editor.has_unsaved_changes(),
-                issues: document.issues().to_vec(),
-                proposal: None,
-            };
-            Some((document.file().clone(), seen))
+            Some(Seen {
+                file: document.file().clone(),
+                agents: document.agents().to_vec(),
+                open: OpenWorkflow {
+                    name: document.file().name.clone(),
+                    text: document.text().to_string(),
+                    is_unsaved: it.editor.has_unsaved_changes(),
+                    issues: document.issues().to_vec(),
+                    proposal: document.proposal_state(),
+                },
+            })
         });
         let mut waiting = self.workflow_drafting.waiting.iter();
         let own = waiting.find(|it| it.asker.session_id == asker.session_id);
@@ -398,7 +519,13 @@ impl App {
         let mut waiting = self.workflow_drafting.waiting.iter();
         let waits_elsewhere =
             waiting.any(|it| it.asker.session_id != id && it.draft.path == draft.path);
-        if waits_elsewhere || self.is_draft_name_open(&draft) {
+        if waits_elsewhere {
+            return Err(DeskError::Refused(format!(
+                "the name `{name}` is already used: a draft of that name waits in another \
+                 session. Choose another name, or ask the person to open or discard that draft"
+            )));
+        }
+        if self.is_draft_name_open(&draft) {
             return Err(DeskError::NameUsed(name));
         }
         if let Some(old) = self.remove_workflow_draft(|it| it.asker.session_id == id) {
@@ -419,7 +546,253 @@ impl App {
             });
             CardState::DraftWaiting
         };
-        if let Some(view) = self.open_view_mut(&id) {
+        self.add_workflow_card(&id, number, name, state);
+        Ok(())
+    }
+
+    /// Have the changes of `asker` wait for the person in the open workflow. They take
+    /// the place of those that wait there from the same session.
+    ///
+    /// # Errors
+    ///
+    /// When the workflow was closed or edited since the changes were checked, or
+    /// changes of another session wait there. Nothing has changed then.
+    fn take_workflow_proposal(
+        &mut self,
+        asker: Asker,
+        proposal: NewProposal,
+    ) -> Result<(), DeskError> {
+        let NewProposal {
+            workflow,
+            path,
+            made_for,
+            mut checked,
+        } = proposal;
+        let Some(document) = self.open_workflow_document(&path) else {
+            return Err(DeskError::NotOpen(workflow));
+        };
+        // The person can have typed while the changes were checked.
+        if document.text() != made_for {
+            return Err(DeskError::Outdated);
+        }
+        let old = document.proposal().map(|view| view.number);
+        let old = old.and_then(|number| self.waiting_workflow_proposal(number));
+        if let Some(at) = old {
+            if self.workflow_drafting.proposals[at].session != asker.session_id {
+                return Err(DeskError::OtherSession);
+            }
+            // The agent knows that, so it is not told.
+            let replaced = self.workflow_drafting.proposals.remove(at);
+            self.set_workflow_card(replaced.number, CardState::Ended);
+        }
+        let number = self.next_workflow_card();
+        checked.view.number = number;
+        if let Some(document) = self.open_workflow_document(&path) {
+            document.propose(checked);
+        }
+        self.workflow_drafting.proposals.push(WaitingProposal {
+            number,
+            session: asker.session_id.clone(),
+            workflow: workflow.clone(),
+        });
+        self.add_workflow_card(&asker.session_id, number, workflow, CardState::Proposed);
+        Ok(())
+    }
+
+    /// The open workflow with this `file`, spelled as [`one_spelling`] does.
+    fn open_workflow_document(&mut self, file: &Path) -> Option<&mut Document> {
+        let mut editors = self.every_workflow_editor_mut();
+        let editor = editors.find(|editor| editor.has_open(file))?;
+        editor.document.as_mut()
+    }
+
+    /// The place of the proposal `number` among those that wait.
+    fn waiting_workflow_proposal(&self, number: u64) -> Option<usize> {
+        let mut waiting = self.workflow_drafting.proposals.iter();
+        waiting.position(|it| it.number == number)
+    }
+
+    /// The place of the first proposal that waits although no open workflow has it any
+    /// more.
+    fn first_left_workflow_proposal(&self) -> Option<usize> {
+        let mut waiting = self.workflow_drafting.proposals.iter();
+        waiting.position(|proposal| {
+            let mut all = self.every_workflow();
+            !all.any(|it| it.editor.proposal_number() == Some(proposal.number))
+        })
+    }
+
+    /// Settle the proposals whose workflow was left, however that was: closed, or
+    /// another one was opened in its place.
+    pub(super) fn end_left_workflow_proposals(&mut self) {
+        while let Some(at) = self.first_left_workflow_proposal() {
+            self.settle_workflow_proposal(at, CardState::Ended, |name| {
+                format!("Your proposal for `{name}` ended without a decision.")
+            });
+        }
+    }
+
+    /// Remove the proposal at this place from those that wait, and have its agent hear
+    /// what became of it.
+    ///
+    /// `decision` is that, in a sentence, made with the name of the workflow.
+    fn settle_workflow_proposal(
+        &mut self,
+        at: usize,
+        state: CardState,
+        decision: impl FnOnce(&str) -> String,
+    ) {
+        let WaitingProposal {
+            number,
+            session,
+            workflow,
+        } = self.workflow_drafting.proposals.remove(at);
+        self.set_workflow_card(number, state);
+        let decision = decision(&workflow);
+        self.workflow_drafting.decisions.push((session, decision));
+    }
+
+    /// Take what the person decided about the workflows of the agent of `session`
+    /// since the last call, for the message that they send now.
+    ///
+    /// # Returns
+    ///
+    /// One marked line for each decision ([`note`]), or `None` without any.
+    pub(super) fn take_workflow_decisions(&mut self, session: &str) -> Option<String> {
+        self.end_left_workflow_proposals();
+        let all = std::mem::take(&mut self.workflow_drafting.decisions);
+        let (own, others) = all.into_iter().partition(|(of, _)| of == session);
+        self.workflow_drafting.decisions = others;
+        let lines: Vec<(String, String)> = own;
+        let lines: String = lines.iter().map(|(_, it)| note(it) + "\n").collect();
+        (!lines.is_empty()).then_some(lines)
+    }
+
+    /// Do `act`, which sends a message that nobody typed: the decisions wait for the
+    /// next one that a person types.
+    pub(super) fn without_workflow_decisions(&mut self, act: impl FnOnce(&mut Self)) {
+        self.end_left_workflow_proposals();
+        let decisions = std::mem::take(&mut self.workflow_drafting.decisions);
+        act(self);
+        self.workflow_drafting.decisions = decisions;
+    }
+
+    /// Forget what the agent of the current session has not heard, because its history
+    /// is gone, and with it what that is about.
+    pub(super) fn forget_workflow_decisions(&mut self) {
+        let id = self.session.session_id.as_deref();
+        let decisions = &mut self.workflow_drafting.decisions;
+        decisions.retain(|(session, _)| Some(session.as_str()) != id);
+    }
+
+    /// Whether the changes that wait for the current workflow can be accepted now.
+    /// Cheap enough for every frame: whether they still fit is only known when they
+    /// are accepted.
+    ///
+    /// # Errors
+    ///
+    /// Why not, for a person: there are none, a dry run or a question is open, or a
+    /// field is unfinished.
+    pub fn workflow_proposal_can_be_accepted(&self) -> Result<(), String> {
+        let editor = &self.workflow_editor;
+        let document = editor.document.as_ref();
+        let Some(document) = document.filter(|it| it.proposal().is_some()) else {
+            return Err(NOTHING_PROPOSED.to_string());
+        };
+        if self.workflow_editor_blocked() || editor.shows_question() {
+            return Err("Answer the question first".to_string());
+        }
+        if document.dry_run().is_some() {
+            return Err("Close the dry run first".to_string());
+        }
+        document.can_save()
+    }
+
+    /// Make the changes that wait for the current workflow, all of them, as one undo
+    /// step, because the person has accepted them. Nothing is saved. A name that is
+    /// being typed is used first.
+    ///
+    /// When they cannot be made, [`crate::workflow_editor::ProposalView::error`] says
+    /// why, and they go on waiting.
+    ///
+    /// # Arguments
+    ///
+    /// * `number` - that of the proposal that the person has read.
+    ///
+    /// # Returns
+    ///
+    /// Whether they were made. `false`, with nothing done, for any other number than
+    /// that of the proposal that waits, and while
+    /// [`Self::workflow_proposal_can_be_accepted`] says no.
+    pub fn accept_workflow_proposal(&mut self, number: u64) -> bool {
+        let Some(at) = self.shown_workflow_proposal(number) else {
+            return false;
+        };
+        if self.workflow_proposal_can_be_accepted().is_err() {
+            return false;
+        }
+        let editor = &mut self.workflow_editor;
+        let accepted = editor.document.as_mut().map(Document::accept_proposal);
+        if !matches!(accepted, Some(Ok(()))) {
+            return false;
+        }
+        // That was about the text of before.
+        editor.refused = None;
+        self.settle_workflow_proposal(at, CardState::Accepted, |name| {
+            format!("The person accepted your proposal for `{name}`.")
+        });
+        true
+    }
+
+    /// Let go of the changes that wait for the current workflow, because the person has
+    /// refused them. The workflow stays as it is.
+    ///
+    /// # Arguments
+    ///
+    /// * `number` - that of the proposal that the person has read.
+    ///
+    /// # Returns
+    ///
+    /// Whether they were refused. `false`, with nothing done, for any other number than
+    /// that of the proposal that waits.
+    pub fn refuse_workflow_proposal(&mut self, number: u64) -> bool {
+        let Some(at) = self.shown_workflow_proposal(number) else {
+            return false;
+        };
+        if let Some(document) = &mut self.workflow_editor.document {
+            document.settle_proposal(ProposalState::Refused);
+        }
+        self.settle_workflow_proposal(at, CardState::Refused, |name| {
+            format!("The person refused your proposal for `{name}`.")
+        });
+        true
+    }
+
+    /// Have the canvas show the result of the changes that wait for the current
+    /// workflow, or the workflow as it is. The result has what the person has edited
+    /// since the changes came, if they still fit.
+    ///
+    /// # Arguments
+    ///
+    /// * `on` - whether to show the result.
+    pub fn show_workflow_proposal_on_canvas(&mut self, on: bool) {
+        if let Some(document) = &mut self.workflow_editor.document {
+            document.show_proposal_on_canvas(on);
+        }
+    }
+
+    /// The place among those that wait of the proposal `number`, if that is the one of
+    /// the current workflow.
+    fn shown_workflow_proposal(&self, number: u64) -> Option<usize> {
+        let is_shown = self.workflow_editor.proposal_number() == Some(number);
+        is_shown
+            .then(|| self.waiting_workflow_proposal(number))
+            .flatten()
+    }
+
+    /// Give the session `id`, if it is open, a card below its last message.
+    fn add_workflow_card(&mut self, id: &str, number: u64, name: String, state: CardState) {
+        if let Some(view) = self.open_view_mut(id) {
             let anchor = view.messages.last().map(|message| message.id.clone());
             view.workflow_cards.push(WorkflowCard {
                 number,
@@ -428,7 +801,6 @@ impl App {
                 state,
             });
         }
-        Ok(())
     }
 
     /// Whether the draft of `asker` can open in the main tab without anything of the
@@ -521,16 +893,20 @@ impl App {
         else {
             return false;
         };
+        let name = draft.document.file().name.clone();
         let mut editor = WorkflowEditor::default();
         editor.adopt_draft(*draft.document, draft.path, number);
         editor.show();
         editor.asked_for = true;
-        let id = self.add_workflow_window(session, asker.working_dir, editor);
+        let id = self.add_workflow_window(session, asker.working_dir.clone(), editor);
         if let Some(entered) = self.enter_workflow(id) {
             self.check_new_name_again();
             self.exit_workflow(entered);
         }
         self.set_workflow_card(number, CardState::DraftOpened);
+        let decision = format!("The person opened your draft `{name}`.");
+        let decisions = &mut self.workflow_drafting.decisions;
+        decisions.push((asker.session_id, decision));
         true
     }
 
@@ -545,17 +921,22 @@ impl App {
     /// Whether it was dropped. `false`, with nothing done, for any number but that of
     /// a draft that waits.
     pub fn discard_workflow_draft(&mut self, number: u64) -> bool {
-        let is_dropped = self
-            .remove_workflow_draft(|it| it.number == number)
-            .is_some();
-        if is_dropped {
-            self.set_workflow_card(number, CardState::DraftDiscarded);
-        }
-        is_dropped
+        let Some(WaitingDraft { asker, draft, .. }) =
+            self.remove_workflow_draft(|it| it.number == number)
+        else {
+            return false;
+        };
+        self.set_workflow_card(number, CardState::DraftDiscarded);
+        let name = &draft.document.file().name;
+        let decision = format!("The person discarded your draft `{name}`.");
+        let decisions = &mut self.workflow_drafting.decisions;
+        decisions.push((asker.session_id, decision));
+        true
     }
 
-    /// Bring what the card is about to the front, with the keyboard. Does nothing when
-    /// that is not open: it still waits, or was closed.
+    /// Bring what the card is about to the front, with the keyboard: the draft, or the
+    /// workflow with the proposal that waits. Does nothing when that is not open: the
+    /// draft still waits, or the workflow was closed.
     ///
     /// # Arguments
     ///
@@ -570,24 +951,48 @@ impl App {
         }
     }
 
-    /// Drop the draft of a session that is deleted.
-    pub(super) fn drop_workflow_draft_of(&mut self, session: &str) {
+    /// Drop the draft and the proposals of a session that is deleted, and what its
+    /// agent has not heard. The workflows stay as they are.
+    pub(super) fn drop_workflow_drafting_of(&mut self, session: &str) {
         self.remove_workflow_draft(|it| it.asker.session_id == session);
+        let drafting = &mut self.workflow_drafting;
+        drafting.decisions.retain(|(of, _)| of != session);
+        let (dropped, kept) = std::mem::take(&mut drafting.proposals)
+            .into_iter()
+            .partition(|it| it.session == session);
+        drafting.proposals = kept;
+        let dropped: Vec<WaitingProposal> = dropped;
+        for editor in self.every_workflow_editor_mut() {
+            let number = editor.proposal_number();
+            if dropped.iter().any(|it| Some(it.number) == number)
+                && let Some(document) = &mut editor.document
+            {
+                document.settle_proposal(ProposalState::Ended);
+            }
+        }
     }
 
-    /// Give the current session, whose view is new, the card of its draft that waits.
-    pub(super) fn show_waiting_draft_again(&mut self) {
-        let Some(id) = self.session.session_id.as_deref() else {
+    /// Give the current session, whose view is new, the cards of what still waits: its
+    /// draft and its proposals, in the order in which they came.
+    pub(super) fn show_waiting_workflows_again(&mut self) {
+        let Some(id) = self.session.session_id.clone() else {
             return;
         };
-        let mut waiting = self.workflow_drafting.waiting.iter();
-        if let Some(waits) = waiting.find(|it| it.asker.session_id == id) {
-            self.session.workflow_cards.push(WorkflowCard {
-                number: waits.number,
-                name: waits.draft.document.file().name.clone(),
-                anchor: self.session.messages.last().map(|it| it.id.clone()),
-                state: CardState::DraftWaiting,
-            });
+        self.end_left_workflow_proposals();
+        let WorkflowDrafting {
+            waiting, proposals, ..
+        } = &self.workflow_drafting;
+        let drafts = waiting.iter().filter(|it| it.asker.session_id == id);
+        let drafts = drafts.map(|it| {
+            let name = it.draft.document.file().name.clone();
+            (it.number, name, CardState::DraftWaiting)
+        });
+        let proposals = proposals.iter().filter(|it| it.session == id);
+        let proposals = proposals.map(|it| (it.number, it.workflow.clone(), CardState::Proposed));
+        let mut cards: Vec<_> = drafts.chain(proposals).collect();
+        cards.sort_unstable_by_key(|(number, ..)| *number);
+        for (number, name, state) in cards {
+            self.add_workflow_card(&id, number, name, state);
         }
     }
 }

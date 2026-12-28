@@ -901,6 +901,8 @@ mod test_workflow_dry_run;
 mod test_workflow_editor;
 #[path = "test_workflow_pane.rs"]
 mod test_workflow_pane;
+#[path = "test_workflow_proposals.rs"]
+mod test_workflow_proposals;
 #[path = "test_workflow_tab.rs"]
 mod test_workflow_tab;
 #[path = "test_workflow_windows.rs"]

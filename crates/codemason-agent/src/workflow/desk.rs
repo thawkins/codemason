@@ -4,13 +4,15 @@
 //! ([`crate::tool::workflow_draft`]) and lays them before a person. It has no
 //! function that saves, runs, accepts or answers anything, so no tool can be
 //! made to do so by its input. [`FORMAT`] is what an agent is told about the
-//! file format. Dependencies: `codemason-workflow` (format, checks and
-//! changes), `async-trait`, `thiserror`.
+//! file format. [`note`] is what the person decided, sent with their next message.
+//! Dependencies: `codemason-workflow` (format, checks and changes),
+//! `codemason-types` (messages), `async-trait`, `thiserror`.
 
 use std::path::PathBuf;
 
 use async_trait::async_trait;
-use codemason_workflow::{Change, Issue, Misfit, Workflow};
+use codemason_types::message::{Message, MessagePart, Role};
+use codemason_workflow::{Change, Issue, Misfit, Workflow, neutralise_closing_tags};
 
 /// Most steps in a draft or in the result of a proposal. Checking a longer
 /// chain is slow.
@@ -146,6 +148,51 @@ pub enum DeskError {
     /// Another reason, in words for the agent.
     #[error("{0}")]
     Refused(String),
+}
+
+/// The tag around a [`note`].
+const NOTE_TAG: &str = "workflow-editor";
+
+/// One line that tells an agent what became of what it handed over.
+///
+/// It goes in front of what the person types next, as a part of its own of that
+/// message, so that [`drop_notes`] can tell the two apart.
+///
+/// # Arguments
+///
+/// * `text` - what the person decided. It cannot end the tag around it.
+///
+/// # Returns
+///
+/// The marked line.
+pub fn note(text: &str) -> String {
+    let text = neutralise_closing_tags(text, NOTE_TAG);
+    format!("<{NOTE_TAG}>{text}</{NOTE_TAG}>")
+}
+
+/// Leave only what the person typed and attached in a stored `message`.
+///
+/// What they typed is always the last text of their message, so it stays also when
+/// it looks like a [`note`].
+///
+/// # Arguments
+///
+/// * `message` - any message. Only one of a person can have notes.
+pub fn drop_notes(message: &mut Message) {
+    if message.role != Role::User {
+        return;
+    }
+    let is_text = |part: &MessagePart| matches!(part, MessagePart::Text { .. });
+    let Some(typed) = message.parts.iter().rposition(is_text) else {
+        return;
+    };
+    let start = format!("<{NOTE_TAG}>");
+    let mut at = 0;
+    message.parts.retain(|part| {
+        let is_typed = at == typed;
+        at += 1;
+        is_typed || !matches!(part, MessagePart::Text { text } if text.starts_with(&start))
+    });
 }
 
 /// 16 hex digits that depend only on the text.

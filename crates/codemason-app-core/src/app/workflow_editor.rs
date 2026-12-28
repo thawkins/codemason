@@ -122,6 +122,8 @@ pub struct WorkflowEditor {
     /// The number of the card in a transcript that is about the document, which an
     /// agent drafted.
     card: Option<u64>,
+    /// That draft came while the editor was not on screen, and still was not.
+    pub(super) has_unseen_draft: bool,
     /// The person has left the document by closing its window, which goes once this
     /// workflow is not the current one any more.
     pub(super) window_is_closed: bool,
@@ -447,12 +449,21 @@ impl WorkflowEditor {
         self.document = Some(document);
         self.file = Some(file);
         self.card = Some(card);
+        self.has_unseen_draft = !shown;
         self.opened += 1;
     }
 
-    /// Whether the document is the draft that the card with this number is about.
+    /// Whether the card with this number is about the document: it is that draft, or
+    /// that proposal waits for it.
     pub(super) fn is_of_card(&self, number: u64) -> bool {
         self.document.is_some() && self.card == Some(number)
+            || self.proposal_number() == Some(number)
+    }
+
+    /// The number of the proposal that waits for the person.
+    pub(super) fn proposal_number(&self) -> Option<u64> {
+        let proposal = self.document.as_ref()?.proposal()?;
+        Some(proposal.number)
     }
 
     /// Remember that work of this `kind` did not happen.
@@ -1278,6 +1289,7 @@ impl App {
     /// was not, so what it shows about them is then read again.
     pub(super) fn note_workflow_editor_shown(&mut self, is_shown: bool) {
         let was_shown = std::mem::replace(&mut self.workflow_editor.shown, is_shown);
+        self.workflow_editor.has_unseen_draft &= !is_shown;
         if was_shown || !is_shown {
             return;
         }
