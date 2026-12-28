@@ -37,6 +37,10 @@
 
 ### Fixed
 
+- The `bash` and `dirs` allow and deny lists, and the built-in protection of system folders,
+  now also hold outside the app: in shell commands such as `cdmn workflow run`, and in the
+  server. Only the app loaded them, so a command on your deny list still ran there. With
+  `--config`, the app starts with the lists of that file and no longer with your user config's.
 - `docs/howtos/permissions.md` showed permission rules that had no effect: the key in
   `codemason.json` is `permission`, not `permissions`; a `bash` pattern matches the program
   name only (`git`, not `git status*`); and a general `**` rule goes before the specific ones.

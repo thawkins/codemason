@@ -38,20 +38,31 @@ fn global() -> &'static RwLock<BashLists> {
 
 /// Load the bash lists from the merged global + project config.
 ///
-/// Call this once at startup. Subsequent loads (e.g. after `/reload`) replace
-/// the in-memory state.
+/// For a reload (e.g. `/reload`): it replaces the in-memory state. At startup
+/// [`crate::sync_runtime_flags`] sets the lists.
 pub fn load_from_config() {
-    let lists = match crate::config::Config::load() {
-        Ok(cfg) => BashLists {
-            allowlist: cfg.bash.allowlist,
-            denylist: cfg.bash.denylist,
-        },
+    match crate::config::Config::load() {
+        Ok(cfg) => sync_from_config(&cfg),
         Err(e) => {
             tracing::warn!("bash_lists: failed to load config: {e}");
-            BashLists::default()
+            replace(BashLists::default());
         }
-    };
+    }
+}
 
+/// Take the bash lists from an already loaded config.
+///
+/// # Arguments
+/// * `config` - the config whose `bash` lists replace the in-memory state.
+pub fn sync_from_config(config: &crate::Config) {
+    replace(BashLists {
+        allowlist: config.bash.allowlist.clone(),
+        denylist: config.bash.denylist.clone(),
+    });
+}
+
+/// Replace the in-memory lists.
+fn replace(lists: BashLists) {
     // Poison recovery: a stale snapshot is better than silently dropping the
     // user's allow/deny list update.
     let mut guard = global()

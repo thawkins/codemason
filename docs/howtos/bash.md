@@ -91,21 +91,19 @@ When both a global and a project config exist, codemason merges them:
 ### Config flow
 
 The Bash tool does **not** read `Config` directly. At startup (and on `/reload`) codemason
-copies the merged config into an in-memory snapshot via `bash_lists::load_from_config()`
+copies the loaded config into an in-memory snapshot
 (`crates/codemason-config/src/bash_lists.rs`):
 
-- GUI startup: `App::new` in `crates/codemason-app-core/src/app/init.rs`
-- `/reload`: the `"reload"` arm in `crates/codemason-app-core/src/app/slash.rs`
+- Startup of every mode (app, shell commands, server): `sync_runtime_flags` in
+  `crates/codemason-config/src/lib.rs`, with the `--config` file if there is one
+- `/reload`: `bash_lists::load_from_config()` in `crates/codemason-app-core/src/app/slash.rs`
 
 ```rust
-pub fn load_from_config() {
-    let lists = match crate::config::Config::load() {
-        Ok(cfg) => BashLists {
-            allowlist: cfg.bash.allowlist,
-            denylist: cfg.bash.denylist,
-        },
-        ...
-    };
+pub fn sync_from_config(config: &crate::Config) {
+    replace(BashLists {
+        allowlist: config.bash.allowlist.clone(),
+        denylist: config.bash.denylist.clone(),
+    });
 }
 ```
 

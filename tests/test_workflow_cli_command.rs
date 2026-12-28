@@ -547,6 +547,35 @@ fn yes_keeps_the_deny_rules_of_the_agent() {
     assert!(!f.marker().exists());
 }
 
+/// The lists of `/bash` count outside the app too. The rule allows the program,
+/// so only the list can refuse the command.
+#[test]
+fn the_bash_denylist_refuses_a_command() {
+    let f = Fixture::new();
+    f.save("ship", &[("build", command(MARK))]);
+    let config = json!({
+        "permission": [{ "permission": "bash", "pattern": "t*", "action": "allow" }],
+        "bash": { "denylist": ["touch marker"] },
+    });
+    let user = f.root.path().join("config/codemason/codemason.json");
+    let file = f.root.path().join("custom.json");
+    let refused = |args: &[&str]| {
+        let text = f.cdmn(args).expect(1);
+        assert!(text.contains("user-defined deny pattern"), "{text}");
+        assert!(!f.marker().exists());
+    };
+
+    std::fs::write(&user, config.to_string()).expect("user config");
+    refused(&["run", "ship"]);
+    refused(&["run", "ship", "--yes"]);
+
+    // The file of `--config` is the only one that counts.
+    std::fs::write(&user, "{}").expect("user config");
+    std::fs::write(&file, config.to_string()).expect("config file");
+    let file = file.display().to_string();
+    refused(&["run", "ship", "--config", &file]);
+}
+
 #[test]
 fn unknown_run_exits_2() {
     let f = Fixture::new();

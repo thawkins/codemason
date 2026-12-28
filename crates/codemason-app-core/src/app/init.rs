@@ -708,16 +708,10 @@ impl App {
         }
     }
 
-    /// Run the post-construction initialisation: bash and directory lists,
-    /// the GitLab credential migration and the Model Router restore.
+    /// Run the post-construction initialisation: the GitLab credential
+    /// migration and the Model Router restore.
     fn run_post_init(&mut self) {
         let t0 = Instant::now();
-        // Initialise the bash allowlist/denylist from config
-        codemason_agent::bash_lists::load_from_config();
-
-        // Initialise the directory allowlist/denylist from config
-        codemason_agent::dir_lists::load_from_config();
-
         // Migrate legacy file-based GitLab credentials into the database
         codemason_agent::gitlab::auth::migrate_legacy_files(self.storage.as_ref());
 

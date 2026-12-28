@@ -202,11 +202,11 @@ pub fn builtin_only_dir_lists() -> DirLists {
 
 /// Load the directory lists from the merged global + project config.
 ///
-/// Call this once at startup. Subsequent loads (e.g. after `/reload`) replace
-/// the in-memory state.
+/// For a reload (e.g. `/reload`): it replaces the in-memory state. At startup
+/// [`crate::sync_runtime_flags`] sets the lists.
 pub fn load_from_config() {
-    let lists = match crate::config::Config::load() {
-        Ok(cfg) => merged_dir_lists_for(&cfg),
+    match crate::config::Config::load() {
+        Ok(cfg) => sync_from_config(&cfg),
         Err(e) => {
             // H-3 (ANTIPAT): a config load failure must NOT silently disable the
             // mandatory denylist. Previously the error path returned
@@ -215,10 +215,22 @@ pub fn load_from_config() {
             // Seed the enforced denylist from the built-ins so protection is
             // never weaker than the built-in floor.
             tracing::warn!("dir_lists: failed to load config: {e}");
-            builtin_only_dir_lists()
+            replace(builtin_only_dir_lists());
         }
-    };
+    }
+}
 
+/// Take the directory lists from an already loaded config, with the built-in
+/// denylist added.
+///
+/// # Arguments
+/// * `config` - the config whose `dirs` lists replace the in-memory state.
+pub fn sync_from_config(config: &crate::Config) {
+    replace(merged_dir_lists_for(config));
+}
+
+/// Replace the in-memory lists and their compiled forms.
+fn replace(lists: DirLists) {
     // Compile patterns for efficient matching
     let compiled_allow = Arc::new(compile_patterns(&lists.allowlist));
     let compiled_deny = Arc::new(compile_patterns(&lists.denylist));
