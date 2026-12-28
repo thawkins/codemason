@@ -803,7 +803,7 @@ impl App {
                 .contains(&name);
                 let is_there = ResearchIo::item_dir(manager.root(), &research_name).is_dir();
                 if !live && made.is_none() && is_there {
-                    self.status = "research: create name exists".to_string();
+                    self.status = crate::status_text::RESEARCH_NAME_EXISTS.to_string();
                     self.refuse_research_run(&name, &topic, Some(&invocation), &name_taken(&name));
                     return;
                 }
@@ -814,7 +814,8 @@ impl App {
                     Some(c) => match codemason_research::collection::load(manager.root(), c) {
                         Ok(spec) => Some(spec),
                         Err(e) => {
-                            self.status = "research: create unknown collection".to_string();
+                            self.status =
+                                crate::status_text::RESEARCH_UNKNOWN_COLLECTION.to_string();
                             self.refuse_research_run(
                                 &name,
                                 &topic,
@@ -1176,7 +1177,7 @@ impl App {
                 // overwrite the run's metadata), so the item is claimed as a
                 // delete claims it and held until the frontmatter is written.
                 let Some(item) = self.claim_research_item(&name) else {
-                    self.status = format!("research: '{name}' is running; not moved");
+                    self.status = crate::status_text::research_not_moved(&name);
                     self.append_assistant_text(&format!(
                         "From: {invocation}\n\nNot moved. A research run for `{name}` is still \
                          in progress; move it after the run finishes."
@@ -1358,14 +1359,16 @@ impl App {
                     let item_dir = ResearchIo::item_dir(&root, &valid_name);
                     let sources_dir = ResearchIo::sources_dir(&root, &valid_name);
                     if !item_dir.exists() {
-                        self.status = format!("research: cluster '{name}' folder missing");
+                        self.status =
+                            crate::status_text::research_cluster_refused(&name, "folder missing");
                         self.refuse_cluster(
                             &name,
                             &invocation,
                             &format!("research folder `research/{name}` does not exist."),
                         );
                     } else if !sources_dir.exists() || !sources_dir.is_dir() {
-                        self.status = format!("research: cluster '{name}' no sources");
+                        self.status =
+                            crate::status_text::research_cluster_refused(&name, "no sources");
                         self.refuse_cluster(
                             &name,
                             &invocation,
@@ -1378,7 +1381,10 @@ impl App {
                         let is_empty = match std::fs::read_dir(&sources_dir) {
                             Ok(mut entries) => entries.next().is_none(),
                             Err(e) => {
-                                self.status = format!("research: cluster '{name}' unreadable");
+                                self.status = crate::status_text::research_cluster_refused(
+                                    &name,
+                                    "unreadable",
+                                );
                                 self.refuse_cluster(
                                     &name,
                                     &invocation,
@@ -1388,7 +1394,10 @@ impl App {
                             }
                         };
                         if is_empty {
-                            self.status = format!("research: cluster '{name}' empty sources");
+                            self.status = crate::status_text::research_cluster_refused(
+                                &name,
+                                "empty sources",
+                            );
                             self.refuse_cluster(
                                 &name,
                                 &invocation,
@@ -1398,7 +1407,10 @@ impl App {
                         }
                         let concepts_path = ResearchIo::concepts_md_path(&root, &valid_name);
                         if concepts_path.exists() && !force {
-                            self.status = format!("research: cluster '{name}' already clustered");
+                            self.status = crate::status_text::research_cluster_refused(
+                                &name,
+                                "already clustered",
+                            );
                             self.refuse_cluster(
                                 &name,
                                 &invocation,
@@ -1415,7 +1427,10 @@ impl App {
                             .as_deref()
                             .and_then(codemason_agent::agent::ModelRef::split_slash);
                         let Some(model_ref) = model_ref else {
-                            self.status = format!("research: cluster '{name}' no model selected");
+                            self.status = crate::status_text::research_cluster_refused(
+                                &name,
+                                "no model selected",
+                            );
                             self.refuse_cluster(
                                 &name,
                                 &invocation,
@@ -1484,7 +1499,7 @@ impl App {
                     }
                 }
                 Err(e) => {
-                    self.status = "research: cluster invalid name".to_string();
+                    self.status = crate::status_text::RESEARCH_CLUSTER_INVALID_NAME.to_string();
                     self.refuse_cluster(
                         &name,
                         &invocation,
@@ -2191,7 +2206,7 @@ impl App {
     /// a scheduled update of it is running.
     fn claim_research_run(&mut self, verb: &str, name: &str) -> Option<LiveRunGuard> {
         let Some(item) = self.claim_research_item(name) else {
-            self.status = format!("research: '{name}' is already running");
+            self.status = crate::status_text::research_already_running(&name);
             self.note_refused_second_run(
                 name,
                 &format!(

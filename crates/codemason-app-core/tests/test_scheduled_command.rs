@@ -16,6 +16,7 @@ use chrono::{DateTime, Local, TimeDelta, Utc};
 use codemason_agent::storage::RunOwner;
 use codemason_app_core::app::App;
 use codemason_app_core::scheduled_panel::local_zone;
+use codemason_app_core::status_text;
 use codemason_types::{AppJob, JobSource, RunOutcome, RunTrigger, ScheduledRun};
 
 #[path = "support/mod.rs"]
@@ -248,7 +249,7 @@ async fn the_list_shows_every_fact_of_a_job() {
 
     let text = answer(&mut app, "/scheduled").await;
 
-    assert_eq!(app.status, "scheduled: list");
+    assert_eq!(app.status, status_text::SCHEDULED_LIST);
     let stamp = due.with_timezone(&local_zone(due));
     let stamp = stamp.format("%Y-%m-%d %H:%M %:z").to_string();
     let tests = row_with(&text, "`tests`");
@@ -313,7 +314,7 @@ async fn the_details_show_what_the_list_leaves_out() {
     store_job(&app, "tests", Utc::now() + TimeDelta::days(1));
 
     let text = answer(&mut app, "/scheduled detail tests").await;
-    assert_eq!(app.status, "scheduled: detail");
+    assert_eq!(app.status, status_text::SCHEDULED_DETAIL);
     assert_eq!(field(&text, "Folder"), "/work");
     assert_eq!(field(&text, "Session"), "restarts its session each run");
     assert_eq!(field(&text, "Last run"), "never");
@@ -360,7 +361,7 @@ async fn a_prompt_cannot_break_a_table() {
     let command = "/scheduled add count general every 1d \"cat a | wc\nand | more\"";
     let text = answer(&mut app, command).await;
 
-    assert_eq!(app.status, "scheduled: added");
+    assert_eq!(app.status, status_text::SCHEDULED_ADDED);
     assert!(
         text.ends_with("| Prompt | \"cat a \\| wc and \\| more\" |\n"),
         "{text}"
@@ -490,13 +491,13 @@ async fn pausing_and_resuming_tell_the_id_of_the_job() {
         text,
         "From: /scheduled disable\n\n[pause] Scheduled job `tests` paused."
     );
-    assert_eq!(app.status, "scheduled: disabled");
+    assert_eq!(app.status, status_text::SCHEDULED_DISABLED);
     let text = answer(&mut app, "/scheduled enable app:tests").await;
     assert_eq!(
         text,
         "From: /scheduled enable\n\n[ok] Scheduled job `tests` resumed."
     );
-    assert_eq!(app.status, "scheduled: enabled");
+    assert_eq!(app.status, status_text::SCHEDULED_ENABLED);
 }
 
 /// Changing a job finds it by its definition alone. So it works while the runs,
@@ -570,13 +571,13 @@ async fn a_shared_id_asks_for_its_prefix() {
     let text = answer(&mut app, "/scheduled run app:shared").await;
     assert!(text.contains("`shared` is already running"), "{text}");
     answer(&mut app, "/scheduled disable app:shared").await;
-    assert_eq!(app.status, "scheduled: disabled");
+    assert_eq!(app.status, status_text::SCHEDULED_DISABLED);
     let kept = app.scheduled_set_reset_session("app:shared", false);
     kept.expect("changed");
     let job = app.storage.app_job("shared").expect("read").expect("a job");
     assert!(!job.enabled && !job.reset_session, "{job:?}");
     answer(&mut app, "/scheduled remove app:shared").await;
-    assert_eq!(app.status, "scheduled: removed");
+    assert_eq!(app.status, status_text::SCHEDULED_REMOVED);
     assert_eq!(app.storage.list_app_jobs().expect("read"), []);
 }
 
@@ -587,7 +588,7 @@ async fn an_app_job_may_take_the_id_of_a_config_job() {
 
     answer(&mut app, "/scheduled add hook general every 1d \"Run\"").await;
 
-    assert_eq!(app.status, "scheduled: added");
+    assert_eq!(app.status, status_text::SCHEDULED_ADDED);
     assert!(app.storage.app_job("hook").expect("read").is_some());
 }
 
@@ -604,7 +605,7 @@ async fn the_log_shows_both_sources() {
 
     let text = answer(&mut app, "/scheduled log").await;
 
-    assert_eq!(app.status, "scheduled: log");
+    assert_eq!(app.status, status_text::SCHEDULED_LOG);
     let columns = "| Started | Job | Source | Trigger | Outcome | Backend | Reason |";
     assert!(text.contains(columns), "{text}");
     let row = ["app", "manual", "running", "local", "-"];
@@ -637,7 +638,7 @@ async fn log_reports_empty_history() {
         text.contains("No execution log entries for job `on-issue`"),
         "empty history reported: {text}"
     );
-    assert_eq!(app.status, "scheduled: log empty");
+    assert_eq!(app.status, status_text::SCHEDULED_LOG_EMPTY);
 }
 
 #[tokio::test]
@@ -661,7 +662,7 @@ async fn log_lists_persisted_history() {
         text.contains("| cut off \\| at the limit |"),
         "the reason stays in its cell: {text}"
     );
-    assert_eq!(app.status, "scheduled: log");
+    assert_eq!(app.status, status_text::SCHEDULED_LOG);
 }
 
 // ---------------------------------------------------------------------------
@@ -677,7 +678,7 @@ async fn run_refuses_a_job_that_is_running() {
     let text = answer(&mut app, "/scheduled run on-issue").await;
 
     assert!(text.contains("already running"), "refusal: {text}");
-    assert_eq!(app.status, "scheduled: run refused");
+    assert_eq!(app.status, status_text::scheduled_refused("run"));
     let runs = app
         .storage
         .list_scheduled_runs(JobSource::Config, "on-issue", 10);
@@ -694,7 +695,7 @@ async fn run_starts_a_job_in_the_focused_project() {
 
     let text = answer(&mut app, "/scheduled run on-issue").await;
 
-    assert_eq!(app.status, "scheduled: run on-issue");
+    assert_eq!(app.status, status_text::scheduled_run("on-issue"));
     let runs = app
         .storage
         .list_scheduled_runs(JobSource::Config, "on-issue", 10);
@@ -713,7 +714,7 @@ async fn run_refuses_a_job_that_is_off_in_the_config() {
     let text = answer(&mut app, "/scheduled run weekly").await;
 
     assert!(text.contains("`weekly` is off in the config"), "{text}");
-    assert_eq!(app.status, "scheduled: run refused");
+    assert_eq!(app.status, status_text::scheduled_refused("run"));
 }
 
 #[tokio::test]
@@ -724,7 +725,7 @@ async fn an_unknown_job_is_not_run() {
     let text = answer(&mut app, "/scheduled run nosuch").await;
 
     assert!(text.contains("no scheduled job `nosuch`"), "{text}");
-    assert_eq!(app.status, "scheduled: run refused");
+    assert_eq!(app.status, status_text::scheduled_refused("run"));
 }
 
 // ---------------------------------------------------------------------------
@@ -767,7 +768,7 @@ async fn help_lists_the_subcommands() {
     }
     let config = "Jobs with webhooks or notifications are set up in the `scheduled` block";
     assert!(text.contains(config), "{text}");
-    assert_eq!(app.status, "scheduled: help");
+    assert_eq!(app.status, status_text::SCHEDULED_HELP);
 }
 
 #[tokio::test]
@@ -775,13 +776,13 @@ async fn the_old_commands_are_unknown() {
     let (_guard, _env, _temp) = enter_project(PROJECT);
     let mut app = make_app();
     let unknown = answer(&mut app, "/nosuchcommand list").await;
-    assert_eq!(app.status, "Unknown command: /nosuchcommand");
+    assert_eq!(app.status, status_text::unknown_command("nosuchcommand"));
 
     let removed = ["cron", "automation"]; // old-name-ok: proves that the commands are gone
     for old in removed {
         let text = answer(&mut app, &format!("/{old} list")).await;
         assert_eq!(text, unknown.replace("nosuchcommand", old));
-        assert_eq!(app.status, format!("Unknown command: /{old}").as_str());
+        assert_eq!(app.status, status_text::unknown_command(old));
         assert_eq!(app.get_command_suggestions(old), [] as [String; 0]);
     }
 }

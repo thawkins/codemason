@@ -3,6 +3,7 @@
 
 use codemason_app_core::app::App;
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
+use codemason_app_core::status_text;
 use codemason_app_core::theme_tokens::{
     Rgb, ThemeCatalog, ThemeSelection, save_theme, set_user_themes_dir_override,
 };
@@ -276,7 +277,8 @@ fn test_theme_editor_reset_reports_a_remaining_override() {
     app.open_theme_editor("nord");
     app.reset_theme_to_default();
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "a reset with nothing left to report clears the earlier one: {}",
         app.status
     );
@@ -392,7 +394,8 @@ fn test_theme_editor_successful_save_clears_the_save_warning() {
     assert!(app.theme_editor.is_none(), "the retry closes the editor");
     assert!(scratch.themes().join("nord.json").is_file());
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "the saved retry clears the warning the failed one set: {}",
         app.status
     );
@@ -437,7 +440,8 @@ async fn test_theme_editor_esc_prompt_is_cleared_by_the_close() {
     let _ = app.handle_key(esc).await;
     assert!(app.theme_editor.is_none());
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "the prompt goes with the editor it describes: {}",
         app.status
     );
@@ -456,7 +460,8 @@ fn test_theme_editor_save_clears_the_esc_prompt() {
     app.save_theme_edit();
     assert!(app.theme_editor.is_none());
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "the saved edit clears the unsaved-edits prompt: {}",
         app.status
     );
@@ -505,7 +510,8 @@ fn test_theme_editor_successful_reset_clears_the_reset_warning() {
     assert!(app.theme_editor.is_none());
     assert!(!user_copy.exists());
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "the reset that succeeded clears the warning the failed one set: {}",
         app.status
     );
@@ -550,7 +556,8 @@ fn test_theme_editor_reset_retry_rereads_the_catalog_after_a_project_file_goes()
         "the reset now has nothing to refuse"
     );
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "the retry that succeeded clears the stale refusal: {}",
         app.status
     );

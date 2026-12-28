@@ -2,6 +2,7 @@
 //! reporting, errors.
 
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
+use codemason_app_core::status_text;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 
 mod support;
@@ -80,12 +81,13 @@ async fn test_theme_help_and_unknown_name() {
 
     app.execute_slash_command("/theme help").await;
     assert!(last_text(&app).starts_with("From: /theme help"));
-    assert_eq!(app.status, "theme: help");
+    assert_eq!(app.status, status_text::THEME_HELP);
 
     app.execute_slash_command("/theme solarized").await;
     assert!(last_text(&app).contains("Unknown theme `solarized`"));
     assert_eq!(
-        app.status, "theme: usage",
+        app.status,
+        status_text::THEME_USAGE,
         "an unknown name is still reported"
     );
     assert_eq!(
@@ -298,7 +300,8 @@ async fn test_theme_command_retry_clears_the_save_warning() {
     app.execute_slash_command("/theme nord").await;
     assert_eq!(saved_theme(&target).as_deref(), Some("nord"));
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "the switch that saved clears the warning the failed one set: {}",
         app.status
     );

@@ -825,6 +825,217 @@ pub const QUIT_ARMED: &str = "Press Ctrl+D to quit (or use /quit or /exit)";
 /// `/update` got a sub-command it does not have.
 pub const UPDATE_UNKNOWN: &str = "update: unknown";
 
+/// The GitHub sign-in finished.
+pub const GITHUB_AUTHENTICATED: &str = "GitHub authenticated";
+
+/// The GitHub sign-in failed.
+pub const GITHUB_LOGIN_FAILED: &str = "GitHub login failed";
+
+/// A command that needs a session ran without one.
+pub const NO_SESSION: &str = "No active session";
+
+/// `/mcp remove` lacks its server ID.
+pub const MCP_REMOVE_USAGE: &str = "Usage: /mcp remove <id>";
+
+/// `/mcp remove` answered.
+pub const MCP_REMOVE: &str = "mcp: remove";
+
+/// A prompt was sent before a model was chosen.
+pub const NO_MODEL_FOR_PROMPT: &str = "[!] No model selected - use /model to choose";
+
+/// `/bench run` found no model to use.
+pub const BENCH_NEEDS_MODEL: &str = "[warn] /bench run requires a configured model - use /model";
+
+/// `/bench run` ran while another run is active.
+pub const BENCH_ALREADY_ACTIVE: &str = "[warn] A benchmark run is already active.";
+
+/// `/bench help` ran.
+pub const BENCH_HELP: &str = "bench help";
+
+/// `/bench list` ran.
+pub const BENCH_LIST: &str = "bench list";
+
+/// `/bench status` ran.
+pub const BENCH_STATUS: &str = "bench status";
+
+/// A benchmark run finished.
+pub const BENCH_DONE: &str = "bench: done";
+
+/// A benchmark run took too long.
+pub const BENCH_TIMED_OUT: &str = "bench: timed out";
+
+/// `/redo` ran while the agent works.
+pub const REDO_BUSY: &str = "[warn] Cannot redo while the agent is running";
+
+/// `/undo` ran while the agent works.
+pub const UNDO_BUSY: &str = "[warn] Cannot undo while the agent is running";
+
+/// `/undo` ran while another session works in the same folder.
+pub const UNDO_TREE_BUSY: &str =
+    "[warn] Cannot undo while another session is running in this work tree";
+
+/// `/redo` found no undone turn.
+pub const NOTHING_TO_REDO: &str = "[warn] Nothing to redo";
+
+/// `/redo help` ran.
+pub const REDO_HELP: &str = "redo: help";
+
+/// A `!` prompt has no command.
+pub const EMPTY_SHELL_COMMAND: &str = "[warn] Empty shell command";
+
+/// The router setup found no provider to route to.
+pub const NO_CONCRETE_PROVIDERS: &str = "[warn] No concrete providers - configure one first";
+
+/// The status line after a backend switch could not be persisted.
+///
+/// A `[warn]` line never expires, so the retry that saves clears this exact
+/// message again (`App::clear_resolved_status`).
+pub const BACKEND_NOT_SAVED: &str = "[warn] backend: switch not saved";
+
+/// `/backend help` ran.
+pub const BACKEND_HELP: &str = "backend: help";
+
+/// The project fixes the backend.
+pub const BACKEND_SET_BY_PROJECT: &str = "backend: set by the project";
+
+/// The chosen backend cannot run.
+pub const BACKEND_UNAVAILABLE: &str = "backend: unavailable";
+
+/// There is no such backend.
+pub const BACKEND_UNKNOWN: &str = "backend: unknown";
+
+/// The agent works, so the input was refused.
+pub const BUSY: &str = "busy - wait for the current turn to finish";
+
+/// The graph build did not start.
+pub const CODEINDEX_GRAPH_FAILED: &str = "codeindex: graph build failed";
+
+/// The rebuild of the index did not start.
+pub const CODEINDEX_REINDEX_FAILED: &str = "codeindex: reindex failed";
+
+/// The session is compacted, then the prompt is sent.
+pub const COMPACTING_BEFORE_SEND: &str = "compacting before send...";
+
+/// The session is being compacted.
+pub const COMPACTING: &str = "compacting...";
+
+/// The context is being compressed.
+pub const COMPRESSING_CONTEXT: &str = "compressing context...";
+
+/// `/db help` ran.
+pub const DB_HELP: &str = "db: help";
+
+/// `/db` got arguments it cannot use.
+pub const DB_USAGE: &str = "db: usage";
+
+/// The agent was stopped.
+pub const HALTED: &str = "halted - /resume to continue";
+
+/// The agent is asked to stop.
+pub const HALTING: &str = "halting agent...";
+
+/// An entry of the prompt history was copied.
+pub const HISTORY_COPIED: &str = "history: copied to clipboard";
+
+/// `/loop` found no model.
+pub const LOOP_NEEDS_MODEL: &str = "loop: no model selected - use /model first";
+
+/// `/loop` found no provider.
+pub const LOOP_NEEDS_PROVIDER: &str = "loop: no provider configured - use /provider first";
+
+/// The loop setup has no goal.
+pub const LOOP_NEEDS_GOAL: &str = "loop: set a goal to start";
+
+/// The loop setup shows the kept values.
+pub const LOOP_SETUP_RESTORED: &str = "loop: setup restored";
+
+/// The user kept the memory.
+pub const MEMORY_DELETE_CANCELLED: &str = "memory delete cancelled";
+
+/// `/new` will not write into a folder with files.
+pub const NEW_FOLDER_NOT_EMPTY: &str = "new: directory not empty";
+
+/// `/new` could not write the project.
+pub const NEW_FAILED: &str = "new: emission failed";
+
+/// `/new help` ran.
+pub const NEW_HELP: &str = "new: help";
+
+/// `/new` wrote the project.
+pub const NEW_SCAFFOLDED: &str = "new: scaffolded";
+
+/// `/new` got arguments it cannot use.
+pub const NEW_USAGE: &str = "new: usage";
+
+/// `/osinfo` ran.
+pub const OSINFO_SHOWN: &str = "osinfo: show";
+
+/// `/queue next` waits for the running turn.
+pub const QUEUE_NEXT_DEFERRED: &str = "queue: next deferred";
+
+/// The next queued entry waits for the compaction.
+pub const QUEUE_NEXT_COMPACTING: &str = "queue: next deferred - compaction in progress";
+
+/// `/queue next` sent the next entry.
+pub const QUEUE_NEXT_DISPATCHED: &str = "queue: next dispatched";
+
+/// The queue has no entry to run.
+pub const QUEUE_NOTHING_TO_RUN: &str = "queue: nothing to run - the queue is empty";
+
+/// `/research cluster` got a name it cannot use.
+pub const RESEARCH_CLUSTER_INVALID_NAME: &str = "research: cluster invalid name";
+
+/// `/research create` got a name that is taken.
+pub const RESEARCH_NAME_EXISTS: &str = "research: create name exists";
+
+/// `/research create` got a collection that does not exist.
+pub const RESEARCH_UNKNOWN_COLLECTION: &str = "research: create unknown collection";
+
+/// `/reverse` got a depth it does not have.
+pub const REVERSE_INVALID_DEPTH: &str = "reverse: invalid depth";
+
+/// `/reverse` got a repository it cannot read.
+pub const REVERSE_INVALID_REPO: &str = "reverse: invalid repo";
+
+/// `/reverse` found no GitLab token.
+pub const REVERSE_NO_GITLAB_TOKEN: &str = "reverse: no gitlab token";
+
+/// `/reverse` found no GitHub token.
+pub const REVERSE_NO_TOKEN: &str = "reverse: no token";
+
+/// `/reverse` got arguments it cannot use.
+pub const REVERSE_USAGE: &str = "reverse: usage";
+
+/// `/skill help` ran.
+pub const SKILL_HELP: &str = "skill: help";
+
+/// `/stats` ran.
+pub const STATS: &str = "stats";
+
+/// `/stats help` ran.
+pub const STATS_HELP: &str = "stats: help";
+
+/// `/stats` got arguments it cannot use.
+pub const STATS_USAGE: &str = "stats: usage";
+
+/// `/theme help` ran.
+pub const THEME_HELP: &str = "theme: help";
+
+/// `/theme` got a theme that does not exist.
+pub const THEME_USAGE: &str = "theme: usage";
+
+/// `/triggers add` got a rule it cannot use.
+pub const TRIGGERS_ADD_REFUSED: &str = "triggers: add refused";
+
+/// `/triggers add` stored the rule.
+pub const TRIGGERS_ADDED: &str = "triggers: added";
+
+/// `/websearch test` finished.
+pub const WEBSEARCH_TESTED: &str = "websearch: engine test complete";
+
+/// `/websearch search` finished.
+pub const WEBSEARCH_SEARCHED: &str = "websearch: search complete";
+
 /// "enabled" or "disabled".
 const fn on_off(enabled: bool) -> &'static str {
     if enabled { "enabled" } else { "disabled" }
@@ -1597,4 +1808,118 @@ pub fn skills_listed(command: &str) -> String {
 pub fn prompt_shown(agent: &str, mode: &str, tools: Option<usize>) -> String {
     let tools = tools.map_or_else(|| "no".to_string(), |count| count.to_string());
     format!("prompt: {agent} ({mode}, {tools} tools)")
+}
+
+/// More than one task has an ID that begins with `prefix`.
+#[must_use]
+pub fn ambiguous_task(prefix: &str) -> String {
+    format!("Ambiguous task prefix '{prefix}'")
+}
+
+/// `task` cannot be cancelled: it ended with `status`.
+#[must_use]
+pub fn task_already(task: &str, status: impl std::fmt::Display) -> String {
+    format!("Task {task} is already {status}")
+}
+
+/// A message came too late for `agent`.
+#[must_use]
+pub fn agent_finished(agent: &str) -> String {
+    format!("[warn] {agent} has finished; the message was not sent")
+}
+
+/// `/bench` could not run, for `reason`.
+#[must_use]
+pub fn bench_refused(reason: impl std::fmt::Display) -> String {
+    format!("[warn] {reason}")
+}
+
+/// `/autofix` answered with `shown`: the sub-command, or the reason it failed.
+#[must_use]
+pub fn autofix(shown: impl std::fmt::Display) -> String {
+    format!("autofix: {shown}")
+}
+
+/// The graph has `edges` edges.
+#[must_use]
+pub fn codeindex_graph_built(edges: impl std::fmt::Display) -> String {
+    format!("codeindex: graph built ({edges} edges)")
+}
+
+/// The agent failed with `summary`.
+#[must_use]
+pub fn agent_error(summary: impl std::fmt::Display) -> String {
+    format!("error: {summary}")
+}
+
+/// The skill `name` is starting.
+#[must_use]
+pub fn skill_invoking(name: &str) -> String {
+    format!("invoking skill /{name}...")
+}
+
+/// The memory `id` was deleted.
+#[must_use]
+pub fn memory_deleted(id: i64) -> String {
+    format!("memory #{id} deleted")
+}
+
+/// The memory `id` is gone.
+#[must_use]
+pub fn memory_not_found(id: i64) -> String {
+    format!("memory #{id} not found")
+}
+
+/// The plugin command `command` runs.
+#[must_use]
+pub fn plugin_command(command: &str) -> String {
+    format!("plugin command /{command}")
+}
+
+/// The plugin command `command` needs a plugin host.
+#[must_use]
+pub fn plugin_command_needs_host(command: &str) -> String {
+    format!("{} requires the plugin host", plugin_command(command))
+}
+
+/// The user command `command` runs.
+#[must_use]
+pub fn user_command(command: &str) -> String {
+    format!("user command /{command}")
+}
+
+/// The research `name` runs already.
+#[must_use]
+pub fn research_already_running(name: &str) -> String {
+    format!("research: '{name}' is already running")
+}
+
+/// The research `name` runs, so it stays where it is.
+#[must_use]
+pub fn research_not_moved(name: &str) -> String {
+    format!("research: '{name}' is running; not moved")
+}
+
+/// `/research cluster` left `name` alone, for `reason`.
+#[must_use]
+pub fn research_cluster_refused(name: &str, reason: &str) -> String {
+    format!("research: cluster '{name}' {reason}")
+}
+
+/// The security check gave `verdict` for a call of `tool`.
+#[must_use]
+pub fn security_verdict(verdict: &str, tool: &str) -> String {
+    format!("security: {verdict} {tool}")
+}
+
+/// `/verbosity` answered with `shown`: the level, or the reason it was refused.
+#[must_use]
+pub fn verbosity(shown: impl std::fmt::Display) -> String {
+    format!("verbosity: {shown}")
+}
+
+/// The compaction failed for `reason`.
+#[must_use]
+pub fn compact_failed(reason: impl std::fmt::Display) -> String {
+    format!("[warn] compact failed: {reason}")
 }

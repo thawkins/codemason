@@ -6,6 +6,7 @@
 
 use codemason_agent::event::Event;
 use codemason_app_core::app::LogLevel;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -104,7 +105,11 @@ async fn test_hook_warning_other_session_is_ignored() {
     .await;
 
     assert!(app.log_entries.is_empty(), "no log entry for other session");
-    assert_eq!(app.status, "ready", "status should remain unchanged");
+    assert_eq!(
+        app.status,
+        status_text::READY,
+        "status should remain unchanged"
+    );
     assert!(
         app.status_set_at.is_none(),
         "expiry timer should not be armed"
@@ -134,7 +139,7 @@ async fn test_hook_warning_transient_status_expires_to_ready() {
 
     app.poll_status_expiry();
 
-    assert_eq!(app.status, "ready");
+    assert_eq!(app.status, status_text::READY);
     assert!(app.status_set_at.is_none());
 }
 
@@ -201,5 +206,9 @@ async fn test_tool_result_flagged_other_session_is_ignored() {
     .await;
 
     assert!(app.log_entries.is_empty(), "no log entry for other session");
-    assert_eq!(app.status, "ready", "status should remain unchanged");
+    assert_eq!(
+        app.status,
+        status_text::READY,
+        "status should remain unchanged"
+    );
 }

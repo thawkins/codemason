@@ -6,6 +6,8 @@
 
 #![allow(unsafe_code)]
 
+use codemason_app_core::status_text;
+
 #[path = "support/mod.rs"]
 mod support;
 
@@ -50,7 +52,7 @@ async fn test_slash_init_config_creates_default_global_config() {
 
     app.execute_slash_command("/init config").await;
 
-    assert_eq!(app.status, "init config: created");
+    assert_eq!(app.status, status_text::INIT_CONFIG_CREATED);
     assert!(
         config_path.exists(),
         "default global config should have been created at {}",
@@ -96,7 +98,7 @@ async fn test_slash_init_config_skips_when_config_exists() {
 
     app.execute_slash_command("/init config").await;
 
-    assert_eq!(app.status, "init config: already exists");
+    assert_eq!(app.status, status_text::INIT_CONFIG_EXISTS);
 
     // The file should be untouched.
     let content = std::fs::read_to_string(&config_path).expect("read config");

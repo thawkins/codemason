@@ -17,6 +17,7 @@ use codemason_app_core::message_text::tool_result_summary;
 use codemason_app_core::research_progress::{
     ResearchProgress, StepStatus, encode_cluster_progress_event, encode_progress_event,
 };
+use codemason_app_core::status_text;
 use codemason_research::session::{SessionEvent, SessionPhase};
 use serde_json::json;
 
@@ -765,7 +766,7 @@ async fn event_message_end_sets_ready_and_handles_init() {
     })
     .await;
     assert!(!app.session.is_processing);
-    assert_eq!(app.status, "ready");
+    assert_eq!(app.status, status_text::READY);
 }
 
 #[tokio::test]
@@ -944,7 +945,7 @@ async fn event_security_verdict_and_quota_update() {
     })
     .await;
     assert_eq!(app.session.security_verdicts, 1);
-    assert_eq!(app.status, "security: allow Bash");
+    assert_eq!(app.status, status_text::security_verdict("allow", "Bash"));
 
     app.handle_event(Event::SecurityVerdict {
         session_id: "sess-1".to_string(),
@@ -1072,7 +1073,7 @@ async fn event_service_start_error_opens_dialog_state() {
         error: "timed out".to_string(),
     })
     .await;
-    assert_eq!(app.status, "ollama serve failed to start");
+    assert_eq!(app.status, status_text::service_not_started("ollama serve"));
 }
 
 #[tokio::test]
@@ -1673,7 +1674,7 @@ async fn swarm_cancel_with_state_reports_shutdown() {
 async fn research_help_lists_commands() {
     let mut app = app_with_session("sess-1");
     app.execute_slash_command("/research help").await;
-    assert_eq!(app.status, "research: help");
+    assert_eq!(app.status, status_text::RESEARCH_HELP);
     let text = joined_text(&app);
     assert!(text.to_lowercase().contains("research"), "got: {text}");
 }

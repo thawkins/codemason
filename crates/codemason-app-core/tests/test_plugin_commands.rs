@@ -4,6 +4,7 @@
 
 use codemason_agent::plugin::PluginCommand;
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 mod support;
 
@@ -51,7 +52,7 @@ async fn prompt_plugin_command_is_injected_as_a_user_turn() {
 
     // The invocation is shown as a user message and the command is handled by
     // the plugin path (not reported as an unknown command).
-    assert_eq!(app.status, "plugin command /commit");
+    assert_eq!(app.status, status_text::plugin_command("commit"));
     let text = last_text(&app);
     assert!(
         text.contains("/commit"),
@@ -77,7 +78,10 @@ async fn prompt_plugin_command_substitutes_arguments_and_uses_namespaced_trigger
     app.execute_slash_command("/plugin:commit-commands:commit fix the bug")
         .await;
 
-    assert_eq!(app.status, "plugin command /plugin:commit-commands:commit");
+    assert_eq!(
+        app.status,
+        status_text::plugin_command("plugin:commit-commands:commit")
+    );
     let text = last_text(&app);
     assert!(
         text.contains("/plugin:commit-commands:commit fix the bug"),
@@ -95,7 +99,7 @@ async fn inline_plugin_command_reports_it_needs_the_plugin_host() {
 
     assert_eq!(
         app.status,
-        "plugin command /clean_gone requires the plugin host"
+        status_text::plugin_command_needs_host("clean_gone")
     );
     let text = last_text(&app);
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");

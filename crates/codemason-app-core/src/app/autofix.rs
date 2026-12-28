@@ -525,7 +525,7 @@ impl App {
                 return;
             }
             Err(e) => {
-                self.status = format!("autofix: {e}");
+                self.status = crate::status_text::autofix(e);
                 return;
             }
         };
@@ -691,7 +691,7 @@ impl App {
             Err(message) => format!("[err] {message}"),
         };
         self.append_assistant_text(&from_cmd(&format!("autofix {shown}"), &body));
-        self.status = format!("autofix: {shown}");
+        self.status = crate::status_text::autofix(shown);
         self.sidebar.dirty = true;
     }
 }

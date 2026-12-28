@@ -15,6 +15,7 @@ use codemason_agent::task::TaskEntry;
 use codemason_agent::team::{MemberStatus, TeamConfig, TeamMember};
 use codemason_app_core::app::App;
 use codemason_app_core::app::PlanApprovalState;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -317,7 +318,8 @@ async fn subagent_completion_logs_against_its_own_session_only() {
         "a child completion must not mark the PRIMARY task complete"
     );
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "a child completion must not overwrite the primary's status"
     );
     // The summary is attributed to the child, not to the primary transcript.
@@ -877,7 +879,7 @@ async fn github_device_flow_success_sets_status() {
         error: None,
     })
     .await;
-    assert_eq!(app.status, "GitHub authenticated");
+    assert_eq!(app.status, status_text::GITHUB_AUTHENTICATED);
     assert!(joined_text(&app).contains("GitHub authentication successful"));
 }
 
@@ -890,7 +892,7 @@ async fn github_device_flow_failure_reports_error() {
         error: Some("bad code".to_string()),
     })
     .await;
-    assert_eq!(app.status, "GitHub login failed");
+    assert_eq!(app.status, status_text::GITHUB_LOGIN_FAILED);
     assert!(joined_text(&app).contains("bad code"));
 }
 

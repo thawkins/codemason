@@ -17,6 +17,7 @@ mod support;
 use std::sync::Arc;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use codemason_codeindex::CodeIndex;
 use codemason_codeindex::types::CodeIndexConfig;
 
@@ -55,7 +56,11 @@ fn test_poll_codeindex_bg_result_noop_when_empty() {
     let mut app = make_app();
     app.status = "ready".to_string();
     app.poll_codeindex_bg_result();
-    assert_eq!(app.status, "ready", "idle poll must not touch the status");
+    assert_eq!(
+        app.status,
+        status_text::READY,
+        "idle poll must not touch the status"
+    );
 }
 
 #[test]
@@ -194,7 +199,7 @@ fn test_poll_codeindex_bg_result_drains_completion() {
 
     app.poll_codeindex_bg_result();
 
-    assert_eq!(app.status, "codeindex: graph built (42 edges)");
+    assert_eq!(app.status, status_text::codeindex_graph_built(42));
     assert!(
         !app.code_index_graph_spawned,
         "spawned latch must clear once the result is drained"

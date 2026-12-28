@@ -10,6 +10,7 @@
 #![cfg(test)]
 #![allow(clippy::await_holding_lock)]
 
+use codemason_app_core::status_text;
 use codemason_types::trigger::TriggerRule;
 
 mod slash_support;
@@ -38,7 +39,12 @@ async fn test_triggers_add_creates_rule_for_current_session() {
     app.execute_slash_command("/triggers add when x.done exists, run the tests")
         .await;
 
-    assert_eq!(app.status, "triggers: added", "{}", last_text(&app));
+    assert_eq!(
+        app.status,
+        status_text::TRIGGERS_ADDED,
+        "{}",
+        last_text(&app)
+    );
     let rows = app.storage.list_trigger_rules_for(SESSION).expect("list");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].rule.condition, "x.done exists");
@@ -55,7 +61,12 @@ async fn test_triggers_add_repeat_and_promote_flags() {
     app.execute_slash_command("/triggers add --repeat --promote when a.log changes, summarise it")
         .await;
 
-    assert_eq!(app.status, "triggers: added", "{}", last_text(&app));
+    assert_eq!(
+        app.status,
+        status_text::TRIGGERS_ADDED,
+        "{}",
+        last_text(&app)
+    );
     let row = &app.storage.list_trigger_rules_for(SESSION).expect("list")[0];
     assert_eq!(row.rule.condition, "a.log changes");
     assert!(!row.rule.fire_once);
@@ -70,7 +81,7 @@ async fn test_triggers_add_refused_when_gate_off() {
     app.execute_slash_command("/triggers add when x.done exists, run the tests")
         .await;
 
-    assert_eq!(app.status, "triggers: add refused");
+    assert_eq!(app.status, status_text::TRIGGERS_ADD_REFUSED);
     assert!(last_text(&app).contains("piegap"), "{}", last_text(&app));
     assert_eq!(
         app.storage.count_trigger_rules_for(SESSION).expect("count"),
@@ -86,7 +97,7 @@ async fn test_triggers_add_rejects_free_text_condition() {
     app.execute_slash_command("/triggers add when the build looks done, run the tests")
         .await;
 
-    assert_eq!(app.status, "triggers: add refused");
+    assert_eq!(app.status, status_text::TRIGGERS_ADD_REFUSED);
     assert!(
         last_text(&app).contains("<path> exists"),
         "{}",
@@ -105,7 +116,7 @@ async fn test_triggers_list_reads_storage() {
 
     app.execute_slash_command("/triggers list").await;
 
-    assert_eq!(app.status, "triggers: list");
+    assert_eq!(app.status, status_text::TRIGGERS_LIST);
     assert!(
         last_text(&app).contains(&rule.id.as_str()[..8]),
         "{}",

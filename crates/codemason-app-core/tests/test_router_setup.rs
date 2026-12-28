@@ -19,6 +19,7 @@ use codemason_agent::{
 };
 use codemason_app_core::app::App;
 use codemason_app_core::app::{ConfiguredProvider, ProviderSetupStep, ProviderSource};
+use codemason_app_core::status_text;
 use codemason_llm::providers::router_config::{RouterConfig, Tier, TierEntry};
 
 fn discovered_model(
@@ -702,10 +703,7 @@ async fn test_router_setup_empty_state_when_no_providers() {
     }
     app.execute_slash_command("/provider router").await;
     assert!(app.provider_setup.is_none());
-    assert_eq!(
-        app.status,
-        "[warn] No concrete providers - configure one first"
-    );
+    assert_eq!(app.status, status_text::NO_CONCRETE_PROVIDERS);
 }
 
 #[tokio::test]

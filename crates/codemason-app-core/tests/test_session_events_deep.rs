@@ -26,6 +26,7 @@ use codemason_app_core::app::{
     ConnectorCatalogueInstallResult, PluginStoreBrowser, PluginStoreInstallResult,
     PluginStoreStatus, StorePane,
 };
+use codemason_app_core::status_text;
 use codemason_connectors::{
     CatalogueBrowser, ConnectorAuthShape, ConnectorDescriptor, ConnectorId, ConnectorServer,
 };
@@ -713,7 +714,7 @@ fn poll_websearch_test_result_appends_report_and_sets_status() {
         },
     );
     app.poll_websearch_test_result();
-    assert_eq!(app.status, "websearch: engine test complete");
+    assert_eq!(app.status, status_text::WEBSEARCH_TESTED);
     let text = app
         .session
         .messages
@@ -845,7 +846,7 @@ async fn service_start_error_surfaces_a_failure() {
         error: "failed to start".to_string(),
     })
     .await;
-    assert_eq!(app.status, "ollama failed to start");
+    assert_eq!(app.status, status_text::service_not_started("ollama"));
 }
 
 #[tokio::test]

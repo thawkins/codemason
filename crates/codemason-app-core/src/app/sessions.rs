@@ -44,9 +44,6 @@ fn reset_busy_message() -> String {
     "that session is still working; wait for it to finish, or stop it, before resetting".to_string()
 }
 
-/// The status line's own text while the agent is halted on the user.
-const HALTED_STATUS: &str = "halted - /resume to continue";
-
 /// Whether `status` is a turn's progress line - the text
 /// [`App::refresh_progress_status`] may replace when the focus moves.
 ///
@@ -62,7 +59,7 @@ fn is_progress_status(status: &str) -> bool {
         || status.starts_with("running: ")
         || status.starts_with(crate::status::ICON_RUNNING.trim())
         || status.starts_with("compacting")
-        || status == HALTED_STATUS
+        || status == crate::status_text::HALTED
 }
 
 /// A team agent a prompt can be typed to.
@@ -301,7 +298,7 @@ impl App {
             // The task finished between the check above and the send: say
             // so instead of showing the registry's reason-coded error.
             self.status = if is_task_not_found(&e) {
-                format!("[warn] {agent_name} has finished; the message was not sent")
+                crate::status_text::agent_finished(&agent_name)
             } else {
                 format!("[warn] {e}")
             };
@@ -973,15 +970,15 @@ impl App {
     pub(super) fn progress_status(view: &SessionView) -> String {
         if view.compact_in_progress {
             if view.auto_compact_in_progress {
-                "compacting before send..."
+                crate::status_text::COMPACTING_BEFORE_SEND
             } else {
-                "compacting..."
+                crate::status_text::COMPACTING
             }
             .to_string()
         } else if view.is_processing {
             crate::status::StatusCategory::Working.format(crate::status_text::PROCESSING)
         } else if view.agent_halted {
-            HALTED_STATUS.to_string()
+            crate::status_text::HALTED.to_string()
         } else {
             crate::status_text::READY.to_string()
         }

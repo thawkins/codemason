@@ -14,6 +14,7 @@ use crate::term_events::CrosstermAppExt;
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -67,7 +68,8 @@ async fn test_slash_command_is_not_refused_while_processing() {
     type_and_submit(&mut app, "/status").await;
 
     assert_ne!(
-        app.status, "busy - wait for the current turn to finish",
+        app.status,
+        status_text::BUSY,
         "a slash command must not keep the busy refusal"
     );
 }
@@ -97,7 +99,7 @@ async fn test_bang_command_still_refused_while_processing() {
         0,
         "FR-017: bang commands keep their busy refusal and are never queued"
     );
-    assert_eq!(app.status, "busy - wait for the current turn to finish");
+    assert_eq!(app.status, status_text::BUSY);
 }
 
 #[tokio::test]

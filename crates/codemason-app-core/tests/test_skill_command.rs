@@ -15,6 +15,7 @@ use std::sync::MutexGuard;
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::{ConfiguredProvider, ProviderSource};
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -135,7 +136,7 @@ async fn test_skill_help_renders_usage() {
         text.contains("From: /skill help") && text.contains("/skill <name>"),
         "help must render the usage table, got: {text}"
     );
-    assert_eq!(app.status, "skill: help", "/skill help status");
+    assert_eq!(app.status, status_text::SKILL_HELP, "/skill help status");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -166,7 +167,11 @@ async fn test_skill_list_shows_agentskills_pack() {
         tiny_row.contains("openskills-project"),
         "a .agents/skills/ pack loads at project scope, got: {tiny_row}"
     );
-    assert_eq!(app.status, "skill", "/skill list status");
+    assert_eq!(
+        app.status,
+        status_text::skills_listed("skill"),
+        "/skill list status"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -194,7 +199,11 @@ async fn test_skill_list_via_list_subcommand_and_skills_alias() {
         text.contains("From: /skills") && text.contains("/tiny"),
         "`/skills` must render the pack, got: {text}"
     );
-    assert_eq!(app.status, "skills", "/skills status");
+    assert_eq!(
+        app.status,
+        status_text::skills_listed("skills"),
+        "/skills status"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -216,7 +225,8 @@ async fn test_skill_load_starts_invocation() {
     app.execute_slash_command("/skill tiny").await;
 
     assert_eq!(
-        app.status, "invoking skill /tiny...",
+        app.status,
+        status_text::skill_invoking("tiny"),
         "loading a pack must start the invocation"
     );
     assert!(
@@ -274,7 +284,7 @@ async fn test_skill_unknown_pack_reports_not_found() {
         text.contains("No skill named `nosuchpack`"),
         "an unknown pack must report not-found, got: {text}"
     );
-    assert_eq!(app.status, "skill: 'nosuchpack' not found");
+    assert_eq!(app.status, status_text::skill_not_found("nosuchpack"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

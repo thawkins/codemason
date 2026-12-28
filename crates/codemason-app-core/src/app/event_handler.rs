@@ -1011,7 +1011,7 @@ impl App {
     /// log it.
     fn on_compression_started(&mut self) {
         self.session.compress_in_progress = true;
-        self.status = "compressing context...".to_string();
+        self.status = crate::status_text::COMPRESSING_CONTEXT.to_string();
         self.push_log_no_agent(LogLevel::Info, "Context compression started".to_string());
     }
 
@@ -1375,7 +1375,7 @@ impl App {
                     "GitHub authentication successful".to_string(),
                     "From: /github login\n[ok] GitHub authentication successful! Token saved to ~/.codemason/github_token.",
                 );
-            "GitHub authenticated"
+            crate::status_text::GITHUB_AUTHENTICATED
         } else {
             let msg = error
                 .clone()
@@ -1386,7 +1386,7 @@ impl App {
                 format!("GitHub login failed: {msg}"),
                 &format!("From: /github login\n[err] {msg}"),
             );
-            "GitHub login failed"
+            crate::status_text::GITHUB_LOGIN_FAILED
         };
         self.show_job_status(origin.as_deref(), "github", |app| {
             app.status = status.to_string();
@@ -1691,7 +1691,7 @@ impl App {
         self.session.cancel_flag = None;
         if *reason == FinishReason::Cancelled {
             self.session.agent_halted = true;
-            self.status = "halted - /resume to continue".to_string();
+            self.status = crate::status_text::HALTED.to_string();
             self.push_log_no_agent(LogLevel::Warn, "Agent halted by user".to_string());
         } else {
             self.session.agent_halted = false;
@@ -2317,9 +2317,13 @@ impl App {
         self.status = if self.session.returned_prompt_waits() {
             // The events of a failed compaction can come after its result: they
             // must not hide where the prompt is.
-            format!("error: {summary} - {}", self.returned_prompt_note())
+            format!(
+                "{} - {}",
+                crate::status_text::agent_error(&summary),
+                self.returned_prompt_note()
+            )
         } else {
-            format!("error: {summary}")
+            crate::status_text::agent_error(&summary)
         };
         self.append_assistant_text(&format!("[warn] {}", summary));
         // `/reverse` reports its failure with this prefix, and no `MessageEnd`
@@ -2524,7 +2528,7 @@ impl App {
         } else {
             LogLevel::Warn
         };
-        self.status = format!("security: {verdict} {tool}");
+        self.status = crate::status_text::security_verdict(verdict, tool);
         self.push_log_no_agent(
             level,
             format!("security analyzer: {verdict} {tool} - {rationale}"),

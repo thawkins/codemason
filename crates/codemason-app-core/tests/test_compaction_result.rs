@@ -1,6 +1,7 @@
 //! UI-side tests for compaction result handling (`poll_compaction_result`)
 //! and Mutex poisoning recovery.
 
+use codemason_app_core::status_text;
 use std::sync::Arc;
 
 use codemason_agent::message::{Message, Role};
@@ -67,7 +68,7 @@ fn test_poll_compaction_result_ok_replaces_messages() {
     // The render cache must be cleared by the structural history change.
     assert!(app.session.message_line_cache.is_empty());
     assert!(!app.session.compact_in_progress);
-    assert_eq!(app.status, "ready");
+    assert_eq!(app.status, status_text::READY);
     // The mutex should now be empty.
     assert!(app.session.compact_result.lock().unwrap().is_none());
 }

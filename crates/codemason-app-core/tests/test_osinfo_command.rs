@@ -16,6 +16,7 @@
 //! - an unknown subcommand renders a correction listing the valid
 //!   subcommands, status `osinfo: usage` (FR-014, TC-013).
 
+use codemason_app_core::status_text;
 use std::collections::BTreeSet;
 
 use support::make_app;
@@ -174,7 +175,7 @@ async fn test_osinfo_help_page_renders_and_sets_status() {
         text.contains("Examples"),
         "help page must include a worked-example section, got: {text}"
     );
-    assert_eq!(app.status, "osinfo: help", "bare/help status bar");
+    assert_eq!(app.status, status_text::OSINFO_HELP, "bare/help status bar");
 }
 
 #[tokio::test]
@@ -188,7 +189,8 @@ async fn test_osinfo_help_aliases_render_identically() {
 
         let text = last_message_text(&app);
         assert_eq!(
-            app.status, "osinfo: help",
+            app.status,
+            status_text::OSINFO_HELP,
             "help form '{input}' must set the status bar to `osinfo: help`"
         );
         assert!(
@@ -221,7 +223,11 @@ async fn test_osinfo_show_renders_report_and_sets_status() {
         text.starts_with("From: /osinfo show"),
         "report must be prefixed `From: /osinfo show`, got: {text}"
     );
-    assert_eq!(app.status, "osinfo: show", "`/osinfo show` status bar");
+    assert_eq!(
+        app.status,
+        status_text::OSINFO_SHOWN,
+        "`/osinfo show` status bar"
+    );
     // The five report sections are present (FR-016).
     for section in ["Operating System", "CPU", "GPU", "Memory", "Process"] {
         assert!(
@@ -304,7 +310,7 @@ async fn test_osinfo_show_no_probe_matches_process_free_tool_renderer() {
     app.execute_slash_command("/osinfo show --no-probe").await;
 
     let slash = last_message_text(&app);
-    assert_eq!(app.status, "osinfo: show", "no-probe status bar");
+    assert_eq!(app.status, status_text::OSINFO_SHOWN, "no-probe status bar");
     let body = slash
         .strip_prefix("From: /osinfo show")
         .expect("slash report must be prefixed `From: /osinfo show`");
@@ -369,7 +375,11 @@ async fn test_osinfo_unknown_subcommand_lists_valid_and_sets_usage() {
         text.contains("/osinfo show") && text.contains("help"),
         "correction must list the valid `help`/`show` subcommands, got: {text}"
     );
-    assert_eq!(app.status, "osinfo: usage", "unknown subcommand status bar");
+    assert_eq!(
+        app.status,
+        status_text::OSINFO_USAGE,
+        "unknown subcommand status bar"
+    );
     // No report is rendered on the error path.
     assert!(
         !text.contains("Operating System"),

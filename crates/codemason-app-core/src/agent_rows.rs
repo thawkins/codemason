@@ -733,7 +733,7 @@ fn pause_session(app: &mut App, session_id: &str) {
     let flag = view_of(app, session_id).and_then(|v| v.cancel_flag.clone());
     if let Some(flag) = flag {
         flag.store(true, std::sync::atomic::Ordering::Relaxed);
-        app.status = "halting agent...".to_string();
+        app.status = crate::status_text::HALTING.to_string();
     }
 }
 

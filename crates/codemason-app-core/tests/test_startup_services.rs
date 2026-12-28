@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use codemason_app_core::app::{App, StartupSession};
+use codemason_app_core::status_text;
 
 /// Restores the cwd and the environment a test changed, even if it panics.
 struct ScratchEnv {
@@ -572,7 +573,7 @@ async fn test_codeindex_toggle_registers_where_the_tools_look() {
     );
 
     app.execute_slash_command("/codeindex on").await;
-    assert_eq!(app.status, "codeindex: on");
+    assert_eq!(app.status, status_text::CODEINDEX_ON);
     assert!(app.code_index.is_some(), "on opens an index");
     assert!(
         app.session_processor.code_index_for(&worktree).is_some(),

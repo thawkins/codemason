@@ -8,6 +8,7 @@
 //! needed.
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -31,7 +32,11 @@ async fn test_security_help_renders_usage() {
         text.contains("From: /security help") && text.contains("/security on"),
         "help must render the usage table, got: {text}"
     );
-    assert_eq!(app.status, "security: help", "/security help status");
+    assert_eq!(
+        app.status,
+        status_text::SECURITY_HELP,
+        "/security help status"
+    );
 }
 
 #[tokio::test]
@@ -46,7 +51,7 @@ async fn test_security_analyzer_alias_dispatches() {
         text.contains("From: /security help"),
         "the /security-analyzer alias must dispatch, got: {text}"
     );
-    assert_eq!(app.status, "security: help");
+    assert_eq!(app.status, status_text::SECURITY_HELP);
 }
 
 #[tokio::test]
@@ -59,5 +64,5 @@ async fn test_security_unknown_subcommand_usage() {
         text.contains("Unknown subcommand") && text.contains("on|off|status|revert|help"),
         "an unknown subcommand must print usage, got: {text}"
     );
-    assert_eq!(app.status, "security: usage");
+    assert_eq!(app.status, status_text::SECURITY_USAGE);
 }

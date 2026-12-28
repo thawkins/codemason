@@ -20,6 +20,7 @@ use codemason_agent::message::Role;
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::QueuedInput;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -68,7 +69,8 @@ async fn test_stop_row_halts_the_running_turn() {
         "FR-025: selecting Stop must set the turn's cancel flag"
     );
     assert_eq!(
-        app.status, "halting agent...",
+        app.status,
+        status_text::HALTING,
         "FR-025: Stop must report the same halting status as CancelAgent"
     );
 }
@@ -256,7 +258,8 @@ async fn test_resume_row_when_not_halted_reports_nothing_to_resume() {
     app.queue_menu_select_halt();
 
     assert_eq!(
-        app.status, "Nothing to resume - agent was not halted",
+        app.status,
+        status_text::NOTHING_TO_RESUME,
         "FR-027: resuming a non-halted agent must say so"
     );
     assert_eq!(
@@ -275,7 +278,8 @@ async fn test_resume_row_without_a_session_reports_no_active_session() {
     app.queue_menu_select_halt();
 
     assert_eq!(
-        app.status, "No active session",
+        app.status,
+        status_text::NO_SESSION,
         "FR-027: resuming without a session must refuse"
     );
     assert!(

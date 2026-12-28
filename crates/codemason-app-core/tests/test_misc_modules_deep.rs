@@ -34,6 +34,7 @@ use codemason_app_core::app::{
     BackendPanelRow, BackendPanelState, MdWorker, hard_break_lines,
     image_dimensions_or_placeholder, sanitize_for_display,
 };
+use codemason_app_core::status_text;
 use codemason_app_core::{clipboard, research_progress, tracing_layer};
 use tracing_subscriber::layer::SubscriberExt as _;
 
@@ -805,7 +806,7 @@ fn backend_panel_switch_by_selector_accepts_kinds_and_rejects_unknown_ids() {
 
     // An unregistered id is refused with a listing hint.
     assert!(!app.switch_backend_by_selector("no-such-backend-xyz"));
-    assert_eq!(app.status, "backend: unknown");
+    assert_eq!(app.status, status_text::BACKEND_UNKNOWN);
     let text = app
         .session
         .messages
@@ -954,7 +955,7 @@ fn loop_dialog_open_and_cancel_round_trip_preserves_values() {
 
     codemason_app_core::app::open_loop_setup(&mut app);
     assert!(app.loop_setup.is_some());
-    assert_eq!(app.status, "loop: set a goal to start");
+    assert_eq!(app.status, status_text::LOOP_NEEDS_GOAL);
 
     // Esc keeps the draft for a later re-open.
     crate::term_events::handle_loop_setup_key(&mut app, key_event(KeyCode::Esc));
@@ -963,7 +964,7 @@ fn loop_dialog_open_and_cancel_round_trip_preserves_values() {
 
     codemason_app_core::app::open_loop_setup(&mut app);
     assert!(app.loop_setup.is_some());
-    assert_eq!(app.status, "loop: setup restored");
+    assert_eq!(app.status, status_text::LOOP_SETUP_RESTORED);
 }
 
 #[test]
@@ -1072,11 +1073,11 @@ async fn slash_toolchain_help_and_unknown_subcommand() {
     let _lock = crate::global_env_lock();
     let (_env, temp) = enter_project_pair();
     let (app, text) = run_slash("/toolchain help").await;
-    assert_eq!(app.status, "toolchain: help");
+    assert_eq!(app.status, status_text::TOOLCHAIN_HELP);
     assert!(text.contains("Runtime Toolchain Presence Report"));
 
     let (app, text) = run_slash("/toolchain bogus").await;
-    assert_eq!(app.status, "toolchain: usage");
+    assert_eq!(app.status, status_text::TOOLCHAIN_USAGE);
     assert!(text.contains("Unknown subcommand"));
     drop(temp);
 }
@@ -1088,7 +1089,7 @@ async fn slash_toolchain_list_rejects_an_unknown_language_id() {
     // The filter is applied after the walk, so this also exercises the real
     // PATH/version probe path.
     let (app, text) = run_slash("/toolchain list no-such-language-xyz").await;
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
     assert!(text.contains("Unknown language id"), "got {text}");
     assert!(text.contains("`rust`"), "the valid id list must be shown");
     drop(temp);
@@ -1099,7 +1100,7 @@ async fn slash_bench_help_and_list() {
     let _lock = crate::global_env_lock();
     let (_env, temp) = enter_project_pair();
     let (app, text) = run_slash("/bench help").await;
-    assert_eq!(app.status, "bench help");
+    assert_eq!(app.status, status_text::BENCH_HELP);
     assert!(text.contains("bench"), "got {text}");
 
     let (app, text) = run_slash("/bench list").await;
@@ -1113,12 +1114,12 @@ async fn slash_plugins_help_and_list() {
     let _lock = crate::global_env_lock();
     let (_env, temp) = enter_project_pair();
     let (app, text) = run_slash("/plugins help").await;
-    assert_eq!(app.status, "plugins");
+    assert_eq!(app.status, status_text::PLUGINS);
     assert!(text.to_lowercase().contains("plugins"), "got {text}");
 
     // `/plugins list` opens the interactive panel and appends no message.
     let (app, _text) = run_slash("/plugins list").await;
-    assert_eq!(app.status, "plugins");
+    assert_eq!(app.status, status_text::PLUGINS);
     assert!(app.plugins_list.is_some(), "the list panel must open");
     drop(temp);
 }
@@ -1128,11 +1129,11 @@ async fn slash_connectors_help_and_list() {
     let _lock = crate::global_env_lock();
     let (_env, temp) = enter_project_pair();
     let (app, text) = run_slash("/connectors help").await;
-    assert_eq!(app.status, "connectors");
+    assert_eq!(app.status, status_text::CONNECTORS);
     assert!(text.to_lowercase().contains("connectors"), "got {text}");
 
     let (app, text) = run_slash("/connectors list").await;
-    assert_eq!(app.status, "connectors");
+    assert_eq!(app.status, status_text::CONNECTORS);
     assert_ne!(text, "");
     drop(temp);
 }
@@ -1158,7 +1159,7 @@ async fn slash_loop_help_and_invalid_flag() {
     );
 
     let (app, text) = run_slash("/loop general --max-steps").await;
-    assert_eq!(app.status, "loop: invalid argument");
+    assert_eq!(app.status, status_text::LOOP_INVALID_ARGUMENT);
     assert!(text.contains("missing value for --max-steps"), "got {text}");
     drop(temp);
 }
@@ -1171,15 +1172,15 @@ async fn reverse_hook_covers_help_bad_repo_and_bad_depth() {
 
     // Bare/help form renders the usage page.
     codemason_app_core::app::reverse_command_for_tests(&mut app, "help");
-    assert_eq!(app.status, "reverse: usage");
+    assert_eq!(app.status, status_text::REVERSE_USAGE);
 
     // An unparseable repo identifier is rejected before any fetch.
     codemason_app_core::app::reverse_command_for_tests(&mut app, "not-a-repo-format");
-    assert_eq!(app.status, "reverse: invalid repo");
+    assert_eq!(app.status, status_text::REVERSE_INVALID_REPO);
 
     // An out-of-range --depth is rejected before any fetch.
     codemason_app_core::app::reverse_command_for_tests(&mut app, "thawkins/codemason --depth 99");
-    assert_eq!(app.status, "reverse: invalid depth");
+    assert_eq!(app.status, status_text::REVERSE_INVALID_DEPTH);
     let text = app
         .session
         .messages
@@ -1336,7 +1337,7 @@ fn compaction_poll_applies_a_successful_compaction() {
 
     assert!(!app.session.compact_in_progress);
     assert!(!app.session.auto_compact_in_progress);
-    assert_eq!(app.status, "ready");
+    assert_eq!(app.status, status_text::READY);
     let transcript = app
         .session
         .messages
@@ -1400,7 +1401,7 @@ fn bench_poll_surfaces_the_finished_run_and_workbooks() {
         app.active_bench_task_id.is_none(),
         "the active run is cleared"
     );
-    assert_eq!(app.status, "bench: done");
+    assert_eq!(app.status, status_text::BENCH_DONE);
     assert_eq!(app.bench_last_workbooks.len(), 1);
     let text = app
         .session
@@ -1443,7 +1444,7 @@ fn bench_poll_watchdog_detaches_a_stale_run() {
     app.poll_pending_bench();
 
     assert!(app.active_bench_task_id.is_none(), "the run is detached");
-    assert_eq!(app.status, "bench: timed out");
+    assert_eq!(app.status, status_text::BENCH_TIMED_OUT);
     let text = app
         .session
         .messages
@@ -1546,7 +1547,7 @@ fn newproj_poll_streams_progress_then_the_final_summary() {
     }
     app.poll_newproj_result();
     assert!(!app.newproj_running);
-    assert_eq!(app.status, "new: scaffolded");
+    assert_eq!(app.status, status_text::NEW_SCAFFOLDED);
     let text = app
         .session
         .messages
@@ -1568,7 +1569,7 @@ fn newproj_poll_surfaces_a_failure() {
     }
     app.poll_newproj_result();
     assert!(!app.newproj_running);
-    assert_eq!(app.status, "new: emission failed");
+    assert_eq!(app.status, status_text::NEW_FAILED);
     let text = app
         .session
         .messages
@@ -1727,7 +1728,10 @@ async fn agent_error_surfaces_the_stripped_summary_in_the_status_bar() {
     })
     .await;
     // `summarise_error` strips the `LLM call failed: ` prefix.
-    assert_eq!(app.status, "error: Unknown model: claude-haiku-4.5");
+    assert_eq!(
+        app.status,
+        status_text::agent_error("Unknown model: claude-haiku-4.5")
+    );
     let text = app
         .session
         .messages
@@ -1830,7 +1834,7 @@ fn backend_panel_switches_via_a_registered_descriptor() {
         );
     } else {
         assert_eq!(app.session.active_backend, "local", "a refusal keeps local");
-        assert_eq!(app.status, "backend: unavailable");
+        assert_eq!(app.status, status_text::BACKEND_UNAVAILABLE);
         let text = app
             .session
             .messages
@@ -1859,7 +1863,7 @@ fn backend_panel_switch_by_bare_kind_synthesises_an_unregistered_row() {
             Some("docker")
         );
     } else {
-        assert_eq!(app.status, "backend: unavailable");
+        assert_eq!(app.status, status_text::BACKEND_UNAVAILABLE);
     }
 }
 
@@ -1873,11 +1877,11 @@ async fn slash_plugins_bare_and_unknown_render_usage() {
     let (_env, temp) = enter_project_pair();
 
     let (app, bare) = run_slash("/plugins").await;
-    assert_eq!(app.status, "plugins");
+    assert_eq!(app.status, status_text::PLUGINS);
     assert!(bare.contains("From: /plugins"), "got {bare}");
 
     let (app, unknown) = run_slash("/plugins nosuchsub").await;
-    assert_eq!(app.status, "plugins");
+    assert_eq!(app.status, status_text::PLUGINS);
     assert!(unknown.contains("From: /plugins"), "got {unknown}");
 
     // `/plugins marketplace` without a valid sub-subcommand renders usage
@@ -1895,7 +1899,7 @@ async fn slash_plugins_stores_reports_the_configured_endpoints() {
     let _lock = crate::global_env_lock();
     let (_env, temp) = enter_project_pair();
     let (app, text) = run_slash("/plugins stores").await;
-    assert_eq!(app.status, "plugins");
+    assert_eq!(app.status, status_text::PLUGINS);
     assert!(text.contains("From: /plugins stores"), "got {text}");
     drop(temp);
 }
@@ -1933,7 +1937,7 @@ async fn slash_plugins_list_mcp_reports_the_bridged_tool_inventory() {
         .last()
         .map(Message::text_content)
         .unwrap_or_default();
-    assert_eq!(app.status, "plugins");
+    assert_eq!(app.status, status_text::PLUGINS);
     assert!(text.contains("MCP tool inventory"), "got {text}");
     assert!(text.contains("demo.files"), "got {text}");
     assert!(text.contains("read_file"), "got {text}");
@@ -1941,7 +1945,7 @@ async fn slash_plugins_list_mcp_reports_the_bridged_tool_inventory() {
 
     // With no live client the inventory reports the empty case instead.
     let (app, empty) = run_slash("/plugins list --mcp").await;
-    assert_eq!(app.status, "plugins");
+    assert_eq!(app.status, status_text::PLUGINS);
     assert!(empty.contains("(no MCP servers configured)"), "got {empty}");
     drop(temp);
 }
@@ -1952,7 +1956,7 @@ async fn slash_connectors_bare_unknown_and_stores() {
     let (_env, temp) = enter_project_pair();
 
     let (app, bare) = run_slash("/connectors").await;
-    assert_eq!(app.status, "connectors");
+    assert_eq!(app.status, status_text::CONNECTORS);
     assert!(bare.to_lowercase().contains("connectors"), "got {bare}");
 
     let (_app, unknown) = run_slash("/connectors nosuchsub").await;
@@ -1962,7 +1966,7 @@ async fn slash_connectors_bare_unknown_and_stores() {
     );
 
     let (app, stores) = run_slash("/connectors stores").await;
-    assert_eq!(app.status, "connectors");
+    assert_eq!(app.status, status_text::CONNECTORS);
     assert!(
         stores.to_lowercase().contains("catalogue") || stores.contains("From: /connectors"),
         "got {stores}"
@@ -1975,7 +1979,7 @@ async fn slash_connectors_test_rejects_an_unknown_connector() {
     let _lock = crate::global_env_lock();
     let (_env, temp) = enter_project_pair();
     let (app, text) = run_slash("/connectors test no-such-connector-xyz").await;
-    assert_eq!(app.status, "connectors");
+    assert_eq!(app.status, status_text::CONNECTORS);
     assert!(
         text.to_lowercase().contains("connector"),
         "the harness must report the unknown id: {text}"
@@ -2029,7 +2033,8 @@ async fn slash_bench_unknown_subcommand_reports_usage() {
     let (_env, temp) = enter_project_pair();
     let (app, _text) = run_slash("/bench nosuchsub").await;
     // The unknown subcommand is reported on the status bar.
-    assert_eq!(app.status, "[warn] unknown /bench subcommand: nosuchsub");
+    let reason = codemason_bench::parse_bench_command("nosuchsub").expect_err("unknown");
+    assert_eq!(app.status, status_text::bench_refused(reason));
     drop(temp);
 }
 
@@ -2044,18 +2049,21 @@ async fn slash_spawn_help_usage_and_validation_branches() {
     let mut app = slash_support::app_with_session();
 
     app.execute_slash_command("/spawn help").await;
-    assert_eq!(app.status, "spawn: help");
+    assert_eq!(app.status, status_text::SPAWN_HELP);
 
     app.execute_slash_command("/spawn").await;
-    assert_eq!(app.status, "spawn: help");
+    assert_eq!(app.status, status_text::SPAWN_HELP);
 
     // No prompt after the agent name.
     app.execute_slash_command("/spawn general").await;
-    assert_eq!(app.status, "spawn: usage");
+    assert_eq!(app.status, status_text::SPAWN_USAGE);
 
     app.execute_slash_command("/spawn no-such-agent-xyz go")
         .await;
-    assert_eq!(app.status, "spawn: unknown agent 'no-such-agent-xyz'");
+    assert_eq!(
+        app.status,
+        status_text::spawn_unknown_agent("no-such-agent-xyz")
+    );
     drop(temp);
 }
 
@@ -2134,7 +2142,7 @@ async fn slash_compact_refuses_without_messages() {
     let mut app = slash_support::app_with_session();
     // A fresh session has no messages to compact.
     app.execute_slash_command("/compact").await;
-    assert_eq!(app.status, "[warn] No messages to compact");
+    assert_eq!(app.status, status_text::NO_MESSAGES_TO_COMPACT);
     assert!(!app.session.compact_in_progress);
     drop(temp);
 }
@@ -2150,10 +2158,7 @@ async fn slash_compact_refuses_without_a_model() {
     app.session.selected_model = None;
     app.session.agent_info.model = None;
     app.execute_slash_command("/compact").await;
-    assert_eq!(
-        app.status,
-        "[warn] No model selected - use /model to choose"
-    );
+    assert_eq!(app.status, status_text::NO_MODEL_SELECTED);
     assert!(!app.session.compact_in_progress);
     drop(temp);
 }
@@ -2277,7 +2282,7 @@ async fn compaction_start_accepts_a_configured_model() {
     // the result slot, which the poll surfaces.
     app.execute_slash_command("/compact").await;
     assert!(app.session.compact_in_progress, "status: {}", app.status);
-    assert_eq!(app.status, "compacting...");
+    assert_eq!(app.status, status_text::COMPACTING);
     assert!(!app.session.auto_compact_in_progress);
 
     for _ in 0..200 {
@@ -2308,7 +2313,7 @@ async fn reverse_hook_refuses_without_a_provider_token() {
 
     let mut app = slash_support::app_with_session();
     codemason_app_core::app::reverse_command_for_tests(&mut app, "thawkins/codemason");
-    assert_eq!(app.status, "reverse: no token");
+    assert_eq!(app.status, status_text::REVERSE_NO_TOKEN);
     let text = app
         .session
         .messages

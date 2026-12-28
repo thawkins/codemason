@@ -76,7 +76,7 @@ impl App {
                     let note = self.returned_prompt_note();
                     self.refuse_in_session(format!("[warn] compact failed, {note}: {err}"));
                 } else {
-                    self.status = format!("[warn] compact failed: {err}");
+                    self.status = crate::status_text::compact_failed(&err);
                 }
                 self.push_log_no_agent(LogLevel::Error, format!("compaction error: {err}"));
             }
@@ -169,10 +169,10 @@ impl App {
         self.session.compact_in_progress = true;
         if auto_triggered {
             self.session.auto_compact_failed = false;
-            self.status = "compacting before send...".to_string();
+            self.status = crate::status_text::COMPACTING_BEFORE_SEND.to_string();
             self.push_log_no_agent(LogLevel::Warn, "Auto-compaction triggered".to_string());
         } else {
-            self.status = "compacting...".to_string();
+            self.status = crate::status_text::COMPACTING.to_string();
             self.push_log_no_agent(LogLevel::Info, "Compaction started".to_string());
         }
 

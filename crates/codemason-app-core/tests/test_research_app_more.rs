@@ -12,6 +12,7 @@
 //! Tests only - no production logic is touched.
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -145,7 +146,7 @@ async fn research_cluster_invalid_name_is_refused() {
     let mut app = app_with_session("s1");
     app.execute_slash_command("/research cluster Bad_Name")
         .await;
-    assert_eq!(app.status, "research: cluster invalid name");
+    assert_eq!(app.status, status_text::RESEARCH_CLUSTER_INVALID_NAME);
     assert!(joined_text(&app).contains("invalid research name"));
 }
 
@@ -161,7 +162,8 @@ async fn research_cluster_without_a_selected_model_is_refused() {
     app.session.selected_model = None;
     app.execute_slash_command("/research cluster kilo").await;
     assert_eq!(
-        app.status, "research: cluster 'kilo' no model selected",
+        app.status,
+        status_text::research_cluster_refused("kilo", "no model selected"),
         "got: {}",
         app.status
     );
@@ -174,7 +176,10 @@ async fn research_cluster_missing_folder_is_refused() {
     app.cwd_path = dir;
     app.execute_slash_command("/research cluster nofolder")
         .await;
-    assert_eq!(app.status, "research: cluster 'nofolder' folder missing");
+    assert_eq!(
+        app.status,
+        status_text::research_cluster_refused("nofolder", "folder missing")
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -494,7 +499,7 @@ async fn research_create_while_running_says_already_running() {
         .insert("lima".to_string());
     app.execute_slash_command("/research create lima rust async")
         .await;
-    assert_eq!(app.status, "research: 'lima' is already running");
+    assert_eq!(app.status, status_text::research_already_running("lima"));
 }
 
 /// PR 244 review: the refusal of an existing name says how to re-run or
@@ -522,7 +527,7 @@ async fn research_create_existing_name_is_refused_before_the_run() {
     app.cwd_path = dir;
     app.execute_slash_command("/research create kilo rust async")
         .await;
-    assert_eq!(app.status, "research: create name exists");
+    assert_eq!(app.status, status_text::RESEARCH_NAME_EXISTS);
     let text = joined_text(&app);
     assert!(text.contains("already exists"), "got: {text}");
     assert!(

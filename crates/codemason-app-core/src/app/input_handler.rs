@@ -173,7 +173,7 @@ impl App {
                 // With no entry highlighted there is nothing to copy.
                 if let Some(chosen) = picker.entries.get(picker.selected).cloned() {
                     crate::clipboard::set_clipboard_text(&chosen);
-                    self.status = "history: copied to clipboard".to_string();
+                    self.status = crate::status_text::HISTORY_COPIED.to_string();
                 }
             }
             _ => {}
@@ -286,7 +286,7 @@ impl App {
                 self.status =
                     "loop: interrupt requested - stopping after the current stage...".to_string();
             } else {
-                self.status = "halting agent...".to_string();
+                self.status = crate::status_text::HALTING.to_string();
             }
             self.push_log_no_agent(
                 LogLevel::Warn,
@@ -635,7 +635,7 @@ impl App {
             InputAction::ConfirmMemoryDelete => self.confirm_memory_delete(),
             InputAction::CancelMemoryDelete => {
                 self.pending_memory_delete = None;
-                self.status = "memory delete cancelled".to_string();
+                self.status = crate::status_text::MEMORY_DELETE_CANCELLED.to_string();
             }
             InputAction::MemoryViewPageUp => self.scroll_memory_view_by(5),
             InputAction::MemoryViewPageDown => self.scroll_memory_view_by(-5),
@@ -955,7 +955,7 @@ impl App {
                         .insert(short_sid, self.session.agent_name.clone());
                 }
                 Err(e) => {
-                    self.status = format!("error: {e}");
+                    self.status = crate::status_text::agent_error(&e);
                     return KeyRoute::Handled;
                 }
             }
@@ -999,7 +999,7 @@ impl App {
             return KeyRoute::Handled;
         }
         if self.session.selected_model.is_none() {
-            self.status = "[!] No model selected - use /model to choose".to_string();
+            self.status = crate::status_text::NO_MODEL_FOR_PROMPT.to_string();
             return KeyRoute::Handled;
         }
         // FR-002/FR-005/FR-012: while the primary agent is
@@ -1034,7 +1034,7 @@ impl App {
                         .insert(short_sid, self.session.agent_name.clone());
                 }
                 Err(e) => {
-                    self.status = format!("error: {}", e);
+                    self.status = crate::status_text::agent_error(&e);
                     return KeyRoute::Handled;
                 }
             }
@@ -1509,7 +1509,7 @@ impl App {
                     self.provider_setup = None;
                 }
                 Err(e) => {
-                    self.status = format!("error: {e}");
+                    self.status = crate::status_text::agent_error(&e);
                     self.push_log_no_agent(LogLevel::Error, e.clone());
                     if let Some(ProviderSetupStep::SetupRouter { error, .. }) =
                         self.provider_setup.as_mut()
@@ -1605,14 +1605,14 @@ impl App {
                 } else {
                     self.memory_cursor = 0;
                 }
-                self.status = format!("memory #{} deleted", pending.id);
+                self.status = crate::status_text::memory_deleted(pending.id);
                 self.push_log_no_agent(
                     LogLevel::Info,
                     format!("memory #{} deleted from panel", pending.id),
                 );
             }
             Ok(false) => {
-                self.status = format!("memory #{} not found", pending.id);
+                self.status = crate::status_text::memory_not_found(pending.id);
             }
             Err(e) => {
                 self.status = format!("failed to delete memory #{}: {e}", pending.id);

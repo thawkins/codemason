@@ -15,6 +15,7 @@ use codemason_agent::session::history::estimate_tool_definition_bytes;
 use codemason_agent::tool::{ToolContext, ToolRegistry};
 use codemason_app_core::app::App;
 use codemason_app_core::context_items::bytes_to_tokens;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -136,7 +137,7 @@ async fn test_show_context_panel_and_tool_info_report_the_same_counts() {
 
     // `/tools lazy show` names the same figures.
     app.execute_slash_command("/tools lazy show").await;
-    assert_eq!(app.status, "tools lazy show");
+    assert_eq!(app.status, status_text::TOOLS_LAZY_SHOW);
     let text = last_message(&app);
     assert!(
         text.contains(&format!("{} advertised", accounting.advertised)),

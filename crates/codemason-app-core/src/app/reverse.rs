@@ -412,7 +412,7 @@ impl App {
             Some(p) => p,
             None => {
                 self.append_assistant_text(&reverse_help_message());
-                self.status = "reverse: usage".to_string();
+                self.status = crate::status_text::REVERSE_USAGE.to_string();
                 return;
             }
         };
@@ -439,7 +439,7 @@ impl App {
             Ok(p) => p,
             Err(msg) => {
                 self.append_assistant_text(&format!("From: /reverse\n\n{msg}"));
-                self.status = "reverse: invalid repo".to_string();
+                self.status = crate::status_text::REVERSE_INVALID_REPO.to_string();
                 return;
             }
         };
@@ -455,7 +455,7 @@ impl App {
             Ok(n) => n,
             Err(msg) => {
                 self.append_assistant_text(&format!("From: /reverse\n\n[err] **{msg}**"));
-                self.status = "reverse: invalid depth".to_string();
+                self.status = crate::status_text::REVERSE_INVALID_DEPTH.to_string();
                 return;
             }
         };
@@ -483,7 +483,7 @@ impl App {
                         "From: /reverse\n\n[err] **No GitHub token configured.**\n\n\
                          Run `/github login` to authenticate, then re-run `/reverse`.",
                     );
-                    self.status = "reverse: no token".to_string();
+                    self.status = crate::status_text::REVERSE_NO_TOKEN.to_string();
                     return;
                 }
             }
@@ -497,7 +497,7 @@ impl App {
                          Personal Access Token, or set the `GITLAB_TOKEN` environment \
                          variable.",
                     );
-                    self.status = "reverse: no gitlab token".to_string();
+                    self.status = crate::status_text::REVERSE_NO_GITLAB_TOKEN.to_string();
                     return;
                 }
             }

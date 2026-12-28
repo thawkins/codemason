@@ -52,7 +52,7 @@ impl App {
             return;
         };
         if self.session.is_processing {
-            self.status = "[warn] Cannot undo while the agent is running".to_string();
+            self.status = crate::status_text::UNDO_BUSY.to_string();
             return;
         }
         let stored = match self.storage.get_messages(&session_id) {
@@ -84,8 +84,7 @@ impl App {
             return;
         }
         if stored_idx.is_some() && self.other_session_running_in_work_tree() {
-            self.status =
-                "[warn] Cannot undo while another session is running in this work tree".to_string();
+            self.status = crate::status_text::UNDO_TREE_BUSY.to_string();
             return;
         }
 
@@ -137,7 +136,7 @@ impl App {
             return;
         };
         if self.session.is_processing {
-            self.status = "[warn] Cannot redo while the agent is running".to_string();
+            self.status = crate::status_text::REDO_BUSY.to_string();
             return;
         }
         let anchor = match self.storage.get_messages(&session_id) {
@@ -157,7 +156,7 @@ impl App {
             self.session.undo_stack.clear();
         }
         let Some(turn) = self.session.undo_stack.pop() else {
-            self.status = "[warn] Nothing to redo".to_string();
+            self.status = crate::status_text::NOTHING_TO_REDO.to_string();
             return;
         };
         if turn.redo_tree.is_some() && self.other_session_running_in_work_tree() {

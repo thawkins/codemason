@@ -1,6 +1,7 @@
 //! User-defined slash commands (`commands/*.md`) on the app surface: dispatch,
 //! the slash menu and `/help`.
 
+use codemason_app_core::status_text;
 use std::path::PathBuf;
 
 use codemason_agent::user_command::UserCommand;
@@ -28,7 +29,7 @@ async fn test_user_command_is_sent_as_a_user_turn() {
     let last = app.session.messages.last().expect("a user message");
     assert_eq!(last.role, codemason_types::message::Role::User);
     assert_eq!(last.text_content(), "/greet world");
-    assert_eq!(app.status, "user command /greet");
+    assert_eq!(app.status, status_text::user_command("greet"));
     assert!(
         app.session.is_processing,
         "the session is busy from dispatch, so the input queue cannot overlap the turn"
@@ -43,7 +44,7 @@ async fn test_unknown_command_is_not_treated_as_user_command() {
 
     app.execute_slash_command("/nosuchcommand").await;
 
-    assert_ne!(app.status, "user command /nosuchcommand");
+    assert_ne!(app.status, status_text::user_command("nosuchcommand"));
 }
 
 #[test]

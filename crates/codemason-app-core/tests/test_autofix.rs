@@ -14,6 +14,7 @@ use codemason_agent::project::{ProjectRemote, RemoteKind};
 use codemason_app_core::app::App;
 use codemason_app_core::app::autofix::{bind_message, parse_request_ref};
 use codemason_app_core::open_in::{LaunchEnv, url_spec};
+use codemason_app_core::status_text;
 use codemason_storage::SessionRequest;
 
 #[path = "support/mod.rs"]
@@ -330,7 +331,8 @@ async fn test_autofix_bind_without_remote_and_unknown_subcommand() {
          {failure}"
     );
     assert_eq!(
-        app.status, "autofix: bind",
+        app.status,
+        status_text::autofix("bind"),
         "the status line names the command"
     );
 

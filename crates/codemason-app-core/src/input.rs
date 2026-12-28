@@ -1395,7 +1395,7 @@ fn prompt_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
             // reason to refuse a send.
             let is_bang = text.starts_with('!');
             if is_bang && app.is_input_blocked() {
-                app.status = "busy - wait for the current turn to finish".to_string();
+                app.status = crate::status_text::BUSY.to_string();
                 return None;
             }
             if text.starts_with('/') {
@@ -1479,7 +1479,7 @@ fn prompt_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
         Key::Char(_) if !key.mods.types_text() => None,
         Key::Char(c) => {
             if app.is_input_locked() {
-                app.status = "busy - wait for the current turn to finish".to_string();
+                app.status = crate::status_text::BUSY.to_string();
                 return None;
             }
             // Typing a character replaces the active keyboard selection.
@@ -1870,8 +1870,7 @@ fn on_select_provider(app: &mut App, key: KeyInput, selected: usize, force_key_e
                     }
                     let providers = App::get_configured_providers_for_router(&app.storage);
                     if providers.is_empty() {
-                        app.status =
-                            "[warn] No concrete providers - configure one first".to_string();
+                        app.status = crate::status_text::NO_CONCRETE_PROVIDERS.to_string();
                         app.push_log_no_agent(
                             crate::app::LogLevel::Warn,
                             "provider router: no concrete providers configured".to_string(),
@@ -2028,7 +2027,7 @@ fn on_select_provider(app: &mut App, key: KeyInput, selected: usize, force_key_e
                 // router cluster setup panel, mirroring `/provider router`.
                 let providers = App::get_configured_providers_for_router(&app.storage);
                 if providers.is_empty() {
-                    app.status = "[warn] No concrete providers - configure one first".to_string();
+                    app.status = crate::status_text::NO_CONCRETE_PROVIDERS.to_string();
                     app.push_log_no_agent(
                         crate::app::LogLevel::Warn,
                         "provider router: no concrete providers configured".to_string(),

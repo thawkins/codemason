@@ -650,6 +650,154 @@ fn test_status_text_last_slash_builders() {
     );
 }
 
+/// The texts that tests outside the slash command files compare.
+#[test]
+fn test_status_text_shared_constants() {
+    assert_eq!(GITHUB_AUTHENTICATED, "GitHub authenticated");
+    assert_eq!(GITHUB_LOGIN_FAILED, "GitHub login failed");
+    assert_eq!(NO_SESSION, "No active session");
+    assert_eq!(MCP_REMOVE_USAGE, "Usage: /mcp remove <id>");
+    assert_eq!(MCP_REMOVE, "mcp: remove");
+    assert_eq!(
+        NO_MODEL_FOR_PROMPT,
+        "[!] No model selected - use /model to choose"
+    );
+    assert_eq!(
+        BENCH_NEEDS_MODEL,
+        "[warn] /bench run requires a configured model - use /model"
+    );
+    assert_eq!(
+        BENCH_ALREADY_ACTIVE,
+        "[warn] A benchmark run is already active."
+    );
+    assert_eq!(BENCH_HELP, "bench help");
+    assert_eq!(BENCH_LIST, "bench list");
+    assert_eq!(BENCH_STATUS, "bench status");
+    assert_eq!(BENCH_DONE, "bench: done");
+    assert_eq!(BENCH_TIMED_OUT, "bench: timed out");
+    assert_eq!(REDO_BUSY, "[warn] Cannot redo while the agent is running");
+    assert_eq!(UNDO_BUSY, "[warn] Cannot undo while the agent is running");
+    assert_eq!(
+        UNDO_TREE_BUSY,
+        "[warn] Cannot undo while another session is running in this work tree"
+    );
+    assert_eq!(NOTHING_TO_REDO, "[warn] Nothing to redo");
+    assert_eq!(REDO_HELP, "redo: help");
+    assert_eq!(EMPTY_SHELL_COMMAND, "[warn] Empty shell command");
+    assert_eq!(
+        NO_CONCRETE_PROVIDERS,
+        "[warn] No concrete providers - configure one first"
+    );
+    assert_eq!(BACKEND_NOT_SAVED, "[warn] backend: switch not saved");
+    assert_eq!(BACKEND_HELP, "backend: help");
+    assert_eq!(BACKEND_SET_BY_PROJECT, "backend: set by the project");
+    assert_eq!(BACKEND_UNAVAILABLE, "backend: unavailable");
+    assert_eq!(BACKEND_UNKNOWN, "backend: unknown");
+    assert_eq!(BUSY, "busy - wait for the current turn to finish");
+    assert_eq!(CODEINDEX_GRAPH_FAILED, "codeindex: graph build failed");
+    assert_eq!(CODEINDEX_REINDEX_FAILED, "codeindex: reindex failed");
+    assert_eq!(COMPACTING_BEFORE_SEND, "compacting before send...");
+    assert_eq!(COMPACTING, "compacting...");
+    assert_eq!(COMPRESSING_CONTEXT, "compressing context...");
+    assert_eq!(DB_HELP, "db: help");
+    assert_eq!(DB_USAGE, "db: usage");
+    assert_eq!(HALTED, "halted - /resume to continue");
+    assert_eq!(HALTING, "halting agent...");
+    assert_eq!(HISTORY_COPIED, "history: copied to clipboard");
+    assert_eq!(
+        LOOP_NEEDS_MODEL,
+        "loop: no model selected - use /model first"
+    );
+    assert_eq!(
+        LOOP_NEEDS_PROVIDER,
+        "loop: no provider configured - use /provider first"
+    );
+    assert_eq!(LOOP_NEEDS_GOAL, "loop: set a goal to start");
+    assert_eq!(LOOP_SETUP_RESTORED, "loop: setup restored");
+    assert_eq!(MEMORY_DELETE_CANCELLED, "memory delete cancelled");
+    assert_eq!(NEW_FOLDER_NOT_EMPTY, "new: directory not empty");
+    assert_eq!(NEW_FAILED, "new: emission failed");
+    assert_eq!(NEW_HELP, "new: help");
+    assert_eq!(NEW_SCAFFOLDED, "new: scaffolded");
+    assert_eq!(NEW_USAGE, "new: usage");
+    assert_eq!(OSINFO_SHOWN, "osinfo: show");
+    assert_eq!(QUEUE_NEXT_DEFERRED, "queue: next deferred");
+    assert_eq!(
+        QUEUE_NEXT_COMPACTING,
+        "queue: next deferred - compaction in progress"
+    );
+    assert_eq!(QUEUE_NEXT_DISPATCHED, "queue: next dispatched");
+    assert_eq!(
+        QUEUE_NOTHING_TO_RUN,
+        "queue: nothing to run - the queue is empty"
+    );
+    assert_eq!(
+        RESEARCH_CLUSTER_INVALID_NAME,
+        "research: cluster invalid name"
+    );
+    assert_eq!(RESEARCH_NAME_EXISTS, "research: create name exists");
+    assert_eq!(
+        RESEARCH_UNKNOWN_COLLECTION,
+        "research: create unknown collection"
+    );
+    assert_eq!(REVERSE_INVALID_DEPTH, "reverse: invalid depth");
+    assert_eq!(REVERSE_INVALID_REPO, "reverse: invalid repo");
+    assert_eq!(REVERSE_NO_GITLAB_TOKEN, "reverse: no gitlab token");
+    assert_eq!(REVERSE_NO_TOKEN, "reverse: no token");
+    assert_eq!(REVERSE_USAGE, "reverse: usage");
+    assert_eq!(SKILL_HELP, "skill: help");
+    assert_eq!(STATS, "stats");
+    assert_eq!(STATS_HELP, "stats: help");
+    assert_eq!(STATS_USAGE, "stats: usage");
+    assert_eq!(THEME_HELP, "theme: help");
+    assert_eq!(THEME_USAGE, "theme: usage");
+    assert_eq!(TRIGGERS_ADD_REFUSED, "triggers: add refused");
+    assert_eq!(TRIGGERS_ADDED, "triggers: added");
+    assert_eq!(WEBSEARCH_TESTED, "websearch: engine test complete");
+    assert_eq!(WEBSEARCH_SEARCHED, "websearch: search complete");
+}
+
+#[test]
+fn test_status_text_shared_builders() {
+    assert_eq!(compact_failed("no"), "[warn] compact failed: no");
+    assert_eq!(ambiguous_task("a"), "Ambiguous task prefix 'a'");
+    assert_eq!(
+        task_already("a", "completed"),
+        "Task a is already completed"
+    );
+    assert_eq!(
+        agent_finished("a"),
+        "[warn] a has finished; the message was not sent"
+    );
+    assert_eq!(bench_refused("no"), "[warn] no");
+    assert_eq!(autofix("bind"), "autofix: bind");
+    assert_eq!(codeindex_graph_built(4), "codeindex: graph built (4 edges)");
+    assert_eq!(agent_error("no"), "error: no");
+    assert_eq!(skill_invoking("a"), "invoking skill /a...");
+    assert_eq!(memory_deleted(3), "memory #3 deleted");
+    assert_eq!(memory_not_found(3), "memory #3 not found");
+    assert_eq!(plugin_command("a"), "plugin command /a");
+    assert_eq!(
+        plugin_command_needs_host("a"),
+        "plugin command /a requires the plugin host"
+    );
+    assert_eq!(user_command("a"), "user command /a");
+    assert_eq!(
+        research_already_running("a"),
+        "research: 'a' is already running"
+    );
+    assert_eq!(
+        research_not_moved("a"),
+        "research: 'a' is running; not moved"
+    );
+    assert_eq!(
+        research_cluster_refused("a", "no sources"),
+        "research: cluster 'a' no sources"
+    );
+    assert_eq!(security_verdict("allow", "Bash"), "security: allow Bash");
+    assert_eq!(verbosity("high"), "verbosity: high");
+}
+
 #[test]
 fn test_status_text_from_the_specs_crate() {
     assert_eq!(
