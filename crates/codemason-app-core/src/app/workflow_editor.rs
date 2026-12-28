@@ -30,6 +30,7 @@ use super::command_place::MainOutcome;
 use super::workflow_pane::{blocking, continued};
 use crate::app::state::LogLevel;
 use crate::diff_view::{FileDiff, file_diff};
+use crate::workflow_dry_run::DryRunView;
 use crate::workflow_editor::{Contents, Document};
 use crate::workflow_pane::{ActionResult, WorkflowSide};
 
@@ -41,6 +42,10 @@ const STARTING: &str = "A run is being started";
 
 /// Why Run is refused while another file is opened, which would be forgotten.
 const OPENING: &str = "Another workflow is being opened";
+
+/// Why no dry run starts while the workflow is loaded for a run: the question about
+/// that would come up over it.
+const PREPARING: &str = "A run is being prepared";
 
 /// Why a run does not start after the focus went to another folder.
 const OTHER_FOLDER: &str = "Another folder has the focus now, so nothing was started.";
@@ -97,6 +102,9 @@ pub struct WorkflowEditor {
     pub error: Option<String>,
     /// Why the last change of the document was refused, for a person.
     pub refused: Option<String>,
+    /// Why the last dry run was refused, as [`Self::error`] says it. One that starts
+    /// removes only that from there.
+    dry_run_refused: Option<String>,
     /// The task that runs, or whose result is not adopted yet.
     work: Option<Work>,
     /// What to do once the document is saved.
@@ -720,7 +728,8 @@ impl App {
     /// Change the open workflow. Why a change is refused is shown in
     /// [`WorkflowEditor::refused`] until the next one is made.
     ///
-    /// Does nothing while [`Self::workflow_editor_blocked`].
+    /// Does nothing while [`Self::workflow_editor_blocked`], or while a dry run is
+    /// open, which walks the present text.
     ///
     /// # Arguments
     ///
@@ -740,8 +749,102 @@ impl App {
         let Some(document) = editor.document.as_mut() else {
             return false;
         };
+        if document.dry_run().is_some() {
+            return false;
+        }
         editor.refused = change(document).err().map(|e| document.explain(&e));
         editor.refused.is_none()
+    }
+
+    /// Start a dry run of the open workflow as it is on screen, with the name that
+    /// is being typed. One that is open already goes on.
+    ///
+    /// Refused in [`WorkflowEditor::error`] when [`Self::edited_workflow_can_dry_run`]
+    /// says so, and in [`WorkflowEditor::refused`] when the file cannot take that name.
+    /// Any other error stays there when it starts.
+    ///
+    /// Does nothing while [`Self::workflow_editor_blocked`].
+    pub fn start_workflow_dry_run(&mut self) {
+        if !self.change_workflow(|document| document.finish_name().map(|_| ())) {
+            return;
+        }
+        let can_start = self.edited_workflow_can_dry_run();
+        let editor = &mut self.workflow_editor;
+        let Some(document) = editor.document.as_mut() else {
+            return;
+        };
+        let refused = can_start.and_then(|()| document.start_dry_run()).err();
+        let before = std::mem::replace(&mut editor.dry_run_refused, refused.clone());
+        if refused.is_some() || editor.error == before {
+            editor.error = refused;
+        }
+    }
+
+    /// Whether the open workflow can have a dry run now. Does no I/O.
+    ///
+    /// # Errors
+    ///
+    /// Why not, for a person: as [`Document::can_dry_run`], or another workflow is
+    /// being opened or a run is about to start.
+    pub fn edited_workflow_can_dry_run(&self) -> Result<(), String> {
+        let editor = &self.workflow_editor;
+        let document = editor.document.as_ref().ok_or("No workflow is open")?;
+        match editor.working() {
+            Some(WorkKind::Read) => {
+                let opens = editor.work.as_ref().is_some_and(|it| it.opens.is_some());
+                let why = if opens { OPENING } else { PREPARING };
+                return Err(why.to_string());
+            }
+            Some(WorkKind::Start) => return Err(STARTING.to_string()),
+            Some(WorkKind::Lookup | WorkKind::List | WorkKind::Save) | None => {}
+        }
+        document.can_dry_run()
+    }
+
+    /// Close the dry run, and go on editing where that was left.
+    ///
+    /// Does nothing while [`Self::workflow_editor_blocked`].
+    pub fn close_workflow_dry_run(&mut self) {
+        if let Some(document) = self.unblocked_workflow() {
+            document.close_dry_run();
+        }
+    }
+
+    /// Choose, go back or select something in the open dry run.
+    ///
+    /// Does nothing without one, or while [`Self::workflow_editor_blocked`].
+    ///
+    /// # Arguments
+    ///
+    /// * `change` - makes the change.
+    pub fn change_workflow_dry_run(&mut self, change: impl FnOnce(&mut DryRunView)) {
+        let document = self.unblocked_workflow();
+        if let Some(dry_run) = document.and_then(Document::dry_run_mut) {
+            change(dry_run);
+        }
+    }
+
+    /// Set the value of an input for the dry runs of the open workflow. It is kept
+    /// until the file is closed, and is not used by a real run.
+    ///
+    /// Does nothing while [`Self::workflow_editor_blocked`].
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the input. One that the workflow does not have is ignored.
+    /// * `value` - what was typed.
+    pub fn set_dry_run_input(&mut self, name: &str, value: String) {
+        if let Some(document) = self.unblocked_workflow() {
+            document.set_dry_run_input(name, value);
+        }
+    }
+
+    /// The open workflow, unless [`Self::workflow_editor_blocked`].
+    fn unblocked_workflow(&mut self) -> Option<&mut Document> {
+        if self.workflow_editor_blocked() {
+            return None;
+        }
+        self.workflow_editor.document.as_mut()
     }
 
     /// Save the open workflow, with the name that is being typed.
@@ -816,10 +919,12 @@ impl App {
     /// starts before [`Answer::Start`].
     ///
     /// Refused in [`WorkflowEditor::error`] when
-    /// [`Self::edited_workflow_can_run`] says so. Ignored while a question is
-    /// open.
+    /// [`Self::edited_workflow_can_run`] says so. Ignored while a question or a dry
+    /// run is open.
     pub fn run_edited_workflow(&mut self) {
-        if self.workflow_editor.question.is_some() {
+        let editor = &self.workflow_editor;
+        let document = editor.document.as_ref();
+        if editor.question.is_some() || document.is_some_and(|it| it.dry_run().is_some()) {
             return;
         }
         if let Err(why) = self.edited_workflow_can_run() {
@@ -1342,7 +1447,8 @@ impl App {
     fn adopt_workflow_work(&mut self, done: Done, opens: Option<Next>) {
         let editor = &mut self.workflow_editor;
         // Why Run was refused meanwhile; that is over.
-        let is_over = |why: &mut String| [SAVING, STARTING, OPENING].contains(&why.as_str());
+        let is_over =
+            |why: &mut String| [SAVING, STARTING, OPENING, PREPARING].contains(&why.as_str());
         editor.error.take_if(is_over);
         match done {
             Done::LookedUp(lookup) => {

@@ -124,6 +124,7 @@ fn draw(ui: &mut egui::Ui, state: &mut State, slot: &'static str, pane: Rect) {
         selected_link: state.selected_link.as_ref(),
         fit: state.fit,
         reveal: state.reveal,
+        keeps_arrows: state.exits.is_some(),
         exits: state.exits.as_deref(),
     };
     let event = ui

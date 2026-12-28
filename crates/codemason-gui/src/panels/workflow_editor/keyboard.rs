@@ -16,7 +16,7 @@ use super::super::keyboard_owner;
 use super::super::workflow::StepList;
 use super::super::workflow_canvas::{self, CardFocus};
 use super::super::workflow_tab::keyboard::{Home, in_sidebar, is_covered, is_input, pane_id};
-use super::{CANVAS, Command};
+use super::{CANVAS, Command, dry_run};
 use crate::workflow_slot::workflow_slot;
 
 /// How far a key moves the selected card, in the points of the graph.
@@ -94,7 +94,8 @@ pub(super) fn forget(ctx: &egui::Context) {
     StepList::forget(ctx, list);
 }
 
-/// The id of the step list, the home of an open workflow.
+/// The id of the step list, the home of an open workflow. In a dry run the list of
+/// its path has this id.
 pub(super) fn list_id(ctx: &egui::Context) -> Id {
     workflow_slot(ctx, Id::unique("codemason_workflow_editor_steps"))
 }
@@ -149,11 +150,14 @@ pub(crate) fn take_pane_keys(ctx: &egui::Context, app: &App) {
     let Some(focused) = ctx.memory(|m| m.focused()).filter(|_| has_keyboard) else {
         return;
     };
-    let card = workflow_canvas::card_focus(ctx, CANVAS, focused);
+    let document = app.workflow_editor.document.as_ref();
+    let is_dry_run = document.is_some_and(|it| it.dry_run().is_some());
+    let canvas = if is_dry_run { dry_run::CANVAS } else { CANVAS };
+    let card = workflow_canvas::card_focus(ctx, canvas, focused);
     let on_card = card != CardFocus::NoCard;
     let on_step = on_card || focused == list_id(ctx);
     // The start screen has nothing to undo but what is typed in its field.
-    let has_document = app.workflow_editor.document.is_some();
+    let has_document = document.is_some();
     let command_of = |event: &Event| {
         let Event::Key {
             key,
@@ -226,7 +230,8 @@ pub(crate) fn take_pane_keys(ctx: &egui::Context, app: &App) {
         ctx.data_mut(|d| d.insert_temp(waiting_slot, waiting));
         ctx.request_repaint();
     }
-    if !commands.is_empty() && !app.workflow_editor_blocked() {
+    // In a dry run the keys are taken as well, and do nothing.
+    if !commands.is_empty() && !is_dry_run && !app.workflow_editor_blocked() {
         ctx.data_mut(|d| d.insert_temp(commands_slot, commands));
     }
 }
