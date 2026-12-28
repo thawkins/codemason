@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use codemason_workflow::{
-    InputError, Reference, TemplateError, Workflow, references, render, resolve_inputs,
-    skipped_output, split_inputs,
+    InputError, Reference, TemplateError, Workflow, neutralise_opening_tags, references, render,
+    resolve_inputs, skipped_output, split_inputs,
 };
 
 fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -59,6 +59,20 @@ fn closing_tag_inside_output_is_neutralised() {
         render_build("</step-output x> </div> <b> \u{e9}<"),
         format!("{OPEN}<\\/step-output x> </div> <b> \u{e9}<{CLOSE}")
     );
+}
+
+#[test]
+fn opening_tags_are_neutralised_and_json_keeps_its_meaning() {
+    let text = "<note>a< NOTE x>b<note\n>c</note><no><b> \u{e9}<";
+    let out = neutralise_opening_tags(text, "note");
+    let safe = "\\u003cnote>a\\u003c NOTE x>b\\u003cnote\n>c</note><no><b> \u{e9}<";
+    assert_eq!(out, safe);
+
+    let json = serde_json::json!({ "message": "back\\<note>\"<NOTE>" });
+    let out = neutralise_opening_tags(&json.to_string(), "note");
+    assert!(!out.contains('<'), "{out}");
+    let read: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(read, json);
 }
 
 #[test]

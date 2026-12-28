@@ -982,7 +982,8 @@ pub struct AdoptedSetStore {
     /// Sessions whose sets are built without the tools that hand a workflow to
     /// the editor, so that neither the deferred list, `tool_search` nor
     /// `load_tools` has them, nor `tool_info` lists them. Kept when a set is
-    /// dropped: it says something about the session, whatever the mode.
+    /// dropped: it says something about the session, whatever the mode. Only
+    /// [`Self::remove`] forgets it.
     without_editor_tools: parking_lot::RwLock<HashSet<String>>,
 }
 
@@ -1173,11 +1174,20 @@ impl AdoptedSetStore {
         self.without_editor_tools.read().contains(session_id)
     }
 
-    /// Drop the session's adopted set, returning it if there was one.
+    /// Forget the session, which is over, returning its adopted set if it had one.
     ///
-    /// The session's `auto` decision is dropped with it: a closed session's
-    /// choice is no longer needed, and a new session starts undecided.
+    /// Its `auto` decision is dropped with it: a closed session's choice is no
+    /// longer needed, and a new session starts undecided. So is what
+    /// [`Self::withhold_editor_tools`] has noted. Should the session go on all the
+    /// same, its next turn notes that again and builds its set anew.
     pub fn remove(&self, session_id: &str) -> Option<AdoptedSet> {
+        self.without_editor_tools.write().remove(session_id);
+        self.end_epoch(session_id)
+    }
+
+    /// Drop the adopted set and the `auto` decision of a session that goes on,
+    /// because the lazy mode is off, returning the set if there was one.
+    pub fn end_epoch(&self, session_id: &str) -> Option<AdoptedSet> {
         self.auto_decisions.write().remove(session_id);
         self.failure_warned.write().remove(session_id);
         self.sets.write().remove(session_id)
@@ -1204,11 +1214,11 @@ impl AdoptedSetStore {
         self.failure_warned.write().insert(session_id.to_string())
     }
 
-    /// Drop every session's adopted set and `auto` decision.
+    /// Drop every session's adopted set and `auto` decision. The sessions go on, so
+    /// those without the tools of the workflow editor stay without them.
     pub fn clear(&self) {
         self.auto_decisions.write().clear();
         self.failure_warned.write().clear();
-        self.without_editor_tools.write().clear();
         self.sets.write().clear();
     }
 

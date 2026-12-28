@@ -1645,6 +1645,7 @@ impl App {
         wake_janitor();
         self.cancel_running_leaders_of(id);
         self.forget_session_step_state(id);
+        self.session_processor.adopted_sets().remove(id);
         self.drop_closed_windows();
         self.persist_open_sessions();
         self.release_unused_projects();
@@ -2790,6 +2791,7 @@ impl App {
             }
             self.forget_session_step_state(gone);
             self.drop_workflow_drafting_of(gone);
+            self.session_processor.adopted_sets().remove(gone);
         }
         self.drop_closed_windows();
         self.persist_open_sessions();
@@ -2887,6 +2889,7 @@ impl App {
         } else {
             self.close_focused_session()?;
         }
+        self.session_processor.adopted_sets().remove(&id);
         Ok(())
     }
 

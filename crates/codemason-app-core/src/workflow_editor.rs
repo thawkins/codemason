@@ -267,6 +267,8 @@ impl ProposalView {
 #[derive(Debug)]
 pub(crate) struct CheckedProposal {
     pub(crate) view: ProposalView,
+    /// The id of the session that it comes from.
+    pub(crate) session: String,
     /// The warnings of the result.
     pub(crate) warnings: Vec<Issue>,
 }
@@ -279,7 +281,7 @@ impl CheckedProposal {
     /// # Arguments
     ///
     /// * `file`, `agents`, `issues` - those of the document with this `text`.
-    /// * `from` - see [`ProposalView::from`].
+    /// * `session`, `from` - see [`Self::session`] and [`ProposalView::from`].
     ///
     /// # Errors
     ///
@@ -291,6 +293,7 @@ impl CheckedProposal {
         text: &str,
         issues: &[Issue],
         changes: Vec<Change>,
+        session: String,
         from: String,
     ) -> Result<Self, DeskError> {
         // Else the first change would be blamed for it.
@@ -298,9 +301,7 @@ impl CheckedProposal {
         let (proposal, _) = Proposal::new(text, changes)?;
         // Again, for the positions that accepting stores.
         let result = proposal.apply(text, place_of_new_step)?;
-        if is_too_large(&result) {
-            return Err(DeskError::TooLarge);
-        }
+        check_size(&before, text, &result)?;
         let found = problems(&result.workflow, file, agents);
         let (errors, warnings): (Vec<Issue>, Vec<Issue>) = found.into_iter().partition(is_error);
         let new = new_errors(errors, issues, || {
@@ -324,6 +325,7 @@ impl CheckedProposal {
                 error: None,
                 outdated: None,
             },
+            session,
             warnings,
         })
     }
@@ -362,8 +364,8 @@ pub struct Document {
     dry_run_inputs: BTreeMap<String, String>,
     /// The changes that wait for the person.
     proposal: Option<Box<CheckedProposal>>,
-    /// What became of the last changes that wait no more.
-    settled: Option<ProposalState>,
+    /// What became of the last changes of each session that wait no more.
+    settled: BTreeMap<String, ProposalState>,
 }
 
 impl Document {
@@ -464,7 +466,7 @@ impl Document {
             dry_run: None,
             dry_run_inputs: BTreeMap::new(),
             proposal: None,
-            settled: None,
+            settled: BTreeMap::new(),
         }
     }
 
@@ -855,10 +857,19 @@ impl Document {
         self.proposal.as_ref().map(|it| &it.view)
     }
 
-    /// What became of the last changes that an agent proposed, if any.
-    pub(crate) fn proposal_state(&self) -> Option<ProposalState> {
-        let waiting = self.proposal.as_ref().map(|_| ProposalState::Waiting);
-        waiting.or(self.settled)
+    /// What the agent of `session` is to know of proposals: that one waits, its own or
+    /// not, or else what became of its last one. Of another session's it hears only that
+    /// one ended, not what the person decided.
+    pub(crate) fn proposal_state_for(&self, session: &str) -> Option<ProposalState> {
+        match &self.proposal {
+            Some(own) if own.session == session => Some(ProposalState::Waiting),
+            Some(_) => Some(ProposalState::OtherSessionWaits),
+            None => self.settled.get(session).copied().or_else(|| {
+                let mut others = self.settled.values();
+                let has_ended = others.any(|state| *state == ProposalState::Ended);
+                has_ended.then_some(ProposalState::OtherSessionEnded)
+            }),
+        }
     }
 
     /// Have `proposal`, which was made for the present text, wait for the person,
@@ -869,8 +880,9 @@ impl Document {
 
     /// Let go of the changes that wait. The text stays. `state` is what became of them.
     pub(crate) fn settle_proposal(&mut self, state: ProposalState) {
-        self.proposal = None;
-        self.settled = Some(state);
+        if let Some(proposal) = self.proposal.take() {
+            self.settled.insert(proposal.session, state);
+        }
     }
 
     /// Have the canvas show the result of the changes that wait, or the present
@@ -941,13 +953,20 @@ impl Document {
         let result = proposal.apply(text, place_of_new_step).map_err(|misfit| {
             format!("Nothing was changed: {misfit}. Undo your edit, or refuse the changes.")
         })?;
-        if is_too_large(&result) {
-            return Err(format!(
-                "Nothing was changed: the workflow would have more than {MAX_STEPS} steps or {} \
-                 KiB of text.",
-                MAX_TEXT / 1024
-            ));
-        }
+        check_size(workflow, text, &result).map_err(|e| {
+            let kib = MAX_TEXT / 1024;
+            if matches!(e, DeskError::AlreadyTooLarge) {
+                format!(
+                    "Nothing was changed: the workflow already has more than {MAX_STEPS} steps or \
+                     {kib} KiB of text, and would get larger."
+                )
+            } else {
+                format!(
+                    "Nothing was changed: the workflow would have more than {MAX_STEPS} steps or \
+                     {kib} KiB of text."
+                )
+            }
+        })?;
         let issues = problems(&result.workflow, &self.file, &self.agents);
         let errors = issues.iter().filter(|it| is_error(it)).cloned().collect();
         let new = new_errors(errors, known, || {
@@ -1360,9 +1379,26 @@ fn place_of_new_step(workflow: &Workflow) -> Option<[f64; 2]> {
     (!workflow.layout.is_empty()).then(|| free_place(&layout(workflow)))
 }
 
-/// Whether the result of a proposal is over the limits.
-fn is_too_large(result: &Edited) -> bool {
-    result.workflow.steps.len() > MAX_STEPS || result.text.len() > MAX_TEXT
+/// Check the `result` of a proposal for `workflow`, whose text is `text`, against the
+/// limits. A person can have made a larger workflow, which changes may make smaller.
+///
+/// # Errors
+///
+/// [`DeskError::TooLarge`] when the result is over a limit and larger in that measure than
+/// it was, or [`DeskError::AlreadyTooLarge`] when it was over that limit before.
+fn check_size(workflow: &Workflow, text: &str, result: &Edited) -> Result<(), DeskError> {
+    let steps = (workflow.steps.len(), result.workflow.steps.len(), MAX_STEPS);
+    let bytes = (text.len(), result.text.len(), MAX_TEXT);
+    for (before, after, limit) in [steps, bytes] {
+        if after > limit && after > before {
+            return Err(if before > limit {
+                DeskError::AlreadyTooLarge
+            } else {
+                DeskError::TooLarge
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Whether `issue` stops a run.

@@ -1479,3 +1479,156 @@ async fn no_call_of_the_desk_saves_or_runs() {
     assert_eq!(text(&f.app), before.2);
     Workflow::parse(text(&f.app)).expect("a workflow");
 }
+
+#[tokio::test]
+async fn only_the_session_that_proposed_hears_what_was_decided() {
+    let mut f = Fixture::with_open(&job()).await;
+    let folder = f.folder();
+    let other = f.select_new_session_in(&folder);
+    let changes = |text: &str| json!([{ "op": "set_description", "text": text }]);
+    for (accepts, text, decided) in [(true, "a", "accepted"), (false, "b", "refused")] {
+        let number = f.propose(&changes(text)).await;
+        for input in [json!({}), json!({ "name": "flow" })] {
+            let own = f.read(SESSION, &folder, input.clone()).await.expect("read");
+            assert!(own.contains("your last proposal waits"), "{own}");
+            let others = f.read(&other, &folder, input).await.expect("read");
+            assert!(others.contains("from another session waits"), "{others}");
+            assert!(!others.contains("your last proposal"), "{others}");
+        }
+        assert!(if accepts {
+            f.app.accept_workflow_proposal(number)
+        } else {
+            f.app.refuse_workflow_proposal(number)
+        });
+        for input in [json!({}), json!({ "name": "flow" })] {
+            let own = f.read(SESSION, &folder, input.clone()).await.expect("read");
+            let says = format!("your last proposal {decided}");
+            assert!(own.contains(&says), "{own}");
+            let others = f.read(&other, &folder, input).await.expect("read");
+            assert!(!others.contains("proposal"), "{others}");
+        }
+    }
+
+    // Each keeps what became of its own.
+    let answer = f.propose_from(&other, &changes("c")).await;
+    answer.expect("proposed");
+    let number = proposal(&f.app).number;
+    assert!(f.app.accept_workflow_proposal(number));
+    let own = f.read(SESSION, &folder, json!({})).await.expect("read");
+    assert!(own.contains("your last proposal refused"), "{own}");
+    let others = f.read(&other, &folder, json!({})).await.expect("read");
+    assert!(others.contains("your last proposal accepted"), "{others}");
+}
+
+/// A person can have made a workflow over the limits. Changes may make it smaller, or
+/// leave its size, but not larger.
+#[tokio::test]
+async fn a_workflow_over_the_limits_can_be_made_smaller() {
+    let approval = || json!({ "type": "approval", "message": "Fine?" });
+    let steps = (0..53).map(|n| (format!("s{n}"), approval()));
+    let mut f = Fixture::with_open(&flow(Value::Object(steps.collect()), json!([]))).await;
+    let add = json!([{ "op": "add_step", "id": "more", "step": approval() }]);
+    let answer = f.propose_from(SESSION, &add).await;
+    assert!(is_refused(&answer, "itself is already over"), "{answer:?}");
+    let delete = |id: &str| json!([{ "op": "delete_step", "id": id }]);
+    let number = f.propose(&delete("s0")).await;
+    assert!(f.app.accept_workflow_proposal(number), "{}", error(&f.app));
+    let number = f.propose(&two_changes_again()).await;
+    assert!(f.app.accept_workflow_proposal(number), "{}", error(&f.app));
+    assert_eq!(document(&f.app).workflow().steps.len(), 52);
+
+    // Deleting something does not make up for adding more.
+    let swap = json!([
+        { "op": "delete_step", "id": "s1" },
+        { "op": "add_step", "id": "a", "step": approval() },
+        { "op": "add_step", "id": "b", "step": approval() },
+    ]);
+    let answer = f.propose_from(SESSION, &swap).await;
+    assert!(is_refused(&answer, "itself is already over"), "{answer:?}");
+}
+
+/// The text has a limit of its own.
+#[tokio::test]
+async fn a_workflow_with_too_much_text_can_be_made_smaller() {
+    let add = json!([{ "op": "add_step", "id": "more",
+        "step": { "type": "approval", "message": "Fine?" } }]);
+    let delete = |id: &str| json!([{ "op": "delete_step", "id": id }]);
+    let mut long = job();
+    long["steps"]["accept"]["message"] = "x".repeat(257 * 1024).into();
+    let mut f = Fixture::with_open(&long).await;
+    let answer = f.propose_from(SESSION, &add).await;
+    assert!(is_refused(&answer, "itself is already over"), "{answer:?}");
+    let number = f.propose(&delete("build")).await;
+    assert!(f.app.accept_workflow_proposal(number), "{}", error(&f.app));
+    let number = f.propose(&delete("accept")).await;
+    assert!(f.app.accept_workflow_proposal(number), "{}", error(&f.app));
+}
+
+/// What became too large meanwhile is the person's, and does not stop a deletion.
+#[tokio::test]
+async fn an_edit_over_the_limit_does_not_stop_a_smaller_result() {
+    let approval = || json!({ "type": "approval", "message": "Fine?" });
+    let steps = (0..50).map(|n| (format!("s{n}"), approval()));
+    let mut f = Fixture::with_open(&flow(Value::Object(steps.collect()), json!([]))).await;
+    let mine = |id: &str| Edit::AddStep {
+        id: id.to_string(),
+        step: serde_json::from_value(approval()).expect("a step"),
+        role: None,
+        at: None,
+    };
+    let deletes = json!([{ "op": "delete_step", "id": "s0" }]);
+    let number = f.propose(&deletes).await;
+    edit(&mut f.app, &mine("mine"));
+    edit(&mut f.app, &mine("mine-too"));
+    assert!(f.app.accept_workflow_proposal(number), "{}", error(&f.app));
+    assert_eq!(document(&f.app).workflow().steps.len(), 51);
+
+    let deletes = json!([{ "op": "delete_step", "id": "s1" }]);
+    let number = f.propose(&deletes).await;
+    assert!(f.app.accept_workflow_proposal(number), "{}", error(&f.app));
+    assert_eq!(document(&f.app).workflow().steps.len(), 50);
+
+    let swap = json!([
+        { "op": "delete_step", "id": "s2" },
+        { "op": "delete_step", "id": "s3" },
+        { "op": "add_step", "id": "a", "step": approval() },
+        { "op": "add_step", "id": "b", "step": approval() },
+        { "op": "add_step", "id": "c", "step": approval() },
+    ]);
+    for id in ["s4", "s5"] {
+        edit(&mut f.app, &Edit::DeleteStep { id: id.to_string() });
+    }
+    let number = f.propose(&swap).await;
+    for id in ["one", "two", "three"] {
+        edit(&mut f.app, &mine(id));
+    }
+    assert!(!f.app.accept_workflow_proposal(number));
+    assert!(error(&f.app).contains("already has more than 50 steps"));
+    assert_eq!(document(&f.app).workflow().steps.len(), 51);
+}
+
+#[tokio::test]
+async fn a_deleted_or_archived_session_leaves_no_note_about_its_tools() {
+    let mut f = Fixture::with_open(&job()).await;
+    let folder = f.folder();
+    let note = |f: &Fixture, id: &str| {
+        let sets = f.app.session_processor.adopted_sets();
+        assert!(sets.withhold_editor_tools(id, true));
+    };
+    let is_noted = |f: &Fixture, id: &str| {
+        let sets = f.app.session_processor.adopted_sets();
+        sets.editor_tools_withheld(id)
+    };
+    let deleted = f.select_new_session_in(&folder);
+    note(&f, &deleted);
+    f.app.request_delete_session(&deleted).expect("a question");
+    f.app.row_action_confirm_accept();
+    assert!(!is_noted(&f, &deleted));
+
+    let archived = f.select_new_session_in(&folder);
+    note(&f, &archived);
+    note(&f, SESSION);
+    f.app.execute_slash_command("/session archive").await;
+    assert!(!is_noted(&f, &archived));
+    assert!(is_noted(&f, SESSION), "it goes on");
+}

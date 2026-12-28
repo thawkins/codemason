@@ -232,10 +232,39 @@ pub fn neutralise_closing_tags(text: &str, tag: &str) -> String {
     out
 }
 
+/// Rewrite the `<` of every opening `tag`, in any letter case or spacing, as
+/// `\u003c`, so that text cannot pass for what the tag marks. In a JSON string that
+/// is the same character, so JSON text keeps its meaning.
+///
+/// # Arguments
+///
+/// * `text` - the text that comes from somewhere else.
+/// * `tag` - the name of the tag, in lowercase ASCII.
+///
+/// # Returns
+///
+/// The text without `<tag`. A closing tag stays; see [`neutralise_closing_tags`].
+pub fn neutralise_opening_tags(text: &str, tag: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, inside)) = rest.split_once('<') {
+        out.push_str(before);
+        let is_tag = after_name(inside.trim_start(), tag).is_some();
+        out.push_str(if is_tag { "\\u003c" } else { "<" });
+        rest = inside;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// If `inside`, the text after a `<`, reads `/tag`, return what follows it.
 fn after_closing_tag_name<'a>(inside: &'a str, tag: &str) -> Option<&'a str> {
-    let name = inside.trim_start().strip_prefix('/')?.trim_start();
-    let (head, after) = name.split_at_checked(tag.len())?;
+    after_name(inside.trim_start().strip_prefix('/')?.trim_start(), tag)
+}
+
+/// If `text` begins with `tag` in any letter case, return what follows it.
+fn after_name<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let (head, after) = text.split_at_checked(tag.len())?;
     head.eq_ignore_ascii_case(tag).then_some(after)
 }
 

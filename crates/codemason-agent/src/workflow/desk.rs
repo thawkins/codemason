@@ -15,11 +15,16 @@ use codemason_types::message::{Message, MessagePart, Role};
 use codemason_workflow::{Change, Issue, Misfit, Workflow, neutralise_closing_tags};
 
 /// Most steps in a draft or in the result of a proposal. Checking a longer
-/// chain is slow.
+/// chain is slow. A workflow of a person that has more can still take a proposal
+/// that adds none.
 pub const MAX_STEPS: usize = 50;
 
-/// Most bytes of text of a draft or of the result of a proposal.
+/// Most bytes of text of a draft or of the result of a proposal, with the same
+/// exception as [`MAX_STEPS`].
 pub const MAX_TEXT: usize = 256 * 1024;
+
+/// Most changes in one proposal. A person has to read them all.
+pub const MAX_CHANGES: usize = 200;
 
 /// The open workflow editor, as an agent's tools see it.
 #[async_trait]
@@ -88,7 +93,9 @@ pub struct OpenWorkflow {
     pub is_unsaved: bool,
     /// Its errors and warnings.
     pub issues: Vec<Issue>,
-    /// What became of the last proposal, if there was one.
+    /// What became of the last proposal of the asker's session, or that one of
+    /// another session waits or ended. Of one that was decided only its own session
+    /// hears.
     pub proposal: Option<ProposalState>,
 }
 
@@ -103,6 +110,11 @@ pub enum ProposalState {
     Refused,
     /// It ended without a decision, for example because the workflow was closed.
     Ended,
+    /// It is not the asker's: one of another session waits for the person, so one
+    /// of the asker would be refused.
+    OtherSessionWaits,
+    /// It is not the asker's: one of another session ended without a decision.
+    OtherSessionEnded,
 }
 
 /// Why nothing was handed over. The text says what the agent can do about it.
@@ -138,6 +150,19 @@ pub enum DeskError {
     /// Over [`MAX_STEPS`] or [`MAX_TEXT`].
     #[error("the workflow is too large: at most {MAX_STEPS} steps and {} KiB of text", MAX_TEXT / 1024)]
     TooLarge,
+    /// The open workflow is over a limit already, and would get larger.
+    #[error(
+        "the open workflow itself is already over the limit of {MAX_STEPS} steps and {} KiB of \
+         text; propose only changes that do not make it larger",
+        MAX_TEXT / 1024
+    )]
+    AlreadyTooLarge,
+    /// So many changes, more than [`MAX_CHANGES`].
+    #[error(
+        "the list has {0} changes, and a proposal can have at most {MAX_CHANGES}. Nothing was \
+         handed over; make fewer changes, or propose the rest once the person has accepted"
+    )]
+    TooManyChanges(usize),
     /// The errors that would be new. The text does not list them: they can quote
     /// a workflow file, so whoever shows them marks them as data.
     #[error("the workflow would have errors; correct them and send it again")]
@@ -151,7 +176,7 @@ pub enum DeskError {
 }
 
 /// The tag around a [`note`].
-const NOTE_TAG: &str = "workflow-editor";
+pub(crate) const NOTE_TAG: &str = "workflow-editor";
 
 /// One line that tells an agent what became of what it handed over.
 ///
@@ -293,7 +318,7 @@ Example:
     format_example!(),
     r#"
 
-Changes for workflow_propose, a list that is made in order and as a whole:
+Changes for workflow_propose, a list of at most 200 that is made in order and as a whole:
 - {"op": "add_step", "id": ..., "step": {...}}
 - {"op": "set_step", "id": ..., "step": {...}} replaces all of the step: a field that is
   left out, such as `repeat` or `timeout_secs`, is gone.

@@ -2293,7 +2293,7 @@ impl SessionProcessor {
         };
         if !lazy_active {
             if mode == codemason_config::LazyLoadMode::Off {
-                store.remove(session_id);
+                store.end_epoch(session_id);
             } else {
                 // Keep the `auto` decision: the session must not re-decide.
                 store.remove_set(session_id);

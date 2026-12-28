@@ -403,8 +403,9 @@ impl WorkflowDesk for AppDesk {
         let sight = self.ask(asker, Ask::Look).await?;
         let from = self.title_of(asker, &service).await?;
         let (name, read) = (name.to_string(), read.to_string());
+        let session = asker.session_id.clone();
         let made = blocking(&service, move |it| {
-            new_proposal(it, sight, name, &read, changes, from)
+            new_proposal(it, sight, name, &read, changes, session, from)
         });
         let proposal = made.await.map_err(internal)??;
         let warnings = proposal.checked.warnings.clone();
@@ -463,6 +464,7 @@ fn new_proposal(
     name: String,
     read: &str,
     changes: Vec<Change>,
+    session: String,
     from: String,
 ) -> Result<NewProposal, DeskError> {
     let mut open = sight.open.into_iter();
@@ -473,7 +475,15 @@ fn new_proposal(
     if revision(&open.text) != read {
         return Err(DeskError::Outdated);
     }
-    let checked = CheckedProposal::new(&file, &agents, &open.text, &open.issues, changes, from)?;
+    let checked = CheckedProposal::new(
+        &file,
+        &agents,
+        &open.text,
+        &open.issues,
+        changes,
+        session,
+        from,
+    )?;
     Ok(NewProposal {
         workflow: name,
         path: one_spelling(&file.path),
@@ -554,7 +564,7 @@ impl App {
                     text: document.text().to_string(),
                     is_unsaved: it.editor.has_unsaved_changes(),
                     issues: document.issues().to_vec(),
-                    proposal: document.proposal_state(),
+                    proposal: document.proposal_state_for(&asker.session_id),
                 },
             })
         });
