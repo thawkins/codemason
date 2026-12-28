@@ -44,6 +44,7 @@
 - `docs/howtos/permissions.md` showed permission rules that had no effect: the key in
   `codemason.json` is `permission`, not `permissions`; a `bash` pattern matches the program
   name only (`git`, not `git status*`); and a general `**` rule goes before the specific ones.
+  `docs/howtos/config.md` and `docs/howtos/initiatives.md` had some of the same errors.
 - Scheduled jobs: changing only the letter case of a config job's id no longer runs a
   one-time job again, and a run that is still going holds the renamed job back.
 - Scheduled jobs: one stored job that cannot be read no longer hides all others or keeps

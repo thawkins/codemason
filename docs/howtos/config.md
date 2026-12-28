@@ -552,18 +552,22 @@ last-match-wins using glob patterns.
   "permission": [
     { "permission": "file:write", "pattern": "src/**", "action": "allow" },
     { "permission": "file:write", "pattern": "secrets/**", "action": "deny" },
-    { "permission": "bash", "pattern": "git push --force", "action": "deny" },
+    { "permission": "bash", "pattern": "docker", "action": "deny" },
     { "permission": "*", "pattern": "/etc/**", "action": "deny" }
   ]
 }
 ```
+
+A `bash` rule is compared with the **program name** only, so `docker` matches every
+`docker` command and a pattern such as `git push --force` never matches. To block only
+some commands of a program, add their text to `bash.denylist`.
 
 #### `PermissionRule` schema
 
 | Field | Type | Description |
 | ----- | ---- | ----------- |
 | `permission` | `String` (parsed to `Permission`) | The permission type. Supports flat names (`read`, `bash`) and namespaced categories (`file:read`, `file:write`). These are permission types, not tool names: the rename left them unchanged. |
-| `pattern` | `Option<String>` | Glob pattern matched against the resource path. `None` matches all. |
+| `pattern` | `Option<String>` | Glob pattern matched against the resource: a path or URL, or for `bash` the program name. Without one, a `deny` rule matches all, and an `allow` or `ask` rule is ignored. |
 | `action` | `PermissionAction` | `allow`, `deny`, or `ask`. |
 
 #### Standard permission types
@@ -587,9 +591,9 @@ last-match-wins using glob patterns.
 
 1. **Permanent grants** (runtime "always allow" recorded via
    `PermissionChecker::record_always`) are checked first.
-2. **Permission-specific rules** are evaluated last-match-wins.
-3. **Wildcard rules** (`permission: "*"`) are evaluated last.
-4. If no rule matches, the result is `ask`.
+2. **Rules** are evaluated in the order of the list, and the last match wins. A
+   **wildcard rule** (`permission: "*"`) counts at its place in the list like any other.
+3. If no rule matches, the result is `ask`.
 
 For the full permission system, YOLO mode, and autopilot, see
 [`docs/howtos/permissions.md`](permissions.md).
@@ -2164,8 +2168,7 @@ need all of these — every section has defaults, so an empty `{}` is valid.
 
   "permission": [
     { "permission": "file:write", "pattern": "src/**", "action": "allow" },
-    { "permission": "file:write", "pattern": "secrets/**", "action": "deny" },
-    { "permission": "bash", "pattern": "git push --force", "action": "deny" }
+    { "permission": "file:write", "pattern": "secrets/**", "action": "deny" }
   ],
 
   "command": {

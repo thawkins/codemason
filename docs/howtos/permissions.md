@@ -182,9 +182,8 @@ If **no rule matches**, the default action is **Ask**.
 
 ### Wildcard Rules
 
-A rule with `permission: "*"` applies to **all** permission categories. These
-are stored in a separate `wildcard_rules` bucket and evaluated after
-permission-specific rules.
+A rule with `permission: "*"` applies to **all** permission categories. They
+count at their place in the list like any other rule: the last match wins.
 
 ```json
 { "permission": "*", "pattern": "**", "action": "allow" }
