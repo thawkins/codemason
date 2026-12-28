@@ -44,6 +44,8 @@ enum Reply {
     Text(String),
     /// A single `Write` tool call requesting `path` = `content`.
     Write { path: String, content: String },
+    /// A single call of the tool that reads the desktop app's workflow editor.
+    WorkflowRead,
 }
 
 /// A provider whose client plays back a queue of scripted replies, one per
@@ -87,12 +89,19 @@ impl LlmClient for ScriptedClient {
                     text: String::new(),
                 },
             ],
-            Some(Reply::Write { path, content }) => {
-                let args = serde_json::json!({ "path": path, "content": content }).to_string();
+            Some(call @ (Reply::Write { .. } | Reply::WorkflowRead)) => {
+                let (name, args) = match call {
+                    Reply::Write { path, content } => (
+                        "Write",
+                        serde_json::json!({ "path": path, "content": content }),
+                    ),
+                    _ => ("workflow_read", serde_json::json!({})),
+                };
+                let args = args.to_string();
                 vec![
                     StreamEvent::ToolCallStart {
                         id: "call_1".to_string(),
-                        name: "Write".to_string(),
+                        name: name.to_string(),
                     },
                     StreamEvent::ToolCallDelta {
                         id: "call_1".to_string(),
@@ -603,4 +612,99 @@ async fn test_unqualified_model_does_not_fail() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = json_body(resp).await;
     assert_eq!(body["choices"][0]["message"]["content"], "ok");
+}
+
+/// Stands in for the tool that the desktop app registers, and counts its runs.
+#[derive(Default)]
+struct EditorTool(std::sync::atomic::AtomicUsize);
+
+#[async_trait::async_trait]
+impl tool::Tool for EditorTool {
+    fn name(&self) -> &'static str {
+        "workflow_read"
+    }
+    fn description(&self) -> &'static str {
+        "test double"
+    }
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({ "type": "object", "properties": {} })
+    }
+    fn permission_category(&self) -> &'static str {
+        "workflow:draft"
+    }
+    async fn execute(
+        &self,
+        _input: serde_json::Value,
+        _ctx: &tool::ToolContext,
+    ) -> Result<tool::ToolOutput> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(tool::ToolOutput {
+            content: "ran".to_string(),
+            metadata: None,
+        })
+    }
+}
+
+/// `/webapi enable` serves clients with the desktop app's own tools. A client
+/// is not the person at its workflow editor, on any of the three routes.
+#[tokio::test]
+async fn test_a_client_cannot_reach_the_workflow_editor() {
+    let chat = |stream: bool| {
+        let body = serde_json::json!({
+            "model": "ollama/scripted",
+            "stream": stream,
+            "messages": [{ "role": "user", "content": "read it" }]
+        });
+        ("/v1/chat/completions", body)
+    };
+    let native = (
+        "/sessions/s1/messages",
+        serde_json::json!({ "content": "read it" }),
+    );
+    for (uri, body) in [chat(false), chat(true), native] {
+        let (state, bus) = state_with(
+            vec![Reply::WorkflowRead, Reply::Text("done".to_string())],
+            "tok",
+        );
+        let config = serde_json::json!({ "agent": { "general": { "model": "ollama/scripted" } } });
+        *state.config.write().await = serde_json::from_value(config).expect("config");
+        let folder = crate::research_sandbox::isolated_research_root();
+        std::fs::create_dir_all(&folder).expect("folder");
+        state
+            .storage
+            .create_session("s1", &folder.display().to_string())
+            .expect("session");
+        let storage = Arc::clone(&state.storage);
+        let editor = Arc::new(EditorTool::default());
+        let registry = Arc::clone(&state.session_processor.tool_registry);
+        registry.register(Arc::clone(&editor) as Arc<dyn tool::Tool>);
+
+        let mut events = bus.subscribe();
+        let request = json_request(uri, "tok", body);
+        let response = router(state).oneshot(request).await.expect("oneshot");
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        // The body of a stream drives its turn; that of the native route never ends.
+        let reading = tokio::spawn(response.into_body().collect());
+        let session = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+            loop {
+                if let Event::RunCostSummary { session_id, .. } =
+                    events.recv().await.expect("an event")
+                {
+                    break session_id;
+                }
+            }
+        })
+        .await
+        .expect("the turn ends");
+        reading.abort();
+
+        assert_eq!(
+            editor.0.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "{uri}"
+        );
+        let messages = storage.get_messages(&session).expect("messages");
+        let said = serde_json::to_string(&messages).expect("JSON");
+        assert!(said.contains("not available in this session"), "{said}");
+    }
 }

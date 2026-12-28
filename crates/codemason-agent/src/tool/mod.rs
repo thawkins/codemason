@@ -124,6 +124,9 @@ pub mod spec_task_update;
 pub mod scheduled;
 pub mod trigger;
 
+/// The tools that hand a workflow to the editor of the desktop app.
+pub mod workflow_draft;
+
 /// Metadata builder for consistent tool output metadata.
 pub mod metadata;
 
@@ -1753,6 +1756,45 @@ pub fn filter_forge_tools(
             .cloned()
             .collect(),
     )
+}
+
+/// Remove the tools that hand a workflow to the editor
+/// ([`EDITOR_TOOLS`](crate::session::permissions::EDITOR_TOOLS)) unless the
+/// session's tools run on this computer.
+///
+/// Applied wherever [`filter_forge_tools`] is. It also removes them in a turn of
+/// the HTTP server ([`crate::session::permissions::without_editor_tools`]).
+///
+/// # Arguments
+///
+/// * `defs` - the candidate tool definitions.
+/// * `backend` - where the session's tools run.
+///
+/// # Returns
+///
+/// The definitions to send to the model; the same list for a local session.
+#[must_use]
+pub fn filter_editor_tools(
+    defs: Arc<Vec<ToolDefinition>>,
+    backend: codemason_config::ExecutionBackendKind,
+) -> Arc<Vec<ToolDefinition>> {
+    if crate::session::permissions::editor_tools_withheld(backend) {
+        without_editor_definitions(defs)
+    } else {
+        defs
+    }
+}
+
+/// `defs` without the tools that hand a workflow to the editor; the same list
+/// when it has none.
+pub(crate) fn without_editor_definitions(
+    defs: Arc<Vec<ToolDefinition>>,
+) -> Arc<Vec<ToolDefinition>> {
+    let keeps = |def: &&ToolDefinition| !crate::session::permissions::is_editor_tool(&def.name);
+    if defs.iter().all(|def| keeps(&def)) {
+        return defs;
+    }
+    Arc::new(defs.iter().filter(keeps).cloned().collect())
 }
 
 /// A registry that maps tool names to their implementations.

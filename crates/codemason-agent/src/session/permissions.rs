@@ -441,6 +441,8 @@ pub fn is_hardwired_auto_approved_tool(tool_name: &str) -> bool {
         || tool_name == "autofix_status"
         || tool_name == "tool_info"
         || tool_name == "commands_info"
+        // They change nothing outside the editor, where a person decides.
+        || is_editor_tool(tool_name)
 }
 
 /// Return `true` for the read-only codeindex tools that are always allowed
@@ -508,7 +510,35 @@ const AUTO_APPROVED_AGENT_TOOLS: &[&str] = &[
 /// it and launches unattended runs of its own, so it needs a user's
 /// approval; a sub-agent's automatic approval scope would otherwise let a
 /// run (including a fired trigger's own run) plant rules unseen.
-pub const INTERACTIVE_TOOLS: &[&str] = &["AskUserQuestion", "trigger_add"];
+///
+/// The three `workflow_*` tools ([`EDITOR_TOOLS`]) are here because they talk
+/// to the editor of the person who chats: nobody sees what an unattended run
+/// puts there.
+pub const INTERACTIVE_TOOLS: &[&str] = &[
+    "AskUserQuestion",
+    "trigger_add",
+    "workflow_read",
+    "workflow_draft",
+    "workflow_propose",
+];
+
+/// The tools that hand a workflow to the editor of the desktop app. Only an
+/// agent that a person chats with there, and whose tools run on this computer,
+/// has them ([`editor_tools_withheld`]).
+pub const EDITOR_TOOLS: &[&str] = &["workflow_read", "workflow_draft", "workflow_propose"];
+
+/// Return `true` when `tool_name` is one of the [`EDITOR_TOOLS`].
+pub fn is_editor_tool(tool_name: &str) -> bool {
+    EDITOR_TOOLS.contains(&tool_name)
+}
+
+/// Whether a session whose tools run on `backend` goes without the
+/// [`EDITOR_TOOLS`]: every backend but `Local`, and any turn inside
+/// [`without_editor_tools`]. Sub-agents are covered by [`INTERACTIVE_TOOLS`].
+pub fn editor_tools_withheld(backend: codemason_config::ExecutionBackendKind) -> bool {
+    backend != codemason_config::ExecutionBackendKind::Local
+        || NO_EDITOR_TOOLS.try_with(|()| ()).is_ok()
+}
 
 /// Return `true` when `tool_name` waits on live user interaction and must
 /// be denied in sub-agent runs ([`INTERACTIVE_TOOLS`]).
@@ -758,6 +788,12 @@ tokio::task_local! {
 }
 
 tokio::task_local! {
+    /// Set during a turn that a client of the HTTP server asked for (see
+    /// [`without_editor_tools`]).
+    static NO_EDITOR_TOOLS: ();
+}
+
+tokio::task_local! {
     /// Where the permission checks of the current dispatch report the
     /// decisions the activity log records (see [`with_permission_log`]).
     static PERMISSION_LOG: Option<PermissionDecisionSink>;
@@ -858,6 +894,18 @@ where
 /// prompt that lists several work items.
 pub async fn without_permission_prompts<F: std::future::Future>(fut: F) -> F::Output {
     NO_PERMISSION_PROMPTS.scope((), fut).await
+}
+
+/// Run the turn `fut` without the [`EDITOR_TOOLS`]: they are not offered, and a
+/// call is refused. For a turn that nobody at the desktop app asked for but that
+/// runs in its process, as those of the HTTP server do after `/webapi enable`.
+///
+/// The scope covers `fut` itself, not tasks it spawns with `tokio::spawn`.
+pub fn without_editor_tools<F: std::future::Future>(
+    fut: F,
+) -> impl std::future::Future<Output = F::Output> {
+    // Boxed, because the future of a turn is large.
+    NO_EDITOR_TOOLS.scope((), Box::pin(fut))
 }
 
 /// Drive one interactive permission prompt: publish a

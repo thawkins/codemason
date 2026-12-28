@@ -979,6 +979,10 @@ pub struct AdoptedSetStore {
     /// current epoch (spec `metatoolspec` FR-014): the fail-open notice is
     /// emitted once per session per epoch, never on every turn.
     failure_warned: parking_lot::RwLock<HashSet<String>>,
+    /// Sessions whose sets are built without the tools that hand a workflow to
+    /// the editor, so that neither the deferred list, `tool_search` nor
+    /// `load_tools` has them.
+    without_editor_tools: parking_lot::RwLock<HashSet<String>>,
 }
 
 /// Test seam for the lazy-load fail-open path (spec `metatoolspec` FR-014).
@@ -1146,6 +1150,28 @@ impl AdoptedSetStore {
         true
     }
 
+    /// Set whether the session's next sets go without the tools that hand a
+    /// workflow to the editor.
+    ///
+    /// # Returns
+    ///
+    /// `true` when that changed, so the current set must be rebuilt.
+    pub fn withhold_editor_tools(&self, session_id: &str, withheld: bool) -> bool {
+        let mut sessions = self.without_editor_tools.write();
+        if withheld {
+            sessions.insert(session_id.to_string())
+        } else {
+            sessions.remove(session_id)
+        }
+    }
+
+    /// Whether the session goes without the tools that hand a workflow to the
+    /// editor ([`Self::withhold_editor_tools`]).
+    #[must_use]
+    pub fn editor_tools_withheld(&self, session_id: &str) -> bool {
+        self.without_editor_tools.read().contains(session_id)
+    }
+
     /// Drop the session's adopted set, returning it if there was one.
     ///
     /// The session's `auto` decision is dropped with it: a closed session's
@@ -1153,6 +1179,7 @@ impl AdoptedSetStore {
     pub fn remove(&self, session_id: &str) -> Option<AdoptedSet> {
         self.auto_decisions.write().remove(session_id);
         self.failure_warned.write().remove(session_id);
+        self.without_editor_tools.write().remove(session_id);
         self.sets.write().remove(session_id)
     }
 
@@ -1181,6 +1208,7 @@ impl AdoptedSetStore {
     pub fn clear(&self) {
         self.auto_decisions.write().clear();
         self.failure_warned.write().clear();
+        self.without_editor_tools.write().clear();
         self.sets.write().clear();
     }
 

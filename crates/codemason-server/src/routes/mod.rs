@@ -40,7 +40,7 @@ use codemason_agent::{
     event::{Event, EventBus},
     sanitize::redact_secrets,
     scheduled::JobEngine,
-    session::processor::SessionProcessor,
+    session::{permissions::without_editor_tools, processor::SessionProcessor},
     storage::{SessionCheckout, SessionRow, Storage},
     task::AgentManager,
 };
@@ -679,15 +679,14 @@ async fn send_message(
                 Arc::new(AgentInfo::new("general", "General-purpose agent"))
             });
         drop(cfg);
-        if let Err(e) = processor
-            .process_message(
-                &session_id,
-                &content,
-                &agent,
-                Arc::new(AtomicBool::new(false)),
-            )
-            .await
-        {
+        // The person at the desktop app did not ask for this turn.
+        let turn = processor.process_message(
+            &session_id,
+            &content,
+            &agent,
+            Arc::new(AtomicBool::new(false)),
+        );
+        if let Err(e) = without_editor_tools(turn).await {
             tracing::error!(session_id = %session_id, error = %redact_secrets(&e.to_string()), "Failed to process message");
         }
     });

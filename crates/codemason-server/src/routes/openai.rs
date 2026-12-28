@@ -39,6 +39,7 @@ use tokio::sync::broadcast::error::RecvError;
 use codemason_agent::agent::{self, AgentInfo};
 use codemason_agent::event::{Event, FinishReason};
 use codemason_agent::sanitize::redact_secrets;
+use codemason_agent::session::permissions::without_editor_tools;
 use codemason_agent::session::processor::SessionProcessor;
 
 use super::AppState;
@@ -541,14 +542,14 @@ async fn run_completion(state: AppState, prepared: PreparedTurn) -> axum::respon
     // FR-038: never force auto-approval. `auto_approve` stays `false` so every
     // tool call runs through the full permission layer exactly as in a native
     // request. A prompt with no attached client times out to a denial.
-    let result = processor
-        .process_message(
-            &prepared.session_id,
-            &prepared.prompt,
-            &prepared.agent,
-            Arc::new(AtomicBool::new(false)),
-        )
-        .await;
+    // The person at the desktop app did not ask for this turn.
+    let result = without_editor_tools(processor.process_message(
+        &prepared.session_id,
+        &prepared.prompt,
+        &prepared.agent,
+        Arc::new(AtomicBool::new(false)),
+    ))
+    .await;
 
     // The collector ends on the terminal `RunCostSummary`; bound the wait so a
     // turn that resolves on an early-return path cannot stall the response.
@@ -674,13 +675,13 @@ fn stream_completion(state: AppState, prepared: PreparedTurn) -> axum::response:
             let turn_prompt = prompt.clone();
             tokio::spawn(async move {
                 // FR-038: never force auto-approval on the streaming path either.
-                let outcome = turn_processor
-                    .process_message(
-                        &turn_session,
-                        &turn_prompt,
-                        &turn_agent,
-                        Arc::new(AtomicBool::new(false)),
-                    )
+                let turn = turn_processor.process_message(
+                    &turn_session,
+                    &turn_prompt,
+                    &turn_agent,
+                    Arc::new(AtomicBool::new(false)),
+                );
+                let outcome = without_editor_tools(turn)
                     .await
                     .map(|_| ())
                     .map_err(|e| e.to_string());

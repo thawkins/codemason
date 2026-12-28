@@ -2374,14 +2374,21 @@ impl App {
         // The definitions the next request carries: the same filter the agent
         // loop applies to the outbound tool list, so a row that says `sent` is a
         // tool the model is actually offered.
-        let sent: std::collections::HashSet<String> = codemason_agent::tool::filter_forge_tools(
+        let backend = self
+            .session_processor
+            .load_config_for(&self.cwd_path)
+            .stored_backend_kind(&self.session.active_backend)
+            .unwrap_or_default();
+        let sent = codemason_agent::tool::filter_forge_tools(
             std::sync::Arc::clone(&defs),
             forge,
             &codemason_agent::tool::alias_table::AliasTable::default(),
-        )
-        .iter()
-        .map(|def| def.name.clone())
-        .collect();
+        );
+        let sent: std::collections::HashSet<String> =
+            codemason_agent::tool::filter_editor_tools(sent, backend)
+                .iter()
+                .map(|def| def.name.clone())
+                .collect();
         // With an adopted set (lazy mode) the Model column is the tool's status
         // in that set - sent, pinned, loaded, deferred, or `not sent` for one
         // the session's filters withhold (spec `metatoolspec` FR-011, FR-017).

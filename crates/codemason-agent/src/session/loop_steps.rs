@@ -722,6 +722,8 @@ impl SessionProcessor {
         let forge = self.repo_forge_kind(working_dir, session_config).await;
         let effective_defs: Arc<Vec<ToolDefinition>> =
             crate::tool::filter_forge_tools(effective_defs, forge, alias_table);
+        let backend = session_config.effective_execution_backend();
+        let effective_defs = crate::tool::filter_editor_tools(effective_defs, backend);
 
         // Lazy tool loading (spec `metatoolspec` FR-009, FR-012, FR-013): in
         // lazy mode the system prompt's tool reference and the deferred manifest
@@ -789,6 +791,7 @@ impl SessionProcessor {
                         .cloned()
                         .collect();
                     let base = crate::tool::filter_forge_tools(Arc::new(base), forge, alias_table);
+                    let base = crate::tool::filter_editor_tools(base, backend);
                     (base, set.manifest().to_string())
                 }
                 None => (effective_defs, String::new()),
