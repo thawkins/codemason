@@ -63,8 +63,14 @@ fn uid() -> String {
 /// storage and no provider. The remote/ACP dispatch paths return before any
 /// provider or model resolution, so no provider is needed.
 fn make_processor(config: CodemasonConfig) -> SessionProcessor {
+    let storage = Storage::open_in_memory().expect("in-memory storage");
+    make_processor_on(storage, config)
+}
+
+/// [`make_processor`] with its messages in `storage`.
+fn make_processor_on(storage: Storage, config: CodemasonConfig) -> SessionProcessor {
     let event_bus = Arc::new(EventBus::new(2048));
-    let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
+    let storage = Arc::new(storage);
     let session_manager = Arc::new(SessionManager::new(storage, event_bus.clone()));
 
     processor_fixture::processor(
@@ -571,9 +577,13 @@ fn turn_failed(events: &[Event]) -> bool {
 
 /// Runs one turn of `agent` under `config` and returns what it published.
 async fn events_of_turn(config: CodemasonConfig, agent: AgentInfo) -> Vec<Event> {
-    let processor = make_processor(config);
+    events_of_turn_on(&make_processor(config), agent).await
+}
+
+/// [`events_of_turn`] by `processor`.
+async fn events_of_turn_on(processor: &SessionProcessor, agent: AgentInfo) -> Vec<Event> {
     let dir = crate::test_temp_dir().expect("tempdir");
-    let session_id = new_session(&processor, dir.path());
+    let session_id = new_session(processor, dir.path());
     let mut rx = processor.event_bus.subscribe();
     let cancel = Arc::new(AtomicBool::new(false));
     // The events are what is looked at.
@@ -619,6 +629,62 @@ async fn a_turn_that_failed_on_the_remote_server_has_failed_here() {
         assert_eq!(turn_failed(&events), expected, "{body}");
         handle.abort();
     }
+}
+
+/// It is said here as soon as the server says it, and only once, whatever ends
+/// the turn then.
+#[tokio::test]
+async fn a_failure_on_the_remote_server_is_passed_on_at_once() {
+    let start = "event: message_start\ndata: {\"message_id\":\"m1\"}\n\n\
+                 event: turn_failed\ndata: {\"message_id\":\"m1\"}\n\n\
+                 event: agent_error\ndata: {\"error\":\"no client\"}\n\n";
+    let end = "event: message_end\ndata: {\"message_id\":\"m1\",\"reason\":\"stop\"}\n\n";
+    // The stream of the second one breaks off.
+    for (body, errors) in [(format!("{start}{end}"), 1), (start.to_string(), 2)] {
+        let (url, handle) = start_mock_server(body).await;
+        let agent = AgentInfo::new("general", "General");
+        let events = events_of_turn(remote_config(&uid(), &url), agent).await;
+        handle.abort();
+        let is_error = |e: &&Event| matches!(e, Event::AgentError { .. });
+        assert_eq!(events.iter().filter(is_error).count(), errors, "{events:?}");
+        let failures: Vec<_> = (0..events.len())
+            .filter(|&i| matches!(events[i], Event::TurnFailed { .. }))
+            .collect();
+        assert_eq!(failures.len(), 1, "said once: {events:?}");
+        let rest = &events[failures[0]..];
+        let Some(Event::MessageEnd { message_id, .. }) = rest.last() else {
+            panic!("it ends: {events:?}");
+        };
+        assert!(
+            matches!(&rest[0], Event::TurnFailed { message_id: id, .. } if id == message_id),
+            "of this turn: {events:?}"
+        );
+        assert_eq!(rest.iter().filter(is_error).count(), errors, "{events:?}");
+    }
+}
+
+/// A session waits for the end of a turn that has said that it failed, so that
+/// comes also when the reply cannot be stored.
+#[tokio::test]
+async fn a_failure_on_the_remote_server_ends_when_the_reply_cannot_be_stored() {
+    let body = "event: turn_failed\ndata: {\"message_id\":\"m1\"}\n\n\
+                event: agent_error\ndata: {\"error\":\"no client\"}\n\n\
+                event: message_end\ndata: {\"message_id\":\"m1\",\"reason\":\"stop\"}\n\n";
+    let (url, handle) = start_mock_server(body.to_string()).await;
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let path = dir.path().join("messages.db");
+    let storage = Storage::open(&path).expect("storage");
+    rusqlite::Connection::open(&path)
+        .expect("connection")
+        .execute_batch(
+            "CREATE TRIGGER full BEFORE UPDATE ON messages \
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
+        )
+        .expect("trigger");
+    let processor = make_processor_on(storage, remote_config(&uid(), &url));
+    let events = events_of_turn_on(&processor, AgentInfo::new("general", "General")).await;
+    handle.abort();
+    assert!(failed_with_its_error(&events), "{events:?}");
 }
 
 /// What the events of a turn say cut it off, right before its end.

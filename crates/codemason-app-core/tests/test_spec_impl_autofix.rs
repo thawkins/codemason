@@ -686,6 +686,7 @@ async fn a_local_turn_ends_once_for_the_queue() {
 async fn a_remote_turn_ends_once_for_the_queue() {
     let faults = [
         Fault::Remote,
+        Fault::RemoteFails,
         Fault::RemoteSteps,
         Fault::RemoteLength,
         Fault::RemoteBlocked,
@@ -1299,7 +1300,13 @@ async fn a_forked_skill_that_cannot_start_marks_its_session() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_of_a_web_client_ends_once_for_the_queue() {
     let mut wrong = Vec::new();
-    for fault in [Fault::Client, Fault::Remote, Fault::Length, Fault::None] {
+    for fault in [
+        Fault::Client,
+        Fault::Remote,
+        Fault::RemoteFails,
+        Fault::Length,
+        Fault::None,
+    ] {
         for waiting in [&[][..], &["later"][..]] {
             let mut run = Box::pin(idle(fault)).await;
             let processor = run.app.session_processor.clone();
@@ -1330,7 +1337,7 @@ async fn a_turn_of_a_web_client_ends_once_for_the_queue() {
 /// end is still to come.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_says_that_it_failed_before_its_error() {
-    for fault in [Fault::Client, Fault::Remote, Fault::Acp] {
+    for fault in [Fault::Client, Fault::Remote, Fault::RemoteFails, Fault::Acp] {
         let mut run = Box::pin(idle(fault)).await;
         run.dispatch_prompt("go");
         let events = events_of_turn(&mut run).await;

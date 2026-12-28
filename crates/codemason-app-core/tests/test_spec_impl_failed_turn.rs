@@ -69,6 +69,8 @@ pub enum Fault {
     AcpSteps,
     /// As [`Self::Length`], by an external ACP agent.
     AcpLength,
+    /// The turn fails on a remote server that can be reached.
+    RemoteFails,
     /// The external ACP agent refuses to go on.
     AcpRefuses,
     /// The model says with `agent_complete` that it is done.
@@ -252,7 +254,8 @@ fn config(fault: Fault, url: Option<&str>) -> Config {
         | Fault::RemoteSteps
         | Fault::RemoteLength
         | Fault::RemoteWindow
-        | Fault::RemoteBlocked => {
+        | Fault::RemoteBlocked
+        | Fault::RemoteFails => {
             let url = url.map_or_else(
                 || {
                     // Reserved and released, so nothing listens there.
@@ -304,9 +307,9 @@ fn config(fault: Fault, url: Option<&str>) -> Config {
     config
 }
 
-/// A remote server whose every turn is cut off as `fault` says, or `None` when
-/// that is not the fault of one.
-async fn cut_off_server(fault: Fault) -> Option<String> {
+/// A remote server whose every turn ends as `fault` says, or `None` when that is
+/// not the fault of one.
+async fn faulty_server(fault: Fault) -> Option<String> {
     let end = match fault {
         // As the server ends it: with the reason of the last step it took.
         Fault::RemoteSteps => {
@@ -325,6 +328,12 @@ async fn cut_off_server(fault: Fault) -> Option<String> {
         Fault::RemoteBlocked => {
             "event: text_delta\ndata: {\"text\":\"partial\"}\n\n\
              event: message_end\ndata: {\"message_id\":\"m\",\"reason\":\"content_filter\"}\n\n"
+        }
+        Fault::RemoteFails => {
+            "event: message_start\ndata: {\"message_id\":\"m\"}\n\n\
+             event: turn_failed\ndata: {\"message_id\":\"m\"}\n\n\
+             event: agent_error\ndata: {\"error\":\"no client\"}\n\n\
+             event: message_end\ndata: {\"message_id\":\"m\",\"reason\":\"stop\"}\n\n"
         }
         _ => return None,
     };
@@ -372,7 +381,7 @@ impl Run {
         app.session.selected_model = Some("ollama/scripted".to_string());
         app.session.agent_info.max_steps = Some(2);
         let bus = app.event_bus.subscribe();
-        let url = cut_off_server(fault).await;
+        let url = faulty_server(fault).await;
         let run = Self {
             app,
             bus,
@@ -564,7 +573,9 @@ async fn a_failed_client_never_completes_a_spec_task() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_remote_turn_never_completes_a_spec_task() {
-    Box::pin(fails(Fault::Remote, false, false)).await;
+    for fault in [Fault::Remote, Fault::RemoteFails] {
+        Box::pin(fails(fault, false, false)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
