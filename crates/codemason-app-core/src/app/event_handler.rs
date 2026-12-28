@@ -1028,7 +1028,7 @@ impl App {
     /// log it.
     fn on_compression_started(&mut self) {
         self.session.compress_in_progress = true;
-        self.status = "compressing context...".to_string();
+        self.status = crate::status_text::COMPRESSING_CONTEXT.to_string();
         self.push_log_no_agent(LogLevel::Info, "Context compression started".to_string());
     }
 
@@ -1392,7 +1392,7 @@ impl App {
                     "GitHub authentication successful".to_string(),
                     "From: /github login\n[ok] GitHub authentication successful! Token saved to ~/.codemason/github_token.",
                 );
-            "GitHub authenticated"
+            crate::status_text::GITHUB_AUTHENTICATED
         } else {
             let msg = error
                 .clone()
@@ -1403,7 +1403,7 @@ impl App {
                 format!("GitHub login failed: {msg}"),
                 &format!("From: /github login\n[err] {msg}"),
             );
-            "GitHub login failed"
+            crate::status_text::GITHUB_LOGIN_FAILED
         };
         self.show_job_status(origin.as_deref(), "github", |app| {
             app.status = status.to_string();
@@ -1468,11 +1468,8 @@ impl App {
         self.session.last_input_tokens = compressed_tokens as u64;
         if did_compress {
             let saved = original_tokens.saturating_sub(compressed_tokens);
-            self.status = format!(
-                "compress: saved {} tokens ({:.0}%)",
-                saved,
-                (1.0 - 1.0 / compression_ratio) * 100.0
-            );
+            self.status =
+                crate::status_text::compress_saved(saved, (1.0 - 1.0 / compression_ratio) * 100.0);
             self.push_log_no_agent(
                 LogLevel::Info,
                 format!(
@@ -1481,10 +1478,7 @@ impl App {
                 ),
             );
         } else {
-            self.status = format!(
-                "compress: no change ({} tokens, {:.0}% threshold)",
-                original_tokens, 80.0
-            );
+            self.status = crate::status_text::compress_unchanged(original_tokens);
             self.push_log_no_agent(
                 LogLevel::Info,
                 format!(
@@ -1756,7 +1750,7 @@ impl App {
         }
         if *reason == FinishReason::Cancelled {
             self.session.agent_halted = true;
-            self.status = "halted - /resume to continue".to_string();
+            self.status = crate::status_text::HALTED.to_string();
             self.push_log_no_agent(LogLevel::Warn, "Agent halted by user".to_string());
         } else {
             self.session.agent_halted = false;
@@ -2446,9 +2440,13 @@ impl App {
         self.status = if self.session.returned_prompt_waits() {
             // The events of a failed compaction can come after its result: they
             // must not hide where the prompt is.
-            format!("error: {summary} - {}", self.returned_prompt_note())
+            format!(
+                "{} - {}",
+                crate::status_text::agent_error(&summary),
+                self.returned_prompt_note()
+            )
         } else {
-            format!("error: {summary}")
+            crate::status_text::agent_error(&summary)
         };
         self.append_assistant_text(&format!("[warn] {}", summary));
         // `/reverse` reports its failure with this prefix, and no `MessageEnd`
@@ -2608,8 +2606,7 @@ impl App {
             diffstat: diffstat.to_string(),
             files: files.to_vec(),
         });
-        self.status =
-            "loop ended - Enter: roll back to pre-loop snapshot, Esc: keep changes".to_string();
+        self.status = crate::status_text::LOOP_ROLLBACK_OFFER.to_string();
     }
 
     /// Handle [`Event::RunCostSummary`] for the focused session.
@@ -2684,7 +2681,7 @@ impl App {
         } else {
             LogLevel::Warn
         };
-        self.status = format!("security: {verdict} {tool}");
+        self.status = crate::status_text::security_verdict(verdict, tool);
         self.push_log_no_agent(
             level,
             format!("security analyzer: {verdict} {tool} - {rationale}"),
@@ -3348,7 +3345,7 @@ impl App {
                 LogLevel::Error,
                 format!("{} model discovery failed: {}", provider_name, err),
             );
-            self.status = format!("{}: discovery failed", provider_name);
+            self.status = crate::status_text::discovery_failed(provider_name);
         } else {
             self.push_log_no_agent(
                 LogLevel::Info,
@@ -3469,7 +3466,7 @@ impl App {
                 format!("Download failed for {}/{}: {}", provider_id, model_id, err),
             );
             if self.is_current_session(session_id) {
-                self.status = format!("download failed: {}", model_id);
+                self.status = crate::status_text::download_failed(model_id);
                 self.append_assistant_text(&format!(
                     "[warn] **Model download failed**\n\nProvider: `{}`\nModel: `{}`\nError: {}",
                     display_name, model_id, err
@@ -3612,7 +3609,7 @@ impl App {
     /// the message window and log carry it instead.
     pub fn request_agent_cancel(&mut self, task_id: &str, agent: &str, child_session: String) {
         let short = short_id(task_id);
-        self.status = format!("Cancellation requested for {short} ({agent})");
+        self.status = crate::status_text::cancel_requested(&short, agent);
         self.push_log_for(
             LogLevel::Info,
             format!("[stop] Cancel requested for task {short} ({agent})"),

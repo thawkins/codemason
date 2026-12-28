@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use codemason_bench::{BenchProgressHandle, BenchRunEvent, BenchRunOutcome, BenchRunProgress};
 
 #[path = "support/mod.rs"]
@@ -437,7 +438,7 @@ async fn test_bench_cancel_requests_shutdown_for_active_run() {
 
     let text = last_message_text(&app);
     assert!(text.contains("Cancellation requested"));
-    assert_eq!(app.status, "[wait] bench: cancellation requested");
+    assert_eq!(app.status, status_text::BENCH_CANCELLING);
     assert!(
         app.active_bench_cancel
             .as_ref()

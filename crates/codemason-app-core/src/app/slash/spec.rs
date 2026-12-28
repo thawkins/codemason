@@ -760,7 +760,7 @@ impl App {
                             }
                         },
                         None => {
-                            return Err(format!("spec: invalid spec ID: {}", id_str));
+                            return Err(format!("invalid spec ID: {}", id_str));
                         }
                     }
                 } else {
@@ -1664,7 +1664,7 @@ impl App {
                                         Some(id) => id,
                                         None => {
                                             return Err(format!(
-                                                "spec: invalid spec ID: {}",
+                                                "invalid spec ID: {}",
                                                 spec_id_owned
                                             ));
                                         }
@@ -1673,14 +1673,14 @@ impl App {
                                         Ok(s) => s,
                                         Err(e) => {
                                             return Err(format!(
-                                                "spec: failed to read {}: {}",
+                                                "failed to read {}: {}",
                                                 spec_id_owned, e
                                             ));
                                         }
                                     };
                                     if spec.status == codemason_specs::spec::SpecStatus::Archived {
                                         return Err(format!(
-                                            "spec: '{}' is archived and cannot be modified",
+                                            "'{}' is archived and cannot be modified",
                                             spec_id_owned
                                         ));
                                     }
@@ -1819,7 +1819,7 @@ impl App {
                 // FR-013: guard archived specs
                 if spec.status == codemason_specs::spec::SpecStatus::Archived {
                     return Err(format!(
-                        "spec: '{}' is archived and cannot be updated",
+                        "'{}' is archived and cannot be updated",
                         spec_id_owned
                     ));
                 }
@@ -1971,7 +1971,7 @@ impl App {
                                     };
                                     if spec.status == codemason_specs::spec::SpecStatus::Archived {
                                         return Err(format!(
-                                            "spec: '{}' is archived and cannot be updated",
+                                            "'{}' is archived and cannot be updated",
                                             spec_id_owned
                                         ));
                                     }
@@ -2107,7 +2107,7 @@ impl App {
                 };
                 if spec.status == codemason_specs::spec::SpecStatus::Archived {
                     return Err(format!(
-                        "spec: '{}' is archived and cannot be updated",
+                        "'{}' is archived and cannot be updated",
                         spec_id_owned
                     ));
                 }
@@ -2461,9 +2461,7 @@ impl App {
                     Err(_e) => return Err(spec_not_found(&mgr, &spec_id).await),
                 };
                 if spec.status == codemason_specs::spec::SpecStatus::Archived {
-                    return Err(format!(
-                        "spec: '{spec_id}' is archived and cannot be updated"
-                    ));
+                    return Err(format!("'{spec_id}' is archived and cannot be updated"));
                 }
                 Ok(spec)
             })
@@ -2562,9 +2560,7 @@ impl App {
                         Err(_e) => return Err(spec_not_found(&mgr, &spec_id).await),
                     };
                     if spec.status == codemason_specs::spec::SpecStatus::Archived {
-                        return Err(format!(
-                            "spec: '{spec_id}' is archived and cannot be updated"
-                        ));
+                        return Err(format!("'{spec_id}' is archived and cannot be updated"));
                     }
                     // A missing file is the normal case: the agent creates it.
                     let existing = tokio::fs::read_to_string(&path).await.ok(); // no-error-ok: absent file means a new checklist
@@ -2651,9 +2647,7 @@ impl App {
                     Err(_e) => return Err(spec_not_found(&mgr, &spec_id).await),
                 };
                 if spec.status == codemason_specs::spec::SpecStatus::Archived {
-                    return Err(format!(
-                        "spec: '{spec_id}' is archived and cannot be updated"
-                    ));
+                    return Err(format!("'{spec_id}' is archived and cannot be updated"));
                 }
                 Ok(spec.spec_md)
             })

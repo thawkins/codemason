@@ -6,6 +6,7 @@
 
 use codemason_agent::event::Event;
 use codemason_app_core::app::LogLevel;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -23,19 +24,10 @@ async fn test_hook_warning_current_session_sets_transient_status_and_logs() {
     })
     .await;
 
-    assert!(
-        app.status.contains("hook warning"),
+    assert_eq!(
+        app.status,
+        status_text::hook_warning("Bash", "suspicious network call"),
         "status should show hook warning toast, got: {}",
-        app.status
-    );
-    assert!(
-        app.status.contains("Bash"),
-        "status should name the tool, got: {}",
-        app.status
-    );
-    assert!(
-        app.status.contains("suspicious network call"),
-        "status should contain the short reason, got: {}",
         app.status
     );
     assert!(
@@ -104,7 +96,11 @@ async fn test_hook_warning_other_session_is_ignored() {
     .await;
 
     assert!(app.log_entries.is_empty(), "no log entry for other session");
-    assert_eq!(app.status, "ready", "status should remain unchanged");
+    assert_eq!(
+        app.status,
+        status_text::READY,
+        "status should remain unchanged"
+    );
     assert!(
         app.status_set_at.is_none(),
         "expiry timer should not be armed"
@@ -134,7 +130,7 @@ async fn test_hook_warning_transient_status_expires_to_ready() {
 
     app.poll_status_expiry();
 
-    assert_eq!(app.status, "ready");
+    assert_eq!(app.status, status_text::READY);
     assert!(app.status_set_at.is_none());
 }
 
@@ -151,13 +147,9 @@ async fn test_tool_result_flagged_current_session_logs_marker_and_sets_status() 
     })
     .await;
 
-    assert!(
-        app.status.contains("Bash"),
-        "status should name the flagged tool, got: {}",
-        app.status
-    );
-    assert!(
-        app.status.contains("flagged"),
+    assert_eq!(
+        app.status,
+        status_text::tool_flagged("Bash"),
         "status should show flagged marker, got: {}",
         app.status
     );
@@ -201,5 +193,9 @@ async fn test_tool_result_flagged_other_session_is_ignored() {
     .await;
 
     assert!(app.log_entries.is_empty(), "no log entry for other session");
-    assert_eq!(app.status, "ready", "status should remain unchanged");
+    assert_eq!(
+        app.status,
+        status_text::READY,
+        "status should remain unchanged"
+    );
 }

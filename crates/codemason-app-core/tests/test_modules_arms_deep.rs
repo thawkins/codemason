@@ -22,6 +22,7 @@ use chrono::Utc;
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::{LoopSetupField, LoopSetupState};
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -169,10 +170,7 @@ fn loop_dialog_start_guards_report_the_missing_configuration() {
     state.goal_field = codemason_app_core::input_field::InputField::with_text("ship it");
     app.loop_setup = Some(state);
     crate::term_events::handle_loop_setup_key(&mut app, key(KeyCode::Enter));
-    assert_eq!(
-        app.status,
-        "loop: no provider configured - use /provider first"
-    );
+    assert_eq!(app.status, status_text::LOOP_NEEDS_PROVIDER);
 
     // A provider but no model: the next guard reports it.
     app.configured_provider = Some(codemason_app_core::app::ConfiguredProvider {
@@ -186,7 +184,7 @@ fn loop_dialog_start_guards_report_the_missing_configuration() {
     state.goal_field = codemason_app_core::input_field::InputField::with_text("ship it");
     app.loop_setup = Some(state);
     crate::term_events::handle_loop_setup_key(&mut app, key(KeyCode::Enter));
-    assert_eq!(app.status, "loop: no model selected - use /model first");
+    assert_eq!(app.status, status_text::LOOP_NEEDS_MODEL);
 }
 
 // ===========================================================================
@@ -205,7 +203,7 @@ fn bench_watchdog_detaches_a_stale_run() {
 
     app.poll_pending_bench();
 
-    assert_eq!(app.status, "bench: timed out");
+    assert_eq!(app.status, status_text::BENCH_TIMED_OUT);
     assert!(app.active_bench_task_id.is_none(), "the run is detached");
     assert!(app.active_bench_started_at.is_none());
     let text = all_text(&app);
@@ -271,23 +269,21 @@ fn bench_run_guards_refuse_before_spawning() {
     // Guard 1: a run is already active.
     app.active_bench_task_id = Some("bench-active".to_string());
     let _ = app_execute(&mut app, "/bench run humaneval");
-    assert_eq!(app.status, "[warn] A benchmark run is already active.");
+    assert_eq!(app.status, status_text::BENCH_ALREADY_ACTIVE);
 
     // Guard 2: no model configured.
     app.active_bench_task_id = None;
     app.session.selected_model = None;
     let _ = app_execute(&mut app, "/bench run humaneval");
-    assert_eq!(
-        app.status,
-        "[warn] /bench run requires a configured model - use /model"
-    );
+    assert_eq!(app.status, status_text::BENCH_NEEDS_MODEL);
 
     // Guard 3: an unusable model selection.
     app.session.selected_model = Some("no-such-provider-no-such-model".to_string());
     let _ = app_execute(&mut app, "/bench run humaneval");
     assert!(
-        app.status.starts_with("[warn] Invalid model selection:"),
-        "status: {}",
+        app.status
+            .starts_with(&status_text::bench_invalid_model("")),
+        "{}",
         app.status
     );
     assert!(app.active_bench_task_id.is_none());

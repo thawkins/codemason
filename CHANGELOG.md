@@ -215,6 +215,9 @@
   wake-ups are queued. The turn goes on and the status bar says why.
 - Stopping a turn of an external ACP agent ends it as cancelled, like any other turn, and
   no longer reports an error. `/resume` continues it.
+- `/update` with a word it does not know shows its usage. It started a check for updates.
+- Refused `/spec` commands, such as `/spec validate` with an invalid id or a change to an
+  archived spec, no longer start their status line with `spec: spec:`.
 
 ## [1.0.197] - 2026-12-27
 

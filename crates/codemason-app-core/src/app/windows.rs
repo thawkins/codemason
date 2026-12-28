@@ -182,9 +182,9 @@ impl App {
     ///   `(forge, host, repo, number)`.
     fn remove_autofix_action(&mut self, session_id: &str, expected: (&str, &str, &str, u64)) {
         self.status = match self.remove_autofix_binding(session_id, Some(expected)) {
-            Ok(Some(label)) => format!("autofix: removed {label}"),
-            Ok(None) => "autofix: nothing to remove (the binding changed)".to_string(),
-            Err(e) => format!("autofix: {e}"),
+            Ok(Some(label)) => crate::status_text::autofix_removed(&label),
+            Ok(None) => crate::status_text::AUTOFIX_BINDING_CHANGED.to_string(),
+            Err(e) => crate::status_text::autofix(e),
         };
         self.refresh_autofix_panel();
     }

@@ -20,6 +20,24 @@ use codemason_tools_vcs::git::{reject_option_like, run_git_output};
 
 use super::Project;
 
+/// Why a worktree with changes a commit would pick up is kept.
+pub const UNCOMMITTED_CHANGES: &str = "has uncommitted changes";
+
+/// Why no worktree is made for `branch`: git takes no such branch name.
+#[must_use]
+pub fn invalid_branch_name(branch: &str) -> String {
+    format!("'{branch}' is not a valid branch name")
+}
+
+/// Why no second worktree is made for `branch`: it has the one at `path`.
+#[must_use]
+pub fn worktree_exists(branch: &str, path: &Path) -> String {
+    format!(
+        "a worktree for branch '{branch}' already exists at {}",
+        path.display()
+    )
+}
+
 /// Runs git in `dir`, returning trimmed stdout on success and the trimmed
 /// stderr as the error otherwise.
 fn git(args: &[&str], dir: &Path) -> Result<String> {
@@ -112,7 +130,7 @@ pub fn create_session_worktree(project: &Project, branch: &str, root: &Path) -> 
     let repo = project.worktree.as_path();
     reject_option_like(branch, "branch")?;
     if !git_ok(&["check-ref-format", "--branch", branch], repo) {
-        bail!("'{branch}' is not a valid branch name");
+        bail!(invalid_branch_name(branch));
     }
     if !git_ok(&["rev-parse", "--git-dir"], repo) {
         bail!(
@@ -122,10 +140,7 @@ pub fn create_session_worktree(project: &Project, branch: &str, root: &Path) -> 
     }
     let dest = session_worktree_path(root, project, branch);
     if dest.exists() {
-        bail!(
-            "a worktree for branch '{branch}' already exists at {}",
-            dest.display()
-        );
+        bail!(worktree_exists(branch, &dest));
     }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)
@@ -619,7 +634,7 @@ pub fn remove_worktree(
     let fallback = project.worktree.display().to_string();
     let removed = if path.exists() {
         if !force && worktree_is_dirty(path)? {
-            return Err("has uncommitted changes".to_string());
+            return Err(UNCOMMITTED_CHANGES.to_string());
         }
         let args: &[&str] = if force {
             &["worktree", "remove", "--force", &worktree]

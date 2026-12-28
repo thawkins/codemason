@@ -17,6 +17,7 @@ use crate::term_events::CrosstermAppExt;
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::term_events::handle_key;
+use codemason_app_core::status_text;
 use codemason_app_core::{app::App, input::InputAction};
 use codemason_storage::storage::MemoryIdentity;
 
@@ -282,8 +283,9 @@ async fn test_save_memory_content_rewrites_the_memory_and_refreshes_the_panel() 
         app.memory_cache_entries[0].content, "uses nextest for every crate\nand never `cargo test`",
         "the panel shows the edited memory"
     );
-    assert!(
-        app.status.contains("updated"),
+    assert_eq!(
+        app.status,
+        status_text::memory_updated(id),
         "the status line names the write: {}",
         app.status
     );

@@ -397,7 +397,7 @@ pub fn open_loop_setup(app: &mut App) {
     if let Some(draft) = app.loop_setup_draft.take() {
         // FR-004: re-opening after Esc restores every entered value.
         app.loop_setup = Some(draft);
-        app.status = "loop: setup restored".to_string();
+        app.status = crate::status_text::LOOP_SETUP_RESTORED.to_string();
         return;
     }
     let agents: Vec<(String, String)> = app
@@ -412,7 +412,7 @@ pub fn open_loop_setup(app: &mut App) {
         state.cost_limit_field = InputField::with_text(cost_limit.to_string());
     }
     app.loop_setup = Some(state);
-    app.status = "loop: set a goal to start".to_string();
+    app.status = crate::status_text::LOOP_NEEDS_GOAL.to_string();
 }
 
 /// Handle a key event while the loop setup dialog is open (FR-002, FR-004).
@@ -591,11 +591,11 @@ impl App {
     /// tracker exists before the first iteration begins.
     pub(crate) fn start_goal_loop(&mut self, spec: LoopSpec) {
         if self.configured_provider.is_none() {
-            self.status = "loop: no provider configured - use /provider first".to_string();
+            self.status = crate::status_text::LOOP_NEEDS_PROVIDER.to_string();
             return;
         }
         if self.session.selected_model.is_none() {
-            self.status = "loop: no model selected - use /model first".to_string();
+            self.status = crate::status_text::LOOP_NEEDS_MODEL.to_string();
             return;
         }
         let Some(sid) = self.session.session_id.clone() else {

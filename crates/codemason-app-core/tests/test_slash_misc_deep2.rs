@@ -17,6 +17,7 @@
 #![allow(clippy::await_holding_lock)]
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -46,24 +47,24 @@ async fn alog_config_and_on_off_toggle() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/alog config").await;
-    assert_eq!(app.status, "alog: config");
+    assert_eq!(app.status, status_text::ALOG_CONFIG);
     assert!(last_message(&app).contains("From: /alog config"));
 
     app.execute_slash_command("/alog on").await;
-    assert_eq!(app.status, "alog: on");
+    assert_eq!(app.status, status_text::ALOG_ON);
 
     app.execute_slash_command("/alog off").await;
-    assert_eq!(app.status, "alog: off");
+    assert_eq!(app.status, status_text::ALOG_OFF);
 
     app.execute_slash_command("/alog frobnicate").await;
-    assert_eq!(app.status, "alog: usage");
+    assert_eq!(app.status, status_text::ALOG_USAGE);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn alog_export_without_run_id_is_a_usage_error() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/alog export").await;
-    assert_eq!(app.status, "alog: error");
+    assert_eq!(app.status, status_text::ALOG_ERROR);
     assert!(last_message(&app).contains("--yes"));
 }
 
@@ -71,7 +72,7 @@ async fn alog_export_without_run_id_is_a_usage_error() {
 async fn alog_delete_without_run_id_is_a_usage_error() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/alog delete").await;
-    assert_eq!(app.status, "alog: error");
+    assert_eq!(app.status, status_text::ALOG_ERROR);
 }
 
 // ---------------------------------------------------------------------------
@@ -83,16 +84,16 @@ async fn editlog_on_off_and_clear() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/editlog on").await;
-    assert_eq!(app.status, "editlog: enabled");
+    assert_eq!(app.status, status_text::EDITLOG_ENABLED);
 
     app.execute_slash_command("/editlog off").await;
-    assert_eq!(app.status, "editlog: disabled");
+    assert_eq!(app.status, status_text::EDITLOG_DISABLED);
 
     app.execute_slash_command("/editlog clear").await;
-    assert_eq!(app.status, "editlog: cleared");
+    assert_eq!(app.status, status_text::EDITLOG_CLEARED);
 
     app.execute_slash_command("/editlog frobnicate").await;
-    assert_eq!(app.status, "editlog: usage");
+    assert_eq!(app.status, status_text::EDITLOG_USAGE);
 }
 
 // ---------------------------------------------------------------------------
@@ -104,15 +105,15 @@ async fn osinfo_command_family() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/osinfo help").await;
-    assert_eq!(app.status, "osinfo: help");
+    assert_eq!(app.status, status_text::OSINFO_HELP);
     assert!(last_message(&app).contains("From: /osinfo help"));
 
     // A bare `/osinfo` is the help page; only an unknown subcommand is usage.
     app.execute_slash_command("/osinfo").await;
-    assert_eq!(app.status, "osinfo: help");
+    assert_eq!(app.status, status_text::OSINFO_HELP);
 
     app.execute_slash_command("/osinfo frobnicate").await;
-    assert_eq!(app.status, "osinfo: usage");
+    assert_eq!(app.status, status_text::OSINFO_USAGE);
 }
 
 // ---------------------------------------------------------------------------
@@ -124,13 +125,13 @@ async fn gcf_command_family() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/gcf help").await;
-    assert_eq!(app.status, "gcf: help");
+    assert_eq!(app.status, status_text::GCF_HELP);
 
     app.execute_slash_command("/gcf show").await;
-    assert_eq!(app.status, "gcf: show");
+    assert_eq!(app.status, status_text::GCF_SHOW);
 
     app.execute_slash_command("/gcf frobnicate").await;
-    assert_eq!(app.status, "gcf: usage");
+    assert_eq!(app.status, status_text::GCF_USAGE);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -138,13 +139,13 @@ async fn security_command_family() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/security help").await;
-    assert_eq!(app.status, "security: help");
+    assert_eq!(app.status, status_text::SECURITY_HELP);
 
     app.execute_slash_command("/security status").await;
-    assert_eq!(app.status, "security: status");
+    assert_eq!(app.status, status_text::SECURITY_STATUS);
 
     app.execute_slash_command("/security frobnicate").await;
-    assert_eq!(app.status, "security: usage");
+    assert_eq!(app.status, status_text::SECURITY_USAGE);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -152,16 +153,16 @@ async fn i18n_command_family() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/i18n help").await;
-    assert_eq!(app.status, "i18n: help");
+    assert_eq!(app.status, status_text::I18N_HELP);
 
     app.execute_slash_command("/i18n status").await;
-    assert_eq!(app.status, "i18n: status");
+    assert_eq!(app.status, status_text::I18N_STATUS);
 
     app.execute_slash_command("/i18n list").await;
-    assert!(app.status.starts_with("i18n: "), "got {}", app.status);
+    assert_eq!(app.status, status_text::i18n_catalogs(0));
 
     app.execute_slash_command("/i18n frobnicate").await;
-    assert!(app.status.starts_with("i18n: "), "got {}", app.status);
+    assert_eq!(app.status, status_text::i18n_state(true));
 }
 
 // ---------------------------------------------------------------------------
@@ -173,24 +174,32 @@ async fn prompt_family_reads_only() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/prompt help").await;
-    assert_eq!(app.status, "prompt: help");
+    assert_eq!(app.status, status_text::PROMPT_HELP);
 
     app.execute_slash_command("/prompt list").await;
-    assert!(app.status.starts_with("prompt: list"), "got {}", app.status);
+    let agents = codemason_app_core::app::prompt::roster_entries(
+        codemason_agent::agent::builtin_agents(),
+        &app.custom_agent_defs,
+    );
+    assert_eq!(app.status, status_text::prompt_listed(agents.len()));
 
     // A prompt render is read-only and must not call the model.
     app.execute_slash_command("/prompt primary").await;
-    assert!(
-        app.status.starts_with("[wait] prompt") || app.status.starts_with("prompt:"),
-        "got {}",
-        app.status
+    let text = last_message(&app);
+    let tools = text
+        .split_once("tools: ")
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|count| count.parse().ok());
+    assert!(tools.is_some(), "the header counts the tools");
+    assert_eq!(
+        app.status,
+        status_text::prompt_shown("general", "primary", tools)
     );
 
     app.execute_slash_command("/prompt frobnicate").await;
-    assert!(
-        app.status.contains("unknown subcommand"),
-        "got {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::prompt_unknown_subcommand("frobnicate")
     );
 }
 
@@ -202,7 +211,7 @@ async fn prompt_family_reads_only() {
 async fn toolchain_unknown_subcommand() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/toolchain frobnicate").await;
-    assert_eq!(app.status, "toolchain: usage");
+    assert_eq!(app.status, status_text::TOOLCHAIN_USAGE);
     assert!(last_message(&app).contains("Unknown subcommand"));
 }
 
@@ -211,16 +220,15 @@ async fn skill_family_lists_and_reports_unknown_names() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/skill").await;
-    assert!(app.status.starts_with("skill"), "got {}", app.status);
+    assert_eq!(app.status, status_text::skills_listed("skill"));
 
     app.execute_slash_command("/skills").await;
-    assert!(app.status.starts_with("skill"), "got {}", app.status);
+    assert_eq!(app.status, status_text::skills_listed("skills"));
 
     app.execute_slash_command("/skill no-such-skill-xyz").await;
-    assert!(
-        app.status.contains("not found") || app.status.contains("unknown"),
-        "got {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::skill_not_found("no-such-skill-xyz")
     );
 }
 
@@ -228,7 +236,7 @@ async fn skill_family_lists_and_reports_unknown_names() {
 async fn blueprints_lists_with_no_installed_blueprints() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/blueprints").await;
-    assert!(app.status.starts_with("blueprints"), "got {}", app.status);
+    assert_eq!(app.status, status_text::BLUEPRINTS_LIST);
     assert!(last_message(&app).contains("From: /blueprints"));
 }
 
@@ -241,10 +249,10 @@ async fn template_family() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/template help").await;
-    assert_eq!(app.status, "template: help");
+    assert_eq!(app.status, status_text::TEMPLATE_HELP);
 
     app.execute_slash_command("/template").await;
-    assert_eq!(app.status, "template: listed");
+    assert_eq!(app.status, status_text::TEMPLATE_LISTED);
     assert!(last_message(&app).contains("Available Templates"));
 }
 
@@ -254,10 +262,10 @@ async fn goal_family() {
 
     // `/goal help` is not a subcommand: the unknown arm names it.
     app.execute_slash_command("/goal help").await;
-    assert_eq!(app.status, "goal: unknown 'help'");
+    assert_eq!(app.status, status_text::goal_unknown("help"));
 
     app.execute_slash_command("/goal show").await;
-    assert_eq!(app.status, "goal: none");
+    assert_eq!(app.status, status_text::GOAL_NONE);
 }
 
 // ---------------------------------------------------------------------------
@@ -269,10 +277,10 @@ async fn mcp_connect_without_id_is_a_usage_error() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/mcp connect").await;
-    assert_eq!(app.status, "Usage: /mcp connect <id>");
+    assert_eq!(app.status, status_text::mcp_server_usage("connect"));
 
     app.execute_slash_command("/mcp disconnect").await;
-    assert_eq!(app.status, "Usage: /mcp disconnect <id>");
+    assert_eq!(app.status, status_text::mcp_server_usage("disconnect"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -284,7 +292,7 @@ async fn mcp_discover_and_list_render() {
 
     app.mcp_discover = None;
     app.execute_slash_command("/mcp").await;
-    assert_eq!(app.status, "mcp");
+    assert_eq!(app.status, status_text::MCP);
     assert!(last_message(&app).contains("Subcommands: /mcp discover"));
 }
 
@@ -298,14 +306,10 @@ async fn system_prompt_append_and_show() {
 
     // A bare `/system` shows the current prompt, or reports none set.
     app.execute_slash_command("/system").await;
-    assert!(
-        app.status == "No system prompt set" || last_message(&app).contains("From: /system"),
-        "got {}",
-        app.status
-    );
+    assert!(last_message(&app).contains("From: /system"));
 
     app.execute_slash_command("/system Be terse.").await;
-    assert_eq!(app.status, "system prompt updated");
+    assert_eq!(app.status, status_text::SYSTEM_PROMPT_UPDATED);
     assert!(
         app.session
             .agent_info
@@ -322,22 +326,22 @@ async fn tools_list_and_toggle_unknown() {
 
     // A bare `/tools` is the help page.
     app.execute_slash_command("/tools").await;
-    assert_eq!(app.status, "tools help");
+    assert_eq!(app.status, status_text::TOOLS_HELP);
 
     app.execute_slash_command("/tools list").await;
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
     assert!(last_message(&app).contains("Tool"));
 
     // An unknown switch is a reported error, not a silent no-op.
     app.execute_slash_command("/tools frobnicate").await;
-    assert_eq!(app.status, "tools error");
+    assert_eq!(app.status, status_text::TOOLS_ERROR);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cost_summary_without_usage() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/cost").await;
-    assert!(app.status.starts_with("cost"), "got {}", app.status);
+    assert_eq!(app.status, status_text::COST_UNAVAILABLE);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -345,17 +349,18 @@ async fn clip_and_name_and_undo() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/clip").await;
-    assert_eq!(app.status, "clip: nothing to copy");
+    assert_eq!(app.status, status_text::CLIP_NOTHING);
 
     app.execute_slash_command("/name my-session").await;
     assert_eq!(
-        app.status, "clip: nothing to copy",
+        app.status,
+        status_text::CLIP_NOTHING,
         "renaming announces nothing in the status line"
     );
 
     // No user message in the window yet, so undo reports the miss.
     app.execute_slash_command("/undo").await;
-    assert_eq!(app.status, "[warn] No user message found to undo");
+    assert_eq!(app.status, status_text::UNDO_NO_USER_MESSAGE);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -364,45 +369,33 @@ async fn yolo_toggle() {
     // `/yolo on` sets the state rather than flipping it: repeating it must not
     // turn YOLO back off (the documented "Enable" contract).
     app.execute_slash_command("/yolo on").await;
-    assert!(
-        app.status.contains("YOLO mode ENABLED"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::yolo_state(true));
     app.execute_slash_command("/yolo on").await;
-    assert!(
-        app.status.contains("YOLO mode ENABLED"),
-        "repeating `/yolo on` must keep YOLO on, got {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::yolo_state(true),
+        "repeating `/yolo on` must keep YOLO on"
     );
     // `/yolo off` likewise sets, and repeating it stays off.
     app.execute_slash_command("/yolo off").await;
-    assert!(
-        app.status.contains("YOLO mode disabled"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::yolo_state(false));
     app.execute_slash_command("/yolo off").await;
-    assert!(
-        app.status.contains("YOLO mode disabled"),
-        "repeating `/yolo off` must keep YOLO off, got {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::yolo_state(false),
+        "repeating `/yolo off` must keep YOLO off"
     );
     // `/yolo status` reports without changing the state.
     app.execute_slash_command("/yolo on").await;
     app.execute_slash_command("/yolo status").await;
-    assert_eq!(app.status, "YOLO mode ENABLED [warn]");
+    assert_eq!(app.status, status_text::yolo_state(true));
     assert!(last_message(&app).contains("YOLO mode: **enabled**"));
     // A bare `/yolo` still toggles.
     app.execute_slash_command("/yolo").await;
-    assert!(
-        app.status.contains("YOLO mode disabled"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::yolo_state(false));
     // An unknown subcommand is refused without touching the state.
     app.execute_slash_command("/yolo frobnicate").await;
-    assert_eq!(app.status, "yolo: usage");
+    assert_eq!(app.status, status_text::YOLO_USAGE);
     assert!(last_message(&app).contains("Unknown subcommand"));
 }
 
@@ -416,18 +409,10 @@ async fn compact_and_compress_without_history() {
 
     // With no messages there is nothing to compact: both commands report it.
     app.execute_slash_command("/compact").await;
-    assert!(
-        app.status.contains("No messages to compact") || app.status.contains("No active session"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::NO_MESSAGES_TO_COMPACT);
 
     app.execute_slash_command("/compress").await;
-    assert!(
-        app.status.contains("No messages to compact") || app.status.contains("No active session"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::NO_MESSAGES_TO_COMPACT);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -450,7 +435,7 @@ async fn resume_without_id_opens_the_picker_or_reports_usage() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/resume").await;
     assert!(
-        app.history_picker.is_some() || app.status.contains("Nothing to resume"),
+        app.history_picker.is_some() || app.status == status_text::NOTHING_TO_RESUME,
         "got {}",
         app.status
     );
@@ -460,14 +445,14 @@ async fn resume_without_id_opens_the_picker_or_reports_usage() {
 async fn reload_unknown_subcommand_is_reported() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/reload frobnicate").await;
-    assert!(app.status.starts_with("reload"), "got {}", app.status);
+    assert_eq!(app.status, status_text::RELOAD);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn help_renders_the_command_reference() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/help").await;
-    assert_eq!(app.status, "help");
+    assert_eq!(app.status, status_text::HELP);
     let text = last_message(&app);
     assert!(text.contains("/help"), "text: {text}");
 }

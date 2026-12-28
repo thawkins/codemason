@@ -677,10 +677,7 @@ impl App {
 
         // Stale model - prune the persisted key (FR-004).
         let _ = self.storage.delete_setting(&last_model_key); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
-        self.status = format!(
-            "Previous model `{}` is no longer available - please choose a new one",
-            model_id
-        );
+        self.status = crate::status_text::model_unavailable(&model_id);
         None
     }
 

@@ -20,6 +20,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::message_blocks::{
     ToolListRow, ToolModelStatus, TranscriptBlock, message_to_blocks, split_tool_list,
 };
+use codemason_app_core::status_text;
 use codemason_app_core::styled::ThemeColor;
 use codemason_app_core::tool_list_view::ToolStatus;
 
@@ -59,7 +60,7 @@ fn git_checkout(dir: &std::path::Path, remote: Option<&str>) {
 /// The `/tools list` report of `app`, split into its rows.
 async fn tool_rows(app: &mut App) -> Vec<ToolListRow> {
     app.execute_slash_command("/tools list").await;
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
     split_tool_list(&last_message(app)).expect("`/tools list` is a tool-list report")
 }
 
@@ -476,7 +477,7 @@ async fn the_gui_block_reuses_the_view_built_by_the_command_and_its_rows_equal_t
     let (_guard, _env, _temp) = enter_project(r#"{ "defaultAgent": "general" }"#);
     let mut app = app_with_session();
     app.execute_slash_command("/tools list").await;
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
     let record = last_message(&app);
     let record_rows = split_tool_list(&record).expect("the record parses");
     let message = app.session.messages.last().expect("the reply message");
@@ -676,7 +677,7 @@ async fn tools_list_reports_one_row_per_registered_tool_in_every_lazy_mode() {
         app.execute_slash_command(&format!("/tools lazy {mode}"))
             .await;
         app.execute_slash_command("/tools list").await;
-        assert_eq!(app.status, "tools", "mode `{mode}`");
+        assert_eq!(app.status, status_text::TOOLS, "mode `{mode}`");
         let text = last_message(&app);
         let rows = split_tool_list(&text).expect("the report parses");
         let registered = app.session_processor.tool_registry.definitions().len();

@@ -15,6 +15,7 @@ use std::process::Command;
 
 use codemason_app_core::app::UiCommand;
 use codemason_app_core::app::wrap_it::{WRAP_IT_PROMPT, branch_is_protected, default_branch_of};
+use codemason_app_core::status_text;
 
 /// Run `git args` in `dir`, failing the test when it does. Returns stdout.
 ///
@@ -200,14 +201,10 @@ async fn test_wrap_it_refuses_on_a_protected_branch() {
             "{branch}: nothing is injected on a protected branch"
         );
         assert_eq!(app.input_queue_len(), 0, "{branch}: nothing is queued");
-        assert!(
-            app.status.contains("protected branch"),
+        assert_eq!(
+            app.status,
+            status_text::wrap_it_protected(branch),
             "{branch}: the refusal says the branch is protected, got {:?}",
-            app.status
-        );
-        assert!(
-            app.status.contains(branch),
-            "{branch}: the refusal names the branch, got {:?}",
             app.status
         );
     }
@@ -224,8 +221,9 @@ async fn test_wrap_it_refuses_the_remotes_own_default_branch() {
 
     assert_eq!(app.session.messages.len(), before, "nothing is injected");
     assert_eq!(app.input_queue_len(), 0, "nothing is queued");
-    assert!(
-        app.status.contains("protected branch") && app.status.contains("trunk"),
+    assert_eq!(
+        app.status,
+        status_text::wrap_it_protected("trunk"),
         "the default branch is refused by name, got {:?}",
         app.status
     );
@@ -250,7 +248,8 @@ async fn test_wrap_it_refuses_when_the_default_branch_cannot_be_established() {
     assert_eq!(app.session.messages.len(), before, "nothing is injected");
     assert_eq!(app.input_queue_len(), 0, "nothing is queued");
     assert!(
-        app.status.contains("set-head"),
+        app.status
+            .contains(&status_text::record_default_branch("origin")),
         "the refusal says how to record the default branch, got {:?}",
         app.status
     );
@@ -271,7 +270,7 @@ async fn test_wrap_it_injects_the_instruction_on_a_feature_branch() {
     assert_eq!(app.session.messages.len(), before + 1);
     assert_eq!(last.text_content(), WRAP_IT_PROMPT);
     assert!(
-        !app.status.contains("protected branch"),
+        !app.status.contains(status_text::PROTECTED_BRANCH),
         "a feature branch is not refused, got {:?}",
         app.status
     );
@@ -328,8 +327,9 @@ async fn test_wrap_it_drops_a_queued_instruction_when_the_branch_changes() {
         "the dropped entry is not requeued"
     );
     assert_eq!(app.session.messages.len(), before, "no turn was started");
-    assert!(
-        app.status.contains("protected branch") && app.status.contains("dropped"),
+    assert_eq!(
+        app.status,
+        status_text::wrap_it_dropped("main"),
         "the drop says the branch is protected, got {:?}",
         app.status
     );

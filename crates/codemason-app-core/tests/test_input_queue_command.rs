@@ -15,6 +15,7 @@ use codemason_agent::message::Role;
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::QueuedInput;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -99,7 +100,7 @@ async fn test_queue_list_names_entries_in_order() {
         first < second,
         "entries must be listed oldest-first (FR-001): {text}"
     );
-    assert_eq!(app.status, "queue: 2 entries");
+    assert_eq!(app.status, status_text::queue_listed("2 entries"));
 }
 
 #[tokio::test]
@@ -127,7 +128,7 @@ async fn test_queue_list_empty_reports_empty() {
         text.contains("input queue is empty"),
         "an empty queue must be reported: {text}"
     );
-    assert_eq!(app.status, "queue: list empty");
+    assert_eq!(app.status, status_text::QUEUE_LIST_EMPTY);
 }
 
 // ---------------------------------------------------------------------------
@@ -158,7 +159,7 @@ async fn test_queue_clear_empties_the_queue() {
         text.contains("Cleared 2 entries"),
         "the clear result must be reported: {text}"
     );
-    assert_eq!(app.status, "queue: cleared");
+    assert_eq!(app.status, status_text::QUEUE_CLEARED);
 }
 
 #[tokio::test]
@@ -219,7 +220,7 @@ async fn test_queue_next_dispatches_oldest_entry_when_free() {
             .any(|m| m.role == Role::User && m.text_content() == "NEXT-QUEUE-1"),
         "the dispatched entry is added to the conversation"
     );
-    assert_eq!(app.status, "queue: next dispatched");
+    assert_eq!(app.status, status_text::QUEUE_NEXT_DISPATCHED);
 }
 
 #[tokio::test]
@@ -241,7 +242,7 @@ async fn test_queue_next_deferrs_while_the_agent_is_executing() {
         before,
         "no entry may be dispatched while executing"
     );
-    assert_eq!(app.status, "queue: next deferred");
+    assert_eq!(app.status, status_text::QUEUE_NEXT_DEFERRED);
     let text = last_assistant_text(&app);
     assert!(
         text.contains("still executing"),
@@ -256,7 +257,7 @@ async fn test_queue_next_on_empty_queue_reports_empty() {
     app.execute_slash_command("/queue next").await;
 
     assert_eq!(app.input_queue_len(), 0);
-    assert_eq!(app.status, "queue: next empty");
+    assert_eq!(app.status, status_text::QUEUE_NEXT_EMPTY);
     let text = last_assistant_text(&app);
     assert!(
         text.contains("nothing to run"),
@@ -278,7 +279,7 @@ async fn test_queue_help_lists_subcommands() {
     for needle in ["From: /queue help", "list", "clear", "next", "help"] {
         assert!(text.contains(needle), "help must mention {needle}: {text}");
     }
-    assert_eq!(app.status, "queue: help");
+    assert_eq!(app.status, status_text::QUEUE_HELP);
 }
 
 #[tokio::test]
@@ -286,7 +287,11 @@ async fn test_queue_help_accepts_flag_aliases() {
     for args in ["--help", "-h"] {
         let mut app = app_with_session();
         app.execute_slash_command(&format!("/queue {args}")).await;
-        assert_eq!(app.status, "queue: help", "/queue {args} must show help");
+        assert_eq!(
+            app.status,
+            status_text::QUEUE_HELP,
+            "/queue {args} must show help"
+        );
     }
 }
 
@@ -302,7 +307,7 @@ async fn test_queue_unknown_subcommand_is_rejected() {
         1,
         "an unknown sub-command must not touch the queue"
     );
-    assert_eq!(app.status, "queue: unknown");
+    assert_eq!(app.status, status_text::QUEUE_UNKNOWN);
     let text = last_assistant_text(&app);
     assert!(
         text.contains("Unknown sub-command"),

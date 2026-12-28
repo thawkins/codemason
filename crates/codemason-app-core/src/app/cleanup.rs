@@ -568,7 +568,7 @@ impl App {
             return Some("a live session is using it".to_string());
         }
         if worktree_is_dirty(path).unwrap_or(true) {
-            return Some("has uncommitted changes".to_string());
+            return Some(codemason_agent::project::worktree::UNCOMMITTED_CHANGES.to_string());
         }
         None
     }

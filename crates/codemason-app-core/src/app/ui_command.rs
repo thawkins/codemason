@@ -158,12 +158,12 @@ impl App {
                         if let Err(message) =
                             crate::new_session_dialog::open(self, &project.id, false)
                         {
-                            self.status = format!("[warn] session: {message}");
+                            self.status = crate::status_text::session_refused(message);
                         }
                     }
                     Err(_) => {
                         if let Err(message) = self.open_new_session() {
-                            self.status = format!("[warn] session: {message}");
+                            self.status = crate::status_text::session_refused(message);
                         }
                     }
                 }
@@ -321,7 +321,7 @@ impl App {
                 self.append_assistant_text(&crate::app::helpers::from_cmd("project add", &text));
                 self.status = "project: add".to_string();
             }
-            Err(message) => self.status = format!("project: {message}"),
+            Err(message) => self.status = crate::status_text::project(message),
         }
     }
 }

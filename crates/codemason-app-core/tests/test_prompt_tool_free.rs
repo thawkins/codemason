@@ -21,6 +21,7 @@ use std::path::Path;
 use codemason_agent::agent::custom::{CustomAgentDef, record_to_agent_info};
 use codemason_agent::agent::oasf::{CODEMASON_MODULE_TYPE, OasfAgentRecord, OasfModule};
 use codemason_app_core::app::prompt::{effective_tool_defs, is_tool_free_agent};
+use codemason_app_core::status_text;
 use serde_json::json;
 
 mod support;
@@ -145,8 +146,9 @@ fn test_prompt_primary_tool_free_custom_agent_reports_no_tools() {
                 text
             );
             // The status line names the tool-free case.
-            assert!(
-                app.status.contains("no tools"),
+            assert_eq!(
+                app.status,
+                status_text::prompt_shown("oneliner", "primary", None),
                 "status must reflect the tool-free path, got: {}",
                 app.status
             );
@@ -167,9 +169,16 @@ fn test_prompt_primary_tool_agent_still_shows_tools() {
         !flat.contains("(no tools)"),
         "contrast: tool-carrying agent must not be reported tool-free, got: {flat}"
     );
+    let tools = status
+        .split(|c: char| !c.is_ascii_digit())
+        .find_map(|digits| digits.parse().ok());
     assert!(
-        status.contains(" tools)"),
+        tools.is_some(),
         "contrast: status must report a tool count, got: {status}"
+    );
+    assert_eq!(
+        status,
+        status_text::prompt_shown("general", "primary", tools)
     );
 }
 

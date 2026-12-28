@@ -7,6 +7,7 @@ mod support;
 
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers, handle_key};
 use codemason_app_core::app::{PROVIDER_LIST, ProviderSetupStep};
+use codemason_app_core::status_text;
 
 /// `code` with no modifiers.
 fn key(code: KeyCode) -> KeyEvent {
@@ -111,8 +112,9 @@ async fn enter_on_the_question_clears_the_stored_credential() {
         app.providers_with_stored_credentials().is_empty(),
         "the cleared provider is no longer marked"
     );
-    assert!(
-        app.status.starts_with("[ok]") && app.status.contains("Anthropic (Claude)"),
+    assert_eq!(
+        app.status,
+        status_text::credential_cleared("Anthropic (Claude)"),
         "the status reports the provider cleared: {}",
         app.status
     );
@@ -268,14 +270,10 @@ async fn a_delete_the_store_refuses_is_reported_as_an_error() {
 
     assert!(handle_key(&mut app, key(KeyCode::Enter)).await.is_none());
 
-    assert!(
-        app.status.starts_with("[err]"),
+    assert_eq!(
+        app.status,
+        status_text::credential_not_cleared("Anthropic (Claude)"),
         "a credential the store refused to delete must not be reported as cleared: {}",
-        app.status
-    );
-    assert!(
-        app.status.contains("Anthropic (Claude)"),
-        "the error names the provider it could not clear: {}",
         app.status
     );
     assert!(

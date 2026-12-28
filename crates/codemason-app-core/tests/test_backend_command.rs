@@ -25,6 +25,7 @@ use std::sync::MutexGuard;
 
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use codemason_storage::SessionKind;
 
 #[path = "support/mod.rs"]
@@ -263,7 +264,8 @@ async fn switching_by_kind_persists_and_updates_the_status_bar() {
         "an unavailable backend cannot be selected"
     );
     assert_eq!(
-        app.status, "backend: unavailable",
+        app.status,
+        status_text::BACKEND_UNAVAILABLE,
         "the refusal must be surfaced: {}",
         app.status
     );
@@ -301,7 +303,7 @@ async fn unknown_selector_is_reported() {
         text.contains("No registered backend matches"),
         "an unknown selector is reported: {text}"
     );
-    assert_eq!(app.status, "backend: unknown");
+    assert_eq!(app.status, status_text::BACKEND_UNKNOWN);
 }
 
 #[tokio::test]
@@ -328,7 +330,7 @@ async fn backend_help_renders_usage_and_changes_no_state() {
     ] {
         assert!(text.contains(needle), "help must mention {needle}: {text}");
     }
-    assert_eq!(app.status, "backend: help");
+    assert_eq!(app.status, status_text::BACKEND_HELP);
     assert!(app.backend_panel.is_none(), "help never opens the panel");
     assert_eq!(app.session.active_backend, "local");
 }
@@ -360,7 +362,8 @@ fn backend_switch_retry_clears_the_save_warning() {
         .expect("make the config directory read-only");
     app.switch_backend_by_selector("docker");
     assert_eq!(
-        app.status, "[warn] backend: switch not saved",
+        app.status,
+        status_text::BACKEND_NOT_SAVED,
         "a failed save is surfaced: {}",
         app.status
     );
@@ -374,7 +377,8 @@ fn backend_switch_retry_clears_the_save_warning() {
         "the retry saved the switch"
     );
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "a saved retry clears the warning the failed one set: {}",
         app.status
     );
@@ -398,7 +402,7 @@ fn backend_switch_retry_leaves_an_unrelated_status_alone() {
     std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o555))
         .expect("make the config directory read-only");
     app.switch_backend_by_selector("docker");
-    assert_eq!(app.status, "[warn] backend: switch not saved");
+    assert_eq!(app.status, status_text::BACKEND_NOT_SAVED);
 
     std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o755))
         .expect("restore the config directory");
@@ -441,7 +445,11 @@ async fn selecting_local_replaces_an_unknown_execution_backend() {
     )
     .expect("parse config");
     assert_eq!(saved["execution_backend"], "local");
-    assert_eq!(app.status, "ready", "the resolved warning is cleared");
+    assert_eq!(
+        app.status,
+        status_text::READY,
+        "the resolved warning is cleared"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -571,7 +579,7 @@ fn an_entry_no_value_can_select_is_refused() {
 
     assert!(saved_config().get("execution_backend").is_none());
     assert_eq!(app.session.active_backend, "local");
-    assert_eq!(app.status, "backend: unavailable");
+    assert_eq!(app.status, status_text::BACKEND_UNAVAILABLE);
     let text = last_text(&app);
     assert!(text.contains("unique `id`"), "{text}");
 }
@@ -739,7 +747,7 @@ async fn a_scheduled_jobs_session_keeps_the_backend_of_the_project() {
             let text = last_text(&app);
             assert!(text.contains("nothing was changed"), "{text}");
             assert!(text.contains("`/project backend`"), "{text}");
-            assert_eq!(app.status, "backend: set by the project");
+            assert_eq!(app.status, status_text::BACKEND_SET_BY_PROJECT);
         }
     }
 }

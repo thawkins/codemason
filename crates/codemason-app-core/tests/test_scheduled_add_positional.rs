@@ -13,6 +13,7 @@ use codemason_agent::{
     tool,
 };
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 /// Build an [`App`] backed by an in-memory database.
 fn make_app() -> App {
@@ -104,7 +105,7 @@ async fn test_scheduled_add_with_named_id_every_repeat() {
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled add nightly general every 30m \"Run tests\"")
         .await;
-    assert_eq!(app.status, "scheduled: added");
+    assert_eq!(app.status, status_text::SCHEDULED_ADDED);
     let out = last_text(&app);
     assert!(out.contains("`nightly`"), "ID should be nightly: {out}");
     assert!(out.contains("`general`"), "agent should be general: {out}");
@@ -127,7 +128,7 @@ async fn test_scheduled_add_with_named_id_from_repeat() {
         "/scheduled add morning general from 2025-01-15T09:00:00Z every 30m \"Run tests\"",
     )
     .await;
-    assert_eq!(app.status, "scheduled: added");
+    assert_eq!(app.status, status_text::SCHEDULED_ADDED);
     let out = last_text(&app);
     assert!(out.contains("`morning`"), "ID should be morning: {out}");
     assert!(out.contains("2025-01-15T09:00:00Z"), "schedule: {out}");
@@ -146,7 +147,7 @@ async fn test_scheduled_add_missing_name_shows_usage() {
     // No name - prompt is quoted, so before_prompt has at most 1 token.
     app.execute_slash_command("/scheduled add general \"Run tests\"")
         .await;
-    assert_eq!(app.status, "scheduled: add missing agent");
+    assert_eq!(app.status, status_text::SCHEDULED_ADD_NO_AGENT);
     let out = last_text(&app);
     assert!(
         out.contains("Missing agent and schedule expression"),
@@ -160,7 +161,7 @@ async fn test_scheduled_add_missing_schedule_shows_usage() {
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled add nightly general \"Run tests\"")
         .await;
-    assert_eq!(app.status, "scheduled: add missing schedule");
+    assert_eq!(app.status, status_text::SCHEDULED_ADD_NO_SCHEDULE);
     let out = last_text(&app);
     assert!(out.contains("Missing schedule expression"), "msg: {out}");
 }
@@ -171,7 +172,7 @@ async fn test_scheduled_add_missing_prompt_shows_usage() {
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled add nightly general every 30m Run tests")
         .await;
-    assert_eq!(app.status, "scheduled: add missing prompt");
+    assert_eq!(app.status, status_text::SCHEDULED_ADD_NO_PROMPT);
     let out = last_text(&app);
     assert!(
         out.contains("prompt must be enclosed in double quotes"),
@@ -184,7 +185,7 @@ async fn test_scheduled_add_empty_shows_usage() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled add").await;
-    assert_eq!(app.status, "scheduled: add usage");
+    assert_eq!(app.status, status_text::scheduled_usage("add"));
     let out = last_text(&app);
     assert!(
         out.contains("Usage: `/scheduled add <name> <agent> <schedule>"),
@@ -212,7 +213,7 @@ async fn test_scheduled_help_shows_positional_params() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled help").await;
-    assert_eq!(app.status, "scheduled: help");
+    assert_eq!(app.status, status_text::SCHEDULED_HELP);
     let out = last_text(&app);
     assert!(
         out.contains("`add` parameters (positional)"),
@@ -230,7 +231,7 @@ async fn test_scheduled_add_natural_time_5pm() {
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled add evening general at 5pm \"Run tests\"")
         .await;
-    assert_eq!(app.status, "scheduled: added");
+    assert_eq!(app.status, status_text::SCHEDULED_ADDED);
     let out = last_text(&app);
     assert!(out.contains("`evening`"), "ID should be evening: {out}");
     let row = app
@@ -247,7 +248,7 @@ async fn test_scheduled_add_natural_time_5_30pm() {
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled add evening general at 5:30pm \"Run tests\"")
         .await;
-    assert_eq!(app.status, "scheduled: added");
+    assert_eq!(app.status, status_text::SCHEDULED_ADDED);
     let out = last_text(&app);
     assert!(out.contains("`evening`"), "ID should be evening: {out}");
     let row = app
@@ -264,7 +265,7 @@ async fn test_scheduled_add_natural_time_24_hour() {
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled add evening general at 17:00 \"Run tests\"")
         .await;
-    assert_eq!(app.status, "scheduled: added");
+    assert_eq!(app.status, status_text::SCHEDULED_ADDED);
     let row = app
         .storage
         .app_job("evening")
@@ -279,7 +280,7 @@ async fn test_scheduled_add_natural_time_from_5pm_every_1h() {
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled add evening general from 5pm every 1h \"Run tests\"")
         .await;
-    assert_eq!(app.status, "scheduled: added");
+    assert_eq!(app.status, status_text::SCHEDULED_ADDED);
     let out = last_text(&app);
     assert!(out.contains("`evening`"), "ID should be evening: {out}");
     let row = app
@@ -296,7 +297,7 @@ async fn test_scheduled_add_natural_time_5pm_tomorrow() {
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled add evening general at 5pm tomorrow \"Run tests\"")
         .await;
-    assert_eq!(app.status, "scheduled: added");
+    assert_eq!(app.status, status_text::SCHEDULED_ADDED);
     let row = app
         .storage
         .app_job("evening")
@@ -311,7 +312,7 @@ async fn test_scheduled_add_natural_time_invalid_time() {
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled add evening general at 13pm \"Run tests\"")
         .await;
-    assert_eq!(app.status, "scheduled: add parse error");
+    assert_eq!(app.status, status_text::SCHEDULED_ADD_PARSE_ERROR);
     let out = last_text(&app);
     assert!(
         out.contains("Failed to parse schedule"),
@@ -324,7 +325,7 @@ async fn test_scheduled_help_shows_natural_language_timestamps() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled help").await;
-    assert_eq!(app.status, "scheduled: help");
+    assert_eq!(app.status, status_text::SCHEDULED_HELP);
     let out = last_text(&app);
     assert!(
         out.contains("natural-language shortcuts"),
@@ -341,10 +342,10 @@ async fn test_scheduled_detail_shows_full_prompt() {
         "/scheduled add nightly general every 30m \"{long_prompt}\""
     ))
     .await;
-    assert_eq!(app.status, "scheduled: added");
+    assert_eq!(app.status, status_text::SCHEDULED_ADDED);
 
     app.execute_slash_command("/scheduled detail nightly").await;
-    assert_eq!(app.status, "scheduled: detail");
+    assert_eq!(app.status, status_text::SCHEDULED_DETAIL);
     let out = last_text(&app);
     assert!(out.contains("`nightly`"), "should show ID: {out}");
     assert!(out.contains("`general`"), "should show agent: {out}");
@@ -366,7 +367,7 @@ async fn test_scheduled_detail_not_found() {
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled detail nonexistent")
         .await;
-    assert_eq!(app.status, "scheduled: detail refused");
+    assert_eq!(app.status, status_text::scheduled_refused("detail"));
     let out = last_text(&app);
     assert!(out.contains("no scheduled job `nonexistent`"), "{out}");
 }
@@ -376,7 +377,7 @@ async fn test_scheduled_detail_no_id_shows_usage() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled detail").await;
-    assert_eq!(app.status, "scheduled: detail usage");
+    assert_eq!(app.status, status_text::scheduled_usage("detail"));
     let out = last_text(&app);
     assert!(
         out.contains("Usage: `/scheduled detail <id>`"),
@@ -406,7 +407,7 @@ async fn test_scheduled_disable_then_enable() {
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled add nightly general every 30m \"Run tests\"")
         .await;
-    assert_eq!(app.status, "scheduled: added");
+    assert_eq!(app.status, status_text::SCHEDULED_ADDED);
 
     // Should start enabled.
     let row = app
@@ -419,7 +420,7 @@ async fn test_scheduled_disable_then_enable() {
     // Disable it.
     app.execute_slash_command("/scheduled disable nightly")
         .await;
-    assert_eq!(app.status, "scheduled: disabled");
+    assert_eq!(app.status, status_text::SCHEDULED_DISABLED);
     let out = last_text(&app);
     assert!(out.contains("`nightly` paused"), "should say paused: {out}");
     let row = app
@@ -434,7 +435,7 @@ async fn test_scheduled_disable_then_enable() {
 
     // Re-enable it.
     app.execute_slash_command("/scheduled enable nightly").await;
-    assert_eq!(app.status, "scheduled: enabled");
+    assert_eq!(app.status, status_text::SCHEDULED_ENABLED);
     let out = last_text(&app);
     assert!(
         out.contains("`nightly` resumed"),
@@ -454,7 +455,7 @@ async fn test_scheduled_enable_not_found() {
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled enable nonexistent")
         .await;
-    assert_eq!(app.status, "scheduled: enable refused");
+    assert_eq!(app.status, status_text::scheduled_refused("enable"));
     let out = last_text(&app);
     assert!(out.contains("no scheduled job `nonexistent`"), "{out}");
 }
@@ -464,7 +465,7 @@ async fn test_scheduled_disable_no_id_shows_usage() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled disable").await;
-    assert_eq!(app.status, "scheduled: disable usage");
+    assert_eq!(app.status, status_text::scheduled_usage("disable"));
     let out = last_text(&app);
     assert!(
         out.contains("Usage: `/scheduled disable <id>`"),
@@ -477,7 +478,7 @@ async fn test_scheduled_enable_no_id_shows_usage() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled enable").await;
-    assert_eq!(app.status, "scheduled: enable usage");
+    assert_eq!(app.status, status_text::scheduled_usage("enable"));
     let out = last_text(&app);
     assert!(
         out.contains("Usage: `/scheduled enable <id>`"),
@@ -519,7 +520,7 @@ async fn test_scheduled_add_restarts_its_session_by_default() {
     app.session.session_id = Some("test-session".to_string());
     app.execute_slash_command("/scheduled add nightly general every 30m \"Run tests\"")
         .await;
-    assert_eq!(app.status, "scheduled: added");
+    assert_eq!(app.status, status_text::SCHEDULED_ADDED);
     let row = app
         .storage
         .app_job("nightly")
@@ -546,7 +547,7 @@ async fn test_scheduled_add_keep_session_flag_keeps_the_history() {
         "/scheduled add --keep-session digest general every 1h \"Summarise\"",
     )
     .await;
-    assert_eq!(app.status, "scheduled: added");
+    assert_eq!(app.status, status_text::SCHEDULED_ADDED);
     let row = app
         .storage
         .app_job("digest")
@@ -579,7 +580,7 @@ async fn test_scheduled_add_keep_session_flag_is_read_between_the_positions() {
     .await;
     assert_eq!(
         app.status,
-        "scheduled: added",
+        status_text::SCHEDULED_ADDED,
         "the flag between the agent and the schedule is still a flag: {}",
         last_text(&app)
     );

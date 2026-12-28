@@ -12,6 +12,7 @@ use codemason_app_core::autofix_panel::{
     AutofixMode, AutofixPanelView, AutofixWatcherView, MORE_WAKEUPS, NO_PROJECT_LABEL, NO_WAKEUPS,
     READ_ERROR_TEXT, WAKEUP_LIMIT, WAKEUPS_LABEL, autofix_view,
 };
+use codemason_app_core::status_text;
 use codemason_storage::{AutofixBinding, AutofixState, AutofixWakeup, SessionRequest};
 
 #[path = "support/mod.rs"]
@@ -1102,8 +1103,9 @@ async fn test_autofix_panel_remove_yes_clears_the_binding_and_the_row() {
         app.autofix_panel.rows.is_empty(),
         "the card leaves the pane at once rather than at the next refresh"
     );
-    assert!(
-        app.status.contains("autofix: removed PR #6"),
+    assert_eq!(
+        app.status,
+        status_text::autofix_removed("PR #6"),
         "the status line says what was removed: {}",
         app.status
     );
@@ -1121,8 +1123,9 @@ async fn test_autofix_panel_remove_on_an_unbound_session_arms_nothing() {
     app.open_autofix_remove("s-late");
 
     assert!(!app.row_action_confirm_open(), "nothing to confirm");
-    assert!(
-        app.status.contains("nothing to remove"),
+    assert_eq!(
+        app.status,
+        status_text::AUTOFIX_NOT_BOUND,
         "the refusal says why: {}",
         app.status
     );
@@ -1158,8 +1161,9 @@ async fn test_autofix_panel_remove_leaves_a_replacement_binding_alone() {
         .expect("read")
         .expect("the replacement is still bound");
     assert_eq!(live.number, 9, "the replacement is untouched");
-    assert!(
-        app.status.contains("the binding changed"),
+    assert_eq!(
+        app.status,
+        status_text::AUTOFIX_BINDING_CHANGED,
         "the answer says the confirmation was stale: {}",
         app.status
     );
@@ -1188,8 +1192,9 @@ async fn test_autofix_panel_remove_unbinds_the_request_it_named() {
             .is_none(),
         "the request the dialog named is unbound"
     );
-    assert!(
-        app.status.contains("autofix: removed PR #10"),
+    assert_eq!(
+        app.status,
+        status_text::autofix_removed("PR #10"),
         "the status line says what was removed: {}",
         app.status
     );

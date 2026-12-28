@@ -48,6 +48,7 @@
 #![allow(clippy::await_holding_lock)]
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -106,7 +107,7 @@ async fn test_tools_list_reports_the_fr030_total_and_every_name() {
     );
 
     app.execute_slash_command("/tools list").await;
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
     let rendered = last_message(&app);
 
     // The header is `Tools (N total):`, where `N` is `definitions().len()`.
@@ -197,7 +198,7 @@ async fn test_bug_report_records_the_fr030_total() {
     app.execute_slash_command("/bug-report").await;
     assert_eq!(
         app.status,
-        "bug-report: generated",
+        status_text::BUG_REPORT_GENERATED,
         "/bug-report did not write a report: {:?}",
         last_message(&app)
     );

@@ -6,6 +6,7 @@
 //! `--days N` and `--days=N`), the `--dry-run` no-delete guarantee, the
 //! confirmation gate on a real prune, and the configured default window.
 
+use codemason_app_core::status_text;
 use std::sync::Arc;
 
 use support::make_app;
@@ -134,7 +135,7 @@ async fn test_db_help_lists_subcommands() {
         text.contains("VACUUM"),
         "help must warn about VACUUM, got: {text}"
     );
-    assert_eq!(app.status, "db: help");
+    assert_eq!(app.status, status_text::DB_HELP);
 }
 
 #[tokio::test]
@@ -178,7 +179,7 @@ async fn test_db_unknown_subcommand_is_rejected() {
         text.contains("Unknown subcommand"),
         "unknown subcommand must be rejected, got: {text}"
     );
-    assert_eq!(app.status, "db: usage");
+    assert_eq!(app.status, status_text::DB_USAGE);
     assert!(!app.db_prune_confirm_open);
 }
 
@@ -293,7 +294,7 @@ async fn test_db_prune_rejects_zero_days() {
         !app.db_prune_confirm_open,
         "a zero-day window must not arm the dialog"
     );
-    assert_eq!(app.status, "db: usage");
+    assert_eq!(app.status, status_text::DB_USAGE);
 }
 
 #[tokio::test]
@@ -314,5 +315,5 @@ async fn test_db_prune_rejects_unknown_flag() {
         text.contains("Unrecognised argument `--wat`"),
         "the bad flag must be named, got: {text}"
     );
-    assert_eq!(app.status, "db: usage");
+    assert_eq!(app.status, status_text::DB_USAGE);
 }

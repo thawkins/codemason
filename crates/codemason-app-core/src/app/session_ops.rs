@@ -1156,7 +1156,7 @@ impl App {
             return false;
         };
         if self.session.messages.is_empty() {
-            self.status = "[warn] No messages to compact".to_string();
+            self.status = crate::status_text::NO_MESSAGES_TO_COMPACT.to_string();
             return false;
         }
         self.start_provider_compaction_for_session(&sid, auto_triggered)
@@ -1185,7 +1185,7 @@ impl App {
         // Strip the leading `!` and trim surrounding whitespace.
         let command = raw.strip_prefix('!').unwrap_or(&raw).trim().to_string();
         if command.is_empty() {
-            self.status = "[warn] Empty shell command".to_string();
+            self.status = crate::status_text::EMPTY_SHELL_COMMAND.to_string();
             return;
         }
 
@@ -1485,9 +1485,7 @@ impl App {
             || self.session.pending_send_after_compact.is_some();
         if busy {
             if self.session.input_queue.len() >= self.input_queue_capacity {
-                self.status = format!(
-                    "[warn] {label}: the queue is full - wait for the current turn to finish"
-                );
+                self.status = crate::status_text::turn_queue_full(label);
                 return FixedTurnOutcome::QueueFull;
             }
             self.session.input_queue.push_back(QueuedInput {
@@ -3949,10 +3947,7 @@ impl App {
         image_paths: Vec<std::path::PathBuf>,
     ) -> Result<(), QueuedInput> {
         if self.session.input_queue.len() >= self.input_queue_capacity {
-            self.status = format!(
-                "queue full (max {}) - wait for the current turn to finish",
-                self.input_queue_capacity
-            );
+            self.status = crate::status_text::queue_full(self.input_queue_capacity);
             return Err(QueuedInput {
                 text,
                 image_paths,
@@ -4243,10 +4238,7 @@ impl App {
                         .to_string(),
                 ),
                 Some(branch) if branch_is_protected(branch, default_branch.as_deref()) => {
-                    Some(format!(
-                        "[warn] wrap it: `{branch}` is a protected branch - the queued instruction \
-                         was dropped, it can only be pushed by hand"
-                    ))
+                    Some(crate::status_text::wrap_it_dropped(branch))
                 }
                 Some(_) => None,
             };
@@ -4283,9 +4275,7 @@ impl App {
                 Err(message) => Some(message),
             };
             if let Some(reason) = refusal {
-                self.refuse_in_session(format!(
-                    "[warn] check it: the queued instruction was dropped - {reason}"
-                ));
+                self.refuse_in_session(crate::status_text::check_it_dropped(&reason));
                 self.push_log_no_agent(
                     LogLevel::Warn,
                     "check it: queued instruction dropped - there is no open bound request"
@@ -4340,7 +4330,7 @@ impl App {
         if self.session.input_queue.is_empty() {
             // FR-023: the `Next` row is non-selectable with an empty queue, so
             // this is only reachable defensively; report and close.
-            self.status = "queue: nothing to run - the queue is empty".to_string();
+            self.status = crate::status_text::QUEUE_NOTHING_TO_RUN.to_string();
             self.close_queue_menu();
             return;
         }
@@ -4351,7 +4341,7 @@ impl App {
             || self.session.auto_compact_in_progress
             || self.session.pending_send_after_compact.is_some()
         {
-            self.status = "queue: next deferred - compaction in progress".to_string();
+            self.status = crate::status_text::QUEUE_NEXT_COMPACTING.to_string();
             self.push_log_no_agent(
                 LogLevel::Warn,
                 "queue: Next deferred - compaction owns the turn (FR-030)".to_string(),
@@ -4433,7 +4423,7 @@ impl App {
             if !self.session.agent_halted {
                 self.status = crate::status_text::NOTHING_TO_RESUME.to_string();
             } else if !self.dispatch_resume_continuation() {
-                self.status = "No active session".to_string();
+                self.status = crate::status_text::NO_SESSION.to_string();
             }
         }
         self.close_queue_menu();
@@ -5541,7 +5531,7 @@ impl App {
                                 result.edges_inferred,
                                 result.elapsed_ms
                             ),
-                            format!("codeindex: graph built ({} edges)", result.edges_total),
+                            crate::status_text::codeindex_graph_built(result.edges_total),
                         )
                     })
                 };
@@ -5640,7 +5630,7 @@ impl App {
                 let text = format!("[err] {msg}");
                 self.report_outcome(origin.as_deref(), LogLevel::Error, msg, &text);
                 self.show_job_status(origin.as_deref(), "codeindex", |app| {
-                    app.status = "[warn] codeindex: background task failed".to_string();
+                    app.status = crate::status_text::CODEINDEX_TASK_FAILED.to_string();
                 });
             }
         }
@@ -5663,7 +5653,7 @@ impl App {
         };
         match outcome {
             Ok(true) => {
-                self.status = "rollback complete".to_string();
+                self.status = crate::status_text::ROLLBACK_COMPLETE.to_string();
                 self.append_assistant_text(
                     "[ok] Rolled back to the pre-loop snapshot; loop changes reverted.",
                 );
@@ -5673,11 +5663,11 @@ impl App {
                 );
             }
             Ok(false) => {
-                self.status = "rollback: nothing to restore".to_string();
+                self.status = crate::status_text::ROLLBACK_NOTHING.to_string();
                 self.append_assistant_text("No pending pre-loop capture was found to restore.");
             }
             Err(e) => {
-                self.status = format!("[err] rollback failed: {e}");
+                self.status = crate::status_text::rollback_failed(&e);
                 self.append_assistant_text(&format!(
                     "[err] Rollback failed: {e}. The pre-loop capture is kept - retry \
                      the rollback to try again."
@@ -5908,7 +5898,7 @@ impl App {
             }
             Err(e) => {
                 // Surface a visible assistant message so slash commands don't fail silently.
-                self.status = format!("error: {}", e);
+                self.status = crate::status_text::agent_error(&e);
                 let msg = format!("From: /system\nFailed to create session: {}", e);
                 self.append_assistant_text(&msg);
                 false

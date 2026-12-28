@@ -1,5 +1,6 @@
 //! `/stats` slash-command tests: registration, parsing, report, errors.
 
+use codemason_app_core::status_text;
 use codemason_app_core::usage_stats::{StatsArgs, parse_stats_args, usage_stats_report};
 use codemason_storage::storage::RunCostSummaryRow;
 use support::make_app;
@@ -137,7 +138,7 @@ async fn test_stats_command_renders_report() {
         "{text}"
     );
     assert!(text.contains("model-x"), "{text}");
-    assert_eq!(app.status, "stats");
+    assert_eq!(app.status, status_text::STATS);
 }
 
 #[tokio::test]
@@ -148,10 +149,10 @@ async fn test_stats_help_and_bad_argument() {
     let text = last_text(&app);
     assert!(text.starts_with("From: /stats help"), "{text}");
     assert!(text.contains("--project"), "{text}");
-    assert_eq!(app.status, "stats: help");
+    assert_eq!(app.status, status_text::STATS_HELP);
 
     app.execute_slash_command("/stats --bogus").await;
     let text = last_text(&app);
     assert!(text.contains("Unrecognised argument `--bogus`"), "{text}");
-    assert_eq!(app.status, "stats: usage");
+    assert_eq!(app.status, status_text::STATS_USAGE);
 }

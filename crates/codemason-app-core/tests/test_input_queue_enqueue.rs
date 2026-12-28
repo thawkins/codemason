@@ -16,6 +16,7 @@ use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::{ConfiguredProvider, ProviderSource};
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -168,8 +169,9 @@ async fn test_enqueue_rejects_overflow_and_keeps_typed_text() {
         "FR-004/FR-018: the rejected text is restored, not lost"
     );
     assert_eq!(app.session.input_cursor, app.input_len_chars());
-    assert!(
-        app.status.contains("queue full"),
+    assert_eq!(
+        app.status,
+        status_text::queue_full(app.input_queue_capacity),
         "a status message explains the rejection, got: {}",
         app.status
     );

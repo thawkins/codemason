@@ -21,6 +21,7 @@
 #![allow(clippy::await_holding_lock)]
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use codemason_storage::activity_log::ActivityLog;
 use codemason_types::trigger::TriggerRule;
 use codemason_types::{AppJob, JobSource, RunId, RunOutcome, RunTrigger, ScheduledRun};
@@ -122,7 +123,7 @@ async fn bug_report_writes_redacted_report_file() {
 
     app.execute_slash_command("/bug-report").await;
 
-    assert_eq!(app.status, "bug-report: generated");
+    assert_eq!(app.status, status_text::BUG_REPORT_GENERATED);
     let msg = last_message(&app);
     assert!(msg.contains("Bug report generated"), "msg: {msg}");
 
@@ -150,7 +151,7 @@ async fn bug_report_with_unknown_session_reports_not_found() {
 
     app.execute_slash_command("/bug-report").await;
 
-    assert_eq!(app.status, "bug-report: generated");
+    assert_eq!(app.status, status_text::BUG_REPORT_GENERATED);
     let log_dir = temp.path().join("log");
     let found = std::fs::read_dir(&log_dir)
         .expect("log dir exists")
@@ -183,7 +184,7 @@ async fn editlog_show_with_entries_renders_stats_table() {
 
     app.execute_slash_command("/editlog show").await;
 
-    assert_eq!(app.status, "editlog: shown");
+    assert_eq!(app.status, status_text::EDITLOG_SHOWN);
     let msg = last_message(&app);
     assert!(msg.contains("Success %"), "stats table: {msg}");
     assert!(msg.contains("Failure reasons"), "failure reasons: {msg}");
@@ -198,7 +199,7 @@ async fn editlog_show_empty_log_reports_empty() {
 
     app.execute_slash_command("/editlog show").await;
 
-    assert_eq!(app.status, "editlog: empty");
+    assert_eq!(app.status, status_text::EDITLOG_EMPTY);
     assert!(last_message(&app).contains("No edit-log entries"));
 }
 
@@ -213,7 +214,7 @@ async fn editlog_analyse_with_failures_renders_risk_tables() {
 
     app.execute_slash_command("/editlog analyse").await;
 
-    assert_eq!(app.status, "editlog: analysed");
+    assert_eq!(app.status, status_text::EDITLOG_ANALYSED);
     let msg = last_message(&app);
     assert!(msg.contains("Analysed 2 failed edit"), "summary: {msg}");
     assert!(
@@ -236,7 +237,7 @@ async fn editlog_analyse_no_failures_reports_clean() {
 
     app.execute_slash_command("/editlog analyse").await;
 
-    assert_eq!(app.status, "editlog: no failures");
+    assert_eq!(app.status, status_text::EDITLOG_NO_FAILURES);
     assert!(last_message(&app).contains("No failed edit-log entries"));
 }
 
@@ -256,7 +257,7 @@ async fn scheduled_list_with_jobs_renders_table() {
 
     app.execute_slash_command("/scheduled list").await;
 
-    assert_eq!(app.status, "scheduled: list");
+    assert_eq!(app.status, status_text::SCHEDULED_LIST);
     let msg = last_message(&app);
     assert!(msg.contains("Scheduled Jobs"), "header: {msg}");
     assert!(msg.contains("nightly"), "id column: {msg}");
@@ -267,7 +268,7 @@ async fn scheduled_list_with_jobs_renders_table() {
 async fn scheduled_list_empty_reports_empty() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/scheduled list").await;
-    assert_eq!(app.status, "scheduled: list empty");
+    assert_eq!(app.status, status_text::SCHEDULED_LIST_EMPTY);
     assert!(last_message(&app).contains("No scheduled jobs"));
 }
 
@@ -286,7 +287,7 @@ async fn scheduled_log_with_entries_renders_log_table() {
 
     app.execute_slash_command("/scheduled log").await;
 
-    assert_eq!(app.status, "scheduled: log");
+    assert_eq!(app.status, status_text::SCHEDULED_LOG);
     let msg = last_message(&app);
     assert!(msg.contains("Execution Log"), "header: {msg}");
     assert!(msg.contains("evt1") && msg.contains("evt4"), "rows: {msg}");
@@ -302,7 +303,7 @@ async fn scheduled_log_filtered_by_job_id() {
 
     app.execute_slash_command("/scheduled log keep").await;
 
-    assert_eq!(app.status, "scheduled: log");
+    assert_eq!(app.status, status_text::SCHEDULED_LOG);
     let msg = last_message(&app);
     assert!(msg.contains("keep"), "kept job: {msg}");
     assert!(!msg.contains("drop"), "filtered job must be absent: {msg}");
@@ -312,7 +313,7 @@ async fn scheduled_log_filtered_by_job_id() {
 async fn scheduled_log_empty_reports_empty() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/scheduled log").await;
-    assert_eq!(app.status, "scheduled: log empty");
+    assert_eq!(app.status, status_text::SCHEDULED_LOG_EMPTY);
     assert!(last_message(&app).contains("No execution log entries"));
 }
 
@@ -342,7 +343,7 @@ async fn alog_list_with_run_renders_run_table() {
 
     app.execute_slash_command("/alog list").await;
 
-    assert_eq!(app.status, "alog: list");
+    assert_eq!(app.status, status_text::ALOG_LIST);
     let msg = last_message(&app);
     assert!(msg.contains("Activity Log - Runs"), "header: {msg}");
     assert!(msg.contains("Model"), "columns: {msg}");
@@ -353,7 +354,7 @@ async fn alog_list_with_run_renders_run_table() {
 async fn alog_list_empty_reports_empty() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/alog list").await;
-    assert_eq!(app.status, "alog: list");
+    assert_eq!(app.status, status_text::ALOG_LIST);
     assert!(last_message(&app).contains("empty (no runs)"));
 }
 
@@ -364,7 +365,7 @@ async fn alog_status_with_run_renders_health_summary() {
 
     app.execute_slash_command("/alog status").await;
 
-    assert_eq!(app.status, "alog: status");
+    assert_eq!(app.status, status_text::ALOG_STATUS);
     let msg = last_message(&app);
     assert!(msg.contains("Activity Log - Status"), "header: {msg}");
     assert!(msg.contains("Health"), "health row: {msg}");
@@ -379,7 +380,7 @@ async fn alog_export_with_yes_writes_jsonl() {
     app.execute_slash_command("/alog export run-export --yes")
         .await;
 
-    assert_eq!(app.status, "alog: exported");
+    assert_eq!(app.status, status_text::ALOG_EXPORTED);
     let msg = last_message(&app);
     assert!(msg.contains("Exported run"), "confirmation: {msg}");
     let export = temp.path().join("log/exports/export-run-export.jsonl");
@@ -393,7 +394,7 @@ async fn alog_delete_with_yes_removes_run() {
 
     app.execute_slash_command("/alog delete run-del --yes")
         .await;
-    assert_eq!(app.status, "alog: deleted");
+    assert_eq!(app.status, status_text::ALOG_DELETED);
     assert!(last_message(&app).contains("Deleted run"));
 
     // The run is gone: a follow-up list reports the empty state.
@@ -411,7 +412,7 @@ async fn alog_list_shows_a_deleted_run_as_expired() {
         .await;
     app.execute_slash_command("/alog list").await;
 
-    assert_eq!(app.status, "alog: list");
+    assert_eq!(app.status, status_text::ALOG_LIST);
     let msg = last_message(&app);
     assert!(msg.contains("empty (no runs)"), "no live runs: {msg}");
     assert!(msg.contains("Expired runs"), "expired section: {msg}");
@@ -430,7 +431,7 @@ async fn alog_delete_without_yes_is_refused() {
 
     app.execute_slash_command("/alog delete run-guard").await;
 
-    assert_eq!(app.status, "alog: error");
+    assert_eq!(app.status, status_text::ALOG_ERROR);
     assert!(last_message(&app).contains("--yes` flag is required"));
 }
 
@@ -439,7 +440,7 @@ async fn alog_export_rejects_path_traversal_run_id() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/alog export ../../evil --yes")
         .await;
-    assert_eq!(app.status, "alog: error");
+    assert_eq!(app.status, status_text::ALOG_ERROR);
     assert!(last_message(&app).contains("Invalid run id"));
 }
 
@@ -451,7 +452,7 @@ async fn alog_delete_unknown_run_reports_not_found() {
 
     app.execute_slash_command("/alog delete ghost --yes").await;
 
-    assert_eq!(app.status, "alog: error");
+    assert_eq!(app.status, status_text::ALOG_ERROR);
     assert!(last_message(&app).contains("No run with id"));
 }
 
@@ -480,7 +481,7 @@ async fn triggers_list_with_rules_renders_table() {
 
     app.execute_slash_command("/triggers list").await;
 
-    assert_eq!(app.status, "triggers: list");
+    assert_eq!(app.status, status_text::TRIGGERS_LIST);
     let msg = last_message(&app);
     assert!(msg.contains("Trigger Rules"), "header: {msg}");
     assert!(msg.contains(&id[..id.len().min(8)]), "rule row: {msg}");
@@ -493,7 +494,7 @@ async fn triggers_status_with_rules_reports_counts() {
 
     app.execute_slash_command("/triggers status").await;
 
-    assert_eq!(app.status, "triggers: status");
+    assert_eq!(app.status, status_text::TRIGGERS_STATUS);
     let msg = last_message(&app);
     assert!(msg.contains("Trigger Runtime Status"), "header: {msg}");
     assert!(msg.contains("Total rules"), "rule-count label: {msg}");
@@ -507,19 +508,19 @@ async fn triggers_disable_enable_remove_cycle() {
 
     app.execute_slash_command(&format!("/triggers disable {id}"))
         .await;
-    assert_eq!(app.status, "triggers: disabled");
+    assert_eq!(app.status, status_text::triggers_switched(false));
     assert!(last_message(&app).contains("disabled"));
 
     app.execute_slash_command(&format!("/triggers enable {id}"))
         .await;
-    assert_eq!(app.status, "triggers: enabled");
+    assert_eq!(app.status, status_text::triggers_switched(true));
 
     app.execute_slash_command(&format!("/triggers remove {id}"))
         .await;
-    assert_eq!(app.status, "triggers: removed");
+    assert_eq!(app.status, status_text::TRIGGERS_REMOVED);
 
     app.execute_slash_command("/triggers list").await;
-    assert_eq!(app.status, "triggers: list empty");
+    assert_eq!(app.status, status_text::TRIGGERS_LIST_EMPTY);
 }
 
 #[tokio::test]
@@ -529,7 +530,7 @@ async fn triggers_set_enabled_unknown_rule_reports_not_found() {
 
     app.execute_slash_command("/triggers disable no-such-rule")
         .await;
-    assert_eq!(app.status, "triggers: not found");
+    assert_eq!(app.status, status_text::TRIGGERS_NOT_FOUND);
 }
 
 // ---------------------------------------------------------------------------
@@ -540,7 +541,7 @@ async fn triggers_set_enabled_unknown_rule_reports_not_found() {
 async fn doctor_help_renders_usage_without_diagnostics() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/doctor help").await;
-    assert_eq!(app.status, "doctor: help");
+    assert_eq!(app.status, status_text::DOCTOR_HELP);
     assert!(last_message(&app).contains("/doctor"));
 }
 
@@ -581,17 +582,17 @@ async fn gitlab_logout_clears_config_and_token() {
 async fn i18n_on_enables_translation() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/i18n on").await;
-    assert_eq!(app.status, "i18n: on");
+    assert_eq!(app.status, status_text::i18n_state(true));
 }
 
 #[tokio::test]
 async fn alog_on_off_persist_state() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/alog on").await;
-    assert_eq!(app.status, "alog: on");
+    assert_eq!(app.status, status_text::ALOG_ON);
 
     app.execute_slash_command("/alog off").await;
-    assert_eq!(app.status, "alog: off");
+    assert_eq!(app.status, status_text::ALOG_OFF);
 }
 
 // ---------------------------------------------------------------------------
@@ -601,27 +602,25 @@ async fn alog_on_off_persist_state() {
 #[tokio::test]
 async fn mode_all_role_variants_and_normal_alias() {
     let (_g, _e, _t, mut app) = isolated_app();
-    for (cmd, needle) in [
+    for (cmd, label) in [
         ("/mode coder", "coder"),
         ("/mode reviewer", "reviewer"),
         ("/mode debugger", "debugger"),
         ("/mode tester", "tester"),
     ] {
         app.execute_slash_command(cmd).await;
-        assert!(
-            app.status.contains(needle),
-            "{cmd} status was {}",
-            app.status
-        );
-        assert!(
-            app.session.role_mode.is_some(),
-            "{cmd} should set a role mode"
-        );
+        let mode = app
+            .session
+            .role_mode
+            .as_ref()
+            .unwrap_or_else(|| panic!("{cmd} should set a role mode"));
+        assert_eq!(mode.label(), label);
+        assert_eq!(app.status, status_text::mode_set(mode.icon(), mode.label()));
     }
 
     // `normal` is an alias for `off`.
     app.execute_slash_command("/mode normal").await;
-    assert_eq!(app.status, "mode: normal");
+    assert_eq!(app.status, status_text::MODE_NORMAL);
     assert!(
         app.session.role_mode.is_none(),
         "normal must clear the role mode"

@@ -27,13 +27,6 @@ const AUTOFIX_CHROME_ROWS: usize = 4;
 
 // Re-export status types from theme
 
-/// The status line when the chosen theme could not be saved as the startup
-/// theme.
-///
-/// A `[warn]` line never expires, so the switch that saves clears this exact
-/// message again ([`App::clear_resolved_status`]).
-const THEME_NOT_SAVED: &str = "[warn] theme: ";
-
 /// Default autopilot wall-clock limit applied by the `Alt+O` toggle.
 ///
 /// The key toggle is a one-keystroke action with no way to pass flags, so it
@@ -90,10 +83,10 @@ impl App {
         self.theme = selection;
         let name = self.theme.display_name().to_string();
         match crate::theme_tokens::persist(&name) {
-            Ok(()) => self.clear_resolved_status(THEME_NOT_SAVED),
+            Ok(()) => self.clear_resolved_status(crate::status_text::THEME_NOT_SAVED),
             Err(err) => {
                 tracing::warn!(theme = %name, error = %err, "failed to save the theme");
-                self.status = format!("{THEME_NOT_SAVED}{name} (not saved: {err})");
+                self.status = crate::status_text::theme_not_saved(&name, &err);
             }
         }
     }
@@ -173,7 +166,7 @@ impl App {
                 // With no entry highlighted there is nothing to copy.
                 if let Some(chosen) = picker.entries.get(picker.selected).cloned() {
                     crate::clipboard::set_clipboard_text(&chosen);
-                    self.status = "history: copied to clipboard".to_string();
+                    self.status = crate::status_text::HISTORY_COPIED.to_string();
                 }
             }
             _ => {}
@@ -249,7 +242,7 @@ impl App {
                                 target.display()
                             ),
                         );
-                        self.status = "config: restored".to_string();
+                        self.status = crate::status_text::CONFIG_RESTORED.to_string();
                     }
                     Err(e) => {
                         let name = backup
@@ -286,7 +279,7 @@ impl App {
                 self.status =
                     "loop: interrupt requested - stopping after the current stage...".to_string();
             } else {
-                self.status = "halting agent...".to_string();
+                self.status = crate::status_text::HALTING.to_string();
             }
             self.push_log_no_agent(
                 LogLevel::Warn,
@@ -593,7 +586,7 @@ impl App {
             InputAction::SendMessage(text) => return self.submit_message(text),
             InputAction::Quit => {
                 self.quit_armed = true;
-                self.status = "Press Ctrl+D to quit (or use /quit or /exit)".to_string();
+                self.status = crate::status_text::QUIT_ARMED.to_string();
             }
             InputAction::ConfirmQuit => {
                 if self.quit_armed {
@@ -601,7 +594,7 @@ impl App {
                     // it asks before it stops the app.
                     self.request_quit();
                 } else {
-                    self.status = "Press Ctrl+C first, then Ctrl+D to quit".to_string();
+                    self.status = crate::status_text::QUIT_NEEDS_CTRL_C.to_string();
                 }
             }
             InputAction::ScrollUp => {
@@ -635,7 +628,7 @@ impl App {
             InputAction::ConfirmMemoryDelete => self.confirm_memory_delete(),
             InputAction::CancelMemoryDelete => {
                 self.pending_memory_delete = None;
-                self.status = "memory delete cancelled".to_string();
+                self.status = crate::status_text::MEMORY_DELETE_CANCELLED.to_string();
             }
             InputAction::MemoryViewPageUp => self.scroll_memory_view_by(5),
             InputAction::MemoryViewPageDown => self.scroll_memory_view_by(-5),
@@ -955,7 +948,7 @@ impl App {
                         .insert(short_sid, self.session.agent_name.clone());
                 }
                 Err(e) => {
-                    self.status = format!("error: {e}");
+                    self.status = crate::status_text::agent_error(&e);
                     return KeyRoute::Handled;
                 }
             }
@@ -999,7 +992,7 @@ impl App {
             return KeyRoute::Handled;
         }
         if self.session.selected_model.is_none() {
-            self.status = "[!] No model selected - use /model to choose".to_string();
+            self.status = crate::status_text::NO_MODEL_FOR_PROMPT.to_string();
             return KeyRoute::Handled;
         }
         // FR-002/FR-005/FR-012: while the primary agent is
@@ -1034,7 +1027,7 @@ impl App {
                         .insert(short_sid, self.session.agent_name.clone());
                 }
                 Err(e) => {
-                    self.status = format!("error: {}", e);
+                    self.status = crate::status_text::agent_error(&e);
                     return KeyRoute::Handled;
                 }
             }
@@ -1509,7 +1502,7 @@ impl App {
                     self.provider_setup = None;
                 }
                 Err(e) => {
-                    self.status = format!("error: {e}");
+                    self.status = crate::status_text::agent_error(&e);
                     self.push_log_no_agent(LogLevel::Error, e.clone());
                     if let Some(ProviderSetupStep::SetupRouter { error, .. }) =
                         self.provider_setup.as_mut()
@@ -1605,14 +1598,14 @@ impl App {
                 } else {
                     self.memory_cursor = 0;
                 }
-                self.status = format!("memory #{} deleted", pending.id);
+                self.status = crate::status_text::memory_deleted(pending.id);
                 self.push_log_no_agent(
                     LogLevel::Info,
                     format!("memory #{} deleted from panel", pending.id),
                 );
             }
             Ok(false) => {
-                self.status = format!("memory #{} not found", pending.id);
+                self.status = crate::status_text::memory_not_found(pending.id);
             }
             Err(e) => {
                 self.status = format!("failed to delete memory #{}: {e}", pending.id);

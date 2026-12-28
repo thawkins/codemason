@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::MutexGuard;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use support::make_app;
 
 mod support;
@@ -110,7 +111,7 @@ async fn test_new_help_shows_usage_and_registry_values() {
     assert!(text.contains("typescript"));
     assert!(text.contains("library"));
     assert!(text.contains("cmdline"));
-    assert_eq!(app.status, "new: help");
+    assert_eq!(app.status, status_text::NEW_HELP);
 }
 
 #[tokio::test]
@@ -150,7 +151,7 @@ async fn test_new_help_detailed_page_fully_documents_arguments() {
     assert!(text.contains("Worked examples:"), "FR-018 examples: {text}");
     assert!(flat.contains("/new --language rust --type cmdline"));
     assert!(flat.contains("/new --language python --type library --gitlab"));
-    assert_eq!(app.status, "new: help");
+    assert_eq!(app.status, status_text::NEW_HELP);
 }
 
 #[tokio::test]
@@ -158,7 +159,7 @@ async fn test_new_bare_invocation_is_help() {
     let mut app = make_app();
     app.execute_slash_command("/new").await;
     assert!(last_output(&mut app).contains("From: /new"));
-    assert_eq!(app.status, "new: help");
+    assert_eq!(app.status, status_text::NEW_HELP);
 }
 
 #[tokio::test]
@@ -167,7 +168,7 @@ async fn test_new_missing_flags_show_validation_error() {
     app.execute_slash_command("/new --language rust").await;
     let text = last_output(&mut app);
     assert!(text.contains("missing required flag --type"));
-    assert_eq!(app.status, "new: usage");
+    assert_eq!(app.status, status_text::NEW_USAGE);
 }
 
 #[tokio::test]
@@ -177,7 +178,7 @@ async fn test_new_unknown_flag_shows_validation_error() {
         .await;
     let text = last_output(&mut app);
     assert!(text.contains("unknown flag '--bogus'"));
-    assert_eq!(app.status, "new: usage");
+    assert_eq!(app.status, status_text::NEW_USAGE);
 }
 
 #[tokio::test]
@@ -187,7 +188,7 @@ async fn test_new_hosting_conflict_shows_conflict_error() {
         .await;
     let text = last_output(&mut app);
     assert!(text.contains("mutually exclusive"));
-    assert_eq!(app.status, "new: usage");
+    assert_eq!(app.status, status_text::NEW_USAGE);
 }
 
 #[tokio::test]
@@ -200,7 +201,7 @@ async fn test_new_nonempty_directory_refuses() {
         let text = last_output(&mut app);
         assert!(text.contains("directory is not empty"));
         assert!(text.contains("stray-file.txt"));
-        assert_eq!(app.status, "new: directory not empty");
+        assert_eq!(app.status, status_text::NEW_FOLDER_NOT_EMPTY);
         // Zero file mutations beyond the seeded entry.
         assert!(!dir.join("Cargo.toml").exists());
         assert!(!dir.join(".git").exists());
@@ -246,7 +247,7 @@ async fn test_new_scaffolds_project_foreground() {
         assert!(text.contains("Created"));
         assert!(text.contains("initialised new repository"));
         assert!(text.contains("Remote: none"));
-        assert!(app.status.starts_with("new: scaffolded"));
+        assert_eq!(app.status, status_text::NEW_SCAFFOLDED);
     })
     .await;
 }
@@ -324,7 +325,7 @@ async fn test_new_github_hosting_without_token_fails_contained() {
             !origin.status.success(),
             "failed auth must not register a remote"
         );
-        assert!(app.status.starts_with("new: scaffolded"));
+        assert_eq!(app.status, status_text::NEW_SCAFFOLDED);
     })
     .await;
 }
@@ -398,7 +399,7 @@ async fn test_new_gitlab_hosting_without_token_fails_contained() {
             !origin.status.success(),
             "failed auth must not register a remote"
         );
-        assert!(app.status.starts_with("new: scaffolded"));
+        assert_eq!(app.status, status_text::NEW_SCAFFOLDED);
     })
     .await;
 }
@@ -445,7 +446,7 @@ async fn test_new_unknown_stack_warns_and_continues_with_base_layout() {
         assert!(text.contains("[warn] unknown stack 'nosuchstack'"));
         assert!(text.contains("continuing with the base layout"));
         assert!(text.contains("Scaffolded"));
-        assert!(app.status.starts_with("new: scaffolded"));
+        assert_eq!(app.status, status_text::NEW_SCAFFOLDED);
 
         // Base layout verbatim: no framework dependency or snippet.
         let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).expect("manifest");
@@ -546,7 +547,7 @@ async fn test_new_streams_progress_lines_into_message_window() {
         assert!(summary.contains("Git: initialised new repository"));
         assert!(summary.contains("Remote: none"));
         assert!(dir.join("Cargo.toml").exists());
-        assert_eq!(app.status, "new: scaffolded");
+        assert_eq!(app.status, status_text::NEW_SCAFFOLDED);
     })
     .await;
 }
@@ -612,7 +613,7 @@ async fn test_new_guard_refusal_is_synchronous_without_streaming() {
                 .any(|m| m.text_content().contains("Scaffolding '")),
             "no progress panel for a refused run"
         );
-        assert_eq!(app.status, "new: directory not empty");
+        assert_eq!(app.status, status_text::NEW_FOLDER_NOT_EMPTY);
     })
     .await;
 }
@@ -685,7 +686,7 @@ async fn test_new_remote_failure_streams_contained_summary() {
         assert!(summary.contains("Remote: failed at github auth"));
         assert!(summary.contains("local scaffold is intact"));
         assert!(dir.join(".git").is_dir());
-        assert_eq!(app.status, "new: scaffolded");
+        assert_eq!(app.status, status_text::NEW_SCAFFOLDED);
     })
     .await;
 }
