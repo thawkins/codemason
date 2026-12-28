@@ -1,13 +1,21 @@
 //! The dry run in the Editor pane (`codemason_gui::panels::workflow_editor`), by
-//! mouse: what each part of it says, and that the editor is left alone meanwhile.
+//! mouse and by keyboard: what each part of it says, and that the editor and the
+//! prompt are left alone meanwhile.
 //!
 //! Every test runs the whole window, as those of the editor do.
+
+#[path = "support/panel_windows.rs"]
+#[allow(dead_code)]
+mod rig;
+#[path = "support/mod.rs"]
+mod support;
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::Answer;
 use codemason_app_core::workflow_dry_run::{DryRunView, Shown};
 use codemason_app_core::workflow_editor::{Edit, Selection, Step, StepKind};
 use codemason_app_core::workflow_pane::Exit;
+use codemason_gui::panel_windows::{WindowKey, viewport_id};
 use codemason_gui::panels::workflow_editor::dry_run::{
     AGENT_STARTS, BACK, CLOSE_DRY_RUN, DRY_RUN_TITLE, INPUTS, PATH_LABEL, RESTART, RESULT,
     WOULD_COMPLETE, WOULD_FAIL,
@@ -17,8 +25,8 @@ use codemason_gui::panels::workflow_editor::{
     STEPS_LABEL, UNDO,
 };
 use egui::accesskit::Role;
-use egui::{Key, Modifiers, Pos2, Vec2, vec2};
-use egui_kittest::kittest::Queryable;
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, vec2};
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
 use crate::test_workflow_editor_gui::{CTRL, Rig, open_with};
@@ -684,4 +692,462 @@ fn a_question_covers_it() {
     rig.harness.run_steps(3);
     rig.press_at(at);
     assert_eq!(rig.chosen_results(), [("a", Exit::Approved)]);
+}
+
+// ------------------------------------------------------------------- by keyboard
+
+/// `Ctrl+Shift`.
+const CTRL_SHIFT: Modifiers = Modifiers {
+    shift: true,
+    ..CTRL
+};
+
+impl Rig {
+    #[track_caller]
+    fn assert_focus(&self, role: Role, label: &str, when: &str) {
+        let node = self.harness.get_by_role_and_label(role, label);
+        assert!(node.is_focused(), "{label} has no focus {when}");
+    }
+
+    #[track_caller]
+    fn assert_path_has_focus(&self, when: &str) {
+        self.assert_focus(Role::ListBox, PATH_LABEL, when);
+    }
+
+    /// Presses or releases `key` in the next frame. While it is held, each press
+    /// repeats it.
+    fn hold_key(&mut self, key: Key, pressed: bool) {
+        self.harness.input_mut().events.push(Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        self.harness.run_steps(1);
+    }
+}
+
+#[test]
+fn walks_to_the_end_by_keyboard() {
+    let mut rig = open_with(&short());
+    let text = rig.document().text().to_string();
+    rig.tab_to(Role::ListBox, STEPS_LABEL);
+    rig.tab_to(Role::Button, DRY_RUN);
+    rig.press(Key::Enter);
+    rig.assert_path_has_focus("at the start");
+
+    rig.tab_to(Role::Button, "done");
+    rig.press(Key::Enter);
+    assert_eq!(rig.chosen_results(), [("build", Exit::Done)]);
+    assert_eq!(rig.dry().shown(), Some(&Shown::Step("accept".to_string())));
+    rig.assert_path_has_focus("after Enter");
+    rig.tab_to(Role::Button, "approved");
+    rig.press(Key::Space);
+    assert!(rig.is_shown(WOULD_COMPLETE));
+    rig.assert_path_has_focus("at the end");
+
+    rig.tab_to(Role::Button, BACK);
+    rig.press(Key::Enter);
+    assert_eq!(rig.chosen_results(), [("build", Exit::Done)]);
+    rig.assert_focus(Role::Button, BACK, "after a choice was taken back");
+    rig.tab_to(Role::Button, RESTART);
+    rig.press(Key::Enter);
+    assert_eq!(rig.chosen_results(), []);
+    rig.assert_path_has_focus("after the restart, which has no use now");
+    rig.tab_to(Role::Button, CLOSE_DRY_RUN);
+    rig.press(Key::Enter);
+    assert!(rig.document().dry_run().is_none());
+    rig.assert_focus(Role::ListBox, STEPS_LABEL, "in the editor");
+    assert_eq!(rig.document().text(), text);
+    assert_eq!(rig.app().session.input, "");
+}
+
+/// The good result is one Tab away from the path. Enter on the path itself chooses
+/// nothing, however often it is pressed.
+#[test]
+fn enter_walks_the_good_path() {
+    let flow = workflow(
+        json!({
+            "accept": { "type": "approval", "message": "Fine?" },
+            "build": { "type": "agent", "role": "builder", "prompt": "Build it" },
+            "review": { "type": "check", "role": "builder", "prompt": "Review it" },
+        }),
+        json!([
+            { "from": "build", "on": "done", "to": "review" },
+            { "from": "review", "on": "confirmed", "to": "accept" },
+        ]),
+    );
+    for size in SIZES {
+        let mut rig = dry_run_of(&flow);
+        rig.harness.set_size(size);
+        rig.harness.run_steps(20);
+        let good = ["done", "confirmed", "approved"];
+        for (count, result) in good.into_iter().enumerate() {
+            for key in [Key::Enter, Key::Space, Key::Enter] {
+                rig.press(key);
+                rig.assert_path_has_focus(&format!("before {result} at {size}"));
+                assert_eq!(rig.chosen_results().len(), count, "{key:?} on the path");
+            }
+            rig.press(Key::Tab);
+            rig.assert_focus(Role::Button, result, "after one Tab");
+            rig.press(Key::Enter);
+            assert_eq!(rig.chosen_results().len(), count + 1, "{result}");
+        }
+        rig.assert_path_has_focus("at the end");
+        assert!(rig.is_shown(WOULD_COMPLETE));
+        assert_eq!(rig.app().session.input, "");
+    }
+}
+
+#[test]
+fn a_held_key_chooses_once() {
+    for key in [Key::Enter, Key::Space] {
+        let mut rig = dry_run_of(&two_approvals());
+        rig.tab_to(Role::Button, "approved");
+        for _ in 0..5 {
+            rig.hold_key(key, true);
+        }
+        let first = [("a", Exit::Approved)];
+        assert_eq!(rig.chosen_results(), first, "{key:?}");
+        // Also when the next result gets the focus meanwhile.
+        rig.tab_to(Role::Button, "approved");
+        for _ in 0..5 {
+            rig.hold_key(key, true);
+        }
+        assert_eq!(rig.chosen_results(), first, "{key:?} is still held");
+        rig.assert_focus(Role::Button, "approved", "while the key is held");
+        rig.hold_key(key, false);
+        rig.hold_key(key, true);
+        assert_eq!(rig.chosen_results().len(), 2, "a press of its own counts");
+    }
+}
+
+#[test]
+fn a_click_on_a_result_keeps_the_keyboard() {
+    let mut rig = dry_run_of(&two_approvals());
+    for (from, count) in [(BACK, 1), (CLOSE_DRY_RUN, 2)] {
+        // `Back` cannot be used yet.
+        if count > 1 {
+            rig.tab_to(Role::Button, from);
+        }
+        let at = rig.node_rect(Role::Button, "approved").center();
+        rig.harness.hover_at(at);
+        rig.harness.run_steps(2);
+        rig.push_click(at);
+        rig.harness.run_steps(1);
+        // Nothing has been drawn since.
+        rig.harness.input_mut().events.push(Event::Text("x".into()));
+        rig.harness.run_steps(3);
+        assert_eq!(rig.chosen_results().len(), count);
+        rig.assert_path_has_focus("after a click");
+        rig.press(Key::Enter);
+        rig.type_text("y");
+        assert_eq!(rig.chosen_results().len(), count);
+        assert_eq!(rig.app().session.input, "");
+    }
+}
+
+#[test]
+fn arrows_pass_a_step_that_is_there_twice() {
+    let mut rig = dry_run_of(&review_loop());
+    rig.click("done");
+    rig.click("contradicted");
+    let open = Shown::Step("build".to_string());
+    let path = [Shown::Choice(0), Shown::Choice(1), open];
+    assert_eq!(rig.dry().path(), path);
+    assert_eq!(rig.dry().shown(), Some(&path[2]));
+    for (key, at) in [
+        (Key::ArrowUp, 1),
+        (Key::ArrowUp, 0),
+        (Key::ArrowUp, 0),
+        (Key::ArrowDown, 1),
+        (Key::ArrowDown, 2),
+        (Key::ArrowDown, 2),
+        (Key::Home, 0),
+        (Key::End, 2),
+    ] {
+        rig.press(key);
+        assert_eq!(rig.dry().shown(), Some(&path[at]), "{key:?}");
+        rig.assert_path_has_focus("after an arrow");
+        assert_eq!(rig.has_button("done"), at == 2, "row {at}");
+    }
+    assert_eq!(rig.chosen_results().len(), 2);
+}
+
+#[test]
+fn editor_keys_do_nothing() {
+    let mut rig = open_with(&two_approvals());
+    rig.click(ADD_APPROVAL);
+    rig.click(ADD_APPROVAL);
+    // So there is something to undo, to redo and to save.
+    rig.click(UNDO);
+    rig.act(|app| app.session.input = "draft".to_string());
+    rig.click(DRY_RUN);
+    rig.click("approved");
+    let on_disk = |rig: &Rig| std::fs::read_to_string(rig.path("flow")).expect("file");
+    let (text, file) = (rig.document().text().to_string(), on_disk(&rig));
+    let (path, selected) = (rig.dry().path(), rig.selected().clone());
+    let on_step = [
+        (Modifiers::NONE, Key::Delete),
+        (Modifiers::NONE, Key::Backspace),
+        (Modifiers::ALT, Key::ArrowLeft),
+        (Modifiers::ALT, Key::ArrowRight),
+        (Modifiers::ALT, Key::ArrowUp),
+        (Modifiers::ALT, Key::ArrowDown),
+    ];
+    let anywhere = [
+        (CTRL, Key::Z),
+        (CTRL_SHIFT, Key::Z),
+        (CTRL, Key::Y),
+        (CTRL, Key::S),
+    ];
+    for (role, label) in [
+        (Role::ListBox, PATH_LABEL),
+        (Role::Button, "b, approval, waiting"),
+        (Role::Button, "approved"),
+        (Role::Button, BACK),
+    ] {
+        rig.tab_to(role, label);
+        let has_steps = role == Role::ListBox || label.starts_with("b,");
+        for (modifiers, key) in anywhere.into_iter().chain(on_step) {
+            let what = format!("{key:?} with {modifiers:?} on {label}");
+            rig.push(&[(modifiers, key)]);
+            rig.harness.step();
+            let is_left = rig.harness.ctx.input(|i| {
+                i.events.iter().any(
+                    |it| matches!(it, Event::Key { key: left, pressed: true, .. } if *left == key),
+                )
+            });
+            let is_taken = has_steps || modifiers.command;
+            assert!(!(is_taken && is_left), "{what} is not taken");
+            rig.settle();
+            rig.assert_focus(role, label, &format!("after {what}"));
+            assert_eq!(rig.document().text(), text, "{what}");
+            assert_eq!(on_disk(&rig), file, "{what}");
+            assert_eq!(rig.dry().path(), path, "{what}");
+            assert_eq!(rig.app().session.input, "draft", "{what}");
+        }
+    }
+    assert_eq!(rig.selected(), &selected);
+    assert!(rig.is_unsaved());
+    assert!(rig.app().workflow_question().is_none());
+}
+
+#[test]
+fn arrows_go_from_card_to_card() {
+    let mut rig = dry_run_of(&short());
+    let (build, accept) = ("build, agent, now", "accept, approval, not reached");
+    rig.tab_to(Role::Button, build);
+    let below = rig.node_rect(Role::Button, accept).center();
+    let start = rig.node_rect(Role::Button, build).center();
+    let (on, back) = if (below - start).x.abs() > (below - start).y.abs() {
+        (Key::ArrowRight, Key::ArrowLeft)
+    } else {
+        (Key::ArrowDown, Key::ArrowUp)
+    };
+    rig.press(on);
+    rig.assert_focus(Role::Button, accept, "after an arrow");
+    // There is no card farther on, and the keyboard stays in the graph.
+    for key in [on, Key::ArrowDown, Key::ArrowRight] {
+        rig.press(key);
+        rig.assert_focus(Role::Button, accept, "at the last card");
+    }
+    rig.press(back);
+    rig.assert_focus(Role::Button, build, "after an arrow back");
+    rig.type_text("x");
+    assert_eq!(rig.app().session.input, "");
+    assert_eq!(rig.chosen_results(), []);
+}
+
+#[test]
+fn typed_text_does_not_reach_the_prompt() {
+    let mut flow = two_approvals();
+    flow["inputs"] = json!({ "goal": {} });
+    let mut rig = dry_run_of(&flow);
+    for (role, label) in [
+        (Role::ListBox, PATH_LABEL),
+        (Role::Button, "approved"),
+        (Role::TextInput, "goal"),
+    ] {
+        rig.tab_to(role, label);
+        rig.type_text("typed");
+        rig.harness.event(Event::Paste("pasted".to_string()));
+        rig.harness.run_steps(3);
+        rig.assert_focus(role, label, "after typing");
+        assert_eq!(rig.app().session.input, "", "from {label}");
+    }
+    let inputs = rig.document().dry_run_inputs();
+    assert_eq!(inputs["goal"], "typedpasted");
+    assert_eq!(rig.chosen_results(), []);
+
+    // Nor what is typed right behind a choice, when its button goes.
+    rig.tab_to(Role::Button, "approved");
+    rig.push(&[(Modifiers::NONE, Key::Enter)]);
+    for text in ["a", "b", "c"] {
+        rig.harness
+            .input_mut()
+            .events
+            .push(Event::Text(text.into()));
+        rig.harness.step();
+    }
+    rig.harness.run_steps(3);
+    assert_eq!(rig.chosen_results(), [("a", Exit::Approved)]);
+    rig.assert_path_has_focus("after the choice");
+    assert_eq!(rig.app().session.input, "");
+}
+
+#[test]
+fn every_control_has_a_name() {
+    let mut flow = two_approvals();
+    flow["inputs"] = json!({ "goal": {} });
+    let mut rig = dry_run_of(&flow);
+    rig.tab_to(Role::ListBox, PATH_LABEL);
+    let mut names = Vec::new();
+    loop {
+        let node = rig.harness.get_by(|node| node.is_focused());
+        let node = node.accesskit_node();
+        let name = node.label().unwrap_or_default();
+        assert!(!name.trim().is_empty(), "a {:?} has no name", node.role());
+        names.push((node.role(), name));
+        rig.press(Key::Tab);
+        let list = rig.harness.get_by_role_and_label(Role::ListBox, PATH_LABEL);
+        if list.is_focused() {
+            break;
+        }
+        assert!(names.len() < 80, "{names:?}");
+    }
+    // In the order in which Tab reaches them.
+    let wanted = [
+        (Role::ListBox, PATH_LABEL),
+        (Role::Button, "approved"),
+        (Role::Button, "rejected"),
+        (Role::TextInput, "goal"),
+        (Role::Button, "a, approval, waiting"),
+        (Role::Button, "b, approval, not reached"),
+    ];
+    let first: Vec<_> = names
+        .iter()
+        .map(|(role, it)| (*role, it.as_str()))
+        .collect();
+    assert_eq!(first[..wanted.len()], wanted);
+    for button in [FIT, CLOSE_DRY_RUN] {
+        assert!(first.contains(&(Role::Button, button)), "{names:?}");
+    }
+
+    // The end is a status, which says all of it, and its parts are text.
+    rig.click("rejected");
+    let why = "Step `a` ended with `rejected`, and no link leads on from there.";
+    let end = format!("{WOULD_FAIL}. {why}");
+    rig.harness.get_by_role_and_label(Role::Status, &end);
+    for text in [WOULD_FAIL, why] {
+        rig.harness.get_by_role_and_label(Role::Label, text);
+    }
+    rig.click(BACK);
+    assert!(!rig.is_shown(&end));
+    rig.click("approved");
+    rig.click("approved");
+    let status = rig
+        .harness
+        .get_by_role_and_label(Role::Status, WOULD_COMPLETE);
+    assert!(!status.accesskit_node().is_disabled());
+    rig.harness
+        .get_by_role_and_label(Role::Label, WOULD_COMPLETE);
+}
+
+/// The results that were chosen in the dry run in `window`, if it has one.
+fn results_in(rig: &rig::Rig, window: &WindowKey) -> Option<Vec<Exit>> {
+    rig.read_in(window, |document| {
+        let choices = document.dry_run()?.run().choices().iter();
+        Some(choices.map(|it| it.exit).collect())
+    })
+}
+
+#[test]
+fn works_in_a_window() {
+    let mut rig = rig::rig();
+    rig.write_workflow("other");
+    rig.open_flow();
+    let window = rig.tear_off_workflow();
+    let id = viewport_id(&window);
+    rig.open_workflow("other");
+    let file = rig.document().text().to_string();
+
+    rig.click_button_in(&window, DRY_RUN);
+    assert_eq!(results_in(&rig, &window), Some(vec![]));
+    assert!(rig.windows.has_label(id, DRY_RUN_TITLE));
+    assert!(rig.windows.is_role_focused(id, Role::ListBox, PATH_LABEL));
+    // The main tab goes on with its own file.
+    assert!(rig.document().dry_run().is_none());
+    rig.act(|app| {
+        let name = Edit::SetName("changed".to_string());
+        assert!(app.change_workflow(|document| document.edit(&name, None)));
+    });
+    rig.steps(3);
+    let changed = rig.document().text().to_string();
+    assert_ne!(changed, file);
+
+    // By keyboard, with the keys of the editor on the way.
+    let text = rig.read_in(&window, |document| document.text().to_string());
+    rig.press_in(&window, Modifiers::NONE, Key::Delete);
+    rig.press_in(&window, CTRL, Key::Z);
+    rig.press_in(&window, Modifiers::NONE, Key::X);
+    rig.press_in(&window, Modifiers::NONE, Key::Tab);
+    assert!(rig.windows.is_focused(id, "done"));
+    rig.press_in(&window, Modifiers::NONE, Key::Enter);
+    assert_eq!(results_in(&rig, &window), Some(vec![Exit::Done]));
+    assert!(rig.windows.is_role_focused(id, Role::ListBox, PATH_LABEL));
+    assert!(rig.windows.has_role(id, Role::Status, WOULD_COMPLETE));
+    let after = rig.read_in(&window, |document| document.text().to_string());
+    assert_eq!(after, text);
+    assert_eq!(rig.document().text(), changed);
+    assert_eq!(rig.app().session.input, "");
+
+    // It ends with its window, and nobody is asked about it.
+    rig.close_window(&window);
+    assert_eq!(rig.windows.open(), []);
+    assert!(rig.app().workflow_question().is_none());
+}
+
+/// Clicks twice at `at` in `window`, too fast for clicks apart.
+fn double_click_in(rig: &mut rig::Rig, window: &WindowKey, at: Pos2) {
+    let id = viewport_id(window);
+    // Frames of the test are too long for a double click, so time stands still.
+    let now = rig.harness.ctx.input(|i| i.time) + 2.0;
+    rig.harness.input_mut().time = Some(now);
+    for _ in 0..2 {
+        rig.windows.push(id, Event::PointerMoved(at));
+        for pressed in [true, false] {
+            let click = Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            rig.windows.push(id, click);
+        }
+        rig.steps(3);
+    }
+    rig.harness.input_mut().time = Some(now + 2.0);
+    rig.steps(2);
+}
+
+#[test]
+fn a_double_click_in_a_window_makes_one_switch() {
+    let mut rig = rig::rig();
+    rig.open_flow();
+    let window = rig.tear_off_workflow();
+    let id = viewport_id(&window);
+    let start = rig.windows.rect(id, Role::Button, DRY_RUN);
+    rig.click_button_in(&window, DRY_RUN);
+    let close = rig.windows.rect(id, Role::Button, CLOSE_DRY_RUN);
+    rig.click_button_in(&window, CLOSE_DRY_RUN);
+    assert_eq!(results_in(&rig, &window), None);
+    let both = start.intersect(close);
+    assert!(both.is_positive(), "{start} and {close} overlap");
+
+    double_click_in(&mut rig, &window, both.center());
+    assert_eq!(results_in(&rig, &window), Some(vec![]), "it stays open");
+    double_click_in(&mut rig, &window, both.center());
+    assert_eq!(results_in(&rig, &window), None, "it stays closed");
 }

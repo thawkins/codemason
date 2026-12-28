@@ -398,6 +398,7 @@ fn pane_body(
                 selected_link: None,
                 fit,
                 reveal: false,
+                keeps_arrows: false,
                 exits: None,
             };
             let event = ui

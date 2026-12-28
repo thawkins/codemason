@@ -20,7 +20,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::workflow_dry_run::{DryEnd, DryRun, DryRunView, DryStep, Shown};
 use codemason_app_core::workflow_editor::{Document, Input, Step};
 use codemason_app_core::workflow_pane::{Exit, StepState};
-use egui::{FontId, Id, Rect, ScrollArea, Vec2};
+use egui::{Event, FontId, Id, Key, Rect, Role, ScrollArea, Vec2, WidgetInfo};
 
 use super::super::workflow::{StepList, look};
 use super::super::workflow_canvas::{Canvas, CanvasEvent, canvas};
@@ -182,6 +182,23 @@ const fn standing(state: DryStep) -> (&'static str, Icon, StepTone) {
 /// `text` from the file, as the body text of the pane shows it.
 fn plain(ui: &egui::Ui, text: &str) -> String {
     written_out(ui.ctx(), &FontId::proportional(text_size::BODY), text)
+}
+
+/// Whether what presses a button in this frame is only the repeat of Enter or Space,
+/// which a person holds.
+fn is_held_key(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        let is_press = |of_held: bool| {
+            i.events.iter().any(|event| {
+                matches!(
+                    event,
+                    Event::Key { key: Key::Enter | Key::Space, pressed: true, repeat, .. }
+                        if *repeat == of_held
+                )
+            })
+        };
+        is_press(true) && !is_press(false) && !i.pointer.primary_clicked()
+    })
 }
 
 /// The dry run while it is drawn.
@@ -382,6 +399,7 @@ impl Pane<'_> {
             selected_link: None,
             fit: view.fit,
             reveal: false,
+            keeps_arrows: true,
             exits: None,
         };
         let mut own = ui.new_child(egui::UiBuilder::new().max_rect(place));
@@ -422,38 +440,48 @@ impl Pane<'_> {
         self.inputs(ui);
     }
 
-    /// How the run would end, and why.
+    /// How the run would end, and why. For a screen reader it is a status that says
+    /// all of it.
     fn end(&self, ui: &mut egui::Ui, end: &DryEnd) {
         let (icon, title) = match end {
             DryEnd::Completed => (Icon::Check, WOULD_COMPLETE),
             DryEnd::Failed { .. } | DryEnd::AgentLimit { .. } => (Icon::Cross, WOULD_FAIL),
         };
-        icon_line(ui, self.palette, icon, title, Weight::Strong);
-        match end {
-            DryEnd::Completed => {}
+        let why = match end {
+            DryEnd::Completed => Vec::new(),
             DryEnd::Failed {
                 step,
                 exit,
                 running,
             } => {
                 let exit = exit.as_str();
-                let why =
-                    format!("Step `{step}` ended with `{exit}`, and no link leads on from there.");
-                self.text(ui, &why);
+                let mut why = vec![format!(
+                    "Step `{step}` ended with `{exit}`, and no link leads on from there."
+                )];
                 if !running.is_empty() {
                     let names: Vec<_> = running.iter().map(|id| format!("`{id}`")).collect();
                     let names = names.join(", ");
-                    self.text(
-                        ui,
-                        &format!("Still running then, and would finish: {names}"),
-                    );
+                    why.push(format!("Still running then, and would finish: {names}"));
                 }
+                why
             }
-            DryEnd::AgentLimit { step } => {
-                let why = format!("Step `{step}` needs an agent, but no agent start is left.");
-                self.text(ui, &why);
+            DryEnd::AgentLimit { step } => vec![format!(
+                "Step `{step}` needs an agent, but no agent start is left."
+            )],
+        };
+        let status = ui.scope(|ui| {
+            icon_line(ui, self.palette, icon, title, Weight::Strong);
+            for sentence in &why {
+                self.text(ui, sentence);
             }
-        }
+        });
+        status.response.widget_info(|| {
+            let mut all = title.to_string();
+            if !why.is_empty() {
+                all = plain(ui, &format!("{title}. {}", why.join(" ")));
+            }
+            WidgetInfo::labeled(Role::Status, ui.is_enabled(), all)
+        });
         if self.view.shown().is_some() {
             ui.separator();
         }
@@ -514,8 +542,9 @@ impl Pane<'_> {
 
     /// A button for each way in which `step` can end.
     fn results(&mut self, ui: &mut egui::Ui, step: &Step) {
-        // The first click was for the step before, which had its buttons here.
-        let is_repeated = is_multiple_click(ui.ctx());
+        // The first click was for the step before, which had its buttons here. A key
+        // that is held was pressed for something else too.
+        let is_repeated = is_multiple_click(ui.ctx()) || is_held_key(ui.ctx());
         ui.horizontal_wrapped(|ui| {
             for exit in step.exits() {
                 let (icon, _) = look(StepState::Finished(*exit));

@@ -989,6 +989,7 @@ fn graph(
         selected_link,
         fit: view.fit,
         reveal: view.reveal,
+        keeps_arrows: true,
         exits: Some(exits),
     };
     let mut own = ui.new_child(egui::UiBuilder::new().max_rect(place));
