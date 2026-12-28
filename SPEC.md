@@ -1303,7 +1303,8 @@ the picture is silently lost.
   posted, `/swarm` does not start, and `/spec govcreate` writes no spec; a cut off
   extraction there falls back to the mechanical structure. `/research cluster`
   fails, leaves `CONCEPTS.md` as it is and keeps the part in
-  `CONCEPTS.partial.md`. `/research ask` marks the answer as cut off, a table row
+  `CONCEPTS.partial.md`; the next complete list removes that file if its first
+  line is ours. `/research ask` marks the answer as cut off, a table row
   has an error, and a comparison or tracker asks once more. Page summaries,
   titles, plans, search queries and deck texts of a research run use their
   fallback, and its concepts section is left out.
@@ -2118,7 +2119,8 @@ grown by 20 % of the window, but at most up to the limit that applies when
 summary it waits at most up to 98 % of the window. The kept tail, measured as it
 is sent, takes at most half of the room that the limit leaves beside the system
 prompt and the tool definitions, leaves 5 % of the window and the length of the
-summary free, and is never more than `keep.tokens`. Where the system prompt and
+summary free, and is never more than `keep.tokens`. The last message is always kept
+in full, even when it does not fit. Where the system prompt and
 the tool definitions alone make the next compaction wait, the limit for a null
 `threshold` takes the place of the limit here.
 
@@ -2191,7 +2193,9 @@ swamped. Each summarisation stream has a hard 180-second overall cap plus a
 60-second per-chunk stall timeout, and progress is reported every 10 seconds
 with the elapsed time and character count received so far. When
 `compaction.model` is set, the `/compact` path builds a dedicated client for
-the override model instead of reusing the session's primary model. The
+the override model instead of reusing the session's primary model. The latest
+messages that are kept still take their share of the window of the primary model,
+which gets them. The
 pre-send auto-compaction path always uses the session's primary model and
 publishes an `AgentNotice` when an override is configured.
 
@@ -3933,7 +3937,9 @@ spec runs as one picture, says what waits for the person, and goes there. Design
 - **Workflow approvals.** A run that waits for an approval waits on the map, once, however
   many of its steps wait. It has no card; that of its session says `needs you: approval` (or
   `2 approvals` for two runs), or `working, needs you: approval`, with how long the longest of
-  them has waited, and has the button `Open workflow`. The runs are read from storage
+  them has waited, and has the button `Open workflow`. After a failed turn it says `failed,
+  needs you: approval`. Where such words have no room, the card draws fewer
+  (`words::short_state`), such as `needs: permission, approval`. The runs are read from storage
   (`Storage::waiting_workflow_runs`): when a run of this process reports something, with each
   update of the map and with each refresh of the sidebar. So a run from before the start
   waits too, and one of another process, such as `codemason workflow run`. A decision made
@@ -3959,8 +3965,9 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   which is until 10 seconds after the last input.
 - **Filters.** `Working`, `Needs you`, `Waiting for Auto-fix`, `Open PR` and `Idle`, each
   with its number. All but `Idle` are on at first. `finished, unread` is in the `Idle`
-  group, so such a session is hidden at first, unless it has an open request (`Open PR`); a
-  failed one is always shown. The filters and `Pause` are not kept after a restart, only the
+  group, so such a session is hidden at first, unless it has an open request (`Open PR`). One
+  whose last turn failed is always shown, also while it waits for something
+  (`MapSession::turn_failed`). The filters and `Pause` are not kept after a restart, only the
   rate of the updates is.
 - **Updates.** `Update every` 1, 2 (default), 5, 10 or 30 s, kept as the setting
   `session_map_update_secs`. Requests keep the schedule of the forge refresh. `Pause` stops
@@ -4895,7 +4902,8 @@ implementation (`codemason_specs::converge`).
   run in the same way: its `MessageEnd` has the reason `Length`, `ContextWindow`, `Truncation` or `ContentFilter`, or
   `Event::TurnCutOff` came before it (a local turn at its step limit, an ACP
   `max_tokens`, `max_turn_requests` or `refusal`). The session has not failed
-  by that; the transcript names the tasks that are still open and one cause. A
+  by that. For a failed turn as for one that was cut off, the transcript names the
+  tasks that are still open and one cause (`report_paused_spec_impl`). A
   task that the agent marked before the cut keeps its status; if it is marked
   `blocked`, the transcript says that the run stops there after the next prompt.
 - **Plan artifacts.** The plan prompt also asks for `research.md` (Decision,

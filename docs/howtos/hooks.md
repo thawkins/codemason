@@ -334,8 +334,8 @@ Turn and compaction triggers additionally receive:
 |---------------------------------|------------------------------------------------|
 | `CODEMASON_TURN_NUMBER`            | Current agent turn/iteration number (`on_turn_start`, `on_turn_end`) |
 | `CODEMASON_COMPACTION_REASON`      | Why compaction fired: `manual`, `auto` or `overflow` (`on_compaction`) |
-| `CODEMASON_COMPACTION_TOKENS_BEFORE` | Token count before compaction (`on_compaction`) |
-| `CODEMASON_COMPACTION_TOKENS_AFTER`  | Token count after compaction (`on_compaction`)  |
+| `CODEMASON_COMPACTION_TOKENS_BEFORE` | Tokens of the conversation before compaction, as it is sent, without the system prompt and the tools (`on_compaction`) |
+| `CODEMASON_COMPACTION_TOKENS_AFTER`  | The same after compaction (`on_compaction`)  |
 
 A **plugin-contributed** hook (see
 [`plugins.md`](plugins.md) section 9.6) additionally receives:

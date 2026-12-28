@@ -1001,11 +1001,12 @@ Context-window compaction configuration (OpenCode-derived summarisation).
 | `buffer` | `f64` | `0.10` | Token buffer as a fraction of context window. When `threshold` is `None`, triggers when tokens exceed `context_window - max(output_tokens, context_window * buffer)`. |
 | `keep` | `KeepConfig` | `{ tokens: Some(0.20) }` | Recent turns kept verbatim after compaction. |
 | `model` | `Option<CompactionModelRef>` | `None` | Optional fast/cheap model override (`provider_id` + `model_id`) for the `/compact` summarisation call. The session's primary model is used when unset, and the pre-send auto-compaction path always uses the session's primary model (an `AgentNotice` is published when an override is configured). |
-| `summary_tokens` | `usize` | `1500` | Maximum tokens requested for the compaction summary output. A summary that needs more is asked for once more with four times as many. If that one is cut off too, the compaction fails without a change to the conversation, and the next automatic one waits for growth as described below. |
+| `summary_tokens` | `usize` | `1500` | Maximum tokens requested for the compaction summary output. A summary that needs more is asked for once more with four times as many. If that one is cut off too, the compaction fails without a change to the conversation, and the next automatic one waits for growth as described below. A higher value leaves less room for the latest messages: with a window of 200,000 tokens and the usual system prompt and tools, 18,000 or more keeps only the last one. |
 | `tool_output_max_chars` | `usize` | `2000` | Truncation limit for each tool output serialised into the summarisation prompt. |
 
 **`KeepConfig`**: `tokens: Option<f64>` (default `Some(0.20)`) — max fraction
-of context window preserved as the verbatim tail.
+of context window preserved as the verbatim tail. The last message is always
+kept in full, even when it does not fit.
 
 A compaction makes only the conversation shorter. The system prompt and the
 tool definitions, about 52,000 tokens with the built-in tools, go out with every

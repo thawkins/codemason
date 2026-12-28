@@ -1371,7 +1371,8 @@ curl http://localhost:9100/sessions/{sid}/tasks \
 # Get task details
 curl http://localhost:9100/sessions/{sid}/tasks/{task_id} \
   -H "Authorization: Bearer token"
-# "report_status": "truncated" means that "result" is only a part of the report
+# Once "status" is "completed", "report_status": "truncated" means that "result" is only
+# a part of the report. Before that it says nothing.
 
 # Cancel a task
 curl -X DELETE http://localhost:9100/sessions/{sid}/tasks/{task_id} \

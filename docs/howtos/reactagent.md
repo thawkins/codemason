@@ -405,7 +405,7 @@ loop at its safe points. It does not change how a plain per-turn turn runs.
 | `POST /sessions/{id}/abort` | Aborts the running loop. |
 | `POST /sessions/{id}/permission/{req_id}` | Body `{"decision": "allow"\|"always"\|"deny"}`. |
 | `GET /events` | SSE event stream (`MessageStart`, `ModelResponse`, `ToolCallEnd`, ...). |
-| `POST /sessions/{id}/tasks` | Spawn a sub-agent (`agent`, `task`, `background?`, `model?`). Its `report_status` is `complete`, `continued` or `truncated` (`result` is only a part). |
+| `POST /sessions/{id}/tasks` | Spawn a sub-agent (`agent`, `task`, `background?`, `model?`). Its `report_status` is `complete`, `continued` or `truncated` (`result` is only a part), and says something only once `status` is `completed`. |
 
 ### Keyboard shortcuts
 

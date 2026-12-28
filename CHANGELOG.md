@@ -53,7 +53,11 @@
   20 % of the window.
 - A compaction keeps fewer of the latest messages where `compaction.keep.tokens` does not
   fit under the limit, such as about 14,000 tokens of a window of 200,000. Tool results and
-  pictures count there with the size that they have in a request.
+  pictures count there with the size that they have in a request. With a
+  `compaction.model`, `/compact` measures them against the window of the session's model.
+- The hook variables `CODEMASON_COMPACTION_TOKENS_BEFORE` and `CODEMASON_COMPACTION_TOKENS_AFTER`
+  and the figures of a finished compaction are now the size of the conversation as it is
+  sent, without the system prompt and the tools.
 - The `Workflow` tab stays in the main window when you move a workflow out, and is empty
   for the next one. `Alt+2` (`Cmd+2` on macOS) always goes to that tab, and no longer to a
   window. `Bring All Tabs Back` brings back one workflow, if the tab is empty.
@@ -101,7 +105,9 @@
   5000 seconds, not 1800.
 - On Linux, `Alt+1` and `Alt+2` go to the transcript and the workflow while the prompt has the
   keyboard, and so does every other `Alt` key with a character that `gui-keys.json` binds.
-  They did nothing there, because the character counted as typed.
+  They did nothing there, because the character counted as typed. This does not work yet
+  where the key types another character than the binding names: a digit on a keyboard whose
+  number row types symbols, or a letter on a layout that is not Latin.
 - When the X display goes away, the app ends as when its window is closed: it saves the
   input history and the layout, stops the MCP servers and says in one line that the
   connection to the display was lost. Before, it ended with a panic report or without
@@ -129,6 +135,8 @@
   number of steps or by the length of the reply. The run pauses at the task and says why in
   the transcript; a prompt continues it. The HTTP event stream has a new `turn_cut_off`
   event for a turn whose `message_end` does not give that reason.
+- When the turn of a `/spec impl` task fails, the transcript says at which task the run is
+  paused, as it does for a turn that was cut off.
 - A paused `/spec impl` run no longer takes the next good turn, whatever it was about, for
   the work on its open task. That turn completes nothing: the run sends the task again after
   it, and goes on once that turn has ended well. If the agent has marked the task as
@@ -165,7 +173,8 @@
   waits until the request has grown by 20 % of the window. If that goes on, raise
   `compaction.summary_tokens`.
 - `/research cluster` no longer writes a list that was cut off as `CONCEPTS.md`, nor replaces
-  a complete one with it. It fails and keeps the part in `CONCEPTS.partial.md`.
+  a complete one with it. It fails and keeps the part in `CONCEPTS.partial.md`, which goes
+  when a complete list is written.
 - A reply that was cut off is not taken for a whole one in the other single calls to a model
   either. The security analyzer does not allow an action on it, a restated pull request
   review is not posted, `/swarm` does not start and `/spec govcreate` writes no spec.
