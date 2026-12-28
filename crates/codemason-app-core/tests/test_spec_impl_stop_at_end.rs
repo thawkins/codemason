@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use codemason_agent::event::{Event, FinishReason};
+use codemason_agent::event::{CutOff, Event, FinishReason};
 use codemason_app_core::app::{
     self, ConfiguredProvider, MessageOrigin, ProviderSource, QueuedInput,
 };
@@ -210,12 +210,17 @@ async fn a_stop_at_the_end_of_the_reply_holds_the_queue() {
 }
 
 /// A stopped turn that ends with its error alone, with the Stop before the error
-/// or after it: the queue waits as after any stop, and the run stays paused.
+/// or after it: the queue waits as after any stop, and the run stays paused. The
+/// `MessageEnd` that comes late after all, of a turn that was cut off or not, does
+/// not take the Stop back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_holds_the_queue_when_the_turn_ends_with_its_error_alone() {
     for stop_first in [true, false] {
-        for next in [false, true] {
-            let case = format!("stop first: {stop_first}, next: {next}");
+        for (next, late) in [false, true].into_iter().flat_map(|next| {
+            // Whether it was cut off, if its end comes late.
+            [None, Some(false), Some(true)].map(|late| (next, late))
+        }) {
+            let case = format!("stop first: {stop_first}, next: {next}, late: {late:?}");
             let mut run = Box::pin(Run::new(Fault::AcpHangs, false)).await;
             let plan = run.plan();
             run.app.configured_provider = Some(ConfiguredProvider {
@@ -249,11 +254,33 @@ async fn a_stop_holds_the_queue_when_the_turn_ends_with_its_error_alone() {
                 run.app.resume_queue_after_focus().await;
                 run.app.resume_queue_after_compaction().await;
             }
+            let message = || ("s".to_string(), "late".to_string());
+            if late == Some(true) {
+                let (session_id, message_id) = message();
+                let cut_off = Event::TurnCutOff {
+                    session_id,
+                    message_id,
+                    cause: CutOff::StepLimit,
+                };
+                run.app.handle_event(cut_off).await;
+            }
+            if late.is_some() {
+                let (session_id, message_id) = message();
+                let end = Event::MessageEnd {
+                    session_id,
+                    message_id,
+                    reason: FinishReason::Stop,
+                };
+                run.app.handle_event(end).await;
+            }
             let rank = run.view().spec_impl_state.as_ref().map(|r| r.current_rank);
             assert_eq!(rank, Some(2), "{case}: the run stays");
             assert_eq!(run.plan(), plan, "{case}");
+            let text = transcript(&run);
+            assert!(!text.contains("Paused at"), "{case}: {text}");
             if next {
                 assert_eq!(run.view().last_prompt, "later", "{case}: it is sent");
+                assert_eq!(run.prompts(), 1, "{case}: once");
                 assert!(run.view().input_queue.is_empty(), "{case}");
             } else {
                 assert_stopped(&run, 0, &case);

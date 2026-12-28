@@ -1725,9 +1725,10 @@ impl App {
             || (failed
                 && self.session.turn_error == TurnError::EndedWithoutFlag
                 && self.session.turn_in_flight());
-        self.session.turn_error = TurnError::None;
         // Its error has let go of the flag of a stopped turn, and keeps this.
-        let was_halted = self.session.agent_halted;
+        let had_error = failed || self.session.turn_error != TurnError::None;
+        let was_halted = had_error && self.session.agent_halted;
+        self.session.turn_error = TurnError::None;
         let mut stopped = *reason == FinishReason::Cancelled;
         if !next_in_flight {
             self.session.is_processing = false;
@@ -1735,7 +1736,7 @@ impl App {
             // The Stop can come when the reply is done: the reason is then that
             // of a normal end, but nothing may start after it all the same.
             stopped |= flag.is_some_and(|flag| flag.load(Ordering::Relaxed));
-            stopped |= failed && was_halted;
+            stopped |= was_halted;
         }
         if failed {
             self.session.turn_failed = !stopped;
@@ -1845,7 +1846,7 @@ impl App {
         if self.session.spec_impl_state.is_some() && !stopped {
             use crate::status_text::{SPEC_RUN_TURN_FAILED, spec_run_cut_off};
             match cut_off {
-                _ if failed && was_halted => {}
+                _ if was_halted => {}
                 _ if failed => self.report_paused_spec_impl(SPEC_RUN_TURN_FAILED).await,
                 Some(cause) => self.report_paused_spec_impl(spec_run_cut_off(cause)).await,
                 // The end of the turn in flight takes the run on.
