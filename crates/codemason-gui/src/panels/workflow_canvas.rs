@@ -15,9 +15,10 @@
 //! How the links run is worked out once per graph (`routes`) and kept in egui
 //! memory with the view.
 //!
-//! In a canvas that can be changed, a plain arrow key goes from the card with the
-//! keyboard to the nearest one in that direction, and never out of the canvas.
-//! There the card with the keyboard is selected, however it was reached.
+//! With [`Canvas::keeps_arrows`] a plain arrow key goes from the card with the
+//! keyboard to the nearest one in that direction, and never out of the canvas. In a
+//! canvas that can be changed the card with the keyboard is selected, however it
+//! was reached.
 //!
 //! Dependencies: `egui`, `codemason-app-core` for the graph, and
 //! [`crate::material::step_card`].
@@ -91,6 +92,9 @@ pub struct Canvas<'a> {
     /// Whether to bring the selected card into view although it was selected
     /// before, because a key has moved it.
     pub reveal: bool,
+    /// Whether the plain arrow keys go from card to card. Else they are left to
+    /// egui, which goes to any control of the window.
+    pub keeps_arrows: bool,
     /// The exits of the selected step; `None` is view-only. A canvas that can be
     /// changed but has no step selected has no exits: `Some(&[])`.
     pub exits: Option<&'a [Exit]>,
@@ -379,7 +383,7 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
     view.outer = outer;
     let ports = ports_below(ui, canvas, &routes);
     let last = last_drawn(ui.ctx(), canvas.slot);
-    if canvas.exits.is_some() {
+    if canvas.keeps_arrows {
         follow_arrows(ui, &routes, &last);
     }
     let content = Content {

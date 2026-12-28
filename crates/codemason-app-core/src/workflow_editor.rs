@@ -2,8 +2,8 @@
 //!
 //! A [`Document`] holds the text of one workflow file and what follows from it:
 //! the parsed workflow, its drawing and its problems, together with undo, the
-//! selection and the fields that hold something unusable. It is pure state: the
-//! `App` reads and saves the file, a frontend draws the document.
+//! selection, the fields that hold something unusable and the dry run. It is pure
+//! state: the `App` reads and saves the file, a frontend draws the document.
 //!
 //! Dependencies: `codemason-workflow` (edits to the text, step positions),
 //! `codemason-agent` (the file's identity and the checks before a run).
@@ -17,6 +17,7 @@ pub use codemason_workflow::{
     is_valid_id,
 };
 
+use crate::workflow_dry_run::DryRunView;
 use crate::workflow_pane::Graph;
 
 /// The most steps that can be undone.
@@ -247,6 +248,12 @@ pub struct Document {
     naming: Option<(Named, String)>,
     /// What was renamed, for [`Self::take_renames`].
     renames: Vec<(Named, Named)>,
+    /// The dry run that is open. It walks the present text, which does not change
+    /// meanwhile: `App::change_workflow` refuses, and [`Self::replace_text`] ends it.
+    dry_run: Option<DryRunView>,
+    /// The values typed for dry runs, by input. Each input exists. They are kept
+    /// for the next dry run, and are not part of the text.
+    dry_run_inputs: BTreeMap<String, String>,
 }
 
 impl Document {
@@ -315,6 +322,8 @@ impl Document {
             unfinished: BTreeMap::new(),
             naming: None,
             renames: Vec::new(),
+            dry_run: None,
+            dry_run_inputs: BTreeMap::new(),
         }
     }
 
@@ -516,6 +525,11 @@ impl Document {
         if let (Named::Step(from), Named::Step(to)) = (&from, &to) {
             self.selection.rename_step(from, to);
         }
+        if let (Named::Input(from), Named::Input(to)) = (&from, &to)
+            && let Some(value) = self.dry_run_inputs.remove(from)
+        {
+            self.dry_run_inputs.insert(to.clone(), value);
+        }
         self.renames.push((from, to));
     }
 
@@ -671,8 +685,9 @@ impl Document {
 
     /// Replace the whole text, as one undo step.
     ///
-    /// Drops unfinished fields. The text counts as unsaved until
-    /// [`Self::mark_saved`] says that the file holds it.
+    /// Drops unfinished fields, and ends the dry run, which was one of the text
+    /// before. The text counts as unsaved until [`Self::mark_saved`] says that the
+    /// file holds it.
     ///
     /// # Errors
     ///
@@ -682,6 +697,7 @@ impl Document {
         self.end_typing();
         self.unfinished.clear();
         self.naming = None;
+        self.dry_run = None;
         if text != self.text {
             self.push_undo(None);
             self.redo.clear();
@@ -871,6 +887,19 @@ impl Document {
     ///
     /// Why not, for a person: an unfinished field, an error or unsaved changes.
     pub fn can_run(&self) -> Result<(), String> {
+        self.can_dry_run()?;
+        if self.is_unsaved() {
+            return Err("Save the changes first".to_string());
+        }
+        Ok(())
+    }
+
+    /// Whether the workflow can have a dry run, which needs no saved text.
+    ///
+    /// # Errors
+    ///
+    /// Why not, for a person: an unfinished field or an error.
+    pub fn can_dry_run(&self) -> Result<(), String> {
         self.can_save()?;
         let mut issues = self.issues.iter();
         if let Some(issue) = issues.find(|issue| issue.severity == Severity::Error) {
@@ -878,10 +907,59 @@ impl Document {
             let what = what.as_deref().unwrap_or("this");
             return Err(format!("Fix {what} first: {}", issue.message));
         }
-        if self.is_unsaved() {
-            return Err("Save the changes first".to_string());
-        }
         Ok(())
+    }
+
+    /// The dry run that is open, if any.
+    #[must_use]
+    pub const fn dry_run(&self) -> Option<&DryRunView> {
+        self.dry_run.as_ref()
+    }
+
+    /// The dry run that is open, to choose or select in it.
+    pub(crate) const fn dry_run_mut(&mut self) -> Option<&mut DryRunView> {
+        self.dry_run.as_mut()
+    }
+
+    /// Start a dry run of the present text, instead of one that is open.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::can_dry_run`]; nothing has changed then.
+    pub(crate) fn start_dry_run(&mut self) -> Result<(), String> {
+        self.can_dry_run()?;
+        self.dry_run = Some(DryRunView::new(self.workflow.clone()));
+        Ok(())
+    }
+
+    /// End the dry run. The values typed for it are kept.
+    pub(crate) fn close_dry_run(&mut self) {
+        self.dry_run = None;
+    }
+
+    /// The inputs of a dry run, by name: what was typed, or else the default. An
+    /// input with neither is left out.
+    #[must_use]
+    pub fn dry_run_inputs(&self) -> BTreeMap<String, String> {
+        let inputs = self.workflow.inputs.iter();
+        inputs
+            .filter_map(|(name, input)| {
+                let value = self.dry_run_inputs.get(name).or(input.default.as_ref())?;
+                Some((name.clone(), value.clone()))
+            })
+            .collect()
+    }
+
+    /// Keep what was typed for an input in a dry run.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the input. One that the workflow does not have is ignored.
+    /// * `value` - the whole text of its field, also when that is empty.
+    pub(crate) fn set_dry_run_input(&mut self, name: &str, value: String) {
+        if self.workflow.inputs.contains_key(name) {
+            self.dry_run_inputs.insert(name.to_string(), value);
+        }
     }
 
     /// Make the present text the one that undo goes back to. `renamed` is what
@@ -922,6 +1000,8 @@ impl Document {
             .retain(|field, _| field.owner.exists_in(&self.workflow));
         let naming = self.naming.take();
         self.naming = naming.filter(|(named, _)| named.exists_in(&self.workflow));
+        self.dry_run_inputs
+            .retain(|name, _| self.workflow.inputs.contains_key(name));
     }
 
     /// A free id for a new step, that nothing left from a deleted step names:

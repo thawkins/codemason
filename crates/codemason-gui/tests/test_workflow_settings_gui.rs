@@ -936,6 +936,94 @@ impl Rig {
     }
 }
 
+/// Text that moves under the pointer while its button is down is selected by that, and
+/// the next key overwrites it.
+#[test]
+fn a_press_on_a_cut_field_moves_nothing() {
+    let lines = "first line of it\nsecond line of it\nthird line of it";
+    let mut flow = every_type();
+    flow["inputs"]["goal"]["default"] = json!("hello world");
+    flow["steps"]["make"]["prompt"] = json!(lines);
+    let make = Selection::Step("make".to_string());
+    for (selection, role, label, pointer, value) in [
+        (
+            Selection::Workflow,
+            Role::TextInput,
+            "Default of input goal",
+            "/inputs/goal/default",
+            "hello world",
+        ),
+        (
+            make,
+            Role::MultilineTextInput,
+            PROMPT,
+            "/steps/make/prompt",
+            lines,
+        ),
+    ] {
+        for frames in [5, 0] {
+            let when = format!("{label} held for {frames} frames");
+            let mut rig = open_with(&flow);
+            rig.harness.set_size(egui::vec2(1600.0, 760.0));
+            rig.harness.run_steps(20);
+            let top = rig.node_rect(Role::ListBox, STEPS_LABEL).top();
+            rig.select(selection.clone());
+            // Only its last line stays in sight.
+            let place = rig.node_rect(role, label);
+            let top = rig
+                .harness
+                .get_by_label(SETTINGS_LABEL)
+                .rect()
+                .top()
+                .min(top);
+            let by = place.bottom() - top - 20.0;
+            rig.wheel_down_at(egui::pos2(place.center().x, top + 100.0), by);
+            let place = rig.node_rect(role, label);
+            let at = egui::pos2(place.left() + 50.0, place.bottom() - 8.0);
+            rig.hold_mouse(at, frames);
+            assert!(rig.is_on(label), "{when}");
+            let after = rig.node_rect(role, label);
+            rig.type_text("X");
+            let typed = rig.stored(pointer);
+            let typed = typed.as_str().expect("a text");
+            assert!(typed.contains('X'), "{typed:?}, {when}");
+            assert_eq!(typed.replacen('X', "", 1), value, "{when}");
+            assert_eq!(after, place, "{when}");
+
+            // By keyboard it still comes into view.
+            rig.wheel_down_at(egui::pos2(place.center().x, top + 100.0), 60.0);
+            rig.press_with(egui::Modifiers::SHIFT, Key::Tab);
+            rig.press(Key::Tab);
+            rig.harness.run_steps(20);
+            assert!(rig.is_on(label), "{when}");
+            let shown = rig.node_rect(role, label);
+            assert!(shown.top() >= top, "{shown} {top}, {when}");
+        }
+    }
+}
+
+/// The focus comes to its name from a press on another control.
+#[test]
+fn a_press_on_add_role_brings_the_new_name_into_view() {
+    let mut rig = open_with(&every_type());
+    rig.harness.set_size(egui::vec2(1600.0, 760.0));
+    rig.select(Selection::Workflow);
+    let add = rig.harness.get_by_role_and_label(Role::Button, ADD_ROLE);
+    add.scroll_to_me();
+    rig.harness.run_steps(30);
+    let add = rig.node_rect(Role::Button, ADD_ROLE);
+    // At the lower edge of the column, so that the new role is below it.
+    let bottom = rig.node_rect(Role::ListBox, STEPS_LABEL).bottom();
+    rig.wheel_down_at(add.center(), add.bottom() - bottom + 4.0);
+    let at = rig.node_rect(Role::Button, ADD_ROLE).center();
+    rig.press_at(at);
+    rig.harness.run_steps(20);
+    let label = rig.focused();
+    assert!(label.starts_with("Name of role "), "{label}");
+    let name = rig.node_rect(Role::TextInput, &label);
+    assert!(name.bottom() <= bottom, "{name} {bottom}");
+}
+
 // ----------------------------------------------------------------- the keyboard
 
 #[test]

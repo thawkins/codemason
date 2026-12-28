@@ -194,6 +194,16 @@ impl RunState {
         }
     }
 
+    /// The exit `step` finished with, unless a repeat has since reset it.
+    pub(crate) fn finished_exit(&self, step: &str) -> Option<Exit> {
+        self.finished.get(step).copied()
+    }
+
+    /// How many attempts of the repeating check `step` were contradicted.
+    pub(crate) fn attempts_used(&self, step: &str) -> u32 {
+        self.used.get(step).copied().unwrap_or(0)
+    }
+
     /// The status of every step, derived in one walk because
     /// [`Workflow::step_order`] puts the source of a link before its target.
     ///

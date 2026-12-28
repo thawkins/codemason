@@ -4,6 +4,11 @@
 
 ### Added
 
+- Workflow editor: `Dry run` steps through the open workflow, also with unsaved changes.
+  You choose how each step ends, by mouse or by keyboard only, and see where a real run
+  would go, with its `parallel` and agent limits and its repeats. Each step shows its
+  command, prompt or message. Nothing is started, written or sent. Permissions, time and
+  cost are not shown. See SPEC.md section 19H.8 and QUICKSTART.md.
 - Workflows in windows of their own: edit, run and watch several workflows at once. Drag
   the `Workflow` tab out, or use `Move to own window` in its right-click menu, or
   `Move Workflow to Own Window` in the command palette. Each window keeps its own undo
@@ -88,6 +93,8 @@
   that is docked again at the next start.
 - Holding Enter on a workflow's `Cancel run` no longer confirms the question that it
   brings up. A cancelled run cannot be resumed.
+- Workflow tab: a press on a field that is partly scrolled out of sight no longer moves it
+  under the pointer, which selected text that the next key then overwrote.
 - Code index: the database (`.codemason/codeindex/index.db`) gives unused space back to
   the disk. It kept the size of the largest index it ever held, here 939 MB of which
   770 MB was empty. The next full reindex, which also runs when a project opens,

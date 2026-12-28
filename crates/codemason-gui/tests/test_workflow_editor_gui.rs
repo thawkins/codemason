@@ -362,6 +362,45 @@ impl Rig {
         }
     }
 
+    /// Presses the mouse at `at`, holds it for so many frames of 1/60 s, or not beyond
+    /// its own frame, and releases it. The time stands still from then on.
+    pub(crate) fn hold_mouse(&mut self, at: Pos2, frames: usize) {
+        let mut now = self.harness.ctx.input(|i| i.time) + 2.0;
+        let mut step = |rig: &mut Self| {
+            now += 1.0 / 60.0;
+            rig.harness.input_mut().time = Some(now);
+            rig.harness.step();
+        };
+        let events = |rig: &mut Self, event| rig.harness.input_mut().events.push(event);
+        events(self, Event::PointerMoved(at));
+        step(self);
+        for pressed in [true, false] {
+            let button = Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            events(self, button);
+            for _ in 0..if pressed { frames } else { 30 } {
+                step(self);
+            }
+        }
+    }
+
+    /// Turns the wheel at `at`, down by so many points.
+    pub(crate) fn wheel_down_at(&mut self, at: Pos2, by: f32) {
+        self.harness.hover_at(at);
+        self.harness.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -by),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        });
+        self.harness.run_steps(40);
+    }
+
     /// Puts all these presses in one frame.
     fn press_at_once(&mut self, keys: &[(Modifiers, Key)]) {
         self.push(keys);
@@ -2052,4 +2091,28 @@ fn opening_again_brings_a_covered_pane_to_the_front() {
         !harness.state().app().workflow_editor.raise,
         "it is done once"
     );
+}
+
+/// The list gets the focus by a press on a row, and not by one on itself.
+#[test]
+fn a_press_on_a_row_brings_the_whole_list_into_view() {
+    let mut rig = open();
+    rig.harness.set_size(egui::vec2(500.0, 700.0));
+    rig.harness.run_steps(20);
+    let header = rig.node_rect(Role::Button, "Close").bottom();
+    let list = rig.node_rect(Role::ListBox, STEPS_LABEL);
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Arrange")
+        .focus();
+    rig.harness.run_steps(3);
+    assert!(!rig.list_has_focus());
+    // Its last row is all that is left in sight.
+    rig.wheel_down_at(list.center(), list.bottom() - header - 40.0);
+    let moved = rig.node_rect(Role::ListBox, STEPS_LABEL);
+    assert!(moved.top() < header, "{moved} {header}");
+    rig.press_at(moved.center_bottom() - egui::vec2(0.0, 14.0));
+    rig.harness.run_steps(20);
+    assert!(rig.list_has_focus());
+    let shown = rig.node_rect(Role::ListBox, STEPS_LABEL);
+    assert!(shown.top() >= header, "{shown} {header}");
 }

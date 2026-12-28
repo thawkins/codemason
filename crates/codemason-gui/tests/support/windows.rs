@@ -403,6 +403,16 @@ impl FakeWindows {
         })
     }
 
+    /// [`Self::is_focused`] of the one node with this role and label.
+    #[track_caller]
+    pub fn is_role_focused(&self, id: ViewportId, role: Role, label: &str) -> bool {
+        self.with(id, |window| {
+            let queue = Mutex::default();
+            let root = window.root(&queue);
+            root.get_by_role_and_label(role, label).is_focused()
+        })
+    }
+
     /// What the one node with this role and label in window `id` holds.
     #[track_caller]
     pub fn value(&self, id: ViewportId, role: Role, label: &str) -> Option<String> {

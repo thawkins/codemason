@@ -1744,7 +1744,9 @@ its own. Open a workflow in the `Workflow` tab first. Then there are three ways:
 - **Command palette** (`Ctrl+P` | `Cmd+P`): `Move Workflow to Own Window`.
 
 The tab stays in the main window and is empty now, so you can open the next workflow there
-and move that one out too. Each keeps its own undo history, zoom and selection.
+and move that one out too. Each keeps its own undo history, zoom and selection. Each also
+has its own `Dry run` (see "Workflows" in [QUICKSTART.md](QUICKSTART.md)), which ends if
+closing the window closes the workflow.
 
 **The title** is `codemason - <workflow>`, with `*` after the name for unsaved changes. When
 the workflow asks you something, or the window shows a run that waits for your approval,
