@@ -786,7 +786,7 @@ pub fn status_bar_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) -> Opt
                     crate::dialogs::research_review::open(ui.ctx(), &jump.name);
                 }
             }
-            Err(error) => app.status = format!("[warn] session: {error}"),
+            Err(error) => app.status = codemason_app_core::status_text::session_refused(error),
         }
     }
     inner.inner

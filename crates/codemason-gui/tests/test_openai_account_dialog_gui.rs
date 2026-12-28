@@ -12,6 +12,7 @@ mod support;
 use codemason_agent::event::Event;
 use codemason_app_core::app::{App, DeviceFlowKind, PROVIDER_LIST, ProviderSetupStep};
 use codemason_app_core::log_channel::tui_log_channel;
+use codemason_app_core::status_text;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::model_picker::MODEL_PICKER_TITLE;
 use codemason_gui::keys::default_keymap;
@@ -156,7 +157,7 @@ fn test_openai_account_sign_in_dialog_shows_code_and_copy_code_reaches_clipboard
     );
     assert_eq!(
         harness.state().app().status,
-        "[ok] Device code copied to clipboard"
+        status_text::DEVICE_CODE_COPIED
     );
     assert!(matches!(
         harness.state().app().provider_setup,

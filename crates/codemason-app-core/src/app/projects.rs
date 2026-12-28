@@ -389,7 +389,7 @@ impl App {
                 }
                 Err(message) => {
                     tracing::warn!("branch session was not created: {message}");
-                    let line = StatusLine::lasting(format!("[warn] session: {message}"));
+                    let line = StatusLine::lasting(crate::status_text::session_refused(message));
                     match pending.asked_in {
                         // The person looks at the main window, not at that of the
                         // session.

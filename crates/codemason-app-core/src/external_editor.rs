@@ -232,11 +232,6 @@ impl App {
                  in the external editor. The edited prompt:\n\n{text}"
             ),
         );
-        let place = if kept {
-            "shown when it is opened again"
-        } else {
-            "in the log"
-        };
-        format!("[warn] editor: the session was closed; the text is {place}")
+        crate::status_text::editor_session_closed(kept)
     }
 }

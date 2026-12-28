@@ -13,6 +13,7 @@ use codemason_agent::scheduled::{ConfigSource, JobEngine};
 use codemason_agent::session::processor::CachedConfig;
 use codemason_app_core::app::{App, ProjectContents, SessionToDelete};
 use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows, refresh_if_dirty};
+use codemason_app_core::status_text;
 use codemason_config::{Config, ScheduledConfig};
 use codemason_storage::{RunOwner, SessionCheckout, SessionKind};
 use codemason_types::{AppJob, JobSource, RunTrigger, ScheduledRun};
@@ -522,7 +523,7 @@ async fn a_config_that_cannot_be_read_refuses_the_deletion() {
     let status = &rig.app.status;
     assert!(!rig.app.row_action_confirm_open());
     assert!(
-        status.contains("cannot tell which files would be deleted")
+        status.contains(&status_text::project_files_unknown(""))
             && status.contains("expected a comma"),
         "{status}"
     );
@@ -754,12 +755,12 @@ async fn a_deletion_that_fails_part_way_says_so() {
 
     let status = &rig.app.status;
     assert!(
-        status.contains("`gone` could not be deleted completely"),
+        status.contains(&status_text::project_partly_deleted("gone", "")),
         "{status}"
     );
     assert!(status.contains("disk full"), "{status}");
     assert!(
-        status.contains("its 1 scheduled job is deleted"),
+        status.contains(&status_text::project_jobs_deleted(1)),
         "{status}"
     );
     assert!(rig.is_listed(&rig.gone) && rig.has_session("work"));

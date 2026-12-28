@@ -2017,7 +2017,7 @@ impl App {
                     }),
                     tool_call_id: tool_call.map(|call| call.id.clone()),
                 });
-                self.status = "awaiting permission".to_string();
+                self.status = crate::status_text::AWAITING_PERMISSION.to_string();
                 self.push_log_no_agent(
                     LogLevel::Warn,
                     format!("permission requested: {} - {}", permission, description),

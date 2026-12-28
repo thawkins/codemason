@@ -10,7 +10,8 @@ dropping `memories_fts`), T-05, T-06, T-11 and T-14 have landed in
 `crates/codemason-storage/src/storage.rs` (each marked `SQLITE T-NN` in the code).
 T-04 and T-08 have landed in `crates/codemason-codeindex`, T-07 in `crates/codemason-storage`
 (opt-in) and T-12 in `SourceVault` and `ContentCache`. T-10 is dropped: its index is used.
-T-02, T-09 and T-13 have not been re-verified. Each remediation item is a separate, independently verifiable task.
+T-02, T-09 and T-13 were re-checked at `d6d2e4ba` (2026-12-28): T-02 has landed in part, T-09 is open,
+and T-13 is settled, because its finding (P-10) was wrong. Each remediation item is a separate, independently verifiable task.
 
 ---
 
@@ -24,7 +25,7 @@ set of index and retention gaps.
 
 | # | Finding | Severity | Evidence |
 |---|---|---|---|
-| P-01 | `messages.parts` is the whole store: 1.57 GB of a 2.06 GB db, with 35% of it reasoning text. Nothing prunes it. | Critical | `dbstat`: `messages` 1607 MiB, `messages_fts_content` 283 MiB, `messages_fts_data` 96 MiB |
+| P-01 | `messages.parts` is the whole store: 1.57 GB of a 2.06 GB db, with 35% of it reasoning text. Nothing prunes it by default (see T-02). | Critical | `dbstat`: `messages` 1607 MiB, `messages_fts_content` 283 MiB, `messages_fts_data` 96 MiB |
 | P-02 | `messages_fts` duplicates message text with **no benefit**: its only two queries filter on `session_id`, which the table declares `UNINDEXED`, so every search scans the entire vtab. | Critical | `session filter` probe: 50 ms vs 0.5 ms unfiltered |
 | P-03 | `memories_fts` declares `content=memories` (external content) but **no triggers**, and `update_memory_content` assumes SQLite maintains the index. It does not. Search silently misses edited memories. | Critical (correctness) | `storage.rs:1008`, `:3527-3535` |
 | P-04 | `IndexStore` lives behind a `std::sync::Mutex`; `query_symbols(..)` defaults to "load every symbol" and `derive_edges_for_file` runs once per changed file. 98 ms of blocked readers per file. | High | measured 98.5 ms per file; 4.9 s per 50-file watcher batch |
@@ -33,7 +34,7 @@ set of index and retention gaps.
 | P-07 | Activity log has no retention: 259 runs / 65 783 events / 90 MiB, growing forever. `expire_runs_older_than` exists and has **no production caller**. | Medium | test-only call sites; file size |
 | P-08 | The code-index WAL is never checkpointed (`wal_autocheckpoint` unset). 204 MB WAL against a 468 MB db. | Medium | `ls .codemason/codeindex/`: `index.db-wal` 204 MB |
 | P-09 | (Wrong, see T-10.) `graph_edges` carries `idx_edges_kind`, which no query can use (single-column, low cardinality, never the sole predicate). Writes pay for it on every edge upsert. | Low | no `WHERE kind = ?` without a symbol predicate |
-| P-10 | `storage.rs` never sets `PRAGMA foreign_keys = ON`, so its nine `FOREIGN KEY`/`ON DELETE CASCADE` declarations are inert. | Low | 9 `FOREIGN KEY` declarations, 0 `foreign_keys` pragmas |
+| P-10 | (Wrong, see T-13.) `storage.rs` never sets `PRAGMA foreign_keys = ON`, so its nine `FOREIGN KEY`/`ON DELETE CASCADE` declarations are inert. | Low | 9 `FOREIGN KEY` declarations, 0 `foreign_keys` pragmas |
 | P-11 | `SourceVault` and `ContentCache` use `conn.prepare(..)` (not `prepare_cached`) on their hot paths; `ContentCache` also runs the full eviction query after **every** insert. | Low | 0 `prepare_cached` in both files |
 | P-12 | Dead schema: `snapshots` and `mcp_servers` tables have no CRUD anywhere in the tree. | Low | grep: zero `FROM snapshots` / `FROM mcp_servers` |
 
@@ -82,12 +83,12 @@ Three migration idioms coexist. Only `Storage` has a version-gated fast path.
 |---|---|---|
 | `Storage` | `Storage::migrate` (`storage.rs:807`) | `SCHEMA_VERSION = 2` row in `settings`; skips 34 DDL statements + 7 `pragma_table_info` probes when current |
 | `ActivityLog` | `ActivityLog::migrate` (`activity_log.rs:246`) | none; pure `CREATE ... IF NOT EXISTS` |
-| `IndexStore` | `IndexStore::init_schema` (`store.rs:155`) | `SCHEMA_VERSION = 4` row in `schema_version` (written, never read back) |
+| `IndexStore` | `IndexStore::init_schema` (`store.rs:155`) | `SCHEMA_VERSION = 4` row in `schema_version` (compared only to raise the row) |
 | `SourceVault` | `SourceVault::migrate` (`source_vault.rs:405`) | none; `ALTER TABLE` with ignored error |
 | `ContentCache` | `ContentCache::init` (`cache.rs:258`) | none; `SELECT col LIMIT 0` probes then `ALTER` |
 
-`IndexStore::init_schema` writes a version row but never compares it, so it
-re-runs all 27 DDL statements on every open. See [T-09](#t-09---remove-the-unread-schema-version-write-in-the-code-index).
+`IndexStore::init_schema` compares its version row only after the DDL, to raise
+the number, so it re-runs all 27 DDL statements on every open. See [T-09](#t-09---remove-the-unread-schema-version-write-in-the-code-index).
 
 ### 1.4 Pragmas - current state
 
@@ -99,7 +100,7 @@ re-runs all 27 DDL statements on every open. See [T-09](#t-09---remove-the-unrea
 | `wal_autocheckpoint` | 500 pages | no | **no** | no | no |
 | `journal_size_limit` | 32 MiB | no | **no** | no | no |
 | `temp_store = MEMORY` | no | no | yes | no | no |
-| `foreign_keys = ON` | **no** | n/a | yes | n/a | n/a |
+| `foreign_keys = ON` | yes, by the bundled SQLite (T-13) | n/a | yes | n/a | n/a |
 | `cache_size` | default | default | default | default | default |
 | `mmap_size` | default | default | default | default | default |
 
@@ -317,6 +318,9 @@ upserts maintains an index that is read zero times.
 
 ### P-10 - `Storage` declares 9 foreign keys and enforces none
 
+**Wrong.** The keys are enforced; see [T-13](#t-13---decide-the-foreign_keys-question-in-storage).
+The original text follows.
+
 `PRAGMA foreign_keys` defaults to OFF in SQLite and is per-connection.
 `storage.rs` never sets it; `store.rs:161` does. The eight `FOREIGN KEY`
 declarations in `codemason.db` (`messages`, `snapshots`, `run_cost_summaries`,
@@ -502,6 +506,23 @@ instead (there is one such site today, `replace_fts_row` at
 ---
 
 #### T-02 - Bound and prune `messages.parts`
+
+**Status (2026-12-28):** landed in part.
+
+- Part 1 (reasoning) is open. Reasoning is stored at full length: a message with
+  1 000 000 characters of it takes 1 000 032 in `parts`. It can no longer just be
+  dropped, as proposed below: a provider that declares `echo_reasoning` gets it back
+  with its signature, also after a restart, and a shortened text does not match the
+  signature. Only text without a signature could go.
+- Part 2 (tool output) is open. `create_message` has no cap. Tools limit what they
+  return themselves, such as `Bash` at about 30 000 characters and `Read` at 200 000,
+  and `history.rs` shortens a result to 12 000 characters only for the request.
+- Part 3 (retention) has landed in another form. `prune_messages_older_than` deletes
+  by age when `storage.retention` is enabled, which it is not by default (section 3.1).
+  There is no `prune_session_messages`: a compaction replaces the stored history of its
+  session (`Storage::replace_messages`), so what the model no longer sees is not kept.
+
+The size of a real database was not measured again.
 
 **Size:** one day. **Depends on:** T-01 (do it first so you only migrate the
 FTS once).
@@ -772,6 +793,11 @@ needs a production caller - see the note under T-07.4).
 
 #### T-09 - Remove the unread schema-version write in the code index
 
+**Status (2026-12-28):** open. The row is read, but only after the DDL and to raise the
+number, so the 27 statements still run on every open. All of them are `IF NOT EXISTS`,
+so this costs time and breaks nothing. The row must stay: `IndexStore::schema_version`
+returns it, and `test_graph_readonly.rs` checks it.
+
 **Size:** 30 minutes. **Depends on:** nothing.
 
 `IndexStore::init_schema` writes `SCHEMA_VERSION = 4` and never reads it, so
@@ -881,6 +907,16 @@ reads only the entries it removes. Tests: `test_mf_cache.rs`.
 
 #### T-13 - Decide the `foreign_keys` question in `Storage`
 
+**Status (2026-12-28):** settled, choice A is in force. `rusqlite` is used with its
+`bundled` SQLite, which `libsqlite3-sys` compiles with `SQLITE_DEFAULT_FOREIGN_KEYS=1`,
+so each connection enforces the keys without the pragma. A message for an unknown
+session is refused with `FOREIGN KEY constraint failed`. The keys to `sessions` have no
+`ON DELETE CASCADE`: `delete_session_rows` deletes the rows of a session itself, the
+session last. Those of `memory_tags` and `kg_relationships` cascade.
+
+This depends on the build: with the SQLite of the system the default is off. No test
+pins it, and `Storage::open` does not set the pragma.
+
 **Size:** 2 hours. **Depends on:** T-01 and T-03 (both change what cleanup is
 manual).
 
@@ -936,7 +972,7 @@ T-07 (activity retention)   -- independent
 T-08 (codeindex pragmas)    -- independent
 T-10 (drop idx_edges_kind)  -- dropped, the index is used
 T-12 (prepare_cached)       -- independent, small
-T-13 (foreign_keys)         -- decide after T-01/T-03
+T-13 (foreign_keys)         -- settled, the keys are enforced
 ```
 
 T-03 is a live correctness bug and should go first regardless of ordering. T-01

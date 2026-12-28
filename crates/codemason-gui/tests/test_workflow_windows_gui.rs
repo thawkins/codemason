@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::Question;
+use codemason_app_core::status_text;
 use codemason_app_core::workflow_editor::Selection;
 use codemason_app_core::workflow_pane::WorkflowSide;
 use codemason_gui::dock::PaneId;
@@ -430,7 +431,7 @@ fn bring_all_back_leaves_workflows_that_would_be_closed() {
     assert_eq!(name_in_main(&rig).as_deref(), Some("other"));
     assert_eq!(rig.windows.open(), [viewport_id(&a)]);
     assert!(rig.is_docked(PaneId::Log));
-    assert_eq!(rig.app().status, "1 workflow stays in its own window");
+    assert_eq!(rig.app().status, status_text::workflows_stay(1));
     assert_eq!(description_in(&rig, &a), "changed");
 
     // Now the tab is full: nothing moves, and nothing is asked.
@@ -441,7 +442,7 @@ fn bring_all_back_leaves_workflows_that_would_be_closed() {
     rig.run("window.bring_back");
     assert_eq!(name_in_main(&rig).as_deref(), Some("third"));
     assert_eq!(rig.windows.open().len(), 2);
-    assert_eq!(rig.app().status, "2 workflows stay in their own windows");
+    assert_eq!(rig.app().status, status_text::workflows_stay(2));
     for window in [&a, &b] {
         assert!(rig.in_workflow(window, |app| app.workflow_question().is_none()));
     }

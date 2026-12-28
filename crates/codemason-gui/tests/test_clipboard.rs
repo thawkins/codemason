@@ -17,6 +17,7 @@ use std::sync::Arc;
 use codemason_app_core::app::{App, HistoryPickerState};
 use codemason_app_core::clipboard::set_paste_dir_override;
 use codemason_app_core::log_channel::tui_log_channel;
+use codemason_app_core::status_text;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::memory_edit;
 use codemason_gui::keys::default_keymap;
@@ -225,7 +226,7 @@ fn test_app_core_copy_reaches_the_window_clipboard() {
         .filter(|c| matches!(c, OutputCommand::CopyText(_)))
         .collect();
     assert_eq!(copied, vec![&OutputCommand::CopyText("newest".to_string())]);
-    assert_eq!(harness.state().app().status, "history: copied to clipboard");
+    assert_eq!(harness.state().app().status, status_text::HISTORY_COPIED);
 }
 
 /// A key press or release with no modifiers.

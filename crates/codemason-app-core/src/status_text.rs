@@ -2371,3 +2371,124 @@ pub fn compact_failed_prompt_returned(note: &str, reason: impl std::fmt::Display
 pub fn turn_queue_full(label: &str) -> String {
     format!("[warn] {label}: the queue is full - wait for the current turn to finish")
 }
+
+/// A `/workflow` command failed.
+pub const WORKFLOW_ERROR: &str = "workflow: error";
+
+/// A permission request waits for an answer.
+pub const AWAITING_PERMISSION: &str = "awaiting permission";
+
+/// The plugin stores were checked.
+pub const PLUGINS_CHECKED: &str = "plugins: store check complete";
+
+/// `/new` was used while another one runs.
+pub const NEW_RUNNING: &str = "[warn] /new is already running";
+
+/// `/spec govcreate` was used while another one runs.
+pub const SPEC_GOVCREATE_RUNNING: &str = "[warn] /spec govcreate is already running";
+
+/// `/team show` found no team.
+pub const TEAM_SHOW_NONE: &str = "team: show all (0)";
+
+/// Why a compaction failed that stopped without an answer.
+pub const COMPACTION_NO_RESULT: &str = "it ended without a result";
+
+/// The diff pane has nothing to show in a window.
+pub const NO_DIFF_OPEN: &str = "No diff is open";
+
+/// The request `label` was merged at the short commit id `sha`.
+#[must_use]
+pub fn merge_it_done(label: &str, sha: &str) -> String {
+    format!("merge it: {label} merged at {sha}")
+}
+
+/// The session was closed while its prompt was in the external editor; `kept`
+/// tells whether the text is stored with it.
+#[must_use]
+pub fn editor_session_closed(kept: bool) -> String {
+    let place = if kept {
+        "shown when it is opened again"
+    } else {
+        "in the log"
+    };
+    format!("[warn] editor: the session was closed; the text is {place}")
+}
+
+/// The research `name` of the open project waits for an answer to its plan.
+#[must_use]
+pub fn research_plan_waits(name: &str) -> String {
+    format!("research: '{name}' is waiting for plan approval (/research plan approve {name})")
+}
+
+/// The same for a research of another `project`, which no command here answers.
+#[must_use]
+pub fn research_plan_waits_elsewhere(name: &str, project: &str) -> String {
+    format!("research: '{name}' of project '{project}' is waiting for plan approval")
+}
+
+/// No table could be extracted from the research `name`.
+#[must_use]
+pub fn research_not_extracted(name: &str) -> String {
+    format!("research: could not extract a table from '{name}'")
+}
+
+/// The Auto-fix wake-up `summary` did not fit in the input queue.
+#[must_use]
+pub fn autofix_not_delivered(summary: &str) -> String {
+    format!("{summary} (not delivered: the input queue is full)")
+}
+
+/// `/sandboxes` answered with `shown`.
+#[must_use]
+pub fn sandboxes(shown: impl std::fmt::Display) -> String {
+    format!("sandboxes: {shown}")
+}
+
+/// There is no session `id`.
+#[must_use]
+pub fn session_not_found(id: &str) -> String {
+    format!("session not found: {id}")
+}
+
+/// No session has an id or a title like `query`.
+#[must_use]
+pub fn session_unmatched(query: &str) -> String {
+    format!("no session matches `{query}`")
+}
+
+/// The project `name` cannot be deleted: there is no other one.
+#[must_use]
+pub fn project_is_the_only_one(name: &str) -> String {
+    format!("`{name}` is the only project; open another one before deleting it")
+}
+
+/// The files of a project cannot be listed, for `reason`, so it is not deleted.
+#[must_use]
+pub fn project_files_unknown(reason: &str) -> String {
+    format!("cannot tell which files would be deleted: {reason}")
+}
+
+/// The deletion of the project `name` stopped part way, for `reason`.
+#[must_use]
+pub fn project_partly_deleted(name: &str, reason: &str) -> String {
+    format!("project `{name}` could not be deleted completely: {reason}")
+}
+
+/// What [`project_partly_deleted`] is followed by when `count` jobs are gone.
+#[must_use]
+pub fn project_jobs_deleted(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        1 => "; its 1 scheduled job is deleted".to_string(),
+        n => format!("; its {n} scheduled jobs are deleted"),
+    }
+}
+
+/// `count` workflows, at least one, did not fit in the main window.
+#[must_use]
+pub fn workflows_stay(count: usize) -> String {
+    match count {
+        1 => "1 workflow stays in its own window".to_string(),
+        left => format!("{left} workflows stay in their own windows"),
+    }
+}

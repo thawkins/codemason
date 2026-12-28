@@ -43,6 +43,7 @@ use std::collections::BTreeSet;
 use codemason_agent::tool::command_catalog::TOOLS_SUBS;
 use codemason_agent::tool::rename::TOOL_RENAMES;
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -127,7 +128,7 @@ async fn test_every_offered_tools_subcommand_is_handled() {
         app.execute_slash_command(&command).await;
         assert_ne!(
             app.status,
-            "tools error",
+            status_text::TOOLS_ERROR,
             "FR-033: `/tools {sub}` is offered by the autocomplete menu but the \
              handler rejects it: {:?}",
             last_message(&app)
@@ -138,7 +139,8 @@ async fn test_every_offered_tools_subcommand_is_handled() {
     // half of the same rule: an unoffered form must not be accepted either.
     app.execute_slash_command("/tools frobnicate").await;
     assert_eq!(
-        app.status, "tools error",
+        app.status,
+        status_text::TOOLS_ERROR,
         "FR-033: `/tools frobnicate` is not in `TOOLS_SUBS` and must be refused"
     );
 

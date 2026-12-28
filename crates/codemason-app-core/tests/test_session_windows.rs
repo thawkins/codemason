@@ -11,6 +11,7 @@ use codemason_agent::plugin::PluginCommand;
 use codemason_app_core::app::{
     self, App, PERMISSION_ANSWER_DELAY, QUESTION_COUNTDOWN_TICK, StoreProbeReport, WebsearchReport,
 };
+use codemason_app_core::status_text;
 use codemason_storage::SessionKind;
 
 use crate::term_events::KeyCode;
@@ -1073,7 +1074,7 @@ const ENDS_OF_JOBS: [EndOfJob; 11] = [
                 .push(report);
             app.poll_plugin_store_probe_result();
         },
-        "plugins: store check complete",
+        status_text::PLUGINS_CHECKED,
     ),
     (
         "ready",
@@ -1168,7 +1169,7 @@ async fn the_end_of_a_login_is_shown_in_the_window_that_started_it() {
     .await;
     assert_eq!(app.status, "main");
     let entered = app.enter_session(&ids[1]).expect("enter");
-    assert_eq!(app.status, "GitHub login failed");
+    assert_eq!(app.status, status_text::GITHUB_LOGIN_FAILED);
     app.leave_session(entered);
 }
 

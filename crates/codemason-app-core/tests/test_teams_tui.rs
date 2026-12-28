@@ -166,7 +166,7 @@ async fn test_team_show_no_name_empty_registry_message() {
 
     let _ = std::env::set_current_dir(original_dir);
 
-    if app.status == "team: show all (0)" {
+    if app.status == status_text::TEAM_SHOW_NONE {
         let text = app.session.messages.last().unwrap().text_content();
         assert!(
             text.contains("No registered teams"),

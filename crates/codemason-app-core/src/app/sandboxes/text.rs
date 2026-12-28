@@ -155,12 +155,12 @@ impl Command {
                     | Self::Stop { .. } => {}
                 }
                 let text = format!("From: /sandboxes\n\n[warn] {}", reason);
-                return (text, "sandboxes: not available".to_string());
+                return (text, crate::status_text::sandboxes("not available"));
             }
         };
         let sites = sites(access, &configured).await;
         match self {
-            Self::Open | Self::Help => (help(), "sandboxes: help".to_string()),
+            Self::Open | Self::Help => (help(), crate::status_text::sandboxes("help")),
             Self::List => list(&sites),
             Self::Stop { session } => {
                 let chosen = match resolve(&session, &sites) {
@@ -455,7 +455,10 @@ fn list(sites: &[Site]) -> Reply {
         }
     }
     text.push_str(&unlisted(sites));
-    (text, format!("sandboxes: {count} listed"))
+    (
+        text,
+        crate::status_text::sandboxes(format!("{count} listed")),
+    )
 }
 
 /// What would be deleted by `command` with `--yes`.
@@ -484,7 +487,7 @@ fn preview(form: &str, command: &str, chosen: &[Placed], sites: &[Site]) -> Repl
         }
     }
     text.push_str(&unlisted(sites));
-    (text, "sandboxes: nothing deleted".to_string())
+    (text, crate::status_text::sandboxes("nothing deleted"))
 }
 
 fn describe(row: &SandboxPanelRow) -> String {
@@ -533,7 +536,7 @@ async fn change(
     }
     let past = action.past();
     let mut text = format!("From: /sandboxes {form}\n");
-    let mut status = format!("sandboxes: {} {past}", all.done.len());
+    let mut status = crate::status_text::sandboxes(format!("{} {past}", all.done.len()));
     if !all.done.is_empty() {
         let _ = write!(text, "\n[ok] These were {past}:\n\n"); // INTENTIONAL: writing to a String cannot fail
         for name in &all.done {
@@ -579,7 +582,7 @@ fn refusal(form: &str, problem: &str, sites: &[Site]) -> Reply {
     let text = format!("From: /sandboxes {form}\n\n[warn] {problem}\n");
     (
         text + &unlisted(sites),
-        "sandboxes: nothing done".to_string(),
+        crate::status_text::sandboxes("nothing done"),
     )
 }
 

@@ -105,7 +105,7 @@ impl App {
                 self.status = crate::status_text::NEW_HELP.to_string();
             }
             Ok(_) if self.newproj_running => {
-                self.status = "[warn] /new is already running".to_string();
+                self.status = crate::status_text::NEW_RUNNING.to_string();
             }
             Ok(request) => self.run_scaffold(&request),
             Err(err) => {
