@@ -14,6 +14,10 @@
 //! A job created in the app has one session, so for [`JobSource::App`] a run
 //! is live in every folder, and also while it is suspended.
 //!
+//! The id of a config job is the same in any ASCII letter case, so its timers and
+//! runs are found whatever case it was written in when they were stored. The ids
+//! of app jobs are exact.
+//!
 //! Timestamps are RFC 3339 (UTC) strings as written by
 //! [`DateTime::to_rfc3339`], which order as text the way the times order.
 //! Depends on `rusqlite`, `chrono` and the connections of [`Storage`].
@@ -37,6 +41,20 @@ const INTERRUPTED_DETAIL: &str = "interrupted: the process running it stopped";
 /// Column list for [`run_from_row`].
 const RUN_COLUMNS: &str = "id, source, job_id, directory, trigger, started_at, ended_at, \
      outcome, backend, output_ref, session_id, detail, suspended";
+
+/// Selects the timer of the job `?1` in the folder `?2`. Versions that minded the
+/// letter case could store several: the one in this case is newer, and of others
+/// the one due last.
+const TIMER_OF_JOB: &str = "WHERE id = ?1 COLLATE NOCASE AND directory = ?2 \
+     ORDER BY id = ?1 DESC, next_due DESC LIMIT 1";
+
+/// The SQL condition that a run is of the job `?2` of `source`.
+fn job_is(source: JobSource) -> &'static str {
+    match source {
+        JobSource::App => "job_id = ?2",
+        JobSource::Config => "job_id = ?2 COLLATE NOCASE",
+    }
+}
 
 /// When one job is next due.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,9 +115,13 @@ impl Storage {
     /// and due time and clears `done` when the stored `schedule` text differs.
     /// An unchanged schedule leaves the timer as it is.
     ///
+    /// A timer stored under the id in another letter case is the one of this
+    /// job. If there are several, only the one [`Self::scheduled_timer`] finds
+    /// is kept.
+    ///
     /// # Errors
     ///
-    /// Returns an error if the write fails.
+    /// Returns an error if the transaction fails.
     pub fn set_scheduled_timer(
         &self,
         id: &str,
@@ -107,15 +129,28 @@ impl Storage {
         schedule: &str,
         next_due: DateTime<Utc>,
     ) -> Result<()> {
-        let conn = lock_conn!(self)?;
-        conn.execute(
-            "INSERT INTO scheduled_timers (id, directory, schedule, next_due) \
-             VALUES (?1, ?2, ?3, ?4) \
-             ON CONFLICT(id, directory) DO UPDATE \
-             SET schedule = excluded.schedule, next_due = excluded.next_due, done = 0 \
-             WHERE schedule <> excluded.schedule",
-            params![id, directory, schedule, next_due.to_rfc3339()],
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let next_due = next_due.to_rfc3339();
+        tx.execute(
+            &format!(
+                "DELETE FROM scheduled_timers WHERE id = ?1 COLLATE NOCASE AND directory = ?2 \
+                 AND rowid <> (SELECT rowid FROM scheduled_timers {TIMER_OF_JOB})"
+            ),
+            params![id, directory],
         )?;
+        tx.execute(
+            "UPDATE scheduled_timers SET schedule = ?3, next_due = ?4, done = 0 \
+             WHERE id = ?1 COLLATE NOCASE AND directory = ?2 AND schedule <> ?3",
+            params![id, directory, schedule, next_due],
+        )?;
+        tx.execute(
+            "INSERT INTO scheduled_timers (id, directory, schedule, next_due) \
+             SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM scheduled_timers \
+             WHERE id = ?1 COLLATE NOCASE AND directory = ?2)",
+            params![id, directory, schedule, next_due],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -128,8 +163,10 @@ impl Storage {
         let conn = lock_conn_read!(self)?;
         let timer = conn
             .query_row(
-                "SELECT id, directory, schedule, next_due, done, last_fired \
-                 FROM scheduled_timers WHERE id = ?1 AND directory = ?2",
+                &format!(
+                    "SELECT id, directory, schedule, next_due, done, last_fired \
+                     FROM scheduled_timers {TIMER_OF_JOB}"
+                ),
                 params![id, directory],
                 timer_from_row,
             )
@@ -161,7 +198,8 @@ impl Storage {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let due: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM scheduled_timers \
-             WHERE id = ?1 AND directory = ?2 AND next_due = ?3 AND schedule = ?4 \
+             WHERE id = ?1 COLLATE NOCASE AND directory = ?2 AND next_due = ?3 \
+             AND schedule = ?4 \
              AND done = 0)",
             params![
                 run.job_id,
@@ -180,7 +218,8 @@ impl Storage {
             ClaimOutcome::Started => {
                 tx.execute(
                     "UPDATE scheduled_timers SET next_due = COALESCE(?3, next_due), \
-                     done = ?3 IS NULL, last_fired = ?4 WHERE id = ?1 AND directory = ?2",
+                     done = ?3 IS NULL, last_fired = ?4 \
+                     WHERE id = ?1 COLLATE NOCASE AND directory = ?2",
                     params![
                         run.job_id,
                         claim.timer_directory,
@@ -192,7 +231,7 @@ impl Storage {
             ClaimOutcome::Skipped => {
                 tx.execute(
                     "UPDATE scheduled_timers SET next_due = COALESCE(?3, next_due) \
-                     WHERE id = ?1 AND directory = ?2",
+                     WHERE id = ?1 COLLATE NOCASE AND directory = ?2",
                     params![run.job_id, claim.timer_directory, next_due],
                 )?;
             }
@@ -220,7 +259,7 @@ impl Storage {
         let conn = lock_conn!(self)?;
         let changed = conn.execute(
             "UPDATE scheduled_timers SET next_due = COALESCE(?4, next_due), done = ?4 IS NULL \
-             WHERE id = ?1 AND directory = ?2 AND next_due = ?3 AND done = 0",
+             WHERE id = ?1 COLLATE NOCASE AND directory = ?2 AND next_due = ?3 AND done = 0",
             params![
                 id,
                 directory,
@@ -431,8 +470,7 @@ impl Storage {
         job_id: &str,
         limit: usize,
     ) -> Result<Vec<ScheduledRun>> {
-        let job = "job_id = ?2 COLLATE NOCASE";
-        self.newest_runs(job, JobSource::Config, job_id, limit)
+        self.newest_runs(job_is(JobSource::Config), JobSource::Config, job_id, limit)
     }
 
     /// The `limit` newest runs of `source` whose job id, as `?2`, meets the SQL
@@ -468,10 +506,7 @@ impl Storage {
         source: JobSource,
         job_id: &str,
     ) -> Result<Option<DateTime<Utc>>> {
-        let job = match source {
-            JobSource::App => "job_id = ?2",
-            JobSource::Config => "job_id = ?2 COLLATE NOCASE",
-        };
+        let job = job_is(source);
         let conn = lock_conn_read!(self)?;
         let mut stmt = conn.prepare_cached(&format!(
             "SELECT started_at FROM scheduled_runs WHERE source = ?1 AND {job} \
@@ -551,11 +586,14 @@ impl Storage {
     ) -> Result<usize> {
         let conn = lock_conn!(self)?;
         let keep = i64::try_from(keep).unwrap_or(i64::MAX);
+        let job = job_is(source);
         let deleted = conn.execute(
-            "DELETE FROM scheduled_runs WHERE source = ?1 AND job_id = ?2 \
-             AND ended_at IS NOT NULL AND id NOT IN \
-             (SELECT id FROM scheduled_runs WHERE source = ?1 AND job_id = ?2 \
-              ORDER BY started_at DESC, rowid DESC LIMIT ?3)",
+            &format!(
+                "DELETE FROM scheduled_runs WHERE source = ?1 AND {job} \
+                 AND ended_at IS NOT NULL AND id NOT IN \
+                 (SELECT id FROM scheduled_runs WHERE source = ?1 AND {job} \
+                  ORDER BY started_at DESC, rowid DESC LIMIT ?3)"
+            ),
             params![source.as_str(), job_id, keep],
         )?;
         Ok(deleted)
@@ -596,9 +634,12 @@ pub(super) fn record_claimed_run(
     };
     let recorded: bool = match one_shot_due {
         Some(since) => conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM scheduled_runs \
-             WHERE source = ?1 AND job_id = ?2 AND directory = ?3 \
-             AND outcome = ?4 AND started_at >= ?5)",
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM scheduled_runs \
+                 WHERE source = ?1 AND {} AND directory = ?3 \
+                 AND outcome = ?4 AND started_at >= ?5)",
+                job_is(run.source)
+            ),
             params![
                 run.source.as_str(),
                 run.job_id,
@@ -644,9 +685,12 @@ fn live_run(
         JobSource::Config => false,
     };
     conn.query_row(
-        "SELECT MIN(suspended) FROM scheduled_runs \
-         WHERE source = ?1 AND job_id = ?2 AND (?8 OR (directory = ?3 AND suspended = 0)) \
-         AND ended_at IS NULL AND trigger IN (?4, ?5) AND (owner = ?6 OR heartbeat_ms >= ?7)",
+        &format!(
+            "SELECT MIN(suspended) FROM scheduled_runs \
+             WHERE source = ?1 AND {} AND (?8 OR (directory = ?3 AND suspended = 0)) \
+             AND ended_at IS NULL AND trigger IN (?4, ?5) AND (owner = ?6 OR heartbeat_ms >= ?7)",
+            job_is(source)
+        ),
         params![
             source.as_str(),
             job_id,

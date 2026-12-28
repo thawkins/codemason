@@ -26,7 +26,9 @@ use std::sync::Arc;
 
 use super::param_schema::validate_tool_input;
 use super::{Tool, ToolContext, ToolOutput};
-use crate::scheduled::{AppJobError, NewAppJob, add_app_job, set_app_job_enabled};
+use crate::scheduled::{
+    AppJobError, NewAppJob, add_app_job, damaged_job_warning, set_app_job_enabled,
+};
 use crate::storage::Storage;
 
 /// What a job's runs do with the session they share, in words.
@@ -292,11 +294,11 @@ impl Tool for ScheduledListTool {
             .context("scheduled_list requires storage (SQLite) but none is available")?;
         let storage = Arc::clone(storage);
 
-        let rows = tokio::task::spawn_blocking(move || storage.list_app_jobs())
+        let (rows, damaged) = tokio::task::spawn_blocking(move || storage.list_readable_app_jobs())
             .await
             .context("scheduled_list storage task join error")??;
 
-        if rows.is_empty() {
+        if rows.is_empty() && damaged.is_empty() {
             return Ok(ToolOutput {
                 content: "[i]  No scheduled jobs.".to_string(),
                 metadata: Some(json!({ "count": 0 })),
@@ -324,6 +326,9 @@ impl Tool for ScheduledListTool {
                 row.next_due.to_rfc3339(),
                 prompt_preview,
             ));
+        }
+        for job in &damaged {
+            lines.push(format!("\n[warn] {}", damaged_job_warning(job)));
         }
 
         Ok(ToolOutput {

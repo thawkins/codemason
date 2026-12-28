@@ -18,7 +18,7 @@ use codemason_agent::session::processor::CachedConfig;
 use codemason_agent::storage::Storage;
 use codemason_config::{Config, ConfigJob, JobTrigger, ScheduledConfig};
 use codemason_storage::{ClaimOutcome, RunOwner, ScheduledTimer, TimerClaim};
-use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
+use codemason_types::{AppJob, JobSource, RunOutcome, RunTrigger, ScheduledRun};
 
 use scheduled_fixture::{Process, Script, config_with, definition, process, wait_until};
 
@@ -879,4 +879,81 @@ async fn a_stop_during_a_tick_starts_no_further_job() {
         !world.timer("launch", "").done,
         "the due time is still open"
     );
+}
+
+/// The id of a config job is the same in any letter case.
+#[tokio::test]
+async fn a_one_shot_does_not_run_again_in_another_letter_case() {
+    let world = World::new();
+    let schedule = once(world.start);
+    let before = world.live(world.a.path(), config_with(vec![job("Launch", &schedule)]));
+    before.engine.tick(world.start).await;
+    assert_eq!(world.ended("Launch").await.len(), 1);
+    let renamed = config_with(vec![job("launch", &schedule)]);
+
+    edit_config(&before, renamed.clone());
+    before.engine.tick(world.start + hours(1)).await;
+    let after = world.fixed(world.a.path(), renamed);
+    after.engine.tick(world.start + hours(2)).await;
+
+    assert_eq!(world.runs("launch"), []);
+    assert_eq!(status(&after, "launch").await.next_due, None);
+}
+
+#[tokio::test]
+async fn a_live_run_holds_the_job_in_another_letter_case() {
+    let world = World::with_script(Script::gated());
+    let before = world.fixed(world.a.path(), config_with(vec![job("Report", "every 1h")]));
+    before.engine.tick(world.start).await;
+    let manual = before.engine.run_manual("Report", world.a.path()).await;
+    manual.expect("run");
+
+    let after = world.fixed(world.a.path(), config_with(vec![job("report", "every 1h")]));
+    after.engine.tick(world.start + hours(1)).await;
+
+    let runs = world.runs("report");
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].outcome, Some(RunOutcome::Skipped));
+    world.script.open_gate();
+    world.ended("Report").await;
+}
+
+/// A stored job that cannot be read is told once, and the others still run.
+#[tokio::test]
+async fn a_damaged_app_job_does_not_stop_the_others() {
+    let world = World::new();
+    for id in ["broken", "tides"] {
+        let mut stored = AppJob::new(
+            id.to_string(),
+            "general".to_string(),
+            "do it".to_string(),
+            stored(world.a.path()),
+            "every 1h",
+            world.start,
+        )
+        .expect("job");
+        stored.next_due = world.start;
+        assert!(world.storage.insert_app_job(&stored).expect("insert"));
+    }
+    world
+        .storage
+        .conn_lock_for_test()
+        .expect("connection")
+        .execute_batch("UPDATE scheduled_jobs SET created_at = '?' WHERE id = 'broken'")
+        .expect("damage the row");
+    let process = world.fixed(world.a.path(), config_with(Vec::new()));
+    let warnings = Warnings::default();
+    let _collecting = warnings.collect();
+
+    process.engine.tick(world.start).await;
+    process.engine.tick(world.start).await;
+
+    let runs = world
+        .storage
+        .list_scheduled_runs(JobSource::App, "tides", 10);
+    assert_eq!(runs.expect("runs").len(), 1);
+    assert_eq!(warnings.count("`broken` cannot be read"), 1);
+    let listed = process.engine.jobs().await.expect("the list");
+    let ids: Vec<_> = listed.iter().map(ListedJob::id).collect();
+    assert_eq!(ids, ["tides"]);
 }
