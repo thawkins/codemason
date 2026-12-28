@@ -6826,9 +6826,9 @@ the user's local timezone:
 **Listing and finding** are in `codemason-agent/src/scheduled/listing.rs`. A
 `ListedJob` is a job of either source with its folder, next time, last run, state,
 backend and warnings. `find_job` finds one by its id, or by `app:<id>` or
-`config:<id>`; an id that both sources have is refused without the prefix. Config ids
-ignore ASCII case, app ids do not. `log` for a name no job has shows the runs stored
-under it.
+`config:<id>`; an id that both sources have is refused without the prefix, also when
+the app job of that id cannot be read. Config ids ignore ASCII case, app ids do not.
+`log` for a name no job has shows the runs stored under it.
 
 | Shown for a job | How |
 |-----------------|-----|

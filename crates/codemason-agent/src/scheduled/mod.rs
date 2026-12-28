@@ -1190,16 +1190,29 @@ fn new_run(job: &Job, trigger: RunTrigger, backend: String) -> ScheduledRun {
 
 /// The definition of the job that `name` means, as [`find_job`] finds it among
 /// the app jobs of `storage` and the jobs of `config`.
+///
+/// An app job that cannot be read keeps its id: that never means a config job.
 fn find_definition_in(
     storage: &Storage,
     config: ScheduledConfig,
     name: &str,
 ) -> Result<JobDefinition, StartError> {
-    let (app_jobs, _) = storage.list_readable_app_jobs()?;
+    let (app_jobs, damaged) = storage.list_readable_app_jobs()?;
+    let is_damaged = |id: &str| damaged.iter().any(|job| job.id == id);
+    if let Some((JobSource::App, id)) = listing::split_name(name)
+        && is_damaged(id)
+    {
+        return Err(NameError::Unknown(name.to_string()).into());
+    }
     let app_jobs = app_jobs.into_iter().map(JobDefinition::App);
     let config_jobs = config.jobs.into_iter().map(JobDefinition::Config);
     let jobs: Vec<_> = app_jobs.chain(config_jobs).collect();
-    Ok(listing::find_named(&jobs, |job| job, name)?.clone())
+    let found = listing::find_named(&jobs, |job| job, name)?;
+    // Not after `config:`, which is no part of the id.
+    if found.source() == JobSource::Config && found.has_id(name) && is_damaged(name) {
+        return Err(NameError::Shared(name.to_string()).into());
+    }
+    Ok(found.clone())
 }
 
 /// The job `id` of `config`. The first of several jobs with one id counts, so

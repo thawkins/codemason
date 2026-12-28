@@ -846,6 +846,54 @@ async fn a_job_of_either_source_runs_by_name() {
     assert_eq!(refused.to_string(), "`hook` is off in the config");
 }
 
+/// A name that means a damaged app job never starts or shows a config job.
+#[tokio::test]
+async fn a_damaged_app_job_keeps_its_name() {
+    let world = World::new();
+    for id in ["nightly", "tides"] {
+        world.add(id, "every 1h");
+    }
+    world
+        .storage
+        .conn_lock_for_test()
+        .expect("connection")
+        .execute_batch("UPDATE scheduled_jobs SET next_due = 'never'")
+        .expect("damage the rows");
+    let process = world.process(vec![definition("nightly"), definition("app:tides")]);
+    for (id, source, job, seconds) in [
+        ("app", JobSource::App, "nightly", 30),
+        ("config", JobSource::Config, "nightly", 20),
+        ("app-tides", JobSource::App, "tides", 10),
+        ("config-tides", JobSource::Config, "app:tides", 5),
+    ] {
+        world.record(id, source, job, world.a.path(), seconds);
+        world.finish(id);
+    }
+    let start = |name: &'static str| process.engine.run_by_name(name, world.b.path());
+    let read = |name: &str| {
+        let runs = process.engine.read_runs(&world.storage, Some(name), 10);
+        runs.map(|runs| run_ids(&runs).join(" "))
+    };
+
+    let shared = |e| matches!(e, StartError::Name(NameError::Shared(name)) if name == "nightly");
+    assert!(shared(start("nightly").await.expect_err("two have the id")));
+    assert!(shared(read("nightly").expect_err("two have the id")));
+    for name in ["app:nightly", "app:tides"] {
+        let refused = start(name).await.expect_err("it cannot be read");
+        assert!(
+            matches!(&refused, StartError::Name(NameError::Unknown(of)) if of == name),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(read("app:nightly").expect("runs"), "app");
+    assert_eq!(read("app:tides").expect("runs"), "app-tides");
+    assert_eq!(read("config:nightly").expect("runs"), "config");
+    let run = start("config:nightly").await.expect("run");
+    assert_eq!((run.source, &*run.job_id), (JobSource::Config, "nightly"));
+    let run = start("config:app:tides").await.expect("run");
+    assert_eq!((run.source, &*run.job_id), (JobSource::Config, "app:tides"));
+}
+
 /// A handler whose work succeeds at once.
 struct Instant;
 

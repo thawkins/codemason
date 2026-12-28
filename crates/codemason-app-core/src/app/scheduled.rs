@@ -148,8 +148,13 @@ impl App {
     /// Returns a message when `name` does not lead to one job or the read
     /// fails.
     pub(super) fn scheduled_job(&self, name: &str) -> Result<ListedJob, String> {
+        let name = name.trim();
+        // The list leaves out a job that cannot be read, whose id still counts.
+        self.job_engine
+            .find_definition(&self.storage, name)
+            .map_err(|e| start_refusal(&e, "failed to read the scheduled jobs"))?;
         let jobs = self.scheduled_jobs()?;
-        let job = find_job(&jobs, name.trim()).map_err(|e| e.to_string())?;
+        let job = find_job(&jobs, name).map_err(|e| e.to_string())?;
         Ok(job.clone())
     }
 
