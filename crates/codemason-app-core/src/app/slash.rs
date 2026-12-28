@@ -1407,7 +1407,7 @@ impl App {
                     "From: /osinfo\n\nUnknown subcommand. \
                      Usage: `/osinfo show [--no-probe]|help`",
                 );
-                self.status = "osinfo: usage".to_string();
+                self.status = crate::status_text::OSINFO_USAGE.to_string();
             }
         }
     }
@@ -1452,7 +1452,7 @@ impl App {
              - `/osinfo help` - show this page (also `/osinfo --help` and \
              `/osinfo -h`).",
         );
-        self.status = "osinfo: help".to_string();
+        self.status = crate::status_text::OSINFO_HELP.to_string();
     }
 
     /// Render the `/osinfo show` host report (spec `osinfo` FR-016, FR-018).
@@ -1785,7 +1785,7 @@ impl App {
                     self.append_assistant_text(
                         "From: /alog on\n\n\u{2705} Activity logging enabled.",
                     );
-                    self.status = "alog: on".to_string();
+                    self.status = crate::status_text::ALOG_ON.to_string();
                 }
                 Err(e) => {
                     self.append_assistant_text(&format!(
@@ -1799,7 +1799,7 @@ impl App {
                     self.append_assistant_text(
                         "From: /alog off\n\n\u{2705} Activity logging disabled.",
                     );
-                    self.status = "alog: off".to_string();
+                    self.status = crate::status_text::ALOG_OFF.to_string();
                 }
                 Err(e) => {
                     self.append_assistant_text(&format!(
@@ -1854,7 +1854,7 @@ impl App {
                      | `/gcf help` | Show this help (bare `/gcf` does the same) |\n\n\
                      The state persists in the config file across restarts.",
                 );
-                self.status = "gcf: help".to_string();
+                self.status = crate::status_text::GCF_HELP.to_string();
             }
             "on" | "off" => {
                 let enable = sub == "on";
@@ -1868,7 +1868,7 @@ impl App {
                              results {} (persisted to the config file).",
                             if enable { "enabled" } else { "disabled" }
                         ));
-                        self.status = format!("gcf: {sub}");
+                        self.status = crate::status_text::gcf_switched(&sub);
                     }
                     Err(e) => {
                         // FR-002: the in-memory toggle state still applies to
@@ -1908,14 +1908,14 @@ impl App {
                      Source: {source}",
                     if effective { "on" } else { "off" }
                 ));
-                self.status = "gcf: show".to_string();
+                self.status = crate::status_text::GCF_SHOW.to_string();
             }
             _ => {
                 self.append_assistant_text(
                     "From: /gcf\n\nUnknown subcommand. \
                      Usage: `/gcf on|off|show|help`",
                 );
-                self.status = "gcf: usage".to_string();
+                self.status = crate::status_text::GCF_USAGE.to_string();
             }
         }
     }
@@ -2059,12 +2059,12 @@ impl App {
                     )
                 };
                 self.append_assistant_text(&output);
-                self.status = "status: history shown".to_string();
+                self.status = crate::status_text::STATUS_HISTORY_SHOWN.to_string();
             }
             "clear" => {
                 self.status_history.clear();
                 self.append_assistant_text("From: /status clear\n\nStatus history cleared.");
-                self.status = "status: history cleared".to_string();
+                self.status = crate::status_text::STATUS_HISTORY_CLEARED.to_string();
             }
             other => {
                 self.append_assistant_text(&format!(
@@ -2109,7 +2109,7 @@ impl App {
                      Missing keys fall back to the compiled English text (FR-027).",
                     if effective { "on" } else { "off" }
                 ));
-                self.status = "i18n: status".to_string();
+                self.status = crate::status_text::I18N_STATUS.to_string();
             }
             "on" => self.apply_i18n(Some(true), None),
             "off" => self.apply_i18n(Some(false), None),
@@ -2137,7 +2137,7 @@ impl App {
                     lines.push_str("  (none installed; English is always available)\n");
                 }
                 self.append_assistant_text(&lines);
-                self.status = format!("i18n: {found} catalog(s)");
+                self.status = crate::status_text::i18n_catalogs(found);
             }
             "help" | "--help" | "-h" => {
                 self.append_assistant_text(
@@ -2159,7 +2159,7 @@ impl App {
                      With no `i18n` section, a non-English ambient `LANG` with an\n\
                      installed catalog enables translation automatically.",
                 );
-                self.status = "i18n: help".to_string();
+                self.status = crate::status_text::I18N_HELP.to_string();
             }
             other => {
                 // Any other token is treated as a locale tag (`/i18n fr`,
@@ -2193,7 +2193,7 @@ impl App {
                     if target_enabled { "enabled" } else { "disabled" },
                     codemason_config::i18n::catalog_loaded()
                 ));
-                self.status = format!("i18n: {}", if target_enabled { "on" } else { "off" });
+                self.status = crate::status_text::i18n_state(target_enabled);
             }
             Err(e) => {
                 self.append_assistant_text(&format!(
@@ -2282,7 +2282,7 @@ impl App {
                      \u{2714} Deleted run `{}` \u{2014} {} event(s) removed.",
                     rid, count,
                 ));
-                self.status = "alog: deleted".to_string();
+                self.status = crate::status_text::ALOG_DELETED.to_string();
             }
             Err(msg) => {
                 self.append_assistant_text(&msg);
@@ -2370,7 +2370,7 @@ impl App {
                     count,
                     path,
                 ));
-                self.status = "alog: exported".to_string();
+                self.status = crate::status_text::ALOG_EXPORTED.to_string();
             }
             Err(msg) => {
                 self.append_assistant_text(&msg);
@@ -2599,7 +2599,7 @@ impl App {
             Arc::new(forced)
         };
 
-        self.status = "[wait] prompt".to_string();
+        self.status = crate::status_text::PROMPT_RENDERING.to_string();
         // FR-014 non-blocking execution: the context reads and assembly run on
         // a blocking thread (tokio::task::block_in_place, the /toolchain
         // pattern); collect_prompt_context is async (cached), so the blocking
@@ -2707,11 +2707,11 @@ impl App {
         // FR-009: the status line names the tool-free case explicitly instead
         // of reporting a zero count.
         let mode_label = if subagent_mode { "subagent" } else { "primary" };
-        self.status = if tool_free {
-            format!("prompt: {} ({mode_label}, no tools)", agent.name)
-        } else {
-            format!("prompt: {} ({mode_label}, {tool_count} tools)", agent.name)
-        };
+        self.status = crate::status_text::prompt_shown(
+            &agent.name,
+            mode_label,
+            (!tool_free).then_some(tool_count),
+        );
     }
 
     /// Handle the `/toolchain` slash command (language toolchain report).
@@ -3157,7 +3157,7 @@ impl App {
                 "From: /editlog show\n\nNo edit-log entries found in {}.",
                 log_dir.display()
             ));
-            self.status = "editlog: empty".to_string();
+            self.status = crate::status_text::EDITLOG_EMPTY.to_string();
             return;
         }
 
@@ -3196,7 +3196,7 @@ impl App {
         }
 
         self.append_assistant_text(&output);
-        self.status = "editlog: shown".to_string();
+        self.status = crate::status_text::EDITLOG_SHOWN.to_string();
     }
 
     /// Render an analysis of failed `old_str` values into the assistant output.
@@ -3219,7 +3219,7 @@ impl App {
                 "From: /editlog analyse\n\nNo failed edit-log entries found in {}.",
                 log_dir.display()
             ));
-            self.status = "editlog: no failures".to_string();
+            self.status = crate::status_text::EDITLOG_NO_FAILURES.to_string();
             return;
         }
 
@@ -3299,7 +3299,7 @@ impl App {
         }
 
         self.append_assistant_text(&output);
-        self.status = "editlog: analysed".to_string();
+        self.status = crate::status_text::EDITLOG_ANALYSED.to_string();
     }
 
     /// Entry point for all slash commands. Logs invocation, records the raw
@@ -3682,7 +3682,7 @@ impl App {
                 if let Some(report) = crate::app::plugin::handle_plugins_command(self, args) {
                     self.append_assistant_text(&report);
                 }
-                self.status = "plugins".to_string();
+                self.status = crate::status_text::PLUGINS.to_string();
             }
 
             // -- /connectors ----------------------------------------------
@@ -3693,7 +3693,7 @@ impl App {
             "connectors" => {
                 let report = crate::app::connector::handle_connectors_command(self, args).await;
                 self.append_assistant_text(&report);
-                self.status = "connectors".to_string();
+                self.status = crate::status_text::CONNECTORS.to_string();
             }
 
             // -- /new ----------------------------------------------------
@@ -3755,7 +3755,7 @@ impl App {
                     // (it auto-expires back to "ready"), which made a typo'd
                     // slash command look like a silently swallowed prompt.
                     // Surface the rejection in the message window too.
-                    self.status = format!("Unknown command: /{}", cmd);
+                    self.status = crate::status_text::unknown_command(cmd);
                     self.append_assistant_text(&format!(
                         "From: /{cmd}\n\n\u{26a0} Unknown command: `/{cmd}`. \
                          Type `/help` for the command list.",
@@ -3803,7 +3803,7 @@ impl App {
             self.append_assistant_text(
                         "From: /agent help\n\n## /agent \u{2014} Agent selection\n\n| Subcommand | Description |\n|---|---|\n| `/agent` | Open the interactive agent picker |\n| `/agent <name>` | Switch directly to a named agent (e.g. `coder`, `general`, `architect`) |\n| `/agent help` | Show this help |\n\nUse `/agents` to list every available agent with descriptions.",
                     );
-            self.status = "agent: help".to_string();
+            self.status = crate::status_text::AGENT_HELP.to_string();
             return std::ops::ControlFlow::Break(());
         }
         if args.is_empty() {
@@ -3833,11 +3833,7 @@ impl App {
                     .iter()
                     .map(|a| a.name.as_str())
                     .collect();
-                self.status = format!(
-                    "Unknown agent '{}'. Available: {}",
-                    args,
-                    available.join(", ")
-                );
+                self.status = crate::status_text::unknown_agent(args, &available.join(", "));
                 self.push_log_no_agent(LogLevel::Warn, format!("Unknown agent: {}", args));
             }
         }
@@ -4383,7 +4379,7 @@ impl App {
                     LogLevel::Info,
                     format!("config save: wrote backup to {}", path.display()),
                 );
-                self.status = "config: saved".to_string();
+                self.status = crate::status_text::CONFIG_SAVED.to_string();
             }
             Err(e) => {
                 self.append_assistant_text(&format!(
@@ -4391,7 +4387,7 @@ impl App {
                              {e}\n\nNo changes were made."
                 ));
                 self.push_log_no_agent(LogLevel::Error, format!("config save: error: {e}"));
-                self.status = "config: save error".to_string();
+                self.status = crate::status_text::CONFIG_SAVE_ERROR.to_string();
             }
         }
     }
@@ -4486,7 +4482,7 @@ impl App {
                     saves_dir.display()
                 ),
             );
-            self.status = "config: list".to_string();
+            self.status = crate::status_text::CONFIG_LIST.to_string();
         }
         std::ops::ControlFlow::Continue(())
     }
@@ -4522,7 +4518,7 @@ impl App {
                             LogLevel::Error,
                             "init config: no config dir".to_string(),
                         );
-                        self.status = "init config: error".to_string();
+                        self.status = crate::status_text::INIT_CONFIG_ERROR.to_string();
                         return std::ops::ControlFlow::Break(());
                     }
                 };
@@ -4561,7 +4557,7 @@ impl App {
                             LogLevel::Error,
                             format!("init config: serialise error: {e}"),
                         );
-                        self.status = "init config: error".to_string();
+                        self.status = crate::status_text::INIT_CONFIG_ERROR.to_string();
                         return std::ops::ControlFlow::Break(());
                     }
                 };
@@ -4577,7 +4573,7 @@ impl App {
                         LogLevel::Error,
                         format!("init config: create dir error: {}", e),
                     );
-                    self.status = "init config: error".to_string();
+                    self.status = crate::status_text::INIT_CONFIG_ERROR.to_string();
                     return std::ops::ControlFlow::Break(());
                 }
 
@@ -4598,7 +4594,7 @@ impl App {
                         LogLevel::Error,
                         format!("init config: write error: {}", e),
                     );
-                    self.status = "init config: error".to_string();
+                    self.status = crate::status_text::INIT_CONFIG_ERROR.to_string();
                     return std::ops::ControlFlow::Break(());
                 }
 
@@ -4662,7 +4658,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
                 let flag = Arc::new(AtomicBool::new(false));
                 self.session.cancel_flag = Some(flag.clone());
                 self.session.is_processing = true;
-                self.status = "init: analysing project...".to_string();
+                self.status = crate::status_text::INIT_ANALYSING.to_string();
 
                 let event_bus = self.event_bus.clone();
                 tokio::spawn(async move {
@@ -4696,10 +4692,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
     /// Run the `/browse_refresh` slash command.
     fn slash_browse_refresh(&mut self) {
         self.refresh_project_files_cache();
-        self.status = format!(
-            "browse index refreshed ({})",
-            self.project_files_cache_count
-        );
+        self.status = crate::status_text::browse_refreshed(self.project_files_cache_count);
         self.push_log_no_agent(
             LogLevel::Info,
             format!(
@@ -4734,7 +4727,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
             && let Some(flag) = &self.active_bench_cancel
         {
             flag.store(true, Ordering::Relaxed);
-            self.status = "[wait] bench: cancellation requested".to_string();
+            self.status = crate::status_text::BENCH_CANCELLING.to_string();
             self.push_log_no_agent(
                 LogLevel::Info,
                 format!("Benchmark cancellation requested for {}", args),
@@ -4856,7 +4849,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
             }
             Ok(codemason_bench::BenchCommand::Show) => {
                 self.append_assistant_text(&self.render_bench_show());
-                self.status = "bench show".to_string();
+                self.status = crate::status_text::BENCH_SHOW.to_string();
             }
             Ok(codemason_bench::BenchCommand::Status) => {
                 self.append_assistant_text(&self.render_bench_status());
@@ -4869,12 +4862,12 @@ Be concise but comprehensive. This will be injected into future agent sessions a
             Ok(codemason_bench::BenchCommand::Cancel) => {
                 if let Some(flag) = &self.active_bench_cancel {
                     flag.store(true, Ordering::Relaxed);
-                    self.status = "[wait] bench: cancellation requested".to_string();
+                    self.status = crate::status_text::BENCH_CANCELLING.to_string();
                     self.append_assistant_text(
                             "From: /bench cancel\nCancellation requested for the active benchmark run.\n\nUse `/bench status` to watch it shut down.",
                         );
                 } else {
-                    self.status = "No active benchmark run".to_string();
+                    self.status = crate::status_text::NO_BENCH_RUN.to_string();
                     self.append_assistant_text("From: /bench cancel\nNo active benchmark run.");
                 }
             }
@@ -4971,7 +4964,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
         };
         self.append_assistant_text(&output);
 
-        self.status = "cost summary".to_string();
+        self.status = crate::status_text::COST_SUMMARY.to_string();
         std::ops::ControlFlow::Continue(())
     }
 
@@ -5113,7 +5106,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
         }
         self.append_assistant_text(&help_lines);
 
-        self.status = "help".to_string();
+        self.status = crate::status_text::HELP.to_string();
     }
 
     /// Run the `/log` slash command.
@@ -5155,19 +5148,44 @@ Be concise but comprehensive. This will be injected into future agent sessions a
                 let target = args.split_whitespace().nth(1).unwrap_or("").to_lowercase();
                 match target.as_str() {
                     "subagents" => {
-                        clear_log_subdir(self, "log", "subagents", "log: subagents cleared");
+                        clear_log_subdir(
+                            self,
+                            "log",
+                            "subagents",
+                            &crate::status_text::log_cleared("subagents"),
+                        );
                     }
                     "panics" => {
-                        clear_log_subdir(self, "log", "panics", "log: panics cleared");
+                        clear_log_subdir(
+                            self,
+                            "log",
+                            "panics",
+                            &crate::status_text::log_cleared("panics"),
+                        );
                     }
                     "research" => {
-                        clear_log_subdir(self, "log", "research", "log: research cleared");
+                        clear_log_subdir(
+                            self,
+                            "log",
+                            "research",
+                            &crate::status_text::log_cleared("research"),
+                        );
                     }
                     "editlog" => {
-                        clear_log_subdir(self, "log", "editlog", "log: editlog cleared");
+                        clear_log_subdir(
+                            self,
+                            "log",
+                            "editlog",
+                            &crate::status_text::log_cleared("editlog"),
+                        );
                     }
                     "logwindow" => {
-                        clear_log_subdir(self, "log", "logwindow", "log: logwindow cleared");
+                        clear_log_subdir(
+                            self,
+                            "log",
+                            "logwindow",
+                            &crate::status_text::log_cleared("logwindow"),
+                        );
                     }
                     _ => {
                         self.append_assistant_text(
@@ -5175,7 +5193,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
 
 Usage: `/log clear subagents|panics|research|editlog|logwindow`",
                         );
-                        self.status = "log: clear usage".to_string();
+                        self.status = crate::status_text::LOG_CLEAR_USAGE.to_string();
                     }
                 }
             }
@@ -5235,28 +5253,28 @@ Manage the session task list (stored in codemason's task service).
 
 Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                     self.append_assistant_text(help);
-                    self.status = "task help".to_string();
+                    self.status = crate::status_text::TASK_HELP.to_string();
                 }
                 "add" | "create" => {
                     self.append_assistant_text(
                         "From: /task add\nUse the `TaskCreate` tool to add a task. \
                                  Example: TaskCreate with `subject` and `description`.\n",
                     );
-                    self.status = "Use agent tool: TaskCreate".to_string();
+                    self.status = crate::status_text::TASK_USE_CREATE.to_string();
                 }
                 "update" => {
                     self.append_assistant_text(
                         "From: /task update\nUse the `TaskUpdate` tool to update a task. \
                                  Example: TaskUpdate with `task_id` and `status`.\n",
                     );
-                    self.status = "Use agent tool: TaskUpdate".to_string();
+                    self.status = crate::status_text::TASK_USE_UPDATE.to_string();
                 }
                 "get" => {
                     self.append_assistant_text(
                         "From: /task get\nUse the `TaskGet` tool to inspect a task. \
                                  Example: TaskGet with `task_id`.\n",
                     );
-                    self.status = "Use agent tool: TaskGet".to_string();
+                    self.status = crate::status_text::TASK_USE_GET.to_string();
                 }
                 _ => {
                     let help = "\
@@ -5278,7 +5296,7 @@ Manage the session task list (stored in codemason's task service).
 
 Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                     self.append_assistant_text(help);
-                    self.status = "task help".to_string();
+                    self.status = crate::status_text::TASK_HELP.to_string();
                 }
             }
         }
@@ -5301,7 +5319,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                 model_ref
             ));
 
-            self.status = "llm stats unavailable".to_string();
+            self.status = crate::status_text::LLM_STATS_UNAVAILABLE.to_string();
             return std::ops::ControlFlow::Break(());
         };
 
@@ -5320,7 +5338,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
         );
         self.append_assistant_text(&output);
 
-        self.status = "llm stats".to_string();
+        self.status = crate::status_text::LLM_STATS.to_string();
         std::ops::ControlFlow::Continue(())
     }
 
@@ -5482,7 +5500,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
         };
 
         if supported.is_empty() && level != ThinkingLevel::Off {
-            self.status = "[warn] Active model does not support configurable thinking".to_string();
+            self.status = crate::status_text::THINKING_UNSUPPORTED.to_string();
             return std::ops::ControlFlow::Break(());
         }
         if !supported.is_empty() && !supported.contains(&level) {
@@ -5494,7 +5512,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
         }
 
         self.persist_selected_thinking_level(level);
-        self.status = format!("thinking: {}", Self::thinking_level_display(level));
+        self.status = crate::status_text::thinking_set(Self::thinking_level_display(level));
         std::ops::ControlFlow::Continue(())
     }
 
@@ -5689,7 +5707,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
 
         self.append_assistant_text(&report);
 
-        self.status = "reload".to_string();
+        self.status = crate::status_text::RELOAD.to_string();
         // Reload bash lists alongside other config
         codemason_agent::bash_lists::load_from_config();
         // Reload directory lists alongside other config
@@ -5781,7 +5799,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
             self.append_assistant_text(
                         "From: /system help\n\n## /system \u{2014} System prompt override\n\n| Subcommand | Description |\n|---|---|\n| `/system` | Show the current agent system prompt |\n| `/system <prompt>` | Override the active agent's system prompt for this session |\n| `/system help` | Show this help |",
                     );
-            self.status = "system: help".to_string();
+            self.status = crate::status_text::SYSTEM_HELP.to_string();
             return std::ops::ControlFlow::Break(());
         }
         if args.is_empty() {
@@ -5791,11 +5809,11 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                     "From: /system\nCurrent system prompt:\n{prompt}"
                 ));
             } else {
-                self.status = "No system prompt set".to_string();
+                self.status = crate::status_text::NO_SYSTEM_PROMPT.to_string();
             }
         } else {
             self.session.agent_info.prompt = Some(Arc::from(args.to_string()));
-            self.status = "system prompt updated".to_string();
+            self.status = crate::status_text::SYSTEM_PROMPT_UPDATED.to_string();
             self.push_log_no_agent(
                 LogLevel::Info,
                 format!("System prompt set ({} chars)", args.len()),
@@ -6163,13 +6181,13 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                 self.append_assistant_text(
                             "From: /mcp help\n\n## /mcp \u{2014} Model Context Protocol servers\n\n| Subcommand | Description |\n|---|---|\n| `/mcp` | Show all registered servers, their enabled state and their tools |\n| `/mcp config` | Show where codemason looks for MCP definitions, counts per location, and servers found |\n| `/mcp discover` | Scan the environment for known MCP servers and open the discover dialog |\n| `/mcp connect <id>` | Enable a server and connect it now (no restart needed) |\n| `/mcp disconnect <id>` | Disable a server and disconnect it now; the choice persists globally |\n| `/mcp remove <id>` | Disconnect a configured server and delete its `codemason.json` entry |\n| `/mcp help` | Show this help |\n\nEnabled state is stored globally in `<state dir>/mcp_state.json`, so a server\ndisabled here stays disabled in every project. A newly added server is enabled\nby default.\n\nBridged servers are refused by `/mcp remove`: a server whose definition lives in\nthe `mcpServers` section of an installed plugin, or in a connector's manifest,\nis removed with `/plugins remove <id>` or `/connectors remove <id>` instead.",
                         );
-                self.status = "mcp: help".to_string();
+                self.status = crate::status_text::MCP_HELP.to_string();
                 return std::ops::ControlFlow::Break(());
             }
             "config" => {
                 let locations = McpClient::discover_locations().await;
                 self.append_assistant_text(&render_mcp_config(&locations));
-                self.status = "mcp: config".to_string();
+                self.status = crate::status_text::MCP_CONFIG.to_string();
                 return std::ops::ControlFlow::Break(());
             }
             "discover" => {
@@ -6230,7 +6248,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                     let report = self.set_mcp_server_enabled(id, sub == "connect").await;
                     self.append_assistant_text(&report);
                 } else {
-                    self.status = format!("Usage: /mcp {sub} <id>");
+                    self.status = crate::status_text::mcp_server_usage(sub);
                 }
 
                 return std::ops::ControlFlow::Break(());
@@ -6374,7 +6392,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
             }
         }
 
-        self.status = "mcp".to_string();
+        self.status = crate::status_text::MCP.to_string();
         std::ops::ControlFlow::Continue(())
     }
 
@@ -7087,7 +7105,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                         }
                         self.append_assistant_text(&output);
 
-                        self.status = format!("YOLO mode {label}");
+                        self.status = crate::status_text::yolo_state(new_state);
                         self.push_log_no_agent(
                             if new_state {
                                 LogLevel::Warn
@@ -7098,7 +7116,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                         );
                     }
                     Err(e) => {
-                        self.status = format!("[warn] failed to persist YOLO mode: {e}");
+                        self.status = crate::status_text::yolo_persist_failed(&e);
                         self.append_assistant_text(&format!(
                             "From: /yolo\n[warn] Failed to persist YOLO mode: {e}\n"
                         ));
@@ -7115,14 +7133,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                     "From: /yolo status\n\nYOLO mode: **{}**",
                     if enabled { "enabled" } else { "disabled" }
                 ));
-                self.status = format!(
-                    "YOLO mode {}",
-                    if enabled {
-                        "ENABLED [warn]"
-                    } else {
-                        "disabled"
-                    }
-                );
+                self.status = crate::status_text::yolo_state(enabled);
             }
             _ => {
                 let help = "From: /yolo help\n\n## /yolo \u{2014} YOLO mode toggle\n\n\
@@ -7141,7 +7152,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                         "From: /yolo\n\nUnknown subcommand `{sub}`. \
                                  Usage: `/yolo [on|off|status|help]`"
                     ));
-                    self.status = "yolo: usage".to_string();
+                    self.status = crate::status_text::YOLO_USAGE.to_string();
                 }
             }
         }
@@ -7161,7 +7172,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                 "undo help",
                 "## /undo - Remove the last turn\n\n| Subcommand | Description |\n|---|---|\n| `/undo` | Remove the last user message and everything after it from the conversation, and restore the files that turn changed when a snapshot exists; `/redo` puts both back |\n| `/undo help` | Show this help |",
             ));
-            self.status = "undo: help".to_string();
+            self.status = crate::status_text::UNDO_HELP.to_string();
             return std::ops::ControlFlow::Break(());
         }
         self.handle_undo().await;
@@ -7194,7 +7205,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
             self.append_assistant_text(
                         "From: /name help\n\n## /name \u{2014} Session display name\n\n| Subcommand | Description |\n|---|---|\n| `/name <display-name>` | Set a human-readable name for the active session (persists in session metadata) |\n| `/name` | Clear the session name |\n| `/name help` | Show this help |",
                     );
-            self.status = "name: help".to_string();
+            self.status = crate::status_text::NAME_HELP.to_string();
             return std::ops::ControlFlow::Break(());
         }
         if self.session.session_id.is_none() {
@@ -8362,7 +8373,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.status = crate::status_text::WEBSEARCH_HELP.to_string();
             }
             "test" => {
-                self.status = "websearch: testing engines...".to_string();
+                self.status = crate::status_text::WEBSEARCH_TESTING.to_string();
                 self.append_assistant_text("Starting Websearch test...\n");
                 // Run the live engine probe off the UI thread: the
                 // acknowledgement above must render before the network
@@ -8388,7 +8399,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     self.status = crate::status_text::WEBSEARCH_NEEDS_QUERY.to_string();
                     return std::ops::ControlFlow::Break(());
                 };
-                self.status = "websearch: searching...".to_string();
+                self.status = crate::status_text::WEBSEARCH_SEARCHING.to_string();
                 self.append_assistant_text(&format!("Starting web search for \"{query}\"...\n"));
                 // Same off-UI-thread pattern as the `test` arm above:
                 // queue the rendered report on
@@ -8779,7 +8790,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             Ok(()) => {}
             Err(reason) => {
                 self.append_assistant_text(&format!("\u{274c} Graph lang build failed: {reason}"));
-                self.status = "codeindex: graph lang failed".to_string();
+                self.status = crate::status_text::CODEINDEX_GRAPH_LANG_FAILED.to_string();
             }
         }
     }
@@ -8868,7 +8879,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(&format!(
                     "[warn] Symbol `{symbol}` not found in the index."
                 ));
-                self.status = "codeindex: explain (not found)".to_string();
+                self.status = crate::status_text::CODEINDEX_EXPLAIN_NOT_FOUND.to_string();
             }
             Err(e) => {
                 self.append_assistant_text(&format!("[err] Explain query failed: {e}"));
@@ -8920,7 +8931,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(&format!(
                     "[warn] No path found between `{from}` and `{to}`."
                 ));
-                self.status = "codeindex: path (no path)".to_string();
+                self.status = crate::status_text::CODEINDEX_PATH_NONE.to_string();
             }
             Err(e) => {
                 self.append_assistant_text(&format!("[err] Path query failed: {e}"));
@@ -9027,7 +9038,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(&format!(
                     "\u{274c} Failed to generate graphify skill: {e}",
                 ));
-                self.status = "codeindex: skillgen failed".to_string();
+                self.status = crate::status_text::CODEINDEX_SKILLGEN_FAILED.to_string();
             }
         }
     }
@@ -9131,7 +9142,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(&format!(
                     "[warn] **Code index:** enabled in memory, but saving config failed: {e}",
                 ));
-                self.status = "codeindex: on (unsaved)".to_string();
+                self.status = crate::status_text::CODEINDEX_ON_UNSAVED.to_string();
                 self.push_log_no_agent(
                     LogLevel::Warn,
                     format!("codeindex enable save failed: {}", e),
@@ -9189,7 +9200,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(&format!(
                     "[warn] **Code index:** disabled in memory, but saving config failed: {e}",
                 ));
-                self.status = "codeindex: off (unsaved)".to_string();
+                self.status = crate::status_text::CODEINDEX_OFF_UNSAVED.to_string();
                 self.push_log_no_agent(
                     LogLevel::Warn,
                     format!("codeindex disable save failed: {}", e),
@@ -9458,7 +9469,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                                                                        - `[simple]`, `[complex]`, etc.\n\
                                                                        - `simple mode:`, `deep mode:`, etc.",
                                                                   );
-                self.status = "router: help".to_string();
+                self.status = crate::status_text::ROUTER_HELP.to_string();
             }
             "reload" => self.router_reload(),
             "on" => {
@@ -9540,7 +9551,8 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                                                         path.display()
                                                     ),
                                                 );
-                                                self.status = "router: reloaded".to_string();
+                                                self.status =
+                                                    crate::status_text::ROUTER_RELOADED.to_string();
                                             }
                                             Err(e) => {
                                                 self.append_assistant_text(&format!(
@@ -9548,7 +9560,8 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                                                                                                                                                                       e
                                                                                                                                                                   ));
                                                 self.status =
-                                                    "router: reload parse error".to_string();
+                                                    crate::status_text::ROUTER_RELOAD_PARSE_ERROR
+                                                        .to_string();
                                             }
                                         }
                                     }
@@ -9567,7 +9580,8 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                                     "From: /router\n[warn] Failed to parse codemason.json: {}",
                                     e
                                 ));
-                                self.status = "router: reload parse error".to_string();
+                                self.status =
+                                    crate::status_text::ROUTER_RELOAD_PARSE_ERROR.to_string();
                             }
                         }
                     }
@@ -9577,7 +9591,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                             path.display(),
                             e
                         ));
-                        self.status = "router: reload read error".to_string();
+                        self.status = crate::status_text::ROUTER_RELOAD_READ_ERROR.to_string();
                     }
                 }
             }
@@ -9585,7 +9599,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(
                                                                                                                                       "From: /router\n[warn] No codemason.json found. Create `.codemason/codemason.json` with a `provider.router` section.",
                                                                                                                                   );
-                self.status = "router: reload failed".to_string();
+                self.status = crate::status_text::ROUTER_RELOAD_FAILED.to_string();
             }
         }
     }
@@ -9689,7 +9703,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                                                                   "From: /router\n[warn] Per-dimension weight override is not yet supported. \
                                                                    Configure `provider.router.weights` in `codemason.json`.",
                                                               );
-            self.status = "router: weights not supported".to_string();
+            self.status = crate::status_text::ROUTER_WEIGHTS_UNSUPPORTED.to_string();
         }
     }
 
@@ -9726,7 +9740,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                                                                   "From: /router\n[warn] Boundary override is not yet supported. \
                                                                    Configure `provider.router.boundaries` in `codemason.json`.",
                                                               );
-            self.status = "router: boundaries not supported".to_string();
+            self.status = crate::status_text::ROUTER_BOUNDARIES_UNSUPPORTED.to_string();
         }
     }
 
@@ -10297,7 +10311,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         }
 
         self.append_assistant_text(&output);
-        self.status = from_cmd.to_string();
+        self.status = crate::status_text::skills_listed(from_cmd);
     }
 
     /// Render a list of session tasks into the chat transcript.
@@ -10340,7 +10354,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     }
                 }
                 self.append_assistant_text(&output);
-                self.status = format!("{} task(s)", tasks.len());
+                self.status = crate::status_text::tasks_listed(tasks.len());
             }
             Err(e) => {
                 self.status = format!("Failed to read tasks: {}", e);
@@ -10385,7 +10399,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(&format!(
                     "From: /triggers\n[warn] Unknown sub-command '{sub}'. Use `/triggers help` for usage."
                 ));
-                self.status = "triggers: unknown".to_string();
+                self.status = crate::status_text::TRIGGERS_UNKNOWN.to_string();
             }
         }
     }
@@ -10513,7 +10527,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 );
             }
             self.append_assistant_text(&text);
-            self.status = "triggers: list empty".to_string();
+            self.status = crate::status_text::TRIGGERS_LIST_EMPTY.to_string();
             return;
         }
         let mut output = String::from(
@@ -10544,7 +10558,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         }
         output.push_str(&format!("\n**{} rule(s) registered.**\n", rules.len()));
         self.append_assistant_text(&output);
-        self.status = "triggers: list".to_string();
+        self.status = crate::status_text::TRIGGERS_LIST.to_string();
     }
 
     /// Handle `/triggers enable <rule_id>` and `/triggers disable <rule_id>`.
@@ -10555,7 +10569,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             self.append_assistant_text(&format!(
                 "From: /triggers {action}\n\nUsage: `/triggers {action} <rule_id>`"
             ));
-            self.status = format!("triggers: {action} usage");
+            self.status = crate::status_text::triggers_usage(action);
             return;
         }
         let found = match self.storage.set_trigger_rule_enabled(rule_id, enabled) {
@@ -10576,13 +10590,13 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 LogLevel::Info,
                 format!("triggers: rule {} {}", rule_id, action),
             );
-            self.status = format!("triggers: {action}");
+            self.status = crate::status_text::triggers_switched(enabled);
         } else {
             self.append_assistant_text(&format!(
                 "From: /triggers\n[warn] Rule `{}` not found.",
                 rule_id
             ));
-            self.status = "triggers: not found".to_string();
+            self.status = crate::status_text::TRIGGERS_NOT_FOUND.to_string();
         }
     }
 
@@ -10593,7 +10607,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             self.append_assistant_text(
                 "From: /triggers remove\n\nUsage: `/triggers remove <rule_id>`",
             );
-            self.status = "triggers: remove usage".to_string();
+            self.status = crate::status_text::TRIGGERS_REMOVE_USAGE.to_string();
             return;
         }
         let removed = match self.storage.delete_trigger_rule(rule_id) {
@@ -10612,13 +10626,13 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 LogLevel::Info,
                 format!("triggers: rule {} removed", rule_id),
             );
-            self.status = "triggers: removed".to_string();
+            self.status = crate::status_text::TRIGGERS_REMOVED.to_string();
         } else {
             self.append_assistant_text(&format!(
                 "From: /triggers remove\n[warn] Rule `{}` not found.",
                 rule_id
             ));
-            self.status = "triggers: not found".to_string();
+            self.status = crate::status_text::TRIGGERS_NOT_FOUND.to_string();
         }
     }
 
@@ -10661,7 +10675,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             config.trigger.poll_interval().as_secs(),
             config.trigger.max_rules,
         ));
-        self.status = "triggers: status".to_string();
+        self.status = crate::status_text::TRIGGERS_STATUS.to_string();
     }
 
     /// Show `/triggers` usage help.
@@ -10687,7 +10701,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
              also shows the run's reply. Trigger rules are off until you set\n\
              `\"piegap\": { \"triggers\": true }` in codemason.json.",
         );
-        self.status = "triggers: help".to_string();
+        self.status = crate::status_text::TRIGGERS_HELP.to_string();
     }
 
     // -- /bug-report slash-command handler (spec piegap T-011) --------------
@@ -10866,7 +10880,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
              despite redaction. Review before sharing.",
             rel_path
         ));
-        self.status = "bug-report: generated".to_string();
+        self.status = crate::status_text::BUG_REPORT_GENERATED.to_string();
     }
 
     // -- /inbox slash-command handler (spec piegap T-006) --------------
@@ -10892,7 +10906,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(&format!(
                     "From: /inbox\n[warn] Unknown sub-command '{sub}'. Use `/inbox help` for usage."
                 ));
-                self.status = "inbox: unknown".to_string();
+                self.status = crate::status_text::INBOX_UNKNOWN.to_string();
             }
         }
     }
@@ -10915,7 +10929,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 "From: /inbox list\n\n[i]  Inbox is empty.\n\n\
                  Findings are added by stateful scheduled jobs that use the `<inbox>` tag protocol.",
             );
-            self.status = "inbox: list empty".to_string();
+            self.status = crate::status_text::INBOX_LIST_EMPTY.to_string();
             return;
         }
         let mut output = String::from(
@@ -10977,7 +10991,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     "From: /inbox\n[warn] Entry `{}` not found in inbox.",
                     entry_id
                 ));
-                self.status = "inbox: not found".to_string();
+                self.status = crate::status_text::INBOX_NOT_FOUND.to_string();
             }
             Err(e) => {
                 self.append_assistant_text(&format!(
@@ -11066,7 +11080,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 "From: /queue list\n\n[i]  The input queue is empty.\n\n\
                  Messages typed while the agent is executing are staged here and run in order.",
             );
-            self.status = "queue: list empty".to_string();
+            self.status = crate::status_text::QUEUE_LIST_EMPTY.to_string();
             return;
         }
         let mut output = String::from("From: /queue list\n\n## Input Queue\n\n");
@@ -11246,7 +11260,7 @@ fn handle_blueprints_command(app: &mut App, args: &str) {
                 blueprints::render_blueprint_detail(&blueprint_dirs, sub, "/blueprints")
             {
                 app.append_assistant_text(&output);
-                app.status = format!("blueprints: {}", sub);
+                app.status = crate::status_text::blueprint_shown(sub);
             } else {
                 app.status = crate::status_text::blueprint_not_found(sub);
                 app.push_log_no_agent(LogLevel::Warn, format!("blueprint not found: {}", sub));
@@ -11584,7 +11598,7 @@ fn handle_skill_command(app: &mut App, args: &str) {
         .split_once(char::is_whitespace)
         .map_or((args, ""), |(c, a)| (c, a.trim()));
     if !app.invoke_skill_command(name, skill_args) {
-        app.status = format!("skill: '{name}' not found");
+        app.status = crate::status_text::skill_not_found(name);
         app.append_assistant_text(&format!(
             "From: /skill\n\n\u{26a0} No skill named `{name}` is registered. \
              Run `/skill` to list the available packs.",

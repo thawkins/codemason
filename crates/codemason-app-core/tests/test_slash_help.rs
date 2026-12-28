@@ -8,6 +8,7 @@
 //! network).
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use support::make_app;
 
 mod support;
@@ -30,7 +31,7 @@ async fn assert_help(app: &mut App, cmd: &str, expect_status: &str) {
 async fn test_slash_config_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "config", "config: help").await;
+    assert_help(&mut app, "config", status_text::CONFIG_HELP).await;
     assert!(
         last_output_after_help(&mut app, "config")
             .await
@@ -42,7 +43,7 @@ async fn test_slash_config_help() {
 async fn test_slash_init_help_does_not_start_analysis() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "init", "init: help").await;
+    assert_help(&mut app, "init", status_text::INIT_HELP).await;
     // The help arm must not spawn the analysis agent run.
     assert!(
         !app.session.is_processing,
@@ -56,14 +57,14 @@ async fn test_slash_init_help_does_not_start_analysis() {
 async fn test_slash_context_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "context", "context: help").await;
+    assert_help(&mut app, "context", status_text::CONTEXT_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_mcp_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "mcp", "mcp: help").await;
+    assert_help(&mut app, "mcp", status_text::MCP_HELP).await;
     assert!(
         last_output_after_help(&mut app, "mcp")
             .await
@@ -89,42 +90,42 @@ async fn test_slash_mcp_config_lists_locations() {
         text.contains("codemason-native"),
         "/mcp config should include the codemason-native registry location, got: {text}"
     );
-    assert_eq!(app.status, "mcp: config", "/mcp config status");
+    assert_eq!(app.status, status_text::MCP_CONFIG, "/mcp config status");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_model_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "model", "model: help").await;
+    assert_help(&mut app, "model", status_text::MODEL_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_provider_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "provider", "provider: help").await;
+    assert_help(&mut app, "provider", status_text::PROVIDER_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_reload_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "reload", "reload: help").await;
+    assert_help(&mut app, "reload", status_text::RELOAD_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_mode_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "mode", "mode: help").await;
+    assert_help(&mut app, "mode", status_text::MODE_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_autopilot_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "autopilot", "autopilot: help").await;
+    assert_help(&mut app, "autopilot", status_text::AUTOPILOT_HELP).await;
     // Help must not enable autopilot.
     assert!(!app.session.autopilot_enabled);
 }
@@ -133,49 +134,49 @@ async fn test_slash_autopilot_help() {
 async fn test_slash_github_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "github", "github: help").await;
+    assert_help(&mut app, "github", status_text::GITHUB_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_gitlab_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "gitlab", "gitlab: help").await;
+    assert_help(&mut app, "gitlab", status_text::GITLAB_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_update_help_does_not_check_network() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "update", "update: help").await;
+    assert_help(&mut app, "update", status_text::UPDATE_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_mouse_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "mouse", "mouse: help").await;
+    assert_help(&mut app, "mouse", status_text::MOUSE_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_yolo_help_does_not_toggle() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "yolo", "yolo: help").await;
+    assert_help(&mut app, "yolo", status_text::YOLO_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_skills_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "skills", "skills: help").await;
+    assert_help(&mut app, "skills", status_text::SKILLS_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_agent_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "agent", "agent: help").await;
+    assert_help(&mut app, "agent", status_text::AGENT_HELP).await;
     // Help must not open the picker dialog.
     assert!(app.provider_setup.is_none());
 }
@@ -184,49 +185,49 @@ async fn test_slash_agent_help() {
 async fn test_slash_cancel_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "cancel", "cancel: help").await;
+    assert_help(&mut app, "cancel", status_text::CANCEL_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_system_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "system", "system: help").await;
+    assert_help(&mut app, "system", status_text::SYSTEM_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_undo_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "undo", "undo: help").await;
+    assert_help(&mut app, "undo", status_text::UNDO_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_name_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "name", "name: help").await;
+    assert_help(&mut app, "name", status_text::NAME_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_resume_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "resume", "resume: help").await;
+    assert_help(&mut app, "resume", status_text::RESUME_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_doctor_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "doctor", "doctor: help").await;
+    assert_help(&mut app, "doctor", status_text::DOCTOR_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_history_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "history", "history: help").await;
+    assert_help(&mut app, "history", status_text::HISTORY_HELP).await;
     // Help must not open the history picker.
     assert!(app.history_picker.is_none());
 }
@@ -235,14 +236,14 @@ async fn test_slash_history_help() {
 async fn test_slash_template_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "template", "template: help").await;
+    assert_help(&mut app, "template", status_text::TEMPLATE_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_plan_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "plan", "plan: help").await;
+    assert_help(&mut app, "plan", status_text::PLAN_HELP).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -253,7 +254,7 @@ async fn test_slash_help_dash_h_aliases() {
     app.session.session_id = Some("s".to_string());
 
     app.execute_slash_command("/loop -h").await;
-    assert_eq!(app.status, "loop: help");
+    assert_eq!(app.status, status_text::LOOP_HELP);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -372,7 +373,7 @@ async fn test_toolchain_help_renders_help_page() {
         flat.contains("Example: `/toolchain list rust`"),
         "worked example, got: {flat}"
     );
-    assert_eq!(app.status, "toolchain: help");
+    assert_eq!(app.status, status_text::TOOLCHAIN_HELP);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -384,7 +385,7 @@ async fn test_toolchain_bare_and_aliases_route_to_help() {
             text.contains("From: /toolchain help"),
             "`/toolchain {args}` must route to the help page (FR-002), got: {text}"
         );
-        assert_eq!(app.status, "toolchain: help");
+        assert_eq!(app.status, status_text::TOOLCHAIN_HELP);
     }
 }
 
@@ -409,7 +410,7 @@ async fn test_toolchain_unknown_subcommand_correction() {
         text.contains("/toolchain help"),
         "correction must point at /toolchain help, got: {text}"
     );
-    assert_eq!(app.status, "toolchain: usage");
+    assert_eq!(app.status, status_text::TOOLCHAIN_USAGE);
 }
 
 // ---------------------------------------------------------------------------
@@ -453,7 +454,7 @@ async fn test_toolchain_list_language_filter_renders_only_that_row() {
         1,
         "expected one filtered data row: {text}"
     );
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -500,7 +501,7 @@ async fn test_toolchain_list_unknown_language_warns_and_lists_valid_ids() {
         !flat.contains("Language | Runtime") && !flat.contains("application runtimes installed"),
         "unknown id must produce no report table, got: {flat}"
     );
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
 }
 
 // ---------------------------------------------------------------------------
@@ -543,7 +544,7 @@ async fn test_toolchain_list_json_full_report_schema() {
         "total must count application rows"
     );
     assert!(doc["installed"].is_u64(), "installed summary present");
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -558,7 +559,7 @@ async fn test_toolchain_list_json_with_language_filter() {
     assert_eq!(languages.len(), 1, "exactly one filtered object: {text}");
     assert_eq!(languages[0]["id"], "rust");
     assert_eq!(doc["total"], 1, "total counts the one application row");
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -575,7 +576,7 @@ async fn test_toolchain_list_json_unknown_language_warns_without_json() {
         serde_json::from_str::<serde_json::Value>(&text).is_err(),
         "unknown id must produce no JSON document, got: {text}"
     );
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
 }
 
 // ---------------------------------------------------------------------------
@@ -589,7 +590,7 @@ async fn test_toolchain_list_runs_probes_off_the_event_loop_with_wait_status() {
     // FR-016: the wait indicator is transient - once the report lands the
     // status bar reads `toolchain: list`, and the full table rendered (the
     // blocking-thread walk completed with every language row).
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
     assert!(
         text.contains("From: /toolchain list"),
         "report must render after the blocking walk: {text}"
@@ -657,7 +658,7 @@ async fn test_toolchain_list_absent_runtimes_do_not_truncate_report() {
         absent_rows >= 20,
         "data-format rows survive the walk (>= 20): {flat}"
     );
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
 }
 
 // ---------------------------------------------------------------------------
@@ -686,7 +687,7 @@ async fn test_toolchain_list_renders_one_row_per_report_row() {
         );
     }
     assert_eq!(data_row_count(&text), 50, "one row per language: {text}");
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
 }
 
 /// FR-017: a long version string stays whole in its own cell - the viewer
@@ -700,7 +701,7 @@ async fn test_toolchain_list_version_column_is_not_truncated() {
         flat.contains("installed") || flat.contains("not installed"),
         "status column renders for absent and installed runtimes: {flat}"
     );
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
 }
 
 /// FR-017: a filtered single-language report uses the same table layout.
@@ -718,7 +719,7 @@ async fn test_toolchain_list_filtered_report_renders_as_a_table() {
     // Header cells stay whole: the viewer sizes each column to its content.
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("Version"), "header row: {flat}");
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
 }
 
 /// FR-012: a missing version probe (the `r` runtime uses `R --version`,
@@ -754,7 +755,7 @@ async fn test_toolchain_list_probe_failure_keeps_row_with_placeholder() {
         flat.contains('r'),
         "r row renders in the report, got: {flat}"
     );
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
 }
 
 // ---------------------------------------------------------------------------

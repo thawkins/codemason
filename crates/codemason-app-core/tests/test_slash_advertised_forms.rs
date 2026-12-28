@@ -4,6 +4,7 @@
 mod support;
 
 use codemason_app_core::app::{SLASH_COMMANDS, StatusMessage};
+use codemason_app_core::status_text;
 use support::make_app;
 
 fn description(trigger: &str) -> &'static str {
@@ -25,7 +26,7 @@ async fn test_status_lists_history_newest_first() {
 
     app.execute_slash_command("/status").await;
 
-    assert_eq!(app.status, "status: history shown");
+    assert_eq!(app.status, status_text::STATUS_HISTORY_SHOWN);
     let text = app.session.messages.last().expect("output").text_content();
     let first = text.find("first step").expect("first listed");
     let second = text.find("second step").expect("second listed");
@@ -41,7 +42,7 @@ async fn test_status_clear_empties_history() {
     app.execute_slash_command("/status clear").await;
 
     assert!(app.status_history.is_empty());
-    assert_eq!(app.status, "status: history cleared");
+    assert_eq!(app.status, status_text::STATUS_HISTORY_CLEARED);
 }
 
 #[tokio::test]

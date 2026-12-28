@@ -3452,7 +3452,7 @@ impl App {
     /// the message window and log carry it instead.
     pub fn request_agent_cancel(&mut self, task_id: &str, agent: &str, child_session: String) {
         let short = short_id(task_id);
-        self.status = format!("Cancellation requested for {short} ({agent})");
+        self.status = crate::status_text::cancel_requested(&short, agent);
         self.push_log_for(
             LogLevel::Info,
             format!("[stop] Cancel requested for task {short} ({agent})"),

@@ -522,9 +522,318 @@ pub const QUEUE_HELP: &str = "queue: help";
 /// `/queue` got a sub-command it does not have.
 pub const QUEUE_UNKNOWN: &str = "queue: unknown";
 
+/// `/bench cancel` found no run.
+pub const NO_BENCH_RUN: &str = "No active benchmark run";
+
+/// `/bench show` ran.
+pub const BENCH_SHOW: &str = "bench show";
+
+/// The benchmark run was asked to stop.
+pub const BENCH_CANCELLING: &str = "[wait] bench: cancellation requested";
+
+/// `/system` found no system prompt.
+pub const NO_SYSTEM_PROMPT: &str = "No system prompt set";
+
+/// `/system` set the system prompt.
+pub const SYSTEM_PROMPT_UPDATED: &str = "system prompt updated";
+
+/// `/system help` ran.
+pub const SYSTEM_HELP: &str = "system: help";
+
+/// `/task help` ran.
+pub const TASK_HELP: &str = "task help";
+
+/// `/task add` points at the tool that adds a task.
+pub const TASK_USE_CREATE: &str = "Use agent tool: TaskCreate";
+
+/// `/task update` points at the tool that changes a task.
+pub const TASK_USE_UPDATE: &str = "Use agent tool: TaskUpdate";
+
+/// `/task get` points at the tool that shows a task.
+pub const TASK_USE_GET: &str = "Use agent tool: TaskGet";
+
+/// `/thinking` cannot set a level for this model.
+pub const THINKING_UNSUPPORTED: &str = "[warn] Active model does not support configurable thinking";
+
+/// `/undo` found no message of the user.
+pub const UNDO_NO_USER_MESSAGE: &str = "[warn] No user message found to undo";
+
+/// `/undo` found an empty conversation.
+pub const NO_MESSAGES_TO_UNDO: &str = "[warn] No messages to undo";
+
+/// `/compact` found an empty conversation.
+pub const NO_MESSAGES_TO_COMPACT: &str = "[warn] No messages to compact";
+
+/// `/undo help` ran.
+pub const UNDO_HELP: &str = "undo: help";
+
+/// `/name help` ran.
+pub const NAME_HELP: &str = "name: help";
+
+/// `/agent help` ran.
+pub const AGENT_HELP: &str = "agent: help";
+
+/// `/alog on` ran.
+pub const ALOG_ON: &str = "alog: on";
+
+/// `/alog off` ran.
+pub const ALOG_OFF: &str = "alog: off";
+
+/// `/alog delete` ran.
+pub const ALOG_DELETED: &str = "alog: deleted";
+
+/// `/alog export` ran.
+pub const ALOG_EXPORTED: &str = "alog: exported";
+
+/// `/bug-report` wrote the report.
+pub const BUG_REPORT_GENERATED: &str = "bug-report: generated";
+
+/// `/codeindex explain` does not know the symbol.
+pub const CODEINDEX_EXPLAIN_NOT_FOUND: &str = "codeindex: explain (not found)";
+
+/// `/codeindex path` found no path between the symbols.
+pub const CODEINDEX_PATH_NONE: &str = "codeindex: path (no path)";
+
+/// `/codeindex graph lang` failed.
+pub const CODEINDEX_GRAPH_LANG_FAILED: &str = "codeindex: graph lang failed";
+
+/// `/codeindex skillgen` failed.
+pub const CODEINDEX_SKILLGEN_FAILED: &str = "codeindex: skillgen failed";
+
+/// The code index is on, but that could not be saved.
+pub const CODEINDEX_ON_UNSAVED: &str = "codeindex: on (unsaved)";
+
+/// The code index is off, but that could not be saved.
+pub const CODEINDEX_OFF_UNSAVED: &str = "codeindex: off (unsaved)";
+
+/// `/config list` ran.
+pub const CONFIG_LIST: &str = "config: list";
+
+/// `/config save` ran.
+pub const CONFIG_SAVED: &str = "config: saved";
+
+/// `/config save` failed.
+pub const CONFIG_SAVE_ERROR: &str = "config: save error";
+
+/// A saved configuration was put back.
+pub const CONFIG_RESTORED: &str = "config: restored";
+
+/// `/connectors` ran.
+pub const CONNECTORS: &str = "connectors";
+
+/// `/plugins` ran.
+pub const PLUGINS: &str = "plugins";
+
+/// `/mcp` listed the servers.
+pub const MCP: &str = "mcp";
+
+/// `/mcp config` ran.
+pub const MCP_CONFIG: &str = "mcp: config";
+
+/// `/mcp help` ran.
+pub const MCP_HELP: &str = "mcp: help";
+
+/// `/reload` ran.
+pub const RELOAD: &str = "reload";
+
+/// `/help` ran.
+pub const HELP: &str = "help";
+
+/// `/cost` ran.
+pub const COST_SUMMARY: &str = "cost summary";
+
+/// `/editlog show` ran.
+pub const EDITLOG_SHOWN: &str = "editlog: shown";
+
+/// `/editlog show` found an empty log.
+pub const EDITLOG_EMPTY: &str = "editlog: empty";
+
+/// `/editlog analyse` ran.
+pub const EDITLOG_ANALYSED: &str = "editlog: analysed";
+
+/// `/editlog analyse` found no failed edit.
+pub const EDITLOG_NO_FAILURES: &str = "editlog: no failures";
+
+/// `/gcf help` ran.
+pub const GCF_HELP: &str = "gcf: help";
+
+/// `/gcf show` ran.
+pub const GCF_SHOW: &str = "gcf: show";
+
+/// `/gcf` got a sub-command it does not have.
+pub const GCF_USAGE: &str = "gcf: usage";
+
+/// `/i18n help` ran.
+pub const I18N_HELP: &str = "i18n: help";
+
+/// `/i18n status` ran.
+pub const I18N_STATUS: &str = "i18n: status";
+
+/// `/inbox list` found no entry.
+pub const INBOX_LIST_EMPTY: &str = "inbox: list empty";
+
+/// `/inbox` was given an entry that does not exist.
+pub const INBOX_NOT_FOUND: &str = "inbox: not found";
+
+/// `/inbox` got a sub-command it does not have.
+pub const INBOX_UNKNOWN: &str = "inbox: unknown";
+
+/// `/init config` failed.
+pub const INIT_CONFIG_ERROR: &str = "init config: error";
+
+/// `/init` started.
+pub const INIT_ANALYSING: &str = "init: analysing project...";
+
+/// `/llmstats` ran.
+pub const LLM_STATS: &str = "llm stats";
+
+/// `/llmstats` found no figures.
+pub const LLM_STATS_UNAVAILABLE: &str = "llm stats unavailable";
+
+/// `/log clear` lacks what to clear.
+pub const LOG_CLEAR_USAGE: &str = "log: clear usage";
+
+/// `/osinfo help` ran.
+pub const OSINFO_HELP: &str = "osinfo: help";
+
+/// `/osinfo` got a sub-command it does not have.
+pub const OSINFO_USAGE: &str = "osinfo: usage";
+
+/// `/prompt` is putting the prompt together.
+pub const PROMPT_RENDERING: &str = "[wait] prompt";
+
+/// `/queue list` found an empty queue.
+pub const QUEUE_LIST_EMPTY: &str = "queue: list empty";
+
+/// `/router help` ran.
+pub const ROUTER_HELP: &str = "router: help";
+
+/// `/router reload` ran.
+pub const ROUTER_RELOADED: &str = "router: reloaded";
+
+/// `/router reload` found no configuration to read.
+pub const ROUTER_RELOAD_FAILED: &str = "router: reload failed";
+
+/// `/router reload` could not understand the configuration.
+pub const ROUTER_RELOAD_PARSE_ERROR: &str = "router: reload parse error";
+
+/// `/router reload` could not read the configuration.
+pub const ROUTER_RELOAD_READ_ERROR: &str = "router: reload read error";
+
+/// `/router weights` cannot change the weights.
+pub const ROUTER_WEIGHTS_UNSUPPORTED: &str = "router: weights not supported";
+
+/// `/router boundaries` cannot change the boundaries.
+pub const ROUTER_BOUNDARIES_UNSUPPORTED: &str = "router: boundaries not supported";
+
+/// `/scheduled help` ran.
+pub const SCHEDULED_HELP: &str = "scheduled: help";
+
+/// `/scheduled list` ran.
+pub const SCHEDULED_LIST: &str = "scheduled: list";
+
+/// `/scheduled list` found no job.
+pub const SCHEDULED_LIST_EMPTY: &str = "scheduled: list empty";
+
+/// `/scheduled log` ran.
+pub const SCHEDULED_LOG: &str = "scheduled: log";
+
+/// `/scheduled log` found no run.
+pub const SCHEDULED_LOG_EMPTY: &str = "scheduled: log empty";
+
+/// `/scheduled detail` ran.
+pub const SCHEDULED_DETAIL: &str = "scheduled: detail";
+
+/// `/scheduled` got a sub-command it does not have.
+pub const SCHEDULED_UNKNOWN: &str = "scheduled: unknown";
+
+/// `/scheduled add` made the job.
+pub const SCHEDULED_ADDED: &str = "scheduled: added";
+
+/// `/scheduled add` lacks its quoted prompt.
+pub const SCHEDULED_ADD_NO_PROMPT: &str = "scheduled: add missing prompt";
+
+/// `/scheduled add` lacks its agent.
+pub const SCHEDULED_ADD_NO_AGENT: &str = "scheduled: add missing agent";
+
+/// `/scheduled add` lacks its schedule.
+pub const SCHEDULED_ADD_NO_SCHEDULE: &str = "scheduled: add missing schedule";
+
+/// `/scheduled add` could not understand the schedule.
+pub const SCHEDULED_ADD_PARSE_ERROR: &str = "scheduled: add parse error";
+
+/// `/scheduled add` could not store the job.
+pub const SCHEDULED_ADD_STORE_ERROR: &str = "scheduled: add store error";
+
+/// `/scheduled remove` ran.
+pub const SCHEDULED_REMOVED: &str = "scheduled: removed";
+
+/// `/scheduled enable` ran.
+pub const SCHEDULED_ENABLED: &str = "scheduled: enabled";
+
+/// `/scheduled disable` ran.
+pub const SCHEDULED_DISABLED: &str = "scheduled: disabled";
+
+/// `/status` showed the earlier status lines.
+pub const STATUS_HISTORY_SHOWN: &str = "status: history shown";
+
+/// `/status clear` ran.
+pub const STATUS_HISTORY_CLEARED: &str = "status: history cleared";
+
+/// `/team blueprint` listed the blueprints.
+pub const TEAM_BLUEPRINTS: &str = "team: blueprints";
+
+/// `/triggers help` ran.
+pub const TRIGGERS_HELP: &str = "triggers: help";
+
+/// `/triggers list` ran.
+pub const TRIGGERS_LIST: &str = "triggers: list";
+
+/// `/triggers list` found no rule.
+pub const TRIGGERS_LIST_EMPTY: &str = "triggers: list empty";
+
+/// `/triggers` was given a rule that does not exist.
+pub const TRIGGERS_NOT_FOUND: &str = "triggers: not found";
+
+/// `/triggers remove` lacks its rule.
+pub const TRIGGERS_REMOVE_USAGE: &str = "triggers: remove usage";
+
+/// `/triggers remove` ran.
+pub const TRIGGERS_REMOVED: &str = "triggers: removed";
+
+/// `/triggers status` ran.
+pub const TRIGGERS_STATUS: &str = "triggers: status";
+
+/// `/triggers` got a sub-command it does not have.
+pub const TRIGGERS_UNKNOWN: &str = "triggers: unknown";
+
+/// `/websearch search` started.
+pub const WEBSEARCH_SEARCHING: &str = "websearch: searching...";
+
+/// `/websearch test` started.
+pub const WEBSEARCH_TESTING: &str = "websearch: testing engines...";
+
+/// `/yolo` got a sub-command it does not have.
+pub const YOLO_USAGE: &str = "yolo: usage";
+
+/// Ctrl+D was pressed without Ctrl+C before it.
+pub const QUIT_NEEDS_CTRL_C: &str = "Press Ctrl+C first, then Ctrl+D to quit";
+
+/// Ctrl+C was pressed, so Ctrl+D quits.
+pub const QUIT_ARMED: &str = "Press Ctrl+D to quit (or use /quit or /exit)";
+
 /// "enabled" or "disabled".
 const fn on_off(enabled: bool) -> &'static str {
     if enabled { "enabled" } else { "disabled" }
+}
+
+/// How `/yolo` names the setting.
+const fn yolo_label(enabled: bool) -> &'static str {
+    if enabled {
+        "ENABLED [warn]"
+    } else {
+        "disabled"
+    }
 }
 
 /// YOLO mode was switched with its key.
@@ -1104,4 +1413,185 @@ pub fn codeindex_godnodes(count: usize) -> String {
 #[must_use]
 pub fn codeindex_communities(count: usize) -> String {
     format!("codeindex: communities ({count} found)")
+}
+
+/// A task list with `count` tasks is shown.
+#[must_use]
+pub fn tasks_listed(count: usize) -> String {
+    format!("{count} task(s)")
+}
+
+/// `/mcp` `command` lacks its server.
+#[must_use]
+pub fn mcp_server_usage(command: &str) -> String {
+    format!("Usage: /mcp {command} <id>")
+}
+
+/// `/yolo` ran; `enabled` is the setting.
+#[must_use]
+pub fn yolo_state(enabled: bool) -> String {
+    format!("YOLO mode {}", yolo_label(enabled))
+}
+
+/// `/yolo` could not save its setting, for `reason`.
+#[must_use]
+pub fn yolo_persist_failed(reason: impl std::fmt::Display) -> String {
+    format!("[warn] failed to persist YOLO mode: {reason}")
+}
+
+/// `/blueprints` showed the blueprint `name`.
+#[must_use]
+pub fn blueprint_shown(name: &str) -> String {
+    format!("blueprints: {name}")
+}
+
+/// `/team blueprint` showed the blueprint `name`.
+#[must_use]
+pub fn team_blueprint_shown(name: &str) -> String {
+    format!("team: blueprint {name}")
+}
+
+/// `/team delete` failed for `reason`.
+#[must_use]
+pub fn team_delete_failed(reason: impl std::fmt::Display) -> String {
+    format!("Failed to delete team: {reason}")
+}
+
+/// `/team cleanup` failed for `reason`.
+#[must_use]
+pub fn team_cleanup_failed(reason: impl std::fmt::Display) -> String {
+    format!("team cleanup failed: {reason}")
+}
+
+/// `/team forcecleanup` failed for `reason`.
+#[must_use]
+pub fn team_force_cleanup_failed(reason: impl std::fmt::Display) -> String {
+    format!("Failed to force cleanup team: {reason}")
+}
+
+/// `/thinking` set `level`.
+#[must_use]
+pub fn thinking_set(level: &str) -> String {
+    format!("thinking: {level}")
+}
+
+/// `/gcf on` or `/gcf off`, the `command`, ran and was saved.
+#[must_use]
+pub fn gcf_switched(command: &str) -> String {
+    format!("gcf: {command}")
+}
+
+/// Translation was switched `on` or off.
+#[must_use]
+pub fn i18n_state(on: bool) -> String {
+    format!("i18n: {}", if on { "on" } else { "off" })
+}
+
+/// `/i18n list` found `count` catalogs.
+#[must_use]
+pub fn i18n_catalogs(count: usize) -> String {
+    format!("i18n: {count} catalog(s)")
+}
+
+/// `/log clear` emptied the `log`.
+#[must_use]
+pub fn log_cleared(log: &str) -> String {
+    format!("log: {log} cleared")
+}
+
+/// `/scheduled` `command` was used with missing arguments.
+#[must_use]
+pub fn scheduled_usage(command: &str) -> String {
+    format!("scheduled: {command} usage")
+}
+
+/// `/scheduled` `command` was not carried out.
+#[must_use]
+pub fn scheduled_refused(command: &str) -> String {
+    format!("scheduled: {command} refused")
+}
+
+/// `/scheduled run` started the job `id`.
+#[must_use]
+pub fn scheduled_run(id: &str) -> String {
+    format!("scheduled: run {id}")
+}
+
+/// `/triggers` `command` lacks its rule.
+#[must_use]
+pub fn triggers_usage(command: &str) -> String {
+    format!("triggers: {command} usage")
+}
+
+/// `/triggers enable` or `/triggers disable` ran.
+#[must_use]
+pub fn triggers_switched(enabled: bool) -> String {
+    format!("triggers: {}", on_off(enabled))
+}
+
+/// The `task` of `agent` was asked to stop.
+#[must_use]
+pub fn cancel_requested(task: &str, agent: &str) -> String {
+    format!("Cancellation requested for {task} ({agent})")
+}
+
+/// There is no slash command `command`.
+#[must_use]
+pub fn unknown_command(command: &str) -> String {
+    format!("Unknown command: /{command}")
+}
+
+/// There is no `agent`; `available` names the ones there are.
+#[must_use]
+pub fn unknown_agent(agent: &str, available: &str) -> String {
+    format!("Unknown agent '{agent}'. Available: {available}")
+}
+
+/// `/browse_refresh` found `files` files.
+#[must_use]
+pub fn browse_refreshed(files: usize) -> String {
+    format!("browse index refreshed ({files})")
+}
+
+/// `/undo` `removed` messages; `files` tells what became of the files.
+#[must_use]
+pub fn undone(removed: usize, files: &str) -> String {
+    format!("Undid last turn (removed {removed} message(s){files}); /redo restores it")
+}
+
+/// There is no skill `name`.
+#[must_use]
+pub fn skill_not_found(name: &str) -> String {
+    format!("skill: '{name}' not found")
+}
+
+/// `/spawn` is starting `agent`.
+#[must_use]
+pub fn spawn_launching(agent: impl std::fmt::Display) -> String {
+    format!("[wait] spawn: launching {agent} ...")
+}
+
+/// The `task` that `/spawn` started runs.
+#[must_use]
+pub fn spawn_running(task: &str) -> String {
+    format!("spawn: detached task {task} running")
+}
+
+/// `/reverse` is reading `repo` from `provider`.
+#[must_use]
+pub fn reverse_fetching(provider: &str, repo: &str) -> String {
+    format!("[wait] reverse: {provider}: {repo}...")
+}
+
+/// `/skill` or `/skills`, the `command`, listed the skills.
+#[must_use]
+pub fn skills_listed(command: &str) -> String {
+    command.to_string()
+}
+
+/// `/prompt` showed the prompt of `agent` in `mode`, with its `tools`.
+#[must_use]
+pub fn prompt_shown(agent: &str, mode: &str, tools: Option<usize>) -> String {
+    let tools = tools.map_or_else(|| "no".to_string(), |count| count.to_string());
+    format!("prompt: {agent} ({mode}, {tools} tools)")
 }

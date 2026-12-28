@@ -509,7 +509,7 @@ impl App {
         }
 
         // FR-017: status messages and log entries include the provider label.
-        self.status = format!("[wait] reverse: {provider_label}: {repo_id}...");
+        self.status = crate::status_text::reverse_fetching(&provider_label, &repo_id);
         self.push_log_no_agent(
             LogLevel::Info,
             format!("reverse: fetching {repo_id} via {provider_label}"),

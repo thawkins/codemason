@@ -138,7 +138,7 @@ impl App {
             std::sync::Arc::clone(&self.subagent_launch_results),
         ));
 
-        self.status = format!("[wait] spawn: launching {agent_label} ...");
+        self.status = crate::status_text::spawn_launching(&agent_label);
         self.push_log_no_agent(
             LogLevel::Info,
             format!("spawn: launching detached {agent_label}"),

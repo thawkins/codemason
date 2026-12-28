@@ -175,7 +175,7 @@ impl App {
                 if reset_session { "restart" } else { "continue" }
             ),
         );
-        self.status = "scheduled: added".to_string();
+        self.status = crate::status_text::SCHEDULED_ADDED.to_string();
         Ok(job)
     }
 
@@ -323,7 +323,7 @@ impl App {
                     LogLevel::Info,
                     format!("scheduled remove: deleted job {id}"),
                 );
-                self.status = "scheduled: removed".to_string();
+                self.status = crate::status_text::SCHEDULED_REMOVED.to_string();
                 Ok(format!("Scheduled job `{id}` deleted."))
             }
             Ok(false) => Err(AppJobError::Unknown(id).to_string()),

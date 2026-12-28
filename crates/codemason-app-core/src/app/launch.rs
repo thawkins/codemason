@@ -126,7 +126,7 @@ impl App {
         match result.outcome {
             Ok(task_id) => {
                 self.show_job_status(origin.as_deref(), "spawn", |app| {
-                    app.status = format!("spawn: detached task {} running", short_id(&task_id));
+                    app.status = crate::status_text::spawn_running(&short_id(&task_id));
                 });
                 let text = format!(
                     "From: {label}\n## Detached sub-agent launched\n\n\

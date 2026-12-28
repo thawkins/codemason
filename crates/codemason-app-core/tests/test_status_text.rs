@@ -473,6 +473,182 @@ fn test_status_text_builders_of_the_info_commands() {
     assert_eq!(spawn_unknown_agent("a"), "spawn: unknown agent 'a'");
 }
 
+/// The texts the last slash command tests compare against.
+#[test]
+fn test_status_text_last_slash_constants() {
+    assert_eq!(NO_BENCH_RUN, "No active benchmark run");
+    assert_eq!(BENCH_SHOW, "bench show");
+    assert_eq!(BENCH_CANCELLING, "[wait] bench: cancellation requested");
+    assert_eq!(NO_SYSTEM_PROMPT, "No system prompt set");
+    assert_eq!(SYSTEM_PROMPT_UPDATED, "system prompt updated");
+    assert_eq!(SYSTEM_HELP, "system: help");
+    assert_eq!(TASK_HELP, "task help");
+    assert_eq!(TASK_USE_CREATE, "Use agent tool: TaskCreate");
+    assert_eq!(TASK_USE_UPDATE, "Use agent tool: TaskUpdate");
+    assert_eq!(TASK_USE_GET, "Use agent tool: TaskGet");
+    assert_eq!(
+        THINKING_UNSUPPORTED,
+        "[warn] Active model does not support configurable thinking"
+    );
+    assert_eq!(UNDO_NO_USER_MESSAGE, "[warn] No user message found to undo");
+    assert_eq!(NO_MESSAGES_TO_UNDO, "[warn] No messages to undo");
+    assert_eq!(NO_MESSAGES_TO_COMPACT, "[warn] No messages to compact");
+    assert_eq!(UNDO_HELP, "undo: help");
+    assert_eq!(NAME_HELP, "name: help");
+    assert_eq!(AGENT_HELP, "agent: help");
+    assert_eq!(ALOG_ON, "alog: on");
+    assert_eq!(ALOG_OFF, "alog: off");
+    assert_eq!(ALOG_DELETED, "alog: deleted");
+    assert_eq!(ALOG_EXPORTED, "alog: exported");
+    assert_eq!(BUG_REPORT_GENERATED, "bug-report: generated");
+    assert_eq!(
+        CODEINDEX_EXPLAIN_NOT_FOUND,
+        "codeindex: explain (not found)"
+    );
+    assert_eq!(CODEINDEX_PATH_NONE, "codeindex: path (no path)");
+    assert_eq!(CODEINDEX_GRAPH_LANG_FAILED, "codeindex: graph lang failed");
+    assert_eq!(CODEINDEX_SKILLGEN_FAILED, "codeindex: skillgen failed");
+    assert_eq!(CODEINDEX_ON_UNSAVED, "codeindex: on (unsaved)");
+    assert_eq!(CODEINDEX_OFF_UNSAVED, "codeindex: off (unsaved)");
+    assert_eq!(CONFIG_LIST, "config: list");
+    assert_eq!(CONFIG_SAVED, "config: saved");
+    assert_eq!(CONFIG_SAVE_ERROR, "config: save error");
+    assert_eq!(CONFIG_RESTORED, "config: restored");
+    assert_eq!(CONNECTORS, "connectors");
+    assert_eq!(PLUGINS, "plugins");
+    assert_eq!(MCP, "mcp");
+    assert_eq!(MCP_CONFIG, "mcp: config");
+    assert_eq!(MCP_HELP, "mcp: help");
+    assert_eq!(RELOAD, "reload");
+    assert_eq!(HELP, "help");
+    assert_eq!(COST_SUMMARY, "cost summary");
+    assert_eq!(EDITLOG_SHOWN, "editlog: shown");
+    assert_eq!(EDITLOG_EMPTY, "editlog: empty");
+    assert_eq!(EDITLOG_ANALYSED, "editlog: analysed");
+    assert_eq!(EDITLOG_NO_FAILURES, "editlog: no failures");
+    assert_eq!(GCF_HELP, "gcf: help");
+    assert_eq!(GCF_SHOW, "gcf: show");
+    assert_eq!(GCF_USAGE, "gcf: usage");
+    assert_eq!(I18N_HELP, "i18n: help");
+    assert_eq!(I18N_STATUS, "i18n: status");
+    assert_eq!(INBOX_LIST_EMPTY, "inbox: list empty");
+    assert_eq!(INBOX_NOT_FOUND, "inbox: not found");
+    assert_eq!(INBOX_UNKNOWN, "inbox: unknown");
+    assert_eq!(INIT_CONFIG_ERROR, "init config: error");
+    assert_eq!(INIT_ANALYSING, "init: analysing project...");
+    assert_eq!(LLM_STATS, "llm stats");
+    assert_eq!(LLM_STATS_UNAVAILABLE, "llm stats unavailable");
+    assert_eq!(LOG_CLEAR_USAGE, "log: clear usage");
+    assert_eq!(OSINFO_HELP, "osinfo: help");
+    assert_eq!(OSINFO_USAGE, "osinfo: usage");
+    assert_eq!(PROMPT_RENDERING, "[wait] prompt");
+    assert_eq!(QUEUE_LIST_EMPTY, "queue: list empty");
+    assert_eq!(ROUTER_HELP, "router: help");
+    assert_eq!(ROUTER_RELOADED, "router: reloaded");
+    assert_eq!(ROUTER_RELOAD_FAILED, "router: reload failed");
+    assert_eq!(ROUTER_RELOAD_PARSE_ERROR, "router: reload parse error");
+    assert_eq!(ROUTER_RELOAD_READ_ERROR, "router: reload read error");
+    assert_eq!(ROUTER_WEIGHTS_UNSUPPORTED, "router: weights not supported");
+    assert_eq!(
+        ROUTER_BOUNDARIES_UNSUPPORTED,
+        "router: boundaries not supported"
+    );
+    assert_eq!(SCHEDULED_HELP, "scheduled: help");
+    assert_eq!(SCHEDULED_LIST, "scheduled: list");
+    assert_eq!(SCHEDULED_LIST_EMPTY, "scheduled: list empty");
+    assert_eq!(SCHEDULED_LOG, "scheduled: log");
+    assert_eq!(SCHEDULED_LOG_EMPTY, "scheduled: log empty");
+    assert_eq!(SCHEDULED_DETAIL, "scheduled: detail");
+    assert_eq!(SCHEDULED_UNKNOWN, "scheduled: unknown");
+    assert_eq!(SCHEDULED_ADDED, "scheduled: added");
+    assert_eq!(SCHEDULED_ADD_NO_PROMPT, "scheduled: add missing prompt");
+    assert_eq!(SCHEDULED_ADD_NO_AGENT, "scheduled: add missing agent");
+    assert_eq!(SCHEDULED_ADD_NO_SCHEDULE, "scheduled: add missing schedule");
+    assert_eq!(SCHEDULED_ADD_PARSE_ERROR, "scheduled: add parse error");
+    assert_eq!(SCHEDULED_ADD_STORE_ERROR, "scheduled: add store error");
+    assert_eq!(SCHEDULED_REMOVED, "scheduled: removed");
+    assert_eq!(SCHEDULED_ENABLED, "scheduled: enabled");
+    assert_eq!(SCHEDULED_DISABLED, "scheduled: disabled");
+    assert_eq!(STATUS_HISTORY_SHOWN, "status: history shown");
+    assert_eq!(STATUS_HISTORY_CLEARED, "status: history cleared");
+    assert_eq!(TEAM_BLUEPRINTS, "team: blueprints");
+    assert_eq!(TRIGGERS_HELP, "triggers: help");
+    assert_eq!(TRIGGERS_LIST, "triggers: list");
+    assert_eq!(TRIGGERS_LIST_EMPTY, "triggers: list empty");
+    assert_eq!(TRIGGERS_NOT_FOUND, "triggers: not found");
+    assert_eq!(TRIGGERS_REMOVE_USAGE, "triggers: remove usage");
+    assert_eq!(TRIGGERS_REMOVED, "triggers: removed");
+    assert_eq!(TRIGGERS_STATUS, "triggers: status");
+    assert_eq!(TRIGGERS_UNKNOWN, "triggers: unknown");
+    assert_eq!(WEBSEARCH_SEARCHING, "websearch: searching...");
+    assert_eq!(WEBSEARCH_TESTING, "websearch: testing engines...");
+    assert_eq!(YOLO_USAGE, "yolo: usage");
+    assert_eq!(QUIT_NEEDS_CTRL_C, "Press Ctrl+C first, then Ctrl+D to quit");
+    assert_eq!(QUIT_ARMED, "Press Ctrl+D to quit (or use /quit or /exit)");
+}
+
+#[test]
+fn test_status_text_last_slash_builders() {
+    assert_eq!(tasks_listed(2), "2 task(s)");
+    assert_eq!(mcp_server_usage("connect"), "Usage: /mcp connect <id>");
+    assert_eq!(yolo_state(true), "YOLO mode ENABLED [warn]");
+    assert_eq!(yolo_state(false), "YOLO mode disabled");
+    assert_eq!(
+        yolo_persist_failed("why"),
+        "[warn] failed to persist YOLO mode: why"
+    );
+    assert_eq!(blueprint_shown("a"), "blueprints: a");
+    assert_eq!(team_blueprint_shown("a"), "team: blueprint a");
+    assert_eq!(team_delete_failed("why"), "Failed to delete team: why");
+    assert_eq!(team_cleanup_failed("why"), "team cleanup failed: why");
+    assert_eq!(
+        team_force_cleanup_failed("why"),
+        "Failed to force cleanup team: why"
+    );
+    assert_eq!(thinking_set("low"), "thinking: low");
+    assert_eq!(gcf_switched("on"), "gcf: on");
+    assert_eq!(i18n_state(true), "i18n: on");
+    assert_eq!(i18n_state(false), "i18n: off");
+    assert_eq!(i18n_catalogs(2), "i18n: 2 catalog(s)");
+    assert_eq!(log_cleared("panics"), "log: panics cleared");
+    assert_eq!(scheduled_usage("run"), "scheduled: run usage");
+    assert_eq!(scheduled_refused("run"), "scheduled: run refused");
+    assert_eq!(scheduled_run("a"), "scheduled: run a");
+    assert_eq!(triggers_usage("enable"), "triggers: enable usage");
+    assert_eq!(triggers_switched(true), "triggers: enabled");
+    assert_eq!(triggers_switched(false), "triggers: disabled");
+    assert_eq!(
+        cancel_requested("t1", "explore"),
+        "Cancellation requested for t1 (explore)"
+    );
+    assert_eq!(unknown_command("a"), "Unknown command: /a");
+    assert_eq!(
+        unknown_agent("a", "b, c"),
+        "Unknown agent 'a'. Available: b, c"
+    );
+    assert_eq!(browse_refreshed(4), "browse index refreshed (4)");
+    assert_eq!(
+        undone(2, ", 1 file(s) changed"),
+        "Undid last turn (removed 2 message(s), 1 file(s) changed); /redo restores it"
+    );
+    assert_eq!(skill_not_found("a"), "skill: 'a' not found");
+    assert_eq!(spawn_launching("a"), "[wait] spawn: launching a ...");
+    assert_eq!(spawn_running("t1"), "spawn: detached task t1 running");
+    assert_eq!(
+        reverse_fetching("GitHub", "o/r"),
+        "[wait] reverse: GitHub: o/r..."
+    );
+    assert_eq!(skills_listed("skill"), "skill");
+    assert_eq!(
+        prompt_shown("a", "primary", Some(3)),
+        "prompt: a (primary, 3 tools)"
+    );
+    assert_eq!(
+        prompt_shown("a", "subagent", None),
+        "prompt: a (subagent, no tools)"
+    );
+}
+
 #[test]
 fn test_status_text_from_the_specs_crate() {
     assert_eq!(

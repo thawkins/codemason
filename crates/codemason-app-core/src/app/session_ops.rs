@@ -1142,7 +1142,7 @@ impl App {
             return false;
         };
         if self.session.messages.is_empty() {
-            self.status = "[warn] No messages to compact".to_string();
+            self.status = crate::status_text::NO_MESSAGES_TO_COMPACT.to_string();
             return false;
         }
         self.start_provider_compaction_for_session(&sid, auto_triggered)

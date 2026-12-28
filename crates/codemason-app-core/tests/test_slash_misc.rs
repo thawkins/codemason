@@ -7,6 +7,7 @@
 #![cfg(test)]
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -35,16 +36,16 @@ fn last_message(app: &App) -> String {
 async fn system_help_sets_prompt_and_shows_current() {
     let mut app = app();
     app.execute_slash_command("/system help").await;
-    assert_eq!(app.status, "system: help");
+    assert_eq!(app.status, status_text::SYSTEM_HELP);
 
     // No prompt set yet -> the no-arg form reports that.
     app.session.agent_info.prompt = None;
     app.execute_slash_command("/system").await;
-    assert_eq!(app.status, "No system prompt set");
+    assert_eq!(app.status, status_text::NO_SYSTEM_PROMPT);
 
     // Setting a prompt stores it and flips the status.
     app.execute_slash_command("/system You are terse.").await;
-    assert_eq!(app.status, "system prompt updated");
+    assert_eq!(app.status, status_text::SYSTEM_PROMPT_UPDATED);
     assert_eq!(
         app.session.agent_info.prompt.as_deref(),
         Some("You are terse.")
@@ -63,10 +64,10 @@ async fn system_help_sets_prompt_and_shows_current() {
 async fn provider_help_and_usage() {
     let mut app = app();
     app.execute_slash_command("/provider help").await;
-    assert_eq!(app.status, "provider: help");
+    assert_eq!(app.status, status_text::PROVIDER_HELP);
 
     app.execute_slash_command("/provider nonsense").await;
-    assert_eq!(app.status, "provider: usage");
+    assert_eq!(app.status, status_text::PROVIDER_USAGE);
 }
 
 #[tokio::test]
@@ -88,7 +89,7 @@ async fn provider_empty_opens_setup() {
 async fn model_unknown_arg_shows_usage() {
     let mut app = app();
     app.execute_slash_command("/model nonsense").await;
-    assert_eq!(app.status, "Usage: /model [show]");
+    assert_eq!(app.status, status_text::MODEL_USAGE);
 }
 
 #[tokio::test]
@@ -97,7 +98,7 @@ async fn model_show_without_model_warns() {
     app.session.selected_model = None;
     app.session.agent_info.model = None;
     app.execute_slash_command("/model show").await;
-    assert_eq!(app.status, "[warn] No active model selected");
+    assert_eq!(app.status, status_text::NO_ACTIVE_MODEL);
 }
 
 // ---------------------------------------------------------------------------
@@ -137,11 +138,11 @@ async fn reload_sub_arms_and_unknown() {
     let mut app = app();
     for sub in ["config", "mcp", "skills", "agents"] {
         app.execute_slash_command(&format!("/reload {sub}")).await;
-        assert_eq!(app.status, "reload", "/reload {sub} status");
+        assert_eq!(app.status, status_text::RELOAD, "/reload {sub} status");
         assert!(last_message(&app).contains("From: /reload"));
     }
     app.execute_slash_command("/reload frobnicate").await;
-    assert_eq!(app.status, "reload");
+    assert_eq!(app.status, status_text::RELOAD);
     assert!(last_message(&app).contains("Unknown subcommand"));
 }
 
@@ -153,11 +154,11 @@ async fn reload_sub_arms_and_unknown() {
 async fn scheduled_help_and_unknown() {
     let mut app = app();
     app.execute_slash_command("/scheduled help").await;
-    assert_eq!(app.status, "scheduled: help");
+    assert_eq!(app.status, status_text::SCHEDULED_HELP);
     assert!(last_message(&app).contains("/scheduled add"));
 
     app.execute_slash_command("/scheduled frobnicate").await;
-    assert_eq!(app.status, "scheduled: unknown");
+    assert_eq!(app.status, status_text::SCHEDULED_UNKNOWN);
 }
 
 // ---------------------------------------------------------------------------
@@ -168,13 +169,13 @@ async fn scheduled_help_and_unknown() {
 async fn mcp_help_and_usage_forms() {
     let mut app = app();
     app.execute_slash_command("/mcp help").await;
-    assert_eq!(app.status, "mcp: help");
+    assert_eq!(app.status, status_text::MCP_HELP);
 
     app.execute_slash_command("/mcp connect").await;
-    assert_eq!(app.status, "Usage: /mcp connect <id>");
+    assert_eq!(app.status, status_text::mcp_server_usage("connect"));
 
     app.execute_slash_command("/mcp disconnect").await;
-    assert_eq!(app.status, "Usage: /mcp disconnect <id>");
+    assert_eq!(app.status, status_text::mcp_server_usage("disconnect"));
 }
 
 // ---------------------------------------------------------------------------
@@ -185,17 +186,17 @@ async fn mcp_help_and_usage_forms() {
 async fn queue_list_empty_and_clear() {
     let mut app = app();
     app.execute_slash_command("/queue list").await;
-    assert_eq!(app.status, "queue: list empty");
+    assert_eq!(app.status, status_text::QUEUE_LIST_EMPTY);
 
     app.execute_slash_command("/queue clear").await;
-    assert_eq!(app.status, "queue: cleared");
+    assert_eq!(app.status, status_text::QUEUE_CLEARED);
 }
 
 #[tokio::test]
 async fn queue_next_empty() {
     let mut app = app();
     app.execute_slash_command("/queue next").await;
-    assert_eq!(app.status, "queue: next empty");
+    assert_eq!(app.status, status_text::QUEUE_NEXT_EMPTY);
 }
 
 // ---------------------------------------------------------------------------
@@ -223,14 +224,14 @@ async fn loop_opens_setup_on_bare_form() {
 async fn loop_invalid_flag_reports_error() {
     let mut app = app();
     app.execute_slash_command("/loop general --max-steps").await;
-    assert_eq!(app.status, "loop: invalid argument");
+    assert_eq!(app.status, status_text::LOOP_INVALID_ARGUMENT);
 }
 
 #[tokio::test]
 async fn research_help_renders_usage() {
     let mut app = app();
     app.execute_slash_command("/research help").await;
-    assert_eq!(app.status, "research: help");
+    assert_eq!(app.status, status_text::RESEARCH_HELP);
     assert!(
         last_message(&app).contains("Available `/research` commands"),
         "help body: {}",
@@ -261,18 +262,18 @@ async fn swarm_status_without_swarm() {
 async fn connectors_help_and_unknown() {
     let mut app = app();
     app.execute_slash_command("/connectors help").await;
-    assert_eq!(app.status, "connectors");
+    assert_eq!(app.status, status_text::CONNECTORS);
 
     app.execute_slash_command("/connectors frobnicate").await;
-    assert_eq!(app.status, "connectors");
+    assert_eq!(app.status, status_text::CONNECTORS);
 }
 
 #[tokio::test]
 async fn plugins_help_and_unknown() {
     let mut app = app();
     app.execute_slash_command("/plugins help").await;
-    assert_eq!(app.status, "plugins");
+    assert_eq!(app.status, status_text::PLUGINS);
 
     app.execute_slash_command("/plugins frobnicate").await;
-    assert_eq!(app.status, "plugins");
+    assert_eq!(app.status, status_text::PLUGINS);
 }

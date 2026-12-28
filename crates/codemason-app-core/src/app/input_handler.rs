@@ -249,7 +249,7 @@ impl App {
                                 target.display()
                             ),
                         );
-                        self.status = "config: restored".to_string();
+                        self.status = crate::status_text::CONFIG_RESTORED.to_string();
                     }
                     Err(e) => {
                         let name = backup
@@ -593,7 +593,7 @@ impl App {
             InputAction::SendMessage(text) => return self.submit_message(text),
             InputAction::Quit => {
                 self.quit_armed = true;
-                self.status = "Press Ctrl+D to quit (or use /quit or /exit)".to_string();
+                self.status = crate::status_text::QUIT_ARMED.to_string();
             }
             InputAction::ConfirmQuit => {
                 if self.quit_armed {
@@ -601,7 +601,7 @@ impl App {
                     // it asks before it stops the app.
                     self.request_quit();
                 } else {
-                    self.status = "Press Ctrl+C first, then Ctrl+D to quit".to_string();
+                    self.status = crate::status_text::QUIT_NEEDS_CTRL_C.to_string();
                 }
             }
             InputAction::ScrollUp => {

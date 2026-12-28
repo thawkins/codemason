@@ -63,7 +63,7 @@ impl App {
             }
         };
         if self.session.messages.is_empty() && stored.is_empty() {
-            self.status = "[warn] No messages to undo".to_string();
+            self.status = crate::status_text::NO_MESSAGES_TO_UNDO.to_string();
             return;
         }
         let is_user = |msg: &Message| msg.role == codemason_types::Role::User;
@@ -76,7 +76,7 @@ impl App {
             })
         });
         if view_idx.is_none() && stored_idx.is_none() {
-            self.status = "[warn] No user message found to undo".to_string();
+            self.status = crate::status_text::UNDO_NO_USER_MESSAGE.to_string();
             self.push_log_no_agent(
                 LogLevel::Warn,
                 "Undo: no user message found in conversation".to_string(),
@@ -120,10 +120,7 @@ impl App {
             redo_tree,
         });
 
-        self.status = format!(
-            "Undid last turn (removed {removed_count} message(s){}); /redo restores it",
-            files_note(&files)
-        );
+        self.status = crate::status_text::undone(removed_count, &files_note(&files));
         self.push_log_no_agent(
             LogLevel::Info,
             format!(
