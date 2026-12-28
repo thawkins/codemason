@@ -5,7 +5,9 @@
 //! in the running app, the polls of a housekeeping pass come after the events.
 #![allow(clippy::await_holding_lock, clippy::future_not_send)]
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use codemason_agent::event::{Event, RequestIdentity};
 use codemason_app_core::app::{ConfiguredProvider, MessageOrigin, ProviderSource, QueuedInput};
@@ -58,6 +60,92 @@ async fn settle(run: &mut Run) {
     run.settle().await;
     poll(run).await;
     run.settle().await;
+}
+
+/// How long to wait for what has to come. A turn runs git before its first event,
+/// which takes long on a busy machine, so silence alone does not mean that a turn
+/// is over.
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// Hands the app every event, with a housekeeping pass after it and after each
+/// silence, until `is_done` holds and then nothing comes for a while. The turns
+/// that are sent after an error or an end hang.
+///
+/// `is_done` is asked after each pass. It is told whether a turn that was sent
+/// after an error or an end hangs by now: it has started to reply.
+async fn quiet_once(run: &mut Run, mut is_done: impl FnMut(&Run, bool) -> bool) {
+    let deadline = tokio::time::Instant::now() + LIMIT;
+    let (mut ended, mut hangs) = (false, false);
+    loop {
+        // Asked before the silence, so that this comes after what it looks at.
+        let done = is_done(run, hangs);
+        match tokio::time::timeout(Duration::from_millis(700), run.bus.recv()).await {
+            Ok(event) => {
+                let event = event.expect("an event");
+                if matches!(event, Event::AgentError { .. } | Event::MessageEnd { .. }) {
+                    run.configure(Fault::AcpHangs);
+                    ended = true;
+                }
+                hangs |= ended && matches!(event, Event::TextDelta { .. });
+                run.app.handle_event(event).await;
+            }
+            Err(_) if done => return,
+            Err(_) => assert!(
+                tokio::time::Instant::now() < deadline,
+                "not done: hangs: {hangs}, Stop: {}, sent {:?}, queued {:?}",
+                run.view().cancel_flag.is_some(),
+                sent(run),
+                queued(run)
+            ),
+        }
+        poll(run).await;
+    }
+}
+
+/// Whether the turn that runs in `s` is over, also after another one was sent:
+/// its task and the session have let go of its flag, and all its events are out.
+fn is_over(run: &Run) -> impl Fn() -> bool + use<> {
+    let flag = run.view().cancel_flag.as_ref().map(Arc::downgrade);
+    move || flag.as_ref().is_none_or(|flag| flag.strong_count() == 0)
+}
+
+/// Takes every event of the turn that runs in `s`, up to the end of its task,
+/// and hands the app none.
+async fn events_of_turn(run: &mut Run) -> Vec<Event> {
+    let deadline = tokio::time::Instant::now() + LIMIT;
+    let mut events = Vec::new();
+    loop {
+        let flag = run.view().cancel_flag.as_ref().expect("a turn runs");
+        let over = Arc::strong_count(flag) == 1;
+        match tokio::time::timeout(Duration::from_millis(100), run.bus.recv()).await {
+            Ok(event) => events.push(event.expect("an event")),
+            Err(_) if over => return events,
+            Err(_) => assert!(tokio::time::Instant::now() < deadline, "the turn ends"),
+        }
+    }
+}
+
+/// Lets housekeeping passes look at the queue until it is `texts`, with no event
+/// handled.
+async fn poll_until_queued(run: &mut Run, texts: &[&str]) {
+    let deadline = tokio::time::Instant::now() + LIMIT;
+    while queued(run) != *texts && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        poll(run).await;
+    }
+    assert_eq!(queued(run), *texts, "a pass has seen the end");
+}
+
+/// What the hooks have written to `log`, once there is something and the time
+/// for more has passed.
+async fn notified(log: &std::path::Path) -> String {
+    let deadline = tokio::time::Instant::now() + LIMIT;
+    let read = || std::fs::read_to_string(log).unwrap_or_default();
+    while read().is_empty() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    read()
 }
 
 /// What `s` was sent after the prompt of its first task, in order. The prompt of
@@ -396,14 +484,14 @@ async fn a_queued_command_that_starts_a_turn_runs_alone() {
         if now.len() != 1 || !now[0].contains(first) || waiting != ["wake", "later"] {
             wrong.push(format!("{command}, at once: {now:?}, {waiting:?}"));
         }
-        // Until the queue is empty, or nothing has come for five seconds.
-        let mut quiet = 0;
-        while quiet < 10 && !(queued(&run).is_empty() && run.view().cancel_flag.is_none()) {
-            let wait = std::time::Duration::from_millis(500);
-            quiet += 1;
+        // Until the queue is empty and the last turn has ended.
+        let deadline = tokio::time::Instant::now() + LIMIT;
+        while !(queued(&run).is_empty() && run.view().cancel_flag.is_none())
+            && tokio::time::Instant::now() < deadline
+        {
+            let wait = Duration::from_millis(500);
             if let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
                 run.app.handle_event(event.expect("an event")).await;
-                quiet = 0;
             }
             poll(&mut run).await;
         }
@@ -473,9 +561,9 @@ async fn the_queue_goes_on_after_a_skill_that_cannot_start() {
     assert_eq!(queued(&run), ["later"]);
     let packs = run.app.cwd_path.join(".agents");
     std::fs::remove_dir_all(packs).expect("remove it");
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + LIMIT;
     while !queued(&run).is_empty() && tokio::time::Instant::now() < deadline {
-        let wait = std::time::Duration::from_millis(500);
+        let wait = Duration::from_millis(500);
         if let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
             run.app.handle_event(event.expect("an event")).await;
         }
@@ -493,6 +581,7 @@ async fn runs_alone_after(fault: Fault, entry: &str) -> Vec<String> {
     add_skill(&run, "tiny", false);
     add_skill(&run, "forked", true);
     run.dispatch();
+    let old_is_over = is_over(&run);
     wake(&mut run, "wake").await;
     let stopped = fault == Fault::AcpHangs;
     if stopped {
@@ -506,22 +595,17 @@ async fn runs_alone_after(fault: Fault, entry: &str) -> Vec<String> {
             session_id: "s".to_string(),
             error: "update failed".to_string(),
         };
-        run.app.handle_event(error).await;
+        run.app.event_bus.publish(error);
     }
-    let wait = std::time::Duration::from_millis(700);
-    let mut flag = run.view().cancel_flag.clone().filter(|_| stopped);
-    // Until nothing comes any more, long after the last event of the old turn.
-    while let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
-        let event = event.expect("an event");
-        if matches!(event, Event::AgentError { .. } | Event::MessageEnd { .. }) {
-            run.configure(Fault::AcpHangs);
+    let mut flag = None;
+    // Until the old turn is over and the next one hangs.
+    let next_hangs = |run: &Run, hangs: bool| {
+        if flag.is_none() && !sent(run).is_empty() {
+            flag.clone_from(&run.view().cancel_flag);
         }
-        run.app.handle_event(event).await;
-        poll(&mut run).await;
-        if flag.is_none() && !sent(&run).is_empty() {
-            flag = run.view().cancel_flag.clone();
-        }
-    }
+        hangs && old_is_over()
+    };
+    Box::pin(quiet_once(&mut run, next_hangs)).await;
     // Without a turn that was stopped, `/resume` has nothing to do.
     let (first, rest): (_, &[&str]) = match entry {
         "/resume" if stopped => ("interrupted", &["wake", "later"]),
@@ -547,7 +631,7 @@ async fn runs_alone_after(fault: Fault, entry: &str) -> Vec<String> {
     }
     // The user presses Stop.
     match (&flag, &run.view().cancel_flag) {
-        (Some(flag), Some(now)) if std::sync::Arc::ptr_eq(flag, now) => {
+        (Some(flag), Some(now)) if Arc::ptr_eq(flag, now) => {
             now.store(true, Ordering::Relaxed);
         }
         (flag, now) => {
@@ -555,12 +639,11 @@ async fn runs_alone_after(fault: Fault, entry: &str) -> Vec<String> {
             return wrong;
         }
     }
-    while let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
-        run.app.handle_event(event.expect("an event")).await;
-        poll(&mut run).await;
-    }
-    // The end of a forked skill is no event.
-    poll(&mut run).await;
+    drop(flag);
+    Box::pin(quiet_once(&mut run, |run, _| {
+        run.view().cancel_flag.is_none()
+    }))
+    .await;
     if run.view().cancel_flag.is_some() || sent(&run).len() != 1 || queued(&run) != *rest {
         wrong.push(format!(
             "after Stop: runs {}, sent {:?}, queued {:?}",
@@ -623,7 +706,7 @@ async fn a_late_end_belongs_to_the_turn_that_it_ends() {
     let mut wrong = Vec::new();
     for (runs, start_first) in [(true, true), (true, false), (false, false)] {
         let mut run = Box::pin(watched(Fault::AcpHangs)).await;
-        let old = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let old = Arc::new(std::sync::atomic::AtomicBool::new(false));
         run.app.session.cancel_flag = Some(old.clone());
         let old = runs.then_some(old);
         run.app.session.is_processing = true;
@@ -684,11 +767,10 @@ async fn the_queue_goes_on_after_a_turn_that_cannot_be_stored() {
         queue_prompt(&mut run, command);
         queue_prompt(&mut run, "later");
         run.app.advance_input_queue().await;
-        let wait = std::time::Duration::from_secs(1);
-        while let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
-            run.app.handle_event(event.expect("an event")).await;
-            poll(&mut run).await;
-        }
+        Box::pin(quiet_once(&mut run, |run, _| {
+            run.view().last_prompt == "later"
+        }))
+        .await;
         if run.view().last_prompt != "later" || !queued(&run).is_empty() {
             wrong.push(format!("{command}: queued {:?}", queued(&run)));
         }
@@ -710,16 +792,8 @@ async fn a_forked_skill_that_cannot_start_ends_once() {
     run.app.advance_input_queue().await;
     let packs = run.app.cwd_path.join(".agents");
     std::fs::remove_dir_all(packs).expect("remove it");
-    for _ in 0..100 {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        poll(&mut run).await;
-    }
-    assert_eq!(queued(&run), ["later"]);
-    let wait = std::time::Duration::from_millis(700);
-    while let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
-        run.app.handle_event(event.expect("an event")).await;
-        poll(&mut run).await;
-    }
+    poll_until_queued(&mut run, &["later"]).await;
+    Box::pin(quiet_once(&mut run, |_, hangs| hangs)).await;
     assert_eq!(queued(&run), ["later"]);
     assert!(run.view().cancel_flag.is_some(), "Stop reaches the turn");
     let log = run.view().messages.iter().map(|m| m.text_content());
@@ -731,8 +805,8 @@ async fn a_forked_skill_that_cannot_start_ends_once() {
 
 /// `s` has a turn in flight that holds the flag this returns, and the prompts
 /// `go on` and `later` in its queue.
-fn turn_with_two_prompts(run: &mut Run) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
-    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+fn turn_with_two_prompts(run: &mut Run) -> Arc<std::sync::atomic::AtomicBool> {
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
     run.app.session.cancel_flag = Some(flag.clone());
     run.app.session.is_processing = true;
     queue_prompt(run, "go on");
@@ -813,7 +887,7 @@ async fn a_failed_turn_in_the_background_notifies_once() {
     })];
     *run.app.session_processor.cached_config.lock() =
         Some(codemason_agent::session::processor::CachedConfig {
-            config: std::sync::Arc::new(config),
+            config: Arc::new(config),
             file_mtimes: Vec::new(),
             env_overrides_present: false,
             load_error: None,
@@ -822,11 +896,7 @@ async fn a_failed_turn_in_the_background_notifies_once() {
     report(&mut run, "it failed").await;
     end_well(&mut run).await;
     drop(flag);
-    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-    assert_eq!(
-        std::fs::read_to_string(&log).unwrap_or_default(),
-        "failed\n"
-    );
+    assert_eq!(notified(&log).await, "failed\n");
 }
 
 /// A session without a run, idle, whose turns have `fault`. Its plan agent has
@@ -841,24 +911,17 @@ async fn idle(fault: Fault) -> Run {
     run
 }
 
-/// Hands the app every event until none comes any more. The turns that are sent
-/// after the next error or end hang.
+/// Hands the app every event until the turn that runs is over and the next one
+/// hangs, and nothing comes any more.
 async fn then_hang(run: &mut Run) {
-    let wait = std::time::Duration::from_millis(700);
-    while let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
-        let event = event.expect("an event");
-        if matches!(event, Event::AgentError { .. } | Event::MessageEnd { .. }) {
-            run.configure(Fault::AcpHangs);
-        }
-        run.app.handle_event(event).await;
-        poll(run).await;
-    }
+    let old_is_over = is_over(run);
+    quiet_once(run, |_, hangs| hangs && old_is_over()).await;
 }
 
 /// Hands the app every event up to the first that `is_last` accepts, and polls
 /// after each.
 async fn until(run: &mut Run, is_last: impl Fn(&Event) -> bool) {
-    let wait = std::time::Duration::from_secs(60);
+    let wait = LIMIT;
     loop {
         let event = tokio::time::timeout(wait, run.bus.recv()).await;
         let event = event.expect("it comes").expect("an event");
@@ -874,7 +937,7 @@ async fn until(run: &mut Run, is_last: impl Fn(&Event) -> bool) {
 /// Hands the app every event up to the end of the turn that runs, with `before`
 /// done just before that end is handled.
 async fn end_after(run: &mut Run, before: impl FnOnce(&mut Run)) {
-    let wait = std::time::Duration::from_secs(60);
+    let wait = LIMIT;
     loop {
         let event = tokio::time::timeout(wait, run.bus.recv()).await;
         let event = event.expect("it ends").expect("an event");
@@ -907,7 +970,11 @@ async fn runs_alone(run: &mut Run, turn: &str, waiting: &[&str]) -> Vec<String> 
     };
     flag.store(true, Ordering::Relaxed);
     drop(flag);
-    then_hang(run).await;
+    quiet_once(run, |run, _| {
+        let view = run.view();
+        !view.is_processing && view.cancel_flag.is_none()
+    })
+    .await;
     let view = run.view();
     if view.is_processing || view.cancel_flag.is_some() {
         wrong.push("a turn runs after Stop".to_string());
@@ -1105,11 +1172,7 @@ async fn a_spec_add_that_an_error_ends_says_what_is_left() {
     let add = "/spec add sample another feature";
     run.app.execute_slash_command(add).await;
     queue_prompt(&mut run, "go on");
-    let mut events = Vec::new();
-    let wait = std::time::Duration::from_millis(700);
-    while let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
-        events.push(event.expect("an event"));
-    }
+    let events = events_of_turn(&mut run).await;
     run.configure(Fault::None);
     for event in events {
         run.app.handle_event(event).await;
@@ -1132,7 +1195,7 @@ async fn a_second_turn_of_spec_add_that_cannot_be_stored_is_an_error() {
         run.app.storage.delete_session("s").expect("delete it");
     };
     Box::pin(end_after(&mut run, gone)).await;
-    let wait = std::time::Duration::from_secs(60);
+    let wait = LIMIT;
     let mut error = String::new();
     while error.is_empty() {
         let event = tokio::time::timeout(wait, run.bus.recv()).await;
@@ -1158,7 +1221,7 @@ fn log_notifications(run: &Run) -> std::path::PathBuf {
     })];
     *run.app.session_processor.cached_config.lock() =
         Some(codemason_agent::session::processor::CachedConfig {
-            config: std::sync::Arc::new(config),
+            config: Arc::new(config),
             file_mtimes: Vec::new(),
             env_overrides_present: false,
             load_error: None,
@@ -1198,9 +1261,7 @@ async fn a_forked_skill_that_cannot_start_marks_its_session() {
             }
         }
         if pass_first {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            poll(&mut run).await;
-            assert_eq!(queued(&run), ["later"], "the pass has seen the end");
+            poll_until_queued(&mut run, &["later"]).await;
         }
         for event in before {
             run.app.handle_event(event).await;
@@ -1215,8 +1276,7 @@ async fn a_forked_skill_that_cannot_start_marks_its_session() {
                 queued(&run)
             ));
         }
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        let kinds = std::fs::read_to_string(&log).unwrap_or_default();
+        let kinds = notified(&log).await;
         if kinds != "failed\n" {
             wrong.push(format!("pass first: {pass_first}: notified {kinds:?}"));
         }
@@ -1236,17 +1296,19 @@ async fn a_turn_of_a_web_client_ends_once_for_the_queue() {
             let processor = run.app.session_processor.clone();
             let mut agent = run.app.session.agent_info.clone();
             agent.model = codemason_agent::agent::ModelRef::split_slash("ollama/scripted");
-            tokio::spawn(async move {
-                let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let turn = tokio::spawn(async move {
+                let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let turn = processor.process_message("s", "from a client", &agent, flag);
                 turn.await.is_ok()
             });
+            let turn_is_over = move || turn.is_finished();
             until(&mut run, |e| matches!(e, Event::MessageStart { .. })).await;
             queue_prompt(&mut run, "go on");
             for text in waiting {
                 queue_prompt(&mut run, text);
             }
-            Box::pin(then_hang(&mut run)).await;
+            // The app has no flag of the turn that tells when it is over.
+            Box::pin(quiet_once(&mut run, |_, hangs| hangs && turn_is_over())).await;
             let found = Box::pin(runs_alone(&mut run, "go on", waiting)).await;
             let case = format!("{fault:?}, waiting: {waiting:?}");
             wrong.extend(found.iter().map(|w| format!("{case}: {w}")));
@@ -1290,12 +1352,8 @@ async fn a_spec_add_that_a_failed_end_ends_says_what_is_left() {
             let mut run = Box::pin(idle(fault)).await;
             let add = "/spec add sample another feature";
             run.app.execute_slash_command(add).await;
+            let events = events_of_turn(&mut run).await;
             let flag = run.view().cancel_flag.clone().expect("a turn runs");
-            let mut events = Vec::new();
-            let wait = std::time::Duration::from_millis(700);
-            while let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
-                events.push(event.expect("an event"));
-            }
             flag.store(stopped, Ordering::Relaxed);
             let flag = held.then_some(flag);
             for event in events {
