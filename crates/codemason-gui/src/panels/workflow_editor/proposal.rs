@@ -16,12 +16,14 @@
 //! Dependencies: `egui`, `codemason-app-core` for the proposal, and
 //! [`crate::material`].
 
+use std::collections::BTreeMap;
+
 use codemason_app_core::app::App;
 use codemason_app_core::workflow_editor::{
     Change, Document, Effect, Input, Item, Limits, Mark, ProposalView, Repeat, Role, Step,
 };
 use codemason_app_core::workflow_pane::{Graph, GraphLink, Link};
-use egui::{FontId, Id, Rect, UiBuilder, Vec2};
+use egui::{FontId, Id, Rect, Response, Role as Kind, Sense, UiBuilder, Vec2, WidgetInfo};
 
 use super::super::workflow_canvas::{Canvas, canvas};
 use super::super::workflow_tab::keyboard::takes_keyboard;
@@ -30,7 +32,7 @@ use super::scroll_box::ScrollBox;
 use super::settings::{AGENT_STARTS, MINUTES, PARALLEL};
 use super::{Command, View, icon_line, pane_button};
 use crate::dialogs::is_multiple_click;
-use crate::dialogs::workflow_editor::literal;
+use crate::dialogs::workflow_editor::literal_box;
 use crate::icons::Icon;
 use crate::material::button::{ButtonKind, HEIGHT};
 use crate::material::checkbox::checkbox;
@@ -66,7 +68,7 @@ pub const BEFORE: &str = "Before";
 /// Above a text as it would be.
 pub const AFTER: &str = "After";
 
-/// In place of a text that is not there.
+/// In place of a value or text that is not there. A name in the file can be `none`.
 pub const NONE: &str = "(none)";
 
 /// In place of a text without characters.
@@ -419,7 +421,7 @@ fn changed_lines(about: &str, before: &[Fact], after: &[Fact]) -> Vec<EffectLine
                 after: new,
             }
         } else {
-            let none = || "none".to_string();
+            let none = || NONE.to_string();
             let (old, new) = (old.unwrap_or_else(none), new.unwrap_or_else(none));
             let label = if label.is_empty() {
                 String::new()
@@ -493,6 +495,131 @@ fn limit_lines(before: Limits, after: Limits) -> Vec<EffectLine> {
         .collect()
 }
 
+// ------------------------------------------------------- what is kept of them
+
+/// The changes as they are drawn, kept from frame to frame: to write out a long text
+/// takes longer than a frame has.
+#[derive(Clone, Default)]
+struct Words {
+    made_for: Option<MadeFor>,
+    /// The title of the session.
+    from: String,
+    lines: Vec<Line>,
+    /// Reasons, and how they are written out.
+    reasons: Vec<(String, String)>,
+    /// The width for which the heights of the lines are.
+    width: f32,
+}
+
+/// What the [`Words`] depend on. Which characters are written out depends on the fonts.
+#[derive(Clone, PartialEq)]
+struct MadeFor {
+    number: u64,
+    scale: f32,
+    /// What a command or prompt is drawn with.
+    font: FontId,
+    families: BTreeMap<egui::FontFamily, Vec<String>>,
+    /// How many fonts of the system were found for characters that the others lack.
+    found: usize,
+}
+
+/// An [`EffectLine`], written out.
+#[derive(Clone)]
+struct Line {
+    /// The number of the change, where it begins.
+    number: String,
+    words: EffectLine,
+    /// How high it is, once it was drawn.
+    height: Option<f32>,
+}
+
+/// The most reasons that are kept. Two can be in sight at once.
+const REASONS: usize = 4;
+
+/// The egui memory slot of the [`Words`] of the noted workflow.
+fn words_slot(ctx: &egui::Context) -> Id {
+    workflow_slot(ctx, Id::unique("codemason_workflow_proposal_words"))
+}
+
+/// The egui memory slot of [`times_put_in_words`].
+fn made_slot() -> Id {
+    Id::unique("codemason_workflow_proposal_words_made")
+}
+
+/// How often changes were put in words and written out, for tests: once for a proposal
+/// and not in every frame.
+#[doc(hidden)]
+#[must_use]
+pub fn times_put_in_words(ctx: &egui::Context) -> u64 {
+    ctx.data(|d| d.get_temp(made_slot())).unwrap_or_default()
+}
+
+impl Words {
+    /// Take those of `view` out of egui's memory, or make them. Put them back with
+    /// [`Self::keep`].
+    fn take(ui: &egui::Ui, view: &ProposalView) -> Self {
+        let ctx = ui.ctx();
+        let slot = words_slot(ctx);
+        let kept: Self = ctx.data_mut(|d| d.remove_temp(slot)).unwrap_or_default();
+        let made_for = MadeFor {
+            number: view.number,
+            scale: ctx.pixels_per_point(),
+            font: egui::TextStyle::Monospace.resolve(ui.style()),
+            families: ctx.fonts(|fonts| fonts.definitions().families.clone()),
+            found: ctx.fonts(|fonts| fonts.discovered_fonts().len()),
+        };
+        if kept.made_for.as_ref() == Some(&made_for) {
+            return kept;
+        }
+        ctx.data_mut(|d| *d.get_temp_mut_or_default::<u64>(made_slot()) += 1);
+        let mut lines = Vec::new();
+        for (at, item) in view.proposal.items().iter().enumerate() {
+            for (index, line) in effect_lines(item).into_iter().enumerate() {
+                let long =
+                    |text: Option<String>| text.map(|text| written_out(ctx, &made_for.font, &text));
+                lines.push(Line {
+                    // The number is the one that a reason names.
+                    number: if index == 0 {
+                        format!("{}.", at + 1)
+                    } else {
+                        String::new()
+                    },
+                    words: EffectLine {
+                        sign: line.sign,
+                        text: plain(ui, &line.text),
+                        before: long(line.before),
+                        after: long(line.after),
+                    },
+                    height: None,
+                });
+            }
+        }
+        Self {
+            from: format!("From the session: {}", plain(ui, &one_line(&view.from))),
+            made_for: Some(made_for),
+            lines,
+            ..Self::default()
+        }
+    }
+
+    /// Keep them for the next frame.
+    fn keep(self, ctx: &egui::Context) {
+        let slot = words_slot(ctx);
+        ctx.data_mut(|d| d.insert_temp(slot, self));
+    }
+
+    /// `why`, written out. It can hold a long name.
+    fn reason(&mut self, ctx: &egui::Context, why: &str) -> String {
+        if let Some((_, written)) = self.reasons.iter().find(|(of, _)| of == why) {
+            return written.clone();
+        }
+        let written = written_out(ctx, &FontId::proportional(text_size::SMALL), why);
+        self.reasons.truncate(REASONS - 1);
+        self.reasons.insert(0, (why.to_string(), written.clone()));
+        written
+    }
+}
+
 // ----------------------------------------------------------------- the region
 
 /// Draw the changes that wait for the person, with the buttons.
@@ -517,6 +644,7 @@ pub(super) fn proposal_ui(
     let id = Id::unique(("codemason_workflow_proposal", view.number));
     let id = workflow_slot(ui.ctx(), id);
     let own = UiBuilder::new().scope_id(id);
+    let mut words = Words::take(ui, view);
     let margin = egui::Margin {
         bottom: 0,
         ..egui::Margin::same(space::SM as i8)
@@ -532,11 +660,11 @@ pub(super) fn proposal_ui(
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing = Vec2::splat(space::XS);
                     head(ui, app, view, palette, commands);
-                    reasons(ui, app, view, palette, bottom);
+                    reasons(ui, app, view, &mut words, palette, bottom);
                     // For the focus ring.
                     ui.add_space(space::XS);
                     let left = bottom - ui.cursor().top() - space::SM;
-                    let share = if view.is_on_canvas {
+                    let share = if view.shows_result() {
                         MAX_LIST_BESIDE_RESULT
                     } else {
                         MAX_LIST
@@ -547,10 +675,11 @@ pub(super) fn proposal_ui(
                         max_height: (pane * share).min(left).max(LEAST_LIST),
                         is_always_stop: true,
                     };
-                    list.show(ui, palette, |ui| changes(ui, view, palette));
+                    list.show(ui, palette, |ui| changes(ui, &mut words, palette));
                 });
         });
     });
+    words.keep(ui.ctx());
 }
 
 /// How many changes there are, and the buttons.
@@ -631,10 +760,23 @@ fn buttons(
     });
 }
 
-/// Why the changes were not made, and why they cannot be. `bottom` is that of the pane.
-fn reasons(ui: &mut egui::Ui, app: &App, view: &ProposalView, palette: &Palette, bottom: f32) {
+/// Why the changes were not made, why they cannot be, and why the canvas does not show
+/// their result. `bottom` is that of the pane.
+fn reasons(
+    ui: &mut egui::Ui,
+    app: &App,
+    view: &ProposalView,
+    words: &mut Words,
+    palette: &Palette,
+    bottom: f32,
+) {
     let unavailable = app.workflow_proposal_can_be_accepted().err();
-    if view.error.is_none() && unavailable.is_none() {
+    let unavailable = unavailable.map(|why| format!("{ACCEPT} is not available: {why}"));
+    // A dry run has a graph of its own.
+    let document = app.workflow_editor.document.as_ref();
+    let is_dry_run = document.is_some_and(|it| it.dry_run().is_some());
+    let outdated = view.outdated.as_ref().filter(|_| !is_dry_run);
+    if view.error.is_none() && unavailable.is_none() && outdated.is_none() {
         return;
     }
     // Some of the changes stay in sight too.
@@ -646,36 +788,94 @@ fn reasons(ui: &mut egui::Ui, app: &App, view: &ProposalView, palette: &Palette,
         is_always_stop: false,
     };
     reason.show(ui, palette, |ui| {
-        let font = FontId::proportional(text_size::SMALL);
         if let Some(error) = &view.error {
-            let error = written_out(ui.ctx(), &font, error);
+            let error = words.reason(ui.ctx(), error);
             error_banner(ui, palette, &error, |_| ());
         }
-        if let Some(why) = unavailable {
-            let why = format!("{ACCEPT} is not available: {why}");
+        for why in [unavailable.as_ref(), outdated].into_iter().flatten() {
             let colour = rgb(palette.m3.on_surface_variant);
-            let why = written_out(ui.ctx(), &font, &why);
+            let why = words.reason(ui.ctx(), why);
             paragraph(ui, &why, text_size::SMALL, colour);
         }
     });
 }
 
 /// Where the changes come from, and what each of them does.
-fn changes(ui: &mut egui::Ui, view: &ProposalView, palette: &Palette) {
+fn changes(ui: &mut egui::Ui, words: &mut Words, palette: &Palette) {
     let supporting = rgb(palette.m3.on_surface_variant);
     // For the bar, and the focus ring at the edge.
     ui.set_max_width(ui.available_width() - space::SM);
-    let from = plain(ui, &one_line(&view.from));
-    let from = format!("From the session: {from}");
-    paragraph(ui, &from, text_size::SMALL, supporting);
-    for (at, item) in view.proposal.items().iter().enumerate() {
-        for (index, line) in effect_lines(item).iter().enumerate() {
-            // The number is the one that a reason names.
-            let number = (index == 0).then(|| format!("{}.", at + 1));
-            ui.push_id((at, index), |ui| {
-                effect(ui, number.as_deref().unwrap_or_default(), line, palette);
-            });
+    paragraph(ui, &words.from, text_size::SMALL, supporting);
+    let width = ui.available_width();
+    let is_as_wide = (words.width - width).abs() < 0.1;
+    words.width = width;
+    for (at, line) in words.lines.iter_mut().enumerate() {
+        if let Some(height) = line.height.filter(|_| is_as_wide) {
+            let size = Vec2::new(width, height);
+            if !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, size)) {
+                leave_out(ui, line, size);
+                continue;
+            }
         }
+        let drawn = ui.push_id(at, |ui| effect(ui, &line.number, &line.words, palette));
+        line.height = Some(drawn.response.rect.height());
+    }
+}
+
+/// Keep the place of a line that is out of sight, and have it read out like the others.
+fn leave_out(ui: &mut egui::Ui, line: &Line, size: Vec2) {
+    let (place, all) = ui.allocate_exact_size(size, Sense::hover());
+    let name = |of: Id, text: &str| {
+        let part: Response = ui.interact(place, of, Sense::hover());
+        part.widget_info(|| WidgetInfo::labeled(Kind::Label, ui.is_enabled(), text));
+    };
+    let EffectLine { sign, text, .. } = &line.words;
+    if !line.number.is_empty() {
+        name(all.id.with("number"), &line.number);
+    }
+    name(all.id.with("sign"), &sign.to_string());
+    name(all.id.with("text"), text);
+    for (at, (label, text)) in texts(&line.words).into_iter().enumerate() {
+        if let Some(label) = label {
+            name(all.id.with(("label", at)), label);
+        }
+        let text = match text {
+            Shown::Text(text) | Shown::Instead(text) => text,
+        };
+        name(all.id.with(("long", at)), text);
+    }
+}
+
+/// A long text of a line.
+enum Shown<'a> {
+    /// In a box of its own.
+    Text(&'a str),
+    /// What is said in place of it.
+    Instead(&'static str),
+}
+
+impl<'a> Shown<'a> {
+    fn of(text: Option<&'a String>) -> Self {
+        match text.map(String::as_str) {
+            Some("") => Self::Instead(EMPTY),
+            Some(text) => Self::Text(text),
+            None => Self::Instead(NONE),
+        }
+    }
+}
+
+/// The long texts of `line`, with what is above each.
+fn texts(line: &EffectLine) -> Vec<(Option<&'static str>, Shown<'_>)> {
+    let (before, after) = (line.before.as_ref(), line.after.as_ref());
+    match before.or(after) {
+        None => Vec::new(),
+        Some(_) if line.sign == '~' => {
+            vec![
+                (Some(BEFORE), Shown::of(before)),
+                (Some(AFTER), Shown::of(after)),
+            ]
+        }
+        text => vec![(None, Shown::of(text))],
     }
 }
 
@@ -698,26 +898,17 @@ fn effect(ui: &mut egui::Ui, number: &str, line: &EffectLine, palette: &Palette)
     ui.horizontal_top(|ui| {
         ui.add_space(NUMBER_WIDTH + SIGN_WIDTH);
         ui.vertical(|ui| {
-            let text = plain(ui, &line.text);
-            paragraph(ui, &text, text_size::BODY, ink);
-            let text_box = |ui: &mut egui::Ui, text: Option<&str>| {
-                let instead = match text {
-                    Some("") => EMPTY,
-                    Some(text) => return literal(ui, palette, text),
-                    None => NONE,
-                };
-                paragraph(ui, instead, text_size::BODY, supporting);
-            };
-            let (before, after) = (line.before.as_deref(), line.after.as_deref());
-            if line.sign == '~' {
-                if before.is_some() || after.is_some() {
-                    for (label, text) in [(BEFORE, before), (AFTER, after)] {
-                        paragraph(ui, label, text_size::SMALL, supporting);
-                        text_box(ui, text);
+            paragraph(ui, &line.text, text_size::BODY, ink);
+            for (label, text) in texts(line) {
+                if let Some(label) = label {
+                    paragraph(ui, label, text_size::SMALL, supporting);
+                }
+                match text {
+                    Shown::Text(text) => literal_box(ui, palette, text),
+                    Shown::Instead(text) => {
+                        paragraph(ui, text, text_size::BODY, supporting);
                     }
                 }
-            } else if let Some(text) = before.or(after) {
-                text_box(ui, Some(text));
             }
         });
     });
@@ -730,20 +921,28 @@ fn shown_slot(ctx: &egui::Context) -> Id {
     workflow_slot(ctx, Id::unique("codemason_workflow_proposal_shown"))
 }
 
-/// Forget what the noted workflow, which is closed, has left.
+/// Forget what the proposal of the noted workflow has left.
 pub(super) fn forget(ctx: &egui::Context) {
-    let slot = shown_slot(ctx);
-    ctx.data_mut(|d| d.remove::<Id>(slot));
+    let (shown, words) = (shown_slot(ctx), words_slot(ctx));
+    ctx.data_mut(|d| {
+        d.remove::<Id>(shown);
+        d.remove::<Words>(words);
+    });
 }
 
 /// Have what the canvas shows follow the text, which the person may have edited since
-/// it was made. That takes a while for a long workflow, so not in every frame.
+/// it was made. That takes a while for a long workflow, so not in every frame. What is
+/// kept of a proposal that is gone goes.
 pub(super) fn follow_text(ctx: &egui::Context, app: &mut App) {
     let document = app.workflow_editor.document.as_ref();
     let view = document.and_then(|it| Some((it.text(), it.proposal()?)));
-    let Some((text, view)) = view.filter(|(_, view)| view.is_on_canvas) else {
+    let Some((text, view)) = view else {
+        forget(ctx);
         return;
     };
+    if !view.is_on_canvas {
+        return;
+    }
     let slot = shown_slot(ctx);
     let now = Id::unique((view.number, text));
     if ctx.data(|d| d.get_temp::<Id>(slot)) != Some(now) {

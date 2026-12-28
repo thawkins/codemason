@@ -14,13 +14,13 @@ use std::collections::BTreeMap;
 
 use codemason_agent::workflow::desk::{DeskError, MAX_STEPS, MAX_TEXT, ProposalState};
 use codemason_agent::workflow::{WorkflowFile, WorkflowService, check};
+pub use codemason_workflow::{
+    CARD, Change, Edit, EditError, Effect, Input, Issue, Item, Limits, Mark, Repeat, Role,
+    Severity, Step, Workflow, free_id, is_valid_id,
+};
 use codemason_workflow::{
     COLUMN, Edited, Link, ParseError, Preview, Proposal, ROW, SpliceError, apply, layout, new_text,
     preview,
-};
-pub use codemason_workflow::{
-    Change, Edit, EditError, Effect, Input, Issue, Item, Limits, Mark, Repeat, Role, Severity,
-    Step, Workflow, free_id, is_valid_id,
 };
 
 use crate::workflow_dry_run::DryRunView;
@@ -245,10 +245,22 @@ pub struct ProposalView {
     pub preview: Preview,
     /// How [`Self::preview`] is drawn.
     pub graph: Graph,
-    /// Whether the canvas shows it instead of the present workflow.
+    /// Whether the person wants the canvas to show it instead of the present workflow.
+    /// See [`Self::shows_result`].
     pub is_on_canvas: bool,
     /// Why they could not be accepted, for a person. Until the text changes.
     pub error: Option<String>,
+    /// Why [`Self::preview`] is not on the canvas although the person wants it there, for
+    /// them: it is the result for an older text, and the changes no longer fit.
+    pub outdated: Option<String>,
+}
+
+impl ProposalView {
+    /// Whether the canvas shows the result now, and not the present workflow.
+    #[must_use]
+    pub const fn shows_result(&self) -> bool {
+        self.is_on_canvas && self.outdated.is_none()
+    }
 }
 
 /// A proposal, checked against the text that it was made for.
@@ -310,6 +322,7 @@ impl CheckedProposal {
                 graph,
                 is_on_canvas: false,
                 error: None,
+                outdated: None,
             },
             warnings,
         })
@@ -861,16 +874,28 @@ impl Document {
     }
 
     /// Have the canvas show the result of the changes that wait, or the present
-    /// workflow. The result has what was edited since the changes came, if they still
-    /// fit.
+    /// workflow. The result has what was edited since the changes came. If they no longer
+    /// fit there is none, and [`ProposalView::outdated`] says so.
     pub(crate) fn show_proposal_on_canvas(&mut self, on: bool) {
         let Some(CheckedProposal { view, .. }) = self.proposal.as_deref_mut() else {
             return;
         };
         view.is_on_canvas = on;
-        if on && let Ok(result) = view.proposal.apply(&self.text, place_of_new_step) {
-            view.preview = preview(&self.workflow, &result.workflow);
-            view.graph = Graph::new(&view.preview.workflow);
+        view.outdated = None;
+        if !on {
+            return;
+        }
+        match view.proposal.apply(&self.text, place_of_new_step) {
+            Ok(result) => {
+                view.preview = preview(&self.workflow, &result.workflow);
+                view.graph = Graph::new(&view.preview.workflow);
+            }
+            Err(misfit) => {
+                view.outdated = Some(format!(
+                    "The canvas shows the present workflow: {misfit}. Undo your edit, or refuse \
+                     the changes."
+                ));
+            }
         }
     }
 

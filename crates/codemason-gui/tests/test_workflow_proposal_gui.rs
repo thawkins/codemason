@@ -21,7 +21,7 @@ use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::workflow_editor::dry_run::CLOSE_DRY_RUN;
 use codemason_gui::panels::workflow_editor::proposal::{
     ACCEPT, AFTER, BEFORE, CHANGES_LABEL, EMPTY, EffectLine, NONE, REASON_LABEL, REFUSE,
-    SHOW_ON_CANVAS, effect_lines,
+    SHOW_ON_CANVAS, effect_lines, times_put_in_words,
 };
 use codemason_gui::panels::workflow_editor::settings::COMMAND;
 use codemason_gui::panels::workflow_editor::{DRY_RUN, FIT, NAME_LABEL, SAVE, STEPS_LABEL, UNDO};
@@ -282,7 +282,7 @@ fn every_kind_of_change_is_in_words() {
                 Some("Build {{inputs.goal}}\n{{inputs.note}}"),
                 Some("Build {{inputs.goal}}\nwell, {{inputs.note}}"),
             ),
-            line('~', "step build: timeout none (was: 900 s)"),
+            line('~', "step build: timeout (none) (was: 900 s)"),
         ],
         vec![line('+', "link build: done -> lint")],
         vec![line('-', "link review: confirmed -> accept")],
@@ -317,7 +317,7 @@ fn every_kind_of_change_is_in_words() {
         ],
         vec![
             line('~', "role judge: agent explore (was: general)"),
-            line('~', "role judge: model none (was: some/model)"),
+            line('~', "role judge: model (none) (was: some/model)"),
         ],
         vec![line('-', "role extra: agent general")],
         vec![line('~', "role maker (was: builder)")],
@@ -366,17 +366,17 @@ fn a_step_of_another_kind_says_all_that_goes() {
         .collect();
     let prompt = Some("Check {{steps.test.output}}");
     let wanted = [
-        line('~', "step review: role none (was: judge)"),
+        line('~', "step review: role (none) (was: judge)"),
         with('~', "step review: prompt", prompt, None),
         line(
             '~',
-            "step review: repeat none (was: from test, at most 3 attempts)",
+            "step review: repeat (none) (was: from test, at most 3 attempts)",
         ),
         with('~', "step review: command", None, Some("make check")),
-        line('~', "step review: timeout 5 s (was: none)"),
+        line('~', "step review: timeout 5 s (was: (none))"),
         line('~', "step review: type approval (was: check)"),
         with('~', "step review: command", Some("make check"), None),
-        line('~', "step review: timeout none (was: 5 s)"),
+        line('~', "step review: timeout (none) (was: 5 s)"),
         with('~', "step review: message", None, Some("Go?")),
         line('-', "link review: confirmed -> accept"),
         with('~', "input spare: default", Some("s"), Some("")),
@@ -582,6 +582,98 @@ fn the_list_takes_at_most_half_of_the_pane() {
     assert!(rig.button(SAVE).top() >= list.bottom());
 }
 
+/// The most texts that a frame lays out more than without a proposal: each line of the
+/// two prompts that can be in sight is one. Four Cyrillic prompts that are written out
+/// anew take twice as many, and 50 prompts that are all drawn take 25 times as many.
+const LAYOUTS: usize = 1100;
+
+#[test]
+fn a_waiting_proposal_costs_nothing_again() {
+    let prompt = |n: usize, line: &str| {
+        let lines: Vec<String> = (1..=500).map(|at| format!("{line} {n} {at}")).collect();
+        json!({ "op": "set_step", "id": "build", "step": {
+            "type": "agent", "role": "builder", "prompt": lines.join("\n"),
+        } })
+    };
+    let layouts = |rig: &Rig| rig.harness.ctx.fonts(|fonts| fonts.num_galleys_in_cache());
+    let cyrillic = "\u{43f}\u{440}\u{43e}\u{432}\u{435}\u{440}\u{44c}";
+    for (line, count) in [(cyrillic, 4), ("Line", 50)] {
+        let mut rig = open_with(&job());
+        rig.harness.run_steps(5);
+        let most = layouts(&rig) + LAYOUTS;
+        let changes: Vec<Value> = (0..count).map(|n| prompt(n, line)).collect();
+        rig.propose(&changes.into());
+        let made = times_put_in_words(&rig.harness.ctx);
+        let first = layouts(&rig);
+        assert!(first < most, "{first}, not {most}, for {count} of {line}");
+        rig.harness.run_steps(5);
+        // Also while the person does something else.
+        rig.tab_to(Role::ScrollView, CHANGES_LABEL);
+        rig.press(Key::End);
+        rig.edit_test("make mine");
+        assert_eq!(times_put_in_words(&rig.harness.ctx), made);
+        assert!(layouts(&rig) < most);
+
+        // Another one, and another scale, are made anew.
+        rig.propose(&new_command("make other"));
+        assert_eq!(times_put_in_words(&rig.harness.ctx), made + 1);
+        assert!(rig.is_shown("make other"));
+        rig.harness.ctx.set_pixels_per_point(1.5);
+        rig.harness.run_steps(5);
+        assert_eq!(times_put_in_words(&rig.harness.ctx), made + 2);
+    }
+}
+
+/// Only what is in sight is drawn. The rest keeps its place and its names.
+#[test]
+fn what_is_out_of_sight_is_not_drawn() {
+    let mut rig = open_with(&job());
+    rig.propose(&long_list());
+    let drawn = |rig: &Rig, text: &str| rig.painted().iter().any(|it| it.contains(text));
+    let end = |rig: &Rig| {
+        rig.harness
+            .get_by_label_contains("Line 500")
+            .rect()
+            .bottom()
+    };
+    assert!(drawn(&rig, "Text 1") && !drawn(&rig, "Text 49") && !drawn(&rig, "Line 500"));
+    // All of it can be read out.
+    for text in ["Text 1", "Text 49"] {
+        assert!(rig.is_shown(text), "{text}");
+    }
+    let height = end(&rig) - rig.list().top();
+    rig.tab_to(Role::ScrollView, CHANGES_LABEL);
+    rig.press(Key::End);
+    assert!(drawn(&rig, "Line 500") && !drawn(&rig, "Text 1"));
+    assert!(rig.is_shown("Text 1"));
+    rig.press(Key::Home);
+    assert!((end(&rig) - rig.list().top() - height).abs() < 0.5);
+
+    // Lines break elsewhere in another width.
+    let wide: Vec<Value> = (0..30)
+        .map(|n| json!({ "op": "set_description", "text": format!("{n} {}", "word ".repeat(60)) }))
+        .chain([json!({ "op": "set_description", "text": "The end" })])
+        .collect();
+    // Only one window at a time has the test's configuration.
+    drop(rig);
+    let height = |sizes: [Vec2; 2]| {
+        let mut rig = open_with(&job());
+        rig.harness.set_size(sizes[0]);
+        rig.harness.run_steps(20);
+        rig.propose(&wide.clone().into());
+        rig.harness.set_size(sizes[1]);
+        rig.harness.run_steps(20);
+        let last = rig
+            .harness
+            .get_by_role_and_label(Role::Label, "The end")
+            .rect();
+        last.bottom() - rig.list().top()
+    };
+    let resized = height([SIZES[2], SIZES[1]]);
+    let fresh = height([SIZES[1], SIZES[1]]);
+    assert!((resized - fresh).abs() < 0.5, "{resized} {fresh}");
+}
+
 #[test]
 fn the_reason_is_below_accept() {
     let mut rig = open_with(&job());
@@ -719,6 +811,35 @@ fn show_on_canvas_marks_in_words() {
     rig.click(REFUSE);
     rig.harness.run_steps(5);
     assert_eq!(rig.button(card), before);
+}
+
+/// What the canvas showed before the edit is not the result any more.
+#[test]
+fn an_outdated_result_is_not_shown() {
+    let mut rig = open_with(&job());
+    rig.propose(&new_command("make check"));
+    let switch = rig.node_rect(Role::CheckBox, SHOW_ON_CANVAS).center();
+    rig.press_at(switch);
+    let changed = "test, command, changed";
+    assert!(rig.has_button(changed));
+
+    rig.edit_test("make mine");
+    let why = "The canvas shows the present workflow: change 1 no longer fits: the workflow \
+               was edited. Undo your edit, or refuse the changes.";
+    assert!(rig.is_shown(why));
+    assert_eq!(rig.cards().len(), 0);
+    // It is the editor's canvas again.
+    rig.click("build, agent, ready");
+    assert_eq!(rig.selected(), &Selection::Step("build".to_string()));
+
+    rig.click(UNDO);
+    rig.harness.run_steps(3);
+    assert!(!rig.is_shown(why));
+    assert!(rig.has_button(changed));
+
+    rig.edit_test("make mine");
+    rig.press_at(switch);
+    assert!(!rig.is_shown(why));
 }
 
 #[test]
@@ -941,37 +1062,109 @@ fn draft(rig: &mut Rig, name: &str) -> Option<String> {
     document.map(|it| it.file().name.clone())
 }
 
-#[test]
-fn a_draft_waits_while_a_name_is_typed() {
+/// The start screen, to which the person went by pressing the tab.
+fn start_screen() -> Rig {
     let mut rig = empty_rig();
     rig.act(App::open_workflow_editor);
     rig.settle();
-    rig.tab_to(Role::TextInput, NAME_LABEL);
-    let field = |rig: &Rig| {
-        let field = rig
-            .harness
-            .get_by_role_and_label(Role::TextInput, NAME_LABEL);
-        (field.is_focused(), field.value().unwrap_or_default())
-    };
-    // The focus is enough.
-    assert_eq!(draft(&mut rig, "one"), None);
-    assert_eq!(field(&rig), (true, String::new()));
+    for tab in ["Transcript", "Workflow"] {
+        rig.press_at(rig.node_rect(Role::Tab, tab).center());
+        rig.harness.run_steps(5);
+    }
+    assert_eq!(name_field(&rig), (true, String::new()));
+    rig
+}
+
+/// Whether the field for the name has the focus, and what it says.
+fn name_field(rig: &Rig) -> (bool, String) {
+    let field = rig
+        .harness
+        .get_by_role_and_label(Role::TextInput, NAME_LABEL);
+    (field.is_focused(), field.value().unwrap_or_default())
+}
+
+#[test]
+fn a_draft_waits_while_a_name_is_typed() {
+    let mut rig = start_screen();
     rig.type_text("mine");
-    assert_eq!(draft(&mut rig, "two"), None);
-    assert_eq!(field(&rig), (true, "mine".to_string()));
-    // So is the text.
+    assert_eq!(draft(&mut rig, "one"), None);
+    assert_eq!(name_field(&rig), (true, "mine".to_string()));
+    // The text is enough.
     let prompt = (Role::MultilineTextInput, PROMPT_LABEL);
     let elsewhere = rig.node_rect(prompt.0, prompt.1).center();
     rig.press_at(elsewhere);
-    assert_eq!(draft(&mut rig, "three"), None);
-    assert_eq!(field(&rig), (false, "mine".to_string()));
+    assert_eq!(draft(&mut rig, "two"), None);
+    assert_eq!(name_field(&rig), (false, "mine".to_string()));
 
-    // Once it is empty and left, a draft opens again, and takes no keyboard.
+    // Once it is empty, a draft opens again, and takes no keyboard.
     rig.press_at(rig.node_rect(Role::TextInput, NAME_LABEL).center());
     rig.press_with(crate::test_workflow_editor_gui::CTRL, Key::A);
     rig.press(Key::Backspace);
-    assert_eq!(field(&rig), (true, String::new()));
+    assert_eq!(name_field(&rig), (true, String::new()));
     rig.press_at(elsewhere);
-    assert_eq!(draft(&mut rig, "four").as_deref(), Some("four"));
+    assert_eq!(draft(&mut rig, "three").as_deref(), Some("three"));
     assert!(rig.has_focus(prompt.0, prompt.1));
+}
+
+/// The input method has not handed the text over yet.
+#[test]
+fn a_draft_waits_while_a_name_is_composed() {
+    let mut rig = start_screen();
+    rig.harness.event(Event::Ime(egui::ImeEvent::Preedit {
+        text: "ni".to_string(),
+        active_range_chars: None,
+    }));
+    rig.harness.run_steps(3);
+    assert_eq!(draft(&mut rig, "one"), None);
+    rig.harness
+        .event(Event::Ime(egui::ImeEvent::Commit("name".to_string())));
+    rig.harness.run_steps(3);
+    assert_eq!(name_field(&rig), (true, "name".to_string()));
+}
+
+/// Going to the tab focuses the field, and whoever only looks types nothing.
+#[test]
+fn a_draft_opens_in_the_tab_that_is_looked_at() {
+    // What is typed goes on in the frame in which the draft opens, or after it.
+    for is_at_once in [true, false] {
+        let mut rig = start_screen();
+        let keys = [
+            Key::Backspace,
+            Key::Delete,
+            Key::D,
+            Key::Space,
+            Key::Enter,
+            Key::Backspace,
+        ];
+        let events = |rig: &Rig| {
+            rig.harness.event(Event::Text("mine".to_string()));
+            for key in keys {
+                rig.harness.key_press(key);
+            }
+        };
+        if is_at_once {
+            let mut workflow = job();
+            workflow["name"] = "one".into();
+            rig.act(|app| {
+                let answer = drafting::draft(app, &workflow);
+                drafting::answered(app, &answer).expect("handed over");
+            });
+            events(&rig);
+            rig.harness.run_steps(10);
+        } else {
+            assert_eq!(draft(&mut rig, "one").as_deref(), Some("one"));
+        }
+        assert!(rig.list_has_focus(), "the keyboard stays in the tab");
+        let before = rig.document().text().to_string();
+        let selected = rig.selected().clone();
+        events(&rig);
+        rig.harness.run_steps(10);
+        assert!(rig.list_has_focus());
+        assert_eq!(rig.document().text(), before);
+        assert_eq!(rig.document().workflow().steps.len(), 5);
+        assert!(!rig.document().can_undo() && !rig.app().workflow_editor_busy());
+        assert!(rig.document().dry_run().is_none());
+        assert_eq!(rig.selected(), &selected);
+        assert_eq!(rig.app().session.input, "");
+    }
 }

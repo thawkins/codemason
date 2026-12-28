@@ -775,7 +775,8 @@ impl App {
 
     /// Have the canvas show the result of the changes that wait for the current
     /// workflow, or the workflow as it is. The result has what the person has edited
-    /// since the changes came, if they still fit.
+    /// since the changes came. If they no longer fit, the workflow is shown as it is, and
+    /// [`crate::workflow_editor::ProposalView::outdated`] says why.
     ///
     /// # Arguments
     ///
@@ -814,7 +815,7 @@ impl App {
     ///
     /// # Arguments
     ///
-    /// * `is_typed` - whether the field has text or the keyboard.
+    /// * `is_typed` - whether the field has text, also what is only being composed.
     pub const fn note_workflow_name_typed(&mut self, is_typed: bool) {
         self.workflow_drafting.is_name_typed = is_typed;
     }

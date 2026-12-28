@@ -1369,6 +1369,39 @@ async fn the_canvas_shows_the_result_with_later_edits() {
     assert!(!proposal(&f.app).is_on_canvas);
 }
 
+#[tokio::test]
+async fn a_result_that_no_longer_fits_is_not_on_the_canvas() {
+    let mut f = Fixture::with_open(&job()).await;
+    let deletes = json!([{ "op": "delete_step", "id": "build" }]);
+    f.propose(&deletes).await;
+    f.app.show_workflow_proposal_on_canvas(true);
+    assert!(proposal(&f.app).shows_result());
+
+    let mine = Edit::DeleteStep {
+        id: "build".to_string(),
+    };
+    edit(&mut f.app, &mine);
+    f.app.show_workflow_proposal_on_canvas(true);
+    let view = proposal(&f.app);
+    assert!(view.is_on_canvas && !view.shows_result());
+    let why = view.outdated.as_deref().unwrap_or_default();
+    assert!(
+        why.starts_with("The canvas shows the present workflow: change 1 "),
+        "{why}"
+    );
+
+    assert!(f.app.change_workflow(|document| {
+        document.undo();
+        Ok(())
+    }));
+    f.app.show_workflow_proposal_on_canvas(true);
+    assert!(proposal(&f.app).shows_result());
+    edit(&mut f.app, &mine);
+    f.app.show_workflow_proposal_on_canvas(true);
+    f.app.show_workflow_proposal_on_canvas(false);
+    assert_eq!(proposal(&f.app).outdated, None);
+}
+
 /// An event can be lost when too many come at once.
 #[tokio::test]
 async fn a_request_is_answered_without_its_event() {

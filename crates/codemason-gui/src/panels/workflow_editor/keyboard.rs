@@ -154,7 +154,7 @@ pub(crate) fn take_pane_keys(ctx: &egui::Context, app: &App) {
     let is_dry_run = document.is_some_and(|it| it.dry_run().is_some());
     let proposal = document.and_then(|it| it.proposal());
     // Its cards are only looked at, and the selected step is another one.
-    let is_result = !is_dry_run && proposal.is_some_and(|view| view.is_on_canvas);
+    let is_result = !is_dry_run && proposal.is_some_and(|view| view.shows_result());
     let canvas = if is_dry_run {
         dry_run::CANVAS
     } else if is_result {

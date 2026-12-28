@@ -320,18 +320,16 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     let takes_click = takes_click(ui.ctx(), dry_run.is_some(), number);
     let mut proposed = Vec::new();
     if let Some(view) = proposal {
-        let above = egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap());
-        let mut above = ui.new_child(above);
-        proposal_ui(&mut above, app, view, palette, &mut proposed);
-        ui.advance_cursor_after_rect(above.min_rect());
-    } else {
-        // The two ids that the region takes, so that those of the controls below stay the
-        // same: whoever has the keyboard there keeps it when a proposal comes or goes.
-        ui.skip_ahead_auto_ids(2);
+        proposal_ui(ui, app, view, palette, &mut proposed);
     }
-    if let Some((document, view)) = dry_run {
-        dry_run_ui(ui, app, document, view, palette, &mut commands);
-    } else {
+    // With an id that does not depend on what is above: whoever has the keyboard in it
+    // keeps it when a proposal comes or goes.
+    let below = egui::UiBuilder::new().scope_id(ui.scope_id().with("below the proposal"));
+    ui.scope_builder(below, |ui| {
+        if let Some((document, view)) = dry_run {
+            dry_run_ui(ui, app, document, view, palette, &mut commands);
+            return;
+        }
         let top = ui.cursor().top() + space::SM;
         ScrollArea::vertical()
             .id_salt("workflow_editor_pane")
@@ -344,7 +342,7 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                         pane_body(ui, app, palette, (top, middle), &mut commands);
                     });
             });
-    }
+    });
     // After what was typed in the same frame.
     commands.append(&mut proposed);
     keep(ui, app, home);
@@ -688,8 +686,11 @@ fn pane_button(
 
 // ------------------------------------------------------------ the start screen
 
-/// Whether the field for the name of a new workflow has text or the keyboard, in the
-/// window that is drawn and for the workflow that is noted.
+/// Whether the field for the name of a new workflow has text, for the workflow that is
+/// noted. What an input method is composing is part of it.
+///
+/// The keyboard alone does not count: going to the tab gives it to the field, and
+/// whoever only looks at the tab types nothing.
 ///
 /// # Arguments
 ///
@@ -699,10 +700,8 @@ fn pane_button(
 #[allow(clippy::redundant_pub_crate)]
 pub(crate) fn is_name_typed(ctx: &egui::Context) -> bool {
     let id = name_id(ctx);
-    let has_text = ctx
-        .data(|d| d.get_temp::<String>(id))
-        .is_some_and(|it| !it.is_empty());
-    has_text || ctx.memory(|m| m.focused()) == Some(id)
+    ctx.data(|d| d.get_temp::<String>(id))
+        .is_some_and(|it| !it.is_empty())
 }
 
 /// A new workflow, or one of those that were found.
@@ -1034,7 +1033,7 @@ fn graph(
     place: Rect,
     commands: &mut Vec<Command>,
 ) {
-    if let Some(view) = document.proposal().filter(|view| view.is_on_canvas) {
+    if let Some(view) = document.proposal().filter(|view| view.shows_result()) {
         proposal::graph(ui, document, view, palette, place);
         return;
     }
