@@ -4896,7 +4896,11 @@ implementation (`codemason_specs::converge`).
   A turn that failed (`Event::TurnFailed` before its `MessageEnd`) or was
   stopped changes no task: the run is paused at the group. The next good turn can
   be about anything, so it completes no task (`SpecPause`): the run then sends the
-  prompt of the group again, and only that turn completes it. If the agent has
+  prompt of the group again, and only that turn completes it. A Stop that comes when
+  the reply is already done counts too, whatever the reason of the `MessageEnd`: after
+  a stopped turn `on_message_end` starts nothing, neither the next task nor an
+  autopilot continuation, a `/reverse --create` chain, the plan agent or a queued
+  entry (`Next` excepted), and the session is halted. If the agent has
   marked every task of the group as completed by then, the run advances; if one is
   blocked, it stops. A turn that was cut off or whose reply was blocked pauses the
   run in the same way: its `MessageEnd` has the reason `Length`,

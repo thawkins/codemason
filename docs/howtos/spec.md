@@ -603,6 +603,10 @@ From: /spec impl --dry-run
 No tasks were executed. Remove `--dry-run` to begin implementation.
 ```
 
+If you press Stop, the run pauses at its open task, even when the reply was just
+about to end. Your next prompt continues it: once that is answered, the run sends
+the open task again.
+
 ### 5.16 `/spec tasks <spec-id>`
 
 Generate `TASKS.md` containing an ordered task list derived from the existing

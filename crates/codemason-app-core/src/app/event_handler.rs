@@ -1727,13 +1727,16 @@ impl App {
         if !next_in_flight {
             self.session.is_processing = false;
             let flag = self.session.cancel_flag.take();
+            // The Stop can come when the reply is done: the reason is then that
+            // of a normal end, but nothing may start after it all the same.
             stopped |= flag.is_some_and(|flag| flag.load(Ordering::Relaxed));
+            stopped |= failed && was_halted;
         }
         if failed {
-            self.session.turn_failed = true;
+            self.session.turn_failed = !stopped;
         }
         let reported = self.session.cut_off_message.take();
-        let cut_off = if *reason == FinishReason::Cancelled {
+        let cut_off = if stopped {
             None
         } else {
             let reported = reported.filter(|(id, _)| id == message_id);
@@ -1741,14 +1744,14 @@ impl App {
         };
         self.session.cut_off = cut_off.is_some();
         if !next_in_flight {
-            if *reason == FinishReason::Cancelled || failed || cut_off.is_some() {
+            if stopped || failed || cut_off.is_some() {
                 self.session.spec_pause = SpecPause::Paused;
             } else if self.session.spec_pause == SpecPause::ByError {
                 // The turn has survived the error that it reported.
                 self.session.spec_pause = SpecPause::None;
             }
         }
-        if *reason == FinishReason::Cancelled {
+        if stopped {
             self.session.agent_halted = true;
             self.status = crate::status_text::HALTED.to_string();
             self.push_log_no_agent(LogLevel::Warn, "Agent halted by user".to_string());
@@ -1765,7 +1768,10 @@ impl App {
         self.schedule_context_snapshot_refresh();
 
         // Handle pending plan delegation: switch agent and auto-send task
-        if !next_in_flight && let Some((task, context)) = self.session.pending_plan_task.take() {
+        if !next_in_flight
+            && let Some((task, context)) = self.session.pending_plan_task.take()
+            && !stopped
+        {
             self.execute_plan_delegation(session_id, task, context);
         }
 
@@ -1792,7 +1798,7 @@ impl App {
             && let Some(spec_name) = self.session.pending_reverse_create.take()
         {
             let scaffold_folder = self.session.pending_reverse_create_folder.take();
-            if *reason != FinishReason::Cancelled {
+            if !stopped {
                 let answer = std::mem::take(&mut self.session.pending_reverse_answer);
                 let prompt = crate::app::helpers::sanitize_for_display(&answer);
                 if prompt.trim().is_empty() {
@@ -1821,15 +1827,15 @@ impl App {
 
         // /spec impl sequential driver: after each agent turn ends,
         // check the just-run task's status and dispatch the next task
-        // (or finish the run). Skip when the turn was cancelled so the
+        // (or finish the run). Skip when the turn was stopped so the
         // user can resume manually with `/spec impl`, and when it failed:
         // its task is not done, and the next one would fail the same way.
         // The task of a turn that was cut off is not known to be done either.
         // The first good turn after any of these sends the task again.
-        if self.session.spec_impl_state.is_some() && *reason != FinishReason::Cancelled {
+        if self.session.spec_impl_state.is_some() && !stopped {
             use crate::status_text::{SPEC_RUN_TURN_FAILED, spec_run_cut_off};
             match cut_off {
-                _ if failed && (stopped || was_halted) => {}
+                _ if failed && was_halted => {}
                 _ if failed => self.report_paused_spec_impl(SPEC_RUN_TURN_FAILED).await,
                 Some(cause) => self.report_paused_spec_impl(spec_run_cut_off(cause)).await,
                 // The end of the turn in flight takes the run on.
@@ -1844,7 +1850,7 @@ impl App {
         // If TaskCompleted was consumed before us, autopilot_enabled will already
         // be false and this block is unreachable - this is just a defensive fallback.
         if self.session.autopilot_enabled
-            && *reason != FinishReason::Cancelled
+            && !stopped
             && self.session.last_task_completed_at.is_none()
         {
             // Check time limit
@@ -1889,8 +1895,8 @@ impl App {
             }
         }
 
-        // FR-006/FR-019: after a non-cancelled turn the oldest queued
-        // message becomes the next user turn (FIFO). A cancelled turn
+        // FR-006/FR-019: after a turn that was not stopped the oldest queued
+        // message becomes the next user turn (FIFO). A stopped turn
         // retains the queue (FR-018), so the drain is skipped then; it
         // is also a no-op while compaction or a run still owns the turn
         // (FR-016), deferring to the next boundary.
@@ -1899,9 +1905,7 @@ impl App {
         // precisely so the oldest entry can run, so it forces the drain at
         // the very boundary its own cancel opened - otherwise the deferred
         // run would never fire on the cancelled path.
-        if !self.session.turn_in_flight()
-            && (*reason != FinishReason::Cancelled || self.session.queue_next_pending)
-        {
+        if !self.session.turn_in_flight() && (!stopped || self.session.queue_next_pending) {
             self.advance_input_queue().await;
         }
     }

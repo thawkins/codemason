@@ -146,6 +146,11 @@
   which task the run is paused, as it does for a turn that was cut off. After an ordinary
   error of the model, such as an API error or a broken stream, no end is reported: the
   transcript then shows the error without that line. The run is paused all the same.
+- Stop also works when the reply is just about to end. The turn then counted as a normal
+  one: a `/spec impl` run marked its task as completed and sent the next one, autopilot went
+  on, `/spec reverse --create` ran its second step, and the queue sent its next entry. Now
+  nothing starts after it, a spec run is paused, and the session is shown as halted. The
+  plan agent that the agent had asked for does not start after any Stop either.
 - A paused `/spec impl` run no longer takes the next good turn, whatever it was about, for
   the work on its open task. That turn completes nothing: the run sends the task again after
   it, and goes on once that turn has ended well. If the agent has marked the task as
