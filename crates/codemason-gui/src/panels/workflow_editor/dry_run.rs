@@ -184,20 +184,23 @@ fn plain(ui: &egui::Ui, text: &str) -> String {
     written_out(ui.ctx(), &FontId::proportional(text_size::BODY), text)
 }
 
-/// Whether what presses a button in this frame is only the repeat of Enter or Space,
-/// which a person holds.
-fn is_held_key(ctx: &egui::Context) -> bool {
+/// Whether Enter or Space presses a button in this frame, and not the mouse: with
+/// `true` if it only repeats, because a person holds it.
+fn key_press(ctx: &egui::Context) -> Option<bool> {
     ctx.input(|i| {
-        let is_press = |of_held: bool| {
-            i.events.iter().any(|event| {
-                matches!(
-                    event,
-                    Event::Key { key: Key::Enter | Key::Space, pressed: true, repeat, .. }
-                        if *repeat == of_held
-                )
-            })
-        };
-        is_press(true) && !is_press(false) && !i.pointer.primary_clicked()
+        let presses = i.events.iter().filter_map(|event| match event {
+            Event::Key {
+                key: Key::Enter | Key::Space,
+                pressed: true,
+                repeat,
+                ..
+            } => Some(*repeat),
+            _ => None,
+        });
+        // One press of its own is enough.
+        presses
+            .reduce(|all, repeat| all && repeat)
+            .filter(|_| !i.pointer.primary_clicked())
     })
 }
 
@@ -544,15 +547,26 @@ impl Pane<'_> {
     fn results(&mut self, ui: &mut egui::Ui, step: &Step) {
         // The first click was for the step before, which had its buttons here. A key
         // that is held was pressed for something else too.
-        let is_repeated = is_multiple_click(ui.ctx()) || is_held_key(ui.ctx());
+        let key = key_press(ui.ctx());
+        let is_repeated = is_multiple_click(ui.ctx()) || key == Some(true);
+        let slot = View::slot(ui.ctx());
+        let view: Option<View> = ui.data(|d| d.get_temp(slot));
         ui.horizontal_wrapped(|ui| {
+            if ui.is_enabled() && view.is_some_and(|it| it.focus_result) {
+                // Before it is drawn, so that it gets the keys of this frame.
+                let first = ui.next_auto_id();
+                ui.memory_mut(|m| m.request_focus(first));
+            }
             for exit in step.exits() {
                 let (icon, _) = look(StepState::Finished(*exit));
                 let kind = ButtonKind::Tonal;
                 let label = exit.as_str();
                 let button = pane_button(ui, self.palette, kind, Some(icon), label, true);
                 if button.clicked() && !is_repeated {
-                    self.commands.push(Command::Choose(*exit));
+                    self.commands.push(Command::Choose {
+                        exit: *exit,
+                        by_key: key.is_some(),
+                    });
                 }
             }
         });

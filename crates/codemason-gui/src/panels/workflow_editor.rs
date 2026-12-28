@@ -197,8 +197,12 @@ enum Command {
     UseFileName,
     StartDryRun,
     CloseDryRun,
-    /// Say how the selected step of the dry run ends.
-    Choose(Exit),
+    /// Say how the selected step of the dry run ends. After a key the first result
+    /// of the next one gets the keyboard.
+    Choose {
+        exit: Exit,
+        by_key: bool,
+    },
     /// Take the last result back.
     Back,
     /// Take all results back.
@@ -211,13 +215,15 @@ enum Command {
     TypeInput(String, String),
 }
 
-/// What the graph does once, in the next frame.
+/// What the graph and the results of a dry run do once, in the next frame.
 #[derive(Debug, Clone, Copy, Default)]
 struct View {
     /// Show all of it.
     fit: bool,
     /// Bring the selected card into view.
     reveal: bool,
+    /// Give the first result the keyboard.
+    focus_result: bool,
 }
 
 impl View {
@@ -518,8 +524,8 @@ fn perform(ctx: &egui::Context, app: &mut App, command: Command, view: &mut View
             app.start_workflow_dry_run();
         }
         Command::CloseDryRun => app.close_workflow_dry_run(),
-        Command::Choose(exit) => app.change_workflow_dry_run(|view| {
-            view.choose(exit);
+        Command::Choose { exit, by_key } => app.change_workflow_dry_run(|dry_run| {
+            view.focus_result |= dry_run.choose(exit) && by_key;
         }),
         Command::Back => app.change_workflow_dry_run(|view| {
             view.back();
