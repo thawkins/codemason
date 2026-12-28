@@ -54,11 +54,11 @@ fn test_document_panes_zoom_slider_sets_the_zoom() {
     let (_runtime, legacy) = harness("codemason-light");
     legacy.get_by_label(ZOOM_LABEL);
     let (_runtime, mut document) = harness("document-light");
-    // A click in the middle of 50%..200% zooms to 125%.
+    // A click in the middle of 10%..200% zooms to 105%.
     document.get_by_label(ZOOM_LABEL).click();
     document.run();
     let zoom = document.ctx.zoom_factor();
-    assert!((zoom - 1.25).abs() < 0.02, "{zoom}");
+    assert!((zoom - 1.05).abs() < 0.02, "{zoom}");
 }
 
 #[test]
