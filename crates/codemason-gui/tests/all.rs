@@ -50,6 +50,9 @@ mod test_screenshots_research_view;
 #[cfg(feature = "screenshots")]
 #[path = "test_screenshots_scheduled.rs"]
 mod test_screenshots_scheduled;
+#[cfg(feature = "screenshots")]
+#[path = "test_screenshots_workflows.rs"]
+mod test_screenshots_workflows;
 
 /// Disable, in `storage`, every provider the app would auto-detect from the
 /// host environment (a credential env var, the Bedrock `AWS_*` pair, or

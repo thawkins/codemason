@@ -4,6 +4,8 @@
 
 ### Added
 
+- A manual for workflows, `docs/howtos/WORKFLOWS.md`: how they work, how to set them up, and
+  four worked examples, step by step with pictures.
 - Workflows in windows of their own: edit, run and watch several workflows at once. Drag
   the `Workflow` tab out, or use `Move to own window` in its right-click menu, or
   `Move Workflow to Own Window` in the command palette. Each window keeps its own undo
