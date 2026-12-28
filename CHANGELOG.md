@@ -116,6 +116,9 @@
 - The reply of a trigger's run that is shown in the chat (`promote_to_chat`) is not lost when
   the run ends at once, as it does when its model is not available. The chat then said that
   the result was no longer available. The run now has its reader before it starts.
+- A short `Bash` command in a container or pod no longer leaves the `sleep` of its timeout
+  running there. The signal that ends the timeout could come while the shell was starting that
+  `sleep`, which then never got it.
 - `/spec impl` no longer marks a task as completed when its turn was cut off, by the maximum
   number of steps or by the length of the reply. The run pauses at the task and says why in
   the transcript; a prompt continues it. The HTTP event stream has a new `turn_cut_off`
