@@ -657,14 +657,18 @@ impl App {
     ///
     /// # Returns
     ///
-    /// One marked line for each decision ([`note`]), or `None` without any.
+    /// One marked line for each decision ([`note`]), or `None` without any. Each begins
+    /// with a line break, because it follows what was typed.
     pub(super) fn take_workflow_decisions(&mut self, session: &str) -> Option<String> {
         self.end_left_workflow_proposals();
         let all = std::mem::take(&mut self.workflow_drafting.decisions);
         let (own, others) = all.into_iter().partition(|(of, _)| of == session);
         self.workflow_drafting.decisions = others;
         let lines: Vec<(String, String)> = own;
-        let lines: String = lines.iter().map(|(_, it)| note(it) + "\n").collect();
+        let lines: String = lines
+            .iter()
+            .map(|(_, it)| format!("\n{}", note(it)))
+            .collect();
         (!lines.is_empty()).then_some(lines)
     }
 
@@ -677,12 +681,11 @@ impl App {
         self.workflow_drafting.decisions = decisions;
     }
 
-    /// Forget what the agent of the current session has not heard, because its history
-    /// is gone, and with it what that is about.
-    pub(super) fn forget_workflow_decisions(&mut self) {
-        let id = self.session.session_id.as_deref();
+    /// Forget what the agent of the session `id` has not heard, because its history is
+    /// gone, and with it what that is about.
+    pub(super) fn forget_workflow_decisions(&mut self, id: &str) {
         let decisions = &mut self.workflow_drafting.decisions;
-        decisions.retain(|(session, _)| Some(session.as_str()) != id);
+        decisions.retain(|(session, _)| session != id);
     }
 
     /// Whether the changes that wait for the current workflow can be accepted now.

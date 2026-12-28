@@ -1430,10 +1430,11 @@ impl App {
                             },
                         ))
                     });
-                let mut parts: Vec<codemason_agent::message::MessagePart> =
-                    decisions.into_iter().chain(images).collect();
-                // Last, which tells it from the decisions (`drop_notes`).
-                parts.push(codemason_agent::message::MessagePart::Text { text: final_text });
+                let typed = codemason_agent::message::MessagePart::Text { text: final_text };
+                // The first text is what was typed: the model router reads that one, and
+                // `drop_notes` tells the decisions from it.
+                let parts: Vec<codemason_agent::message::MessagePart> =
+                    images.chain([typed]).chain(decisions).collect();
                 let user_msg = codemason_agent::message::Message::new(
                     &sid,
                     codemason_agent::message::Role::User,

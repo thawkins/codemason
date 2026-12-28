@@ -155,8 +155,9 @@ const NOTE_TAG: &str = "workflow-editor";
 
 /// One line that tells an agent what became of what it handed over.
 ///
-/// It goes in front of what the person types next, as a part of its own of that
-/// message, so that [`drop_notes`] can tell the two apart.
+/// It goes behind what the person types next, as a part of its own of that message.
+/// So the first text of a message is always what was typed, and [`drop_notes`] can
+/// tell the two apart.
 ///
 /// # Arguments
 ///
@@ -172,7 +173,7 @@ pub fn note(text: &str) -> String {
 
 /// Leave only what the person typed and attached in a stored `message`.
 ///
-/// What they typed is always the last text of their message, so it stays also when
+/// What they typed is always the first text of their message, so it stays also when
 /// it looks like a [`note`].
 ///
 /// # Arguments
@@ -183,7 +184,7 @@ pub fn drop_notes(message: &mut Message) {
         return;
     }
     let is_text = |part: &MessagePart| matches!(part, MessagePart::Text { .. });
-    let Some(typed) = message.parts.iter().rposition(is_text) else {
+    let Some(typed) = message.parts.iter().position(is_text) else {
         return;
     };
     let start = format!("<{NOTE_TAG}>");
@@ -191,7 +192,8 @@ pub fn drop_notes(message: &mut Message) {
     message.parts.retain(|part| {
         let is_typed = at == typed;
         at += 1;
-        is_typed || !matches!(part, MessagePart::Text { text } if text.starts_with(&start))
+        is_typed
+            || !matches!(part, MessagePart::Text { text } if text.trim_start().starts_with(&start))
     });
 }
 

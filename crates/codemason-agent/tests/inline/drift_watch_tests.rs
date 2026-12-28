@@ -289,7 +289,7 @@ fn bang_message_shows_the_command_and_not_its_output() {
 #[test]
 fn a_note_of_the_workflow_editor_is_not_part_of_the_request() {
     let note = crate::workflow::desk::note("The person accepted your proposal for `flow`.");
-    let parts = [note.as_str(), "go on"].map(|text| MessagePart::Text {
+    let parts = ["go on", &format!("\n{note}")].map(|text| MessagePart::Text {
         text: text.to_string(),
     });
     let mut messages = user_messages(&["the message before"]);

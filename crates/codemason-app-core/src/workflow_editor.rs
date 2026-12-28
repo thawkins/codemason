@@ -255,9 +255,6 @@ pub struct ProposalView {
 #[derive(Debug)]
 pub(crate) struct CheckedProposal {
     pub(crate) view: ProposalView,
-    /// The errors of the result. The text had them before, perhaps under another
-    /// name.
-    old_errors: Vec<Issue>,
     /// The warnings of the result.
     pub(crate) warnings: Vec<Issue>,
 }
@@ -294,14 +291,10 @@ impl CheckedProposal {
         }
         let found = problems(&result.workflow, file, agents);
         let (errors, warnings): (Vec<Issue>, Vec<Issue>) = found.into_iter().partition(is_error);
-        let mut new = errors.clone();
-        new.retain(|error| !issues.contains(error));
-        if !new.is_empty() {
-            // An old error can name something that a change renames.
+        let new = new_errors(errors, issues, || {
             let renamed = only_renamed(before.clone(), text, &proposal);
-            let old = problems(&renamed, file, agents);
-            new.retain(|error| !old.contains(error));
-        }
+            problems(&renamed, file, agents)
+        });
         if !new.is_empty() {
             return Err(DeskError::Invalid(new));
         }
@@ -318,7 +311,6 @@ impl CheckedProposal {
                 is_on_canvas: false,
                 error: None,
             },
-            old_errors: errors,
             warnings,
         })
     }
@@ -885,12 +877,13 @@ impl Document {
     /// Make the changes that wait, all of them, as one undo step. A name that is being
     /// typed is used first, as a step of its own.
     ///
-    /// The result is checked once, as after any edit.
+    /// The result is checked once, as after any edit, and the text as well when the
+    /// result seems to have a new error.
     ///
     /// # Errors
     ///
-    /// Why not, for a person, which [`ProposalView::error`] says from then on. The text
-    /// has not changed then, but for the typed name when the reason is a new error.
+    /// Why not, for a person, which [`ProposalView::error`] says from then on. Nothing
+    /// else has changed then: the name is still being typed, too.
     pub(crate) fn accept_proposal(&mut self) -> Result<(), String> {
         let accepted = self.make_proposed_changes();
         match &accepted {
@@ -909,15 +902,18 @@ impl Document {
             return Err(NOTHING_PROPOSED.to_string());
         };
         let proposal = view.proposal.clone();
-        let named = match &self.naming {
-            Some((named, to)) => apply(&self.text, &named.rename(to)).map(|it| it.text),
-            None => Ok(self.text.clone()),
-        };
-        let text = named.map_err(|e| {
+        // On copies, until nothing can go wrong any more.
+        let named = self.naming.as_ref();
+        let named = named.map(|(named, to)| apply(&self.text, &named.rename(to)));
+        let named = named.transpose().map_err(|e| {
             let why = self.explain(&e);
             format!("Nothing was changed. The name that is being typed cannot be used: {why}")
         })?;
-        let result = proposal.apply(&text, place_of_new_step).map_err(|misfit| {
+        let (text, workflow, known) = match &named {
+            Some(named) => (&named.text, &named.workflow, &[][..]),
+            None => (&self.text, &self.workflow, &self.issues[..]),
+        };
+        let result = proposal.apply(text, place_of_new_step).map_err(|misfit| {
             format!("Nothing was changed: {misfit}. Undo your edit, or refuse the changes.")
         })?;
         if is_too_large(&result) {
@@ -927,19 +923,21 @@ impl Document {
                 MAX_TEXT / 1024
             ));
         }
-        self.finish_name().map_err(|e| self.explain(&e))?;
         let issues = problems(&result.workflow, &self.file, &self.agents);
-        let old_errors = self.proposal.iter().flat_map(|it| &it.old_errors);
-        let old: Vec<&Issue> = self.issues.iter().chain(old_errors).collect();
-        let is_new = |issue: &&Issue| is_error(issue) && !old.contains(issue);
-        if let Some(Issue { step, message, .. }) = issues.iter().find(is_new) {
+        let errors = issues.iter().filter(|it| is_error(it)).cloned().collect();
+        let new = new_errors(errors, known, || {
+            let renamed = only_renamed(workflow.clone(), text, &proposal);
+            problems(&renamed, &self.file, &self.agents)
+        });
+        if let Some(Issue { step, message, .. }) = new.first() {
             let place = step.as_ref().map(|id| format!("step `{id}`: "));
             let place = place.unwrap_or_default();
             return Err(format!(
-                "The changes were not made, because there would be a new error: {place}{message}"
+                "Nothing was changed, because there would be a new error: {place}{message}"
             ));
         }
 
+        self.finish_name().map_err(|e| self.explain(&e))?;
         self.end_typing();
         self.redo.clear();
         let mut renamed = Vec::new();
@@ -1345,6 +1343,28 @@ fn is_too_large(result: &Edited) -> bool {
 /// Whether `issue` stops a run.
 fn is_error(issue: &Issue) -> bool {
     issue.severity == Severity::Error
+}
+
+/// The errors that the changes of a proposal bring.
+///
+/// # Arguments
+///
+/// * `errors` - all those of the result.
+/// * `known` - issues of the text before.
+/// * `renamed` - the issues of the text before with only the renames made
+///   ([`only_renamed`]), because an old error can name something that is renamed. That
+///   is another whole check, so it is only asked for when `known` does not do.
+fn new_errors(
+    mut errors: Vec<Issue>,
+    known: &[Issue],
+    renamed: impl FnOnce() -> Vec<Issue>,
+) -> Vec<Issue> {
+    errors.retain(|error| !known.contains(error));
+    if !errors.is_empty() {
+        let old = renamed();
+        errors.retain(|error| !old.contains(error));
+    }
+    errors
 }
 
 /// `workflow`, which `text` holds, with only the renames of `proposal`: its problems

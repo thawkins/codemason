@@ -2301,8 +2301,8 @@ impl App {
     /// owner has already deleted from storage - a scheduled run restarts the
     /// session it runs in, and that happens on the scheduler's own thread, so
     /// the view would otherwise keep drawing the transcript the run no longer
-    /// has. A session with no open view needs nothing: opening it reads the
-    /// history as it now stands.
+    /// has. A session with no open view only loses what the person decided about
+    /// its workflows: opening it reads the history as it now stands.
     ///
     /// # Arguments
     ///
@@ -2322,6 +2322,7 @@ impl App {
             self.swap_with_background(index);
         }
         self.forget_session_step_state(id);
+        self.forget_workflow_decisions(id);
         self.sidebar.dirty = true;
     }
 
@@ -2345,7 +2346,6 @@ impl App {
         self.session.spec_settled = None;
         self.session.spec_anchor = None;
         self.session.drop_settled_workflow_cards();
-        self.forget_workflow_decisions();
         // A halted run keeps its driver so `/resume` can continue it, which is
         // why a reset is allowed to reach here at all - the turn is not
         // executing. Left in place it would draw its card into the transcript

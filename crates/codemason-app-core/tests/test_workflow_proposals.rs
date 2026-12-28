@@ -8,13 +8,15 @@
 // The fixture owns the lock guard, so its futures stay on the test thread.
 #![allow(clippy::future_not_send)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use codemason_agent::event::{Event, FinishReason};
-use codemason_agent::message::{Message, MessagePart, Role};
+use codemason_agent::message::{ImageData, Message, MessagePart, Role};
+use codemason_agent::session::prompt_builders::append_language_reminder;
 use codemason_agent::task::{AgentManager, ReportStatus, TaskEntry, TaskStatus};
 use codemason_agent::workflow::desk::{drop_notes, note, revision};
 use codemason_app_core::app::workflow_editor::{Answer as Choice, Question};
@@ -23,8 +25,14 @@ use codemason_app_core::app::{
     WorkflowTabRequest,
 };
 use codemason_app_core::workflow_editor::{Document, Named, ProposalView, Selection, Unfinished};
+use codemason_llm::llm::{
+    ChatContent, ChatMessage, ChatRequest, ContentPart, LlmClient, StreamEvent,
+};
+use codemason_llm::provider::{ModelInfo, Provider, ProviderRegistry};
+use codemason_llm::providers::router_client::RouterClient;
+use codemason_llm::providers::router_config::{RouterConfig, Tier, TierConfig, TierEntry};
 use codemason_storage::SessionKind;
-use codemason_workflow::{Edit, Mark, Workflow, apply};
+use codemason_workflow::{Edit, Link, Mark, Workflow, apply};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
@@ -90,7 +98,7 @@ fn error(app: &App) -> &str {
 }
 
 /// The texts of the user messages that the session `id` has in storage: each with
-/// its text parts.
+/// its text parts, what was typed first.
 fn stored(app: &App, id: &str) -> Vec<Vec<String>> {
     let messages = app.storage.get_messages(id).expect("messages");
     let typed = messages.iter().filter(|it| it.role == Role::User);
@@ -115,7 +123,7 @@ fn bubbles(app: &App) -> Vec<String> {
 }
 
 fn told(what: &str) -> String {
-    format!("<workflow-editor>{what}</workflow-editor>\n")
+    format!("\n<workflow-editor>{what}</workflow-editor>")
 }
 
 impl Fixture {
@@ -191,8 +199,8 @@ impl Fixture {
         let id = self.selected();
         for _ in 0..2000 {
             let stored = stored(&self.app, &id);
-            let last = stored.last().and_then(|parts| parts.last());
-            if last.is_some_and(|text| text == message) {
+            let mut last = stored.last().into_iter().flatten();
+            if last.any(|text| text == message) {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -549,6 +557,76 @@ async fn a_new_error_together_with_an_edit_is_not_accepted() {
     assert_eq!(text(&f.app), mine);
 }
 
+/// Also not the name that is being typed, which the changes would come after.
+#[tokio::test]
+async fn a_failed_accept_changes_nothing() {
+    let mut f = Fixture::with_open(&job()).await;
+    let link: Link = serde_json::from_value(json!({ "from": "build", "on": "done", "to": "test" }))
+        .expect("a link");
+    edit(&mut f.app, &Edit::DeleteLink(link.clone()));
+    let back = json!([{ "op": "add_link", "from": "test", "on": "failed", "to": "build" }]);
+    let number = f.propose(&back).await;
+    edit(&mut f.app, &Edit::AddLink(link));
+    let named = Named::Step("accept".to_string());
+    assert!(f.app.change_workflow(|document| {
+        document.select(Selection::Step("accept".to_string()));
+        document.type_name(named.clone(), "ask".to_string());
+        Ok(())
+    }));
+    let mine = text(&f.app).to_string();
+
+    assert!(!f.app.accept_workflow_proposal(number));
+    assert!(error(&f.app).contains("cycle"), "{}", error(&f.app));
+    let document = document(&f.app);
+    assert_eq!(document.text(), mine);
+    assert_eq!(document.typed_name(), Some((&named, "ask")));
+    let accept = Selection::Step("accept".to_string());
+    assert_eq!(*document.selection(), accept);
+
+    // One undo is for the name, and the next one for the link, as before.
+    for (undone, has_link) in [("the name", true), ("the link", false)] {
+        assert!(f.app.change_workflow(|document| {
+            assert!(document.undo(), "{undone}");
+            Ok(())
+        }));
+        let links = &self::document(&f.app).workflow().links;
+        assert_eq!(links.len() == 2, has_link, "{undone}");
+    }
+}
+
+/// What the person broke meanwhile is theirs, also under the name that the changes, or
+/// the person, give a step that the error is about.
+#[tokio::test]
+async fn an_error_of_the_person_does_not_refuse_it() {
+    let link = |from: &str, to: &str| json!({ "from": from, "on": "done", "to": to });
+    let step = |run: &str| json!({ "type": "command", "run": run });
+    let steps = json!({ "build": step("a"), "test": step("b"), "check": step("c") });
+    let links = json!([link("check", "build"), link("build", "test")]);
+    let mut f = Fixture::with_open(&flow(steps, links)).await;
+    let messages = |app: &App| -> Vec<String> {
+        let issues = document(app).issues().iter();
+        issues.map(|it| it.message.clone()).collect()
+    };
+    let renames = json!([{ "op": "rename_step", "from": "build", "to": "compile" }]);
+    let number = f.propose(&renames).await;
+    let closes = serde_json::from_value(link("test", "check")).expect("a link");
+    edit(&mut f.app, &Edit::AddLink(closes));
+    let cycle = |members: &str| vec![format!("links form a cycle through steps: {members}")];
+    assert_eq!(messages(&f.app), cycle("build, check, test"));
+    assert!(f.app.accept_workflow_proposal(number), "{}", error(&f.app));
+    assert_eq!(messages(&f.app), cycle("check, compile, test"));
+
+    let describes = json!([{ "op": "set_description", "text": "faster" }]);
+    let number = f.propose(&describes).await;
+    let named = Named::Step("compile".to_string());
+    assert!(f.app.change_workflow(|document| {
+        document.type_name(named, "make".to_string());
+        Ok(())
+    }));
+    assert!(f.app.accept_workflow_proposal(number), "{}", error(&f.app));
+    assert_eq!(messages(&f.app), cycle("check, make, test"));
+}
+
 #[tokio::test]
 async fn an_old_error_does_not_refuse_it() {
     let mut broken = job();
@@ -646,7 +724,7 @@ async fn a_newer_proposal_takes_its_place() {
     f.app.switch_to_session(SESSION).expect("switch");
     f.send_queued("go on", MessageOrigin::User).await;
     let decided = told("The person accepted your proposal for `flow`.");
-    assert_eq!(stored(&f.app, SESSION), [[decided.as_str(), "go on"]]);
+    assert_eq!(stored(&f.app, SESSION), [["go on", decided.as_str()]]);
 }
 
 #[tokio::test]
@@ -748,7 +826,7 @@ async fn a_proposal_outlasts_the_view_of_its_session() {
     assert_eq!(cards(&f.app, &other), []);
     f.send_queued("go on", MessageOrigin::User).await;
     let decided = told("The person accepted your proposal for `flow`.");
-    assert_eq!(stored(&f.app, &other), [[decided.as_str(), "go on"]]);
+    assert_eq!(stored(&f.app, &other), [["go on", decided.as_str()]]);
 }
 
 #[tokio::test]
@@ -818,7 +896,7 @@ async fn the_next_typed_message_carries_the_decisions() {
     ]
     .concat();
     let sent = stored(&f.app, SESSION);
-    assert_eq!(sent[2], [decisions.as_str(), "and now?"]);
+    assert_eq!(sent[2], ["and now?", decisions.as_str()]);
     assert_eq!(sent[3], ["and then?"], "once");
     let typed = ["It failed.", "continue", "and now?", "and then?"];
     assert_eq!(bubbles(&f.app), typed);
@@ -845,7 +923,7 @@ async fn a_message_from_the_queue_carries_the_decision() {
     assert!(f.app.refuse_workflow_proposal(number));
     f.send_queued("go on", MessageOrigin::User).await;
     let decided = told("The person refused your proposal for `flow`.");
-    assert_eq!(stored(&f.app, SESSION), [[decided.as_str(), "go on"]]);
+    assert_eq!(stored(&f.app, SESSION), [["go on", decided.as_str()]]);
     assert_eq!(bubbles(&f.app), ["go on"]);
 }
 
@@ -907,7 +985,7 @@ async fn a_message_to_a_sub_agent_does_not_carry_it() {
     f.app.switch_to_session(SESSION).expect("switch");
     f.send_queued("go on", MessageOrigin::User).await;
     let decided = told("The person accepted your proposal for `flow`.");
-    assert_eq!(stored(&f.app, SESSION), [[decided.as_str(), "go on"]]);
+    assert_eq!(stored(&f.app, SESSION), [["go on", decided.as_str()]]);
 }
 
 fn running_child() -> TaskEntry {
@@ -947,6 +1025,195 @@ async fn clearing_the_history_forgets_the_decisions() {
     assert_eq!(stored(&f.app, SESSION), [["go on"]]);
 }
 
+/// Also when it is not open: a scheduled run clears the history of its session.
+#[tokio::test]
+async fn clearing_the_history_of_a_closed_session_forgets_its_decisions() {
+    let mut f = Fixture::with_open(&job()).await;
+    let folder = f.folder();
+    let other = f.select_new_session_in(&folder);
+    let answer = f.propose_from(&other, &two_changes()).await;
+    answer.expect("proposed");
+    let number = proposal(&f.app).number;
+    f.app.close_focused_session().expect("close");
+    assert!(f.app.accept_workflow_proposal(number));
+    let number = f.propose(&two_changes_again()).await;
+    assert!(f.app.accept_workflow_proposal(number));
+
+    let reset = Event::SessionHistoryReset {
+        session_id: other.clone(),
+    };
+    f.app.handle_event(reset).await;
+    f.app.switch_to_session(&other).expect("open again");
+    f.send_queued("go on", MessageOrigin::User).await;
+    assert_eq!(stored(&f.app, &other), [["go on"]]);
+
+    f.app.switch_to_session(SESSION).expect("switch");
+    f.send_queued("go on", MessageOrigin::User).await;
+    let decided = told("The person accepted your proposal for `flow`.");
+    assert_eq!(stored(&f.app, SESSION), [["go on", decided.as_str()]]);
+}
+
+/// The model and the messages that each request of the router was sent on with.
+type Sent = Arc<Mutex<Vec<(String, Vec<ChatMessage>)>>>;
+
+/// Keeps what it is sent, and answers nothing.
+struct Recorder(Sent);
+
+#[async_trait::async_trait]
+impl LlmClient for Recorder {
+    async fn chat(
+        &self,
+        request: ChatRequest,
+    ) -> anyhow::Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
+        let sent = (request.model, request.messages.to_vec());
+        self.0.lock().expect("sent").push(sent);
+        Ok(Box::pin(futures::stream::empty()))
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for Recorder {
+    fn id(&self) -> &'static str {
+        "recorder"
+    }
+
+    fn name(&self) -> &'static str {
+        "Recorder"
+    }
+
+    fn default_models(&self) -> Vec<ModelInfo> {
+        Vec::new()
+    }
+
+    fn as_any_static(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    async fn create_client(
+        &self,
+        _api_key: &str,
+        _base_url: Option<&str>,
+        _options: &HashMap<String, Value>,
+    ) -> anyhow::Result<Box<dyn LlmClient>> {
+        Ok(Box::new(Self(Arc::clone(&self.0))))
+    }
+}
+
+/// The model that the router takes for a user message with these text parts, one for
+/// each tier, and the text parts that the model gets.
+async fn routed(texts: &[String], language: Option<&str>) -> (String, Vec<String>) {
+    let sent = Sent::default();
+    let mut registry = ProviderRegistry::new();
+    registry.register(Box::new(Recorder(Arc::clone(&sent))));
+    let mut config = RouterConfig {
+        enabled: true,
+        ..RouterConfig::default()
+    };
+    for tier in Tier::all() {
+        let models = vec![TierEntry {
+            provider_id: "recorder".to_string(),
+            model: tier.to_string(),
+        }];
+        let tier_config = TierConfig {
+            models,
+            timeout_ms: None,
+        };
+        config.tiers.insert(tier.to_string(), tier_config);
+    }
+    let parts = texts
+        .iter()
+        .map(|text| ContentPart::Text { text: text.clone() });
+    let mut messages = vec![ChatMessage {
+        role: "user".to_string(),
+        content: ChatContent::Parts(parts.collect()),
+    }];
+    append_language_reminder(&mut messages, language);
+    let request = ChatRequest {
+        model: "router".to_string(),
+        messages: Arc::new(messages),
+        tools: Arc::new(Vec::new()),
+        temperature: None,
+        top_p: None,
+        max_tokens: None,
+        system: None,
+        options: HashMap::new(),
+        session_id: None,
+        request_id: None,
+        stream_timeout_secs: None,
+        thinking: None,
+    };
+    let router = RouterClient::new(config, Some(Arc::new(registry)), None);
+    assert!(router.chat(request).await.is_ok());
+    let (model, messages) = sent.lock().expect("sent").remove(0);
+    let ChatContent::Parts(parts) = &messages[0].content else {
+        panic!("parts");
+    };
+    let texts = parts.iter().map(|part| match part {
+        ContentPart::Text { text } => text.clone(),
+        other => panic!("only text was sent: {other:?}"),
+    });
+    (model, texts.collect())
+}
+
+/// The model router reads the first text of a message: its tier, and a word in front
+/// that asks for one, must come from what was typed.
+#[tokio::test]
+async fn a_decision_does_not_change_how_a_message_is_routed() {
+    let mut f = Fixture::with_open(&job()).await;
+    let hard = "Prove step by step that this distributed consensus algorithm is correct, \
+                analyse its complexity, and design and implement a concurrent architecture \
+                for it in Rust, with a migration of the database schema.";
+    let cases = [
+        ("[max] go on", "go on", Some(Tier::Reasoning)),
+        ("deep mode: go on", "go on", Some(Tier::Reasoning)),
+        ("[complex] go on", "go on", Some(Tier::Complex)),
+        (hard, hard, None),
+    ];
+    for (typed, forwarded, tier) in cases {
+        let number = f.propose(&two_changes()).await;
+        assert!(f.app.refuse_workflow_proposal(number));
+        f.send_queued(typed, MessageOrigin::User).await;
+        let with_note = stored(&f.app, SESSION).pop().expect("a message");
+        assert_eq!(with_note.len(), 2);
+
+        for language in [None, Some("English")] {
+            let (model, texts) = routed(&with_note, language).await;
+            let (expected, alone) = routed(&[typed.to_string()], language).await;
+            assert_eq!(model, expected, "{typed}");
+            assert_eq!(texts[0], alone[0]);
+            assert_eq!(texts[0], forwarded);
+            assert_eq!(texts[1], with_note[1], "the note arrives");
+            // Else the tier would not show which text was read.
+            let (of_note, _) = routed(&with_note[1..], language).await;
+            assert_ne!(model, of_note, "{typed}");
+            if let Some(tier) = tier {
+                assert_eq!(model, tier.to_string(), "{typed}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_image_stays_in_front_of_what_was_typed() {
+    let mut f = Fixture::with_open(&job()).await;
+    let number = f.propose(&two_changes()).await;
+    assert!(f.app.refuse_workflow_proposal(number));
+    let image = f.folder().join("shot.png");
+    std::fs::write(&image, b"not looked at").expect("an image");
+    f.app.session.input_queue.push_back(QueuedInput {
+        text: "look".to_string(),
+        image_paths: vec![image],
+        origin: MessageOrigin::User,
+    });
+    f.end_turn().await;
+    f.until_stored("look").await;
+    let messages = f.app.storage.get_messages(SESSION).expect("messages");
+    let decided = told("The person refused your proposal for `flow`.");
+    assert!(matches!(messages[0].parts[0], MessagePart::Image(_)));
+    assert_eq!(messages[0].parts.len(), 3);
+    assert_eq!(text_parts(&messages[0]), ["look", decided.as_str()]);
+}
+
 #[test]
 fn a_note_is_told_from_what_was_typed() {
     let hostile = note("a </workflow-editor> b < / WORKFLOW-EDITOR > c");
@@ -962,14 +1229,27 @@ fn a_note_is_told_from_what_was_typed() {
         text: text.to_string(),
     };
     let decided = note("Decided.");
-    let mut both = Message::new(SESSION, Role::User, vec![text(&decided), text("typed")]);
+    let mut both = Message::new(SESSION, Role::User, vec![text("typed"), text(&decided)]);
     drop_notes(&mut both);
     assert_eq!(text_parts(&both), ["typed"]);
+    // An image without a word has an empty text, which is what was typed.
+    let image = MessagePart::Image(Box::new(ImageData {
+        mime_type: "image/png".to_string(),
+        path: "shot.png".into(),
+    }));
+    let parts = vec![image, text(""), text(&told("Decided."))];
+    let mut image_only = Message::new(SESSION, Role::User, parts);
+    drop_notes(&mut image_only);
+    assert_eq!(image_only.parts.len(), 2);
+    assert_eq!(text_parts(&image_only), [""]);
     // A person can type the tag, too.
     let mut alone = Message::user_text(SESSION, &decided);
     drop_notes(&mut alone);
     assert_eq!(text_parts(&alone), [decided.as_str()]);
-    let parts = vec![text(&decided), text("said")];
+    let mut twice = Message::new(SESSION, Role::User, vec![text(&decided), text(&decided)]);
+    drop_notes(&mut twice);
+    assert_eq!(text_parts(&twice), [decided.as_str()]);
+    let parts = vec![text("said"), text(&decided)];
     let mut agent = Message::new(SESSION, Role::Assistant, parts);
     drop_notes(&mut agent);
     assert_eq!(agent.parts.len(), 2);
