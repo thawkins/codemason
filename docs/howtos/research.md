@@ -889,6 +889,10 @@ The companion is rewritten on every run and uses the same source indices as
 the report. Concept headings are renumbered sequentially on write, even if
 the model emits them out of order or unnumbered.
 
+If the reply of the model is cut off, the command fails and does not write
+`CONCEPTS.md`; one that exists stays. The part that came is kept in
+`research/<name>/CONCEPTS.partial.md`.
+
 ### 4.8 `/research search <query>`
 
 Full-text search across every item's resolved report. Returns matching item names,

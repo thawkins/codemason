@@ -37,7 +37,7 @@ use tracing::{info, warn};
 
 use codemason_config::StreamConfig;
 use codemason_config::compaction::{CompactionConfig, CompactionModelRef};
-use codemason_types::event::{Event, EventBus};
+use codemason_types::event::{Event, EventBus, FinishReason};
 use codemason_types::llm::{ChatContent, ChatMessage, ChatRequest, StreamEvent};
 use codemason_types::message::{Message, MessagePart, Role};
 use codemason_types::strutil::floor_char_boundary;
@@ -305,8 +305,8 @@ pub fn select(
 ///
 /// # Errors
 ///
-/// Returns `Err` if the provider stream fails, stalls, is cancelled, or the
-/// overall timeout elapses.
+/// Returns `Err` if the provider stream fails, stalls, is cancelled, the
+/// summary is cut off, or the overall timeout elapses.
 pub async fn summarize_via_client(
     client: &Arc<dyn LlmClient>,
     request: ChatRequest,
@@ -368,6 +368,18 @@ pub async fn summarize_via_client(
                 StreamEvent::TextDelta { text } => summary.push_str(&text),
                 StreamEvent::Error { message } => {
                     bail!("compaction summarisation failed: {message}")
+                }
+                // The summary replaces the history for good, so a part of one
+                // is of no use.
+                StreamEvent::Finish { reason } if reason.cut_off().is_some() => {
+                    let remedy = if reason == FinishReason::Length {
+                        "; raise `compaction.summary_tokens` if this goes on"
+                    } else {
+                        ""
+                    };
+                    bail!(
+                        "the summary was cut off ({reason}), so the history stays as it is{remedy}"
+                    )
                 }
                 StreamEvent::Finish { .. } => break,
                 // Tool calls, reasoning deltas, usage, and rate-limit events are
@@ -475,7 +487,8 @@ pub fn build_compaction_message(session_id: &str, summary: &str) -> Message {
 /// # Errors
 ///
 /// Returns `Err` when there is nothing to summarise, the summary prompt would
-/// overflow, the LLM call fails or is cancelled, or the summary comes back empty.
+/// overflow, the LLM call fails or is cancelled, or the summary is cut off or
+/// comes back empty.
 pub async fn compact(
     session_id: &str,
     messages: Vec<Message>,

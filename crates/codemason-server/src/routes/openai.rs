@@ -779,6 +779,14 @@ fn stream_completion(state: AppState, prepared: PreparedTurn) -> axum::response:
             }
         }
 
+        // The `MessageEnd` of an ACP turn says `Stop` also for a reply that was
+        // cut off, so the reason that the processor recorded comes first.
+        if let Some(reason) = processor.last_message_end_reason(&session_id)
+            && reason.cut_off().is_some()
+        {
+            finish = map_finish_reason(&reason);
+        }
+
         // Terminal chunk carries the mapped `finish_reason`, then the OpenAI
         // `[DONE]` sentinel closes the stream (FR-012).
         yield Ok(chunk_frame(

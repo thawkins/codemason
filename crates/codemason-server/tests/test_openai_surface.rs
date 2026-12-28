@@ -28,7 +28,7 @@ use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent}
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
 use codemason_agent::session::SessionManager;
-use codemason_agent::session::processor::SessionProcessor;
+use codemason_agent::session::processor::{CachedConfig, SessionProcessor};
 use codemason_agent::storage::Storage;
 use codemason_agent::tool;
 use codemason_agent::{Capabilities, Cost};
@@ -395,6 +395,65 @@ async fn test_a_cut_off_completion_names_its_finish_reason() {
             let named = format!("\"finish_reason\":\"{expected}\"");
             assert!(text.contains(&named), "{reason}, {stream}: {text}");
             assert!(text.contains("partial"), "{reason}, {stream}: {text}");
+        }
+    }
+}
+
+/// An ACP agent that says one word and then ends its turn with STOP.
+const ACP_AGENT: &str = r#"
+import sys, json
+
+def send(obj):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **obj}) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    req = json.loads(line)
+    if req["method"] == "session/prompt":
+        send({"method": "session/update", "params": {"sessionId": "s-1", "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "partial"}}}})
+        send({"id": req["id"], "result": {"stopReason": "STOP"}})
+    else:
+        send({"id": req["id"], "result": {"protocolVersion": 1, "sessionId": "s-1"}})
+"#;
+
+/// The event that ends the turn of an ACP agent does not say that the reply
+/// was cut off, so a stream must not go by that event alone.
+#[tokio::test]
+async fn test_a_cut_off_completion_of_an_acp_agent_names_its_finish_reason() {
+    let dir = crate::research_sandbox::isolated_research_root();
+    for (stop, expected) in [
+        ("max_tokens", "length"),
+        ("max_turn_requests", "length"),
+        ("refusal", "content_filter"),
+        ("end_turn", "stop"),
+    ] {
+        let script = dir.join(format!("{stop}.py"));
+        std::fs::write(&script, ACP_AGENT.replace("STOP", stop)).expect("script");
+        for stream in [false, true] {
+            let (state, _bus) = state_with(Vec::new(), "tok");
+            let agent = state.config.read().await.default_agent.clone();
+            let config = serde_json::json!({ "acp": { "agents": {
+                (agent.clone()): { "id": agent, "command": "python3", "args": [&script] }
+            } } });
+            *state.session_processor.cached_config.lock() = Some(CachedConfig {
+                config: Arc::new(serde_json::from_value(config).expect("config")),
+                file_mtimes: Vec::new(),
+                env_overrides_present: false,
+                load_error: None,
+            });
+            let request = serde_json::json!({
+                "model": "ollama/scripted",
+                "stream": stream,
+                "messages": [{ "role": "user", "content": "say hello" }]
+            });
+            let request = json_request("/v1/chat/completions", "tok", request);
+            let response = router(state).oneshot(request).await.expect("oneshot");
+            let text = response_text(response).await;
+            let named = format!("\"finish_reason\":\"{expected}\"");
+            assert!(text.contains(&named), "{stop}, {stream}: {text}");
+            assert!(text.contains("partial"), "{stop}, {stream}: {text}");
         }
     }
 }

@@ -44,6 +44,11 @@ struct Rig {
 
 impl Rig {
     fn new(replies: Vec<ScriptedReply>) -> Self {
+        // High enough that only a full window compacts the history.
+        Self::with_threshold(replies, 0.9)
+    }
+
+    fn with_threshold(replies: Vec<ScriptedReply>, threshold: f64) -> Self {
         let bus = Arc::new(EventBus::new(4096));
         let calls = Arc::new(AtomicU32::new(0));
         let requests = Arc::default();
@@ -52,6 +57,7 @@ impl Rig {
             replies: Arc::new(std::sync::Mutex::new(replies)),
             call_count: Arc::clone(&calls),
             shared_captured: Arc::clone(&requests),
+            reports_size: true,
             ..Default::default()
         }));
         let storage = Arc::new(Storage::open_in_memory().expect("storage"));
@@ -61,8 +67,12 @@ impl Rig {
             Arc::new(create_default_registry()),
             Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
             Arc::clone(&bus),
-            // High enough that only a full window compacts the history.
-            Some(serde_json::from_str(r#"{"compaction":{"threshold":0.9}}"#).expect("config")),
+            Some(
+                serde_json::from_value(
+                    serde_json::json!({ "compaction": { "threshold": threshold } }),
+                )
+                .expect("config"),
+            ),
         );
         processor.stream_config.retry_backoff_secs = 0;
         let dir = crate::test_temp_dir().expect("tempdir");
@@ -303,6 +313,118 @@ async fn tool_calls_in_a_full_window_end_after_one_compaction() {
     assert_eq!(status, "error");
     let reason = reason.expect("a reason");
     assert!(reason.contains("context window is full"), "{reason}");
+}
+
+// ---------------------------------------------------------------------------
+// The summary
+// ---------------------------------------------------------------------------
+
+const CUTS: [FinishReason; 4] = [
+    FinishReason::Length,
+    FinishReason::ContextWindow,
+    FinishReason::Truncation,
+    FinishReason::ContentFilter,
+];
+
+fn failed_compressions(events: &[Event]) -> Vec<&str> {
+    let mut said = notices(events);
+    said.retain(|n| n.contains("Context compression failed"));
+    said
+}
+
+/// A part of a summary would replace the history for good. The turn goes on
+/// with the whole history, says so once, and does not try again at each step.
+#[tokio::test]
+async fn a_summary_that_was_cut_off_does_not_replace_the_history() {
+    for cut in CUTS {
+        let mut rig = Rig::with_threshold(
+            vec![
+                ScriptedReply::Ends("half a summ", cut.clone()),
+                think(),
+                think(),
+                ScriptedReply::TextOnly("Done."),
+                ScriptedReply::TextOnly("a whole summary"),
+                ScriptedReply::TextOnly("Done again."),
+            ],
+            // Over the system prompt and the tools, and under them with the history.
+            0.5,
+        )
+        .with_history();
+
+        assert_eq!(rig.turn().await, "Done.", "{cut}");
+        assert_eq!(rig.calls(), 4, "{cut}: the summary, two tools, the answer");
+        {
+            let requests = rig.requests.lock().expect("requests");
+            for request in &requests[1..] {
+                let sent = format!("{:?}", request.messages);
+                assert!(sent.contains("turn 0: some earlier words"), "{cut}");
+                assert!(!sent.contains("half a summ"), "{cut}");
+            }
+        }
+        let events = rig.events();
+        let failed = failed_compressions(&events);
+        assert_eq!(failed.len(), 1, "{cut}: {failed:?}");
+        assert!(failed[0].contains("cut off"), "{failed:?}");
+        assert_eq!(
+            failed[0].contains("compaction.summary_tokens"),
+            cut == FinishReason::Length,
+            "only a longer summary may be a remedy: {failed:?}"
+        );
+        let compressed = |e: &Event| {
+            matches!(
+                e,
+                Event::CompressionFinished {
+                    did_compress: true,
+                    ..
+                }
+            )
+        };
+        assert!(!events.iter().any(compressed), "{cut}");
+
+        // It did not count as a compaction, so the next turn is not held back.
+        assert_eq!(rig.turn().await, "Done again.", "{cut}");
+        assert_eq!(rig.calls(), 6, "{cut}: the summary and the answer");
+        let events = rig.events();
+        assert!(events.iter().any(compressed), "{cut}");
+        assert_eq!(failed_compressions(&events), Vec::<&str>::new(), "{cut}");
+    }
+}
+
+#[tokio::test]
+async fn a_compaction_by_hand_with_a_cut_off_summary_fails() {
+    for cut in CUTS {
+        let rig = Rig::new(vec![ScriptedReply::Ends("half a summ", cut.clone())]).with_history();
+        let storage = rig.processor.session_manager.storage();
+        let before = storage.get_messages(&rig.session).expect("messages");
+        let error = rig
+            .processor
+            .compact_session(&rig.session, &model(), "manual", &AtomicBool::new(false))
+            .await
+            .expect_err("a part of a summary is not one");
+        assert!(error.to_string().contains("cut off"), "{error}");
+        let after = storage.get_messages(&rig.session).expect("messages");
+        let ids = |list: &[Message]| list.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&after), ids(&before), "{cut}");
+    }
+}
+
+/// The room that a full window needs is not made with a part of a summary.
+#[tokio::test]
+async fn a_full_window_with_a_cut_off_summary_ends_the_turn() {
+    let mut rig = Rig::new(vec![
+        think(),
+        ScriptedReply::Ends("First part.", FULL),
+        ScriptedReply::Ends("half a summ", FinishReason::Length),
+        ScriptedReply::TextOnly("never asked"),
+    ])
+    .with_history();
+
+    assert_eq!(rig.turn().await, "First part.");
+
+    assert_eq!(rig.calls(), 3, "the tool, the cut, the summary");
+    let events = rig.events();
+    assert_eq!(failed_compressions(&events).len(), 1);
+    assert_says_full(&events);
 }
 
 // ---------------------------------------------------------------------------

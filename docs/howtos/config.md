@@ -1001,7 +1001,7 @@ Context-window compaction configuration (OpenCode-derived summarisation).
 | `buffer` | `f64` | `0.10` | Token buffer as a fraction of context window. When `threshold` is `None`, triggers when tokens exceed `context_window - max(output_tokens, context_window * buffer)`. |
 | `keep` | `KeepConfig` | `{ tokens: Some(0.20) }` | Recent turns kept verbatim after compaction. |
 | `model` | `Option<CompactionModelRef>` | `None` | Optional fast/cheap model override (`provider_id` + `model_id`) for the `/compact` summarisation call. The session's primary model is used when unset, and the pre-send auto-compaction path always uses the session's primary model (an `AgentNotice` is published when an override is configured). |
-| `summary_tokens` | `usize` | `1500` | Maximum tokens requested for the compaction summary output. |
+| `summary_tokens` | `usize` | `1500` | Maximum tokens requested for the compaction summary output. A summary that needs more is cut off, and the compaction fails without a change to the conversation. |
 | `tool_output_max_chars` | `usize` | `2000` | Truncation limit for each tool output serialised into the summarisation prompt. |
 
 **`KeepConfig`**: `tokens: Option<f64>` (default `Some(0.20)`) — max fraction

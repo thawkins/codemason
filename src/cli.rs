@@ -1900,7 +1900,7 @@ pub async fn handle_research_command_with_model(
                 }
             };
             let prompt = codemason_research::build_concept_extraction_prompt(&payload);
-            let response = match codemason_agent::send_one_shot(
+            let reply = match codemason_agent::send_one_shot_reply(
                 Arc::new(registry),
                 None,
                 model_ref,
@@ -1910,12 +1910,23 @@ pub async fn handle_research_command_with_model(
             )
             .await
             {
-                Ok(text) => text,
+                Ok(reply) => reply,
                 Err(e) => {
                     cliprintln_err!("codemason-research: LLM call failed for `{name}`: {e}");
                     return Err(CliExit::failure().into());
                 }
             };
+            if reply.is_cut_off() {
+                let failure = codemason_research::keep_partial_concepts(
+                    manager.root(),
+                    &valid_name,
+                    &reply.text,
+                )
+                .await;
+                cliprintln_err!("codemason-research: `{name}`: {failure}");
+                return Err(CliExit::failure().into());
+            }
+            let response = reply.text;
             cliprintln!("codemason-research: concept extraction completed for `{name}`.");
             let concepts_path =
                 match codemason_research::write_concepts_md(manager.root(), &valid_name, &response)
@@ -2506,7 +2517,7 @@ pub async fn handle_spec_status_command(
 /// Identical stage behaviour to the TUI dispatch (`TuiGovCreateStages` in the
 /// TUI crate): acquisition delegates to the shared `archdoc` helpers, the
 /// extraction and authoring stages drive the configured model through
-/// [`codemason_agent::send_one_shot`], and the spec write delegates to
+/// [`codemason_agent::send_one_shot_reply`], and the spec write delegates to
 /// [`codemason_specs::SpecCommand::write_govcreate_spec`]. Auth resolution comes
 /// from `send_one_shot` (environment variables fall back to stored
 /// credentials), unlike the TUI's db-only reader.
@@ -2520,8 +2531,8 @@ struct CliGovCreateStages {
 
 impl CliGovCreateStages {
     /// One-shot completion against the resolved provider/model.
-    async fn complete(&self, system: &str, user: &str) -> Result<String> {
-        codemason_agent::send_one_shot(
+    async fn complete(&self, system: &str, user: &str) -> Result<codemason_agent::OneShotReply> {
+        codemason_agent::send_one_shot_reply(
             std::sync::Arc::clone(&self.registry),
             Some(std::sync::Arc::clone(&self.storage)),
             self.model_ref.clone(),
@@ -2583,7 +2594,13 @@ impl codemason_tools_extended::archdoc::GovCreateStages for CliGovCreateStages {
         // FR-007 fallback: an unparseable model output degrades to the
         // deterministic mechanical structure - extraction never aborts a
         // non-empty corpus.
-        Ok(parse_architecture_response(&response).unwrap_or_else(|| fallback_structure(corpus)))
+        // The same for one that was cut off, which can parse and lack parts.
+        let parsed = response
+            .into_complete()
+            .inspect_err(|e| tracing::warn!(error = %e, "govcreate: using the fallback structure"))
+            .ok()
+            .and_then(|text| parse_architecture_response(&text));
+        Ok(parsed.unwrap_or_else(|| fallback_structure(corpus)))
     }
 
     async fn author(
@@ -2606,6 +2623,7 @@ impl codemason_tools_extended::archdoc::GovCreateStages for CliGovCreateStages {
         let body = self
             .complete("You are an expert specification writer.", &prompt)
             .await
+            .and_then(codemason_agent::OneShotReply::into_complete)
             .map_err(|e| GovCreateRunError::Author(e.to_string()))?;
         // The splitter is shared with the TUI slash surface so both produce
         // the same sections from the same response.

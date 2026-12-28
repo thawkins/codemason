@@ -492,7 +492,7 @@ async fn run_cluster_extraction(
     );
 
     let prompt = codemason_research::build_concept_extraction_prompt(&payload);
-    let text = codemason_agent::send_one_shot(
+    let reply = codemason_agent::send_one_shot_reply(
         provider_registry,
         storage,
         model_ref,
@@ -502,6 +502,10 @@ async fn run_cluster_extraction(
     )
     .await
     .map_err(|e| format!("LLM call failed: {e}"))?;
+    if reply.is_cut_off() {
+        return Err(codemason_research::keep_partial_concepts(root, valid_name, &reply.text).await);
+    }
+    let text = reply.text;
 
     publish_progress(
         SessionPhase::Synthesize,

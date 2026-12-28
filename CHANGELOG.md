@@ -123,6 +123,19 @@
   that it may be incomplete. A sub-agent, workflow step or scheduled job that an external ACP
   agent runs is judged the same way, also at the agent's limit of steps.
 - `cdmn run` prints a reply that was cut off, says so on stderr and exits with 1, not 0.
+- A compaction whose summary was cut off no longer replaces the conversation with a part of
+  a summary. It fails, says so once, and the next turn tries again. If the summary is too
+  long each time, raise `compaction.summary_tokens`.
+- `/research cluster` no longer writes a list that was cut off as `CONCEPTS.md`, nor replaces
+  a complete one with it. It fails and keeps the part in `CONCEPTS.partial.md`.
+- A reply that was cut off is not taken for a whole one in the other single calls to a model
+  either. The security analyzer does not allow an action on it, a restated pull request
+  review is not posted, `/swarm` does not start and `/spec govcreate` writes no spec.
+  `/research ask` marks such an answer, and a research run uses its fallbacks.
+- The streamed OpenAI route answers `length` or `content_filter` when an ACP agent ends its
+  reply early, as the other form of the route does. It said `stop`.
+- The HTTP routes of sub-agents have the new field `report_status` (`complete`, `continued` or
+  `truncated`), which tells whether `result` is the whole report.
 - Autopilot no longer restarts a paused `/spec impl` run with a prompt of its own. The run
   waits for your prompt; after that autopilot works as before. It stays on during the pause,
   and its time limit still counts.

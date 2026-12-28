@@ -45,7 +45,7 @@ use codemason_tools_extended::masterfetch::site_rules::{RuleReader, RuleText};
 use codemason_tools_extended::masterfetch::tools::fetch::rendered_page_output;
 
 /// The model behind `/research ask`, `POST /research/{name}/ask` and the
-/// comparison and tracker runs: one [`crate::send_one_shot`] completion per
+/// comparison and tracker runs: one [`crate::send_one_shot_reply`] call per
 /// ask.
 pub struct OneShotAskModel {
     /// The providers.
@@ -78,7 +78,21 @@ pub const RECIPE_MAX_TOKENS: u32 = 8_192;
 #[async_trait]
 impl codemason_research::AskModel for OneShotAskModel {
     async fn complete(&self, system: &str, prompt: &str) -> Result<String> {
-        crate::send_one_shot(
+        self.send(system, prompt).await?.into_complete()
+    }
+
+    async fn reply(&self, system: &str, prompt: &str) -> Result<codemason_research::AskReply> {
+        let reply = self.send(system, prompt).await?;
+        Ok(codemason_research::AskReply {
+            cut_off: reply.is_cut_off(),
+            text: reply.text,
+        })
+    }
+}
+
+impl OneShotAskModel {
+    async fn send(&self, system: &str, prompt: &str) -> Result<crate::OneShotReply> {
+        crate::send_one_shot_reply(
             self.provider_registry.clone(),
             self.storage.clone(),
             self.model_ref.clone(),

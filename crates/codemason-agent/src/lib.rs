@@ -100,4 +100,4 @@ pub use codemason_llm::{
 
 pub mod one_shot;
 
-pub use crate::one_shot::send_one_shot;
+pub use crate::one_shot::{OneShotReply, send_one_shot, send_one_shot_reply};

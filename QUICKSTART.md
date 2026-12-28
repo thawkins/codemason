@@ -440,7 +440,7 @@ the user-global `~/.config/codemason/codemason.json`. Rejected keys are logged a
     "keep": { "tokens": 0.20 },  // fraction of the window kept as recent turns verbatim (FR-011)
     // Optional fast/cheap model for the summarisation call (/compact only):
     // "model": { "provider_id": "ollama", "model_id": "qwen2.5:1.5b" },
-    // Optional summary budget (default 1500) and tool-output truncation (default 2000):
+    // Optional summary budget (default 1500; raise it if a summary is cut off, which fails the compaction) and tool-output truncation (default 2000):
     // "summary_tokens": 1500,
     // "tool_output_max_chars": 2000
   },
@@ -1371,6 +1371,7 @@ curl http://localhost:9100/sessions/{sid}/tasks \
 # Get task details
 curl http://localhost:9100/sessions/{sid}/tasks/{task_id} \
   -H "Authorization: Bearer token"
+# "report_status": "truncated" means that "result" is only a part of the report
 
 # Cancel a task
 curl -X DELETE http://localhost:9100/sessions/{sid}/tasks/{task_id} \

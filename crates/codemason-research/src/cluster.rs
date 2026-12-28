@@ -920,6 +920,39 @@ fn renumber_concept_headings(body: &str) -> String {
     out
 }
 
+/// Keep a concept extraction response that was cut off as `CONCEPTS.partial.md`
+/// in the research item folder. `CONCEPTS.md` is not touched: a part must not
+/// pass for the whole list, nor replace one.
+///
+/// # Arguments
+///
+/// * `research_root` - the research root.
+/// * `name` - the research item.
+/// * `content` - the part that came.
+///
+/// # Returns
+///
+/// What to tell the user: that the run has failed, and where the part is.
+pub async fn keep_partial_concepts(
+    research_root: &Path,
+    name: &ResearchName,
+    content: &str,
+) -> String {
+    const FAILED: &str = "the reply of the model was cut off, so `CONCEPTS.md` was not written";
+    if content.trim().is_empty() {
+        return FAILED.to_string();
+    }
+    let path = ResearchIo::item_dir(research_root, name).join("CONCEPTS.partial.md");
+    let text = format!(
+        "<!-- The reply of the model was cut off: this list is incomplete. -->\n\n{}\n",
+        content.trim()
+    );
+    match ResearchIo::atomic_write(&path, &text).await {
+        Ok(()) => format!("{FAILED}; the part that came is in `{}`", path.display()),
+        Err(e) => format!("{FAILED}, and the part that came could not be kept: {e}"),
+    }
+}
+
 /// Write the LLM-generated concept extraction response as `CONCEPTS.md` in the
 /// research item folder (FR-007).
 ///

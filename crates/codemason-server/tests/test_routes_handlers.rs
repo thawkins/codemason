@@ -334,6 +334,32 @@ async fn test_get_task_not_found() {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
+/// The text of a cut off report looks like any other, so the task says so.
+#[tokio::test]
+async fn test_tasks_say_whether_their_report_is_complete() {
+    for (status, expected) in [
+        (ReportStatus::Complete, "complete"),
+        (ReportStatus::Continued, "continued"),
+        (ReportStatus::Truncated, "truncated"),
+    ] {
+        let state = crate::support::test_state("tok");
+        state.storage.create_session("s1", "/work").unwrap();
+        wire_agent_manager(&state);
+        let manager = state.session_processor.agent_manager.get().unwrap().clone();
+        let mut entry = sample_entry("s1", "t1");
+        entry.report_status = status;
+        manager.seed_completed_for_test(entry).await;
+        let app = router(state);
+        let list = app.clone().oneshot(get("tok", "/sessions/s1/tasks")).await;
+        let list = json_body(list.unwrap()).await;
+        assert_eq!(list[0]["report_status"], expected);
+        let one = app.oneshot(get("tok", "/sessions/s1/tasks/t1")).await;
+        let one = json_body(one.unwrap()).await;
+        assert_eq!(one["report_status"], expected);
+        assert_eq!(one["result"], "all done", "the text stays");
+    }
+}
+
 #[tokio::test]
 async fn test_get_task_wrong_session_forbidden() {
     let state = crate::support::test_state("tok");

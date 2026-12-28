@@ -23,6 +23,7 @@ use futures::FutureExt;
 use crate::app::blueprints::{self};
 
 use crate::research_adapter::CodemasonCompleter;
+use codemason_agent::OneShotReply;
 
 // State types from app/state.rs
 use crate::app::state::{
@@ -112,7 +113,13 @@ impl codemason_tools_extended::archdoc::GovCreateStages for TuiGovCreateStages {
         // FR-007 fallback: an unparseable model output degrades to the
         // deterministic mechanical structure - extraction never aborts a
         // non-empty corpus.
-        Ok(parse_architecture_response(&response).unwrap_or_else(|| fallback_structure(corpus)))
+        // The same for one that was cut off, which can parse and lack parts.
+        let parsed = response
+            .into_complete()
+            .inspect_err(|e| tracing::warn!(error = %e, "govcreate: using the fallback structure"))
+            .ok()
+            .and_then(|text| parse_architecture_response(&text));
+        Ok(parsed.unwrap_or_else(|| fallback_structure(corpus)))
     }
 
     async fn author(
@@ -136,6 +143,7 @@ impl codemason_tools_extended::archdoc::GovCreateStages for TuiGovCreateStages {
             .completer
             .complete("You are an expert specification writer.", &prompt)
             .await
+            .and_then(OneShotReply::into_complete)
             .map_err(|e| GovCreateRunError::Author(e.to_string()))?;
 
         // The prompt asks for the three files in one response; the runner

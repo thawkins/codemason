@@ -1030,6 +1030,36 @@ async fn test_reviewer_fails_without_posting_when_the_answer_is_cut_off() {
     assert!(posts(&server).await.is_empty(), "nothing may be posted");
 }
 
+/// The same for the restated answer: it parses, and may lack findings.
+#[tokio::test]
+async fn test_reviewer_fails_without_posting_when_the_restated_answer_is_cut_off() {
+    let repo = review_repo(
+        "pr_review_reviewer_restate_cut_off",
+        &[("src/lib.rs", LIB_SOURCE)],
+    );
+    let server = MockServer::start().await;
+    mount_open_pull(&repo, &server, 7).await;
+    let replies = vec![
+        ScriptedReply::TextOnly(NOT_JSON),
+        ScriptedReply::Ends(ANSWER_LINE_2, LlmFinishReason::Length),
+    ];
+    let harness = harness(&repo, replies, "{}", &[]);
+    let target = target(
+        &repo,
+        &harness,
+        &server,
+        7,
+        Some("ollama/qwen3:latest"),
+        PrReviewClaimMode::OnDemand,
+    );
+
+    let reason = failure_reason(harness.reviewer.prepare(&target).await);
+
+    assert!(reason.contains("cut off"), "{reason}");
+    assert_eq!(captured(&harness).len(), 2, "exactly one restatement");
+    assert!(posts(&server).await.is_empty(), "nothing may be posted");
+}
+
 /// FR-022, FR-034: when the restated answer does not parse either, the review
 /// ends as failed without posting and the worktree is removed.
 #[tokio::test]

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use codemason_research::ask::AskModel;
+use codemason_research::ask::{AskModel, AskReply};
 use codemason_research::extract::{
     ExtractColumn, ExtractError, export_csv, extract, load_table, quote_found, render_csv,
     suggest_columns,
@@ -210,4 +210,34 @@ fn test_research_extract_csv_neutralises_formulas() {
         "{csv}"
     );
     assert!(csv.contains("1,'@SUM(A1),https://a.example,-5"), "{csv}");
+}
+
+/// Answers with a whole table, but says that the reply was cut off.
+struct CutModel;
+
+#[async_trait::async_trait]
+impl AskModel for CutModel {
+    async fn complete(&self, system: &str, prompt: &str) -> anyhow::Result<String> {
+        StubModel.complete(system, prompt).await
+    }
+
+    async fn reply(&self, system: &str, prompt: &str) -> anyhow::Result<AskReply> {
+        Ok(AskReply {
+            text: self.complete(system, prompt).await?,
+            cut_off: true,
+        })
+    }
+}
+
+#[tokio::test]
+async fn test_research_extract_reports_a_cut_off_reply_as_an_error() {
+    let tmp = crate::test_temp_dir().expect("temp dir");
+    let source = ("Real", "The trial enrolled 120 patients over two years.");
+    fixture(tmp.path(), "trial", &[source]);
+    let (table, _csv) = extract(tmp.path(), "trial", columns(), &CutModel, &|_, _| {})
+        .await
+        .expect("extract");
+    let error = table.rows[0].error.as_deref().expect("an error");
+    assert!(error.contains("cut off"), "{error}");
+    assert_eq!(table.rows[0].cells[0].value, "");
 }

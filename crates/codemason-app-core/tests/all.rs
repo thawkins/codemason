@@ -239,6 +239,8 @@ mod test_context_panel_t015;
 mod test_cron_add_positional;
 #[path = "test_cron_panel.rs"]
 mod test_cron_panel;
+#[path = "test_cut_off_one_shot.rs"]
+mod test_cut_off_one_shot;
 #[path = "test_db_command.rs"]
 mod test_db_command;
 #[path = "test_diff_view.rs"]

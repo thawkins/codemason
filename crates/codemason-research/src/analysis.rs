@@ -653,6 +653,7 @@ impl LlmAnalysisEngine {
             }
         };
         let mut text = String::new();
+        let mut cut_off = false;
         while let Some(event) = stream.next().await {
             match event {
                 StreamEvent::TextDelta { text: delta } => text.push_str(&delta),
@@ -666,9 +667,13 @@ impl LlmAnalysisEngine {
                 } => crate::run_counters::record_llm_usage(input_tokens, output_tokens),
                 // Keep draining after a finish: some providers report usage
                 // after it (as `complete_once` does).
-                StreamEvent::Finish { .. } => {}
+                StreamEvent::Finish { reason } => cut_off |= reason.cut_off().is_some(),
                 _ => {}
             }
+        }
+        if cut_off {
+            tracing::warn!("summarize_subject: the reply was cut off");
+            return None;
         }
         match parse_subject_summary(&text) {
             Some(result) => Some(result),
@@ -803,14 +808,13 @@ impl LlmAnalysisEngine {
     }
 
     /// Send a raw prompt to the wired provider/model and return the full
-    /// response text. This is the shared low-level completion path for the
-    /// synthesis stream, page summaries, concept extraction and titles; see
-    /// [`Self::complete_raw_detailed`]. An answer cut off at `max_tokens` is
-    /// logged as a warning.
+    /// response text. This is the shared low-level completion path for page
+    /// summaries, concept extraction, titles and decks, which all have a
+    /// fallback; see [`Self::complete_raw_detailed`].
     ///
     /// # Errors
     ///
-    /// As [`Self::complete_raw_detailed`].
+    /// As [`Self::complete_raw_detailed`], and when the answer was cut off.
     pub async fn complete_raw(
         &self,
         prompt: &str,
@@ -821,11 +825,10 @@ impl LlmAnalysisEngine {
             .complete_raw_detailed(prompt, system, max_tokens)
             .await?;
         if completion.truncated {
-            tracing::warn!(
-                provider = %self.provider_id,
-                model = %self.model_id,
-                max_tokens,
-                "research: the LLM answer was cut off before it was complete"
+            anyhow::bail!(
+                "the answer of {}/{} was cut off (it may have {max_tokens} tokens)",
+                self.provider_id,
+                self.model_id
             );
         }
         Ok(completion.text)

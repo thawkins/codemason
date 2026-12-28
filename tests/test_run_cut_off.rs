@@ -1,5 +1,6 @@
 //! `cdmn run` prints the text of a reply that was cut off, but does not end
-//! with success: a script would take the text for the whole answer.
+//! with success: a script would take the text for the whole answer. The
+//! commands that make a file from a reply do not make it from a part.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -55,6 +56,73 @@ fn answer(mut stream: TcpStream, finish_reason: &str) -> Option<()> {
     );
     stream.write_all(head.as_bytes()).ok()?;
     stream.write_all(reply.as_bytes()).ok()
+}
+
+/// Runs `cdmn` in `root` with the model at `address`. Returns its exit code and
+/// what it printed.
+fn cdmn(root: &Path, address: &str, args: &[&str]) -> (Option<i32>, String) {
+    for dir in ["home", "config/codemason", "data"] {
+        std::fs::create_dir_all(root.join(dir)).expect("fixture folder");
+    }
+    let config = r#"{ "agent": { "general": { "model": "ollama/test-model" } } }"#;
+    std::fs::write(root.join("config/codemason/codemason.json"), config).expect("config");
+    let output = crate::bare_cdmn::bare_cdmn(root)
+        .env("OLLAMA_HOST", address)
+        .args(["--model", "ollama/test-model"])
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run cdmn");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    (output.status.code(), format!("{stdout}\n{stderr}"))
+}
+
+fn scratch() -> tempfile::TempDir {
+    let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/temp/run-cut-off");
+    std::fs::create_dir_all(&parent).expect("scratch folder");
+    tempfile::tempdir_in(&parent).expect("fixture folder")
+}
+
+#[test]
+fn test_research_cluster_keeps_the_concepts_when_the_reply_is_cut_off() {
+    for (finish_reason, cut) in [("length", true), ("stop", false)] {
+        let root = scratch();
+        let item = root.path().join("research/demo");
+        std::fs::create_dir_all(item.join("sources")).expect("item");
+        std::fs::write(item.join("sources/web-01.md"), "body").expect("source");
+        std::fs::write(item.join("CONCEPTS.md"), "the old concepts").expect("concepts");
+        let model = spawn_model(finish_reason);
+        let args = ["research", "cluster", "demo", "--force"];
+        let (code, said) = cdmn(root.path(), &model, &args);
+        assert_eq!(code, Some(i32::from(cut)), "{said}");
+        assert_eq!(said.contains("cut off"), cut, "{said}");
+        assert_eq!(said.contains("extraction completed"), !cut, "{said}");
+        let concepts = std::fs::read_to_string(item.join("CONCEPTS.md")).expect("concepts");
+        assert_eq!(concepts == "the old concepts", cut, "{concepts}");
+        let partial = std::fs::read_to_string(item.join("CONCEPTS.partial.md"));
+        assert_eq!(partial.is_ok(), cut);
+        if let Ok(partial) = partial {
+            assert!(partial.contains("partial text"), "{partial}");
+            assert!(partial.contains("incomplete"), "{partial}");
+        }
+    }
+}
+
+#[test]
+fn test_spec_govcreate_writes_no_spec_when_the_reply_is_cut_off() {
+    for (finish_reason, cut) in [("length", true), ("stop", false)] {
+        let root = scratch();
+        std::fs::write(root.path().join("arch.md"), "# Gateway\n\nRoutes.").expect("document");
+        let model = spawn_model(finish_reason);
+        let args = "spec govcreate demo-arch ./arch.md ./out --language rust --type cmdline";
+        let args: Vec<&str> = args.split(' ').collect();
+        let (code, said) = cdmn(root.path(), &model, &args);
+        assert_eq!(code, Some(i32::from(cut)), "{said}");
+        assert_eq!(said.contains("cut off"), cut, "{said}");
+        let spec = root.path().join("out/specs/demo-arch/SPEC.md");
+        assert_eq!(spec.exists(), !cut, "{said}");
+    }
 }
 
 #[test]

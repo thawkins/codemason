@@ -143,3 +143,64 @@ async fn test_llm_completion_reads_usage_and_length_after_finish() {
     assert_eq!(engine.usage().input_tokens, 70);
     assert_eq!(engine.usage().output_tokens, 9);
 }
+
+/// The callers of the plain form (page summary, title, concepts, deck) have a
+/// fallback, and no use for a part of an answer.
+#[tokio::test]
+async fn test_llm_completion_refuses_a_cut_off_answer_in_its_plain_form() {
+    let mock = MockLlm::new().with_fallback(Reply::Text(
+        "A title cut".to_string(),
+        LlmFinishReason::Length,
+    ));
+    let engine = engine(&mock);
+    let error = engine.complete_raw("q", None, 100).await.unwrap_err();
+    assert!(error.to_string().contains("cut off"), "{error}");
+    assert!(engine.summarize_title("summary", "topic").await.is_err());
+    let page = engine.summarize_page("https://a.example", "body", 50).await;
+    assert!(page.is_err(), "{page:?}");
+    assert_eq!(mock.state().calls(), 3, "it is not asked again");
+}
+
+/// A cut off list still parses when the cut comes after its end.
+#[tokio::test]
+async fn test_llm_completion_plans_without_a_cut_off_answer() {
+    use codemason_research::planner::{LlmPlanner, Planner};
+    use codemason_research::{LlmQueryDecomposer, QueryDecomposer};
+
+    for (reason, used) in [
+        (LlmFinishReason::Stop, true),
+        (LlmFinishReason::Length, false),
+    ] {
+        let mock = MockLlm::new();
+        let reply = |text: &str| mock.push(Reply::Text(text.to_string(), reason.clone()));
+        reply(r#"[{"question":"Scripted question?","priority":5}]"#);
+        let plan = LlmPlanner::new(mock.registry(), "mock", "m")
+            .plan("Rust async runtimes")
+            .await
+            .unwrap();
+        let mut asked = plan.sub_questions.iter();
+        let found = asked.any(|q| q.question == "Scripted question?");
+        assert_eq!(found, used, "{reason}");
+
+        reply(r#"{"queries":["scripted query"]}"#);
+        let queries = LlmQueryDecomposer::new(mock.registry(), "mock", "m")
+            .decompose("Rust async runtimes")
+            .await
+            .unwrap();
+        assert_eq!(queries == ["scripted query"], used, "{queries:?}");
+    }
+}
+
+#[tokio::test]
+async fn test_llm_completion_takes_no_subject_from_a_cut_off_answer() {
+    for (reason, used) in [
+        (LlmFinishReason::Stop, true),
+        (LlmFinishReason::Length, false),
+    ] {
+        let mock = MockLlm::new();
+        let text = r#"{"topic": "tokio", "title": "Tokio Runtime"}"#;
+        mock.push(Reply::Text(text.to_string(), reason.clone()));
+        let subject = engine(&mock).summarize_subject("tokio is a runtime").await;
+        assert_eq!(subject.is_some(), used, "{reason}");
+    }
+}

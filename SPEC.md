@@ -1295,6 +1295,18 @@ the picture is silently lost.
   compacts the history first, once in a turn and also with `compaction.auto`
   off. If that was done already or makes the history no shorter, the turn ends
   and the notice says that the window is full. Autopilot stops then.
+- **Cut off replies to calls outside a turn.** `send_one_shot` returns a cut off
+  reply as an error, and `send_one_shot_reply` with the reason of its end, for a
+  caller that has a use for the part that came. A cut off compaction summary
+  fails the compaction (section 5.4). The security analyzer asks the user, unless
+  the part that came denies the action. A restated pull request review is not
+  posted, `/swarm` does not start, and `/spec govcreate` writes no spec; a cut off
+  extraction there falls back to the mechanical structure. `/research cluster`
+  fails, leaves `CONCEPTS.md` as it is and keeps the part in
+  `CONCEPTS.partial.md`. `/research ask` marks the answer as cut off, a table row
+  has an error, and a comparison or tracker asks once more. Page summaries,
+  titles, plans, search queries and deck texts of a research run use their
+  fallback, and its concepts section is left out.
 - **Tool-surface fitting.** The model-facing tool definitions are fitted to what
   the provider accepts once per step, after the pre-send compaction has settled
   the history that step sends: MCP bridge and plugin definitions (`mcp_*`,
@@ -2154,6 +2166,12 @@ in-place updates of that row still find it. Later turns therefore load the
 compacted history instead of compacting the whole history again. A storage
 failure leaves the stored history unchanged and is published as an
 `AgentNotice`; `/compact` returns it as an error.
+
+A summary that was cut off fails the compaction, because it would replace the
+history for good: the stored history stays, the compaction is not counted as
+one, and the `AgentNotice` names `compaction.summary_tokens` where the length of
+the summary was the limit. The turn goes on without another try; the next turn
+tries again.
 
 The compaction summary output length defaults to `1500` tokens (configurable
 via `compaction.summary_tokens`) and tool outputs are truncated to `2000`
@@ -4310,7 +4328,8 @@ server **refuses to start** rather than serve the surface unauthenticated
   an opening `delta.role = "assistant"` chunk, one chunk per assistant
   `TextDelta`, and a terminal chunk carrying the mapped `finish_reason`
   (`stop` / `length` / `tool_calls` / `content_filter`) - terminated by a
-  `data: [DONE]` sentinel (FR-012).
+  `data: [DONE]` sentinel (FR-012). It names a cut off reply as `stream:false`
+  does, also for an ACP agent, whose `MessageEnd` does not say so.
 
 Both paths run every tool call through the same permission layer as a native
 request (`auto_approve` is never forced); a tool needing confirmation raises the
@@ -8200,7 +8219,7 @@ so the user sees the reasoning.
   an analyzer `deny` is a hard denial reported to the model, an analyzer `allow` can
   satisfy a bare `Ask` (no explicit policy rule) but never overrides an explicit
   policy `Deny` or a forced destructive-action checkpoint, and an analyzer `ask` -
-  or any failure (missing model, provider error, unparseable output, timeout) -
+  or any failure (missing model, provider error, unparseable output, an `allow` that was cut off, timeout) -
   degrades to the normal interactive prompt via `SecurityVerdict::fail_safe`, so a
   broken analyzer can never silently broaden access.
 - **Model (FR-006).** `security_analyzer.model` routes the analyzer to a
