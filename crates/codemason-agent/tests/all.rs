@@ -892,6 +892,9 @@ mod test_unified_dispatch;
 #[path = "test_updater.rs"]
 mod test_updater;
 
+#[path = "test_updater_assets.rs"]
+mod test_updater_assets;
+
 #[path = "test_updater_extra.rs"]
 mod test_updater_extra;
 
