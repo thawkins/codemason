@@ -3,6 +3,9 @@
 //! Checks GitHub releases API for a newer version and optionally downloads
 //! and replaces the running binary.
 
+use std::path::{Path, PathBuf};
+use std::sync::RwLock;
+
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use sha2::Digest;
@@ -30,22 +33,38 @@ pub struct ReleaseInfo {
     pub sha256: Option<String>,
 }
 
+/// Where a test takes the latest release from, and the file it replaces.
+static UPDATE_SOURCE: RwLock<Option<(String, PathBuf)>> = RwLock::new(None);
+
+/// Take the latest release from `url` and install it over `binary`, for tests:
+/// the running binary of a test must never be replaced by a real release.
+#[doc(hidden)]
+pub fn set_update_source(url: &str, binary: impl Into<PathBuf>) {
+    let mut source = UPDATE_SOURCE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *source = Some((url.to_string(), binary.into()));
+}
+
+fn update_source() -> Option<(String, PathBuf)> {
+    UPDATE_SOURCE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
 /// Check GitHub releases for a version newer than the running binary.
-/// Returns `None` if already up-to-date or check fails silently.
-pub async fn check_for_update() -> Option<ReleaseInfo> {
-    match fetch_latest_release().await {
-        Ok(info) => {
-            if is_newer(&info.version, CURRENT_VERSION) {
-                Some(info)
-            } else {
-                None
-            }
-        }
-        Err(e) => {
-            tracing::debug!("Update check failed (non-fatal): {e}");
-            None
-        }
-    }
+///
+/// # Returns
+///
+/// The newer release, or `None` when the running version is the latest.
+///
+/// # Errors
+///
+/// When the latest release cannot be read: nothing is known about it then.
+pub async fn check_for_update() -> Result<Option<ReleaseInfo>> {
+    let info = fetch_latest_release().await?;
+    Ok(is_newer(&info.version, CURRENT_VERSION).then_some(info))
 }
 
 async fn fetch_latest_release() -> Result<ReleaseInfo> {
@@ -54,7 +73,10 @@ async fn fetch_latest_release() -> Result<ReleaseInfo> {
         .user_agent("codemason-updater/1.0")
         .build()?;
 
-    let url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
+    let url = update_source().map_or_else(
+        || format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest"),
+        |(url, _)| url,
+    );
     let resp = client
         .get(&url)
         .header("Accept", "application/vnd.github.v3+json")
@@ -67,16 +89,29 @@ async fn fetch_latest_release() -> Result<ReleaseInfo> {
     }
 
     let json: Value = resp.json().await?;
+    release_from_json(&json, std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// Read the release `json` of the GitHub API, with the binary for `os` and
+/// `arch` (as [`std::env::consts`] names them).
+///
+/// # Errors
+///
+/// When `json` names no version.
+pub fn release_from_json(json: &Value, os: &str, arch: &str) -> Result<ReleaseInfo> {
     let tag_name = json["tag_name"].as_str().unwrap_or("").to_string();
+    if tag_name.is_empty() {
+        bail!("the answer of GitHub names no version");
+    }
     let version = tag_name.trim_start_matches('v').to_string();
     let body = json["body"].as_str().unwrap_or("").to_string();
 
     // Find the appropriate binary asset for the current platform
-    let target = current_platform_target();
+    let binary = release_asset_name(&tag_name, os, arch);
     let asset = json["assets"].as_array().and_then(|assets| {
         assets
             .iter()
-            .find(|a| a["name"].as_str().is_some_and(|n| n.contains(&target)))
+            .find(|a| binary.is_some() && a["name"].as_str() == binary.as_deref())
     });
     let download_url = asset
         .and_then(|a| a["browser_download_url"].as_str())
@@ -117,51 +152,60 @@ fn parse_version(v: &str) -> (u64, u64, u64, String) {
     (major, minor, patch, pre.to_string())
 }
 
-fn current_platform_target() -> String {
-    // Match common CI artifact naming conventions
-    if cfg!(target_os = "linux") && cfg!(target_arch = "x86_64") {
-        "x86_64-unknown-linux-musl".to_string()
-    } else if cfg!(target_os = "macos") && cfg!(target_arch = "aarch64") {
-        "aarch64-apple-darwin".to_string()
-    } else if cfg!(target_os = "macos") && cfg!(target_arch = "x86_64") {
-        "x86_64-apple-darwin".to_string()
-    } else if cfg!(target_os = "windows") {
-        "x86_64-pc-windows-msvc".to_string()
-    } else {
-        std::env::consts::ARCH.to_string()
-    }
+/// The name of the binary of release `tag` for `os` and `arch`, or `None` when
+/// no binary is published for them.
+///
+/// `.github/workflows/release.yml` gives the files these names. The whole name
+/// counts, because the names of the packages (`.deb`, `.rpm`) start with it.
+#[must_use]
+pub fn release_asset_name(tag: &str, os: &str, arch: &str) -> Option<String> {
+    let platform = match (os, arch) {
+        ("linux", "x86_64") => "linux-x86_64",
+        ("macos", "aarch64") => "macos-arm64",
+        ("windows", "x86_64") => "windows-x86_64.exe",
+        _ => return None,
+    };
+    Some(format!("codemason-{tag}-{platform}"))
 }
 
-/// Download and replace the current binary with the latest release.
+/// Download the binary of a release and replace the running one with it.
 ///
 /// # Integrity (SEC-043)
 ///
-/// The downloaded bytes must be verified against a SHA-256 digest before
-/// anything is written or replaced. This entry point resolves that digest from
-/// the `CODEMASON_UPDATE_SHA256` environment variable (see
-/// [`download_and_replace_verified`] to pass one explicitly, e.g. the
-/// [`ReleaseInfo::sha256`] the release metadata published). If no digest is
-/// available the download is **refused**: replacing the running binary with an
-/// unverified artifact fetched over the network is not permitted.
-pub async fn download_and_replace(download_url: &str) -> Result<()> {
-    download_and_replace_verified(download_url, None).await
-}
-
-/// As [`download_and_replace`], but with the expected SHA-256 digest passed in.
+/// The downloaded bytes must match a SHA-256 digest before anything is written
+/// or replaced: replacing the running binary with an unverified artifact fetched
+/// over the network is not permitted. `expected_sha256` is the digest that the
+/// release metadata publishes ([`ReleaseInfo::sha256`]) and takes precedence over
+/// `CODEMASON_UPDATE_SHA256`; when neither is available the download is refused.
+/// The digest may be a bare hex string or carry a `sha256:` prefix, and the
+/// comparison is case-insensitive.
 ///
-/// `expected_sha256` takes precedence over `CODEMASON_UPDATE_SHA256`; when neither
-/// is available the download is refused (SEC-043). The digest may be a bare hex
-/// string or carry a `sha256:` prefix, and the comparison is case-insensitive.
+/// # Errors
+///
+/// When there is no digest, the download fails or does not match it, or the
+/// binary cannot be replaced. The running binary is unchanged then.
 pub async fn download_and_replace_verified(
     download_url: &str,
     expected_sha256: Option<&str>,
 ) -> Result<()> {
     let expected = resolve_expected_sha256(expected_sha256)?;
 
-    let current_exe = std::env::current_exe().context("Cannot determine current binary path")?;
+    let binary = match update_source() {
+        Some((_, binary)) => binary,
+        None => std::env::current_exe().context("Cannot determine current binary path")?,
+    };
+    if !binary.is_file() {
+        bail!(
+            "{} is no longer there; restart codemason and try again",
+            binary.display()
+        );
+    }
 
+    // The binary is several hundred MB, so a slow connection needs long: only a
+    // download that has stopped is given up.
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_mins(5))
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .read_timeout(std::time::Duration::from_mins(1))
         .user_agent("codemason-updater/1.0")
         .build()?;
 
@@ -186,22 +230,42 @@ pub async fn download_and_replace_verified(
         "Update artifact verified; replacing binary"
     );
 
-    // Write to a temp file alongside the current binary
-    let tmp_path = current_exe.with_extension("tmp_update");
-    std::fs::write(&tmp_path, &bytes)?;
+    // Written next to the binary, so that the rename stays on one file system.
+    let download = binary.with_extension("tmp_update");
+    let replaced = write_executable(&download, &bytes).and_then(|()| replace(&binary, &download));
+    if replaced.is_err() {
+        let _ = std::fs::remove_file(&download); // INTENTIONAL: it may not have been written
+    }
+    replaced.context("Failed to replace binary - may need elevated permissions")
+}
 
-    // Make executable on Unix
+fn write_executable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, bytes)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
     }
-
-    // Atomically replace current binary
-    std::fs::rename(&tmp_path, &current_exe)
-        .context("Failed to replace binary - may need elevated permissions")?;
-
     Ok(())
+}
+
+/// Put `download` in the place of `binary`.
+#[cfg(not(windows))]
+fn replace(binary: &Path, download: &Path) -> std::io::Result<()> {
+    std::fs::rename(download, binary)
+}
+
+/// Put `download` in the place of `binary`. Windows lets nobody overwrite a
+/// program that runs, but it can be renamed. The old one stays as `*.old` until
+/// the next update, because it cannot be deleted while it runs.
+#[cfg(windows)]
+fn replace(binary: &Path, download: &Path) -> std::io::Result<()> {
+    let old = binary.with_extension("old");
+    let _ = std::fs::remove_file(&old); // INTENTIONAL: there may be none
+    std::fs::rename(binary, &old)?;
+    std::fs::rename(download, binary).inspect_err(|_| {
+        let _ = std::fs::rename(&old, binary); // INTENTIONAL: the first error is reported
+    })
 }
 
 /// Resolve the SHA-256 digest an update download must match.

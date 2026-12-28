@@ -4,17 +4,13 @@
 
 ## Overview
 
-`/update` checks the codemason GitHub releases for a newer version and can
-replace the running binary. The check runs asynchronously: a "Checking for
-updates..." line appears first, and the result arrives as an event-bus message
-afterwards. `install` downloads the release binary and replaces the current
-executable in place; a restart picks it up.
+`/update` checks the codemason GitHub releases for a newer version. The check
+runs in the background: a "Checking for updates..." line appears first, and the
+result follows in the transcript.
 
-`install` verifies the downloaded artifact before replacing anything (SEC-043):
-it reads a SHA-256 digest from the release metadata (`digest: sha256:<hex>`, or
-the `CODEMASON_UPDATE_SHA256` environment variable) and **refuses the download**
-when no digest is available, rather than replacing the running binary with an
-unverified artifact.
+`/update install` downloads the binary of the newer release, checks it against
+the SHA-256 digest that the release publishes, and replaces the running program.
+Restart codemason to use the new version.
 
 ## Syntax
 
@@ -37,43 +33,56 @@ check.
 
 ## Examples
 
+A newer release is available:
+
 ```
 From: /update
-Checking for updates...
-Update available: v1.0.96
+[search] Checking for updates...
+[new] Update available: v1.0.197
+
 <first 500 characters of the release notes>
+
 Run `/update install` to install.
 ```
 
+You have the latest release:
+
 ```
 From: /update
-Checking for updates...
-Already up to date (v1.0.95).
+[search] Checking for updates...
+[ok] codemason is up to date (v1.0.196).
 ```
+
+`install` with a newer release:
 
 ```
 From: /update install
-Updated to v1.0.96! Please restart codemason
+v Downloading latest release...
+[ok] Updated to v1.0.197! Please restart codemason to use the new version.
 ```
 
+A check that failed:
+
 ```
-From: /update install
-(no platform binary published for the release)
-A manual download is required; see github.com/thawkins/codemason/releases
+From: /update
+[search] Checking for updates...
+[warn] Could not check for updates: GitHub API returned 403 Forbidden
 ```
 
-## Output
+## Limits
 
-`/update` and `/update install` print their first line immediately; results
-arrive asynchronously as event-bus messages appended to the transcript. A newer
-release prints the version, the first 500 characters of release notes, and the
-install hint. An up-to-date install prints the restart reminder. When the
-release has no binary for the current platform, the manual-download message is
-shown instead. `/update help` prints the usage table in the transcript, and an
-unknown word prints `[warn] Unknown subcommand` with the usage, without
-checking for an update.
+- Releases have a binary for Linux x86_64, macOS arm64 and Windows x86_64. On other
+  platforms `install` links to the releases page.
+- The download is several hundred MB.
+- The folder of the program must be writable. If you installed the `.deb`, `.rpm`,
+  `.pkg` or `.msi` package, install the new package instead.
+- A download without a digest, or with another one, is refused, and your program stays
+  as it is (SEC-043). For a release without a digest, you can give the expected one in
+  the `CODEMASON_UPDATE_SHA256` environment variable.
+- On Windows the old program stays next to the new one as `cdmn.old` until the next
+  update.
 
 ## Related
 
-- `/doctor`  -  flags an available update in its report
-- github.com/thawkins/codemason/releases  -  manual downloads
+- `/doctor`  -  makes the same check as part of its report
+- [Releases](https://github.com/thawkins/codemason/releases)  -  manual downloads
