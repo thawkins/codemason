@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use codemason_app_core::app::UiCommand;
-use codemason_app_core::app::wrap_it::{WRAP_IT_PROMPT, branch_is_protected, default_branch_of};
+use codemason_app_core::app::wrap_it::{
+    WRAP_IT_PROMPT, branch_is_protected, default_branch_of, wrap_prompt, wrap_targets,
+};
 use codemason_app_core::status_text;
 
 /// Run `git args` in `dir`, failing the test when it does. Returns stdout.
@@ -415,4 +417,67 @@ fn test_wrap_it_counts_the_running_check_as_outstanding_work() {
         !app.has_pending_work(),
         "with the worker gone and nothing deposited, the app may sleep"
     );
+}
+
+/// A clone on `feature/child`, cut from `feature/parent`, whose remote also has
+/// `trunk` (its default) and `other`. The child has no commit of its own.
+fn clone_on_child_branch(name: &str) -> PathBuf {
+    let dir = clone_on_remote_default(name);
+    git(&dir, &["push", "--quiet", "origin", "trunk:other"]);
+    git(&dir, &["switch", "--quiet", "-c", "feature/parent"]);
+    git(
+        &dir,
+        &["commit", "--quiet", "--allow-empty", "-m", "parent"],
+    );
+    git(&dir, &["push", "--quiet", "origin", "feature/parent"]);
+    git(&dir, &["switch", "--quiet", "-c", "feature/child"]);
+    dir
+}
+
+#[tokio::test]
+async fn test_wrap_it_targets_start_with_the_parent_branch() {
+    let dir = clone_on_child_branch("targets_parent");
+    let expected = ["feature/parent", "trunk", "other"];
+
+    // Work that is not committed yet: the child is still part of its parent.
+    std::fs::write(dir.join("work.txt"), "work").expect("write");
+    assert_eq!(wrap_targets(dir.clone()).await, expected, "uncommitted");
+
+    // The same choice once it is committed, and once the child is pushed: the
+    // branch itself is never a target.
+    git(&dir, &["add", "work.txt"]);
+    git(&dir, &["commit", "--quiet", "-m", "work"]);
+    assert_eq!(wrap_targets(dir.clone()).await, expected, "committed");
+    git(&dir, &["push", "--quiet", "origin", "feature/child"]);
+    assert_eq!(wrap_targets(dir).await, expected, "pushed");
+}
+
+#[tokio::test]
+async fn test_wrap_it_has_no_targets_where_there_is_no_choice() {
+    let local = repo_on("targets_no_remote", "feature/local");
+    assert!(wrap_targets(local).await.is_empty(), "no remote");
+    let shared = clone_on_remote_default("targets_on_default");
+    assert!(wrap_targets(shared).await.is_empty(), "a refused branch");
+}
+
+#[tokio::test]
+async fn test_wrap_it_into_names_the_chosen_target() {
+    let (mut app, _dir) = app_on("chosen_target", "feature/chosen");
+    app.session.is_processing = true;
+
+    app.wrap_it_into(Some("release/2".to_string()));
+    settle(&mut app).await;
+
+    // Queued behind the running turn, the instruction keeps the choice.
+    let queued = app.session.input_queue.front().expect("queued entry");
+    assert_eq!(queued.text, wrap_prompt(Some("release/2")));
+    assert!(queued.text.starts_with(WRAP_IT_PROMPT));
+    assert!(
+        queued
+            .text
+            .contains("Pass `release/2` to `autofix_add` as `base`"),
+        "{}",
+        queued.text
+    );
+    assert_eq!(wrap_prompt(None), WRAP_IT_PROMPT);
 }

@@ -1555,7 +1555,10 @@ the filled button or `Enter` (`Esc` or Cancel closes the dialog and runs
 nothing) - then asks the focused session to commit
 the changes *it* made (reading `git status` first and leaving another hand's
 edits and untracked files out of the commit), push the branch, open the pull
-request against the branch it was derived from and turn Auto-fix on; it refuses
+request and turn Auto-fix on. **Merge into** in the dialog chooses the branch the
+request merges into: the branch yours was derived from is preselected, then come
+the remote's default branch and the others, as last fetched. A request that is
+already open keeps its target. **Wrap it** refuses
 on a protected branch - `main`, `master`, `devel`, or whatever the checkout's
 remote calls its default branch, read from git itself rather than from a cached
 project row - and it re-checks the branch when the instruction leaves the input
