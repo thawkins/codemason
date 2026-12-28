@@ -39,55 +39,49 @@ fn codemason_with_config(root: &Path, json: &str, args: &[&str]) -> Output {
 }
 
 #[test]
-fn test_cli_config_flag_automation_run_reads_config_file() {
-    // A reload of the default config yields an enabled service without this
-    // job, which refuses with "no enabled automation". Disabling the service in
-    // the `--config` file must instead hit the service-disabled refusal, which
-    // only the startup config can produce.
+fn test_cli_config_flag_scheduled_run_reads_config_file() {
+    // The user config has the job switched on. Only the `--config` file, which
+    // switches the block off, can produce this refusal.
     let dir = scratch();
+    let job = r#"{ "id": "in-file", "prompt": "p", "trigger": { "kind": "webhook" } }"#;
     let user_config = dir.path().join("config/codemason");
     std::fs::create_dir_all(&user_config).expect("user config dir");
     std::fs::write(
         user_config.join("codemason.json"),
-        r#"{ "automation": { "automations": [] } }"#,
+        format!(r#"{{ "scheduled": {{ "jobs": [{job}] }} }}"#),
     )
     .expect("user config");
     let out = codemason_with_config(
         dir.path(),
-        r#"{ "automation": { "enabled": false, "automations": [
-            { "id": "in-file", "prompt": "p", "trigger": { "kind": "webhook" } }
-        ] } }"#,
-        &["automation", "run", "in-file"],
+        &format!(r#"{{ "scheduled": {{ "enabled": false, "jobs": [{job}] }} }}"#),
+        &["scheduled", "run", "in-file"],
     );
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "a disabled service must not run");
-    assert!(
-        stderr.contains("the automation service is disabled"),
-        "expected the --config service state to be consulted; stderr: {stderr}"
-    );
-}
-
-#[test]
-fn test_cli_config_flag_automation_run_without_a_block_is_refused_as_disabled() {
-    let dir = scratch();
-    let out = codemason_with_config(dir.path(), "{}", &["automation", "run", "nightly"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
     assert!(
-        stderr.contains("the automation service is disabled"),
-        "{stderr}"
+        stderr.contains("`in-file` is off in the config"),
+        "expected the --config block to be consulted; stderr: {stderr}"
     );
 }
 
 #[test]
-fn test_cli_config_flag_automation_list_reads_config_file() {
+fn test_cli_config_flag_scheduled_run_without_a_block_knows_no_job() {
+    let dir = scratch();
+    let out = codemason_with_config(dir.path(), "{}", &["scheduled", "run", "nightly"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stderr: {stderr}");
+    assert!(stderr.contains("no scheduled job `nightly`"), "{stderr}");
+}
+
+#[test]
+fn test_cli_config_flag_scheduled_list_reads_config_file() {
     let dir = scratch();
     let out = codemason_with_config(
         dir.path(),
-        r#"{ "automation": { "enabled": true, "automations": [
+        r#"{ "scheduled": { "enabled": true, "jobs": [
             { "id": "from-config-file", "prompt": "p", "trigger": { "kind": "webhook" } }
         ] } }"#,
-        &["automation", "list"],
+        &["scheduled", "list"],
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
@@ -98,30 +92,27 @@ fn test_cli_config_flag_automation_list_reads_config_file() {
     );
     assert!(
         stdout.contains("from-config-file"),
-        "--config automation not applied; stdout: {stdout}"
+        "--config job not applied; stdout: {stdout}"
     );
 }
 
 #[test]
-fn test_cli_config_flag_automation_run_of_an_unknown_id_is_a_usage_error() {
+fn test_cli_config_flag_scheduled_run_of_an_unknown_id_is_a_usage_error() {
     let dir = scratch();
     let out = codemason_with_config(
         dir.path(),
-        r#"{ "automation": { "automations": [
+        r#"{ "scheduled": { "jobs": [
             { "id": "in-file", "prompt": "p", "trigger": { "kind": "webhook" } }
         ] } }"#,
-        &["automation", "run", "nosuch"],
+        &["scheduled", "run", "nosuch"],
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "stderr: {stderr}");
-    assert!(
-        stderr.contains("no enabled automation `nosuch`"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("no scheduled job `nosuch`"), "{stderr}");
 }
 
 #[test]
-fn test_cli_config_flag_automation_run_reports_why_it_failed() {
+fn test_cli_config_flag_scheduled_run_reports_why_it_failed() {
     let dir = scratch();
     // The agent is pinned to a provider that is not usable.
     let user_config = dir.path().join("config/codemason");
@@ -131,11 +122,11 @@ fn test_cli_config_flag_automation_run_reports_why_it_failed() {
         r#"{ "agent": { "general": { "model": "ollama/none" } } }"#,
     )
     .expect("user config");
-    let config = r#"{ "automation": { "automations": [
+    let config = r#"{ "scheduled": { "jobs": [
         { "id": "in-file", "prompt": "p", "trigger": { "kind": "webhook" } }
     ] } }"#;
 
-    let out = codemason_with_config(dir.path(), config, &["automation", "run", "in-file"]);
+    let out = codemason_with_config(dir.path(), config, &["scheduled", "run", "in-file"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
     let reason = stderr
@@ -146,7 +137,7 @@ fn test_cli_config_flag_automation_run_reports_why_it_failed() {
     assert_ne!(reason, "");
     assert!(out.stdout.is_empty(), "stdout is for the reply");
 
-    let out = codemason_with_config(dir.path(), config, &["automation", "runs", "in-file"]);
+    let out = codemason_with_config(dir.path(), config, &["scheduled", "log", "in-file"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0));
     let row = stdout

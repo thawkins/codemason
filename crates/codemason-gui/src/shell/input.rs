@@ -25,6 +25,8 @@ pub(super) enum KeysFrom {
     MainWithoutPrompt,
     /// The window of a panel, which has no prompt.
     PanelWindow,
+    /// The window of the session list, which gets the keys as in the main window.
+    SessionList,
     /// The window of a session, which is entered.
     SessionWindow,
 }
@@ -256,6 +258,13 @@ impl Shell {
             }
             match from {
                 KeysFrom::Main | KeysFrom::MainWithoutPrompt | KeysFrom::SessionWindow => {}
+                KeysFrom::SessionList => {
+                    // A key before has given the keyboard away: to the prompt of the
+                    // session it has opened, or to a dialog.
+                    if !self.list_has_keys() {
+                        break;
+                    }
+                }
                 KeysFrom::PanelWindow => {
                     // The dialogs are in the main window, and get their keys there.
                     if dialogs::is_in_front(ctx, &self.app) {

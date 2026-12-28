@@ -127,7 +127,7 @@ fn test_merge_wholesale_sections_and_config_paths() {
     let mut overlay = Config::default();
     overlay.plugins = Some(Default::default());
     overlay.connectors = Some(Default::default());
-    overlay.automation = Some(Default::default());
+    overlay.scheduled = Some(Default::default());
     overlay.input_queue_capacity = Some(7);
     overlay.config_paths = vec![
         std::path::PathBuf::from("a.json"),
@@ -137,7 +137,7 @@ fn test_merge_wholesale_sections_and_config_paths() {
     let merged = Config::merge(base, overlay);
     assert!(merged.plugins.is_some());
     assert!(merged.connectors.is_some());
-    assert!(merged.automation.is_some());
+    assert!(merged.scheduled.is_some());
     assert_eq!(merged.effective_input_queue_capacity(), 7);
     // a.json is not duplicated; b.json is appended.
     assert_eq!(

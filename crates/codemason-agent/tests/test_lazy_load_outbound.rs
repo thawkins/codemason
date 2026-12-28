@@ -531,7 +531,12 @@ async fn test_on_mode_system_prompt_is_identical_across_a_load() {
         manifest.contains("`git`"),
         "the manifest names the git bundle: {manifest}"
     );
-    for name in ["git_status", "github_list_issues", "cron_add", "TaskList"] {
+    for name in [
+        "git_status",
+        "github_list_issues",
+        "scheduled_add",
+        "TaskList",
+    ] {
         assert!(
             !manifest.contains(name),
             "manifest must name bundles only, found tool `{name}`: {manifest}"

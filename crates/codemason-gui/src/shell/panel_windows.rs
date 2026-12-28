@@ -19,6 +19,7 @@ use super::windows::{is_typed, waiting_note};
 use crate::dialogs;
 use crate::dock::{self, PaneId};
 use crate::keys::{Focus, take_keyboard_input};
+use crate::material::sheet;
 use crate::metrics::space;
 use crate::palette::{Palette, rgb};
 use crate::panel_windows::{TearOff, forget_old_focus};
@@ -69,7 +70,7 @@ impl Shell {
             return;
         }
         self.windows.remove(&pane.into());
-        if pane.is_left_tab() {
+        if pane.is_left_tab() || pane == PaneId::Sessions {
             // As after a click on its tab.
             sessions_sidebar_state::unfocus(&mut self.app);
             self.came_back = Some(pane);
@@ -107,7 +108,7 @@ impl Shell {
     ///
     /// Whether there was one.
     pub(super) fn raise_wanted_panels(&mut self, ctx: &egui::Context) -> bool {
-        let mut is_raised = false;
+        let mut is_raised = self.raise_wanted_list(ctx);
         for pane in PaneId::LEFT_TABS {
             if self.windows.has_pane(pane) && dock::pane_is_flag_set(&self.app, pane) {
                 self.raise_panel(ctx, pane);
@@ -120,6 +121,38 @@ impl Shell {
             dock::set_flag(&mut self.app, front, true);
         }
         is_raised
+    }
+
+    /// Raise the window of the session list when the list has been given the keyboard
+    /// (`Alt+S`). The same key hides a list that has it. One in a window stays, and with
+    /// it the left column of the main window.
+    ///
+    /// # Returns
+    ///
+    /// Whether it was raised.
+    fn raise_wanted_list(&mut self, ctx: &egui::Context) -> bool {
+        let mut is_wanted = false;
+        if self.windows.has_pane(PaneId::Sessions) {
+            if !self.app.sidebar.visible {
+                sessions_sidebar_state::toggle(&mut self.app);
+                is_wanted = true;
+            }
+            is_wanted |= self.app.sidebar.focused && !self.list_had_keys;
+        }
+        self.list_had_keys = self.app.sidebar.focused;
+        if is_wanted {
+            self.raise_panel(ctx, PaneId::Sessions);
+        }
+        is_wanted
+    }
+
+    /// Whether a key that is pressed in the window of the session list is for the list
+    /// or its menu.
+    pub(super) fn list_has_keys(&self) -> bool {
+        match dialogs::active(&self.app) {
+            None => self.app.sidebar.focused,
+            Some(dialog) => dialog == dialogs::ActiveDialog::SessionMenu,
+        }
     }
 
     /// For each pane, whether the App shows it in the main window, and whether it
@@ -150,13 +183,20 @@ impl Shell {
     }
 
     /// Take the keyboard from the session list when something is typed in a window,
-    /// as a press outside the list does. It would get the keys otherwise.
+    /// as a press outside the list does. It would get the keys otherwise. The menu of a
+    /// list that has a window of its own closes, as it does not cover this one.
     pub(super) fn leave_session_list(&mut self, ctx: &egui::Context) {
+        let is_used = ctx.input(|i| i.pointer.any_pressed() || i.events.iter().any(is_typed));
+        if is_used && dialogs::session_menu::home(ctx) != ctx.viewport_id() {
+            self.app.sidebar.menu = None;
+        }
         if ctx.input(|i| i.events.iter().any(is_typed))
             && self.app.sidebar.focused
             && !dialogs::is_in_front(ctx, &self.app)
         {
             sessions_sidebar_state::unfocus(&mut self.app);
+            // A shortcut that gives it back at once is noticed.
+            self.list_had_keys = false;
         }
     }
 
@@ -172,6 +212,32 @@ impl Shell {
             }
         }
         self.route_shortcuts(ctx);
+    }
+
+    /// Route the keys of the window of the session list to the list, as while it has the
+    /// keyboard in the main window. Typing there gives it the keyboard.
+    fn route_list_keys(&mut self, ctx: &egui::Context) {
+        if dialogs::blocks_panel_windows(ctx, &self.app) {
+            ctx.input_mut(|input| drop(take_keyboard_input(input)));
+            return;
+        }
+        let has_menu = dialogs::active(&self.app) == Some(dialogs::ActiveDialog::SessionMenu);
+        if !has_menu && dialogs::is_in_front(ctx, &self.app) {
+            return;
+        }
+        if !ctx.input(|i| i.events.iter().any(is_typed)) {
+            return;
+        }
+        self.app.sidebar.focused = true;
+        // It is here already.
+        self.list_had_keys = true;
+        let focus = Focus::Modal {
+            field_focused: false,
+            field_selection: false,
+            widget_keys: false,
+        };
+        let actions = self.send_keys(ctx, focus, KeysFrom::SessionList, false);
+        self.window_actions.extend(actions);
     }
 
     /// Route what is left of the keys of a window without a prompt as shortcuts to the
@@ -240,13 +306,27 @@ impl Shell {
         palette: &Palette,
     ) {
         forget_old_focus(ui.ctx());
-        self.leave_session_list(ui.ctx());
+        let has_list = pane == PaneId::Sessions;
+        if !has_list {
+            self.leave_session_list(ui.ctx());
+        }
         let before = self.shown_in_main();
-        self.route_window_keys(ui.ctx(), pane);
+        if has_list {
+            self.route_list_keys(ui.ctx());
+        } else {
+            self.route_window_keys(ui.ctx(), pane);
+        }
         // One of the keys may have opened a dialog.
         let is_blocked = dialogs::blocks_panel_windows(ui.ctx(), &self.app);
         self.framed_window_ui(ui, title, palette, is_blocked, |shell, ui| {
-            panel_body(ui, &mut shell.app, pane, palette);
+            if pane == PaneId::Sessions {
+                sheet::drawer_style(ui.style_mut(), palette);
+                shell.sessions.show(ui, &mut shell.app, palette);
+                // Its menu opens over it, and not in the main window.
+                dialogs::session_menu::show(ui.ctx(), &mut shell.app);
+            } else {
+                panel_body(ui, &mut shell.app, pane, palette);
+            }
         });
         // A key or a press here may have led to a panel in the main window.
         self.raise_main_for_new_panels(ui.ctx(), before);
@@ -321,7 +401,8 @@ fn memory_key(event: &Event) -> Option<Key> {
 }
 
 /// Draw what a pane shows, in the dock or in its window. The panes that are only
-/// in the dock ([`PaneId::can_tear_off`]) are drawn there. The workflow is drawn in its
+/// in the dock ([`PaneId::can_tear_off`]) are drawn there. The session list needs the
+/// state of its view, so the shell draws it. The workflow is drawn in its
 /// windows by `super::workflow_windows`.
 pub(super) fn panel_body(ui: &mut egui::Ui, app: &mut App, pane: PaneId, palette: &Palette) {
     match pane {
@@ -339,7 +420,7 @@ pub(super) fn panel_body(ui: &mut egui::Ui, app: &mut App, pane: PaneId, palette
             frame.show(ui, |ui| session_map::session_map_ui(ui, app, palette));
         }
         PaneId::Messages | PaneId::Prompt | PaneId::Sessions | PaneId::Queue => {
-            tracing::debug!(?pane, "the pane is only drawn in the dock");
+            tracing::debug!(?pane, "the pane is not drawn here");
         }
     }
 }

@@ -29,7 +29,7 @@ DeskDive is still useful in two ways:
    through DeskDive's MCP server.
 
 **Recommendation:** build a native workflow graph (file format, runner and egui
-canvas) that reuses CodeMason's agents, teams and automations, apply DeskDive's
+canvas) that reuses CodeMason's agents, teams and scheduled jobs, apply DeskDive's
 control rules to the runner, and add DeskDive desktop steps last.
 
 ## 2. What DeskDive is
@@ -73,7 +73,7 @@ also weaker than CodeMason's permission rules, which should stay in charge.
 | Dependency graph | Team `Task.depends_on`, with missing-id and cycle checks (`team/task.rs:325`) | No branches, conditions or loops |
 | Parallel agents | Swarm: a goal becomes a task graph, one teammate per task | Generated each time; cannot be saved or edited |
 | Saved team | Blueprints: `spawn-prompts.json`, `task-seed.json` | Lists of tool calls, not a graph |
-| Triggers | `AutomationDefinition`: webhook or schedule, run history, dispatch | Runs one agent with one prompt |
+| Triggers | `ConfigJob`: webhook or schedule, run history, dispatch | Runs one agent with one prompt |
 | Approval | Permission and question events | No approval step between agents; an unanswered question answers itself after 100 minutes |
 | Drawing | Mermaid in the transcript, Material components, dockable panes | Mermaid is view-only; no canvas |
 
@@ -229,7 +229,7 @@ workflow without `layout` is arranged automatically, which lets an agent draft o
 
 ### 5.5 Running and safety
 
-- **State:** record each run and step attempt in storage, like automation runs, so
+- **State:** record each run and step attempt in storage, like scheduled runs, so
   a restart can resume. A step interrupted mid-run is marked uncertain and asks
   the person; it is not repeated silently.
 - **Permissions:** steps use the normal permission rules. A project workflow file
@@ -240,7 +240,7 @@ workflow without `layout` is arranged automatically, which lets an agent draft o
   the runner queues extra steps.
 - **Unattended runs:** an Approval step pauses the run and notifies; it never
   approves itself on a timeout.
-- **Triggers:** `AutomationDefinition` gains an optional `workflow` field, so
+- **Triggers:** `ConfigJob` gains an optional `workflow` field, so
   schedules and webhooks work without a second trigger system.
 
 ### 5.6 DeskDive desktop steps
@@ -416,14 +416,14 @@ This is three separate pieces. Design and ship them one at a time, in this order
 
 **4a. Triggers**
 
-1. `AutomationDefinition` gains an optional `workflow` with `inputs`, as an
+1. `ConfigJob` gains an optional `workflow` with `inputs`, as an
    alternative to `agent` and `prompt`; setting both is an error.
 2. A webhook payload can fill an input. It reaches prompts as marked data and never
    reaches a command.
 3. Triggered runs use the non-prompting mode, so a command without a permission
    rule fails at once.
 4. An approval leaves the run `waiting` and sends a notification through the
-   automation's dispatch targets. Automation history needs a "waiting" state.
+   job's dispatch targets. The run history needs a "waiting" state.
 5. Decide what happens when a trigger fires while its last run is unfinished. The
    safe default is to skip it and record that.
 

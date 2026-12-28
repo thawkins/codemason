@@ -47,7 +47,7 @@ pub mod reference;
 /// Previously duplicated as a local `resource.rs` file; now a single source of
 /// truth lives in `codemason_types::resource`.
 pub use codemason_types::resource;
-/// Stateful loop cron mode - cross-run state and triage inbox tag protocol
+/// Stateful mode of scheduled jobs - cross-run state and triage inbox tag protocol
 /// (spec `piegap` FR-004, T-005).
 pub mod loop_state;
 /// Input sanitization and secret redaction utilities.

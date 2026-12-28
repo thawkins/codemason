@@ -19,7 +19,7 @@ use codemason_agent::mcp::McpClient;
 use codemason_agent::scheduled::{ConfigSource, EngineTiming, JobEngine};
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
-use codemason_config::{AutomationTriggerKind, Config, McpServerConfig, McpTransport};
+use codemason_config::{Config, JobTrigger, McpServerConfig, McpTransport};
 use codemason_storage::RunOwner;
 use codemason_types::{JobSource, RunOutcome, ScheduledRun};
 use serde_json::json;
@@ -102,7 +102,7 @@ struct Fixture {
 /// A process whose job is due since 2020.
 fn fixture(script: &Script) -> Fixture {
     let mut job = definition("job");
-    job.trigger = AutomationTriggerKind::Schedule {
+    job.trigger = JobTrigger::Schedule {
         schedule: "at 2020-01-01T00:00:00Z".to_string(),
     };
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
@@ -142,6 +142,7 @@ impl Fixture {
                 stale,
                 poll: Duration::from_millis(10),
                 mcp_wait,
+                ..EngineTiming::default()
             },
         )
     }
@@ -266,7 +267,7 @@ async fn a_server_that_never_answers_holds_a_run_only_for_the_limit() {
     let engine = f.impatient_engine(limit);
 
     let since = Instant::now();
-    let running = engine.run_to_end("job", f.folder.path());
+    let running = engine.run_by_name_to_end("job", f.folder.path());
     let watching = async {
         // The run shows that it is alive while it waits.
         tokio::time::sleep(Duration::from_millis(1200)).await;
@@ -292,7 +293,7 @@ async fn a_run_lost_while_it_waits_starts_no_agent() {
     launch(&f.process.processor, vec![("launch", silent)]).await;
     let engine = f.impatient_engine(Duration::from_secs(15));
 
-    let running = engine.run_to_end("job", f.folder.path());
+    let running = engine.run_by_name_to_end("job", f.folder.path());
     let taking_over = async {
         wait_until("the run is recorded", || !f.runs().is_empty()).await;
         tokio::time::sleep(Duration::from_millis(100)).await;

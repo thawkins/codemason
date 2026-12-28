@@ -124,10 +124,7 @@ impl App {
                 return std::ops::ControlFlow::Break(());
             }
             _ => {
-                self.status = format!(
-                    "Unknown /team subcommand '{}'. Usage: /team [help|status|show|create|close|delete|message|tasks|clear|cleanup|focus|approve|reject|test]",
-                    sub
-                );
+                self.status = crate::status_text::team_unknown_command(sub);
                 self.push_log_no_agent(
                     LogLevel::Warn,
                     format!("unknown /team subcommand: {}", sub),
@@ -210,7 +207,7 @@ than assumed.
 | `watchdog_timeout_secs` | `300` | Seconds a live teammate may go without progress before the watchdog fails it. Widen it for a long build; `0` means the default. |
 | `hooks` | none | Quality-gate hooks; a hook that cannot run is recorded in `hook-failures.jsonl` and reported by `/team show` and `team_status`. |";
         self.append_assistant_text(output);
-        self.status = "team: help".to_string();
+        self.status = crate::status_text::TEAM_HELP.to_string();
     }
 
     /// Run the `/team status` sub-command.
@@ -300,7 +297,7 @@ than assumed.
             output.push_str("No active team.\n\nUse `/team create <blueprint> [name]` to start a team (blueprint required).");
         }
         self.append_assistant_text(&output);
-        self.status = "team: status".to_string();
+        self.status = crate::status_text::TEAM_STATUS.to_string();
     }
 
     /// Run the `/team create` sub-command.
@@ -309,7 +306,7 @@ than assumed.
     /// forwards it to the dispatcher exactly as before.
     async fn team_create(&mut self, rest: &str) -> std::ops::ControlFlow<()> {
         if rest.is_empty() {
-            self.status = "Usage: /team create <blueprint> [name]".to_string();
+            self.status = crate::status_text::TEAM_CREATE_USAGE.to_string();
             return std::ops::ControlFlow::Break(());
         }
 
@@ -321,7 +318,7 @@ than assumed.
         let context = parts.collect::<Vec<_>>().join(" ");
 
         if blueprint.is_empty() {
-            self.status = "Usage: /team create <blueprint> [name]".to_string();
+            self.status = crate::status_text::TEAM_CREATE_USAGE.to_string();
             return std::ops::ControlFlow::Break(());
         }
 
@@ -452,7 +449,7 @@ than assumed.
                      the background and reports back here when the team is done.",
                     name, launch.task_id
                 ));
-                self.status = format!("team: {}", name);
+                self.status = crate::status_text::team_created(&name);
             }
             Err(e) => {
                 self.status = format!("Failed to create team: {e:#}");
@@ -523,7 +520,7 @@ than assumed.
                     ],
                     rows,
                 ));
-                self.status = "team: show all".to_string();
+                self.status = crate::status_text::TEAM_SHOW_ALL.to_string();
             }
             self.append_assistant_text(&output);
             return std::ops::ControlFlow::Break(());
@@ -593,10 +590,10 @@ than assumed.
                     output.push_str(&hooks);
                 }
                 self.append_assistant_text(&output);
-                self.status = format!("team: show {}", team.name);
+                self.status = crate::status_text::team_show(&team.name);
             }
             Err(e) => {
-                self.status = format!("Failed to load team: {e}");
+                self.status = crate::status_text::team_load_failed(&e);
                 self.push_log_no_agent(
                     LogLevel::Error,
                     format!("team show failed for '{}': {}", rest, e),
@@ -663,9 +660,9 @@ than assumed.
                 "From: /team close\nTeam '{}' closed for this session.",
                 team_name
             ));
-            self.status = "team closed".to_string();
+            self.status = crate::status_text::TEAM_CLOSED.to_string();
         } else {
-            self.status = "No active team to close".to_string();
+            self.status = crate::status_text::NO_TEAM_TO_CLOSE.to_string();
         }
     }
 
@@ -681,7 +678,7 @@ than assumed.
         // with `--force` glued onto it.
         let (team_name, force) = split_delete_args(rest);
         if team_name.is_empty() {
-            self.status = "Usage: /team delete <name> [--force]".to_string();
+            self.status = crate::status_text::TEAM_DELETE_USAGE.to_string();
             return std::ops::ControlFlow::Break(());
         }
         // SEC-codemason-tui-004: the name reaches `remove_dir_all`
@@ -732,7 +729,7 @@ than assumed.
             // FR-032: the refusal names the team, the live
             // members with their status words, and the commands
             // that clear them.
-            self.status = format!("team delete {team_name}: {refusal}");
+            self.status = crate::status_text::team_delete_refused(team_name, &refusal);
             self.push_log_no_agent(LogLevel::Warn, refusal);
             return std::ops::ControlFlow::Break(());
         }
@@ -765,7 +762,7 @@ than assumed.
                         "From: /team delete\nTeam '{}' deleted.\n{detail}",
                         rest
                     ));
-                    self.status = "team deleted".to_string();
+                    self.status = crate::status_text::TEAM_DELETED.to_string();
                 }
                 Err(e) => {
                     self.status = format!("Failed to delete team: {e}");
@@ -776,7 +773,7 @@ than assumed.
                 }
             },
             Err(e) => {
-                self.status = format!("Failed to load team: {e}");
+                self.status = crate::status_text::team_load_failed(&e);
                 self.push_log_no_agent(
                     LogLevel::Error,
                     format!("team delete failed for '{}': {}", rest, e),
@@ -795,7 +792,7 @@ than assumed.
             .split_once(char::is_whitespace)
             .map_or((rest, ""), |(n, t)| (n.trim(), t.trim()));
         if name.is_empty() || text.is_empty() {
-            self.status = "Usage: /team message <teammate-name> <text>".to_string();
+            self.status = crate::status_text::TEAM_MESSAGE_USAGE.to_string();
             return std::ops::ControlFlow::Break(());
         }
         let member = self
@@ -841,15 +838,15 @@ than assumed.
                         }
                     }
                     Err(e) => {
-                        self.status = format!("Failed to load team: {e}");
+                        self.status = crate::status_text::team_load_failed(&e);
                     }
                 }
             }
             (None, _) => {
-                self.status = "No active team".to_string();
+                self.status = crate::status_text::NO_ACTIVE_TEAM.to_string();
             }
             (Some(_), None) => {
-                self.status = format!("Teammate '{name}' not found");
+                self.status = crate::status_text::teammate_not_found(name);
             }
         }
         std::ops::ControlFlow::Continue(())
@@ -906,12 +903,12 @@ than assumed.
                     }
                 },
                 Err(e) => {
-                    self.status = format!("Failed to load team: {e}");
+                    self.status = crate::status_text::team_load_failed(&e);
                 }
             }
         } else {
             self.append_assistant_text("From: /team tasks\nNo active team.");
-            self.status = "no active team".to_string();
+            self.status = crate::status_text::NO_TEAM_FOR_TASKS.to_string();
         }
     }
 
@@ -950,7 +947,7 @@ than assumed.
                                     cleared_count, team.name
                                 ),
                             );
-                            self.status = "team tasks cleared".to_string();
+                            self.status = crate::status_text::TEAM_TASKS_CLEARED.to_string();
                         }
                         Err(e) => {
                             self.status = format!("Failed to clear tasks: {e}");
@@ -962,12 +959,12 @@ than assumed.
                     }
                 }
                 Err(e) => {
-                    self.status = format!("Failed to load team: {e}");
+                    self.status = crate::status_text::team_load_failed(&e);
                 }
             }
         } else {
             self.append_assistant_text("From: /team clear\nNo active team.");
-            self.status = "no active team".to_string();
+            self.status = crate::status_text::NO_TEAM_FOR_TASKS.to_string();
         }
     }
 
@@ -1022,10 +1019,7 @@ than assumed.
                 self.push_log_no_agent(LogLevel::Warn, refusal.clone());
                 self.append_assistant_text(&format!("From: /team cleanup\n{refusal}"));
 
-                self.status = format!(
-                    "{} teammate(s) still active - shut them down first",
-                    blocking.len()
-                );
+                self.status = crate::status_text::team_members_active(blocking.len());
                 return std::ops::ControlFlow::Break(());
             }
 
@@ -1099,9 +1093,9 @@ than assumed.
                     "From: /team cleanup\nTeam '{team_name}' state cleared."
                 ));
             }
-            self.status = "team cleaned up".to_string();
+            self.status = crate::status_text::TEAM_CLEANED_UP.to_string();
         } else {
-            self.status = "No active team to clean up".to_string();
+            self.status = crate::status_text::NO_TEAM_TO_CLEAN_UP.to_string();
         }
         std::ops::ControlFlow::Continue(())
     }
@@ -1310,7 +1304,7 @@ than assumed.
                 }
             }
         } else {
-            self.status = "No active team to clean up".to_string();
+            self.status = crate::status_text::NO_TEAM_TO_CLEAN_UP.to_string();
         }
         std::ops::ControlFlow::Continue(())
     }
@@ -1339,7 +1333,7 @@ than assumed.
             return std::ops::ControlFlow::Break(());
         }
         let Some(_team) = self.session.active_team.clone() else {
-            self.status = "No active team".to_string();
+            self.status = crate::status_text::NO_ACTIVE_TEAM.to_string();
             return std::ops::ControlFlow::Break(());
         };
         let member = self
@@ -1399,7 +1393,7 @@ than assumed.
     /// forwards it to the dispatcher exactly as before.
     fn team_focus(&mut self, rest: &str) -> std::ops::ControlFlow<()> {
         if self.session.active_team.is_none() {
-            self.status = "No active team".to_string();
+            self.status = crate::status_text::NO_ACTIVE_TEAM.to_string();
             return std::ops::ControlFlow::Break(());
         }
         if rest.is_empty() {
@@ -1409,7 +1403,7 @@ than assumed.
             self.append_assistant_text(
                 "From: /team focus\nTeammate focus cleared. Input returns to lead session.",
             );
-            self.status = "team: focus cleared".to_string();
+            self.status = crate::status_text::TEAM_FOCUS_CLEARED.to_string();
         } else {
             match self.focus_teammate_by_name(rest) {
                 Ok(()) => {
@@ -1437,7 +1431,7 @@ than assumed.
                             .collect::<Vec<_>>()
                             .join(", ")
                     ));
-                    self.status = format!("team focus: {e}");
+                    self.status = crate::status_text::team_focus_failed(&e);
                 }
             }
         }

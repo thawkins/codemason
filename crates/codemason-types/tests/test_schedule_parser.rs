@@ -10,7 +10,7 @@
 use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 
 use codemason_types::{
-    CronForm, CronSchedule, DurationParseError, ScheduleParseError, parse_schedule,
+    DurationParseError, Schedule, ScheduleForm, ScheduleParseError, parse_schedule,
 };
 
 // -----------------------------------------------------------------
@@ -21,7 +21,7 @@ use codemason_types::{
 fn test_at_one_shot_basic() {
     let now = Utc::now();
     let parsed = parse_schedule("at 2025-01-15T09:00:00Z", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::OneShot);
+    assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
     assert!(parsed.schedule.is_one_shot());
     assert!(!parsed.schedule.is_repeating());
 }
@@ -75,7 +75,7 @@ fn test_at_naive_timestamp_assumed_utc() {
 fn test_at_case_insensitive_keyword() {
     let now = Utc::now();
     let parsed = parse_schedule("AT 2025-01-15T09:00:00Z", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::OneShot);
+    assert_eq!(parsed.schedule.form, ScheduleForm::OneShot);
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn test_at_whitespace_only_timestamp_error() {
 fn test_every_repeat_now_basic() {
     let now = Utc::now();
     let parsed = parse_schedule("every 30m", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::RepeatNow);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatNow);
     assert!(parsed.schedule.is_repeating());
     assert!(!parsed.schedule.is_one_shot());
 }
@@ -216,14 +216,14 @@ fn test_every_duration_alias_months() {
 fn test_every_case_insensitive_keyword() {
     let now = Utc::now();
     let parsed = parse_schedule("EVERY 30m", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::RepeatNow);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatNow);
 }
 
 #[test]
 fn test_every_whitespace_trimmed() {
     let now = Utc::now();
     let parsed = parse_schedule("  every  30m  ", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::RepeatNow);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatNow);
     assert_eq!(parsed.schedule.duration_secs, Some(1800));
 }
 
@@ -267,7 +267,7 @@ fn test_every_empty_duration_error() {
 fn test_from_repeat_from_basic() {
     let now = Utc::now();
     let parsed = parse_schedule("from 2025-01-15T09:00:00Z every 1h", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::RepeatFrom);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatFrom);
     assert!(parsed.schedule.is_repeating());
     assert!(!parsed.schedule.is_one_shot());
 }
@@ -363,7 +363,7 @@ fn test_from_past_start_30m_interval() {
 fn test_from_case_insensitive_keyword() {
     let now = Utc::now();
     let parsed = parse_schedule("FROM 2025-01-15T09:00:00Z EVERY 1h", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::RepeatFrom);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatFrom);
 }
 
 #[test]
@@ -371,7 +371,7 @@ fn test_from_case_insensitive_every() {
     let now = Utc::now();
     // "every" keyword inside the expression should also be case-insensitive.
     let parsed = parse_schedule("from 2025-01-15T09:00:00Z Every 1h", now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::RepeatFrom);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatFrom);
 }
 
 #[test]
@@ -504,26 +504,26 @@ fn test_parsed_schedule_fields_consistent() {
 }
 
 #[test]
-fn test_all_three_forms_produce_correct_cron_form() {
+fn test_all_three_forms_produce_correct_schedule_form() {
     let now = Utc::now();
 
     let one_shot = parse_schedule("at 2025-01-15T09:00:00Z", now).unwrap();
-    assert_eq!(one_shot.schedule.form, CronForm::OneShot);
+    assert_eq!(one_shot.schedule.form, ScheduleForm::OneShot);
 
     let repeat_now = parse_schedule("every 30m", now).unwrap();
-    assert_eq!(repeat_now.schedule.form, CronForm::RepeatNow);
+    assert_eq!(repeat_now.schedule.form, ScheduleForm::RepeatNow);
 
     let future = now + Duration::days(1);
     let expr = format!("from {} every 1h", future.to_rfc3339());
     let repeat_from = parse_schedule(&expr, now).unwrap();
-    assert_eq!(repeat_from.schedule.form, CronForm::RepeatFrom);
+    assert_eq!(repeat_from.schedule.form, ScheduleForm::RepeatFrom);
 }
 
 #[test]
 fn test_schedule_can_be_constructed_from_parsed_fields() {
-    // Verify the parsed schedule fields can reconstruct a CronSchedule.
+    // Verify the parsed schedule fields can reconstruct a Schedule.
     let now = Utc::now();
     let parsed = parse_schedule("every 45m", now).unwrap();
-    let reconstructed = CronSchedule::repeat_now(parsed.schedule.duration_secs.unwrap());
+    let reconstructed = Schedule::repeat_now(parsed.schedule.duration_secs.unwrap());
     assert_eq!(parsed.schedule, reconstructed);
 }

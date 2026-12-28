@@ -18,7 +18,7 @@ presses its button, and is in front of the question, in whichever window shows i
 - A card for a workflow run: what waits in it is on the card of its session.
 - Moving cards by hand.
 - Dependencies that are only written in a pull request's description.
-- A card for the schedule of a job (`/cron`): only the session it runs in is shown.
+- A card for the schedule of a job (`/scheduled`): only the session it runs in is shown.
 - Work done by another CodeMason process: its sessions are listed, but as idle, because
   only the process that runs a session knows its state.
 

@@ -53,8 +53,7 @@ fn test_picture_delete_project() {
             job("dependency-check", "every 7d", true),
         ],
         kept: [
-            "the run history in /automation runs",
-            "the run history in /cron log",
+            "the run history in /scheduled log",
             "the worktrees of its sessions",
         ]
         .into(),

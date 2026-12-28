@@ -55,7 +55,6 @@ fn other_panes_cannot_be_torn_off() {
     for pane in [
         PaneId::Messages,
         PaneId::Prompt,
-        PaneId::Sessions,
         PaneId::Queue,
         PaneId::Workflow,
     ] {

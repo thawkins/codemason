@@ -436,12 +436,12 @@ impl SessionProcessor {
         // PERF-009 / P-2: `load_config_cached` already returns an `Arc<Config>`,
         // so we reuse it directly instead of re-wrapping.
         //
-        // FR-033: an automation run installs a per-session execution-backend
+        // FR-033: a run of a config job installs a per-session execution-backend
         // override before its first turn; a session created in a project with
         // its own backend runs on that. Either is applied here so the whole
-        // turn (and every tool dispatch in it) uses it, the automation's
-        // winning. A session with neither keeps the shared `Arc` unchanged
-        // so the common path stays allocation-free.
+        // turn (and every tool dispatch in it) uses it, the run's winning. A
+        // session with neither keeps the shared `Arc` unchanged so the common
+        // path stays allocation-free.
         let session_config: Arc<codemason_config::Config> =
             match self.session_config_for(&cfg, session_id).await {
                 Ok(config) => config,
@@ -515,8 +515,8 @@ impl SessionProcessor {
         alias_table.report_unresolved_targets_once(&tool_registry);
 
         // FR-017: the payload trace is process-wide, so it is set here - once per
-        // turn, from the turn's resolved config (after the automation override
-        // above, so an automation's own setting is what is read). A config change
+        // turn, from the turn's resolved config (after the backend override
+        // above, so what is read is what the turn runs with). A config change
         // therefore takes effect on the next turn, and a default config leaves
         // every provider writing nothing at all.
         codemason_llm::provider::wire::trace::set_enabled(session_config.tools.wire_trace);

@@ -2631,7 +2631,7 @@ impl SessionProcessor {
 
     /// The config from the cache or the disk, and why it is only the fallback if
     /// it is.
-    fn read_config(&self) -> (Arc<codemason_config::Config>, Option<String>) {
+    pub(crate) fn read_config(&self) -> (Arc<codemason_config::Config>, Option<String>) {
         use std::time::SystemTime;
         let env_overrides_present = std::env::var_os("CODEMASON_CONFIG").is_some()
             || std::env::var_os("CODEMASON_CONFIG_CONTENT").is_some();
@@ -3118,14 +3118,7 @@ impl SessionProcessor {
     ///
     /// * `directory` - the session's working directory.
     pub fn load_config_for(&self, directory: &std::path::Path) -> Arc<codemason_config::Config> {
-        let canonical = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-        let in_cwd =
-            std::env::current_dir().is_ok_and(|cwd| canonical(&cwd) == canonical(directory));
-        let own_config = directory
-            .join(".codemason")
-            .join("codemason.json")
-            .is_file();
-        if in_cwd || !own_config {
+        if Self::has_launch_config(directory) {
             return self.load_config_cached();
         }
         match codemason_config::Config::load_for(directory) {
@@ -3139,6 +3132,19 @@ impl SessionProcessor {
                 Arc::new(fallback_global_config())
             }
         }
+    }
+
+    /// Whether a session in `directory` works with the launch config, as
+    /// [`Self::load_config_for`] describes.
+    pub(crate) fn has_launch_config(directory: &std::path::Path) -> bool {
+        let canonical = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let in_cwd =
+            std::env::current_dir().is_ok_and(|cwd| canonical(&cwd) == canonical(directory));
+        let own_config = directory
+            .join(".codemason")
+            .join("codemason.json")
+            .is_file();
+        in_cwd || !own_config
     }
 
     /// C-001: load (and cache) the skill registry for a working directory,

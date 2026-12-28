@@ -1,0 +1,2179 @@
+{
+  "version": 1,
+  "topic": "Look at the best AMD 9 AI 396 or 495 based pcs, look for the best combination of features, specifications and reliability",
+  "plan": {
+    "kind": "compare",
+    "ranked_by": "best combination of features, specifications and reliability",
+    "alternatives": [
+      {
+        "name": "Framework's AMD Ryzen AI MAX+ 495 Desktop",
+        "sites": 1,
+        "yours": false,
+        "named_by": [
+          "wccftech.com"
+        ]
+      },
+      {
+        "name": "Beelink GTR9 Pro",
+        "sites": 1,
+        "yours": false,
+        "named_by": [
+          "layer3labs.io"
+        ]
+      },
+      {
+        "name": "GMKtec EVO-X2",
+        "sites": 2,
+        "yours": false,
+        "named_by": [
+          "guidetohalal.com",
+          "layer3labs.io"
+        ]
+      },
+      {
+        "name": "GEEKOM A9 Mega",
+        "sites": 1,
+        "yours": false,
+        "named_by": [
+          "layer3labs.io"
+        ]
+      },
+      {
+        "name": "HP Z2 Mini G1a",
+        "sites": 1,
+        "yours": false,
+        "named_by": [
+          "layer3labs.io"
+        ]
+      },
+      {
+        "name": "Framework Desktop",
+        "sites": 1,
+        "yours": false,
+        "named_by": [
+          "layer3labs.io"
+        ]
+      },
+      {
+        "name": "Bosgame M5",
+        "sites": 1,
+        "yours": false,
+        "named_by": [
+          "layer3labs.io"
+        ]
+      },
+      {
+        "name": "AMD Ryzen AI Halo",
+        "sites": 1,
+        "yours": false,
+        "named_by": [
+          "layer3labs.io"
+        ]
+      }
+    ],
+    "also_seen": [],
+    "item_kind": "AMD 9 AI 396 or 495 based pcs",
+    "properties": [
+      {
+        "name": "Price",
+        "look_for": "total purchase price in USD, including configured RAM/storage and current discounts",
+        "better": "lower",
+        "weight": 5
+      },
+      {
+        "name": "Availability",
+        "look_for": "in-stock status and estimated ship/delivery time in days",
+        "better": "higher",
+        "weight": 4
+      },
+      {
+        "name": "Reliability",
+        "look_for": "review-reported failure, return, and long-term stability rates",
+        "better": "judgement",
+        "weight": 5
+      },
+      {
+        "name": "Support",
+        "look_for": "warranty length in months, support channels, and response-time commitments",
+        "better": "judgement",
+        "weight": 4
+      },
+      {
+        "name": "features",
+        "look_for": "useful extras such as fingerprint reader, IR camera, backlit keyboard, USB4/Thunderbolt, Wi-Fi 7, and upgrade access",
+        "better": "judgement",
+        "weight": 4
+      },
+      {
+        "name": "specifications",
+        "look_for": "listed CPU, GPU/NPU, RAM in GB, storage in GB, display resolution/refresh rate, and weight in kg",
+        "better": "judgement",
+        "weight": 5
+      },
+      {
+        "name": "Processor model",
+        "look_for": "whether the PC uses Ryzen AI 9 396 or 495, plus core/thread counts and benchmark scores",
+        "better": "higher",
+        "weight": 5
+      },
+      {
+        "name": "RAM capacity",
+        "look_for": "installed memory in GB and whether it is soldered or upgradeable",
+        "better": "higher",
+        "weight": 4
+      },
+      {
+        "name": "Storage capacity",
+        "look_for": "SSD capacity in GB and number of available M.2 slots",
+        "better": "higher",
+        "weight": 4
+      },
+      {
+        "name": "Battery life",
+        "look_for": "review-measured runtime in hours for mixed use and video playback",
+        "better": "higher",
+        "weight": 4
+      },
+      {
+        "name": "Display quality",
+        "look_for": "resolution in pixels, refresh rate in Hz, brightness in nits, and color gamut coverage",
+        "better": "judgement",
+        "weight": 4
+      },
+      {
+        "name": "Thermals and noise",
+        "look_for": "review-measured surface temperatures in °C and fan noise in dB under load",
+        "better": "lower",
+        "weight": 3
+      }
+    ]
+  },
+  "cells": [
+    [
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "open-ended PCIe x4 slot",
+            "quote": "the PCIe x4 slot being open-ended",
+            "url": "https://wccftech.com/framework-amd-ryzen-ai-max-pro-495-pc-desktop-192-gb-memory-runs-deepseek-v4-flash",
+            "title": "Framework Previews Its AMD Ryzen AI MAX+ PRO 495 PC Desktop With 192 GB Unified Memory That Effortlessly Runs...",
+            "site": "wccftech.com",
+            "published": "2026-07-22"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Ryzen AI MAX+ 495; 16 Zen 5 cores at 5.2 GHz",
+            "quote": "comes packed with the AMD Ryzen AI MAX+ 495 chip. This chip is an updated version of AMD's Ryzen AI MAX+ PRO 395, offering the same 16 Zen 5 cores but clocked at a higher 5.2 GHz frequency.",
+            "url": "https://wccftech.com/framework-amd-ryzen-ai-max-pro-495-pc-desktop-192-gb-memory-runs-deepseek-v4-flash",
+            "title": "Framework Previews Its AMD Ryzen AI MAX+ PRO 495 PC Desktop With 192 GB Unified Memory That Effortlessly Runs...",
+            "site": "wccftech.com",
+            "published": "2026-07-22"
+          }
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "192 GB unified LPDDR5X memory",
+            "quote": "192 GB of Unified memory, operating at 273 GB/s (8533 MT/s LPDDR5X)",
+            "url": "https://wccftech.com/framework-amd-ryzen-ai-max-pro-495-pc-desktop-192-gb-memory-runs-deepseek-v4-flash",
+            "title": "Framework Previews Its AMD Ryzen AI MAX+ PRO 495 PC Desktop With 192 GB Unified Memory That Effortlessly Runs...",
+            "site": "wccftech.com",
+            "published": "2026-07-22"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      }
+    ],
+    [
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "$4,349.00 (down from $4,699.00)",
+            "quote": "Beelink listed the GTR9 Pro for pre-order at $4,349.00, down from $4,699.00, with shipping in about 35 days.",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          }
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 2,
+        "values": [
+          {
+            "value": "Pre-order; shipping in about 35 days",
+            "quote": "for pre-order at $4,349.00, down from $4,699.00, with shipping in about 35 days",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "Coming soon to Amazon",
+            "quote": "pronto lo tendremos en Amazon",
+            "url": "https://androidpc.es/beelink-gtr9-pro-495",
+            "title": "Beelink GTR9 Pro, mini PC actualizado con el potente AMD Ryzen AI Max+ 495",
+            "site": "androidpc.es",
+            "published": "2026-11-15"
+          },
+          {
+            "value": "Vorbestellung, rund 35 Tage Lieferzeit, Versand aus China",
+            "quote": "Vorbestellung mit rund 35 Tagen Lieferzeit, Versand aus China",
+            "url": "https://basic-tutorials.de/news/beelink-gtr9-pro-ryzen-ai-max-495",
+            "title": "Beelink GTR9 Pro mit Ryzen AI Max+ 495: bis zu 192 GB RAM ab 5.299 Euro",
+            "site": "basic-tutorials.de",
+            "published": "2026-11-16"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "conflict",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "Typically 1 to 2 year limited warranty via reseller; no direct manufacturer support line",
+            "quote": "Coverage on these boxes is typically a 1 to 2 year limited warranty handled through the reseller rather than a direct manufacturer support line.",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "3 Jahre Garantie",
+            "quote": "3 Jahre",
+            "url": "https://basic-tutorials.de/news/beelink-gtr9-pro-ryzen-ai-max-495",
+            "title": "Beelink GTR9 Pro mit Ryzen AI Max+ 495: bis zu 192 GB RAM ab 5.299 Euro",
+            "site": "basic-tutorials.de",
+            "published": "2026-11-16"
+          }
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Two USB4 ports, DisplayPort 2.1, HDMI 2.1, no USB PD; dual 10GbE, Wi-Fi 7, Bluetooth 5.4",
+            "quote": "Its ports include two USB4 ports, one DisplayPort 2.1, and one HDMI 2.1, with no USB power delivery support. The GTR9 Pro carries dual 10GbE, Wi-Fi 7, and Bluetooth 5.4.",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          }
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "16 cores/32 threads up to 5.1 GHz, Radeon 8060S 40 CUs, 128GB LPDDR5X-8000, 2TB SSD",
+            "quote": "Beelink equips the GTR9 Pro with 128GB of soldered LPDDR5X-8000, 16 cores and 32 threads reaching up to 5.1 GHz, and a Radeon 8060S with 40 compute units. For storage, Beelink includes a 2TB drive acr",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          }
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "Ryzen AI Max+ 495, 16 cores / 32 threads",
+            "quote": "el AMD Ryzen AI Max+ 495 que está fabricado en proceso TSMC FinFET de 4 nm. Este es un chip Zen 5 con 16 núcleos y 32 hilos",
+            "url": "https://androidpc.es/beelink-gtr9-pro-495",
+            "title": "Beelink GTR9 Pro, mini PC actualizado con el potente AMD Ryzen AI Max+ 495",
+            "site": "androidpc.es",
+            "published": "2026-11-15"
+          },
+          {
+            "value": "Ryzen AI Max+ 495, 16 Kerne / 32 Threads",
+            "quote": "AMD Ryzen AI Max+ 495, 16 Kerne / 32 Threads (Zen 5, TSMC 4 nm)",
+            "url": "https://basic-tutorials.de/news/beelink-gtr9-pro-ryzen-ai-max-495",
+            "title": "Beelink GTR9 Pro mit Ryzen AI Max+ 495: bis zu 192 GB RAM ab 5.299 Euro",
+            "site": "basic-tutorials.de",
+            "published": "2026-11-16"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 2,
+        "values": [
+          {
+            "value": "128GB LPDDR5X-8000, soldered",
+            "quote": "Beelink equips the GTR9 Pro with 128GB of soldered LPDDR5X-8000",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "128/192 GB LPDDR5X, integrated",
+            "quote": "La memoria RAM es integrada de 128/192 GB LPDDR5X en Dual Channel a 8533 MHz.",
+            "url": "https://androidpc.es/beelink-gtr9-pro-495",
+            "title": "Beelink GTR9 Pro, mini PC actualizado con el potente AMD Ryzen AI Max+ 495",
+            "site": "androidpc.es",
+            "published": "2026-11-15"
+          },
+          {
+            "value": "128 GB oder 192 GB, LPDDR5X-8533, verlötet",
+            "quote": "128 GB (8 × 16 GB) oder 192 GB (8 × 24 GB) LPDDR5X-8533, verlötet",
+            "url": "https://basic-tutorials.de/news/beelink-gtr9-pro-ryzen-ai-max-495",
+            "title": "Beelink GTR9 Pro mit Ryzen AI Max+ 495: bis zu 192 GB RAM ab 5.299 Euro",
+            "site": "basic-tutorials.de",
+            "published": "2026-11-16"
+          }
+        ],
+        "together": [
+          1,
+          2
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "2TB SSD; two M.2 2280 PCIe 4.0 slots, up to 16TB total",
+            "quote": "For storage, Beelink includes a 2TB drive across two M.2 2280 PCIe 4.0 slots supporting up to 16TB total.",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "2 TB oder 4 TB SSD; 2× M.2 2280",
+            "quote": "2 TB oder 4 TB SSD; 2 × M.2 2280 PCIe 4.0 x4, je bis 8 TB",
+            "url": "https://basic-tutorials.de/news/beelink-gtr9-pro-ryzen-ai-max-495",
+            "title": "Beelink GTR9 Pro mit Ryzen AI Max+ 495: bis zu 192 GB RAM ab 5.299 Euro",
+            "site": "basic-tutorials.de",
+            "published": "2026-11-16"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Quoted 32dB; 140W vapor-chamber cooling",
+            "quote": "Dual turbine fans and a full-surface vapor chamber cool the 140W system at a quoted 32dB inside a 2338.8 g chassis measuring 180 by 180 by 90.8 mm.",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "$2,199.99",
+            "quote": "GMKtec listed the EVO-X2 with the Ryzen AI Max+ 395 at $2,199.99",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          }
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Flagged available by the store",
+            "quote": "Flagged available by the store",
+            "url": "https://www.promptquorum.com/local-llms/gmktec-evo-x2-local-ai-workstation",
+            "title": "GMKtec EVO-X2 Specs and Price: 128 GB Listed at $3,499.99",
+            "site": "promptquorum.com",
+            "published": "2026-10-31"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "conflict",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "1 to 2 year limited warranty via reseller",
+            "quote": "Coverage on these boxes is typically a 1 to 2 year limited warranty handled through the reseller rather than a direct manufacturer support line.",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "1+2 years warranty; 7-day return policy",
+            "quote": "1+2 years per the page badge; 7-day return policy",
+            "url": "https://www.promptquorum.com/local-llms/gmktec-evo-x2-local-ai-workstation",
+            "title": "GMKtec EVO-X2 Specs and Price: 128 GB Listed at $3,499.99",
+            "site": "promptquorum.com",
+            "published": "2026-10-31"
+          }
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Wi-Fi 7; quad-display USB4 output",
+            "quote": "Wi-Fi 7 and quad-display USB4 output",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "supports up to four 8K displays",
+            "quote": "the EVO-X2, for example, supports up to four 8K displays",
+            "url": "https://guidetohalal.com/ai-tooling/explore-the-10-most-powerful-ai-mini-pcs-of-2026",
+            "title": "Explore The 10 Most Powerful AI Mini PCs Of 2026 - Guide to Halal",
+            "site": "guidetohalal.com",
+            "published": "2026-08-01"
+          },
+          {
+            "value": "WiFi 7 and USB4",
+            "quote": "WiFi 7 / USB4 ✓ / ✓",
+            "url": "https://deepintellica.com/ai-work/unlock-ai-potential-with-the-best-mini-pcs-of-2026",
+            "title": "Unlock AI Potential With The Best Mini PCs Of 2026 - Deep Intellica",
+            "site": "deepintellica.com",
+            "published": "2026-08-01"
+          }
+        ],
+        "together": [
+          0,
+          2
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Ryzen AI Max+ 395; Radeon 8060S; 50 TOPS NPU; 128GB LPDDR5X-8000 unified memory",
+            "quote": "Ryzen AI Max+ 395 (16C/32T, 5.1GHz) •Radeon 8060S (40 RDNA 3.5 CUs) •50 TOPS NPU (126 platform TOPS) •128GB LPDDR5X-8000 unified memory",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "Ryzen AI Max+ 395; Radeon RX 8060S, 40 CU up to 2.9 GHz; 128GB LPDDR5X at 8000MHz; up to four 8K displays",
+            "quote": "ships with AMD’s Ryzen AI Max+ 395, a Radeon RX 8060S GPU with 40 compute units at up to 2.9 GHz, and 128GB of LPDDR5X memory at 8000MHz, with output to as many as four 8K displays",
+            "url": "https://cybermediacreations.com/mini-but-mighty-top-ai-mini-pcs-to-consider-in-2026",
+            "title": "Mini But Mighty: Top AI Mini PCs To Consider In 2026",
+            "site": "cybermediacreations.com",
+            "published": "2026-08-01"
+          },
+          {
+            "value": "Ryzen AI Max+ 395; Radeon RX 8060S; 128GB LPDDR5X @ 8000MHz",
+            "quote": "Ryzen AI Max+ 395 Radeon RX 8060S 128GB LPDDR5X @ 8000MHz",
+            "url": "https://guidetohalal.com/ai-tooling/explore-the-10-most-powerful-ai-mini-pcs-of-2026",
+            "title": "Explore The 10 Most Powerful AI Mini PCs Of 2026 - Guide to Halal",
+            "site": "guidetohalal.com",
+            "published": "2026-08-01"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 4,
+        "values": [
+          {
+            "value": "Ryzen AI Max+ 395, 16C/32T, 5.1GHz",
+            "quote": "Ryzen AI Max+ 395 (16C/32T, 5.1GHz)",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "Ryzen AI Max+ 395",
+            "quote": "Ryzen AI Max+ 395",
+            "url": "https://cybermediacreations.com/mini-but-mighty-top-ai-mini-pcs-to-consider-in-2026",
+            "title": "Mini But Mighty: Top AI Mini PCs To Consider In 2026",
+            "site": "cybermediacreations.com",
+            "published": "2026-08-01"
+          },
+          {
+            "value": "Ryzen AI Max+ 395",
+            "quote": "Ryzen AI Max+ 395",
+            "url": "https://guidetohalal.com/ai-tooling/explore-the-10-most-powerful-ai-mini-pcs-of-2026",
+            "title": "Explore The 10 Most Powerful AI Mini PCs Of 2026 - Guide to Halal",
+            "site": "guidetohalal.com",
+            "published": "2026-08-01"
+          },
+          {
+            "value": "Ryzen AI Max+ 395; core/thread counts and benchmark scores not stated",
+            "quote": "Ryzen AI Max+ 395",
+            "url": "https://deepintellica.com/ai-work/unlock-ai-potential-with-the-best-mini-pcs-of-2026",
+            "title": "Unlock AI Potential With The Best Mini PCs Of 2026 - Deep Intellica",
+            "site": "deepintellica.com",
+            "published": "2026-08-01"
+          },
+          {
+            "value": "Ryzen AI Max+ 395; 16 cores / 32 threads",
+            "quote": "AMD Ryzen AI Max+ 395, 16 cores / 32 threads, up to 5.1 GHz",
+            "url": "https://www.promptquorum.com/local-llms/gmktec-evo-x2-local-ai-workstation",
+            "title": "GMKtec EVO-X2 Specs and Price: 128 GB Listed at $3,499.99",
+            "site": "promptquorum.com",
+            "published": "2026-10-31"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "128GB LPDDR5X-8000 unified memory; soldered",
+            "quote": "128GB LPDDR5X-8000 unified memory",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "128GB LPDDR5X; soldered and not user-replaceable",
+            "quote": "An exception is memory on machines using LPDDR5X, such as the GMKtec EVO-X2’s 128GB configuration, which is soldered and not user-replaceable.",
+            "url": "https://cybermediacreations.com/mini-but-mighty-top-ai-mini-pcs-to-consider-in-2026",
+            "title": "Mini But Mighty: Top AI Mini PCs To Consider In 2026",
+            "site": "cybermediacreations.com",
+            "published": "2026-08-01"
+          },
+          {
+            "value": "128GB LPDDR5X, soldered",
+            "quote": "128GB LPDDR5X @ 8000MHz ~ Soldered LPDDR5X",
+            "url": "https://guidetohalal.com/ai-tooling/explore-the-10-most-powerful-ai-mini-pcs-of-2026",
+            "title": "Explore The 10 Most Powerful AI Mini PCs Of 2026 - Guide to Halal",
+            "site": "guidetohalal.com",
+            "published": "2026-08-01"
+          },
+          {
+            "value": "128GB LPDDR5X onboard",
+            "quote": "128GB LPDDR5X onboard",
+            "url": "https://deepintellica.com/ai-work/unlock-ai-potential-with-the-best-mini-pcs-of-2026",
+            "title": "Unlock AI Potential With The Best Mini PCs Of 2026 - Deep Intellica",
+            "site": "deepintellica.com",
+            "published": "2026-08-01"
+          },
+          {
+            "value": "64 GB or 128 GB; soldered, not upgradeable",
+            "quote": "64 GB or 128 GB, soldered and not upgradeable",
+            "url": "https://www.promptquorum.com/local-llms/gmktec-evo-x2-local-ai-workstation",
+            "title": "GMKtec EVO-X2 Specs and Price: 128 GB Listed at $3,499.99",
+            "site": "promptquorum.com",
+            "published": "2026-10-31"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "Dual M.2 PCIe 4.0 SSD slots",
+            "quote": "Dual M.2 PCIe 4.0 SSD slots",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "1 TB or 2 TB; two M.2 slots",
+            "quote": "variants listed at 1 TB and 2 TB; two M.2 slots, up to 16 TB total",
+            "url": "https://www.promptquorum.com/local-llms/gmktec-evo-x2-local-ai-workstation",
+            "title": "GMKtec EVO-X2 Specs and Price: 128 GB Listed at $3,499.99",
+            "site": "promptquorum.com",
+            "published": "2026-10-31"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      }
+    ],
+    [
+      {
+        "state": "conflict",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "pricing range $2,399 to $3,999",
+            "quote": "GEEKOM publishes a pricing range of $2,399 to $3,999 instead of individual per-SKU list prices",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "From $3,999",
+            "quote": "From $3,999",
+            "url": "https://www.techradar.com/pro/geekom-a9-mega-mini-pc-review",
+            "title": "Geekom's A9 Mega mini PC rivals AI workstations costing almost $2,000 more",
+            "site": "techradar.com",
+            "published": "2026-12-04"
+          },
+          {
+            "value": "$3,999 reduced from $4,399; 128GB/8TB SKU not established",
+            "quote": "GEEKOM’s US product page displays $3,999, reduced from a displayed $4,399 reference price, but the page extract does not establish that the displayed price is the 128GB/8TB SKU.",
+            "url": "https://www.itechguides.com/geekom-launches-a9-mega-mini-pc-with-amd-ryzen-ai-max-395-128gb-ram-8tb-ssd-but-the-headline-needs-a-closer-look",
+            "title": "GEEKOM A9 Mega: 128GB RAM, 8TB SSD, price and specs",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          }
+        ],
+        "together": [
+          1,
+          2
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Available now",
+            "quote": "Available now",
+            "url": "https://www.techradar.com/pro/geekom-a9-mega-mini-pc-review",
+            "title": "Geekom's A9 Mega mini PC rivals AI workstations costing almost $2,000 more",
+            "site": "techradar.com",
+            "published": "2026-12-04"
+          },
+          {
+            "value": "US local inventory shown",
+            "quote": "displays US local inventory",
+            "url": "https://www.itechguides.com/geekom-launches-a9-mega-mini-pc-with-amd-ryzen-ai-max-395-128gb-ram-8tb-ssd-but-the-headline-needs-a-closer-look",
+            "title": "GEEKOM A9 Mega: 128GB RAM, 8TB SSD, price and specs",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "three-year warranty from GEEKOM",
+            "quote": "Backed by a three-year warranty from GEEKOM",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "Three-year warranty",
+            "quote": "a three-year warranty",
+            "url": "https://www.itechguides.com/geekom-launches-a9-mega-mini-pc-with-amd-ryzen-ai-max-395-128gb-ram-8tb-ssd-but-the-headline-needs-a-closer-look",
+            "title": "GEEKOM A9 Mega: 128GB RAM, 8TB SSD, price and specs",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "dual USB4, Wi-Fi 7, dual 10GbE or 2.5GbE options",
+            "quote": "Dual USB4 ports, Wi-Fi 7, and options for dual 10GbE or dual 2.5GbE Ethernet",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "Wi-Fi 7, dual 10GbE, fingerprint security",
+            "quote": "There are plenty of connectivity options, with Wi-Fi 7, Bluetooth 5.4, dual 10GbE Ethernet and integrated fingerprint security for good measure.",
+            "url": "https://www.techradar.com/pro/geekom-a9-mega-mini-pc-review",
+            "title": "Geekom's A9 Mega mini PC rivals AI workstations costing almost $2,000 more",
+            "site": "techradar.com",
+            "published": "2026-12-04"
+          },
+          {
+            "value": "Dual USB4, dual HDMI 2.1, dual 2.5GbE, Wi‐Fi 7, Bluetooth 5.4, four-display support",
+            "quote": "Dual USB4, dual HDMI 2.1, dual 2.5GbE, Wi‐Fi 7, Bluetooth 5.4, and four-display support",
+            "url": "https://www.itechguides.com/geekom-launches-a9-mega-mini-pc-with-amd-ryzen-ai-max-395-128gb-ram-8tb-ssd-but-the-headline-needs-a-closer-look",
+            "title": "GEEKOM A9 Mega: 128GB RAM, 8TB SSD, price and specs",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Ryzen AI Max+ 395, Radeon 8060S, XDNA 2 NPU, 128GB RAM, 2TB SSD",
+            "quote": "CPU: AMD Ryzen AI Max+ 395, 16 cores/32 threads, up to 5.1GHz, AMD XDNA 2 NPU (50 TOPS) Graphics: AMD Radeon 8060S integrated graphics, RDNA 3.5 RAM: 128GB LPDDR5X 8000MHz unified memory, soldered Sto",
+            "url": "https://www.techradar.com/pro/geekom-a9-mega-mini-pc-review",
+            "title": "Geekom's A9 Mega mini PC rivals AI workstations costing almost $2,000 more",
+            "site": "techradar.com",
+            "published": "2026-12-04"
+          },
+          {
+            "value": "Ryzen AI Max+ 395, Radeon 8060S, up to 128GB RAM, 8TB NVMe",
+            "quote": "GEEKOM launches the A9 Mega Mini PC with AMD’s Ryzen AI Max+ 395 processor, Radeon 8060S integrated graphics, and advertised support for up to 128GB of onboard LPDDR5X-8000 memory and 8TB of NVMe stor",
+            "url": "https://www.itechguides.com/geekom-launches-a9-mega-mini-pc-with-amd-ryzen-ai-max-395-128gb-ram-8tb-ssd-but-the-headline-needs-a-closer-look",
+            "title": "GEEKOM A9 Mega: 128GB RAM, 8TB SSD, price and specs",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "AMD Ryzen AI Max+ 395 (16 cores, 32 threads) or AI Max+ 388 (8 cores, 16 threads)",
+            "quote": "Processor options: AMD Ryzen AI Max+ 395 (16 cores, 32 threads, 126 TOPS) or AI Max+ 388 (8 cores, 16 threads, 118 TOPS)",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "Ryzen AI Max+ 395, 16 cores/32 threads",
+            "quote": "CPU: AMD Ryzen AI Max+ 395, 16 cores/32 threads, up to 5.1GHz, AMD XDNA 2 NPU (50 TOPS)",
+            "url": "https://www.techradar.com/pro/geekom-a9-mega-mini-pc-review",
+            "title": "Geekom's A9 Mega mini PC rivals AI workstations costing almost $2,000 more",
+            "site": "techradar.com",
+            "published": "2026-12-04"
+          },
+          {
+            "value": "Ryzen AI Max+ 395; 16 cores, 32 threads",
+            "quote": "16-core/32-thread AMD Ryzen AI Max+ 395",
+            "url": "https://www.itechguides.com/geekom-launches-a9-mega-mini-pc-with-amd-ryzen-ai-max-395-128gb-ram-8tb-ssd-but-the-headline-needs-a-closer-look",
+            "title": "GEEKOM A9 Mega: 128GB RAM, 8TB SSD, price and specs",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "64GB or 128GB LPDDR5X",
+            "quote": "Memory: 64GB (Max+ 388) or 128GB (Max+ 395) LPDDR5X",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "128GB, soldered",
+            "quote": "RAM: 128GB LPDDR5X 8000MHz unified memory, soldered",
+            "url": "https://www.techradar.com/pro/geekom-a9-mega-mini-pc-review",
+            "title": "Geekom's A9 Mega mini PC rivals AI workstations costing almost $2,000 more",
+            "site": "techradar.com",
+            "published": "2026-12-04"
+          },
+          {
+            "value": "Up to 128GB onboard LPDDR5X-8000; not upgradeable",
+            "quote": "GEEKOM lists up to 128GB of onboard LPDDR5X-8000 memory, so buyers should assume the RAM is not upgradeable after purchase.",
+            "url": "https://www.itechguides.com/geekom-launches-a9-mega-mini-pc-with-amd-ryzen-ai-max-395-128gb-ram-8tb-ssd-but-the-headline-needs-a-closer-look",
+            "title": "GEEKOM A9 Mega: 128GB RAM, 8TB SSD, price and specs",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "1TB or 2TB SSD; dual M.2 2280 PCIe 4.0 slots",
+            "quote": "Storage and expansion: Dual M.2 2280 PCIe 4.0 slots with 1TB or 2TB solid-state drive (SSD) options",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "2TB SSD, two M.2 slots",
+            "quote": "Storage: 2TB M.2 2280 PCIe 4.0 ×4 NVMe SSD; two slots supporting up to 8TB combined, RAID 0/1",
+            "url": "https://www.techradar.com/pro/geekom-a9-mega-mini-pc-review",
+            "title": "Geekom's A9 Mega mini PC rivals AI workstations costing almost $2,000 more",
+            "site": "techradar.com",
+            "published": "2026-12-04"
+          },
+          {
+            "value": "Up to 8TB total via two 4TB drives; two M.2 2280 PCIe Gen4 x4 slots",
+            "quote": "The A9 Mega has two M.2 2280 PCIe Gen4 x4 slots, with GEEKOM listing support for up to 4TB per slot. An 8TB total therefore means two 4TB drives, not one 8TB M.2 drive.",
+            "url": "https://www.itechguides.com/geekom-launches-a9-mega-mini-pc-with-amd-ryzen-ai-max-395-128gb-ram-8tb-ssd-but-the-headline-needs-a-closer-look",
+            "title": "GEEKOM A9 Mega: 128GB RAM, 8TB SSD, price and specs",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      }
+    ],
+    [
+      {
+        "state": "conflict",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "roughly $2,909 for a reported 128GB/2TB sale configuration",
+            "quote": "Windows Central reported a 128GB/2TB configuration at roughly $2,909 during a sale",
+            "url": "https://www.itechguides.com/best-mini-pcs-2026-compact-power-for-work-play",
+            "title": "Best Mini PCs 2026: Compact Power for Work and Play",
+            "site": "itechguides.com",
+            "published": "2026-08-08"
+          },
+          {
+            "value": "$2,930.53",
+            "quote": "Today $2,930.53.",
+            "url": "https://pricezen.com/us/en/product/desktops/0989fde0853823bc/hp-z2-mini-g1a-workstation-g1a",
+            "title": "HP Z2 Mini G1a - Price, Specs & Review",
+            "site": "pricezen.com",
+            "published": "2026-11-04"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Workstation warranty and support",
+            "quote": "Workstation warranty and support",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          }
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 2,
+        "values": [
+          {
+            "value": "Business manageability options",
+            "quote": "Business manageability options",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "up to 96GB unified memory assignable to graphics",
+            "quote": "HP says up to 96GB of that unified memory can be assigned to graphics.",
+            "url": "https://www.itechguides.com/best-mini-pcs-2026-compact-power-for-work-play",
+            "title": "Best Mini PCs 2026: Compact Power for Work and Play",
+            "site": "itechguides.com",
+            "published": "2026-08-08"
+          },
+          {
+            "value": "Thunderbolt, dual Mini DisplayPort 2.1, three USB-C, five USB-A, Wi-Fi 7",
+            "quote": "with Thunderbolt, dual Mini DisplayPort 2.1, three USB-C, five USB-A, and Wi-Fi 7.",
+            "url": "https://pricezen.com/us/en/product/desktops/0989fde0853823bc/hp-z2-mini-g1a-workstation-g1a",
+            "title": "HP Z2 Mini G1a - Price, Specs & Review",
+            "site": "pricezen.com",
+            "published": "2026-11-04"
+          },
+          {
+            "value": "can be mounted behind a display",
+            "quote": "It can be mounted behind a display",
+            "url": "https://rottenwifi.com/the-best-pcs-desktop-computers-weve-tested-for-2026?__v=US-nonwin",
+            "title": "The Best PCs and Desktop Computers We've Tested for 2026",
+            "site": "rottenwifi.com",
+            "published": "2026-08-08"
+          }
+        ],
+        "together": [
+          0,
+          2,
+          3
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 2,
+        "values": [
+          {
+            "value": "Up to 128GB unified memory",
+            "quote": "Up to 128GB unified memory",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "Ryzen AI Max+ PRO 395 (16-core, 32-thread), Radeon 8060S, up to 128GB unified memory",
+            "quote": "including the 16-core, 32-thread Ryzen AI Max+ PRO 395, with Radeon 8060S integrated graphics and up to 128GB of unified memory.",
+            "url": "https://www.itechguides.com/best-mini-pcs-2026-compact-power-for-work-play",
+            "title": "Best Mini PCs 2026: Compact Power for Work and Play",
+            "site": "itechguides.com",
+            "published": "2026-08-08"
+          },
+          {
+            "value": "Ryzen AI Max+ Pro 395, Radeon 8060S, 128GB RAM, two 1TB SSDs",
+            "quote": "AMD Ryzen AI Max+ Pro 395, 128GB of RAM, two 1TB SSDs, AMD Radeon 8060S graphics, and Windows 11 Pro",
+            "url": "https://rottenwifi.com/the-best-pcs-desktop-computers-weve-tested-for-2026?__v=US-nonwin",
+            "title": "The Best PCs and Desktop Computers We've Tested for 2026",
+            "site": "rottenwifi.com",
+            "published": "2026-08-08"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Ryzen AI Max+ PRO 395, 16-core/32-thread",
+            "quote": "including the 16-core, 32-thread Ryzen AI Max+ PRO 395",
+            "url": "https://www.itechguides.com/best-mini-pcs-2026-compact-power-for-work-play",
+            "title": "Best Mini PCs 2026: Compact Power for Work and Play",
+            "site": "itechguides.com",
+            "published": "2026-08-08"
+          },
+          {
+            "value": "AMD Ryzen AI Max Pro 380, 6 cores",
+            "quote": "AMD Ryzen AI MAX PRO 380 with 6 cores at 3.6GHz",
+            "url": "https://pricezen.com/us/en/product/desktops/0989fde0853823bc/hp-z2-mini-g1a-workstation-g1a",
+            "title": "HP Z2 Mini G1a - Price, Specs & Review",
+            "site": "pricezen.com",
+            "published": "2026-11-04"
+          },
+          {
+            "value": "AMD Ryzen AI Max+ Pro 395",
+            "quote": "AMD Ryzen AI Max+ Pro 395",
+            "url": "https://rottenwifi.com/the-best-pcs-desktop-computers-weve-tested-for-2026?__v=US-nonwin",
+            "title": "The Best PCs and Desktop Computers We've Tested for 2026",
+            "site": "rottenwifi.com",
+            "published": "2026-08-08"
+          }
+        ],
+        "together": [
+          0,
+          2
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 2,
+        "values": [
+          {
+            "value": "Up to 128GB unified memory",
+            "quote": "Up to 128GB unified memory",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "32 GB DDR5",
+            "quote": "32GB of fast DDR5",
+            "url": "https://pricezen.com/us/en/product/desktops/0989fde0853823bc/hp-z2-mini-g1a-workstation-g1a",
+            "title": "HP Z2 Mini G1a - Price, Specs & Review",
+            "site": "pricezen.com",
+            "published": "2026-11-04"
+          },
+          {
+            "value": "128GB",
+            "quote": "128GB of RAM",
+            "url": "https://rottenwifi.com/the-best-pcs-desktop-computers-weve-tested-for-2026?__v=US-nonwin",
+            "title": "The Best PCs and Desktop Computers We've Tested for 2026",
+            "site": "rottenwifi.com",
+            "published": "2026-08-08"
+          }
+        ],
+        "together": [
+          0,
+          2
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 2,
+        "values": [
+          {
+            "value": "2TB in reported 128GB/2TB configuration",
+            "quote": "Windows Central reported a 128GB/2TB configuration at roughly $2,909 during a sale",
+            "url": "https://www.itechguides.com/best-mini-pcs-2026-compact-power-for-work-play",
+            "title": "Best Mini PCs 2026: Compact Power for Work and Play",
+            "site": "itechguides.com",
+            "published": "2026-08-08"
+          },
+          {
+            "value": "1 TB",
+            "quote": "1TB NVMe SSD",
+            "url": "https://pricezen.com/us/en/product/desktops/0989fde0853823bc/hp-z2-mini-g1a-workstation-g1a",
+            "title": "HP Z2 Mini G1a - Price, Specs & Review",
+            "site": "pricezen.com",
+            "published": "2026-11-04"
+          },
+          {
+            "value": "two 1TB SSDs",
+            "quote": "two 1TB SSDs",
+            "url": "https://rottenwifi.com/the-best-pcs-desktop-computers-weve-tested-for-2026?__v=US-nonwin",
+            "title": "The Best PCs and Desktop Computers We've Tested for 2026",
+            "site": "rottenwifi.com",
+            "published": "2026-08-08"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      }
+    ],
+    [
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Historical: $1,139 for 32GB base; $2,459 for 128GB Max+ 395",
+            "quote": "A January 2026 report recorded a $1,139 32GB base configuration and $2,459 for a 128GB Ryzen AI Max+ 395 configuration after memory-price increases; those figures are historical price observations rat",
+            "url": "https://www.itechguides.com/amd-brings-strix-halo-to-desktops-but-not-as-a-socketed-cpu",
+            "title": "AMD Confirms Strix Halo CPUs for Desktops: What It Really Means",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "Repairable, standard form factor, service-friendly, upgrade-friendly design",
+            "quote": "repairable, standard-form-factor machine aimed at people who service and reconfigure their own hardware",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "4.5-liter Mini-ITX enclosure, FlexATX PSU, replaceable 120mm CPU fan, user-selectable storage, Linux support, potentially reusable mainboard",
+            "quote": "The 4.5-liter enclosure uses a standard Mini-ITX mainboard, a FlexATX power supply, a replaceable 120mm CPU fan, user-selectable storage, and selectable operating-system support. Framework also suppor",
+            "url": "https://www.itechguides.com/amd-brings-strix-halo-to-desktops-but-not-as-a-socketed-cpu",
+            "title": "AMD Confirms Strix Halo CPUs for Desktops: What It Really Means",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "AMD Ryzen AI Max+ 395 CPU; up to 128GB unified memory",
+            "quote": "The Framework Desktop brings the Ryzen AI Max+ 395 to a repairable, standard-form-factor machine aimed at people who service and reconfigure their own hardware. It reaches up to 128GB of unified memor",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "Standard Mini-ITX; Strix Halo processor; soldered LPDDR5x memory; replaceable storage",
+            "quote": "Framework Desktop uses a standard Mini-ITX mainboard and replaceable storage, but its Strix Halo processor and unified LPDDR5x memory are soldered.",
+            "url": "https://www.itechguides.com/amd-brings-strix-halo-to-desktops-but-not-as-a-socketed-cpu",
+            "title": "AMD Confirms Strix Halo CPUs for Desktops: What It Really Means",
+            "site": "itechguides.com",
+            "published": "2026-08-18"
+          },
+          {
+            "value": "Ryzen AI Max 385 and Ryzen AI Max+ 395 CPUs",
+            "quote": "Komputer ten wyposażono w procesory AMD Ryzen AI Max 385 oraz Ryzen AI Max+ 395 z serii Strix Halo.",
+            "url": "https://www.purepc.pl/framework-desktop-ryzen-ai-max-plus-495",
+            "title": "Framework Desktop otrzyma nową wersję z procesorem AMD Ryzen AI Max+ 495, 192 GB RAM i innymi usprawnieniami \\| PurePC.pl",
+            "site": "purepc.pl",
+            "published": "2026-07-25"
+          }
+        ],
+        "together": [
+          0,
+          2
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "AMD Ryzen AI Max+ 395",
+            "quote": "AMD Ryzen AI Max+ 395",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "Ryzen AI Max+ PRO 495; 16 Zen 5 CPU cores supporting multithreading",
+            "quote": "Ryzen AI Max+ PRO 495 has 16 Zen 5 CPU cores supporting multithreading",
+            "url": "https://community.frame.work/t/192gb-framework-desktop-open-for-pre-order/85192",
+            "title": "192GB Framework Desktop open for pre-order",
+            "site": "community.frame.work",
+            "published": "2026-09-30"
+          },
+          {
+            "value": "Ryzen AI Max+ PRO 395",
+            "quote": "AMD’s Ryzen AI Max+ PRO 395 CPU",
+            "url": "https://overclock3d.net/news/systems/framework-teases-upgraded-desktop-system-with-192gb-of-memory",
+            "title": "Framework teases upgraded Desktop system with 192GB of RAM - OC3D",
+            "site": "overclock3d.net",
+            "published": "2026-08-31"
+          }
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Up to 128GB LPDDR5X unified memory; soldered, choose capacity upfront",
+            "quote": "Up to 128GB LPDDR5X unified memory •Well-documented, service-friendly build ✓Repairable and service-friendly ✓Same Strix Halo power ✓Clean, supported design ✕Higher cost once configured ✕Memory is sol",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "128GB",
+            "quote": "its existing 128GB model",
+            "url": "https://overclock3d.net/news/systems/framework-teases-upgraded-desktop-system-with-192gb-of-memory",
+            "title": "Framework teases upgraded Desktop system with 192GB of RAM - OC3D",
+            "site": "overclock3d.net",
+            "published": "2026-08-31"
+          },
+          {
+            "value": "128 GB in the earlier version",
+            "quote": "wzrostem względem wcześniejszych 128 GB",
+            "url": "https://www.purepc.pl/framework-desktop-ryzen-ai-max-plus-495",
+            "title": "Framework Desktop otrzyma nową wersję z procesorem AMD Ryzen AI Max+ 495, 192 GB RAM i innymi usprawnieniami \\| PurePC.pl",
+            "site": "purepc.pl",
+            "published": "2026-07-25"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Two M.2 2280 PCIe 4.0 x4 sockets",
+            "quote": "Two M.2 2280 PCIe 4.0 x4 sockets",
+            "url": "https://laptop251.com/framework-desktop-a-portable-powerful-diy-pc-with-one-big-upgrade-limit",
+            "title": "Framework Desktop Review: Specs, Price, Gaming, Linux and Upgrades",
+            "site": "laptop251.com",
+            "published": "2026-09-05"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      }
+    ],
+    [
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "$1,699 listed; $2,999 sale price for 128GB/2TB",
+            "quote": "Notebookcheck’s review configuration was listed at $1,699, while an official US-facing Bosgame page displayed a $2,999 sale price for the 128GB/2TB version when the research was collected.",
+            "url": "https://www.itechguides.com/bosgame-m5-ai-mini-desktop-review-ryzen-ai-max-395-performance-gaming-and-value",
+            "title": "Bosgame M5 Review: Ryzen AI Max+ 395 Mini PC Tested",
+            "site": "itechguides.com",
+            "published": "2026-08-12"
+          }
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "dispatch within 48 working hours",
+            "quote": "advertised a one-year warranty and dispatch within 48 working hours",
+            "url": "https://laptop251.com/bosgame-m5-ai-is-a-ryzen-ai-max-395-mini-pc-with-a-familiar-design",
+            "title": "Bosgame M5 AI: Ryzen AI Max+ 395 Mini PC Explained",
+            "site": "laptop251.com",
+            "published": "2026-09-06"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "one-year warranty",
+            "quote": "advertised a one-year warranty",
+            "url": "https://laptop251.com/bosgame-m5-ai-is-a-ryzen-ai-max-395-mini-pc-with-a-familiar-design",
+            "title": "Bosgame M5 AI: Ryzen AI Max+ 395 Mini PC Explained",
+            "site": "laptop251.com",
+            "published": "2026-09-06"
+          }
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "USB4, multiple display outputs, SD-card reader, 2.5GbE",
+            "quote": "USB4, multiple display outputs, an SD-card reader, and 2.5GbE",
+            "url": "https://laptop251.com/bosgame-m5-ai-is-a-ryzen-ai-max-395-mini-pc-with-a-familiar-design",
+            "title": "Bosgame M5 AI: Ryzen AI Max+ 395 Mini PC Explained",
+            "site": "laptop251.com",
+            "published": "2026-09-06"
+          },
+          {
+            "value": "USB4 port on the front",
+            "quote": "There is also a USB4 port on the front.",
+            "url": "https://www.servethehome.com/bosgame-m5-amd-ryzen-ai-max-395-128gb-ai-desktop-review",
+            "title": "Bosgame M5 AMD Ryzen AI Max+ 395 128GB AI Desktop Review",
+            "site": "servethehome.com",
+            "published": "2026-08-21"
+          },
+          {
+            "value": "USB4, Wi-Fi 7, 2.5GbE, multi-monitor support, two M.2 positions",
+            "quote": "two reported M.2 positions, USB4 connectivity, multi-monitor support, Wi-Fi 7, and 2.5GbE",
+            "url": "https://www.itechguides.com/bosgame-m5-ai-mini-desktop-review-ryzen-ai-max-395-performance-gaming-and-value",
+            "title": "Bosgame M5 Review: Ryzen AI Max+ 395 Mini PC Tested",
+            "site": "itechguides.com",
+            "published": "2026-08-12"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Ryzen AI Max+ 395, Radeon 8060S, up to 128GB LPDDR5X",
+            "quote": "•AMD Ryzen AI Max+ 395 •Up to 128GB LPDDR5X unified memory •Radeon 8060S integrated GPU •Compact desktop form factor",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "AMD Ryzen AI Max+ 395; 128GB memory",
+            "quote": "This is an AMD Ryzen AI Max+ 395 system with 128GB of memory.",
+            "url": "https://www.servethehome.com/bosgame-m5-amd-ryzen-ai-max-395-128gb-ai-desktop-review",
+            "title": "Bosgame M5 AMD Ryzen AI Max+ 395 128GB AI Desktop Review",
+            "site": "servethehome.com",
+            "published": "2026-08-21"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "Ryzen AI Max+ 395",
+            "quote": "AMD Ryzen AI Max+ 395",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "Ryzen AI Max+ 395; 16 cores, 32 threads",
+            "quote": "AMD’s Ryzen AI Max+ 395 combines hardware that is normally spread across a larger laptop or desktop platform: 16 Zen 5 CPU cores and 32 threads, with boost speeds up to 5.1GHz.",
+            "url": "https://laptop251.com/bosgame-m5-ai-is-a-ryzen-ai-max-395-mini-pc-with-a-familiar-design",
+            "title": "Bosgame M5 AI: Ryzen AI Max+ 395 Mini PC Explained",
+            "site": "laptop251.com",
+            "published": "2026-09-06"
+          },
+          {
+            "value": "AMD Ryzen AI Max+ 395",
+            "quote": "This is an AMD Ryzen AI Max+ 395 system",
+            "url": "https://www.servethehome.com/bosgame-m5-amd-ryzen-ai-max-395-128gb-ai-desktop-review",
+            "title": "Bosgame M5 AMD Ryzen AI Max+ 395 128GB AI Desktop Review",
+            "site": "servethehome.com",
+            "published": "2026-08-21"
+          },
+          {
+            "value": "Ryzen AI Max+ 395; 16 cores, 32 threads",
+            "quote": "powered by an AMD Ryzen AI Max+ 395 Processor with 16 cores, 32 threads",
+            "url": "https://www.gadgetify.com/bosgame-m5-ai-pc",
+            "title": "BOSGAME M5 AI PC with AMD Ryzen AI Max+ 395 Processor",
+            "site": "gadgetify.com",
+            "published": "2026-07-16"
+          },
+          {
+            "value": "Ryzen AI Max+ 395; 16 cores, 32 threads",
+            "quote": "AMD Ryzen AI Max+ 395; 16 cores, 32 threads; 3GHz base clock and up to 5.1GHz boost",
+            "url": "https://www.itechguides.com/bosgame-m5-ai-mini-desktop-review-ryzen-ai-max-395-performance-gaming-and-value",
+            "title": "Bosgame M5 Review: Ryzen AI Max+ 395 Mini PC Tested",
+            "site": "itechguides.com",
+            "published": "2026-08-12"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "Up to 128GB",
+            "quote": "offering up to 128GB of unified memory for local AI",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "96GB or 128GB, soldered and non-upgradeable",
+            "quote": "Bosgame listings show configurations with 96GB or 128GB of onboard LPDDR5X memory and a 2TB PCIe 4.0 NVMe SSD. The memory is soldered and cannot be upgraded",
+            "url": "https://laptop251.com/bosgame-m5-ai-is-a-ryzen-ai-max-395-mini-pc-with-a-familiar-design",
+            "title": "Bosgame M5 AI: Ryzen AI Max+ 395 Mini PC Explained",
+            "site": "laptop251.com",
+            "published": "2026-09-06"
+          },
+          {
+            "value": "128GB LPDDR5X",
+            "quote": "128GB of LPDDR5X memory",
+            "url": "https://www.servethehome.com/bosgame-m5-amd-ryzen-ai-max-395-128gb-ai-desktop-review",
+            "title": "Bosgame M5 AMD Ryzen AI Max+ 395 128GB AI Desktop Review",
+            "site": "servethehome.com",
+            "published": "2026-08-21"
+          },
+          {
+            "value": "128GB memory",
+            "quote": "Thanks to VGM technology, it can share its 128GB memory.",
+            "url": "https://www.gadgetify.com/bosgame-m5-ai-pc",
+            "title": "BOSGAME M5 AI PC with AMD Ryzen AI Max+ 395 Processor",
+            "site": "gadgetify.com",
+            "published": "2026-07-16"
+          },
+          {
+            "value": "96GB or 128GB; soldered, not upgradeable",
+            "quote": "96GB or 128GB LPDDR5X; soldered and not upgradeable",
+            "url": "https://www.itechguides.com/bosgame-m5-ai-mini-desktop-review-ryzen-ai-max-395-performance-gaming-and-value",
+            "title": "Bosgame M5 Review: Ryzen AI Max+ 395 Mini PC Tested",
+            "site": "itechguides.com",
+            "published": "2026-08-12"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "state": "conflict",
+        "chosen": 2,
+        "values": [
+          {
+            "value": "2TB PCIe 4.0 NVMe SSD",
+            "quote": "a 2TB PCIe 4.0 NVMe SSD",
+            "url": "https://laptop251.com/bosgame-m5-ai-is-a-ryzen-ai-max-395-mini-pc-with-a-familiar-design",
+            "title": "Bosgame M5 AI: Ryzen AI Max+ 395 Mini PC Explained",
+            "site": "laptop251.com",
+            "published": "2026-09-06"
+          },
+          {
+            "value": "dual NVMe PCIe 4.0 slots",
+            "quote": "It has dual NVMe PCIe 4.0 slots for storage expansion.",
+            "url": "https://www.gadgetify.com/bosgame-m5-ai-pc",
+            "title": "BOSGAME M5 AI PC with AMD Ryzen AI Max+ 395 Processor",
+            "site": "gadgetify.com",
+            "published": "2026-07-16"
+          },
+          {
+            "value": "2TB SSD; two M.2-2280 slots",
+            "quote": "2TB PCIe 4.0 NVMe SSD included; Notebookcheck reports two M.2-2280 positions",
+            "url": "https://www.itechguides.com/bosgame-m5-ai-mini-desktop-review-ryzen-ai-max-395-performance-gaming-and-value",
+            "title": "Bosgame M5 Review: Ryzen AI Max+ 395 Mini PC Tested",
+            "site": "itechguides.com",
+            "published": "2026-08-12"
+          }
+        ],
+        "together": [
+          0,
+          2
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "conflict",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "under 38dB under 240W load",
+            "quote": "It has a noise rating of under 38dB under 240W load.",
+            "url": "https://www.gadgetify.com/bosgame-m5-ai-pc",
+            "title": "BOSGAME M5 AI PC with AMD Ryzen AI Max+ 395 Processor",
+            "site": "gadgetify.com",
+            "published": "2026-07-16"
+          },
+          {
+            "value": "25dB(A) idle; 48.8dB(A) under load; 44dB(A) quiet mode",
+            "quote": "Notebookcheck measured about 25dB(A) at idle and 48.8dB(A) under load. Quiet mode reduced the measured noise to approximately 44dB(A), but with some performance loss.",
+            "url": "https://www.itechguides.com/bosgame-m5-ai-mini-desktop-review-ryzen-ai-max-395-performance-gaming-and-value",
+            "title": "Bosgame M5 Review: Ryzen AI Max+ 395 Mini PC Tested",
+            "site": "itechguides.com",
+            "published": "2026-08-12"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "state": "conflict",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "$3,999 for the 128GB system; $7,299.99 for the 192GB PRO 495 (both press-reported)",
+            "quote": "Tom's Hardware reported $3,999 on 13 Jun 2026 for the 128GB version and Born IT reported $7,299.99 on 14 Oct 2026 for the 192GB PRO 495 version",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "$3,999 for 128GB/2TB; July 2026 review-era price, not current",
+            "quote": "StorageReview listed $3,999 for the 128GB/2TB configuration in July 2026.",
+            "url": "https://www.itechguides.com/amd-ryzen-ai-halo-review-local-ai-powerhouse-with-128gb-of-memory",
+            "title": "AMD Ryzen AI Halo Review: 128GB Local-AI Mini PC",
+            "site": "itechguides.com",
+            "published": "2026-11-12"
+          },
+          {
+            "value": "$7,299.99",
+            "quote": "$7,299.99",
+            "url": "https://corei10.com/2026/10/13/amd-ryzen-ai-halo-pro-495-specs-price-release-date-everything-we-know",
+            "title": "AMD Ryzen AI Halo PRO 495: Specs, Price & Release Date (2026)",
+            "site": "corei10.com",
+            "published": "2026-10-13"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Available to order now; in-store pickup only, no shipping",
+            "quote": "available to order now from Micro Center in the US at $7,299.99 — $3,300 more than the first-generation 128GB model. Note that Micro Center lists it as in-store pickup only, with no shipping.",
+            "url": "https://corei10.com/2026/10/13/amd-ryzen-ai-halo-pro-495-specs-price-release-date-everything-we-know",
+            "title": "AMD Ryzen AI Halo PRO 495: Specs, Price & Release Date (2026)",
+            "site": "corei10.com",
+            "published": "2026-10-13"
+          }
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "agreed",
+        "chosen": 1,
+        "values": [
+          {
+            "value": "Windows and Linux OS support",
+            "quote": "Operating system support: Windows and Linux per AMD's Halo product page",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "USB 4, HDMI 2.1, Wi-Fi 7, Bluetooth 5.4, 10GbE",
+            "quote": "USB-C data ports including USB 4, HDMI 2.1, Wi-Fi 7, Bluetooth 5.4, and 10 Gigabit Ethernet",
+            "url": "https://www.itechguides.com/amd-ryzen-ai-halo-review-local-ai-powerhouse-with-128gb-of-memory",
+            "title": "AMD Ryzen AI Halo Review: 128GB Local-AI Mini PC",
+            "site": "itechguides.com",
+            "published": "2026-11-12"
+          },
+          {
+            "value": "Wi-Fi 7, Bluetooth 5.4",
+            "quote": "Wi-Fi 7, Bluetooth 5.4",
+            "url": "https://corei10.com/2026/10/13/amd-ryzen-ai-halo-pro-495-specs-price-release-date-everything-we-know",
+            "title": "AMD Ryzen AI Halo PRO 495: Specs, Price & Release Date (2026)",
+            "site": "corei10.com",
+            "published": "2026-10-13"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "single",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Ryzen AI Max+ 395; 16 cores / 32 threads",
+            "quote": "AMD Ryzen AI Max+ 395; 16 Zen 5 cores / 32 threads",
+            "url": "https://www.itechguides.com/amd-ryzen-ai-halo-review-local-ai-powerhouse-with-128gb-of-memory",
+            "title": "AMD Ryzen AI Halo Review: 128GB Local-AI Mini PC",
+            "site": "itechguides.com",
+            "published": "2026-11-12"
+          }
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "Up to 128GB (Max+ 395) or up to 192GB (Max+ PRO 495) LPDDR5X, up to 160GB allocatable to GPU",
+            "quote": "Memory: up to 128GB (Max+ 395) or up to 192GB (Max+ PRO 495) of unified LPDDR5X, with up to 160GB of the PRO 495's memory allocatable to the GPU",
+            "url": "https://www.layer3labs.io/gear/ryzen-ai-mini-pcs",
+            "title": "Best Ryzen AI Mini PCs (2026) \\| Layer3Labs",
+            "site": "layer3labs.io",
+            "published": "2026-07-12"
+          },
+          {
+            "value": "128GB unified LPDDR5x; upgradeability not confirmed",
+            "quote": "The 128GB is unified LPDDR5x memory shared by the system and graphics, and AMD provides controls to adjust the graphics-memory allocation for different workloads.",
+            "url": "https://www.itechguides.com/amd-ryzen-ai-halo-review-local-ai-powerhouse-with-128gb-of-memory",
+            "title": "AMD Ryzen AI Halo Review: 128GB Local-AI Mini PC",
+            "site": "itechguides.com",
+            "published": "2026-11-12"
+          },
+          {
+            "value": "Up to 192GB LPDDR5x unified memory",
+            "quote": "Up to 192GB LPDDR5x unified memory",
+            "url": "https://corei10.com/2026/10/13/amd-ryzen-ai-halo-pro-495-specs-price-release-date-everything-we-know",
+            "title": "AMD Ryzen AI Halo PRO 495: Specs, Price & Release Date (2026)",
+            "site": "corei10.com",
+            "published": "2026-10-13"
+          }
+        ],
+        "together": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "state": "agreed",
+        "chosen": 0,
+        "values": [
+          {
+            "value": "2TB NVMe SSD; number of M.2 slots not stated",
+            "quote": "Reviewed unit: 2TB NVMe SSD",
+            "url": "https://www.itechguides.com/amd-ryzen-ai-halo-review-local-ai-powerhouse-with-128gb-of-memory",
+            "title": "AMD Ryzen AI Halo Review: 128GB Local-AI Mini PC",
+            "site": "itechguides.com",
+            "published": "2026-11-12"
+          },
+          {
+            "value": "2TB SSD",
+            "quote": "Storage: 2TB SSD",
+            "url": "https://corei10.com/2026/10/13/amd-ryzen-ai-halo-pro-495-specs-price-release-date-everything-we-know",
+            "title": "AMD Ryzen AI Halo PRO 495: Specs, Price & Release Date (2026)",
+            "site": "corei10.com",
+            "published": "2026-10-13"
+          }
+        ],
+        "together": [
+          0,
+          1
+        ]
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      },
+      {
+        "state": "missing",
+        "chosen": null,
+        "values": []
+      }
+    ]
+  ],
+  "scores": [
+    [
+      null,
+      null,
+      null,
+      null,
+      4,
+      null,
+      10,
+      10,
+      null,
+      null,
+      null,
+      null
+    ],
+    [
+      0,
+      2,
+      null,
+      8,
+      9,
+      9,
+      10,
+      10,
+      10,
+      null,
+      null,
+      9
+    ],
+    [
+      10,
+      6,
+      null,
+      9,
+      7,
+      7,
+      9,
+      8,
+      8,
+      null,
+      null,
+      null
+    ],
+    [
+      1,
+      10,
+      null,
+      8,
+      8,
+      10,
+      9,
+      8,
+      8,
+      null,
+      null,
+      null
+    ],
+    [
+      6,
+      null,
+      null,
+      6,
+      10,
+      9,
+      8,
+      8,
+      7,
+      null,
+      null,
+      null
+    ],
+    [
+      8,
+      null,
+      null,
+      null,
+      6,
+      5,
+      7,
+      8,
+      5,
+      null,
+      null,
+      null
+    ],
+    [
+      6,
+      9,
+      null,
+      3,
+      7,
+      6,
+      9,
+      8,
+      8,
+      null,
+      null,
+      3
+    ],
+    [
+      1,
+      8,
+      null,
+      null,
+      9,
+      null,
+      8,
+      10,
+      6,
+      null,
+      null,
+      null
+    ]
+  ],
+  "verdict": {
+    "reasons": [
+      {
+        "alternative": 2,
+        "text": "The GMKtec EVO-X2 is listed at $2,199.99 [1]."
+      },
+      {
+        "alternative": 2,
+        "text": "The GMKtec EVO-X2 includes Wi-Fi 7 and quad-display USB4 output [1]."
+      },
+      {
+        "alternative": 2,
+        "text": "The store flags the GMKtec EVO-X2 as available [8]."
+      }
+    ],
+    "best_for": [
+      {
+        "need": "fast dispatch",
+        "alternative": 6
+      },
+      {
+        "need": "three-year warranty",
+        "alternative": 3
+      },
+      {
+        "need": "192 GB memory with AI 495",
+        "alternative": 1
+      }
+    ],
+    "pros_cons": [
+      {
+        "pros": [
+          "The desktop includes an open-ended PCIe x4 slot [9].",
+          "The desktop uses a Ryzen AI MAX+ 495 with 16 Zen 5 cores at 5.2 GHz [9].",
+          "The desktop lists 192 GB unified LPDDR5X memory [9]."
+        ],
+        "cons": [
+          "The option is marked as having too little found."
+        ]
+      },
+      {
+        "pros": [
+          "The Beelink GTR9 Pro uses a Ryzen AI Max+ 495 with 16 cores and 32 threads [6].",
+          "The system supports up to 16TB total storage through two M.2 2280 PCIe 4.0 slots [1].",
+          "The Beelink GTR9 Pro offers Wi-Fi 7, dual 10GbE, and two USB4 ports [1].",
+          "A 140W vapor-chamber cooling system is quoted at 32dB [1]."
+        ],
+        "cons": [
+          "The listed price is $4,349.00 [1].",
+          "Shipping is expected in about 35 days on pre-order [1].",
+          "Memory is soldered [1].",
+          "A reseller listing gives a 1 to 2 year limited warranty with no direct manufacturer support line [1]."
+        ]
+      },
+      {
+        "pros": [
+          "The GMKtec EVO-X2 is priced at $2,199.99 [1].",
+          "The system lists a Ryzen AI Max+ 395 with 128GB LPDDR5X-8000 memory [1].",
+          "The GMKtec EVO-X2 includes Wi-Fi 7 and quad-display USB4 output [1].",
+          "The store flags the GMKtec EVO-X2 as available [8]."
+        ],
+        "cons": [
+          "The 128GB LPDDR5X memory is soldered and not user-replaceable [13].",
+          "The warranty is a 1 to 2 year limited warranty via reseller [1].",
+          "The listed storage choices are 1 TB or 2 TB with two M.2 slots [8]."
+        ]
+      },
+      {
+        "pros": [
+          "The GEEKOM A9 Mega is available now [2].",
+          "The GEEKOM A9 Mega carries a three-year warranty from GEEKOM [1].",
+          "The GEEKOM A9 Mega offers dual USB4, Wi-Fi 7, and dual 10GbE or 2.5GbE options [1].",
+          "Storage can reach up to 8TB total via two 4TB drives [3]."
+        ],
+        "cons": [
+          "The price reaches $3,999 [2].",
+          "The 128GB memory is soldered and not upgradeable [2].",
+          "The 128GB/8TB SKU is not established [3].",
+          "Processor options include an 8-core Ryzen AI Max+ 388 [1]."
+        ]
+      },
+      {
+        "pros": [
+          "The HP Z2 Mini G1a is priced at $2,930.53 [4].",
+          "A reported 128GB/2TB sale configuration is roughly $2,909 [5].",
+          "The system uses a Ryzen AI Max+ PRO 395 with 16 cores and 32 threads [5].",
+          "The HP Z2 Mini G1a includes Thunderbolt, Wi-Fi 7, and dual Mini DisplayPort 2.1 [4]."
+        ],
+        "cons": [
+          "A listed configuration uses a 6-core Ryzen AI Max Pro 380 [4].",
+          "A listed configuration has 32 GB DDR5 [4].",
+          "Support is described only as workstation warranty and support, without a stated term [1]."
+        ]
+      },
+      {
+        "pros": [
+          "The Framework Desktop uses a repairable, upgrade-friendly Mini-ITX design [1].",
+          "The 4.5-liter enclosure has a replaceable 120mm CPU fan and user-selectable storage [14].",
+          "The system has two M.2 2280 PCIe 4.0 x4 sockets [24].",
+          "A 128GB Max+ 395 configuration was historically priced at $2,459 [14]."
+        ],
+        "cons": [
+          "The listed prices are historical rather than current [14].",
+          "The memory is soldered and chosen upfront [1].",
+          "Processor listings vary between Max+ 395, PRO 495, and PRO 395 [1][21][22].",
+          "The base configuration has 32GB [14]."
+        ]
+      },
+      {
+        "pros": [
+          "The Bosgame M5 has a listed price of $1,699 [15].",
+          "Dispatch is within 48 working hours [18].",
+          "The system offers USB4, Wi-Fi 7, 2.5GbE, and multi-monitor support [15].",
+          "Quiet mode noise is listed at 44dB(A) [15]."
+        ],
+        "cons": [
+          "The 128GB/2TB sale price is $2,999 [15].",
+          "Memory is soldered and not upgradeable [18].",
+          "The warranty is one year [18].",
+          "Under-load noise reaches 48.8dB(A) [15]."
+        ]
+      },
+      {
+        "pros": [
+          "The AMD Ryzen AI Halo supports up to 128GB or 192GB LPDDR5X memory [1].",
+          "The system includes USB 4, HDMI 2.1, Wi-Fi 7, Bluetooth 5.4, and 10GbE [16].",
+          "The AMD Ryzen AI Halo is available to order now for in-store pickup [17].",
+          "The 128GB system is press-reported at $3,999 [1]."
+        ],
+        "cons": [
+          "In-store pickup only is offered, with no shipping [17].",
+          "The review-era 128GB/2TB price of $3,999 is not current [16].",
+          "Upgradeability is not confirmed [16]."
+        ]
+      }
+    ]
+  },
+  "excluded": [],
+  "notes": [
+    "15 pages were left out, because they were published before 2026-06-28 or without a date."
+  ],
+  "window": "Sources published from 2026-06-28 to 2026-12-25 (`--age 6m`).",
+  "site_types": {
+    "androidpc.es": "specialist",
+    "basic-tutorials.de": "blog",
+    "community.frame.work": "forum",
+    "corei10.com": "specialist",
+    "cybermediacreations.com": "company",
+    "deepintellica.com": "blog",
+    "gadgetify.com": "specialist",
+    "guidetohalal.com": "specialist",
+    "itechguides.com": "blog",
+    "laptop251.com": "specialist",
+    "layer3labs.io": "blog",
+    "overclock3d.net": "specialist",
+    "pricezen.com": "company",
+    "promptquorum.com": "blog",
+    "purepc.pl": "specialist",
+    "rottenwifi.com": "blog",
+    "servethehome.com": "specialist",
+    "techradar.com": "specialist",
+    "wccftech.com": "specialist"
+  },
+  "copies": []
+}

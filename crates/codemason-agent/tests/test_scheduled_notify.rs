@@ -64,7 +64,7 @@ fn dispatch_payloads_are_provider_shaped() {
 fn resolve_token_reads_only_the_named_env_var() {
     // FR-035: the token is read from the environment at dispatch time.
     let unset = DispatchTarget {
-        token_env: Some("CODEMASON_AUTOMATION_TEST_TOKEN_XYZ".to_string()),
+        token_env: Some("CODEMASON_SCHEDULED_TEST_TOKEN_XYZ".to_string()),
         ..target("slack")
     };
     assert!(resolve_token(&unset).is_none());
@@ -90,7 +90,7 @@ fn payload_for_notion_is_database_shaped() {
     assert_eq!(payload["parent"]["database_id"], "db-abc");
     assert_eq!(
         payload["properties"]["Name"]["title"][0]["text"]["content"],
-        "Automation `auto-1`"
+        "Scheduled job `auto-1`"
     );
     assert_eq!(
         payload["properties"]["Outcome"]["rich_text"][0]["text"]["content"],
@@ -157,12 +157,10 @@ async fn dispatch_all_reports_a_target_with_no_url_as_inert() {
 
 #[tokio::test]
 async fn a_failed_notification_does_not_name_the_url() {
-    // A chat webhook carries its secret in the path. Nothing listens here.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    let address = listener.local_addr().expect("address");
-    drop(listener);
+    // A chat webhook carries its secret in the path. Nothing listens on
+    // port 1, and the system never hands it out to another test.
     let mut t = target("slack");
-    t.url = Some(format!("http://{address}/services/secret-part"));
+    t.url = Some("http://127.0.0.1:1/services/secret-part".to_string());
 
     let outcomes = dispatch_all(&[t], &finished_run()).await;
 

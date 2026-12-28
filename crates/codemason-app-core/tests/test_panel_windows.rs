@@ -207,6 +207,7 @@ fn every_panel_has_a_window_action() {
     for (id, title) in [
         ("window.workflow", "Move Workflow to Own Window"),
         ("window.diff", "Move Diff to Own Window"),
+        ("window.sessions", "Move Sessions to Own Window"),
         ("window.context", "Move Context to Own Window"),
         ("window.autofix", "Move Auto-fix to Own Window"),
         ("window.log", "Move Log to Own Window"),

@@ -1,11 +1,9 @@
 //! Coverage for the smaller config sections: the LLM security analyzer,
-//! the trigger system, the automation service, OpenAI-surface defaults, and
+//! the trigger system, the scheduled jobs, OpenAI-surface defaults, and
 //! the plugin/connector store accessors.
 
-use codemason_config::automation::{
-    AutomationConfig, AutomationDefinition, AutomationTriggerKind, DispatchTarget,
-};
 use codemason_config::openai::OpenAiConfig;
+use codemason_config::scheduled::{ConfigJob, DispatchTarget, JobTrigger, ScheduledConfig};
 use codemason_config::trigger::{McpNotificationMode, TriggerConfig};
 use codemason_config::{Config, SecurityAnalyzerConfig};
 
@@ -71,31 +69,31 @@ fn test_mcp_notification_mode_helpers_and_serde() {
 }
 
 #[test]
-fn test_automation_config_helpers() {
-    let cfg = AutomationConfig::default();
+fn test_scheduled_config_helpers() {
+    let cfg = ScheduledConfig::default();
     assert!(cfg.is_enabled());
     assert_eq!(cfg.run_history_cap, 500);
     assert_eq!(cfg.scheduler_tick_secs, 30);
-    assert!(cfg.enabled_definitions().next().is_none());
+    assert!(!cfg.jobs.iter().any(|job| job.enabled));
 
-    let cfg: AutomationConfig = serde_json::from_str(
-        r#"{ "automations": [
+    let cfg: ScheduledConfig = serde_json::from_str(
+        r#"{ "jobs": [
             { "id": "a", "prompt": "p", "trigger": { "kind": "webhook" } }
         ] }"#,
     )
-    .expect("parse automations");
+    .expect("parse jobs");
     // `get` is case-insensitive.
     assert!(cfg.get("A").is_some());
     assert!(cfg.get("missing").is_none());
-    assert_eq!(cfg.enabled_definitions().count(), 1);
-    let def = cfg.get("a").expect("automation");
+    assert_eq!(cfg.jobs.iter().filter(|job| job.enabled).count(), 1);
+    let def = cfg.get("a").expect("job");
     assert_eq!(def.display_name(), "a");
     assert_eq!(def.backend_label(), "local");
 }
 
 #[test]
-fn test_automation_definition_name_and_dispatch() {
-    let def: AutomationDefinition = serde_json::from_str(
+fn test_config_job_name_and_dispatch() {
+    let def: ConfigJob = serde_json::from_str(
         r#"{ "id": "nightly", "name": "Nightly", "backend": "podman",
              "dispatch": [ { "kind": " Slack " } ],
              "trigger": { "kind": "schedule", "schedule": "every 2m" } }"#,
@@ -113,7 +111,7 @@ fn test_automation_definition_name_and_dispatch() {
     };
     assert_eq!(target.kind_lower(), "slack");
 
-    let webhook = AutomationTriggerKind::Webhook;
+    let webhook = JobTrigger::Webhook;
     assert_eq!(webhook.label(), "webhook");
     assert!(webhook.schedule().is_none());
 }
@@ -163,15 +161,15 @@ fn test_config_top_level_openai_and_security_analyzer_round_trip() {
 }
 
 #[test]
-fn test_config_automation_accessors() {
+fn test_config_scheduled_accessors() {
     let config: Config =
-        serde_json::from_str(r#"{ "automation": { "enabled": true, "automations": [] } }"#)
+        serde_json::from_str(r#"{ "scheduled": { "enabled": true, "jobs": [] } }"#)
             .expect("parse config");
-    assert!(config.automation_enabled());
-    assert!(config.automation_config().is_enabled());
+    assert!(config.scheduled_enabled());
+    assert!(config.scheduled_config().is_enabled());
 
     // Absent block -> disabled and the compiled default config.
     let config = Config::default();
-    assert!(!config.automation_enabled());
-    assert!(config.automation_config().is_enabled());
+    assert!(!config.scheduled_enabled());
+    assert!(config.scheduled_config().is_enabled());
 }

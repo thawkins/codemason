@@ -30,6 +30,14 @@
 - A loop or a `/spec impl` run that has ended leaves a card on the session map until you
   press `Acknowledged`, also after a restart. `Check coverage` on the card of a spec run
   shows the report of `/spec coverage`.
+- `Sessions` can have a window of its own, like the tabs beside it: drag the tab out, or
+  use `Move to own window` in its right-click menu, or `Move Sessions to Own Window` in the
+  command palette. The keys and the menu of the list work there, `Alt+S` brings the window
+  to the front, and closing it puts the tab back.
+- A pane that floats inside the main window has a close button, also `Workflow` and
+  `Session map`. Closing the floating window docks its panes where they were.
+- A two-minute animation of the CodeMason features in `assets/animations/`: a video, a page
+  for the browser, and the AniCraft project to change it.
 
 ### Changed
 
@@ -61,6 +69,10 @@
   1,000,000 tokens. It was read from a field that the API does not have, so every model had
   200,000. The list of models that is stored already keeps the old value: open `/model`,
   which reads the list again, and choose the model once more.
+- The left column with `Sessions`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can no
+  longer be torn off as a whole. Floating the `Sessions` tab took the other tabs along, and
+  the window could not be moved, resized or docked again. A column that was saved like
+  that is docked again at the next start.
 - Holding Enter on a workflow's `Cancel run` no longer confirms the question that it
   brings up. A cancelled run cannot be resumed.
 - Code index: the database (`.codemason/codeindex/index.db`) gives unused space back to
@@ -172,6 +184,24 @@
   files and `git checkout` used to rewind files, a `/guards` skill that runs the format,
   guard and clippy checks for a branch, and a `/push-remote` skill for the documented
   push and release steps. The hooks need `python3` and `jq`.
+- **Scheduled jobs**: one place for every job that runs an agent on a schedule or for a
+  webhook. It replaces the Cron jobs and the automations; "Changed" says what to do when
+  you upgrade.
+  - `/scheduled` lists all jobs, those made in the app and those of the config, and adds,
+    pauses, resumes, removes and starts them. `detail` shows everything about a job, and
+    `log` the newest runs of all jobs or of one, also of a deleted one, with the reason of
+    a failed or skipped run.
+  - The **Scheduled** dialog, at the end of the ribbon's **Agent** tab, shows a card for
+    each job, with its schedule in full words. **Run now** and **History** work for every
+    job. The card of a config job names the file to edit.
+  - `cdmn scheduled` lists the jobs, shows their runs and runs one to its end.
+    `cdmn scheduled run` prints the reply and exits with 0 on success, 1 when the run
+    failed or could not start, and 2 for an unknown id.
+  - A job of the config can name the folder it runs in: `directory`, an absolute path or
+    one that starts with `~/`. The run uses the config of that folder, if it has one.
+  - The list and the dialog warn about a webhook secret that is not set and about an id
+    that is used twice. They never show the secret.
+  - The page `docs/howtos/slashcommands/scheduled.md` has all the rules.
 - Kubernetes backend: a session's tools can run in a pod on a cluster you name, with a
   volume that keeps its files. Set `context` and `namespace` in the new `kubernetes`
   block of a `backends` entry and select it with `/backend`, for a project or for a
@@ -386,16 +416,14 @@
 - A plugin whose command has the name of a built-in or of another plugin's
   command loads. It used to be refused whole, tools included; now only that
   command gets the longer name `/plugin:<id>:<name>`.
-- An automation can name the folder it runs in: `directory`, an absolute path or
-  one that starts with `~/`. The run uses the config of that folder, if it has one.
-- `/automation runs`, `cdmn automation runs` and the HTTP run list give the reason
-  of a failed or skipped run.
 - Tests for the Swarm dialog: `Enter` in the field starts the swarm, a prompt of
   spaces is refused, and reopening the dialog starts from an empty field.
 - A how-to manual for initiatives, the long-term goals the agent keeps between
   sessions: `docs/howtos/initiatives.md` covers setting one up, tracking it and
   closing it. The tool reference now shows that a checkpoint names a milestone by
   its id (`ms-1`), not by its title.
+- A script for a demo video: `docs/video/demo-video-script.md` has the voice-over, the
+  screen actions and the preparation for each scene.
 
 ### Changed
 
@@ -404,39 +432,80 @@
   100 MB cache).
 - `/editor` locks only the prompt of its session, so you can write in another one
   meanwhile. One editor can be open at a time; a second `/editor` says so.
-- **Old scheduled jobs are deleted.** At the first start, codemason deletes every job
-  made with `/cron`, the Cron dialog, the `cron_*` tools or `/research schedule`,
-  and their sessions, scheduled research updates included, and `/cron log` no longer
-  shows their earlier runs. Archived sessions of these jobs are deleted too. **This
-  cannot be undone, and nothing is carried over.** Before you upgrade, run
-  `/cron list` and `/cron detail <name>` in the old version and copy what you want to
-  keep; afterwards create the jobs again. Close every running codemason (app,
-  `cdmn serve`) before you start the new version. Log and loop-state files stay on
-  disk, and `log/cron-*.jsonl` is no longer written.
-- Jobs made in the app run on the same engine as automations. Each runs in the
-  project it was added in, under the app and under `cdmn serve`, also with no window
-  open. A due time starts one run however many of them are open, and a time missed
-  while none was is made up for by one run. A job name is unique over all projects.
-  Its runs use the backend of the project, so `/backend` is refused in a job's
-  session: use `/project backend`.
+- **Scheduled jobs have new names, and the old jobs are deleted.** The old names are gone:
+  nothing reads them, and nothing tells you that you still use one.
+
+  | Old | New |
+  |---|---|
+  | `/cron`, `/automation`, the Cron dialog | `/scheduled`, the Scheduled dialog |
+  | `/automation runs <id>`, `cdmn automation runs <id>` | `/scheduled log <id>`, `cdmn scheduled log <id>` |
+  | `cdmn automation` | `cdmn scheduled` |
+  | `automation` block with its `automations` list | `scheduled` block with its `jobs` list |
+  | Tools `cron_*`, permissions `cron:read` and `cron:write` | `scheduled_*`, `scheduled:read` and `scheduled:write` |
+  | `GET /automation`, `GET /automation/runs/{id}`, `POST /automation/{id}/run` | `GET /scheduled`, `GET /scheduled/runs/{id}`, `POST /scheduled/{id}/run` |
+  | Webhook `POST /auto/{id}` | `POST /scheduled/{id}/webhook` |
+  | `cdmn session export-archive --no-cron` | `--no-scheduled` |
+
+  - **Jobs, their history and their sessions are deleted at the first start.** That is
+    every job made with `/cron`, the Cron dialog, the `cron_*` tools or
+    `/research schedule`, the run history of automations, and the sessions of both,
+    archived ones included. **This cannot be undone.** Before you upgrade, run
+    `/cron list` and `/cron detail <name>` in the old version and copy what you want to
+    keep. Afterwards create the jobs again, scheduled research updates included. All
+    other sessions stay.
+  - **Enter your config again under the new names:** the block, the permission rules, and
+    the webhook addresses in the services that call them. **A deny rule under an old name,
+    such as `cron:write`, no longer protects anything.** Leave out a one-time job
+    (`at ...`) that has already run, because nothing remembers that it ran.
+  - Close every running codemason (app, `cdmn serve`) before you start the new version. An
+    older version that opens the database later has its own schedule and still runs the
+    jobs of an `automation` block that you leave in the config.
+  - The replies of config jobs go to `log/scheduled/` instead of `log/automation/`, and
+    `log/cron-*.jsonl` is no longer written. Older log and loop-state files stay where
+    they are.
+  - An archive that this version makes with `cdmn session export-archive` cannot be
+    imported by an older version. Archives of older versions can be imported, without
+    their jobs.
+- All scheduled jobs run on one engine, which the app, `cdmn serve` and the shell share. A
+  due time is stored in the database and starts one run, however many windows and servers
+  are open. The exception is a repeating job of the config without `directory`: it runs
+  once in each folder an app or server was started in. A time that passed while nothing
+  was open is made up for by one run at the next start. A run whose app or server was
+  closed is listed as an error with the reason `interrupted`.
+- A job made in the app runs in the project it was added in, under the app and under
+  `cdmn serve`, also with no window open, and uses the agents and model from the config of
+  that folder, if it has one. A job name is unique over all projects. Its runs use the
+  backend of the project, so `/backend` is refused in a job's session: use
+  `/project backend`.
 - A job whose run was interrupted and waits to be resumed now skips its next
   scheduled time. It used to start a new run.
-- To stop a job, pause it. A paused repeating job does not start when resumed, and a
-  one-shot that has run or whose time has passed must be added again.
-- `/cron log` shows for each run when it started, what started it, how it ended and
-  why it failed or was skipped.
-- HTTP: `POST /auto/{id}` and `POST /automation/{id}/run` answer `200` instead of `202`
-  when a run has started. The OpenAPI document now names the four fields they send:
-  `run_id`, `job_id`, `trigger` and `backend`. Change a script that checks for `202`.
+- To stop a job made in the app, pause it. A paused repeating job does not start when
+  resumed, and a one-shot that has run or whose time has passed must be added again.
+- A job that is still running is not started a second time by hand: the commands say so
+  and `POST /scheduled/{id}/run` answers `409`. A scheduled run is then listed as
+  `skipped`.
+- A scheduled run counts as failed when the reply was cut off or the agent reached its
+  step limit, and it obeys the time limit of background agents
+  (`experimental.background_agent_timeout`). It takes none of the places of
+  `experimental.max_background_agents`; the sub-agents it starts do.
+- A config job with an external ACP agent and a `backend` other than `local` ends as
+  an error with the reason. Such an agent always works on this computer, so the run
+  ignored the sandbox.
+- The app applies a change to the `scheduled` block without a restart. `cdmn serve`
+  still needs one.
+- HTTP: a `POST` that starts a scheduled job answers `200` instead of `202`. The OpenAPI
+  document now names the four fields it sends: `run_id`, `job_id`, `trigger` and
+  `backend`. Change a script that checks for `202`. The run list and the generic
+  `webhook` notification name the job `job_id` instead of `automation_id`.
 - The project menu has **Delete project** instead of **Delete all sessions**. It asks
   first, and a second time when the project has active sessions, which are deleted with
-  it, as are its archived sessions and its scheduled runs (`/cron`). The dialog lists
+  it, as are its archived sessions and its scheduled jobs. The dialog lists
   everything that is deleted by name, and what stays: the project's folder, the worktrees
   of its sessions, the run history, Docker and Podman volumes, copies on a remote server
   and workflow sessions. Files of its sessions on Kubernetes are deleted after
   `keep_workspace_days`, also those left there by a session that was moved to another
   backend, and the dialog says so. It is refused while one of the sessions or scheduled
-  runs is running, and for the only project in the list.
+  jobs is running, and for the only project in the list.
 - README.md is a short presentation of codemason with new screenshots of the current
   window. The detail it repeated is in QUICKSTART.md, SPEC.md and `docs/howtos/`. The
   pictures are drawn from made-up content by `test_screenshots_readme.rs`, so they can
@@ -453,43 +522,6 @@
   a time limit of its own may search for 10 minutes, not 3.
 - Research: PDFs are always read. `--use-pdf` and `use_pdf` are still accepted and do
   nothing, and are gone from the help, completion and the Create screen.
-- **Old automation runs are deleted.** At the first start of this version, the run
-  history of automations and the sessions of those runs, archived ones included, are
-  removed and cannot be brought back. Apart from the sessions of scheduled jobs
-  (above), all other sessions stay, and so do the automations in your config.
-  - Close every older app and server before the first start. An older one that is
-    still open can no longer record automation runs, and an older version that opens
-    the database again creates the old table again. It also has its own schedule, so it
-    can run automations a second time.
-  - Remove a one-time automation (`at ...`) that has already run before you upgrade,
-    because nothing remembers that it ran. One with a past date runs at the first
-    start, and `at 5pm` runs at the next 5pm.
-- Automations run on a new engine that the app, `cdmn serve` and the shell share. A
-  due time is stored in the database and starts one run, even with several windows
-  and servers open. The exception is a repeating automation without `directory`: it
-  runs once in each folder an app or server was started in. Set `directory` to have
-  it run once. A time that passed while nothing was open is made up for by one run at
-  the next start. A run whose app or server was closed is listed as an error with the
-  reason `interrupted`.
-- `cdmn automation run <id>` runs the job, prints the reply and exits with 0, or 1
-  when the run failed. It used to record a failure and start nothing. An unknown id
-  now exits with 2.
-- An automation with an external ACP agent and a `backend` other than `local` ends as
-  an error with the reason. Such an agent always works on this computer, so the run
-  ignored the sandbox.
-- An automation that is still running is not started a second time by hand: the
-  commands say so and `POST /automation/{id}/run` answers `409`. A scheduled run is
-  then listed as `skipped`.
-- HTTP answers about automation runs, and the generic `webhook` notification, name
-  the job `job_id` instead of `automation_id`.
-- An automation's run counts as failed when the reply was cut off or the agent
-  reached its step limit, and it obeys the time limit of background agents
-  (`experimental.background_agent_timeout`). It takes none of the places of
-  `experimental.max_background_agents`; the sub-agents it starts do.
-- The app applies a change to the `automation` block without a restart. `cdmn serve`
-  still needs one.
-- A cron run uses the agents and model from the config of its own folder, if that has
-  one, instead of those of the project the app was started in.
 - Workflows: a check by an agent reads its verdict only from the agent's final
   text: its completion summary or, without one, what it wrote after its last
   tool call. A sentence before a tool call used to spoil a correct verdict after
@@ -580,8 +612,8 @@
 - Windows: Ctrl+C in `cdmn workflow` no longer reaches the programs of a step, which could
   store the step as failed instead of interrupted (#307).
 - A double click no longer answers a question it has just brought up. The second click
-  could confirm it unread: a double click on a scheduled run's **Delete** deleted the run.
-  It applies to deleting a session, agent, memory, scheduled run or research, clearing the
+  could confirm it unread: a double click on a scheduled job's **Delete** deleted the job.
+  It applies to deleting a session, agent, memory, scheduled job or research, clearing the
   memory, the queue or a stored credential, pruning, forced team cleanup, rolling back and
   discarding a memory edit.
 - The questions of **Wrap it**, **Review it** and a workflow's **Cancel run** ignore the
@@ -753,18 +785,18 @@
 - With an active spec, a change made only to its `PLAN.md` reaches the assistant on
   the next turn. It went on seeing the old task list until `SPEC.md` changed too.
 - The tools of your MCP servers are available without the app too: in `cdmn serve`,
-  `cdmn automation run` and `cdmn run`. They were never offered there.
-- An automation that starts together with the app or server waits up to 30 seconds
+  `cdmn scheduled run` and `cdmn run`. They were never offered there.
+- A scheduled job that starts together with the app or server waits up to 30 seconds
   for your MCP servers to connect, and then starts without the missing ones. It used
   to run without their tools and could still be listed as `success`.
 - When two processes opened an older database at the same time, one could fail at
   once with "database is locked". It now waits for the other to finish the upgrade.
-- `cdmn serve` opens its port before it starts automations. With the port taken, a
-  due automation was used up without a run.
+- `cdmn serve` opens its port before it starts scheduled jobs. With the port taken, a
+  due job was used up without a run.
 - A schedule with a clock time (`at 2:30am`) was refused on the day the clocks skip
   or repeat that time. A skipped time now runs one hour later and a repeated one at
-  the earlier. This applies to `/cron` too.
-- A sub-agent started on the session of an automation in a sandbox (`docker`, `podman`
+  the earlier.
+- A sub-agent started on the session of a config job in a sandbox (`docker`, `podman`
   or `remote`), for example over HTTP, works in that sandbox too. It used the general
   `execution_backend` setting, so its commands could run on this computer. If the
   sandbox is gone from the config, it fails. An external ACP agent, which always works
@@ -773,12 +805,12 @@
 - A sub-agent, teammate, forked skill or workflow is no longer started for a session
   that was deleted meanwhile. The backend stored with that session was lost, so its
   commands could run on this computer instead of in the sandbox.
-- A sub-agent of an automation that runs on this computer, also one without `backend`,
+- A sub-agent of a config job that runs on this computer, also one without `backend`,
   works on this computer too. It used the general `execution_backend` setting or the
   backend of its project, so with a remote one its work was sent to that server. With a
   container there, such a sub-agent now leaves the container; to keep everything in a
-  sandbox, name it as the `backend` of the automation.
-- An automation whose `backend` was a typo or the id of a `backends` entry ran
+  sandbox, name it as the `backend` of the job.
+- A config job whose `backend` was a typo or the id of a `backends` entry ran
   its tools on the host instead of in a sandbox. An id now selects that entry. A
   value that matches nothing fails the run before any tool runs, and the run
   history says why.
@@ -796,12 +828,11 @@
   Such a config used to run tools on the host instead of in that sandbox, with
   no warning. A value that matches nothing still runs them on the host, but now
   warns at startup and in the `/backend` panel, and `/backend local` replaces it.
-- Without an `automation` block in the config the automation service is off: no
-  automation starts, also not by hand or by webhook, and the background check for
-  due ones leaves the database alone. The docs now agree on the switch: a block
+- Without a `scheduled` block in the config its jobs are off: none starts, also not by
+  hand or by webhook. The docs now agree on the switch: a block
   that is present is on unless it sets `enabled: false`; several pages wrongly
   said it needed `enabled: true`.
-- An automation scheduled once (`at <time>`) started again on every scheduler
+- A config job scheduled once (`at <time>`) started again on every scheduler
   tick after its time had passed, 30 seconds apart by default, and again after
   each restart. It now runs once.
 - After you answered a permission question of a workflow step or a background

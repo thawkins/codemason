@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "kind": "compare",
+  "ranked_by": "best combination of features, specifications and reliability",
+  "alternatives": [
+    {
+      "name": "Framework's AMD Ryzen AI MAX+ 495 Desktop",
+      "sites": 1,
+      "yours": false,
+      "named_by": [
+        "wccftech.com"
+      ]
+    },
+    {
+      "name": "Beelink GTR9 Pro",
+      "sites": 1,
+      "yours": false,
+      "named_by": [
+        "layer3labs.io"
+      ]
+    },
+    {
+      "name": "GMKtec EVO-X2",
+      "sites": 2,
+      "yours": false,
+      "named_by": [
+        "guidetohalal.com",
+        "layer3labs.io"
+      ]
+    },
+    {
+      "name": "GEEKOM A9 Mega",
+      "sites": 1,
+      "yours": false,
+      "named_by": [
+        "layer3labs.io"
+      ]
+    },
+    {
+      "name": "HP Z2 Mini G1a",
+      "sites": 1,
+      "yours": false,
+      "named_by": [
+        "layer3labs.io"
+      ]
+    },
+    {
+      "name": "Framework Desktop",
+      "sites": 1,
+      "yours": false,
+      "named_by": [
+        "layer3labs.io"
+      ]
+    },
+    {
+      "name": "Bosgame M5",
+      "sites": 1,
+      "yours": false,
+      "named_by": [
+        "layer3labs.io"
+      ]
+    },
+    {
+      "name": "AMD Ryzen AI Halo",
+      "sites": 1,
+      "yours": false,
+      "named_by": [
+        "layer3labs.io"
+      ]
+    }
+  ],
+  "also_seen": [],
+  "item_kind": "AMD 9 AI 396 or 495 based pcs",
+  "properties": [
+    {
+      "name": "Price",
+      "look_for": "total purchase price in USD, including configured RAM/storage and current discounts",
+      "better": "lower",
+      "weight": 5
+    },
+    {
+      "name": "Availability",
+      "look_for": "in-stock status and estimated ship/delivery time in days",
+      "better": "higher",
+      "weight": 4
+    },
+    {
+      "name": "Reliability",
+      "look_for": "review-reported failure, return, and long-term stability rates",
+      "better": "judgement",
+      "weight": 5
+    },
+    {
+      "name": "Support",
+      "look_for": "warranty length in months, support channels, and response-time commitments",
+      "better": "judgement",
+      "weight": 4
+    },
+    {
+      "name": "features",
+      "look_for": "useful extras such as fingerprint reader, IR camera, backlit keyboard, USB4/Thunderbolt, Wi-Fi 7, and upgrade access",
+      "better": "judgement",
+      "weight": 4
+    },
+    {
+      "name": "specifications",
+      "look_for": "listed CPU, GPU/NPU, RAM in GB, storage in GB, display resolution/refresh rate, and weight in kg",
+      "better": "judgement",
+      "weight": 5
+    },
+    {
+      "name": "Processor model",
+      "look_for": "whether the PC uses Ryzen AI 9 396 or 495, plus core/thread counts and benchmark scores",
+      "better": "higher",
+      "weight": 5
+    },
+    {
+      "name": "RAM capacity",
+      "look_for": "installed memory in GB and whether it is soldered or upgradeable",
+      "better": "higher",
+      "weight": 4
+    },
+    {
+      "name": "Storage capacity",
+      "look_for": "SSD capacity in GB and number of available M.2 slots",
+      "better": "higher",
+      "weight": 4
+    },
+    {
+      "name": "Battery life",
+      "look_for": "review-measured runtime in hours for mixed use and video playback",
+      "better": "higher",
+      "weight": 4
+    },
+    {
+      "name": "Display quality",
+      "look_for": "resolution in pixels, refresh rate in Hz, brightness in nits, and color gamut coverage",
+      "better": "judgement",
+      "weight": 4
+    },
+    {
+      "name": "Thermals and noise",
+      "look_for": "review-measured surface temperatures in °C and fan noise in dB under load",
+      "better": "lower",
+      "weight": 3
+    }
+  ]
+}

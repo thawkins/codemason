@@ -1,4 +1,4 @@
-//! Unit tests for the cron duration parser (`parse_duration`).
+//! Unit tests for the duration parser of schedules (`parse_duration`).
 //!
 //! Covers FR-014 (aliased unit acceptance), FR-018 (zero rejected),
 //! and FR-019 (unknown unit lists supported units), plus valid parsing,

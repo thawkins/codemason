@@ -1637,7 +1637,7 @@ fn test_research_view_export_menu_writes_the_file() {
 }
 
 /// Gap G3: the List row menu's Schedule entry opens the schedule form, and
-/// its cadence and notify choice become a research cron event; the row then
+/// its cadence and notify choice become a scheduled research job; the row then
 /// offers Remove schedule.
 #[test]
 fn test_research_list_schedule_form_creates_a_schedule() {

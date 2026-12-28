@@ -148,7 +148,7 @@ fn an_existing_database_gets_the_record() {
 
 /// The first start after an update removes the sessions of the old scheduler.
 #[test]
-fn the_removal_of_old_automation_sessions_is_on_record() {
+fn the_removal_of_the_sessions_of_old_jobs_is_on_record() {
     let dir = crate::test_temp_dir().expect("scratch dir");
     let file = dir.path().join("codemason.db");
     {
@@ -157,7 +157,7 @@ fn the_removal_of_old_automation_sessions_is_on_record() {
         storage.create_session("mine", "/work").expect("create");
         let conn = storage.conn_lock_for_test().expect("lock");
         conn.execute_batch(
-            "UPDATE sessions SET kind = 'automation' WHERE id = 'old';
+            "UPDATE sessions SET kind = 'automation' WHERE id = 'old'; -- old-name-ok: a kind of an old database
              DROP TABLE deleted_sessions;
              UPDATE settings SET value = '28' WHERE key = 'schema_version';",
         )

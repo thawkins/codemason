@@ -80,6 +80,7 @@ pub use self::project_services::ProjectServices;
 pub use self::review::ReviewSettings;
 mod sandboxes;
 pub mod scheduled;
+mod scheduled_command;
 pub use self::sandboxes::{
     SANDBOX_DELETE_WARNING, SANDBOX_OTHER_PROCESSES, SandboxAction, SandboxJobs, SandboxLoad,
     SandboxPanel, SandboxPanelRow,

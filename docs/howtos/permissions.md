@@ -677,13 +677,13 @@ per-turn function of the run's own offered tool surface:
   `READ_ONLY_PERMISSION_CATEGORIES` (`file:read`, `codeindex`, `web`,
   `web:read`, `network`, `model`, `model:read`, `shell:open`, `memory:read`,
   `spec:read`, `skill:read`, `git:read`, `github:read`, `gitlab:read`,
-  `cron:read`, `agent:read`, `team:read`, `task`, `system`). An uncategorised
+  `scheduled:read`, `agent:read`, `team:read`, `task`, `system`). An uncategorised
   (`none`) tool is write-capable, because it bypasses the permission layer
   entirely.
   The failure mode of a missing entry is silent and unsafe: a forgotten read
   category is treated as write-capable, so a pure inspection run is handed the
   YOLO *write* scope instead of the ordinary prompt policy. `git:read`,
-  `github:read`, `gitlab:read`, `cron:read`, `agent:read`, `team:read`,
+  `github:read`, `gitlab:read`, `scheduled:read`, `agent:read`, `team:read`,
   `model:read`, `web:read`, `task` and `system` were all missing once and are
   now listed. `tests/test_read_only_permission_categories.rs` keeps the list
   honest from both directions: every registry tool's category must be a known

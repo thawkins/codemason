@@ -244,6 +244,7 @@ const ACTIONS: &[ActionSpec] = &[
     keyless("window.transcript", "Move Transcript to Own Window", None),
     keyless("window.workflow", "Move Workflow to Own Window", None),
     keyless("window.diff", "Move Diff to Own Window", None),
+    keyless("window.sessions", "Move Sessions to Own Window", None),
     keyless("window.context", "Move Context to Own Window", None),
     keyless("window.autofix", "Move Auto-fix to Own Window", None),
     keyless("window.log", "Move Log to Own Window", None),
@@ -289,8 +290,9 @@ pub fn action_place(id: &str) -> CommandPlace {
         "session.new" | "picker.session" | "panel.sessions" => CommandPlace::Selects,
         "panel.log" | "panel.tasks" | "panel.memory" | "panel.context" | "panel.autofix"
         | "workflow.edit" | "workflow.view" | "view.workflow" | "window.workflow"
-        | "window.diff" | "window.context" | "window.autofix" | "window.log" | "window.tasks"
-        | "window.memory" | "view.session_map" | "window.session_map" => CommandPlace::Panel,
+        | "window.diff" | "window.sessions" | "window.context" | "window.autofix"
+        | "window.log" | "window.tasks" | "window.memory" | "view.session_map"
+        | "window.session_map" => CommandPlace::Panel,
         "mode.yolo" | "mode.edit_log" | "mode.gcf" | "app.quit" => CommandPlace::App,
         _ => CommandPlace::Session,
     }

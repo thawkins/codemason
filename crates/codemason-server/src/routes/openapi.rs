@@ -694,47 +694,47 @@ pub const ROUTES: &[Operation] = &[
         sse: false,
     },
     Operation {
-        path: "/automation",
+        path: "/scheduled",
         method: "GET",
-        summary: "List configured automations and their next-due times",
-        tag: "automation",
+        summary: "List scheduled jobs and their next-due times",
+        tag: "scheduled",
         auth: true,
         body_schema: None,
         body_optional: false,
-        response_schema: Some("AutomationList"),
+        response_schema: Some("ScheduledJobList"),
         sse: false,
     },
     Operation {
-        path: "/automation/runs/{id}",
+        path: "/scheduled/runs/{id}",
         method: "GET",
-        summary: "List an automation's run history",
-        tag: "automation",
+        summary: "List a scheduled job's runs",
+        tag: "scheduled",
         auth: true,
         body_schema: None,
         body_optional: false,
-        response_schema: Some("AutomationRunList"),
+        response_schema: Some("ScheduledRunList"),
         sse: false,
     },
     Operation {
-        path: "/automation/{id}/run",
+        path: "/scheduled/{id}/run",
         method: "POST",
-        summary: "Start a manual automation run",
-        tag: "automation",
+        summary: "Start a manual run of a scheduled job",
+        tag: "scheduled",
         auth: true,
         body_schema: None,
         body_optional: false,
-        response_schema: Some("AutomationRunStarted"),
+        response_schema: Some("ScheduledRunStarted"),
         sse: false,
     },
     Operation {
-        path: "/auto/{id}",
+        path: "/scheduled/{id}/webhook",
         method: "POST",
-        summary: "Automation webhook ingress",
-        tag: "automation",
+        summary: "Scheduled job webhook",
+        tag: "scheduled",
         auth: false,
-        body_schema: Some("AutomationWebhookRequest"),
+        body_schema: Some("ScheduledWebhookRequest"),
         body_optional: false,
-        response_schema: Some("AutomationRunStarted"),
+        response_schema: Some("ScheduledRunStarted"),
         sse: false,
     },
 ];
@@ -898,11 +898,11 @@ fn operation_object(op: &Operation) -> Value {
             }),
         );
     }
-    if op.path == "/automation/{id}/run" {
+    if op.path == "/scheduled/{id}/run" {
         responses.insert(
             "409".to_string(),
             json!({
-                "description": "A run of this automation is still going in the same folder",
+                "description": "A run of this job is still going in the same folder",
                 "content": {
                     "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
                 }
@@ -1244,7 +1244,7 @@ fn schemas() -> Value {
             "properties": { "prompt": { "type": "string" } },
             "required": ["prompt"]
         },
-        "Automation": {
+        "ScheduledJob": {
             "type": "object",
             "properties": {
                 "id": { "type": "string" },
@@ -1258,11 +1258,11 @@ fn schemas() -> Value {
             },
             "required": ["id", "trigger", "backend", "enabled"]
         },
-        "AutomationList": {
+        "ScheduledJobList": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/Automation" }
+            "items": { "$ref": "#/components/schemas/ScheduledJob" }
         },
-        "AutomationRun": {
+        "ScheduledRun": {
             "type": "object",
             "properties": {
                 "id": { "type": "string" },
@@ -1284,11 +1284,11 @@ fn schemas() -> Value {
                 "suspended"
             ]
         },
-        "AutomationRunList": {
+        "ScheduledRunList": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/AutomationRun" }
+            "items": { "$ref": "#/components/schemas/ScheduledRun" }
         },
-        "AutomationRunStarted": {
+        "ScheduledRunStarted": {
             "type": "object",
             "description": "The run that a request has started. Its outcome is in the run list.",
             "properties": {
@@ -1299,7 +1299,7 @@ fn schemas() -> Value {
             },
             "required": ["run_id", "job_id", "trigger", "backend"]
         },
-        "AutomationWebhookRequest": {
+        "ScheduledWebhookRequest": {
             "type": "object",
             "description": "Arbitrary JSON webhook payload; supplied to the run as prompt context.",
             "additionalProperties": true

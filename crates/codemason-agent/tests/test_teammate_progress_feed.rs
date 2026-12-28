@@ -3,7 +3,7 @@
 //! The watchdog fails a `Working` member whose `last_progress` is older than
 //! `watchdog_timeout`. That marker used to be refreshed only by the TUI, from
 //! the coarse team events it consumed (`TeammateIdle`, `TeamTaskClaimed`, …).
-//! A teammate driven headlessly - a server-hosted team, an automation run, a
+//! A teammate driven headlessly - a server-hosted team, a scheduled run, a
 //! lead with no panel open - published none of those, so its marker never moved:
 //! the watchdog failed it after the window while its agent loop was still in a
 //! turn, and the teammate then finished the work it had been declared dead in

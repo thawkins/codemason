@@ -346,13 +346,13 @@ pub const READ_ONLY_PERMISSION_CATEGORIES: &[&str] = &[
     "git:read",
     "github:read",
     "gitlab:read",
-    // Non-mutating scheduling and coordination surfaces: `cron_list` reads the
+    // Non-mutating scheduling and coordination surfaces: `scheduled_list` reads the
     // schedule, `list_agents` reads the sub-agent table, and the team read
     // tools (task list, mailbox read, team memory read) never write. The
     // mutating team categories (`team:manage`, `team:communicate`) stay
     // write-capable, as does `team:tasks` - `team_task_claim` and
     // `team_task_complete` share it with the read-only `team_task_list`.
-    "cron:read",
+    "scheduled:read",
     "agent:read",
     "team:read",
     // `TaskList`/`TaskGet` (the session task tracker) and the read-only
@@ -499,7 +499,7 @@ const AUTO_APPROVED_AGENT_TOOLS: &[&str] = &[
 ];
 
 /// Interactive tools (subagent reliability fix): tools whose execution waits
-/// on a live user attached to the session. Sub-agent runs (background, cron,
+/// on a live user attached to the session. Sub-agent runs (background, scheduled,
 /// server, forked skill) have no attached user, so these are filtered from
 /// the tool surface and denied at dispatch - an unanswered interactive
 /// dialog would otherwise block the sub-agent run until the watchdog.
@@ -521,7 +521,7 @@ pub fn is_interactive_tool(tool_name: &str) -> bool {
 /// global `/yolo` flag.
 ///
 /// A run is a sub-agent (it is `agent.mode == Subagent`: spawned by
-/// `new_agent`, `/spawn`, cron or the server) and the tool it is calling can
+/// `new_agent`, `/spawn`, a scheduled job or the server) and the tool it is calling can
 /// write ([`is_write_capable_permission_category`]). Such a run has no attached
 /// user to answer a prompt, so the prompt is the failure mode, not the
 /// safeguard: it would stall until the watchdog, and the run would be lost.

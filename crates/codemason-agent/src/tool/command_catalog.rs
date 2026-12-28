@@ -110,7 +110,10 @@ const BACKEND_SUBS: &[&str] = &[
 const SANDBOXES_SUBS: &[&str] = &["list", "stop", "delete", "cleanup", "help"];
 /// `--yes` does what `delete` and `cleanup` only describe without it.
 const SANDBOXES_FLAGS: &[&str] = &["--yes"];
-const AUTOMATION_SUBS: &[&str] = &["list", "runs", "run", "help"];
+const SCHEDULED_SUBS: &[&str] = &[
+    "list", "add", "remove", "enable", "disable", "detail", "run", "log", "help",
+];
+const SCHEDULED_FLAGS: &[&str] = &["--keep-session"];
 const I18N_SUBS: &[&str] = &["on", "off", "status", "list", "help"];
 const SECURITY_SUBS: &[&str] = &["on", "off", "status", "revert", "help"];
 const DRIFT_SUBS: &[&str] = &["on", "off", "label", "export", "help"];
@@ -250,12 +253,6 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
         flags: SANDBOXES_FLAGS,
     },
     CommandCatalogEntry {
-        trigger: "automation",
-        description: "Automation service: /automation [list] | runs <id> | run <id> | help",
-        subcommands: AUTOMATION_SUBS,
-        flags: EMPTY,
-    },
-    CommandCatalogEntry {
         trigger: "blueprints",
         description: "List installed team blueprints: /blueprints help|list",
         subcommands: BLUEPRINTS_SUBS,
@@ -322,10 +319,10 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
         flags: EMPTY,
     },
     CommandCatalogEntry {
-        trigger: "cron",
-        description: "Schedule agent runs: /cron add <cronname> <agent> <schedule> \"<prompt>\"|remove|enable|disable|list|log|help",
-        subcommands: EMPTY,
-        flags: EMPTY,
+        trigger: "scheduled",
+        description: "Scheduled jobs: /scheduled [list] | add <name> <agent> <schedule> \"<prompt>\" | remove|enable|disable|detail|run <id> | log [id] | help",
+        subcommands: SCHEDULED_SUBS,
+        flags: SCHEDULED_FLAGS,
     },
     CommandCatalogEntry {
         trigger: "dirs",

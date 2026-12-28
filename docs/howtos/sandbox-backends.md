@@ -269,7 +269,7 @@ is of the form
 
 ### 3.4 The per-session override
 
-An automation (spec `openhands` T-016, FR-033) can name the backend its agent works
+A scheduled job of the config (spec `openhands` T-016, FR-033) can name the backend its agent works
 in, regardless of the ambient config. This is done with a
 process-global map in `crates/codemason-agent/src/scheduled/backend.rs`:
 

@@ -212,12 +212,11 @@ async fn start_error_server() -> (String, tokio::task::JoinHandle<()>) {
     (format!("http://{addr}"), handle)
 }
 
-/// Reserve then release a loopback port, so nothing is listening on it.
+/// A URL that nothing listens on. The system never hands out port 1, so unlike a
+/// port that was reserved and released, no server of a test running at the same
+/// time can be given it.
 fn dead_url() -> String {
-    let reserved = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve port");
-    let addr = reserved.local_addr().expect("addr");
-    drop(reserved);
-    format!("http://{addr}")
+    "http://127.0.0.1:1".to_string()
 }
 
 fn has_text_delta(events: &[Event], text: &str) -> bool {
@@ -486,7 +485,7 @@ async fn remote_turn_cancellation_reports_the_cancelled_reason() {
 
 #[tokio::test]
 async fn remote_turn_uses_a_session_backend_override() {
-    // FR-033: an automation run confined to the `remote` backend relays its turn
+    // FR-033: a scheduled run confined to the `remote` backend relays its turn
     // even when the global config selects the host backend.
     let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
     let processor = make_processor(CodemasonConfig::default());
@@ -1191,8 +1190,8 @@ async fn no_relay_when_the_session_stored_backend_is_local() {
 }
 
 #[tokio::test]
-async fn automation_override_wins_over_the_session_stored_backend() {
-    // FR-033: an automation's backend is kept even when the session's
+async fn scheduled_override_wins_over_the_session_stored_backend() {
+    // FR-033: a scheduled job's backend is kept even when the session's
     // project pins another kind.
     let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
     let processor = make_processor(CodemasonConfig::default());
@@ -1207,7 +1206,7 @@ async fn automation_override_wins_over_the_session_stored_backend() {
         &session_id,
         codemason_config::BackendConfig {
             id: uid(),
-            name: Some("Automation remote".to_string()),
+            name: Some("Scheduled remote".to_string()),
             kind: "remote".to_string(),
             url: Some(url),
             api_key: Some("test-key".to_string()),
@@ -1221,7 +1220,7 @@ async fn automation_override_wins_over_the_session_stored_backend() {
         .process_message(&session_id, "go", &agent, cancel)
         .await;
     clear_session_backend(&session_id);
-    assert!(result.is_ok(), "the automation's backend wins: {result:?}");
+    assert!(result.is_ok(), "the job's backend wins: {result:?}");
     assert_eq!(assistant_text(&processor, &session_id), "Hello world");
     handle.abort();
 }

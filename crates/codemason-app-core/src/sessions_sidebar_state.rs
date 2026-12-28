@@ -104,10 +104,10 @@ pub struct SidebarState {
     pub pinned: HashSet<String>,
     /// Cached ids of sessions marked unread in storage (SESSIONMENU FR-08).
     pub unread: HashSet<String>,
-    /// Cached ids of the sessions a cron schedule started. Their rows draw a
+    /// Cached ids of the sessions a job started. Their rows draw a
     /// clock left of the session's name, so the run is told apart from the
     /// sessions the user made.
-    pub cron: HashSet<String>,
+    pub scheduled: HashSet<String>,
     /// Cached bound sessions, each with whether Auto-fix is **paused** waiting
     /// on the user (SESSIONMENU FR-22). The key is the bound session and the
     /// value is "paused", so read it through [`SidebarState::is_bound`] and
@@ -315,7 +315,7 @@ impl Default for SidebarState {
             groups: Vec::new(),
             pinned: HashSet::new(),
             unread: HashSet::new(),
-            cron: HashSet::new(),
+            scheduled: HashSet::new(),
             bound_paused: HashMap::new(),
             request_totals: HashMap::new(),
             backends: HashMap::new(),
@@ -493,9 +493,9 @@ pub enum SidebarRow {
         owns_worktree: bool,
         /// Pull/merge requests whose source is `branch`; `None` when unknown.
         requests: Option<i64>,
-        /// Whether a cron schedule started the session, which its row draws
+        /// Whether a job started the session, which its row draws
         /// with a clock left of the name.
-        cron: bool,
+        scheduled: bool,
     },
     /// A running sub-agent, nested under the session that spawned it. Listed
     /// only while its task is in [`App::active_tasks`]; activating it focuses
@@ -765,7 +765,7 @@ fn refresh_storage_if_dirty(app: &mut App) {
             Ok(unread),
             Ok(sections),
             Ok(session_section),
-            Ok(cron),
+            Ok(scheduled),
         ) => {
             app.sidebar.hidden = groups
                 .iter()
@@ -797,7 +797,7 @@ fn refresh_storage_if_dirty(app: &mut App) {
             app.sidebar.pinned = pinned;
             app.sidebar.checkouts = checkouts;
             app.sidebar.unread = unread;
-            app.sidebar.cron = cron;
+            app.sidebar.scheduled = scheduled;
             app.sidebar.sections = sections;
             app.sidebar.session_section = session_section;
             // A rename or other change re-reads the unlisted focused title.
@@ -1098,7 +1098,7 @@ fn push_section(rows: &mut Vec<SidebarRow>, app: &App, section: &SectionData<'_>
                 branch: checkout.and_then(|c| c.branch.clone()),
                 owns_worktree: checkout.is_some_and(|c| c.worktree.is_some()),
                 requests: checkout.and_then(|c| c.pr_count),
-                cron: app.sidebar.cron.contains(&s.id),
+                scheduled: app.sidebar.scheduled.contains(&s.id),
             });
             push_team_rows(rows, app, &s.id, AgentRows::Sidebar);
             push_subagents(rows, app, &s.id, 1, AgentRows::Sidebar);

@@ -169,9 +169,6 @@ mod test_context_window_cut_off;
 #[path = "test_conversation_search.rs"]
 mod test_conversation_search;
 
-#[path = "test_cron_tools.rs"]
-mod test_cron_tools;
-
 #[path = "test_cross_await_mutex.rs"]
 mod test_cross_await_mutex;
 
@@ -545,11 +542,17 @@ mod test_scheduled_engine;
 #[path = "test_scheduled_handler.rs"]
 mod test_scheduled_handler;
 
+#[path = "test_scheduled_listing.rs"]
+mod test_scheduled_listing;
+
 #[path = "test_scheduled_notify.rs"]
 mod test_scheduled_notify;
 
 #[path = "test_scheduled_tick.rs"]
 mod test_scheduled_tick;
+
+#[path = "test_scheduled_tools.rs"]
+mod test_scheduled_tools;
 
 #[path = "test_security_analyzer.rs"]
 mod test_security_analyzer;

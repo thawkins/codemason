@@ -1,4 +1,4 @@
-//! The jobs of the app as a person meets them: Run now, `/cron log`, and the
+//! The jobs of the app as a person meets them: Run now, `/scheduled log`, and the
 //! session a job works in. When jobs start and what a run does is tested with
 //! the engine, in `codemason-agent`.
 //!
@@ -131,14 +131,14 @@ impl Rig {
     fn add(&mut self, id: &str) {
         let added = self
             .app
-            .cron_add(id, "general", "every 1h", "write it", true);
+            .scheduled_add(id, "general", "every 1h", "write it", true);
         added.expect("add the job");
     }
 
     /// When the first job is next due.
     fn next_due(&self) -> String {
-        let jobs = self.app.cron_events().expect("read the jobs");
-        jobs[0].next_due.to_string()
+        let jobs = self.app.scheduled_jobs().expect("read the jobs");
+        jobs[0].next_due.expect("a due time").to_string()
     }
 
     /// The runs of job `id`, newest first.
@@ -181,7 +181,7 @@ async fn a_job_keeps_the_folder_it_was_added_in() {
     let b = crate::test_temp_dir().expect("project B");
     rig.app.cwd_path = b.path().to_path_buf();
 
-    rig.app.cron_run_now("report").await.expect("run now");
+    rig.app.scheduled_run_now("report").await.expect("run now");
     let runs = rig.finish("report").await;
 
     assert_eq!(
@@ -202,14 +202,14 @@ async fn run_now_answers_before_the_run_ends() {
     rig.add("report");
     let due = rig.next_due();
 
-    let line = rig.app.cron_run_now("report").await.expect("run now");
+    let line = rig.app.scheduled_run_now("report").await.expect("run now");
 
     let run = rig.runs("report").remove(0);
     assert!(!run.is_terminal(), "{run:?}");
     assert_eq!(run.trigger, RunTrigger::Manual);
     assert_eq!(
         line,
-        format!("Scheduled run `report` started now (run `{}`).", run.id)
+        format!("Scheduled job `report` started now (run `{}`).", run.id)
     );
     let ended = rig.finish("report").await;
     assert_eq!(ended[0].outcome, Some(RunOutcome::Success));
@@ -220,9 +220,9 @@ async fn run_now_answers_before_the_run_ends() {
 async fn run_now_refuses_a_running_job() {
     let mut rig = Rig::new();
     rig.add("report");
-    rig.app.cron_run_now("report").await.expect("run now");
+    rig.app.scheduled_run_now("report").await.expect("run now");
 
-    let refused = rig.app.cron_run_now("report").await;
+    let refused = rig.app.scheduled_run_now("report").await;
 
     assert_eq!(refused, Err("`report` is already running".to_string()));
     assert_eq!(rig.finish("report").await.len(), 1);
@@ -233,19 +233,19 @@ async fn run_now_refuses_what_it_cannot_start() {
     let mut rig = Rig::new();
     let added = rig
         .app
-        .cron_add("report", "reporter", "every 1h", "write it", true);
+        .scheduled_add("report", "reporter", "every 1h", "write it", true);
     added.expect("add the job");
-    let paused = rig.app.cron_set_enabled("report", false);
+    let paused = rig.app.scheduled_set_enabled("report", false);
     paused.expect("pause the job");
 
-    let no_agent = rig.app.cron_run_now("report").await;
-    let no_job = rig.app.cron_run_now("nope").await;
+    let no_agent = rig.app.scheduled_run_now("report").await;
+    let no_job = rig.app.scheduled_run_now("nope").await;
 
     assert_eq!(
         no_agent,
         Err("No agent named `reporter` is available in this project.".to_string())
     );
-    assert_eq!(no_job, Err("No scheduled run is named `nope`.".to_string()));
+    assert_eq!(no_job, Err("no scheduled job `nope`".to_string()));
     assert_eq!(rig.runs("report"), []);
 
     // An agent of the job's own folder will do, whatever project is open.
@@ -254,7 +254,7 @@ async fn run_now_refuses_what_it_cannot_start() {
     codemason_config::Config::invalidate_load_cache();
     let b = crate::test_temp_dir().expect("project B");
     rig.app.cwd_path = b.path().to_path_buf();
-    rig.app.cron_run_now("report").await.expect("run now");
+    rig.app.scheduled_run_now("report").await.expect("run now");
     let runs = rig.finish("report").await;
     assert_eq!(runs.len(), 1);
 }
@@ -296,29 +296,36 @@ async fn the_log_shows_how_runs_ended() {
     start("run-3", JobSource::Config, "hook", RunTrigger::Webhook);
     app.session.session_id = Some("log".to_string());
 
-    app.execute_slash_command("/cron log").await;
+    app.execute_slash_command("/scheduled log").await;
 
-    assert_eq!(app.status, "cron: log");
+    assert_eq!(app.status, "scheduled: log");
     let text = slash_support::last_message(&app);
     let rows: Vec<&str> = text.lines().filter(|line| line.contains('`')).collect();
-    assert_eq!(rows.len(), 2, "{text}");
+    assert_eq!(rows.len(), 3, "{text}");
     assert!(
-        rows[0].ends_with("| `digest` | manual | running | - |"),
+        rows[0].ends_with("| `hook` | config | webhook | running | local | - |"),
         "{text}"
     );
     assert!(
-        rows[1].ends_with(r"| `nightly` | schedule | error | a \| b failed |"),
+        rows[1].ends_with("| `digest` | app | manual | running | local | - |"),
+        "{text}"
+    );
+    assert!(
+        rows[2].ends_with(r"| `nightly` | app | schedule | error | local | a \| b failed |"),
         "{text}"
     );
 
-    app.execute_slash_command("/cron log nightly").await;
+    app.execute_slash_command("/scheduled log nightly").await;
     let text = slash_support::last_message(&app);
     assert!(
         text.contains("nightly") && !text.contains("digest"),
         "{text}"
     );
-    app.execute_slash_command("/cron log hook").await;
-    assert_eq!(app.status, "cron: log empty");
+    app.execute_slash_command("/scheduled log hook").await;
+    let text = slash_support::last_message(&app);
+    assert!(text.contains("hook") && !text.contains("nightly"), "{text}");
+    app.execute_slash_command("/scheduled log nope").await;
+    assert_eq!(app.status, "scheduled: log empty");
 }
 
 // ---------------------------------------------------------------------------
@@ -329,7 +336,10 @@ async fn the_log_shows_how_runs_ended() {
 async fn a_reset_empties_the_open_view() {
     let mut rig = Rig::new();
     rig.add("report");
-    rig.app.cron_run_now("report").await.expect("first run");
+    rig.app
+        .scheduled_run_now("report")
+        .await
+        .expect("first run");
     let session = rig.finish("report").await.remove(0).session_id;
     let session = session.expect("a session");
     rig.app.switch_to_session(&session).expect("open the view");
@@ -341,7 +351,10 @@ async fn a_reset_empties_the_open_view() {
     assert_ne!(before, [] as [String; 0]);
     let mut events = rig.app.event_bus.subscribe();
 
-    rig.app.cron_run_now("report").await.expect("second run");
+    rig.app
+        .scheduled_run_now("report")
+        .await
+        .expect("second run");
 
     // What the window does with the events until the history is reset.
     let deadline = Duration::from_secs(20);
@@ -367,7 +380,7 @@ async fn a_job_session_appears_once_with_a_clock() {
     rig.app.sidebar.visible = true;
     rig.add("report");
     for _ in 0..2 {
-        rig.app.cron_run_now("report").await.expect("run now");
+        rig.app.scheduled_run_now("report").await.expect("run now");
         rig.finish("report").await;
     }
 
@@ -379,7 +392,9 @@ async fn a_job_session_appears_once_with_a_clock() {
         .iter()
         .filter_map(|row| match row {
             SidebarRow::Session {
-                title, cron: true, ..
+                title,
+                scheduled: true,
+                ..
             } => Some(title),
             _ => None,
         })
@@ -401,7 +416,7 @@ fn card(app: &mut App, id: &str) -> (Option<MapSession>, usize) {
 async fn the_map_shows_a_running_job_as_working() {
     let mut rig = Rig::new();
     rig.add("report");
-    rig.app.cron_run_now("report").await.expect("run now");
+    rig.app.scheduled_run_now("report").await.expect("run now");
 
     let deadline = Duration::from_secs(20);
     let running = tokio::time::timeout(deadline, async {

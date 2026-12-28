@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use codemason_config::{AutomationConfig, Config, ExecutionBackendKind};
+use codemason_config::{Config, ExecutionBackendKind, ScheduledConfig};
 use codemason_storage::SessionKind;
 use codemason_types::sanitize::redact_secrets;
 use codemason_types::{RunOutcome, ScheduledRun};
@@ -551,7 +551,7 @@ async fn lost(engine: &JobEngine, run: ScheduledRun) -> FinishedRun {
 /// Writes the reply to `<run id>.md` and returns its path, or `None`, logged,
 /// when that fails.
 async fn write_output(
-    config: &AutomationConfig,
+    config: &ScheduledConfig,
     job: &Job,
     run_id: &str,
     reply: &str,
@@ -559,7 +559,7 @@ async fn write_output(
     let dir = config
         .output_dir
         .clone()
-        .unwrap_or_else(|| job.directory.join("log").join("automation"));
+        .unwrap_or_else(|| job.directory.join("log").join("scheduled"));
     let path = dir.join(format!("{run_id}.md"));
     let written = async {
         tokio::fs::create_dir_all(&dir).await?;

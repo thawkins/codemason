@@ -1104,10 +1104,6 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
         description: "Sandboxes on other systems: /sandboxes | list | stop <session> | delete <session> [--yes] | cleanup [--yes] | help",
     },
     SlashCommandDef {
-        trigger: "automation",
-        description: "Automation service: /automation [list] | runs <id> | run <id> | help",
-    },
-    SlashCommandDef {
         trigger: "clear",
         description: "Clear message history for the current session",
     },
@@ -1128,8 +1124,8 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
         description: "Manage context cache: /context refresh | /context help",
     },
     SlashCommandDef {
-        trigger: "cron",
-        description: "Schedule agent runs: /cron add <cronname> <agent> <schedule> \"<prompt>\"|remove|enable|disable|list|log|help",
+        trigger: "scheduled",
+        description: "Scheduled jobs: /scheduled [list] | add <name> <agent> <schedule> \"<prompt>\" | remove|enable|disable|detail|run <id> | log [id] | help",
     },
     SlashCommandDef {
         trigger: "compact",
@@ -1732,8 +1728,8 @@ impl RowAction {
                 let name = short_suffix(name, 40);
                 let all = match contents.jobs.len() {
                     0 => format!("{name} and all its sessions"),
-                    1 => format!("{name}, all its sessions and its 1 scheduled run"),
-                    n => format!("{name}, all its sessions and its {n} scheduled runs"),
+                    1 => format!("{name}, all its sessions and its 1 scheduled job"),
+                    n => format!("{name}, all its sessions and its {n} scheduled jobs"),
                 };
                 format!("{all} are deleted; cannot be undone. Its folder is kept")
             }
@@ -1746,8 +1742,8 @@ impl RowAction {
                 }
                 match contents.jobs.len() {
                     0 => {}
-                    1 => with.push("its 1 scheduled run".to_string()),
-                    n => with.push(format!("its {n} scheduled runs")),
+                    1 => with.push("its 1 scheduled job".to_string()),
+                    n => with.push(format!("its {n} scheduled jobs")),
                 }
                 let with = if with.is_empty() {
                     String::new()

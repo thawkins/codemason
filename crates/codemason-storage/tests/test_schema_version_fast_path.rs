@@ -348,8 +348,8 @@ fn test_a_version_30_database_gains_the_map_columns() {
 /// A version-31 database, which has the jobs created in the app but nothing of
 /// the session map, gains what the map stores and keeps its jobs and their
 /// sessions. A version-30 one, which has neither, gains both. A version-31 one of
-/// the branch that brought the map has its data, and the cron jobs in place of
-/// those of the app.
+/// the branch that brought the map has its data, and the old scheduler in place of
+/// the jobs of the app.
 #[test]
 fn test_a_version_31_database_gains_the_map_columns_and_keeps_its_jobs() {
     use codemason_storage::{AppJob, SessionKind};
@@ -409,7 +409,7 @@ fn test_a_version_31_database_gains_the_map_columns_and_keeps_its_jobs() {
                 guard
                     .execute_batch(
                         "DROP TABLE scheduled_jobs;
-                         CREATE TABLE cron_events (id TEXT PRIMARY KEY);",
+                         CREATE TABLE cron_events (id TEXT PRIMARY KEY);", // old-name-ok: a table of an old database
                     )
                     .expect("no jobs of the app yet");
             }
@@ -437,11 +437,11 @@ fn test_a_version_31_database_gains_the_map_columns_and_keeps_its_jobs() {
         let guard = storage.conn_lock_for_test().expect("lock");
         let left: i64 = guard
             .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'cron_events'",
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'cron_events'", // old-name-ok: proves that it is gone
                 [],
                 |row| row.get(0),
             )
             .expect("tables");
-        assert_eq!(left, 0, "{case}: the cron scheduler is gone");
+        assert_eq!(left, 0, "{case}: the old scheduler is gone");
     }
 }

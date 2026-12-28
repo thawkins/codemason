@@ -1813,7 +1813,7 @@ impl TeamManager {
             anyhow::anyhow!("team '{}' has no teammate '{agent_id}'", self.team_name)
         })?;
         if member.status.is_terminal() || member.status == MemberStatus::ShuttingDown {
-            anyhow::bail!("teammate {} has exited", member.name);
+            anyhow::bail!(super::teammate_exited(&member.name));
         }
         let parked = matches!(
             member.status,
@@ -1823,7 +1823,7 @@ impl TeamManager {
         drop(store);
 
         let Some(handle) = self.handles.get(agent_id) else {
-            anyhow::bail!("teammate {name} has exited");
+            anyhow::bail!(super::teammate_exited(&name));
         };
         // In the spawn window the handle exists but its loop task is not
         // recorded yet: the teammate is starting, not gone.
@@ -1833,7 +1833,7 @@ impl TeamManager {
         // A non-terminal roster row whose loop task has returned would accept
         // the turn and never run it: refuse visibly.
         if join.is_finished() {
-            anyhow::bail!("teammate {name} has exited");
+            anyhow::bail!(super::teammate_exited(&name));
         }
         if parked {
             // Same recovery as `resume_teammate`: restart polling, then move to
@@ -4069,7 +4069,7 @@ impl TeamManager {
     ///
     /// [`Self::record_progress`] used to be fed only by the TUI, which saw a
     /// teammate's work second-hand through the events it consumed. A teammate
-    /// driven by a headless server, an automation run, or a lead whose panel is
+    /// driven by a headless server, a scheduled run, or a lead whose panel is
     /// not open produced no such events at all, so its `last_progress` stayed
     /// where the spawn put it and the watchdog failed it after the no-progress
     /// window - while its agent loop was in the middle of a turn. The turn's own

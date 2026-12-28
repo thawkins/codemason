@@ -105,7 +105,7 @@ fn every_group_lists_its_entries_by_name() {
             job("nightly", "every 1d", false),
             job("weekly", "every 7d", true),
         ],
-        kept: ["the run history in /cron log"].into(),
+        kept: ["the run history in /scheduled log"].into(),
         left_days: [].into(),
     };
     let (_runtime, harness) = asking(egui::vec2(1000.0, 800.0), contents);
@@ -119,7 +119,7 @@ fn every_group_lists_its_entries_by_name() {
         ("Sessions of config jobs (1)", &["untitled 1234abcd"]),
         ("Other sessions (1)", &["helper"]),
         (
-            "Scheduled runs (2)",
+            "Scheduled jobs (2)",
             &["nightly  every 1d", "weekly  paused, every 7d"],
         ),
     ] {
@@ -127,7 +127,7 @@ fn every_group_lists_its_entries_by_name() {
     }
     assert_eq!(items(&harness, DELETED_LABEL).len(), 7);
     harness.get_by_label(DELETED_CAPTION);
-    harness.get_by_label("Kept: the project's folder and the run history in /cron log");
+    harness.get_by_label("Kept: the project's folder and the run history in /scheduled log");
     assert!(harness.query_by_label_contains("Kubernetes").is_none());
     assert!(harness.query_by_label_contains(SCROLL_HINT).is_none());
 }
@@ -242,8 +242,7 @@ fn everything(active: usize) -> ProjectContents {
         other: vec![session("helper", 0)],
         jobs: vec![job("nightly", "every 1d", false)],
         kept: [
-            "the run history in /automation runs",
-            "the run history in /cron log",
+            "the run history in /scheduled log",
             "the worktrees of its sessions",
         ]
         .into(),
@@ -337,7 +336,7 @@ fn a_large_window_shows_everything_without_scrolling() {
     assert!(harness.query_by_label_contains(SCROLL_HINT).is_none());
 }
 
-/// The second question lists the same, and names the scheduled runs.
+/// The second question lists the same, and names the scheduled jobs.
 #[test]
 fn the_list_is_below_the_second_question_too() {
     let contents = ProjectContents {
@@ -351,7 +350,7 @@ fn the_list_is_below_the_second_question_too() {
 
     let title = "Delete its 1 active session too?";
     let dialog = harness.get_by_role_and_label(Role::Dialog, title);
-    let text = "parcels, all its sessions and its 1 scheduled run are deleted; cannot be undone. \
+    let text = "parcels, all its sessions and its 1 scheduled job are deleted; cannot be undone. \
                 Its folder is kept";
     let [text, caption] = [text, DELETED_CAPTION].map(|it| dialog.get_by_label(it).rect());
     let list = dialog.get_by_role_and_label(Role::List, DELETED_LABEL);

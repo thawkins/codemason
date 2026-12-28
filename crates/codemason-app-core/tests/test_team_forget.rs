@@ -6,6 +6,7 @@
 use codemason_agent::team::{SwarmDecomposition, SwarmState, TeamStore};
 use codemason_app_core::agent_rows::{AgentTarget, AgentVerb, perform};
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -94,7 +95,7 @@ async fn test_team_forget_team_delete_closes_it_in_a_parked_view() {
     app.execute_slash_command("/team delete alpha --force")
         .await;
 
-    assert_eq!(app.status, "team deleted");
+    assert_eq!(app.status, status_text::TEAM_DELETED);
     let view = app
         .background
         .iter()
@@ -135,7 +136,7 @@ async fn test_team_forget_team_delete_leaves_another_projects_team_alone() {
     app.execute_slash_command("/team delete alpha --force")
         .await;
 
-    assert_eq!(app.status, "team deleted");
+    assert_eq!(app.status, status_text::TEAM_DELETED);
     let view = app
         .background
         .iter()

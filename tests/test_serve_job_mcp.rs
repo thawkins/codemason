@@ -24,10 +24,10 @@ const PATIENCE: Duration = Duration::from_secs(90);
 const MCP_DELAY: Duration = Duration::from_secs(3);
 
 /// Bodies of the requests to the model, oldest first.
-type ModelRequests = Arc<Mutex<Vec<Value>>>;
+pub type ModelRequests = Arc<Mutex<Vec<Value>>>;
 
 /// Starts the HTTP server for the model and the MCP server.
-fn spawn_backend() -> (String, ModelRequests) {
+pub fn spawn_backend() -> (String, ModelRequests) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let addr = listener.local_addr().expect("address");
     let requests = ModelRequests::default();
@@ -132,7 +132,7 @@ fn a_job_started_with_the_server_has_its_mcp_tools() {
     let config = json!({
         "agent": { "general": { "model": "ollama/test-model" } },
         "mcp": { "slow": { "type": "http", "url": format!("{backend}/mcp") } },
-        "automation": { "automations": [{
+        "scheduled": { "jobs": [{
             "id": "launch",
             "agent": "general",
             "prompt": "p",

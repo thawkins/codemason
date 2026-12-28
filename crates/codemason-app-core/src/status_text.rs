@@ -39,6 +39,84 @@ pub const FOLDER_MISSING: &str = "it does not exist";
 /// How every status of `/review` begins.
 pub const REVIEW_PREFIX: &str = "review: ";
 
+/// A turn is running, before its category icon is put in front.
+pub const PROCESSING: &str = "processing";
+
+/// Autopilot is on.
+pub const AUTOPILOT: &str = " autopilot";
+
+/// Autopilot stopped because its time was up.
+pub const AUTOPILOT_TIME_LIMIT: &str = "autopilot: time limit reached";
+
+/// A message was sent with no provider set up.
+pub const NO_PROVIDER: &str = "[!] No provider configured - use /provider to set up";
+
+/// The swarm was cancelled.
+pub const SWARM_CANCELLED: &str = "swarm: cancelled";
+
+/// `/swarm` was used while a swarm runs.
+pub const SWARM_ALREADY_ACTIVE: &str = "[warn] A swarm is already active - use /swarm cancel first";
+
+/// A new swarm is splitting its goal into tasks.
+pub const SWARM_DECOMPOSING: &str = "[wait] swarm: decomposing goal...";
+
+/// `/research help` ran.
+pub const RESEARCH_HELP: &str = "research: help";
+
+/// `/team help` ran.
+pub const TEAM_HELP: &str = "team: help";
+
+/// `/team status` ran.
+pub const TEAM_STATUS: &str = "team: status";
+
+/// `/team show` listed every team.
+pub const TEAM_SHOW_ALL: &str = "team: show all";
+
+/// The team was closed for this session.
+pub const TEAM_CLOSED: &str = "team closed";
+
+/// A team was deleted.
+pub const TEAM_DELETED: &str = "team deleted";
+
+/// `/team cleanup` removed the active team.
+pub const TEAM_CLEANED_UP: &str = "team cleaned up";
+
+/// `/team clear` emptied the task list.
+pub const TEAM_TASKS_CLEARED: &str = "team tasks cleared";
+
+/// No teammate has the focus any more.
+pub const TEAM_FOCUS_CLEARED: &str = "team: focus cleared";
+
+/// A `/team` command that needs a team was used without one.
+pub const NO_ACTIVE_TEAM: &str = "No active team";
+
+/// As [`NO_ACTIVE_TEAM`], for `/team tasks` and `/team clear`.
+pub const NO_TEAM_FOR_TASKS: &str = "no active team";
+
+/// `/team close` was used without a team.
+pub const NO_TEAM_TO_CLOSE: &str = "No active team to close";
+
+/// A cleanup was asked for without a team.
+pub const NO_TEAM_TO_CLEAN_UP: &str = "No active team to clean up";
+
+/// `/team create` lacks its blueprint.
+pub const TEAM_CREATE_USAGE: &str = "Usage: /team create <blueprint> [name]";
+
+/// `/team delete` lacks its name.
+pub const TEAM_DELETE_USAGE: &str = "Usage: /team delete <name> [--force]";
+
+/// `/team message` lacks its name or text.
+pub const TEAM_MESSAGE_USAGE: &str = "Usage: /team message <teammate-name> <text>";
+
+/// The part of [`team_load_failed`] that does not name the reason.
+pub const TEAM_LOAD_FAILED: &str = "Failed to load team";
+
+/// A prompt went to a teammate whose team has ended.
+pub const TEAMMATE_TEAM_ENDED: &str = "[error] this teammate's team has ended";
+
+/// The part of [`service_not_started`] that does not name the service.
+pub const SERVICE_NOT_STARTED: &str = "failed to start";
+
 /// "enabled" or "disabled".
 const fn on_off(enabled: bool) -> &'static str {
     if enabled { "enabled" } else { "disabled" }
@@ -121,4 +199,227 @@ pub fn automerge_on(label: &str, note: &str) -> String {
         "Auto-merge on for {label}: it is merged once checks are green, it has no \
          conflicts and every review thread is resolved.{note}"
     )
+}
+
+/// A hook of `tool` warned with `reason`.
+#[must_use]
+pub fn hook_warning(tool: &str, reason: &str) -> String {
+    format!("hook warning: {tool} - {reason}")
+}
+
+/// A hook flagged the result of `tool`.
+#[must_use]
+pub fn tool_flagged(tool: &str) -> String {
+    format!("[warn] {tool} flagged")
+}
+
+/// A prompt could not be sent to an agent for `reason`.
+#[must_use]
+pub fn agent_prompt_failed(reason: impl std::fmt::Display) -> String {
+    format!("[error] {reason}")
+}
+
+/// The team leader `name` is starting and takes no prompt yet.
+#[must_use]
+pub fn leader_still_starting(name: &str) -> String {
+    format!("[warn] {name} is still starting; send again in a moment")
+}
+
+/// A prompt went to the agent `name`.
+#[must_use]
+pub fn sent_to(name: &str) -> String {
+    format!("sent to {name}")
+}
+
+/// The report of the research item `name` is open.
+#[must_use]
+pub fn research_viewing(name: &str) -> String {
+    format!("research: viewing {name}")
+}
+
+/// `/research list` runs; `all` includes the archived items.
+#[must_use]
+pub fn research_listing(all: bool) -> String {
+    let archived = if all { " (including archived)" } else { "" };
+    format!("research: listing items{archived}...")
+}
+
+/// The research item `name` is being opened.
+#[must_use]
+pub fn research_opening(name: &str) -> String {
+    format!("research: opening '{name}'...")
+}
+
+/// `/research show` runs for the item `name`.
+#[must_use]
+pub fn research_showing(name: &str) -> String {
+    format!("research: showing '{name}'...")
+}
+
+/// The research item `name` is being archived.
+#[must_use]
+pub fn research_archiving(name: &str) -> String {
+    format!("research: archiving '{name}'...")
+}
+
+/// A `/spec` command failed for `reason`.
+#[must_use]
+pub fn spec_failed(reason: impl std::fmt::Display) -> String {
+    format!("spec: {reason}")
+}
+
+/// `/spec` `command` was used with missing arguments.
+#[must_use]
+pub fn spec_usage(command: &str) -> String {
+    format!("Usage: /spec {command} - try /spec help")
+}
+
+/// `id` cannot be the ID of a spec.
+#[must_use]
+pub fn spec_invalid_id(id: &str) -> String {
+    format!("spec: invalid spec ID: {id}")
+}
+
+/// Why the spec `id` cannot be used, for [`spec_failed`]: `dir` does not exist.
+#[must_use]
+pub fn spec_missing(id: &str, dir: &std::path::Path) -> String {
+    format!("spec `{id}` not found at {}", dir.display())
+}
+
+/// Why a spec cannot be used, for [`spec_failed`]: its file `path` is empty.
+#[must_use]
+pub fn spec_md_empty(path: &std::path::Path) -> String {
+    format!("SPEC.md is empty: {}", path.display())
+}
+
+/// `/spec jtbd` was refused, because the spec `id` has the file already.
+#[must_use]
+pub fn spec_jtbd_exists(id: &str) -> String {
+    format!("spec jtbd: {id} already has JTBD.md")
+}
+
+/// `/spec` was given an `agent` that does not exist.
+#[must_use]
+pub fn spec_agent_not_found(agent: &str) -> String {
+    format!("spec: agent '{agent}' not found")
+}
+
+/// `action` was refused, because a turn is running.
+#[must_use]
+pub fn spec_deferred(action: &str) -> String {
+    format!("spec: {action} deferred")
+}
+
+/// `/spec list` found `count` specs.
+#[must_use]
+pub fn specs_listed(count: impl std::fmt::Display) -> String {
+    format!("spec: {count} spec(s) listed")
+}
+
+/// Task number `task` of `total` of the spec `id` runs.
+#[must_use]
+pub fn spec_implementing(
+    id: &str,
+    task: impl std::fmt::Display,
+    total: impl std::fmt::Display,
+) -> String {
+    format!("spec: implementing {id} - task {task}/{total}")
+}
+
+/// The tasks `first` to `last` of `total` of the spec `id` run together.
+#[must_use]
+pub fn spec_implementing_parallel(
+    id: &str,
+    first: impl std::fmt::Display,
+    last: impl std::fmt::Display,
+    total: impl std::fmt::Display,
+) -> String {
+    format!("spec: implementing {id} - tasks {first}-{last}/{total} in parallel")
+}
+
+/// Every task of the spec `id` is done.
+#[must_use]
+pub fn spec_implemented(id: &str) -> String {
+    format!("spec: {id} implemented")
+}
+
+/// The tasks of the spec `id` are done, but its status could not be set.
+#[must_use]
+pub fn spec_status_update_failed(id: &str) -> String {
+    format!("spec: {id} status update failed")
+}
+
+/// The team `name` was created.
+#[must_use]
+pub fn team_created(name: &str) -> String {
+    format!("team: {name}")
+}
+
+/// `/team show` ran for the team `name`.
+#[must_use]
+pub fn team_show(name: &str) -> String {
+    format!("team: show {name}")
+}
+
+/// A team could not be read for `reason`.
+#[must_use]
+pub fn team_load_failed(reason: impl std::fmt::Display) -> String {
+    format!("{TEAM_LOAD_FAILED}: {reason}")
+}
+
+/// The team `name` was not deleted; `refusal` says why.
+#[must_use]
+pub fn team_delete_refused(name: &str, refusal: &str) -> String {
+    format!("team delete {name}: {refusal}")
+}
+
+/// `/team cleanup` was refused, because `count` teammates are active.
+#[must_use]
+pub fn team_members_active(count: usize) -> String {
+    format!("{count} teammate(s) still active - shut them down first")
+}
+
+/// `/team` has no sub-command `command`.
+#[must_use]
+pub fn team_unknown_command(command: &str) -> String {
+    format!(
+        "Unknown /team subcommand '{command}'. Usage: /team [help|status|show|create|close|delete|\
+         message|tasks|clear|cleanup|focus|approve|reject|test]"
+    )
+}
+
+/// The team has no teammate `name`.
+#[must_use]
+pub fn teammate_not_found(name: &str) -> String {
+    format!("Teammate '{name}' not found")
+}
+
+/// The teammate `name` has the focus.
+#[must_use]
+pub fn team_focused(name: &str) -> String {
+    format!("team: focused -> {name}")
+}
+
+/// `/team focus` failed for `reason`.
+#[must_use]
+pub fn team_focus_failed(reason: &str) -> String {
+    format!("team focus: {reason}")
+}
+
+/// Why the focus did not move, for [`team_focus_failed`]: no name holds `name`.
+#[must_use]
+pub fn no_teammate_matching(name: &str) -> String {
+    format!("No teammate matching '{name}'")
+}
+
+/// Why the focus did not move, for [`team_focus_failed`]: all of `names` match.
+#[must_use]
+pub fn ambiguous_teammate(names: &[&str]) -> String {
+    format!("Ambiguous: matches {}", names.join(", "))
+}
+
+/// The local service `service` did not start.
+#[must_use]
+pub fn service_not_started(service: &str) -> String {
+    format!("{service} {SERVICE_NOT_STARTED}")
 }

@@ -232,7 +232,7 @@ struct LiveRunGuard {
     name: String,
     cancel: codemason_research::RunCancel,
     /// The process-wide claim on the item, which also keeps a scheduled
-    /// update or a cron Run now out while this run holds it. Released after
+    /// update or a Run now out while this run holds it. Released after
     /// [`Drop::drop`] below, as fields drop.
     _item: codemason_research::run_claim::ItemRunClaim,
 }
@@ -620,7 +620,7 @@ impl App {
         self.append_assistant_text(
             &codemason_research::cli::ResearchCliCommand::build_help_message_for("/research"),
         );
-        self.status = "research: help".to_string();
+        self.status = crate::status_text::RESEARCH_HELP.to_string();
     }
 
     pub(crate) fn handle_research_command(&mut self, args: &str) {
@@ -978,10 +978,7 @@ impl App {
                 });
             }
             ResearchCliCommand::List { all, json } => {
-                self.status = format!(
-                    "research: listing items{}...",
-                    if all { " (including archived)" } else { "" }
-                );
+                self.status = crate::status_text::research_listing(all);
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "list", async move {
                     // Read-only: `list` scans the directories itself, so it is
@@ -1008,7 +1005,7 @@ impl App {
                 });
             }
             ResearchCliCommand::Open { name } => {
-                self.status = format!("research: opening '{name}'...");
+                self.status = crate::status_text::research_opening(&name);
                 let mgr = manager.clone();
                 let event_bus = self.event_bus.clone();
                 let askers = self.session_windows.research_askers.clone();
@@ -1065,7 +1062,7 @@ impl App {
                 });
             }
             ResearchCliCommand::Show { name, json } => {
-                self.status = format!("research: showing '{name}'...");
+                self.status = crate::status_text::research_showing(&name);
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "show", async move {
                     let item = mgr.show(&name).await.map_err(|e| e.to_string())?;
@@ -1123,7 +1120,7 @@ impl App {
                 });
             }
             ResearchCliCommand::Archive { name } => {
-                self.status = format!("research: archiving '{name}'...");
+                self.status = crate::status_text::research_archiving(&name);
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "archive", async move {
                     mgr.archive(&name).await.map_err(|e| e.to_string())?;
@@ -1971,7 +1968,7 @@ impl App {
         let event_bus = self.event_bus.clone();
         let name = name.to_string();
         let path = path.to_path_buf();
-        self.status = format!("research: opening '{name}'...");
+        self.status = crate::status_text::research_opening(&name);
         let session_id = self.session.session_id.clone().unwrap_or_default();
         let askers = self.session_windows.research_askers.clone();
         let asker = session_id.clone();
@@ -2219,7 +2216,7 @@ impl App {
     }
 
     /// Claim item `name` both in this session's [`App::research_live_runs`]
-    /// and process-wide, so a scheduled update or a cron Run now of the same
+    /// and process-wide, so a scheduled update or a Run now of the same
     /// item cannot start while it is held (and this cannot start during
     /// one).
     ///

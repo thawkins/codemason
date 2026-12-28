@@ -56,7 +56,7 @@ impl Tool for AgentCompleteTool {
          Takes exactly ONE required parameter: `summary` (string). \
          \n\n\
          SUB-AGENTS: calling this tool as your final action is MANDATORY. \
-         If you are running as a sub-agent (spawned via `new_agent`, a cron \
+         If you are running as a sub-agent (spawned via `new_agent`, a scheduled \
          run, a teammate, or a skill), EVERY run MUST end with \
          `agent_complete` - without exception, even if the work failed or \
          produced nothing. A run that ends without it looks hung to the \

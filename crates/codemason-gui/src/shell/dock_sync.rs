@@ -13,6 +13,7 @@ use codemason_app_core::sessions_sidebar_state;
 use craft_ui::docking::{Layout, PanelState};
 
 use super::Shell;
+use super::dock_view::tab_click_keys;
 use crate::dialogs;
 use crate::dock::{self, PaneId};
 use crate::panels::workflow_tab;
@@ -55,6 +56,13 @@ impl Shell {
                     if self.layout.contains(&pane) && !shown_before.contains(&pane) {
                         self.opened.insert(pane, now);
                     }
+                }
+                if shown_before.contains(&PaneId::Sessions)
+                    && self.windows.has_pane(PaneId::Sessions)
+                {
+                    // The tab beside it has come to the front, as after a click on it.
+                    self.left_tab_keys
+                        .push(tab_click_keys(&self.layout, &self.app));
                 }
                 // A pane toggled on in the focused sidebar's tab group (Alt+I,
                 // Alt+M) is now in front of it. The TUI shows both side by

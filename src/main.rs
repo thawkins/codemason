@@ -42,6 +42,7 @@ mod crash_dump;
 mod interactive_mode;
 mod panic_hook;
 mod plugins;
+mod scheduled_cli;
 mod workflow_cli;
 
 use crate::interactive_mode::{InteractiveArgs, Mode};
@@ -229,10 +230,9 @@ enum Commands {
         #[arg(long)]
         client: bool,
     },
-    /// Manage automations (the `/automation` slash-command parity surface)
-    #[command(name = "automation")]
-    Automation {
-        /// Subcommand and arguments: `list|runs <id>|run <id>|help`
+    /// List and run the jobs that run an agent on a schedule
+    Scheduled {
+        /// Subcommand and arguments: `list|run <id>|log [id]|help`
         #[arg(value_name = "ARGS", trailing_var_arg = true, num_args = 0..)]
         args: Vec<String>,
     },
@@ -360,9 +360,9 @@ enum SessionCommands {
         /// Exclude trigger rules from the archive
         #[arg(long)]
         no_triggers: bool,
-        /// Exclude cron jobs from the archive
+        /// Exclude scheduled jobs from the archive
         #[arg(long)]
-        no_cron: bool,
+        no_scheduled: bool,
         /// Exclude loop state files from the archive
         #[arg(long)]
         no_loop_state: bool,
@@ -1169,17 +1169,10 @@ async fn dispatch_command(mut cli: Cli, ctx: CommandContext<'_>) -> Result<After
             // is safe to await on the main task.
             connectors::run_cli(&args).await?;
         }
-        Some(Commands::Automation { args }) => {
-            // Automation CLI parity surface (spec `openhands` T-016; FR-018):
-            // lists automations and their run history, or runs one to its end.
-            let automation = service_config(&*ctx.config.read().await);
-            cli::handle_automation_command(
-                &args,
-                ctx.session_processor,
-                automation,
-                ctx.working_dir,
-            )
-            .await?;
+        Some(Commands::Scheduled { args }) => {
+            let scheduled = service_config(&*ctx.config.read().await);
+            scheduled_cli::run_cli(&args, ctx.session_processor, scheduled, ctx.working_dir)
+                .await?;
         }
         Some(Commands::Workflow { command }) => {
             workflow_cli::run(command, ctx.session_processor, ctx.working_dir).await?;
@@ -1350,7 +1343,7 @@ async fn run_session_command(
             id,
             output,
             no_triggers,
-            no_cron,
+            no_scheduled,
             no_loop_state,
             include_cost: _,
         } => {
@@ -1359,7 +1352,7 @@ async fn run_session_command(
                 id,
                 output,
                 no_triggers,
-                no_cron,
+                no_scheduled,
                 no_loop_state,
             )?;
         }
@@ -1534,7 +1527,7 @@ fn init_tracing(
     // Commands whose stdout is a machine-readable document or report (`openapi`
     // emits the OpenAPI JSON or the generated TypeScript client; `models` prints
     // a `provider/model` line per model that both humans and the `--wire-matrix`
-    // test parse; the parity subcommands `plugins`, `connectors`, `automation`,
+    // test parse; the parity subcommands `plugins`, `connectors`, `scheduled`,
     // `workflow`, `session`, `config`, `new`, `spec`, and `research` print a
     // report the CLI tests parse) must not have tracing log lines interleave
     // with that output. Route tracing to stderr for those commands so the stdout
@@ -1546,7 +1539,7 @@ fn init_tracing(
                 | Commands::Models { .. }
                 | Commands::Plugins { .. }
                 | Commands::Connectors { .. }
-                | Commands::Automation { .. }
+                | Commands::Scheduled { .. }
                 | Commands::Workflow { .. }
                 | Commands::New { .. }
                 | Commands::Spec { .. }
@@ -2640,7 +2633,7 @@ fn run_session_export(
     id: String,
     output: String,
     no_triggers: bool,
-    no_cron: bool,
+    no_scheduled: bool,
     no_loop_state: bool,
 ) -> Result<()> {
     use codemason_agent::session::archive::{ArchiveConfig, export_session_archive};
@@ -2648,7 +2641,7 @@ fn run_session_export(
 
     let config = ArchiveConfig {
         include_triggers: !no_triggers,
-        include_cron: !no_cron,
+        include_jobs: !no_scheduled,
         include_loop_state: !no_loop_state,
         include_cost: false,
     };
@@ -2685,7 +2678,7 @@ async fn run_session_import(storage: &Arc<Storage>, file: String) -> Result<()> 
         verify_checksums: true,
         import_triggers: false,
         activate_triggers: false,
-        activate_cron: false,
+        activate_jobs: false,
         restore_loop_state: true,
     };
 
@@ -2693,11 +2686,11 @@ async fn run_session_import(storage: &Arc<Storage>, file: String) -> Result<()> 
         Ok(result) => {
             writeln!(
                 std::io::stdout(),
-                "Imported session {} ({} messages, {} triggers, {} cron jobs, {} loop state files)",
+                "Imported session {} ({} messages, {} triggers, {} scheduled jobs, {} loop state files)",
                 result.session_id,
                 result.messages_imported,
                 result.triggers_imported,
-                result.cron_jobs_imported,
+                result.jobs_imported,
                 result.loop_state_files_restored
             )?;
         }

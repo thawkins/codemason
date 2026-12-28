@@ -311,7 +311,7 @@ impl FileDialogs {
     }
 
     /// Answer every request with `answer_with` instead of a native dialog
-    /// (tests and automation); `None` shows native dialogs again.
+    /// (for tests and scripted runs); `None` shows native dialogs again.
     ///
     /// # Arguments
     ///

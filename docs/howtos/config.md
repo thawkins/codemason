@@ -60,7 +60,7 @@ the project root `README.md` and the **Tutorial** in
    - 7.36 [`i18n`](#736-i18n)
    - 7.37 [`security_analyzer`](#737-security_analyzer)
    - 7.38 [`openai`](#738-openai)
-   - 7.39 [`automation`](#739-automation)
+   - 7.39 [`scheduled`](#739-scheduled)
    - 7.40 [`tools`](#740-tools)
    - 7.41 [`agents`](#741-agents)
    - 7.42 [`storage`](#742-storage)
@@ -185,7 +185,7 @@ spawns a subprocess with no permission prompt), `acp` (an ACP agent spawns
 verbatim, and the section controls the editor-facing server), or any provider's
 `api` block (which redirects the provider credential and prompt stream). Nor
 may it set `execution_backend` or `backends` (a remote backend receives a stored
-credential, and `"local"` would downgrade a sandbox), `automation` (unattended
+credential, and `"local"` would downgrade a sandbox), `scheduled` (unattended
 runs that can post an env var to any URL), `gitlab` (whose `instance_url`
 receives the GitLab token), `plugins` or `connectors`, the search API keys
 (`tavily_api_key`, `langsearch_api_key`, `perplexity_api_key`, `exa_api_key`,
@@ -1805,21 +1805,22 @@ JSON object (FR-011). Both paths preserve the permission checks (FR-038).
 
 ---
 
-### 7.39 `automation`
+### 7.39 `scheduled`
 
 Jobs that run an agent on a schedule or for a webhook (spec `openhands` FR-013,
-FR-014, FR-018, FR-033). Absent by default, which leaves the service inert; a
+FR-014, FR-018, FR-033). Absent by default, and then none of these jobs runs; a
 present block is on unless it sets `enabled: false`. Read from the user-global
-config only.
+config only. Jobs made in the app (`/scheduled add`) are not listed here; they use
+only `scheduler_tick_secs` and `run_history_cap`.
 
 ```jsonc
 {
-  "automation": {
+  "scheduled": {
     "enabled": true,
     "run_history_cap": 500,
     "scheduler_tick_secs": 30,
     "output_dir": null,
-    "automations": [
+    "jobs": [
       {
         "id": "on-issue",
         "name": "Issue triage",
@@ -1845,26 +1846,26 @@ config only.
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `enabled` | `bool` | `true` (only when the block is present) | Master switch: `false` switches every job off. An **absent** block leaves the service inert. |
+| `enabled` | `bool` | `true` (only when the block is present) | Master switch: `false` switches every job of the config off, and so does an **absent** block. |
 | `run_history_cap` | `usize` | `500` | Run records kept per job, skipped runs included; older ones are deleted. |
 | `scheduler_tick_secs` | `u64` | `30` | How often due jobs are looked for, in seconds. |
-| `output_dir` | `Option<PathBuf>` | `None` | Folder for the replies of successful runs (default `log/automation/` in the folder the job runs in). |
-| `automations` | `Vec<AutomationDefinition>` | `[]` | The registered automations. |
+| `output_dir` | `Option<PathBuf>` | `None` | Folder for the replies of successful runs (default `log/scheduled/` in the folder the job runs in). |
+| `jobs` | `Vec<ConfigJob>` | `[]` | The jobs. |
 
-Each automation definition:
+Each job:
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `id` | `String` | required | Unique id; also the webhook URL segment (`POST /auto/<id>`). Of two jobs with one id (upper and lower case count as the same) only the first is used. |
+| `id` | `String` | required | Unique id; also part of the webhook address (`POST /scheduled/<id>/webhook`). Of two jobs with one id (upper and lower case count as the same) only the first is used. Do not use `runs`: `/scheduled/runs/<id>` takes that address. |
 | `name` | `Option<String>` | `None` | Display name (falls back to the id). |
 | `agent` | `Option<String>` | `None` | Agent to run (falls back to `defaultAgent`). The config of the job's folder counts, if it has one. |
 | `prompt` | `String` | `""` | Prompt template; `{{payload}}` is replaced with the trigger payload. |
-| `trigger` | `AutomationTriggerKind` | required | `{ "kind": "webhook" }` or `{ "kind": "schedule", "schedule": "every 2m" }`. |
+| `trigger` | `JobTrigger` | required | `{ "kind": "webhook" }` or `{ "kind": "schedule", "schedule": "every 2m" }`. |
 | `backend` | `Option<String>` | `None` (`local`) | Execution backend of the job's agent (FR-033): a kind or the id of a `backends` entry, as for `execution_backend`. Without it the agent works on the host, also when `execution_backend` names a sandbox. Its sub-agents work where the job works. A run whose value matches nothing ends as an error, and so does one with an external ACP agent and a backend other than `local`. |
 | `directory` | `Option<PathBuf>` | `None` | Folder the job runs in: an absolute path, or `~/...` for one in your home folder. Default: the folder the app or server was started in for a scheduled run; the focused project, the shell's folder or the server's project for a run started by hand or by a webhook. |
 | `dispatch` | `Vec<DispatchTarget>` | `[]` | Third-party notifications on run completion. |
 | `enabled` | `bool` | `true` | `false` switches this job off. |
-| `webhook_secret_env` | `Option<String>` | `None` | Env var holding this automation's webhook secret. `POST /auto/<id>` needs `Authorization: Bearer <secret>` or `X-Hub-Signature-256: sha256=<HMAC-SHA256 of the body>`; without a secret every webhook is refused. |
+| `webhook_secret_env` | `Option<String>` | `None` | Env var holding this job's webhook secret. `POST /scheduled/<id>/webhook` needs `Authorization: Bearer <secret>` or `X-Hub-Signature-256: sha256=<HMAC-SHA256 of the body>`; without a secret every webhook is refused. |
 
 Each dispatch target: `kind` (`slack`/`github`/`linear`/`notion`/`webhook`),
 optional `url`, optional `token_env` (the environment variable holding the
@@ -1884,7 +1885,7 @@ What to expect from a job:
 - A one-time job (`at ...`) runs once overall. To run it again, change its schedule
   text; adding it again with the same text does nothing.
 
-See [the `/automation` page](slashcommands/automation.md) for the commands, the
+See [the `/scheduled` page](slashcommands/scheduled.md) for the commands, the
 outcomes of a run and what happens when a job is switched off.
 
 ---

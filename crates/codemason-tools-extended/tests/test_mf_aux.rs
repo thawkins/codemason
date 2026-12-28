@@ -90,16 +90,13 @@ fn test_truncate_output_multibyte_boundary_is_safe() {
 
 #[tokio::test]
 async fn test_mf_fetch_connection_refused_returns_error_output() {
-    // Bind then drop a listener to obtain a port that is almost certainly
-    // closed, so the fetch fails with a transport error (no external network).
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
+    // Nothing listens on port 1, and the system never hands it out to another
+    // test, so the fetch fails with a transport error (no external network).
     let scratch = Scratch::new("refused");
     let tool = MfFetchTool;
     let out = tool
         .execute(
-            json!({ "url": format!("http://{addr}/") }),
+            json!({ "url": "http://127.0.0.1:1/" }),
             &ctx(scratch.path()),
         )
         .await

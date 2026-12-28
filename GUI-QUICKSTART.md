@@ -1487,11 +1487,11 @@ project (`D`). Greyed items cannot run right now.
 Delete project asks first, and asks a second time when the project has active
 sessions, because they are deleted with it. The dialog lists by name everything
 that is deleted: the sessions, archived ones too, and the project's scheduled
-runs, paused ones too. `PageUp` and `PageDown` scroll a long list. If something is
+jobs, paused ones too. `PageUp` and `PageDown` scroll a long list. If something is
 added or changed while it is open, it shows the new list and asks again. Cancel at
 either question keeps everything. The last lines say what stays, such as the
 project's folder, the worktrees of its sessions, its workflow sessions and the run
-history (in `/cron log`, for config jobs in `/automation runs <id>`).
+history (in `/scheduled log`).
 
 **Files of sessions on Kubernetes are deleted too**, 7 days later unless you set
 another time. The dialog says for how many sessions. That includes files a session
@@ -1599,7 +1599,8 @@ which can be moved but not closed either; see "Session map" below.
 
 - **Drag a tab** to move a pane: next to another pane or into another pane's tab
   group. Hold `Ctrl` | `Cmd` while you let go to float it over the other panes.
-  The tabs beside **Sessions** in the left column keep their place.
+  **Sessions** and the tabs beside it in the left column keep their place.
+- **Close a floating pane** with the cross in its title bar to dock it where it was.
 - **Drag a tab out of the window** to give it a window of its own (see "Tabs in
   windows of their own", "Sessions in windows of their own" and "Workflows in windows of
   their own" below).
@@ -1627,10 +1628,10 @@ The panes and their shortcuts:
 
 ### Tabs in windows of their own
 
-`Session map`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can each have a
-window of their own, for example on a second monitor. (`Transcript` and `Workflow` stay in
-the main window and open windows for sessions and workflows; see the next two sections.)
-There are three ways to open one:
+`Session map`, `Diff`, `Sessions`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can
+each have a window of their own, for example on a second monitor. (`Transcript` and
+`Workflow` stay in the main window and open windows for sessions and workflows; see the
+next two sections.) There are three ways to open one:
 
 - **Drag the tab** out of the codemason window. When
   `Let go to open in its own window` appears, let go. On Windows and on Linux with X11
@@ -1656,6 +1657,9 @@ What is different in such a window:
   dimmed and say where the answer is wanted, such as
   `Waiting for an answer in the main window`. A permission request does not dim them,
   and no key you press there answers it.
+- In the window of `Sessions` the keys work as in the sidebar. A session that you open
+  there comes up in the main window. `Alt+S` brings the window to the front and does not
+  hide the list.
 - Hiding the sessions sidebar does not close the windows. Closing the main window
   closes them all.
 - You can minimize the main window and go on working in the others. A window that you
@@ -1665,7 +1669,6 @@ What is different in such a window:
 If a tab cannot be dragged out, use its menu or the command palette:
 
 - A maximized window on a single screen leaves no place to let go.
-- While the sessions sidebar floats, the tabs beside it cannot be dragged out.
 - The top edge of the left column's tabs belongs to the whole group, which stays where
   it is. Drag a tab by its name.
 
@@ -1807,7 +1810,7 @@ you look at something else.
   runs, the session is working.
 - **Workflow approvals.** When a workflow run waits for your approval, the card of its
   session says `needs you: approval`, also after a restart.
-- **Jobs** made with `/cron` have a card for their session. It works while the job runs,
+- **Jobs** made with `/scheduled` have a card for their session. It works while the job runs,
   also when you have not opened the session.
 - **Look around:** drag to move the map, zoom with `Ctrl` | `Cmd` and the wheel, and press `Fit` to
   see all of it. Rest the pointer on a loop or a spec run for its details.

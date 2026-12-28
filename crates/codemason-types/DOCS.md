@@ -1,7 +1,7 @@
 # codemason-types
 
 Shared cross-crate types for codemason: IDs, events, messages, LLM primitives,
-permissions, activity-log schema, cron, thinking, triggers, sanitisation,
+permissions, activity-log schema, schedules, thinking, triggers, sanitisation,
 and startup instrumentation. This is the lowest-level shared crate and
 depends on no other `codemason-*` workspace crates.
 
@@ -29,7 +29,6 @@ Dev-dependencies: tokio (full), serial_test, tempfile.
 ### Modules
 
 - **activity** — Activity-log event schema: immutable, self-describing execution facts (model messages, tool calls, results, permissions, checkpoints, terminations).
-- **cron** — The schedule grammar of scheduled jobs: types and parsers.
 - **error** — Structured error enum (`CodemasonError`) for all core operations.
 - **event** — Event streaming infrastructure: `EventBus` (Tokio broadcast) and `Event` lifecycle enum.
 - **html** — HTML tag-stripping helper (`strip_tags`).
@@ -41,6 +40,7 @@ Dev-dependencies: tokio (full), serial_test, tempfile.
 - **provider_auth** — `ProviderAuthSource`: the one-method read access to stored provider API keys that `codemason-llm` depends on instead of `codemason-storage` (`Storage` implements it).
 - **resource** — Process resource limits: bounded concurrency semaphores for child-process spawning and tool execution.
 - **sanitize** — Secret redaction utilities (pattern-based and exact-match registry).
+- **schedule** — The schedule grammar of scheduled jobs: types and parsers.
 - **startup** — Startup timing instrumentation (`StartupTimings`).
 - **strutil** — UTF-8-safe string truncation utilities.
 - **thinking** — Provider-agnostic thinking/reasoning configuration types.
@@ -58,8 +58,8 @@ Dev-dependencies: tokio (full), serial_test, tempfile.
 - **Principal** (enum) — Who made a permission decision (Operator, Policy).
 - **RunStatus** (enum) — Lifecycle state of a run.
 - **TerminationReason** (enum) — Why a run terminated.
-- **CronForm** (enum) — The three schedule forms (OneShot, RepeatFrom, RepeatNow).
-- **CronSchedule** (struct) — A schedule capturing one of the three forms.
+- **ScheduleForm** (enum) — The three schedule forms (OneShot, RepeatFrom, RepeatNow).
+- **Schedule** (struct) — A schedule capturing one of the three forms.
 - **ParsedSchedule** (struct) / **ScheduleParseError** (enum) — Schedule parsing.
 - **parse_duration** (fn) / **DurationParseError** (enum) — Duration parsing.
 - **parse_schedule** (fn) — Parse a schedule expression.

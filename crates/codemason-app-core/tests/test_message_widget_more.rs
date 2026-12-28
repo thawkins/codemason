@@ -3,7 +3,7 @@
 //! `test_widgets_and_events_extra.rs` covers the widget rendering arms and a
 //! subset of the `tool_input_summary` / `tool_result_summary` match arms. This
 //! file fills the remaining summary arms (git / gitlab / github / lsp / codeindex
-//! / spec / team / cron / memory) and the message-widget render branches those
+//! / spec / team / scheduled / memory) and the message-widget render branches those
 //! tests leave untouched (multiedit per-file stats, agent_complete summary,
 //! wait_agents task table, error without detail, red-marker continuation lines,
 //! thinking-placeholder edges, and the `Widget` impl).
@@ -795,12 +795,12 @@ fn result_summary_misc_arms() {
         "nothing to forget"
     );
     assert_eq!(
-        result_summary("cron_add", json!({"id": "nightly"}), json!({})),
+        result_summary("scheduled_add", json!({"id": "nightly"}), json!({})),
         "`nightly` scheduled"
     );
     assert_eq!(
         result_summary(
-            "cron_remove",
+            "scheduled_remove",
             json!({"removed": true, "id": "nightly"}),
             json!({})
         ),
@@ -808,19 +808,19 @@ fn result_summary_misc_arms() {
     );
     assert_eq!(
         result_summary(
-            "cron_remove",
+            "scheduled_remove",
             json!({"removed": false, "id": "nightly"}),
             json!({})
         ),
         "`nightly` not found"
     );
     assert_eq!(
-        result_summary("cron_list", json!({"count": 3}), json!({})),
-        "3 events listed"
+        result_summary("scheduled_list", json!({"count": 3}), json!({})),
+        "3 jobs listed"
     );
     assert_eq!(
         result_summary(
-            "cron_enable",
+            "scheduled_enable",
             json!({"enabled": true, "id": "nightly"}),
             json!({})
         ),
@@ -828,7 +828,7 @@ fn result_summary_misc_arms() {
     );
     assert_eq!(
         result_summary(
-            "cron_disable",
+            "scheduled_disable",
             json!({"enabled": false, "id": "nightly"}),
             json!({})
         ),
@@ -1117,26 +1117,26 @@ fn input_summary_misc_arms() {
     );
     assert_eq!(
         tool_input_summary(
-            "cron_add",
+            "scheduled_add",
             &json!({"id": "nightly", "schedule": "every 1h"}),
             cwd
         ),
         "add `nightly` every 1h"
     );
     assert_eq!(
-        tool_input_summary("cron_remove", &json!({"id": "nightly"}), cwd),
+        tool_input_summary("scheduled_remove", &json!({"id": "nightly"}), cwd),
         "remove `nightly`"
     );
     assert_eq!(
-        tool_input_summary("cron_list", &json!({}), cwd),
-        "list events"
+        tool_input_summary("scheduled_list", &json!({}), cwd),
+        "list jobs"
     );
     assert_eq!(
-        tool_input_summary("cron_enable", &json!({"id": "nightly"}), cwd),
+        tool_input_summary("scheduled_enable", &json!({"id": "nightly"}), cwd),
         "enable `nightly`"
     );
     assert_eq!(
-        tool_input_summary("cron_disable", &json!({"id": "nightly"}), cwd),
+        tool_input_summary("scheduled_disable", &json!({"id": "nightly"}), cwd),
         "disable `nightly`"
     );
     assert_eq!(

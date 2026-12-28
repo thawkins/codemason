@@ -1,8 +1,12 @@
 //! Tests for `test_teams_tui.rs`
 
 use codemason_agent::event::Event;
-use codemason_agent::team::{MemberStatus, Task, TaskStatus, TeamConfig, TeamMember, TeamStore};
+use codemason_agent::team::{
+    MemberStatus, Task, TaskStatus, TeamConfig, TeamMember, TeamStore, cleanup_refusal,
+    validate_team_name,
+};
 use codemason_app_core::app::{LogLevel, OutputViewTarget};
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -24,7 +28,7 @@ async fn test_team_status_no_active_team() {
 
     app.execute_slash_command("/team status").await;
 
-    assert_eq!(app.status, "team: status");
+    assert_eq!(app.status, status_text::TEAM_STATUS);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("No active team"),
@@ -52,7 +56,7 @@ async fn test_team_status_with_active_team() {
 
     app.execute_slash_command("/team").await;
 
-    assert_eq!(app.status, "team: status");
+    assert_eq!(app.status, status_text::TEAM_STATUS);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(text.contains("code-review"), "should name the team: {text}");
     assert!(
@@ -74,7 +78,7 @@ async fn test_team_status_no_args_defaults_to_status() {
     // Without args, `/team` should behave like `/team status`
     app.execute_slash_command("/team").await;
 
-    assert_eq!(app.status, "team: status");
+    assert_eq!(app.status, status_text::TEAM_STATUS);
 }
 
 // -- /team create -------------------------------------------------------------
@@ -86,8 +90,9 @@ async fn test_team_create_no_name_shows_usage() {
 
     app.execute_slash_command("/team create").await;
 
-    assert!(
-        app.status.contains("Usage"),
+    assert_eq!(
+        app.status,
+        status_text::TEAM_CREATE_USAGE,
         "should show usage hint: {}",
         app.status
     );
@@ -113,7 +118,7 @@ async fn test_team_show_no_name_lists_all_registered_teams() {
 
     let _ = std::env::set_current_dir(original_dir);
 
-    assert_eq!(app.status, "team: show all");
+    assert_eq!(app.status, status_text::TEAM_SHOW_ALL);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("Registered teams"),
@@ -200,7 +205,7 @@ async fn test_team_show_loads_named_team_details() {
 
     let _ = std::env::set_current_dir(original_dir);
 
-    assert_eq!(app.status, "team: show show-team");
+    assert_eq!(app.status, status_text::team_show("show-team"));
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("Team: show-team"),
@@ -233,7 +238,7 @@ async fn test_teams_alias_show_loads_named_team_details() {
 
     let _ = std::env::set_current_dir(original_dir);
 
-    assert_eq!(app.status, "team: show alias-team");
+    assert_eq!(app.status, status_text::team_show("alias-team"));
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("Team: alias-team"),
@@ -258,7 +263,7 @@ async fn test_teams_alias_show_no_name_lists_all_registered_teams() {
 
     let _ = std::env::set_current_dir(original_dir);
 
-    assert_eq!(app.status, "team: show all");
+    assert_eq!(app.status, status_text::TEAM_SHOW_ALL);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("alias-all-a"),
@@ -275,7 +280,7 @@ async fn test_team_help_shows_command_reference() {
 
     app.execute_slash_command("/team help").await;
 
-    assert_eq!(app.status, "team: help");
+    assert_eq!(app.status, status_text::TEAM_HELP);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(text.contains("/team status"), "should list status: {text}");
     assert!(
@@ -305,7 +310,7 @@ async fn test_teams_alias_help_shows_command_reference() {
 
     app.execute_slash_command("/teams help").await;
 
-    assert_eq!(app.status, "team: help");
+    assert_eq!(app.status, status_text::TEAM_HELP);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("/team cleanup"),
@@ -324,7 +329,7 @@ async fn test_team_help_creates_session_when_missing() {
         app.session.session_id.is_some(),
         "help should create a session"
     );
-    assert_eq!(app.status, "team: help");
+    assert_eq!(app.status, status_text::TEAM_HELP);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("/team status"),
@@ -341,7 +346,7 @@ async fn test_team_close_no_active_team() {
 
     app.execute_slash_command("/team close").await;
 
-    assert_eq!(app.status, "No active team to close");
+    assert_eq!(app.status, status_text::NO_TEAM_TO_CLOSE);
 }
 
 #[tokio::test]
@@ -365,7 +370,7 @@ async fn test_team_close_clears_active_team_state() {
         "members should be cleared"
     );
     assert!(!app.show_teams, "teams panel should be hidden");
-    assert_eq!(app.status, "team closed");
+    assert_eq!(app.status, status_text::TEAM_CLOSED);
 }
 
 // -- /team delete -------------------------------------------------------------
@@ -377,8 +382,9 @@ async fn test_team_delete_no_name_shows_usage() {
 
     app.execute_slash_command("/team delete").await;
 
-    assert!(
-        app.status.contains("Usage"),
+    assert_eq!(
+        app.status,
+        status_text::TEAM_DELETE_USAGE,
         "should show usage hint: {}",
         app.status
     );
@@ -414,7 +420,7 @@ async fn test_team_delete_removes_existing_team() {
         app.status,
         team_path.display()
     );
-    assert_eq!(app.status, "team deleted");
+    assert_eq!(app.status, status_text::TEAM_DELETED);
 }
 
 #[tokio::test]
@@ -457,7 +463,7 @@ async fn test_team_delete_active_team_clears_session_state() {
         "members should be cleared"
     );
     assert!(!app.show_teams, "teams panel should be hidden");
-    assert_eq!(app.status, "team deleted");
+    assert_eq!(app.status, status_text::TEAM_DELETED);
 }
 
 #[tokio::test]
@@ -487,8 +493,13 @@ async fn test_team_delete_active_team_blocked_when_teammates_working() {
 
     let _ = std::env::set_current_dir(original_dir);
 
-    assert!(
-        app.status.contains("still live"),
+    assert_eq!(
+        app.status,
+        status_text::team_delete_refused(
+            &team_name,
+            &cleanup_refusal(&team_name, [("worker", MemberStatus::Working)])
+                .expect("a live member refuses")
+        ),
         "should refuse delete while active: {}",
         app.status
     );
@@ -533,8 +544,9 @@ async fn test_team_create_sets_active_team() {
         !app.session_processor.team_managers.all().is_empty(),
         "TeamManager should be initialised after /team create"
     );
-    assert!(
-        app.status.contains("my-test-team"),
+    assert_eq!(
+        app.status,
+        status_text::team_created("my-test-team"),
         "status should mention team name: {}",
         app.status
     );
@@ -556,7 +568,7 @@ async fn test_team_tasks_no_active_team() {
 
     app.execute_slash_command("/team tasks").await;
 
-    assert_eq!(app.status, "no active team");
+    assert_eq!(app.status, status_text::NO_TEAM_FOR_TASKS);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("No active team"),
@@ -625,7 +637,7 @@ async fn test_team_clear_no_active_team() {
 
     app.execute_slash_command("/team clear").await;
 
-    assert_eq!(app.status, "no active team");
+    assert_eq!(app.status, status_text::NO_TEAM_FOR_TASKS);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("No active team"),
@@ -664,7 +676,7 @@ async fn test_team_clear_removes_tasks_for_active_team() {
         !tasks_path.exists(),
         "tasks.json should be removed after clear"
     );
-    assert_eq!(app.status, "team tasks cleared");
+    assert_eq!(app.status, status_text::TEAM_TASKS_CLEARED);
 }
 
 // -- /team message -------------------------------------------------------------
@@ -676,7 +688,7 @@ async fn test_team_message_no_active_team() {
 
     app.execute_slash_command("/team message alice hello").await;
 
-    assert_eq!(app.status, "No active team");
+    assert_eq!(app.status, status_text::NO_ACTIVE_TEAM);
 }
 
 #[tokio::test]
@@ -687,8 +699,9 @@ async fn test_team_message_unknown_teammate() {
 
     app.execute_slash_command("/team message ghost hello").await;
 
-    assert!(
-        app.status.contains("ghost") && app.status.contains("not found"),
+    assert_eq!(
+        app.status,
+        status_text::teammate_not_found("ghost"),
         "should report unknown teammate: {}",
         app.status
     );
@@ -701,8 +714,9 @@ async fn test_team_message_missing_text_shows_usage() {
 
     app.execute_slash_command("/team message").await;
 
-    assert!(
-        app.status.contains("Usage"),
+    assert_eq!(
+        app.status,
+        status_text::TEAM_MESSAGE_USAGE,
         "should show usage: {}",
         app.status
     );
@@ -717,8 +731,9 @@ async fn test_team_cleanup_no_active_team() {
 
     app.execute_slash_command("/team cleanup").await;
 
-    assert!(
-        app.status.contains("No active team"),
+    assert_eq!(
+        app.status,
+        status_text::NO_TEAM_TO_CLEAN_UP,
         "should warn when no team active: {}",
         app.status
     );
@@ -743,7 +758,7 @@ async fn test_team_cleanup_clears_state() {
         "team_members should be cleared"
     );
     assert!(!app.show_teams, "show_teams should be disabled");
-    assert_eq!(app.status, "team cleaned up");
+    assert_eq!(app.status, status_text::TEAM_CLEANED_UP);
 }
 
 #[tokio::test]
@@ -760,8 +775,9 @@ async fn test_team_cleanup_blocked_when_teammates_active() {
     app.execute_slash_command("/team cleanup").await;
 
     // Should refuse because a teammate is still working, naming it (FR-032).
-    assert!(
-        app.status.contains("worker") || app.status.contains("still active"),
+    assert_eq!(
+        app.status,
+        status_text::team_members_active(1),
         "should block cleanup when teammates active: {}",
         app.status
     );
@@ -780,8 +796,9 @@ async fn test_team_unknown_subcommand_shows_error() {
 
     app.execute_slash_command("/team frobnicate").await;
 
-    assert!(
-        app.status.contains("Unknown /team subcommand") || app.status.contains("frobnicate"),
+    assert_eq!(
+        app.status,
+        status_text::team_unknown_command("frobnicate"),
         "should report unknown subcommand: {}",
         app.status
     );
@@ -1353,7 +1370,7 @@ async fn test_team_focus_cycle_down_from_unfocused_opens_first_member() {
         teammate_name, "writer",
         "the output view must target the newly focused teammate"
     );
-    assert_eq!(app.status, "team: focused -> writer");
+    assert_eq!(app.status, status_text::team_focused("writer"));
 }
 
 #[tokio::test]
@@ -1383,7 +1400,7 @@ async fn test_team_focus_cycle_moves_through_members_in_order() {
             .map(|(_, id)| id.as_str()),
         Some("tm-002")
     );
-    assert_eq!(app.status, "team: focused -> tester");
+    assert_eq!(app.status, status_text::team_focused("tester"));
 
     app.cycle_focused_teammate(false);
     assert_eq!(
@@ -1428,7 +1445,7 @@ async fn test_team_focus_cycle_past_ends_clears_focus_and_output_view() {
         app.output_view.is_none(),
         "cycling past the last member must close the output view with the focus (FR-046)"
     );
-    assert_eq!(app.status, "team: focus cleared");
+    assert_eq!(app.status, status_text::TEAM_FOCUS_CLEARED);
 
     // Up with no focus lands on the last member...
     app.cycle_focused_teammate(false);
@@ -1453,7 +1470,7 @@ async fn test_team_focus_cycle_past_ends_clears_focus_and_output_view() {
     app.cycle_focused_teammate(false);
     assert!(app.session.focused_teammate.is_none());
     assert!(app.output_view.is_none());
-    assert_eq!(app.status, "team: focus cleared");
+    assert_eq!(app.status, status_text::TEAM_FOCUS_CLEARED);
 }
 
 #[tokio::test]
@@ -1490,8 +1507,11 @@ async fn test_team_create_slash_rejects_traversal_names() {
         app.execute_slash_command(&format!("/team create bp1 {name}"))
             .await;
 
-        assert!(
-            app.status.contains("invalid team name"),
+        assert_eq!(
+            app.status,
+            validate_team_name(name)
+                .expect_err("an invalid name")
+                .to_string(),
             "name {name:?} must be refused at the TUI boundary, got: {}",
             app.status
         );
@@ -1533,8 +1553,11 @@ async fn test_team_delete_slash_rejects_traversal_names() {
         app.execute_slash_command(&format!("/team delete {name}"))
             .await;
 
-        assert!(
-            app.status.contains("invalid team name"),
+        assert_eq!(
+            app.status,
+            validate_team_name(name)
+                .expect_err("an invalid name")
+                .to_string(),
             "delete of {name:?} must be refused, got: {}",
             app.status
         );
@@ -1647,8 +1670,14 @@ async fn test_team_delete_refuses_persisted_live_member_without_force() {
 
     let _ = std::env::set_current_dir(original_dir);
 
-    assert!(
-        app.status.contains("still live"),
+    // FR-032: the refusal names the live member with its status word.
+    assert_eq!(
+        app.status,
+        status_text::team_delete_refused(
+            &team_name,
+            &cleanup_refusal(&team_name, [("worker", MemberStatus::Working)])
+                .expect("a live member refuses")
+        ),
         "a persisted live member must refuse the delete: {}",
         app.status
     );
@@ -1656,8 +1685,6 @@ async fn test_team_delete_refuses_persisted_live_member_without_force() {
         path.exists(),
         "a refused delete must leave the team on disk"
     );
-    // FR-032: the refusal names the live member with its status word.
-    assert!(app.status.contains("worker [working]"), "{}", app.status);
 }
 
 #[tokio::test]
@@ -1688,7 +1715,7 @@ async fn test_team_delete_force_removes_a_live_roster_and_says_so() {
         "the explicit --force must remove the team (status: {})",
         app.status
     );
-    assert_eq!(app.status, "team deleted");
+    assert_eq!(app.status, status_text::TEAM_DELETED);
     // FR-032: the confirmation says what it overrode.
     let text = app.session.messages.last().unwrap().text_content();
     assert!(text.contains("1 live teammate(s) forced"), "{text}");
@@ -1722,7 +1749,7 @@ async fn test_team_delete_accepts_the_force_flag_before_the_name() {
         "the flag-first form must delete (status: {})",
         app.status
     );
-    assert_eq!(app.status, "team deleted");
+    assert_eq!(app.status, status_text::TEAM_DELETED);
 }
 
 #[tokio::test]
@@ -1767,7 +1794,7 @@ async fn test_team_delete_of_a_parked_roster_needs_the_explicit_force() {
         !path.exists(),
         "the confirmed delete must remove the parked team"
     );
-    assert_eq!(app.status, "team deleted");
+    assert_eq!(app.status, status_text::TEAM_DELETED);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         !text.contains("teammate(s) forced"),
@@ -1804,7 +1831,7 @@ async fn test_team_delete_removes_a_parked_team_without_a_second_step() {
         !path.exists(),
         "the explicit --force removes the parked team in one step"
     );
-    assert_eq!(app.status, "team deleted");
+    assert_eq!(app.status, status_text::TEAM_DELETED);
 
     // Repeating it is an honest failure naming the missing team, not a silent
     // success over some other directory.
@@ -1814,7 +1841,7 @@ async fn test_team_delete_removes_a_parked_team_without_a_second_step() {
     let _ = std::env::set_current_dir(original_dir);
 
     assert!(
-        app.status.starts_with("Failed to") || app.status.contains("not found"),
+        app.status.starts_with(status_text::TEAM_LOAD_FAILED),
         "a repeat delete must report the missing team: {}",
         app.status
     );
@@ -1889,8 +1916,13 @@ async fn test_team_delete_active_team_live_member_needs_force_and_confirmation()
     // Without --force the FR-022 refusal fires.
     app.execute_slash_command(&format!("/team delete {team_name}"))
         .await;
-    assert!(
-        app.status.contains("still live"),
+    assert_eq!(
+        app.status,
+        status_text::team_delete_refused(
+            &team_name,
+            &cleanup_refusal(&team_name, [("worker", MemberStatus::Spawning)])
+                .expect("a live member refuses")
+        ),
         "the active team must refuse while a member is live: {}",
         app.status
     );
@@ -1913,5 +1945,5 @@ async fn test_team_delete_active_team_live_member_needs_force_and_confirmation()
         app.session.team_members.is_empty(),
         "members should be cleared"
     );
-    assert_eq!(app.status, "team deleted");
+    assert_eq!(app.status, status_text::TEAM_DELETED);
 }

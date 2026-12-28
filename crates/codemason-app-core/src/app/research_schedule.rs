@@ -1,7 +1,7 @@
 //! Scheduled research updates with change alerts (`/research schedule`).
 //!
 //! A research schedule is an ordinary job of the app ([`crate::app::scheduled`],
-//! the Cron dialog), so the schedule grammar, pausing, Run now and the history
+//! the dialog of scheduled jobs), so the schedule grammar, pausing, Run now and the history
 //! all come from there. What marks it as research is the reserved agent name
 //! [`RESEARCH_AGENT`]: the job's prompt is the command it runs,
 //! `/research update <name>`, optionally followed by [`NOTIFY_ALWAYS_FLAG`].
@@ -46,6 +46,7 @@ use codemason_research::{
     AgeSpan, AgeUnit, ResearchIo, ResearchItem, ResearchManager, ResearchName, ResearchRunRequest,
     RunCancel,
 };
+use codemason_types::JobSource;
 use serde::{Deserialize, Serialize};
 
 use super::research_menu::{read_frontmatter_block, report_path};
@@ -66,11 +67,11 @@ pub const RESEARCH_ALERT_PREFIX: &str = "\u{1}research-alert:";
 /// # Returns
 /// `research-<name>`.
 #[must_use]
-pub fn research_cron_id(name: &str) -> String {
+pub fn research_job_id(name: &str) -> String {
     format!("research-{name}")
 }
 
-/// The cron prompt of a research schedule.
+/// The job prompt of a research schedule.
 ///
 /// # Arguments
 /// * `name` - the research item name.
@@ -79,7 +80,7 @@ pub fn research_cron_id(name: &str) -> String {
 /// # Returns
 /// `/research update <name>`, with [`NOTIFY_ALWAYS_FLAG`] when asked for.
 #[must_use]
-pub fn research_cron_prompt(name: &str, notify_always: bool) -> String {
+pub fn research_job_prompt(name: &str, notify_always: bool) -> String {
     if notify_always {
         format!("/research update {name} {NOTIFY_ALWAYS_FLAG}")
     } else {
@@ -92,9 +93,9 @@ pub fn research_cron_prompt(name: &str, notify_always: bool) -> String {
 ///
 /// # Returns
 /// `(name, notify_always)`, or `None` when the prompt is not a
-/// [`research_cron_prompt`].
+/// [`research_job_prompt`].
 #[must_use]
-pub fn parse_research_cron_prompt(prompt: &str) -> Option<(String, bool)> {
+pub fn parse_research_job_prompt(prompt: &str) -> Option<(String, bool)> {
     let mut words = prompt.split_whitespace();
     if words.next()? != "/research" || words.next()? != "update" {
         return None;
@@ -112,21 +113,26 @@ pub fn parse_research_cron_prompt(prompt: &str) -> Option<(String, bool)> {
     Some((name, notify_always))
 }
 
-/// The cadences the Schedule dialog offers, as `(label, cron schedule)`.
+/// Names the app job `id` also when a config job has the same id.
+fn app_key(id: &str) -> String {
+    format!("{}:{id}", JobSource::App)
+}
+
+/// The cadences the Schedule dialog offers, as `(label, schedule)`.
 pub const CADENCES: [(&str, &str); 3] = [
     ("Daily", "every 1d"),
     ("Weekly", "every 7d"),
     ("Monthly", "every 30d"),
 ];
 
-/// Turn a cadence word (`daily`, `weekly`, `monthly`) into its cron schedule;
-/// any other text is taken as a cron schedule expression as it is.
+/// Turn a cadence word (`daily`, `weekly`, `monthly`) into its schedule;
+/// any other text is taken as a schedule expression as it is.
 ///
 /// # Arguments
 /// * `cadence` - the word or expression.
 ///
 /// # Returns
-/// The schedule expression for `cron_add`.
+/// The schedule expression for `App::scheduled_add`.
 #[must_use]
 pub fn schedule_for(cadence: &str) -> String {
     let trimmed = cadence.trim();
@@ -137,8 +143,8 @@ pub fn schedule_for(cadence: &str) -> String {
 }
 
 /// When the custom schedule `expr` would first run, for the Schedule form's
-/// live preview: the same parser `cron_add` uses, so a schedule the preview
-/// accepts is one the scheduler takes.
+/// live preview: the same parser `App::scheduled_add` uses, so a schedule the
+/// preview accepts is one the scheduler takes.
 ///
 /// # Arguments
 /// * `expr` - a schedule expression (`every 12h`, `from <ISO-8601> every 7d`).
@@ -706,12 +712,12 @@ async fn newest_report(root: &Path, name: &ResearchName) -> Result<String, Strin
 impl crate::app::App {
     /// Schedule `name` to be re-run, as `/research schedule` does.
     ///
-    /// The schedule is a job named [`research_cron_id`] owned by
+    /// The schedule is a job named [`research_job_id`] owned by
     /// [`RESEARCH_AGENT`]; an existing schedule of the item is replaced.
     ///
     /// # Arguments
     /// * `name` - the research item name.
-    /// * `cadence` - `daily`, `weekly`, `monthly` or a cron schedule.
+    /// * `cadence` - `daily`, `weekly`, `monthly` or a schedule expression.
     /// * `notify_always` - alert after every run, not only on change.
     ///
     /// # Returns
@@ -736,15 +742,15 @@ impl crate::app::App {
         // must leave the item scheduled as it was.
         let schedule = schedule_for(cadence);
         schedule_preview(&schedule).map_err(|e| format!("`{schedule}` is not a schedule: {e}"))?;
-        let id = research_cron_id(name);
+        let id = research_job_id(name);
         if self.has_own_schedule(name)? {
-            self.cron_delete(&id)?;
+            self.scheduled_delete(&app_key(&id))?;
         }
-        let line = self.cron_add(
+        let line = self.scheduled_add(
             &id,
             RESEARCH_AGENT,
             &schedule,
-            &research_cron_prompt(name, notify_always),
+            &research_job_prompt(name, notify_always),
             true,
         )?;
         self.status = format!("research: scheduled '{name}'");
@@ -756,7 +762,7 @@ impl crate::app::App {
     ///
     /// # Arguments
     /// * `name` - the research item name.
-    /// * `cadence` - `daily`, `weekly`, `monthly` or a cron schedule.
+    /// * `cadence` - `daily`, `weekly`, `monthly` or a schedule expression.
     #[must_use]
     pub fn research_span_warning(&self, name: &str, cadence: &str) -> Option<String> {
         let name = ResearchName::try_new(name).ok()?;
@@ -773,8 +779,10 @@ impl crate::app::App {
     /// A message when the item has no schedule, the schedule is that of another
     /// project, or the delete fails.
     pub fn research_unschedule(&mut self, name: &str) -> Result<String, String> {
-        self.has_own_schedule(name)?;
-        let line = self.cron_delete(&research_cron_id(name))?;
+        if !self.has_own_schedule(name)? {
+            return Err(format!("research/{name} is not scheduled"));
+        }
+        let line = self.scheduled_delete(&app_key(&research_job_id(name)))?;
         self.status = format!("research: unscheduled '{name}'");
         Ok(line)
     }
@@ -785,8 +793,8 @@ impl crate::app::App {
     /// A message naming the folder of the other project when that one has an
     /// item of this name scheduled, or the message of the database.
     fn has_own_schedule(&self, name: &str) -> Result<bool, String> {
-        let job = self.storage.app_job(&research_cron_id(name));
-        match job.map_err(|e| format!("failed to read the scheduled runs: {e}"))? {
+        let job = self.storage.app_job(&research_job_id(name));
+        match job.map_err(|e| format!("failed to read the scheduled jobs: {e}"))? {
             Some(job) if same_folder(Path::new(&job.directory), &self.cwd_path) => Ok(true),
             Some(job) => Err(format!(
                 "research/{name} is already scheduled by {}",
@@ -801,7 +809,7 @@ impl crate::app::App {
     ///
     /// # Returns
     /// `(name, due summary)` for each research schedule, the summary as the
-    /// Cron dialog words it (`next 2026-01-02 10:00 +01:00 (in 5h)`).
+    /// dialog of scheduled jobs words it (`next 2026-01-02 10:00 +01:00 (in 5h)`).
     #[must_use]
     pub fn research_schedules(&self) -> Vec<(String, String)> {
         let now = chrono::Utc::now();
@@ -813,8 +821,8 @@ impl crate::app::App {
             .filter(|job| job.agent == RESEARCH_AGENT)
             .filter(|job| same_folder(Path::new(&job.directory), &self.cwd_path))
             .filter_map(|job| {
-                let (name, _) = parse_research_cron_prompt(&job.prompt)?;
-                Some((name, crate::cron_panel::due_summary(&job, now, zone)))
+                let (name, _) = parse_research_job_prompt(&job.prompt)?;
+                Some((name, crate::scheduled_panel::due_summary(&job, now, zone)))
             })
             .collect()
     }

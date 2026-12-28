@@ -149,8 +149,6 @@ mod test_autofix_panel;
 mod test_autofix_panel_read;
 #[path = "test_autofix_review_wiring.rs"]
 mod test_autofix_review_wiring;
-#[path = "test_automation_command.rs"]
-mod test_automation_command;
 #[path = "test_autopilot_alt_o.rs"]
 mod test_autopilot_alt_o;
 #[path = "test_azure_resource_flow.rs"]
@@ -235,10 +233,6 @@ mod test_context_panel_t009;
 mod test_context_panel_t013;
 #[path = "test_context_panel_t015.rs"]
 mod test_context_panel_t015;
-#[path = "test_cron_add_positional.rs"]
-mod test_cron_add_positional;
-#[path = "test_cron_panel.rs"]
-mod test_cron_panel;
 #[path = "test_cut_off_one_shot.rs"]
 mod test_cut_off_one_shot;
 #[path = "test_db_command.rs"]
@@ -597,6 +591,12 @@ mod test_router_setup;
 mod test_row_action_confirm;
 #[path = "test_run_cost_banner.rs"]
 mod test_run_cost_banner;
+#[path = "test_scheduled_add_positional.rs"]
+mod test_scheduled_add_positional;
+#[path = "test_scheduled_command.rs"]
+mod test_scheduled_command;
+#[path = "test_scheduled_panel.rs"]
+mod test_scheduled_panel;
 #[path = "test_scrolling.rs"]
 mod test_scrolling;
 #[path = "test_search_field_caret.rs"]

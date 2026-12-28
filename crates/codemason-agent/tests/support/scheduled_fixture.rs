@@ -27,9 +27,7 @@ use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_agent::task::AgentManager;
 use codemason_agent::tool;
-use codemason_config::{
-    AutomationConfig, AutomationDefinition, AutomationTriggerKind, Capabilities, Config, Cost,
-};
+use codemason_config::{Capabilities, Config, ConfigJob, Cost, JobTrigger, ScheduledConfig};
 use futures::stream;
 use tokio::sync::Semaphore;
 
@@ -64,7 +62,7 @@ pub struct Script {
 impl Script {
     pub fn replying() -> Self {
         Self {
-            reply: "automation done".to_string(),
+            reply: "scheduled work done".to_string(),
             finish: LlmFinishReason::Stop,
             gate: None,
             two_steps: false,
@@ -269,6 +267,7 @@ pub fn process(
             stale: Duration::from_millis(400),
             poll: Duration::from_millis(10),
             mcp_wait: Duration::from_secs(20),
+            folder_backend: Duration::from_secs(3),
         },
     );
     Process {
@@ -288,13 +287,13 @@ pub async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     panic!("timed out waiting until {what}");
 }
 
-pub fn definition(id: &str) -> AutomationDefinition {
-    AutomationDefinition {
+pub fn definition(id: &str) -> ConfigJob {
+    ConfigJob {
         id: id.to_string(),
         name: None,
         agent: None,
         prompt: "run {{payload}}".to_string(),
-        trigger: AutomationTriggerKind::Webhook,
+        trigger: JobTrigger::Webhook,
         backend: None,
         dispatch: Vec::new(),
         enabled: true,
@@ -303,9 +302,9 @@ pub fn definition(id: &str) -> AutomationDefinition {
     }
 }
 
-pub fn config_with(definitions: Vec<AutomationDefinition>) -> AutomationConfig {
-    AutomationConfig {
-        automations: definitions,
-        ..AutomationConfig::default()
+pub fn config_with(definitions: Vec<ConfigJob>) -> ScheduledConfig {
+    ScheduledConfig {
+        jobs: definitions,
+        ..ScheduledConfig::default()
     }
 }

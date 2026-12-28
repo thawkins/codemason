@@ -23,7 +23,7 @@ fn test_archive_manifest_serialization() {
         created_at: Utc::now().to_rfc3339(),
         message_count: 10,
         trigger_count: 2,
-        cron_job_count: 1,
+        job_count: 1,
         loop_state_count: 0,
         files,
         sensitivity_warning: "Warning".to_string(),
@@ -65,7 +65,7 @@ fn test_sha256_file_content() {
 fn test_archive_config_defaults() {
     let config = ArchiveConfig::default();
     assert!(config.include_triggers);
-    assert!(config.include_cron);
+    assert!(config.include_jobs);
     assert!(config.include_loop_state);
     assert!(!config.include_cost);
 }
@@ -74,7 +74,7 @@ fn test_archive_config_defaults() {
 fn test_import_config_defaults() {
     let config = ImportConfig::default();
     assert!(!config.activate_triggers);
-    assert!(!config.activate_cron);
+    assert!(!config.activate_jobs);
     assert!(config.restore_loop_state);
     assert!(config.verify_checksums);
     assert!(!config.import_triggers);

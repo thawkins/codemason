@@ -21,7 +21,7 @@ use codemason_agent::session::processor::SessionProcessor;
 use codemason_research::RunCancel;
 use codemason_research::run_claim::ItemRunClaim;
 
-use super::research_schedule::{ScheduleDeps, parse_research_cron_prompt, run_scheduled_update};
+use super::research_schedule::{ScheduleDeps, parse_research_job_prompt, run_scheduled_update};
 
 /// Runs the research updates of one process.
 pub struct ResearchUpdates {
@@ -57,7 +57,7 @@ impl JobHandler for ResearchUpdates {
     }
 
     fn prepare(&self, job: &Job) -> Result<HandlerRun, String> {
-        let Some((name, notify_always)) = parse_research_cron_prompt(&job.prompt) else {
+        let Some((name, notify_always)) = parse_research_job_prompt(&job.prompt) else {
             return Err(format!(
                 "`{}` is not a research schedule prompt (expected `/research update <name>`)",
                 job.prompt

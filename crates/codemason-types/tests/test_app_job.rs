@@ -2,7 +2,7 @@
 //! read again.
 
 use chrono::{DateTime, TimeDelta, Utc};
-use codemason_types::{AppJob, CronForm};
+use codemason_types::{AppJob, ScheduleForm};
 
 fn now() -> DateTime<Utc> {
     DateTime::from_timestamp(1_800_000_000, 0).unwrap()
@@ -25,7 +25,7 @@ fn a_clock_time_keeps_its_day() {
     let job = job("at 5pm");
     assert_eq!(job.schedule, "at 5pm");
     let parsed = job.parsed_schedule().unwrap();
-    assert_eq!(parsed.form, CronForm::OneShot);
+    assert_eq!(parsed.form, ScheduleForm::OneShot);
     assert_eq!(parsed.start_at, Some(job.next_due));
 }
 
@@ -36,7 +36,7 @@ fn a_repeating_job_keeps_its_start() {
     // Reading the text on a later day would give another 5pm.
     job.created_at = now() + TimeDelta::days(3);
     let parsed = job.parsed_schedule().unwrap();
-    assert_eq!(parsed.form, CronForm::RepeatFrom);
+    assert_eq!(parsed.form, ScheduleForm::RepeatFrom);
     assert_eq!(parsed.start_at, Some(first));
     assert_eq!(parsed.duration_secs, Some(3600));
 }

@@ -276,7 +276,7 @@ impl ToolDispatchPipeline {
         }
 
         // Stage 7: interactive-tool block for sub-agent runs. A sub-agent has no
-        // attached user (background, cron, server, forked skill), so an
+        // attached user (background, scheduled, server, forked skill), so an
         // interactive tool would block the run for ever.
         if ctx.agent_is_subagent && crate::session::permissions::is_interactive_tool(&tc.name) {
             let reason = format!(

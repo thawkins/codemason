@@ -196,7 +196,7 @@ impl App {
             }
             // Deliberately unguarded: the reset is applied to whichever view holds
             // the session (focused or background) and is a no-op when none does,
-            // and the session need not be this window's - a cron session's history
+            // and the session need not be this window's - a job session's history
             // is cleared on the scheduler's thread, which is why it arrives as an
             // event at all. It is published before the run's own events, so the
             // turn draws into the emptied transcript.
@@ -857,7 +857,7 @@ impl App {
                 self.session.shell_cwd = Some(cwd.clone());
             }
             Event::UserInput { ref session_id, .. } if self.is_current_session(session_id) => {
-                self.set_status_working("processing");
+                self.set_status_working(crate::status_text::PROCESSING);
             }
             // -- Structured-memory cache invalidation -----------------------
             // Memory tools modify the SQLite store directly, so the memory
@@ -1020,7 +1020,7 @@ impl App {
         let md = markdown.to_string();
         let p = path.to_path_buf();
         let n = name.to_string();
-        self.status = format!("research: viewing {n}");
+        self.status = crate::status_text::research_viewing(&n);
         self.open_research_view(n, p, md);
     }
 
@@ -1567,7 +1567,7 @@ impl App {
         let is_primary = self.is_current_session(session_id);
         if is_primary {
             self.update_tool_call_status(call_id, error.is_none(), error.as_deref(), duration_ms);
-            self.set_status_working("processing");
+            self.set_status_working(crate::status_text::PROCESSING);
         }
         let step_tag = self
             .tool_step_map
@@ -1672,7 +1672,7 @@ impl App {
             self.session.last_task_completed_at = None;
         }
         self.session.agent_halted = false;
-        self.set_status_working("processing");
+        self.set_status_working(crate::status_text::PROCESSING);
         self.push_log_no_agent(
             LogLevel::Info,
             format!("response started ({})", short_id(message_id)),
@@ -1850,7 +1850,7 @@ impl App {
                 self.session.autopilot_enabled = false;
                 self.session.autopilot_started_at = None;
                 self.session.autopilot_pending_continue = None;
-                self.status = "autopilot: time limit reached".to_string();
+                self.status = crate::status_text::AUTOPILOT_TIME_LIMIT.to_string();
                 self.append_assistant_text(" **Autopilot stopped** - time limit reached.");
                 self.push_log_no_agent(LogLevel::Warn, "autopilot stopped: time limit".to_string());
             } else if cut_off == Some(CutOff::ContextWindow) {
@@ -1874,7 +1874,7 @@ impl App {
                 self.session.autopilot_pending_continue = Some(
                                 "Continue working on the task. When fully done, call agent_complete with a summary.".to_string()
                             );
-                self.status = " autopilot".to_string();
+                self.status = crate::status_text::AUTOPILOT.to_string();
             }
         }
 
@@ -2633,7 +2633,7 @@ impl App {
         // omit the "[warn]" prefix so that `arm_status_expiry()` will
         // auto-clear the toast after the standard grace period.
         let short_reason = codemason_types::strutil::truncate_bytes(stderr, 80);
-        self.status = format!("hook warning: {} - {}", tool, short_reason);
+        self.status = crate::status_text::hook_warning(tool, &short_reason);
         self.arm_status_expiry();
         self.push_log_no_agent(
             LogLevel::Warn,
@@ -2643,7 +2643,7 @@ impl App {
 
     /// Handle [`Event::ToolResultFlagged`] for the focused session.
     fn on_tool_result_flagged(&mut self, tool: &str, hook_command: &str, reason: &str) {
-        self.status = format!("[warn] {} flagged", tool);
+        self.status = crate::status_text::tool_flagged(tool);
         self.push_log_no_agent(
             LogLevel::Error,
             format!(
@@ -3480,7 +3480,7 @@ impl App {
         self.push_log_no_agent(LogLevel::Error, summary.clone());
         if self.is_current_session(session_id) {
             self.append_assistant_text(&summary);
-            self.status = format!("{} failed to start", service);
+            self.status = crate::status_text::service_not_started(service);
         }
     }
 
@@ -4099,7 +4099,7 @@ impl App {
             None => {
                 self.session.focused_teammate = None;
                 self.output_view = None;
-                self.status = "team: focus cleared".to_string();
+                self.status = crate::status_text::TEAM_FOCUS_CLEARED.to_string();
             }
         }
     }
@@ -4131,7 +4131,7 @@ impl App {
             m.name.clone(),
             m.session_id.clone(),
         );
-        self.status = format!("team: focused -> {}", m.name);
+        self.status = crate::status_text::team_focused(&m.name);
     }
 
     /// Drop the manager of `team_name` after it was closed, deleted or
@@ -4257,7 +4257,7 @@ impl App {
             .cloned()
             .collect();
         match matches.len() {
-            0 => Err(format!("No teammate matching '{name}'")),
+            0 => Err(crate::status_text::no_teammate_matching(name)),
             1 => {
                 let agent_id = matches[0].agent_id.clone();
                 self.focus_teammate_by_id(&agent_id);
@@ -4265,7 +4265,7 @@ impl App {
             }
             _ => {
                 let names: Vec<_> = matches.iter().map(|m| m.name.as_str()).collect();
-                Err(format!("Ambiguous: matches {}", names.join(", ")))
+                Err(crate::status_text::ambiguous_teammate(&names))
             }
         }
     }
@@ -4314,14 +4314,14 @@ impl App {
                     }
                 },
                 Err(e) => {
-                    self.status = format!("Failed to load team: {e}");
+                    self.status = crate::status_text::team_load_failed(e);
                 }
             },
             (None, _) => {
-                self.status = "No active team".to_string();
+                self.status = crate::status_text::NO_ACTIVE_TEAM.to_string();
             }
             (Some(_), None) => {
-                self.status = format!("Teammate '{teammate_name}' not found");
+                self.status = crate::status_text::teammate_not_found(teammate_name);
             }
         }
     }
@@ -5127,9 +5127,9 @@ impl App {
         self.session.cancel_flag = Some(flag.clone());
         self.session.is_processing = true;
         self.status = if last > rank {
-            format!("spec: implementing {spec_id} - tasks {rank}-{last}/{total} in parallel")
+            crate::status_text::spec_implementing_parallel(&spec_id, rank, last, total)
         } else {
-            format!("spec: implementing {spec_id} - task {rank}/{total}")
+            crate::status_text::spec_implementing(&spec_id, rank, total)
         };
 
         // Exactly one error: a second one would end the turn that the queue has
@@ -5421,7 +5421,7 @@ impl App {
         let (outcome, status_line) = match transition_result {
             Some(Ok(())) => (
                 SpecOutcome::Implemented,
-                format!("spec: {} implemented", state.spec_id),
+                crate::status_text::spec_implemented(&state.spec_id),
             ),
             Some(Err(e)) => {
                 self.push_log_no_agent(
@@ -5434,7 +5434,7 @@ impl App {
                          `implemented`: {e} (SPEC.md still says `{}`)",
                         prior_status.as_str()
                     )),
-                    format!("spec: {} status update failed", state.spec_id),
+                    crate::status_text::spec_status_update_failed(&state.spec_id),
                 )
             }
             None => (

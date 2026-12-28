@@ -21,7 +21,7 @@ const REPORT: &str = "From: /tools\n\nTools (5 total):\n\n\
     | read | sent | internal | Read a file |\n\
     | git_status | pinned | internal | Git status |\n\
     | webfetch | loaded | internal | Fetch a URL |\n\
-    | cron_add | deferred | internal | Schedule a run |\n\
+    | scheduled_add | deferred | internal | Schedule a run |\n\
     | gitlab_list_issues | not sent | internal | List issues |\n";
 
 #[test]
@@ -68,7 +68,7 @@ fn test_gui_draws_tool_list_statuses_in_their_status_colours() {
     );
     assert_ne!(warning, error, "deferred is a distinct, non-error colour");
     assert_eq!(
-        colour_of("cron_add"),
+        colour_of("scheduled_add"),
         warning,
         "a deferred tool is drawn in the warning colour"
     );

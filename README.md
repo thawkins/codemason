@@ -43,7 +43,7 @@ command line, as an HTTP server and inside your editor.
   fails or a reviewer comments.
 - **Research** - compares products, tracks topics and writes sourced reports.
 - **Extensible** - MCP servers, Claude and Codex plugins, connectors, skills,
-  custom agents and scheduled automations.
+  custom agents and scheduled jobs.
 
 ## Screenshots
 

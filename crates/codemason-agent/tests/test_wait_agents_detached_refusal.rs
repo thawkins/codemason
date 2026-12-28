@@ -4,7 +4,7 @@
 //!
 //! A detached task - `new_agent` with `background: true, detached: true` - is
 //! deliberately excluded from `list_agents` and from this tool's wait set: it
-//! belongs to a fire-and-forget consumer (`/spawn`, future cron paths), its
+//! belongs to a fire-and-forget consumer (`/spawn`, a future scheduled path), its
 //! completion is never injected into the session, and nothing will ever notify
 //! a waiter. A wait on such an id therefore cannot settle. Before this change
 //! the id fell through the settled-set scan and the caller was told there were

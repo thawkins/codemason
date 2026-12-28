@@ -7,10 +7,6 @@ minutes and 6 short model calls.
 **Pass rule for every test:** a job that is meant for a container or a server never
 runs its command on this computer.
 
-The names here (`cdmn automation`, the `automation` block) are those of today. Part 3
-of the [scheduled jobs design](../superpowers/specs/2026-12-23-scheduled-jobs-design.md)
-renames them to `scheduled`; change the commands then.
-
 ## 1. Before you start
 
 - Podman and a working model provider in Codemason are needed. Where `docker` is
@@ -45,8 +41,8 @@ renames them to `scheduled`; change the commands then.
        { "id": "trial-badimage", "kind": "podman", "image": "localhost/no-such-image:none" },
        { "id": "trial-server", "kind": "remote", "url": "http://127.0.0.1:9177", "api_key": "trial-only-key" }
      ],
-     "automation": {
-       "automations": [
+     "scheduled": {
+       "jobs": [
          { "id": "box", "trigger": { "kind": "webhook" }, "backend": "trial-box",
            "prompt": "Run exactly this with Bash and show its full output: grep ^NAME= /etc/os-release; pwd; echo made-by-trial > proof.txt; ls" },
          { "id": "badimage", "trigger": { "kind": "webhook" }, "backend": "trial-badimage",
@@ -71,10 +67,10 @@ renames them to `scheduled`; change the commands then.
 
    Do not use `--config` instead: a run does not read `backends` from that file.
 
-5. Check the list. It must show five jobs and `service on`:
+5. Check the list. It must show five jobs whose state is `on`:
 
    ```bash
-   $CDMN --log-level error automation list
+   $CDMN --log-level error scheduled list
    ```
 
 The jobs have a webhook trigger, so none starts on its own.
@@ -84,7 +80,7 @@ The jobs have a webhook trigger, so none starts on its own.
 ### C1. The job works in the container
 
 ```bash
-$CDMN --yes --log-level error automation run box; echo "exit $?"
+$CDMN --yes --log-level error scheduled run box; echo "exit $?"
 ```
 
 Expect `NAME="Alpine Linux"`, the folder `/projects`, `proof.txt` in the list and
@@ -101,7 +97,7 @@ Expect "No such file" for `proof.txt`, and one running container with the Alpine
 ### C3. An image that does not exist
 
 ```bash
-$CDMN --yes --log-level error automation run badimage; echo "exit $?"
+$CDMN --yes --log-level error scheduled run badimage; echo "exit $?"
 ```
 
 Expect a message that the container could not start. The name of your own system must
@@ -111,7 +107,7 @@ failed is safe too, but `exit 0` for it is worth reporting.
 ### C4. A backend name with a typo
 
 ```bash
-$CDMN --yes --log-level error automation run typo; echo "exit $?"
+$CDMN --yes --log-level error scheduled run typo; echo "exit $?"
 ```
 
 Expect at once, without a model call: ``backend `trial-bxo` is not local, docker,
@@ -122,14 +118,14 @@ podman, remote, kubernetes or the id of a usable `backends` entry``, and `exit 1
 1. Kill the program while its job is still working:
 
    ```bash
-   timeout -s KILL 30 $CDMN --yes --log-level error automation run slow
+   timeout -s KILL 30 $CDMN --yes --log-level error scheduled run slow
    ```
 
 2. Look at the history. Expect `running`, below a warning that the previous session
    was killed:
 
    ```bash
-   $CDMN --log-level error automation runs slow
+   $CDMN --log-level error scheduled log slow
    ```
 
 3. Start the server of step 1 in section 4 and wait two minutes. Repeat the command
@@ -152,7 +148,7 @@ there, so the reply shows where the command ran.
 2. In the first terminal, run the job:
 
    ```bash
-   $CDMN --yes --log-level error automation run remote; echo "exit $?"
+   $CDMN --yes --log-level error scheduled run remote; echo "exit $?"
    ```
 
 Expect `side=server` and `exit 0`. An empty `side=` means that the command ran on the
@@ -190,7 +186,7 @@ at 'http://127.0.0.1:9177'` and `exit 1`.
 ### R5. A folder the server does not allow
 
 ```bash
-(mkdir -p ~/codemason-trial-other && cd ~/codemason-trial-other && $CDMN --yes --log-level error automation run remote; echo "exit $?")
+(mkdir -p ~/codemason-trial-other && cd ~/codemason-trial-other && $CDMN --yes --log-level error scheduled run remote; echo "exit $?")
 ```
 
 Expect `HTTP 400`, `invalid directory` and `exit 1`.
@@ -244,4 +240,4 @@ Build tested: ____________ Date: ____________
 | R5 folder not allowed | | |
 
 For a test that failed, keep the output of
-`$CDMN --log-level error automation runs <job>`.
+`$CDMN --log-level error scheduled log <job>`.

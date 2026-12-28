@@ -372,7 +372,7 @@ fn the_runs_of_a_source_are_listed_newest_first() {
     }
     let ids = |limit| -> Vec<String> {
         storage
-            .list_runs_of_source(JobSource::App, limit)
+            .list_recent_runs(Some(JobSource::App), limit)
             .unwrap()
             .into_iter()
             .map(|run| run.id)
@@ -380,6 +380,30 @@ fn the_runs_of_a_source_are_listed_newest_first() {
     };
     assert_eq!(ids(10), ["new", "old"]);
     assert_eq!(ids(1), ["new"]);
+}
+
+#[test]
+fn the_last_start_is_of_that_job_and_not_a_skipped_one() {
+    let storage = with_job("every 1h");
+    let last = |source| storage.last_scheduled_start(source, "tides").expect("read");
+    assert_eq!(last(JobSource::App), None);
+    for (id, seconds, directory, outcome) in [
+        ("newest", 200, "/elsewhere", RunOutcome::Success),
+        ("older", 100, "/work", RunOutcome::Error),
+        ("skipped", 300, "/work", RunOutcome::Skipped),
+    ] {
+        let run = ScheduledRun {
+            started_at: at(seconds),
+            ended_at: Some(at(seconds)),
+            outcome: Some(outcome),
+            directory: directory.to_string(),
+            ..run(id, RunTrigger::Schedule)
+        };
+        let recorded = storage.start_scheduled_run(&run, owner("a"));
+        assert!(recorded.expect("record a run"));
+    }
+    assert_eq!(last(JobSource::App), Some(at(200)));
+    assert_eq!(last(JobSource::Config), None, "another job of that id");
 }
 
 #[test]

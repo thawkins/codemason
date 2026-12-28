@@ -29,8 +29,9 @@ use super::support::{self, windows::FakeWindows};
 
 /// The panes that can have a window, with the actions that give them one. The
 /// Workflow tab stays, and what it shows gets one: [`Rig::tear_off_workflow`].
-pub const PANES: [(PaneId, &str); 7] = [
+pub const PANES: [(PaneId, &str); 8] = [
     (PaneId::Diff, "window.diff"),
+    (PaneId::Sessions, "window.sessions"),
     (PaneId::Context, "window.context"),
     (PaneId::Autofix, "window.autofix"),
     (PaneId::Log, "window.log"),

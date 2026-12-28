@@ -12,6 +12,8 @@ use std::sync::MutexGuard;
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::LogLevel;
+use codemason_app_core::status_text;
+use codemason_specs::SpecCommand;
 
 // -- App construction helpers (mirrors test_slash_commands.rs) --------------
 
@@ -93,14 +95,10 @@ async fn test_spec_jtbd_no_args_shows_usage() {
     app.execute_slash_command("/spec jtbd").await;
 
     // Usage-error subcommand -> status reports the usage hint.
-    assert!(
-        app.status.contains("Usage") && app.status.contains("jtbd"),
+    assert_eq!(
+        app.status,
+        status_text::spec_usage("jtbd"),
         "status should report jtbd usage: {}",
-        app.status
-    );
-    assert!(
-        app.status.contains("spec help"),
-        "status should suggest /spec help: {}",
         app.status
     );
     assert!(
@@ -119,8 +117,9 @@ async fn test_spec_jtbd_invalid_spec_id_rejected() {
     // `bad!id` contains `!` which is invalid per SpecId::new.
     app.execute_slash_command("/spec jtbd bad!id").await;
 
-    assert!(
-        app.status.contains("invalid spec ID"),
+    assert_eq!(
+        app.status,
+        status_text::spec_invalid_id("bad!id"),
         "status should report invalid spec ID: {}",
         app.status
     );
@@ -154,8 +153,12 @@ async fn test_spec_jtbd_unknown_spec_not_found() {
     app.execute_slash_command("/spec jtbd nonexistent-spec")
         .await;
 
-    assert!(
-        app.status.contains("not found"),
+    assert_eq!(
+        app.status,
+        status_text::spec_failed(status_text::spec_missing(
+            "nonexistent-spec",
+            &app.cwd_path.join("specs").join("nonexistent-spec")
+        )),
         "status should report spec not found: {}",
         app.status
     );
@@ -189,8 +192,11 @@ async fn test_spec_jtbd_empty_spec_md_rejected() {
 
     app.execute_slash_command("/spec jtbd emptyspec").await;
 
-    assert!(
-        app.status.contains("empty"),
+    assert_eq!(
+        app.status,
+        status_text::spec_failed(status_text::spec_md_empty(
+            &app.cwd_path.join("specs").join("emptyspec").join("SPEC.md")
+        )),
         "status should report empty SPEC.md: {}",
         app.status
     );
@@ -217,8 +223,9 @@ async fn test_spec_jtbd_guard_refuses_existing_without_force() {
     app.execute_slash_command("/spec jtbd myspec").await;
 
     // Guard status: "spec jtbd: <id> already has JTBD.md"
-    assert!(
-        app.status.contains("already has JTBD.md"),
+    assert_eq!(
+        app.status,
+        status_text::spec_jtbd_exists("myspec"),
         "status should indicate existing JTBD.md: {}",
         app.status
     );
@@ -264,8 +271,9 @@ async fn test_spec_jtbd_force_bypasses_guard() {
     app.execute_slash_command("/spec jtbd myspec --force").await;
 
     // FR-011: status should match build_jtbd_status pattern
-    assert!(
-        app.status.contains("spec jtbd") && app.status.contains("myspec"),
+    assert_eq!(
+        app.status,
+        SpecCommand::build_jtbd_status("myspec"),
         "status should indicate jtbd generation for myspec: {}",
         app.status
     );
@@ -291,8 +299,9 @@ async fn test_spec_jtbd_starts_generation() {
     app.execute_slash_command("/spec jtbd validspec").await;
 
     // FR-011: status parity - should be a "spec jtbd: ..." status string
-    assert!(
-        app.status.contains("spec jtbd") && app.status.contains("validspec"),
+    assert_eq!(
+        app.status,
+        SpecCommand::build_jtbd_status("validspec"),
         "status should indicate jtbd generation: {}",
         app.status
     );
@@ -340,8 +349,9 @@ async fn test_spec_jtbd_unknown_agent_rejected() {
     app.execute_slash_command("/spec jtbd validspec --agent nonexistent-agent")
         .await;
 
-    assert!(
-        app.status.contains("agent") && app.status.contains("not found"),
+    assert_eq!(
+        app.status,
+        status_text::spec_agent_not_found("nonexistent-agent"),
         "status should report agent not found: {}",
         app.status
     );
@@ -377,8 +387,9 @@ async fn test_spec_jtbd_valid_agent_override_starts() {
     app.execute_slash_command("/spec jtbd validspec --agent general")
         .await;
 
-    assert!(
-        app.status.contains("spec jtbd") && app.status.contains("validspec"),
+    assert_eq!(
+        app.status,
+        SpecCommand::build_jtbd_status("validspec"),
         "status should indicate jtbd generation: {}",
         app.status
     );

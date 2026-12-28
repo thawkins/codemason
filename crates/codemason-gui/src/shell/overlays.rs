@@ -40,8 +40,8 @@ impl Shell {
             if let Some(choice) = dialogs::cleanup::show(ctx, palette) {
                 self.run_cleanup(ctx, choice);
             }
-            if let Some(request) = dialogs::cron::show(ctx, &self.app, palette) {
-                self.run_cron_request(ctx, request);
+            if let Some(request) = dialogs::scheduled::show(ctx, &self.app, palette) {
+                self.run_scheduled_request(ctx, request);
             }
             dialogs::websearch::show(ctx, &mut self.app, palette);
             dialogs::dirs::show(ctx, &mut self.app, palette);

@@ -30,7 +30,7 @@ and server-sent events so any frontend can drive the agent.
 
 ### Modules
 
-- **routes** — Router construction, shared `AppState`, bearer-token auth middleware, and the REST handlers. Submodules: `automation`, `memory`, `openai`, `openapi`, `research`.
+- **routes** — Router construction, shared `AppState`, bearer-token auth middleware, and the REST handlers. Submodules: `memory`, `openai`, `openapi`, `research`, `scheduled`.
 - **sse** — Server-sent event encoding for real-time session updates.
 
 ### Crate-root items
@@ -47,7 +47,7 @@ and server-sent events so any frontend can drive the agent.
 - **redact_config_secrets** (fn) / **REDACTED** (const) — Secret redaction for `GET /config`.
 - **internal_error_response** (fn) — Build a sanitised 500 response.
 
-REST endpoints (all except `/health`, `/openapi.json` and the automation webhook require the bearer token):
+REST endpoints (all except `/health`, `/openapi.json` and the webhook of a scheduled job require the bearer token):
 
 - **Sessions** — `GET|POST /sessions`, `GET|DELETE /sessions/{id}`, `GET|POST /sessions/{id}/messages`, `POST /sessions/{id}/abort`, `POST /sessions/{id}/permission/{req_id}`.
 - **Tasks** — `GET|POST /sessions/{id}/tasks`, `GET|DELETE /sessions/{id}/tasks/{tid}`. A task has `report_status`: `complete`, `continued` (cut off, then completed) or `truncated` (`result` is only a part).
@@ -55,7 +55,7 @@ REST endpoints (all except `/health`, `/openapi.json` and the automation webhook
 - **Events** — `GET /events` (SSE).
 - **Memory** (`/memory`) — `GET /search`, `POST /store`, `DELETE /{id}`, `GET /visualisation` (+ `/graph`, `/tags`, `/heatmap`).
 - **Research** (`/research`) — `GET|POST /`, `GET|PUT|DELETE /{name}`, `GET /{name}/events`.
-- **Automation** — `GET /automation`, `GET /automation/runs/{id}`, `POST /automation/{id}/run` (`409` while a run of the job is live in the same folder), `POST /auto/{id}` (webhook). Both `POST` routes answer `202` with `run_id`, `job_id`, `trigger` and `backend`.
+- **Scheduled jobs** (of the config only) — `GET /scheduled`, `GET /scheduled/runs/{id}`, `POST /scheduled/{id}/run` (`409` while a run of the job is live in the same folder), `POST /scheduled/{id}/webhook` (public, with the secret of the job). Both `POST` routes answer `200` with `run_id`, `job_id`, `trigger` and `backend`.
 - **OpenAI-compatible** — `GET /v1/models`, `POST /v1/chat/completions`.
 - **Orchestrator** — `POST /orchestrator/start`, `GET /orchestrator/jobs/{id}`.
 - **Meta** — `GET /health`, `GET /openapi.json`.

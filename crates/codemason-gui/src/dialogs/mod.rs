@@ -46,7 +46,6 @@ pub mod code_index;
 pub mod command_confirm;
 pub mod confirm;
 pub mod context_menu;
-pub mod cron;
 pub mod diff_view;
 pub mod dirs;
 pub mod image_view;
@@ -80,6 +79,7 @@ pub mod review_it;
 pub mod reviews;
 pub mod router;
 pub mod sandboxes;
+pub mod scheduled;
 pub mod session_menu;
 pub mod shortcuts;
 pub mod spec_coverage;
@@ -581,10 +581,10 @@ impl Front {
 }
 
 /// [`active`] for the window being drawn: the menu of the session list is only in
-/// the main one.
+/// the one with that list.
 fn active_here(ctx: &egui::Context, app: &App) -> Option<ActiveDialog> {
-    let is_main = ctx.viewport_id() == egui::ViewportId::ROOT;
-    active(app).filter(|it| is_main || *it != ActiveDialog::SessionMenu)
+    let has_list = ctx.viewport_id() == session_menu::home(ctx);
+    active(app).filter(|it| has_list || *it != ActiveDialog::SessionMenu)
 }
 
 /// Draw the active dialog ([`active`]), if any.
