@@ -89,7 +89,14 @@ async fn quiet_once(run: &mut Run, mut is_done: impl FnMut(&Run, bool) -> bool) 
                 hangs |= ended && matches!(event, Event::TextDelta { .. });
                 run.app.handle_event(event).await;
             }
-            Err(_) if done => return,
+            Err(_) if done => {
+                // The pass can start a turn, and then this is not the end.
+                poll(run).await;
+                if is_done(run, hangs) {
+                    return;
+                }
+                continue;
+            }
             Err(_) => assert!(
                 tokio::time::Instant::now() < deadline,
                 "not done: hangs: {hangs}, Stop: {}, sent {:?}, queued {:?}",
@@ -628,8 +635,7 @@ async fn runs_alone_after(fault: Fault, entry: &str) -> Vec<String> {
     let paused = messages
         .filter(|m| m.text_content().contains("Paused"))
         .count();
-    let failed = matches!(fault, Fault::Client | Fault::Remote | Fault::Acp);
-    if paused != usize::from(!failed && !stopped) {
+    if paused != usize::from(!stopped) {
         wrong.push(format!("says {paused} times that it is paused"));
     }
     // The user presses Stop.

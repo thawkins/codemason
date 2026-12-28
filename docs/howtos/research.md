@@ -891,7 +891,7 @@ the model emits them out of order or unnumbered.
 
 If the reply of the model is cut off, the command fails and does not write
 `CONCEPTS.md`; one that exists stays. The part that came is kept in
-`research/<name>/CONCEPTS.partial.md`.
+`research/<name>/CONCEPTS.partial.md`, until a later run writes a complete list.
 
 ### 4.8 `/research search <query>`
 

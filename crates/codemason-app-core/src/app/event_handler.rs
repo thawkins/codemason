@@ -1727,6 +1727,8 @@ impl App {
                 && self.session.turn_error == TurnError::EndedWithoutFlag
                 && self.session.turn_in_flight());
         self.session.turn_error = TurnError::None;
+        // Its error has let go of the flag of a stopped turn, and keeps this.
+        let was_halted = self.session.agent_halted;
         let mut stopped = *reason == FinishReason::Cancelled;
         if !next_in_flight {
             self.session.is_processing = false;
@@ -1830,9 +1832,12 @@ impl App {
         // its task is not done, and the next one would fail the same way.
         // The task of a turn that was cut off is not known to be done either.
         // The first good turn after any of these sends the task again.
-        if self.session.spec_impl_state.is_some() && *reason != FinishReason::Cancelled && !failed {
+        if self.session.spec_impl_state.is_some() && *reason != FinishReason::Cancelled {
+            use crate::status_text::{SPEC_RUN_TURN_FAILED, spec_run_cut_off};
             match cut_off {
-                Some(cause) => self.report_cut_off_spec_impl(cause).await,
+                _ if failed && (stopped || was_halted) => {}
+                _ if failed => self.report_paused_spec_impl(SPEC_RUN_TURN_FAILED).await,
+                Some(cause) => self.report_paused_spec_impl(spec_run_cut_off(cause)).await,
                 // The end of the turn in flight takes the run on.
                 None if self.session.turn_in_flight() => {}
                 None => self.advance_spec_impl(),
@@ -5161,10 +5166,10 @@ impl App {
         ));
     }
 
-    /// Say in the transcript that the spec run waits at its task, because
-    /// `cause` cut the turn off. The line names the tasks of the group that the
+    /// Say in the transcript that the spec run waits at its task, and `why`: the
+    /// turn failed or was cut off. The line names the tasks of the group that the
     /// agent has not marked as completed.
-    async fn report_cut_off_spec_impl(&mut self, cause: CutOff) {
+    async fn report_paused_spec_impl(&mut self, why: &str) {
         use codemason_specs::spec::{SpecId, TaskStatus};
 
         let Some(state) = self.session.spec_impl_state.as_ref() else {
@@ -5194,7 +5199,6 @@ impl App {
             Some(id) => crate::status_text::spec_run_stops_at(id),
             None => crate::status_text::SPEC_RUN_GOES_ON.to_string(),
         };
-        let why = crate::status_text::spec_run_cut_off(cause);
         self.append_assistant_text(&format!("From: /spec impl\n\n{paused}{why}. {next}"));
     }
 

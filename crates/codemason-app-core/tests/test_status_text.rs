@@ -553,6 +553,7 @@ fn test_status_text_paused_and_cut_off_runs() {
          again."
     );
     assert_eq!(spec_run_paused(&[]), "[warn] Paused: ");
+    assert_eq!(SPEC_RUN_TURN_FAILED, "the turn failed");
     assert_eq!(
         spec_run_paused(&["T-001", "T-002"]),
         "[warn] Paused at **T-001, T-002**: "

@@ -524,7 +524,18 @@ async fn fails(fault: Fault, parallel: bool, in_background: bool) -> Run {
     run.settle().await;
     let case = format!("{fault:?}, parallel: {parallel}, in background: {in_background}");
     run.assert_paused(&plan, &case);
+    let open = if parallel { "T-001, T-002" } else { "T-002" };
+    let said = paused_lines(&run);
+    assert_eq!(said.len(), 1, "{case}: {said:?}");
+    let line = format!("Paused at **{open}**: the turn failed. Send a prompt");
+    assert!(said[0].contains(&line), "{case}: {said:?}");
     run
+}
+
+/// What the transcript of the run says about it being paused.
+fn paused_lines(run: &Run) -> Vec<String> {
+    let texts = run.view().messages.iter().map(|m| m.text_content());
+    texts.filter(|text| text.contains("Paused")).collect()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -625,6 +636,8 @@ async fn a_failed_turn_that_was_being_stopped_is_paused() {
     stop(&mut run.app);
     run.settle().await;
     run.assert_paused(&plan, "stopped");
+    // As for any turn that was stopped.
+    assert_eq!(paused_lines(&run), Vec::<String>::new());
 }
 
 /// Asks the turn of the focused session to stop.
