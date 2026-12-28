@@ -744,15 +744,16 @@ fn is_help_args(args: &str) -> bool {
     matches!(args.trim(), "help" | "--help" | "-h")
 }
 
-/// The file that `/bash` and `/dirs` change, as their replies name it.
-fn list_config_file(is_global: bool) -> String {
-    if !is_global {
-        return ".codemason/codemason.json".to_string();
+/// The scope and the file that `/bash` and `/dirs` change, as their replies
+/// name them.
+fn list_config_target(is_global: bool) -> (&'static str, String) {
+    if let Some(file) = codemason_config::Config::config_write_target() {
+        ("--config", file.display().to_string())
+    } else if is_global {
+        ("global", "~/.config/codemason/codemason.json".to_string())
+    } else {
+        ("project", ".codemason/codemason.json".to_string())
     }
-    codemason_config::Config::config_write_target().map_or_else(
-        || "~/.config/codemason/codemason.json".to_string(),
-        |file| file.display().to_string(),
-    )
 }
 
 /// Build the `/mcp` display list from the merged MCP server set.
@@ -6421,6 +6422,7 @@ built-in safety rules.
 
 Append `--global` to write the change to the global config
 (`~/.config/codemason/codemason.json`) instead of the project `.codemason/codemason.json`.
+Started with `--config <file>`, codemason writes every change to that file.
 
 ### How it works
 
@@ -6535,8 +6537,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                 } else {
                     codemason_agent::bash_lists::Scope::Project
                 };
-                let scope_label = if is_global { "global" } else { "project" };
-                let config_file = list_config_file(is_global);
+                let (scope_label, config_file) = list_config_target(is_global);
 
                 match (sub, list_type) {
                     ("add", "allow") => {
@@ -6672,6 +6673,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
 
             - `--global` - Persist to global config (`~/.config/codemason/codemason.json`)
             - (default) - Persist to project config (`./.codemason/codemason.json`)
+            - Started with `--config <file>`, codemason writes every change to that file
 
             ### Examples
 
@@ -6821,8 +6823,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
         } else {
             codemason_agent::dir_lists::Scope::Project
         };
-        let scope_label = if is_global { "global" } else { "project" };
-        let config_file = list_config_file(is_global);
+        let (scope_label, config_file) = list_config_target(is_global);
 
         match (sub, list_type) {
             ("add", "allow") => match codemason_agent::dir_lists::add_allowlist(pattern, scope) {

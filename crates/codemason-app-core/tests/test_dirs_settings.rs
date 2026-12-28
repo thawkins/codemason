@@ -350,6 +350,74 @@ async fn test_config_flag_file_is_what_the_dialog_and_reload_read() {
     assert!(!user.contains("third"), "{user}");
 }
 
+/// Makes `dir` the process cwd and restores the old one on drop. The caller
+/// holds the env lock.
+struct CwdGuard(std::path::PathBuf);
+
+impl CwdGuard {
+    fn enter(dir: &std::path::Path) -> Self {
+        let previous = std::env::current_dir().expect("cwd");
+        // env-isolation: the caller holds the crate-wide env lock.
+        std::env::set_current_dir(dir).expect("enter the folder");
+        Self(previous)
+    }
+}
+
+impl Drop for CwdGuard {
+    fn drop(&mut self) {
+        // env-isolation: restores the cwd under the same lock.
+        std::env::set_current_dir(&self.0).expect("restore the cwd");
+    }
+}
+
+/// With `--config <file>` no project config is read, so `/bash` and `/dirs`
+/// save to that file also without `--global`.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // no await is held; the env lock pins the roots
+async fn test_config_flag_file_takes_list_changes_without_global() {
+    let config = crate::scratch_config_target();
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let _global = support::GlobalConfigGuard::install(temp.path(), "{}");
+    let _cwd = CwdGuard::enter(temp.path());
+    std::fs::write(&config.path, r#"{"bash":{"denylist":["first"]}}"#).expect("--config file");
+    let mut app = support::make_app();
+    let denied = |path: &str| dir_lists::get_compiled_denylist().is_match(path);
+
+    for command in [
+        "/reload config",
+        "/bash add deny second",
+        "/dirs add deny private/**",
+        "/reload config",
+    ] {
+        app.execute_slash_command(command).await;
+    }
+    assert_eq!(
+        codemason_config::bash_lists::get_denylist(),
+        ["first", "second"]
+    );
+    assert!(denied("private/a"));
+    let shown: Vec<String> = app
+        .session
+        .messages
+        .iter()
+        .map(codemason_types::message::Message::text_content)
+        .collect();
+    let shown = shown.join("\n");
+    let file = config.path.display().to_string();
+    assert!(shown.contains(&format!("(--config: `{file}`)")), "{shown}");
+
+    for command in [
+        "/bash remove deny first",
+        "/dirs remove deny private/**",
+        "/reload config",
+    ] {
+        app.execute_slash_command(command).await;
+    }
+    assert_eq!(codemason_config::bash_lists::get_denylist(), ["second"]);
+    assert!(!denied("private/a"));
+    assert!(!temp.path().join(".codemason/codemason.json").exists());
+}
+
 /// A `--config` file that cannot be read permits no folder, also none of the
 /// user config.
 #[test]
