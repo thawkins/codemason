@@ -102,6 +102,9 @@ pub struct WorkflowEditor {
     pub error: Option<String>,
     /// Why the last change of the document was refused, for a person.
     pub refused: Option<String>,
+    /// Why the last dry run was refused, as [`Self::error`] says it. One that starts
+    /// removes only that from there.
+    dry_run_refused: Option<String>,
     /// The task that runs, or whose result is not adopted yet.
     work: Option<Work>,
     /// What to do once the document is saved.
@@ -758,19 +761,22 @@ impl App {
     ///
     /// Refused in [`WorkflowEditor::error`] when [`Self::edited_workflow_can_dry_run`]
     /// says so, and in [`WorkflowEditor::refused`] when the file cannot take that name.
+    /// Any other error stays there when it starts.
     ///
     /// Does nothing while [`Self::workflow_editor_blocked`].
     pub fn start_workflow_dry_run(&mut self) {
         if !self.change_workflow(|document| document.finish_name().map(|_| ())) {
             return;
         }
-        if let Err(why) = self.edited_workflow_can_dry_run() {
-            self.workflow_editor.error = Some(why);
-            return;
-        }
+        let can_start = self.edited_workflow_can_dry_run();
         let editor = &mut self.workflow_editor;
-        if let Some(document) = editor.document.as_mut() {
-            editor.error = document.start_dry_run().err();
+        let Some(document) = editor.document.as_mut() else {
+            return;
+        };
+        let refused = can_start.and_then(|()| document.start_dry_run()).err();
+        let before = std::mem::replace(&mut editor.dry_run_refused, refused.clone());
+        if refused.is_some() || editor.error == before {
+            editor.error = refused;
         }
     }
 

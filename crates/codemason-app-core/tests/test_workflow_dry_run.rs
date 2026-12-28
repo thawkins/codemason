@@ -148,7 +148,7 @@ async fn starts_with_unsaved_changes() {
 
     f.app.workflow_editor.error = Some("of before".to_string());
     f.app.start_workflow_dry_run();
-    assert_eq!(f.app.workflow_editor.error, None);
+    assert_eq!(error(&f.app), "of before");
     assert!(dry(&f.app).workflow().steps.contains_key("approval-1"));
     assert_eq!(dry(&f.app).run().open_steps(), ["accept", "approval-1"]);
     assert_eq!(dry(&f.app).shown(), Some(&step("accept")));
@@ -591,6 +591,42 @@ async fn a_save_meanwhile_keeps_the_path() {
     assert_eq!(f.on_disk("flow"), mine);
     assert_eq!(dry(&f.app).path(), path);
     assert_eq!(dry(&f.app).shown(), Some(&Shown::Choice(0)));
+}
+
+#[tokio::test]
+async fn another_error_stays_when_it_starts() {
+    let mut f = Fixture::new();
+    f.open_this(&approvals(&["accept"])).await;
+    let app = &mut f.app;
+    app.workflow_editor.error = Some("The disk is full".to_string());
+    app.start_workflow_dry_run();
+    assert!(is_dry(app));
+    assert_eq!(error(app), "The disk is full");
+    app.close_workflow_dry_run();
+
+    // Why an earlier one was refused is over.
+    let field = Field {
+        owner: Owner::Step("accept".to_string()),
+        name: "Timeout".to_string(),
+    };
+    let set = |app: &mut App, unfinished| {
+        app.change_workflow(|document| {
+            document.set_unfinished(&field, unfinished);
+            Ok(())
+        });
+    };
+    let bad = Unfinished {
+        text: "12x".to_string(),
+        why: "not a number".to_string(),
+    };
+    set(app, Some(bad));
+    app.start_workflow_dry_run();
+    assert!(!is_dry(app));
+    assert!(error(app).contains("`Timeout`"), "{}", error(app));
+    set(app, None);
+    app.start_workflow_dry_run();
+    assert!(is_dry(app));
+    assert_eq!(error(app), "");
 }
 
 #[tokio::test]
