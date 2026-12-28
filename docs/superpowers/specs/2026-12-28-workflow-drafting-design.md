@@ -1,6 +1,6 @@
 # Workflow drafting by an agent (visual workflows, phase 3, last part)
 
-Status: written 2026-12-28, waiting for approval. Scope from point 9 of section 6.3 of
+Status: approved 2026-12-28, not built. Scope from point 9 of section 6.3 of
 [VISUALWORKFLOW.md](../../plans/VISUALWORKFLOW.md). It builds on the editor,
 [2026-12-23-workflow-editor-design.md](2026-12-23-workflow-editor-design.md), and the dry
 run, [2026-12-28-workflow-dry-run-design.md](2026-12-28-workflow-dry-run-design.md).
