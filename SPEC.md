@@ -4899,13 +4899,18 @@ implementation (`codemason_specs::converge`).
   prompt of the group again, and only that turn completes it. If the agent has
   marked every task of the group as completed by then, the run advances; if one is
   blocked, it stops. A turn that was cut off or whose reply was blocked pauses the
-  run in the same way: its `MessageEnd` has the reason `Length`, `ContextWindow`, `Truncation` or `ContentFilter`, or
+  run in the same way: its `MessageEnd` has the reason `Length`,
+  `ContextWindow`, `Truncation` or `ContentFilter`, or
   `Event::TurnCutOff` came before it (a local turn at its step limit, an ACP
   `max_tokens`, `max_turn_requests` or `refusal`). The session has not failed
-  by that. For a failed turn as for one that was cut off, the transcript names the
-  tasks that are still open and one cause (`report_paused_spec_impl`). A
-  task that the agent marked before the cut keeps its status; if it is marked
-  `blocked`, the transcript says that the run stops there after the next prompt.
+  by that. For a turn that was cut off, and for a failed one that reports its end
+  with a `MessageEnd`, the transcript names the tasks that are still open and one
+  cause (`report_paused_spec_impl`). An ordinary error of the model, such as an
+  API error or a broken stream, gives only an `AgentError` and no `MessageEnd`:
+  the transcript then shows the error without that line, and the run is paused
+  all the same. A task that the agent marked before the cut keeps its status; if
+  it is marked `blocked`, the transcript says that the run stops there after the
+  next prompt.
 - **Plan artifacts.** The plan prompt also asks for `research.md` (Decision,
   Alternatives considered, Rationale per decision) and a runnable
   `quickstart.md`. `/spec tasks` keeps a quickstart without its own footer

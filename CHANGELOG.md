@@ -142,8 +142,10 @@
   number of steps or by the length of the reply. The run pauses at the task and says why in
   the transcript; a prompt continues it. The HTTP event stream has a new `turn_cut_off`
   event for a turn whose `message_end` does not give that reason.
-- When the turn of a `/spec impl` task fails, the transcript says at which task the run is
-  paused, as it does for a turn that was cut off.
+- When the turn of a `/spec impl` task fails and reports its end, the transcript says at
+  which task the run is paused, as it does for a turn that was cut off. After an ordinary
+  error of the model, such as an API error or a broken stream, no end is reported: the
+  transcript then shows the error without that line. The run is paused all the same.
 - A paused `/spec impl` run no longer takes the next good turn, whatever it was about, for
   the work on its open task. That turn completes nothing: the run sends the task again after
   it, and goes on once that turn has ended well. If the agent has marked the task as
@@ -172,7 +174,8 @@
   streaming gives the `finish_reason` `length` or `content_filter`; and a research report says
   that it may be incomplete. A sub-agent, workflow step or scheduled job that an external ACP
   agent runs is judged the same way, also at the agent's limit of steps.
-- `cdmn run` prints a reply that was cut off, says so on stderr and exits with 1, not 0.
+- `cdmn run` prints a reply that was cut off, says so on stderr and exits with 1, not 0. It
+  does the same when the run has reached its step limit.
 - A compaction whose summary was cut off no longer replaces the conversation with a part of
   a summary. A summary that is too long is asked for once more with four times
   `compaction.summary_tokens`. If that is cut off too, the compaction fails and says so, a

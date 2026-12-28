@@ -284,8 +284,9 @@ cdmn run --agent explore "How does the config system work?"
 # Use Ollama
 cdmn run --model ollama/llama3.2 "Write a hello world in Rust"
 
-# Skip the GUI and stream to stdout. The exit code is 1 when the turn failed or
-# the reply was cut off; a reply that was cut off is still printed.
+# Skip the GUI and stream to stdout. The exit code is 1 when the turn failed, the
+# reply was cut off or the run reached its step limit. In the last two cases
+# the text received until then is still printed.
 cdmn run --no-tui "List all tasks"
 
 # Auto-approve all tool calls (no permission prompts)
