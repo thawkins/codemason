@@ -745,15 +745,13 @@ fn is_help_args(args: &str) -> bool {
 }
 
 /// The scope and the file that `/bash` and `/dirs` change, as their replies
-/// name them.
-fn list_config_target(is_global: bool) -> (&'static str, String) {
-    if let Some(file) = codemason_config::Config::config_write_target() {
-        ("--config", file.display().to_string())
-    } else if is_global {
-        ("global", "~/.config/codemason/codemason.json".to_string())
-    } else {
-        ("project", ".codemason/codemason.json".to_string())
-    }
+/// name them. Never the project config: its lists are ignored, because a
+/// repository could ship its own.
+fn list_config_target() -> (&'static str, String) {
+    codemason_config::Config::config_write_target().map_or_else(
+        || ("global", "~/.config/codemason/codemason.json".to_string()),
+        |file| ("--config", file.display().to_string()),
+    )
 }
 
 /// Build the `/mcp` display list from the merged MCP server set.
@@ -6420,9 +6418,9 @@ built-in safety rules.
 | `/bash show` | Show the current allowlist and denylist |
 | `/bash help` | Show this help text |
 
-Append `--global` to write the change to the global config
-(`~/.config/codemason/codemason.json`) instead of the project `.codemason/codemason.json`.
-Started with `--config <file>`, codemason writes every change to that file.
+Changes are written to the global config (`~/.config/codemason/codemason.json`) and apply to
+all projects, with or without `--global`. Started with `--config <file>`, codemason writes
+them to that file.
 
 ### How it works
 
@@ -6431,7 +6429,7 @@ check.  Use this to re-enable tools like `curl` without entering YOLO mode.
 - **denylist**: substring patterns that always reject a command, \
 supplementing the built-in denied-patterns list.
 
-Changes are persisted immediately to `.codemason/codemason.json` and take effect at once.
+Changes are persisted immediately and take effect at once.
 ";
                 self.append_assistant_text(help);
             }
@@ -6517,12 +6515,8 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                     .split_once(char::is_whitespace)
                     .map_or((rest, ""), |(l, e)| (l.trim(), e.trim()));
 
-                let is_global = entry_with_flag.ends_with("--global");
-                let entry = if is_global {
-                    entry_with_flag.trim_end_matches("--global").trim()
-                } else {
-                    entry_with_flag
-                };
+                // Every change is global; the flag is accepted for old habits.
+                let entry = entry_with_flag.trim_end_matches("--global").trim();
 
                 if entry.is_empty() {
                     self.append_assistant_text(&format!(
@@ -6532,12 +6526,8 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                     return std::ops::ControlFlow::Break(());
                 }
 
-                let scope = if is_global {
-                    codemason_agent::bash_lists::Scope::Global
-                } else {
-                    codemason_agent::bash_lists::Scope::Project
-                };
-                let (scope_label, config_file) = list_config_target(is_global);
+                let scope = codemason_agent::bash_lists::Scope::Global;
+                let (scope_label, config_file) = list_config_target();
 
                 match (sub, list_type) {
                     ("add", "allow") => {
@@ -6671,8 +6661,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
 
             ### Flags
 
-            - `--global` - Persist to global config (`~/.config/codemason/codemason.json`)
-            - (default) - Persist to project config (`./.codemason/codemason.json`)
+            - `--global` - Accepted, but not needed: changes are always written to the global config (`~/.config/codemason/codemason.json`) and apply to all projects
             - Started with `--config <file>`, codemason writes every change to that file
 
             ### Examples
@@ -6804,12 +6793,8 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
             .split_once(char::is_whitespace)
             .map_or((rest, ""), |(l, p)| (l.trim(), p.trim()));
 
-        let is_global = pattern_with_flag.ends_with("--global");
-        let pattern = if is_global {
-            pattern_with_flag.trim_end_matches("--global").trim()
-        } else {
-            pattern_with_flag
-        };
+        // Every change is global; the flag is accepted for old habits.
+        let pattern = pattern_with_flag.trim_end_matches("--global").trim();
 
         if pattern.is_empty() {
             self.append_assistant_text(&format!(
@@ -6818,12 +6803,8 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
             return std::ops::ControlFlow::Break(());
         }
 
-        let scope = if is_global {
-            codemason_agent::dir_lists::Scope::Global
-        } else {
-            codemason_agent::dir_lists::Scope::Project
-        };
-        let (scope_label, config_file) = list_config_target(is_global);
+        let scope = codemason_agent::dir_lists::Scope::Global;
+        let (scope_label, config_file) = list_config_target();
 
         match (sub, list_type) {
             ("add", "allow") => match codemason_agent::dir_lists::add_allowlist(pattern, scope) {

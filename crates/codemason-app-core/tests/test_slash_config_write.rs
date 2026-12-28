@@ -166,6 +166,47 @@ async fn bash_unknown_list_type_and_subcommand() {
     assert!(last_message(&app).contains("Unknown subcommand"));
 }
 
+/// The lists of a project config are ignored, so `/bash` and `/dirs` save to the
+/// user config, and a reload keeps what they added.
+#[tokio::test]
+async fn list_changes_without_global_survive_a_reload() {
+    let (_g, _e, temp, mut app) = isolated_app();
+    let project = temp.path().join(".codemason/codemason.json");
+    let before = std::fs::read_to_string(&project).expect("the project config");
+    let mut replies = Vec::new();
+    for command in [
+        "/bash add allow zzcurl",
+        "/bash add deny zzforbidden",
+        "/dirs add allow zzallowed/**",
+        "/dirs add deny zzdenied/**",
+        "/dirs add roots /zzroot",
+    ] {
+        app.execute_slash_command(command).await;
+        replies.push(last_message(&app));
+    }
+    app.execute_slash_command("/reload config").await;
+
+    app.execute_slash_command("/bash show").await;
+    let bash = last_message(&app);
+    assert!(
+        bash.contains("zzcurl") && bash.contains("zzforbidden"),
+        "{bash}"
+    );
+    app.execute_slash_command("/dirs show").await;
+    let dirs = last_message(&app);
+    for entry in ["zzallowed/**", "zzdenied/**", "/zzroot"] {
+        assert!(dirs.contains(entry), "{entry} is lost: {dirs}");
+    }
+    let after = std::fs::read_to_string(&project).expect("the project config");
+    assert_eq!(after, before);
+    for reply in replies {
+        assert!(
+            reply.contains("global: `~/.config/codemason/codemason.json`"),
+            "{reply}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // /editlog
 // ---------------------------------------------------------------------------

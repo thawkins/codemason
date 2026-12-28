@@ -457,8 +457,8 @@ How the layers meet the permission system:
   not exempt the command from Layers 5-7.
 - **The denylist is Layer 6.** `/bash add deny <pattern>` (or a
   `bash.denylist` entry) rejects any command containing the pattern.
-- `/bash` changes persist immediately to `.codemason/codemason.json` (project) or
-  `~/.config/codemason/codemason.json` (with `--global`); see
+- `/bash` changes persist immediately to `~/.config/codemason/codemason.json` and
+  apply to all projects; see
   [bash.md - The `/bash` slash commands](bash.md#the-bash-slash-commands).
 - After all seven layers pass, the command goes to the permission check
   (`PermissionChecker` plus the interactive prompt) like any other tool call.
@@ -1224,8 +1224,7 @@ You are a security-focused code reviewer...
 /bash remove deny <pattern>             Remove from denylist
 /bash help                              Show help
 
-# Append --global to write to ~/.config/codemason/codemason.json
-# instead of .codemason/codemason.json
+# Changes are written to ~/.config/codemason/codemason.json and apply to all projects
 ```
 
 ### 13.2 `/dirs` — Directory/File Permission Management
@@ -1238,7 +1237,7 @@ You are a security-focused code reviewer...
 /dirs remove deny <pattern>             Remove from denylist
 /dirs help                              Show help
 
-# Append --global to write to global config
+# Changes are written to ~/.config/codemason/codemason.json and apply to all projects
 ```
 
 Pattern matching uses glob syntax:

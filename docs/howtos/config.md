@@ -790,9 +790,10 @@ User-defined bash command allowlist and denylist additions.
 | `allowlist` | `Vec<String>` | `[]` | Command prefixes exempted from the banned-command check (e.g. `"curl"`). |
 | `denylist` | `Vec<String>` | `[]` | Substring patterns that always reject a command (e.g. `"git push --force"`). |
 
-Both lists are unioned (deduplicated) across global and project configs. The
-`/bash add` and `/bash remove` slash commands mutate these lists and persist
-changes to the targeted config file.
+The lists of a project config are ignored; those of the other config layers are
+unioned (deduplicated). The `/bash add` and `/bash remove` slash commands mutate
+these lists and persist changes to the user-global config, or to the `--config`
+file.
 
 **Allowlist** entries match the first word of the command. **Denylist**
 entries are substring-matched anywhere in the command string.
@@ -823,7 +824,8 @@ User-defined directory/file path allowlist and denylist additions.
 | `denylist` | `Vec<String>` | `[]` | Glob patterns unconditionally rejected. |
 | `allowed_roots` | `Vec<String>` | `[]` | *Additional* directory roots permitted for path-escape checking (multi-root / sub-agent access); the session's working directory is always allowed whether or not this list is set, and this list only extends it; canonicalized at load. |
 
-Both lists are unioned across config layers. **Denylist takes precedence over
+The lists of a project config are ignored; those of the other config layers are
+unioned. **Denylist takes precedence over
 allowlist.** The `/dirs add` and `/dirs remove` slash commands mutate these
 lists, and the desktop GUI's **Config > Setup > Dirs** dialog
 (`App::add_allowed_root` / `App::remove_allowed_root`) and its **Trust folder**

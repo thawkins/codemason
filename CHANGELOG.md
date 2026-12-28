@@ -48,8 +48,10 @@
   `--config`, the app starts with the lists of that file and no longer with your user config's.
 - Started with `--config <file>`, the app takes the permitted folders from that file.
   `/reload` and the `Dirs` dialog read it again and no longer your user config, so a folder
-  you add there works at once. `/bash` and `/dirs` save to it, with or without
-  `--global`.
+  you add there works at once. `/bash` and `/dirs` save to it.
+- `/bash` and `/dirs` save to your user config also without `--global`, so what you add
+  applies to all projects. It went to the project config, whose lists are ignored for safety,
+  and was gone after the next `/reload` or restart.
 - `docs/howtos/permissions.md` showed permission rules that had no effect: the key in
   `codemason.json` is `permission`, not `permissions`; a `bash` pattern matches the program
   name only (`git`, not `git status*`); and a general `**` rule goes before the specific ones.

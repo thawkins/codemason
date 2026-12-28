@@ -51,8 +51,9 @@ command string
 
 ## Configuration
 
-The Bash tool is configured via the top-level `bash` block in `codemason.json` (global at
-`~/.config/codemason/codemason.json`, or project at `.codemason/codemason.json`).
+The Bash tool is configured via the top-level `bash` block in the global `codemason.json`
+(`~/.config/codemason/codemason.json`). The lists of a project's `.codemason/codemason.json`
+are ignored, because a repository could ship its own.
 
 ### The `bash` config block
 
@@ -81,12 +82,10 @@ pub struct BashConfig {
 }
 ```
 
-### Merge semantics across global + project config
+### Merge semantics
 
-When both a global and a project config exist, codemason merges them:
-
-- **allowlist** and **denylist** entries are **unioned** (deduplicated). An entry added
-  in either config applies everywhere.
+The **allowlist** and **denylist** entries of the global config and of the file or text that
+`CODEMASON_CONFIG` and `CODEMASON_CONFIG_CONTENT` give are **unioned** (deduplicated).
 
 ### Config flow
 
@@ -324,10 +323,9 @@ The GUI exposes interactive management of the allowlist/denylist via `/bash`:
 /bash help
 ```
 
-Each `add`/`remove` accepts an optional `--global` flag to target the global config
-(`~/.config/codemason/codemason.json`) instead of the project config (`.codemason/codemason.json`).
-Started with `--config <file>`, codemason writes every change to that file, with or without
-`--global`, because it reads no other.
+Each `add`/`remove` writes to the global config (`~/.config/codemason/codemason.json`) and
+applies to all projects, with or without `--global`. Started with `--config <file>`, codemason
+writes every change to that file, because it reads no other.
 Changes persist to disk immediately and update the in-memory snapshot used by the tool.
 
 ---
