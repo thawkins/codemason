@@ -23,7 +23,7 @@ The user approves these with the plan.
 | A name that is being typed when `Accept` is pressed | Is used first, as with `Save` |
 | `Load from disk` while a proposal waits | The proposal stays; `Accept` checks it against the loaded text |
 | Restarting the app | Drafts, proposals and their lines in the transcript are gone, as pending questions are |
-| How the agent hears of a decision | A marked note in front of the next message the person types in that session. Auto-fix and other automatic messages do not carry it |
+| How the agent hears of a decision | A marked note behind the text of the next message the person types in that session. Auto-fix and other automatic messages do not carry it |
 
 ## Global Constraints
 
@@ -275,7 +275,7 @@ Accepting: use a name that is being typed; `Proposal::apply` on the present text
 
 A proposal that is gone from every workflow without a decision is `Ended`. That is found in one place, by comparing the numbers that wait with those in the workflows, so that every way of leaving a document is covered. An undo after accepting stays `Accepted`.
 
-Decisions are kept per session and put in front of the next `MessageOrigin::User` message that goes to the session itself, one line each, as `<workflow-editor>The person accepted your proposal for `name`.</workflow-editor>`. The bubble on screen shows only what the person typed.
+Decisions are kept per session and put behind the text of the next `MessageOrigin::User` message that goes to the session itself, one line each, as `<workflow-editor>The person accepted your proposal for `name`.</workflow-editor>`. The bubble on screen shows only what the person typed.
 
 Titles: the tab's notice is `proposal waiting` or `draft ready` after the notices that exist now, and only while the editor is not on screen; the title of a window ends with `(proposal waiting)`.
 
