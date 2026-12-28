@@ -113,6 +113,8 @@ pub(super) struct WorkflowDrafting {
     decisions: Vec<(String, String)>,
     /// How many cards there were, which is the number of the last one.
     cards: u64,
+    /// See [`App::note_workflow_name_typed`].
+    is_name_typed: bool,
 }
 
 /// A draft that the person has not opened.
@@ -806,6 +808,17 @@ impl App {
         }
     }
 
+    /// Say whether the person is typing the name of a new workflow in the main tab, which
+    /// only the frontend sees. A draft does not open there meanwhile, but waits. Call it
+    /// in every frame, once the tab is drawn.
+    ///
+    /// # Arguments
+    ///
+    /// * `is_typed` - whether the field has text or the keyboard.
+    pub const fn note_workflow_name_typed(&mut self, is_typed: bool) {
+        self.workflow_drafting.is_name_typed = is_typed;
+    }
+
     /// Whether the draft of `asker` can open in the main tab without anything of the
     /// person giving way, and belongs to the project that is selected.
     fn main_tab_takes_draft_of(&self, asker: &Asker) -> bool {
@@ -815,6 +828,7 @@ impl App {
         let is_selected = self.selected_session() == Some(asker.session_id.as_str());
         self.main_workflow_is_empty()
             && !asks_to_quit
+            && !self.workflow_drafting.is_name_typed
             // While another session is entered, the folder is not that of the tab.
             && !self.is_swapped_in()
             && (is_selected || self.branch_directory() == asker.working_dir)

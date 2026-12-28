@@ -160,6 +160,23 @@ async fn a_draft_leaves_an_open_workflow_alone() {
     assert!(!f.app.open_workflow_draft(number));
 }
 
+/// The frontend says that the field for a new workflow's name is in use.
+#[tokio::test]
+async fn a_draft_waits_while_a_name_is_typed() {
+    let mut f = Fixture::drafting();
+    f.app.note_workflow_name_typed(true);
+    f.draft(&named("first")).await.expect("handed over");
+    assert_eq!(states(&f.app, SESSION), [CardState::DraftWaiting]);
+    assert_eq!(name(&f.app), None);
+
+    // It goes on waiting. The next one opens.
+    f.app.note_workflow_name_typed(false);
+    f.settle().await;
+    assert_eq!(name(&f.app), None);
+    f.draft(&named("second")).await.expect("handed over");
+    assert_eq!(name(&f.app), Some("second"));
+}
+
 /// The person has asked to quit and is looking at that question: nothing comes up
 /// that would have to be asked about as well.
 #[tokio::test]

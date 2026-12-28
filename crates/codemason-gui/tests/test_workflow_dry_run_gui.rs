@@ -114,7 +114,7 @@ impl Rig {
         choices.map(|it| (it.step.as_str(), it.exit)).collect()
     }
 
-    fn has_button(&self, label: &str) -> bool {
+    pub(crate) fn has_button(&self, label: &str) -> bool {
         let mut buttons = self
             .harness
             .query_all_by_role_and_label(Role::Button, label);
@@ -123,7 +123,7 @@ impl Rig {
 
     /// Clicks `times` times at `at`, too fast for clicks apart. Returns when that was:
     /// the time stands still from then on.
-    fn click_fast(&mut self, at: Pos2, times: usize) -> f64 {
+    pub(crate) fn click_fast(&mut self, at: Pos2, times: usize) -> f64 {
         self.harness.hover_at(at);
         self.harness.run_steps(2);
         // Frames of the test are too long for a double click.

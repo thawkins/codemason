@@ -69,7 +69,7 @@ pub struct Rig {
 }
 
 /// A window with nothing open, over a project with the workflow [`flow`].
-fn rig() -> Rig {
+pub fn rig() -> Rig {
     rig_on(tokio::runtime::Runtime::new().expect("tokio runtime"))
 }
 
@@ -321,7 +321,7 @@ impl Rig {
     }
 
     /// Whether the step list has the focus.
-    fn list_has_focus(&self) -> bool {
+    pub(crate) fn list_has_focus(&self) -> bool {
         self.harness
             .get_by_role_and_label(Role::ListBox, STEPS_LABEL)
             .is_focused()

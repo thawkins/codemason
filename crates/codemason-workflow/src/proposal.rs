@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::edit::{Edit, EditError, Edited, apply};
+use crate::layout::CARD;
 use crate::model::{Exit, Input, Limits, Link, Role, Step, Workflow};
 
 /// One change in a list, as the agent sends it:
@@ -475,16 +476,22 @@ pub fn preview(before: &Workflow, after: &Workflow) -> Preview {
             (Some(_), Some(_)) => Mark::Changed,
             (Some(old), None) => {
                 workflow.steps.insert(id.clone(), old);
-                // A position that another step has now would hide one of them.
-                if let Some(at) = before.layout.get(&id)
-                    && !has_position(after, *at)
-                {
+                if let Some(at) = before.layout.get(&id) {
                     workflow.layout.insert(id.clone(), *at);
                 }
                 Mark::Removed
             }
         };
         steps.insert(id, mark);
+    }
+    // One card would hide the name or the mark of the other, so one of them is
+    // arranged anew. First those that were removed: the others stay if they can.
+    let (removed, others): (Vec<_>, Vec<_>) =
+        steps.iter().partition(|(_, mark)| **mark == Mark::Removed);
+    for (id, _) in removed.into_iter().chain(others) {
+        if overlaps_another(&workflow, id) {
+            workflow.layout.remove(id);
+        }
     }
 
     let mut links = Vec::new();
@@ -508,8 +515,16 @@ pub fn preview(before: &Workflow, after: &Workflow) -> Preview {
     }
 }
 
-/// A step of `workflow` is stored at exactly `at`.
-#[allow(clippy::float_cmp)] // Stored numbers are compared, not measured ones.
-fn has_position(workflow: &Workflow, at: [f64; 2]) -> bool {
-    workflow.layout.values().any(|taken| *taken == at)
+/// The step `id` of `workflow` is stored where its card and that of another step cover
+/// each other.
+fn overlaps_another(workflow: &Workflow, id: &str) -> bool {
+    let Some(at) = workflow.layout.get(id) else {
+        return false;
+    };
+    workflow.layout.iter().any(|(other, there)| {
+        other != id
+            && workflow.steps.contains_key(other)
+            && (at[0] - there[0]).abs() < CARD[0]
+            && (at[1] - there[1]).abs() < CARD[1]
+    })
 }

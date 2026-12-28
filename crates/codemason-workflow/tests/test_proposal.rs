@@ -1,8 +1,8 @@
 //! Tests for `Proposal`: a list of changes that fits or is refused as a whole.
 
 use codemason_workflow::{
-    Change, Edit, EditError, Effect, Exit, Input, Limits, Link, Mark, Misfit, Proposal, Role, Step,
-    Workflow, apply, preview,
+    CARD, Change, Edit, EditError, Effect, Exit, Input, Limits, Link, Mark, Misfit, Proposal, Role,
+    Step, Workflow, apply, preview,
 };
 
 /// Laid out by hand: unusual spacing and key order.
@@ -550,6 +550,45 @@ fn preview_of_a_rename_has_both_ids_and_one_stored_position() {
     assert!(!shown.workflow.layout.contains_key("test"));
     // A removed step can still name its role.
     assert_eq!(shown.workflow.roles["builder"], before.roles["builder"]);
+}
+
+/// A step that differs is never where another card would cover it.
+#[test]
+fn preview_keeps_marked_steps_clear() {
+    let kept = |removed: [f64; 2], others: &[(&str, [f64; 2])]| {
+        let mut before = parse(BASE);
+        before.layout.insert("test".into(), removed);
+        let mut after = before.clone();
+        after.steps.remove("test");
+        after.links.retain(|l| l.from != "test" && l.to != "test");
+        after.layout.remove("test");
+        for (id, at) in others {
+            after.steps.insert((*id).into(), command("true"));
+            after.layout.insert((*id).into(), *at);
+        }
+        let shown = preview(&before, &after).workflow;
+        let placed = codemason_workflow::layout(&shown);
+        let places: Vec<_> = placed.values().collect();
+        for (at, a) in places.iter().enumerate() {
+            for b in &places[at + 1..] {
+                let is_apart = (a[0] - b[0]).abs() >= CARD[0] || (a[1] - b[1]).abs() >= CARD[1];
+                assert!(is_apart, "{a:?} {b:?}");
+            }
+        }
+        shown.layout
+    };
+    // Near a new step, from each side.
+    for near in [[20.0, 130.0], [-170.0, 60.0], [100.0, 185.0]] {
+        let layout = kept(near, &[("lint", [0.0, 120.0])]);
+        assert_eq!(layout["lint"], [0.0, 120.0]);
+        assert!(!layout.contains_key("test"), "{near:?}");
+    }
+    // Beside it, it stays.
+    let layout = kept([176.0, 120.0], &[("lint", [0.0, 120.0])]);
+    assert_eq!(layout["test"], [176.0, 120.0]);
+    // A changed step that the person has put below another one.
+    let layout = kept([0.0, 300.0], &[("ask", [470.0, 10.0])]);
+    assert!(layout.contains_key("review") && !layout.contains_key("ask"));
 }
 
 /// Each change, what it is shown to do, and an edit of the same thing by the

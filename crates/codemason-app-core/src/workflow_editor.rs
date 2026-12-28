@@ -15,12 +15,12 @@ use std::collections::BTreeMap;
 use codemason_agent::workflow::desk::{DeskError, MAX_STEPS, MAX_TEXT, ProposalState};
 use codemason_agent::workflow::{WorkflowFile, WorkflowService, check};
 use codemason_workflow::{
-    COLUMN, Change, Edited, Link, ParseError, Preview, Proposal, ROW, SpliceError, apply, layout,
-    new_text, preview,
+    COLUMN, Edited, Link, ParseError, Preview, Proposal, ROW, SpliceError, apply, layout, new_text,
+    preview,
 };
 pub use codemason_workflow::{
-    Edit, EditError, Input, Issue, Limits, Repeat, Role, Severity, Step, Workflow, free_id,
-    is_valid_id,
+    Change, Edit, EditError, Effect, Input, Issue, Item, Limits, Mark, Repeat, Role, Severity,
+    Step, Workflow, free_id, is_valid_id,
 };
 
 use crate::workflow_dry_run::DryRunView;
