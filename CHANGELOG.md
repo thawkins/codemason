@@ -125,7 +125,10 @@
   client could not be created, or the remote backend or the ACP agent failed. It did so for
   every task that was left and then reported the spec as implemented, with no work done.
   The run now stays at its task until you go on. The HTTP event stream has a new
-  `turn_failed` event before the `message_end` of such a turn.
+  `turn_failed` event before the `agent_error` and the `message_end` of such a turn.
+- When a turn that a web client sent to an open session failed, the queue could send two
+  entries at once on a busy computer, and Stop did not reach the turn that ran. The next
+  entry now waits for the end of the failed turn.
 - The reply of a trigger's run that is shown in the chat (`promote_to_chat`) is not lost when
   the run ends at once, as it does when its model is not available. The chat then said that
   the result was no longer available. The run now has its reader before it starts.

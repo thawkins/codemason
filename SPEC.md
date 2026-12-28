@@ -4893,7 +4893,7 @@ implementation (`codemason_specs::converge`).
   and `wait_agents`. The driver derives the group from its runner snapshot:
   when the turn ends it stops on any blocked group task, auto-completes the
   rest and advances past the group. Without the flag every group is one task.
-  A turn that failed (`Event::TurnFailed` before its `MessageEnd`) or was
+  A turn that failed (`Event::TurnFailed` before its `AgentError` and `MessageEnd`) or was
   stopped changes no task: the run is paused at the group. The next good turn can
   be about anything, so it completes no task (`SpecPause`): the run then sends the
   prompt of the group again, and only that turn completes it. A Stop that comes when

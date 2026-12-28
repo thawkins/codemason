@@ -1326,6 +1326,46 @@ async fn a_turn_of_a_web_client_ends_once_for_the_queue() {
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
+/// A turn that failed says so before its error: the session then knows that its
+/// end is still to come.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_says_that_it_failed_before_its_error() {
+    for fault in [Fault::Client, Fault::Remote, Fault::Acp] {
+        let mut run = Box::pin(idle(fault)).await;
+        run.dispatch_prompt("go");
+        let events = events_of_turn(&mut run).await;
+        let at = |is: fn(&Event) -> bool| events.iter().position(is).expect("it came");
+        let failed = at(|e| matches!(e, Event::TurnFailed { .. }));
+        let error = at(|e| matches!(e, Event::AgentError { .. }));
+        assert!(failed < error, "{fault:?}: {events:#?}");
+    }
+}
+
+/// The end of a failed turn of a web client is late: the next turn could start
+/// before it, and that end would be taken for the end of the next one. So the
+/// queue goes on at that end, and not at the error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_queue_waits_for_the_end_of_a_failed_turn_without_a_flag() {
+    let mut run = watched(Fault::AcpHangs).await;
+    run.app.session.spec_impl_state = None;
+    drop(turn_with_two_prompts(&mut run));
+    run.app.session.cancel_flag = None;
+    let failed = Event::TurnFailed {
+        session_id: "s".to_string(),
+        message_id: "old".to_string(),
+    };
+    run.app.handle_event(failed).await;
+    report(&mut run, "no client").await;
+    poll(&mut run).await;
+    assert_eq!(queued(&run), ["go on", "later"], "its end is still to come");
+    end_well(&mut run).await;
+    assert_eq!(queued(&run), ["later"]);
+    assert!(
+        run.view().cancel_flag.is_some(),
+        "Stop reaches the next one"
+    );
+}
+
 /// What is remembered of a turn without a flag ends with the start of the next
 /// one: the failed end of that one is its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

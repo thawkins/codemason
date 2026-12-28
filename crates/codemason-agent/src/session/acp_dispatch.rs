@@ -272,11 +272,11 @@ impl SessionProcessor {
             }
             Some(error) => {
                 let detail = describe(&error, &agent_id);
+                self.publish_turn_failed(session_id, &assistant_msg_id);
                 self.event_bus.publish(Event::AgentError {
                     session_id: session_id.to_string(),
                     error: detail,
                 });
-                self.publish_turn_failed(session_id, &assistant_msg_id);
                 self.publish_dispatch_turn_end(
                     session_id,
                     assistant_msg_id,

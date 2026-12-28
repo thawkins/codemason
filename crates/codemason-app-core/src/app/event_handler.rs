@@ -2430,8 +2430,10 @@ impl App {
         // Without a turn in flight this reports something else (`/update`), or
         // the same failure again.
         let of_an_old_turn = self.session.end_is_of_an_old_turn();
-        // A turn that has started and holds its flag goes on after this.
-        let goes_on = self.session.is_processing && !self.session.turn_task_is_over();
+        // A turn that has started and holds its flag goes on after this, and one
+        // that has said that it failed still has its end to come.
+        let goes_on = self.session.is_processing
+            && (!self.session.turn_task_is_over() || self.session.failed_message.is_some());
         if self.session.turn_in_flight() && !of_an_old_turn {
             let cancel = self.session.cancel_flag.as_ref();
             let stopped = cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));

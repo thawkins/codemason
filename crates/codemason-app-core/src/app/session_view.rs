@@ -49,8 +49,8 @@ use crate::session_map::spec_is_paused;
 pub(crate) enum TurnError {
     /// No error came since the last start or end of a turn.
     None,
-    /// The turn still holds its flag, so it goes on: its own `MessageEnd` ends
-    /// it, or else the housekeeping pass once the flag is free.
+    /// The turn still holds its flag, or has said that it failed, so its own
+    /// `MessageEnd` ends it, or else the housekeeping pass once the flag is free.
     Running,
     /// The error has ended the turn. All its events were out by then, so what
     /// comes before the next `MessageStart` is of that turn and not of one that

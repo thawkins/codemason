@@ -488,7 +488,7 @@ impl SessionProcessor {
         }
     }
 
-    /// Publish the `AgentError`, the `TurnFailed` and the terminal `MessageEnd` of
+    /// Publish the `TurnFailed`, the `AgentError` and the terminal `MessageEnd` of
     /// a failed remote relay, then return the backend error (FR-034).
     async fn fail_turn(
         &self,
@@ -500,11 +500,11 @@ impl SessionProcessor {
         run_id: &codemason_types::id::RunId,
     ) -> anyhow::Error {
         let backend_error = BackendError::from(error);
+        self.publish_turn_failed(session_id, assistant_msg_id);
         self.event_bus.publish(Event::AgentError {
             session_id: session_id.to_string(),
             error: describe(&backend_error, display_name),
         });
-        self.publish_turn_failed(session_id, assistant_msg_id);
         self.publish_dispatch_turn_end(
             session_id,
             assistant_msg_id.to_string(),
