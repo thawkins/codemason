@@ -1056,6 +1056,18 @@ fn fallback_global_config() -> codemason_config::Config {
     }
 }
 
+/// The end to record of a turn that ended with `reason`, where `cut_off` cut it
+/// off and `reason` may not say so.
+fn recorded_end(reason: &FinishReason, cut_off: Option<CutOff>) -> FinishReason {
+    match cut_off {
+        None => reason.clone(),
+        Some(_) if *reason == FinishReason::Cancelled => reason.clone(),
+        Some(CutOff::StepLimit | CutOff::ReplyLength) => FinishReason::Truncation,
+        Some(CutOff::ContextWindow) => FinishReason::ContextWindow,
+        Some(CutOff::Blocked) => FinishReason::ContentFilter,
+    }
+}
+
 /// Names the config of the folder the process was launched in, in the log.
 const LAUNCH_CONFIG: &str = "launch folder";
 
@@ -3682,6 +3694,7 @@ impl SessionProcessor {
             compaction_attempted_this_turn: false,
             full_window_compacted: false,
             last_finish_reason: None,
+            step_limit_reached: false,
             // P-17: reuse the per-step ContentPart buffers across loop iterations
             // to avoid reallocating two `Vec<ContentPart>`s on every step. They
             // are emptied via `std::mem::take` when pushed into `chat_messages`,
@@ -3957,6 +3970,7 @@ impl SessionProcessor {
                 error: format!("Reached maximum steps ({max_steps})"),
             });
             self.publish_turn_cut_off(session_id, &env.assistant_msg_id, CutOff::StepLimit);
+            state.step_limit_reached = true;
             return std::ops::ControlFlow::Break(StepExit::Break);
         }
 
@@ -4519,7 +4533,7 @@ impl SessionProcessor {
             compressed_this_turn: state.compressed_this_turn,
             compaction_attempted_this_turn: state.compaction_attempted_this_turn,
             last_reported_input_tokens: state.last_reported_input_tokens,
-            last_finish_reason: state.last_finish_reason.clone(),
+            last_finish_reason: None,
             token_tracker: std::mem::take(&mut state.token_tracker),
         };
         // The surface this step's fit settled on: the prompt and tool
@@ -4555,9 +4569,9 @@ impl SessionProcessor {
         state.compressed_this_turn = loop_state.compressed_this_turn;
         state.compaction_attempted_this_turn = loop_state.compaction_attempted_this_turn;
         state.last_reported_input_tokens = loop_state.last_reported_input_tokens;
-        if let Some(reason) = loop_state.last_finish_reason.clone() {
-            state.last_finish_reason = Some(reason);
-        }
+        // Also when this reply gave none: the reason of the one before it must
+        // not end the turn.
+        state.last_finish_reason = loop_state.last_finish_reason;
 
         if llm_result.last_input_tokens > 0 {
             state.last_reported_input_tokens = llm_result.last_input_tokens;
@@ -5122,10 +5136,18 @@ impl SessionProcessor {
         tokio::task::yield_now().await;
         publish_run_cost_summary(total_elapsed_ms);
         let end_reason = state.last_finish_reason.unwrap_or(FinishReason::Stop);
+        let cut_off = state.step_limit_reached.then_some(CutOff::StepLimit);
         // Publish `MessageEnd` even when the final save failed: an early return
         // here would leave the UI waiting on an open message for good.
-        self.publish_turn_end(session_id, env.agent, end_reason, msg_id_for_end, run_id)
-            .await;
+        self.publish_turn_end(
+            session_id,
+            env.agent,
+            end_reason,
+            cut_off,
+            msg_id_for_end,
+            run_id,
+        )
+        .await;
         // FR-033: the Stop (`on_session_end`) hooks have already run inside the
         // loop, where a blocking hook can feed findings back to the model, so no
         // second dispatch happens here.
@@ -6185,11 +6207,16 @@ impl SessionProcessor {
 
     /// Record the turn's terminal reason, warn an interactive session about a
     /// truncated reply, publish `Event::MessageEnd`, and log the completion.
+    ///
+    /// `cut_off` is what cut the turn off where `end_reason` does not say so. It
+    /// has been published, and is recorded as for a dispatched turn
+    /// ([`recorded_end`]).
     async fn publish_turn_end(
         &self,
         session_id: &str,
         agent: &AgentInfo,
         end_reason: FinishReason,
+        cut_off: Option<CutOff>,
         message_id: String,
         run_id: &codemason_types::id::RunId,
     ) {
@@ -6199,7 +6226,7 @@ impl SessionProcessor {
         self.last_message_end_reason
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(session_id.to_string(), end_reason.clone());
+            .insert(session_id.to_string(), recorded_end(&end_reason, cut_off));
         // Interactive sessions get a visible hint when the provider
         // silently truncated the reply or stopped it at a content filter.
         if agent.mode != crate::agent::AgentMode::Subagent
@@ -6262,13 +6289,7 @@ impl SessionProcessor {
         run_id: &codemason_types::id::RunId,
         termination: codemason_types::activity::TerminationReason,
     ) {
-        let recorded = match cut_off {
-            None => reason.clone(),
-            Some(_) if reason == FinishReason::Cancelled => reason.clone(),
-            Some(CutOff::StepLimit | CutOff::ReplyLength) => FinishReason::Truncation,
-            Some(CutOff::ContextWindow) => FinishReason::ContextWindow,
-            Some(CutOff::Blocked) => FinishReason::ContentFilter,
-        };
+        let recorded = recorded_end(&reason, cut_off);
         if let Some(cause) = cut_off {
             self.publish_turn_cut_off(session_id, &message_id, cause);
         }
@@ -6872,6 +6893,8 @@ struct TurnState {
     /// a visible notice for interactive sessions when the provider
     /// silently truncated the reply.
     last_finish_reason: Option<FinishReason>,
+    /// Whether the turn ended because it had taken all the steps it may take.
+    step_limit_reached: bool,
     /// The assistant turn's content parts for the current step.
     assistant_content_parts: Vec<ContentPart>,
     /// The tool-result parts for the current step.

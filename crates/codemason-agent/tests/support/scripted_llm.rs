@@ -48,6 +48,8 @@ pub enum ScriptedReply {
     Ends(&'static str, LlmFinishReason),
     /// A `think` call that the provider ends with the given reason.
     ToolCallEnds(LlmFinishReason),
+    /// A `think` call whose stream stops with no word on why.
+    ToolCallSilent,
     /// A stream that ends with no events at all (a connection that closed with
     /// no finish signal and no content).
     SilentEof,
@@ -184,6 +186,11 @@ impl LlmClient for ScriptedClient {
                 let mut events = tool_call_events("think", args);
                 events.pop();
                 events.push(StreamEvent::Finish { reason });
+                events
+            }
+            ScriptedReply::ToolCallSilent => {
+                let mut events = tool_call_events("think", r#"{"thought":"go on"}"#.to_string());
+                events.pop();
                 events
             }
             ScriptedReply::SilentEof => Vec::new(),

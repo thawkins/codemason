@@ -252,7 +252,7 @@ spawned tool task; `ToolCallBatch` at step end) -> `MessageEnd`.
 |---|---|---|
 | 1 | Model answers without tool calls | `GoalAchieved` (plain turns simply return the message) |
 | 2 | `/loop` verification gate passes | `GoalAchieved` with the verify label |
-| 3 | Step budget exhausted | `AgentError "Reached maximum steps (N)"`; default ceiling 1024 (agent override) / `--maxsteps` cap |
+| 3 | Step budget exhausted | `AgentError "Reached maximum steps (N)"`, and the turn is recorded as cut off (`truncation`); default ceiling 1024 (agent override) / `--maxsteps` cap |
 | 4 | `/loop` token cost budget exhausted | `BudgetExhausted`, fired before the next request |
 | 5 | User cancel | `FinishReason::Cancelled`, partial message persisted |
 | 6 | Human interrupt (`Esc` during a `/loop` run) | `HumanIntervention` -> status `interrupted`; takes precedence over budget at safe points |

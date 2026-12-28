@@ -8100,7 +8100,8 @@ that mirrors the remote stream onto the local bus lives in
   `permission_requested`, and `question_requested` render exactly like a local turn
   (FR-021). The assistant placeholder is persisted and updated with the mirrored
   text, so a remote turn is resumable like any other. A `turn_failed` frame marks
-  the local turn as failed too, and a `turn_cut_off` frame as cut off.
+  the local turn as failed too, and a `turn_cut_off` frame as cut off, also when
+  this version does not know its `cause`: that counts as `reply_length`.
 - **Auth and descriptor (FR-004, FR-030).** A `remote` descriptor carries `url`
   (base URL) and `api_key`; the key is sent as a bearer token on every request and
   is redacted from diagnostics. `Config::effective_backend_config()` resolves both

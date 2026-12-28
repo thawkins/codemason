@@ -49,6 +49,11 @@ impl Rig {
     }
 
     fn with_threshold(replies: Vec<ScriptedReply>, threshold: f64) -> Self {
+        let compaction = serde_json::json!({ "compaction": { "threshold": threshold } });
+        Self::with_config(replies, compaction)
+    }
+
+    fn with_config(replies: Vec<ScriptedReply>, config: serde_json::Value) -> Self {
         let bus = Arc::new(EventBus::new(4096));
         let calls = Arc::new(AtomicU32::new(0));
         let requests = Arc::default();
@@ -67,12 +72,7 @@ impl Rig {
             Arc::new(create_default_registry()),
             Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
             Arc::clone(&bus),
-            Some(
-                serde_json::from_value(
-                    serde_json::json!({ "compaction": { "threshold": threshold } }),
-                )
-                .expect("config"),
-            ),
+            Some(serde_json::from_value(config).expect("config")),
         );
         processor.stream_config.retry_backoff_secs = 0;
         let dir = crate::test_temp_dir().expect("tempdir");
@@ -320,6 +320,48 @@ async fn tool_calls_in_a_full_window_end_after_one_compaction() {
     assert!(reason.contains("context window is full"), "{reason}");
 }
 
+/// A stream can stop right after a tool call, with no word on why. The end of the
+/// reply before it says nothing about this one.
+#[tokio::test]
+async fn a_full_window_does_not_end_the_turn_at_a_later_reply() {
+    let rig = Rig::new(vec![
+        ScriptedReply::ToolCallEnds(FULL),
+        ScriptedReply::TextOnly("a summary"),
+        ScriptedReply::ToolCallSilent,
+        ScriptedReply::TextOnly("Done."),
+    ])
+    .with_history();
+
+    assert_eq!(rig.turn().await, "Done.");
+    assert_eq!(
+        rig.calls(),
+        4,
+        "the call, the summary, the call, the answer"
+    );
+}
+
+/// A Stop hook that returns findings sends them to the model only while there is
+/// room for them.
+#[tokio::test]
+async fn a_stop_hook_does_not_go_on_in_a_full_window() {
+    let config = serde_json::json!({
+        "compaction": { "threshold": 0.9 },
+        "hooks": [{
+            "trigger": "on_session_end",
+            "command": r#"printf '{"hookSpecificOutput":{"additionalContext":"please fix it"}}'"#
+        }]
+    });
+    let replies = vec![
+        ScriptedReply::Ends("Part.", FULL),
+        ScriptedReply::TextOnly("a summary"),
+        ScriptedReply::Ends("Part.", FULL),
+    ];
+    let mut rig = Rig::with_config(replies, config).with_history();
+    rig.turn().await;
+    assert_eq!(rig.calls(), 3, "the cut, the summary, the cut");
+    assert_says_full(&rig.events());
+}
+
 // ---------------------------------------------------------------------------
 // The summary
 // ---------------------------------------------------------------------------
@@ -532,6 +574,36 @@ async fn a_loop_whose_check_fails_stops_when_the_window_is_full() {
 // ---------------------------------------------------------------------------
 // Sub-agents, forked skills and teammates
 // ---------------------------------------------------------------------------
+
+/// A turn that ends at its limit of steps has not finished its work. The reason of
+/// its end stays that of the last step; what is recorded for those who run such a
+/// turn says it, as for the turn of an ACP agent.
+#[tokio::test]
+async fn a_turn_at_its_step_limit_is_recorded_as_cut_off() {
+    for (limit, expected) in [(1, FinishReason::Truncation), (2, FinishReason::Stop)] {
+        let mut rig = Rig::new(vec![think(), ScriptedReply::TextOnly("Done.")]);
+        let mut agent = AgentInfo::new("general", "General");
+        agent.model = Some(model());
+        agent.max_steps = Some(limit);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let turn = rig
+            .processor
+            .process_message(&rig.session, "go", &agent, cancel);
+        turn.await.expect("no error");
+        let recorded = rig.processor.last_message_end_reason(&rig.session);
+        assert_eq!(recorded, Some(expected), "{limit}");
+        let ends = rig.events().into_iter().find_map(|event| match event {
+            Event::MessageEnd { reason, .. } => Some(reason),
+            _ => None,
+        });
+        let last = if limit == 1 {
+            FinishReason::ToolUse
+        } else {
+            FinishReason::Stop
+        };
+        assert_eq!(ends, Some(last), "{limit}");
+    }
+}
 
 /// The one that waits for a sub-agent is told that its report is cut off.
 #[tokio::test]

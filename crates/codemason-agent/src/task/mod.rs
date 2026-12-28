@@ -2794,8 +2794,7 @@ pub(crate) fn incomplete_reply(
     if entry.status != TaskStatus::Completed {
         return Some(format!("the agent was {}", entry.status));
     }
-    // The finish reason does not show the limit: it stays that of the last
-    // step taken. The loop counts a step before it checks the limit, so only
+    // The recorded reason says only that the turn was cut off. The loop counts a step before it checks the limit, so only
     // a run stopped there has counted more steps than it may take. The shared
     // loop can drop a plain-text reply given on the last allowed step, which
     // then reads as failed here: the safe direction.

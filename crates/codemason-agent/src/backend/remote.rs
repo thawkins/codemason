@@ -296,8 +296,10 @@ pub enum RemoteUpdate {
     TurnFailed,
     /// The remote turn was cut off (`turn_cut_off`); its `message_end` follows.
     TurnCutOff {
-        /// What cut it off; `None` for a cause that this version does not know.
-        cause: Option<CutOff>,
+        /// What cut it off. A cause that this version does not know is given as
+        /// [`CutOff::ReplyLength`], the most general one: the turn has not
+        /// finished its work, whatever the cause.
+        cause: CutOff,
     },
     /// The remote turn's assistant message ended (`message_end`).
     MessageEnd {
@@ -949,7 +951,7 @@ pub async fn relay_turn(
                             false
                         }
                         RemoteUpdate::TurnCutOff { cause } => {
-                            outcome.cut_off = *cause;
+                            outcome.cut_off = Some(*cause);
                             false
                         }
                         _ => false,
@@ -1135,7 +1137,7 @@ fn decode_update(name: &str, data: &str) -> RemoteUpdate {
         },
         "turn_failed" => RemoteUpdate::TurnFailed,
         "turn_cut_off" => RemoteUpdate::TurnCutOff {
-            cause: CutOff::from_label(&string("cause")),
+            cause: CutOff::from_label(&string("cause")).unwrap_or(CutOff::ReplyLength),
         },
         "message_end" => RemoteUpdate::MessageEnd {
             message_id: string("message_id"),

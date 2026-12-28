@@ -520,8 +520,8 @@ impl TeammateTurns {
         tracing::error!(
             team = %self.team_name,
             agent_id = %self.agent_id,
-            "Teammate agent loop failed after {} retries",
-            Self::MAX_RETRIES
+            error = %last_error,
+            "Teammate has failed"
         );
         // FR-008: the failure verdict goes through the single status writer
         // (`Working | Spawning -> Failed` are the only legal edges here).

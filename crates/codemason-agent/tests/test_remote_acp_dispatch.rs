@@ -636,7 +636,7 @@ async fn a_turn_that_was_cut_off_on_the_remote_server_was_cut_off_here() {
         ("reply_length", Some(CutOff::ReplyLength)),
         ("context_window", Some(CutOff::ContextWindow)),
         ("blocked", Some(CutOff::Blocked)),
-        ("a cause of a later version", None),
+        ("a cause of a later version", Some(CutOff::ReplyLength)),
     ] {
         let body = format!(
             "event: turn_cut_off\ndata: {{\"message_id\":\"m1\",\"cause\":\"{cause}\"}}\n\n\
