@@ -20,6 +20,7 @@ use codemason_agent::message::Role;
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::QueuedInput;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -268,7 +269,7 @@ async fn test_next_row_defers_while_compaction_owns_the_turn() {
         !app.session.queue_next_pending,
         "FR-030: a compaction window refuses (no boundary to defer to)"
     );
-    assert_eq!(app.status, "queue: next deferred - compaction in progress");
+    assert_eq!(app.status, status_text::QUEUE_NEXT_COMPACTING);
 }
 
 #[tokio::test]
@@ -341,7 +342,7 @@ async fn test_next_row_with_empty_queue_reports_nothing_to_run() {
         0,
         "an empty queue has nothing to dispatch"
     );
-    assert_eq!(app.status, "queue: nothing to run - the queue is empty");
+    assert_eq!(app.status, status_text::QUEUE_NOTHING_TO_RUN);
 }
 
 #[tokio::test]

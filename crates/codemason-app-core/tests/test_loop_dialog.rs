@@ -33,6 +33,7 @@ use codemason_app_core::app::{
     ConfiguredProvider, LoopOverrides, LoopSetupField, ProviderSource, apply_loop_overrides,
     parse_loop_flags,
 };
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -1014,7 +1015,7 @@ async fn test_slash_loop_invalid_flag_value_does_not_start() -> Result<()> {
         text.contains("--max-steps") && text.contains("abc"),
         "error names the flag and the bad value: {text}"
     );
-    assert_eq!(app.status, "loop: invalid argument");
+    assert_eq!(app.status, status_text::LOOP_INVALID_ARGUMENT);
     // Give any (incorrectly) spawned task time to fire; none must.
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert!(

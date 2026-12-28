@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use codemason_agent::event::Event;
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use codemason_codeindex::CodeIndex;
 use codemason_codeindex::types::CodeIndexConfig;
 
@@ -136,11 +137,7 @@ async fn godnodes_with_built_graph_renders_table() {
     attach_graph_index(&mut app, temp.path());
 
     app.execute_slash_command("/codeindex godnodes 5").await;
-    assert!(
-        app.status.starts_with("codeindex: godnodes"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::codeindex_godnodes(5));
     let text = last_message(&app);
     assert!(
         text.contains("God Nodes") || text.contains("No graph data"),
@@ -154,11 +151,7 @@ async fn explain_with_built_graph_reports_symbol() {
     attach_graph_index(&mut app, temp.path());
 
     app.execute_slash_command("/codeindex explain helper").await;
-    assert!(
-        app.status.starts_with("codeindex: explain"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::CODEINDEX_EXPLAIN);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -168,11 +161,7 @@ async fn path_with_built_graph_searches_route() {
 
     app.execute_slash_command("/codeindex path run helper")
         .await;
-    assert!(
-        app.status.starts_with("codeindex: path"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::CODEINDEX_PATH);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -181,11 +170,7 @@ async fn communities_with_built_graph_lists_groups() {
     attach_graph_index(&mut app, temp.path());
 
     app.execute_slash_command("/codeindex communities").await;
-    assert!(
-        app.status.starts_with("codeindex: communities"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::codeindex_communities(2));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -194,7 +179,7 @@ async fn show_with_populated_index_reports_counts() {
     attach_graph_index(&mut app, temp.path());
 
     app.execute_slash_command("/codeindex show").await;
-    assert!(app.status.starts_with("codeindex:"), "got {}", app.status);
+    assert_eq!(app.status, status_text::codeindex_shown(1, 7, 7));
     let text = last_message(&app);
     assert!(text.contains("Files indexed"), "text: {text}");
     assert!(text.contains("Total symbols"), "text: {text}");
@@ -249,11 +234,7 @@ async fn spec_reverse_with_bad_flag_reports_usage() {
     let (_g, _e, _t, mut app) = project_app();
     app.execute_slash_command("/spec reverse owner/repo --bogus-flag")
         .await;
-    assert!(
-        app.status.contains("reverse usage") || app.status.contains("Usage:"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::SPEC_REVERSE_USAGE);
 }
 
 // ---------------------------------------------------------------------------
@@ -308,14 +289,14 @@ async fn webapi_status_reports_disabled() {
 async fn reload_config_reports_success() {
     let (_g, _e, _t, mut app) = project_app();
     app.execute_slash_command("/reload").await;
-    assert!(app.status.starts_with("reload"), "got {}", app.status);
+    assert_eq!(app.status, status_text::RELOAD);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn agents_lists_every_cycleable_agent() {
     let (_g, _e, _t, mut app) = project_app();
     app.execute_slash_command("/agents").await;
-    assert_eq!(app.status, "agents");
+    assert_eq!(app.status, status_text::AGENTS);
     let text = last_message(&app);
     assert!(text.contains("general"), "text: {text}");
 }

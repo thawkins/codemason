@@ -208,7 +208,7 @@ impl App {
                     self.report_edited_prompt(owner.id(), &text)
                 }
             }
-            Err(e) => format!("editor: {e:#}"),
+            Err(e) => crate::status_text::editor_failed(format!("{e:#}")),
         };
         // It can have got its id, or a window, meanwhile.
         let place = self.place_of_origin(&owner);

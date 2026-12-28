@@ -1748,7 +1748,7 @@ fn ordered_session_ids(app: &App) -> Vec<String> {
 /// Reports a failed session action on the status line.
 pub(crate) fn report(app: &mut App, result: Result<(), String>) {
     if let Err(message) = result {
-        app.status = format!("[warn] session: {message}");
+        app.status = crate::status_text::session_refused(message);
     }
     app.sidebar.dirty = true;
 }
@@ -1784,7 +1784,7 @@ fn cycle_session(app: &mut App, forward: bool) {
         }
     }
     if let Some(e) = last_error {
-        app.status = format!("[warn] session: {e}");
+        app.status = crate::status_text::session_refused(e);
     }
 }
 

@@ -12,31 +12,10 @@
 use std::sync::Arc;
 
 use crate::app::{App, ThemeEditorState};
+use crate::status_text::{
+    THEME_EDIT_NOT_RESET, THEME_EDIT_NOT_SAVED, THEME_EDIT_STILL_REPLACED, THEME_EDIT_UNSAVED,
+};
 use crate::theme_tokens::{Rgb, ThemeTokens, save_theme, theme_file_name, user_themes_dir};
-
-/// The status line when the edited theme could not be written.
-///
-/// A `[warn]` line never expires, so the save that finally succeeds clears
-/// this exact message again ([`App::clear_resolved_status`]).
-const EDIT_NOT_SAVED: &str = "[warn] theme not saved: ";
-
-/// The status line when a built-in theme could not be reset.
-///
-/// Cleared by the reset that finally succeeds, like [`EDIT_NOT_SAVED`].
-const EDIT_NOT_RESET: &str = "[warn] theme not reset: ";
-
-/// The status line when the reset deleted the file but another one still
-/// replaces the theme.
-///
-/// Cleared by the reset that finally leaves nothing replacing it - the user
-/// removes the second file and presses reset again - like [`EDIT_NOT_RESET`].
-const EDIT_STILL_REPLACED: &str = "[warn] theme reset: ";
-
-/// The status line asking for a second Esc to discard unsaved edits.
-///
-/// Not a warning, but it describes an editor that is now open with edits, so
-/// the save that closes the editor clears it as well.
-const EDIT_UNSAVED: &str = "unsaved theme edits: press Esc again to discard them";
 
 impl App {
     /// Opens the theme editor on the catalog theme called `name`.
@@ -87,10 +66,10 @@ impl App {
         };
         if editor.draft == *editor.original || editor.discard_armed {
             self.cancel_theme_edit();
-            self.clear_resolved_status(EDIT_UNSAVED);
+            self.clear_resolved_status(THEME_EDIT_UNSAVED);
         } else {
             editor.discard_armed = true;
-            self.status = EDIT_UNSAVED.to_string();
+            self.status = THEME_EDIT_UNSAVED.to_string();
         }
     }
 
@@ -112,7 +91,7 @@ impl App {
             .map(std::path::Path::to_path_buf)
             .or_else(|| user_themes_dir().map(|dir| dir.join(theme_file_name(&name))));
         let Some(target) = target else {
-            self.status = format!("{EDIT_NOT_SAVED}no config directory");
+            self.status = format!("{THEME_EDIT_NOT_SAVED}no config directory");
             return;
         };
         let draft = editor.draft.clone();
@@ -122,12 +101,12 @@ impl App {
                 self.theme_editor = None;
                 // Both the failed attempt's warning and the Esc prompt name a
                 // state that no longer holds: the edit is on disk.
-                self.clear_resolved_status(EDIT_NOT_SAVED);
-                self.clear_resolved_status(EDIT_UNSAVED);
+                self.clear_resolved_status(THEME_EDIT_NOT_SAVED);
+                self.clear_resolved_status(THEME_EDIT_UNSAVED);
             }
             Err(err) => {
                 tracing::warn!(theme = %name, error = %err, "failed to save the theme");
-                self.status = format!("{EDIT_NOT_SAVED}{err}");
+                self.status = format!("{THEME_EDIT_NOT_SAVED}{err}");
             }
         }
     }
@@ -162,7 +141,7 @@ impl App {
         if let Some(path) = self.themes.source(&name).map(std::path::Path::to_path_buf) {
             if !theme_file_is_in_user_dir(&path) {
                 self.status = format!(
-                    "{EDIT_NOT_RESET}{name} comes from {}, outside your themes folder",
+                    "{THEME_EDIT_NOT_RESET}{name} comes from {}, outside your themes folder",
                     path.display()
                 );
                 return;
@@ -171,7 +150,7 @@ impl App {
                 && err.kind() != std::io::ErrorKind::NotFound
             {
                 tracing::warn!(theme = %name, error = %err, "failed to reset the theme");
-                self.status = format!("{EDIT_NOT_RESET}{err}");
+                self.status = format!("{THEME_EDIT_NOT_RESET}{err}");
                 return;
             }
         }
@@ -184,15 +163,12 @@ impl App {
         // warning an earlier failed reset (or the Esc prompt) left names a
         // state that no longer holds. So does one left by an earlier reset
         // whose *own* file is now the one this call deleted.
-        self.clear_resolved_status(EDIT_NOT_RESET);
-        self.clear_resolved_status(EDIT_UNSAVED);
+        self.clear_resolved_status(THEME_EDIT_NOT_RESET);
+        self.clear_resolved_status(THEME_EDIT_UNSAVED);
         if let Some(other) = self.themes.source(&name) {
-            self.status = format!(
-                "{EDIT_STILL_REPLACED}{name}, but it is still replaced by {}",
-                other.display()
-            );
+            self.status = crate::status_text::theme_still_replaced(&name, other);
         } else {
-            self.clear_resolved_status(EDIT_STILL_REPLACED);
+            self.clear_resolved_status(THEME_EDIT_STILL_REPLACED);
         }
     }
 

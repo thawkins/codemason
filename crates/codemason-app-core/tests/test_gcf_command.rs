@@ -22,6 +22,7 @@
 use std::sync::MutexGuard;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -145,7 +146,7 @@ async fn test_gcf_help_renders_usage_without_state_change() {
         text.contains("/gcf show"),
         "help must advertise the show subcommand, got: {text}"
     );
-    assert_eq!(app.status, "gcf: help", "/gcf help status");
+    assert_eq!(app.status, status_text::GCF_HELP, "/gcf help status");
     // Help must not touch the runtime flag or the persisted config.
     assert!(
         !codemason_config::gcf::is_enabled(),
@@ -167,7 +168,11 @@ async fn test_gcf_help_aliases_bare_dashdash_and_h() {
             text.contains("/gcf on"),
             "help form '{input}' must render the usage table, got: {text}"
         );
-        assert_eq!(app.status, "gcf: help", "help form '{input}' status");
+        assert_eq!(
+            app.status,
+            status_text::GCF_HELP,
+            "help form '{input}' status"
+        );
     }
 }
 
@@ -193,7 +198,11 @@ async fn test_gcf_unknown_subcommand_rejected_without_state_change() {
         text.contains("/gcf on|off|show|help"),
         "rejection must list the valid subcommands, got: {text}"
     );
-    assert_eq!(app.status, "gcf: usage", "unknown subcommand status");
+    assert_eq!(
+        app.status,
+        status_text::GCF_USAGE,
+        "unknown subcommand status"
+    );
     assert!(
         !codemason_config::gcf::is_enabled(),
         "state must be unchanged by an unknown subcommand"
@@ -242,7 +251,11 @@ async fn test_gcf_on_persists_enabled_to_config_source() {
             text.contains("persisted to the config file"),
             "confirmation notice must mention persistence, got: {text}"
         );
-        assert_eq!(app.status, "gcf: on", "/gcf on status");
+        assert_eq!(
+            app.status,
+            status_text::gcf_switched("on"),
+            "/gcf on status"
+        );
     })
     .await;
 }
@@ -275,7 +288,11 @@ async fn test_gcf_off_persists_disabled_to_config_source() {
             Some(&serde_json::Value::Bool(false)),
             "the config file must hold gcf.enabled: false, got: {file_text}"
         );
-        assert_eq!(app.status, "gcf: off", "/gcf off status");
+        assert_eq!(
+            app.status,
+            status_text::gcf_switched("off"),
+            "/gcf off status"
+        );
     })
     .await;
 }
@@ -297,7 +314,7 @@ async fn test_gcf_show_reports_effective_state_and_source() {
             text.contains("in-session change (unsaved)"),
             "show must attribute the runtime-only state to an unsaved in-session change, got: {text}"
         );
-        assert_eq!(app.status, "gcf: show", "/gcf show status");
+        assert_eq!(app.status, status_text::GCF_SHOW, "/gcf show status");
     }).await;
 }
 

@@ -25,12 +25,6 @@ use codemason_storage::SessionKind;
 
 use crate::app::state::{App, LogLevel};
 
-/// The status line after a backend switch could not be persisted.
-///
-/// A `[warn]` line never expires, so the retry that saves clears this exact
-/// message again ([`App::clear_resolved_status`]).
-const BACKEND_NOT_SAVED: &str = "[warn] backend: switch not saved";
-
 /// How the startup status line for an unusable `execution_backend` begins
 /// (`Config::unknown_execution_backend_warning`); a saved switch clears it.
 const BACKEND_UNKNOWN: &str = "[warn] execution_backend";
@@ -357,7 +351,7 @@ impl App {
             "From: /backend\n[warn] No registered backend matches `{selector}`. \
              Use `/backend` to list them."
         ));
-        self.status = "backend: unknown".to_string();
+        self.status = crate::status_text::BACKEND_UNKNOWN.to_string();
         false
     }
 
@@ -370,7 +364,7 @@ impl App {
                 "From: /backend\n[warn] Backend `{id}` is unavailable ({reason}); \
                  the active backend is unchanged."
             ));
-            self.status = "backend: unavailable".to_string();
+            self.status = crate::status_text::BACKEND_UNAVAILABLE.to_string();
             return;
         }
         let Some(parsed_kind) = ExecutionBackendKind::from_label(kind) else {
@@ -397,7 +391,7 @@ impl App {
                  the backend of the project; nothing was changed. Use `/project backend` to \
                  change it.",
             );
-            self.status = "backend: set by the project".to_string();
+            self.status = crate::status_text::BACKEND_SET_BY_PROJECT.to_string();
             return;
         }
         // A session created in a project with its own backend keeps that
@@ -417,7 +411,7 @@ impl App {
                     self.sidebar.dirty = true;
                     // A retry that now saves clears the warning the failed
                     // attempt left behind.
-                    self.clear_resolved_status(BACKEND_NOT_SAVED);
+                    self.clear_resolved_status(crate::status_text::BACKEND_NOT_SAVED);
                     self.append_assistant_text(&format!(
                         "From: /backend\n[ok] This session now runs tools on **{kind}** \
                          (`{id}`). It has a backend of its own, so the global backend \
@@ -428,7 +422,7 @@ impl App {
                     self.append_assistant_text(&format!(
                         "From: /backend\n[warn] Failed to save the backend switch: {e}"
                     ));
-                    self.status = BACKEND_NOT_SAVED.to_string();
+                    self.status = crate::status_text::BACKEND_NOT_SAVED.to_string();
                 }
             }
             return;
@@ -455,7 +449,7 @@ impl App {
                 self.sidebar.dirty = true;
                 // A retry that now saves clears the warning the failed
                 // attempt left behind.
-                self.clear_resolved_status(BACKEND_NOT_SAVED);
+                self.clear_resolved_status(crate::status_text::BACKEND_NOT_SAVED);
                 self.clear_resolved_status(BACKEND_UNKNOWN);
                 self.append_assistant_text(&format!(
                     "From: /backend\n[ok] Active execution backend is now **{kind}** \
@@ -471,7 +465,7 @@ impl App {
                     "From: /backend\n[warn] Failed to persist the backend switch: {e}"
                 ));
                 self.push_log_no_agent(LogLevel::Error, format!("backend: save failed: {e}"));
-                self.status = BACKEND_NOT_SAVED.to_string();
+                self.status = crate::status_text::BACKEND_NOT_SAVED.to_string();
             }
         }
     }
@@ -483,7 +477,7 @@ impl App {
              `backends` entry answers to that name. Give it a unique `id`. The active \
              backend is unchanged."
         ));
-        self.status = "backend: unavailable".to_string();
+        self.status = crate::status_text::BACKEND_UNAVAILABLE.to_string();
     }
 
     /// Persist `value` as `execution_backend` into the user-global config file

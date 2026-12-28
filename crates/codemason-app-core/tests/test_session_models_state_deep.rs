@@ -33,6 +33,7 @@ use codemason_app_core::app::{
     ProviderSetupStep, ProviderSource, QuestionRequest,
 };
 use codemason_app_core::input_field::InputField;
+use codemason_app_core::status_text;
 use codemason_codeindex::CodeIndex;
 use codemason_codeindex::types::{CodeIndexConfig, ScanConfig};
 use codemason_connectors::{CatalogueBrowser, ConnectorSession, store_and_config};
@@ -199,7 +200,7 @@ async fn bang_command_with_empty_command_warns() {
 
     type_and_enter(&mut app, "!   ").await;
 
-    assert_eq!(app.status, "[warn] Empty shell command");
+    assert_eq!(app.status, status_text::EMPTY_SHELL_COMMAND);
     assert_eq!(
         app.session.messages.len(),
         0,
@@ -214,7 +215,7 @@ async fn bang_command_while_busy_is_refused() {
 
     type_and_enter(&mut app, "!echo hi").await;
 
-    assert_eq!(app.status, "busy - wait for the current turn to finish");
+    assert_eq!(app.status, status_text::BUSY);
     assert_eq!(app.session.messages.len(), 0);
 }
 
@@ -286,10 +287,7 @@ async fn send_without_provider_reports_guard() {
 
     type_and_enter(&mut app, "hello").await;
 
-    assert_eq!(
-        app.status,
-        "[!] No provider configured - use /provider to set up"
-    );
+    assert_eq!(app.status, status_text::NO_PROVIDER);
 }
 
 #[tokio::test]
@@ -304,7 +302,7 @@ async fn send_without_model_reports_guard() {
 
     type_and_enter(&mut app, "hello").await;
 
-    assert_eq!(app.status, "[!] No model selected - use /model to choose");
+    assert_eq!(app.status, status_text::NO_MODEL_FOR_PROMPT);
 }
 
 #[tokio::test]
@@ -323,7 +321,7 @@ async fn auto_compact_threshold_defers_the_send() {
         app.session.pending_send_after_compact.is_some(),
         "the send is deferred behind compaction"
     );
-    assert_eq!(app.status, "compacting before send...");
+    assert_eq!(app.status, status_text::COMPACTING_BEFORE_SEND);
 }
 
 /// Usage below the configured threshold must not compact - whatever the local
@@ -412,7 +410,7 @@ async fn a_prompt_comes_back_once_when_its_compaction_has_no_client() {
 
     assert_eq!(app.session.input, "next turn");
     assert!(
-        app.status.contains("your prompt is back in the input"),
+        app.status.contains(status_text::PROMPT_RETURNED),
         "{}",
         app.status
     );
@@ -471,7 +469,7 @@ async fn resume_without_halt_reports_nothing_to_resume() {
 
     app.execute_slash_command("/resume").await;
 
-    assert_eq!(app.status, "Nothing to resume - agent was not halted");
+    assert_eq!(app.status, status_text::NOTHING_TO_RESUME);
 }
 
 #[tokio::test]
@@ -576,7 +574,7 @@ async fn codeindex_graph_build_spawns_and_polls() {
     attach_index(&mut app, temp.path());
 
     app.execute_slash_command("/codeindex graph build").await;
-    assert_eq!(app.status, "[wait] codeindex: building graph...");
+    assert_eq!(app.status, status_text::CODEINDEX_BUILDING_GRAPH);
     assert!(app.code_index_graph_spawned);
 
     wait_until(|| app.poll_codeindex_bg_result()).await;
@@ -591,7 +589,10 @@ async fn codeindex_graph_build_for_language_spawns() {
     app.execute_slash_command("/codeindex graph lang rust")
         .await;
 
-    assert_eq!(app.status, "[wait] codeindex: building graph (rust)...");
+    assert_eq!(
+        app.status,
+        status_text::codeindex_building_graph_for("rust")
+    );
     assert!(app.code_index_graph_spawned);
     wait_until(|| app.poll_codeindex_bg_result()).await;
     assert!(!app.code_index_graph_spawned);
@@ -605,7 +606,7 @@ async fn codeindex_graph_build_refuses_a_second_build() {
 
     app.execute_slash_command("/codeindex graph build").await;
 
-    assert_eq!(app.status, "codeindex: graph build failed");
+    assert_eq!(app.status, status_text::CODEINDEX_GRAPH_FAILED);
     let text = last_message(&app);
     assert!(text.contains("already running"), "msg: {text}");
 }
@@ -616,7 +617,7 @@ async fn codeindex_graph_build_without_index_is_refused() {
 
     app.execute_slash_command("/codeindex graph build").await;
 
-    assert_eq!(app.status, "codeindex: not active");
+    assert_eq!(app.status, status_text::CODEINDEX_NOT_ACTIVE);
 }
 
 #[tokio::test]
@@ -625,7 +626,7 @@ async fn codeindex_reindex_spawns_and_polls() {
     attach_index(&mut app, temp.path());
 
     app.execute_slash_command("/codeindex reindex").await;
-    assert_eq!(app.status, "[wait] codeindex: reindexing...");
+    assert_eq!(app.status, status_text::CODEINDEX_REINDEXING);
     assert!(app.code_index_reindex_spawned);
 
     wait_until(|| app.poll_codeindex_bg_result()).await;
@@ -640,7 +641,7 @@ async fn codeindex_reindex_refuses_a_second_run() {
 
     app.execute_slash_command("/codeindex reindex").await;
 
-    assert_eq!(app.status, "codeindex: reindex failed");
+    assert_eq!(app.status, status_text::CODEINDEX_REINDEX_FAILED);
     assert!(last_message(&app).contains("already running"));
 }
 
@@ -652,7 +653,7 @@ async fn codeindex_graph_build_refuses_while_a_reindex_runs() {
 
     app.execute_slash_command("/codeindex graph build").await;
 
-    assert_eq!(app.status, "codeindex: graph build failed");
+    assert_eq!(app.status, status_text::CODEINDEX_GRAPH_FAILED);
     assert!(last_message(&app).contains("already running"));
     assert!(
         !app.code_index_graph_spawned,
@@ -668,7 +669,7 @@ async fn codeindex_reindex_refuses_while_a_graph_build_runs() {
 
     app.execute_slash_command("/codeindex reindex").await;
 
-    assert_eq!(app.status, "codeindex: reindex failed");
+    assert_eq!(app.status, status_text::CODEINDEX_REINDEX_FAILED);
     assert!(last_message(&app).contains("already running"));
     assert!(
         !app.code_index_reindex_spawned,
@@ -1471,7 +1472,7 @@ async fn cost_summary_groups_by_provider_and_uses_known_costs() {
 
     app.execute_slash_command("/cost").await;
 
-    assert_eq!(app.status, "cost summary");
+    assert_eq!(app.status, status_text::COST_SUMMARY);
     let text = last_message(&app);
     assert!(text.contains("Samples: 2"), "text: {text}");
     assert!(text.contains("By provider:"), "text: {text}");
@@ -1507,7 +1508,7 @@ async fn model_show_renders_resolved_metadata_and_thinking() {
 
     app.execute_slash_command("/model show").await;
 
-    assert_eq!(app.status, "active model metadata");
+    assert_eq!(app.status, status_text::ACTIVE_MODEL_METADATA);
     let text = last_message(&app);
     assert!(text.contains("## Capabilities"), "text: {text}");
     assert!(text.contains("Context window"), "text: {text}");
@@ -1610,11 +1611,7 @@ fn try_restore_provider_model_restores_and_prunes() {
         app.try_restore_provider_model("gemini", "Google Gemini")
             .is_none()
     );
-    assert!(
-        app.status.contains("no longer available"),
-        "status: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::model_unavailable("retired-model"));
     assert_eq!(
         app.storage
             .get_setting("provider_gemini_last_model")

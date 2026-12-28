@@ -17,6 +17,7 @@ mod support;
 use std::sync::Arc;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use codemason_codeindex::CodeIndex;
 use codemason_codeindex::types::CodeIndexConfig;
 
@@ -55,7 +56,11 @@ fn test_poll_codeindex_bg_result_noop_when_empty() {
     let mut app = make_app();
     app.status = "ready".to_string();
     app.poll_codeindex_bg_result();
-    assert_eq!(app.status, "ready", "idle poll must not touch the status");
+    assert_eq!(
+        app.status,
+        status_text::READY,
+        "idle poll must not touch the status"
+    );
 }
 
 #[test]
@@ -185,7 +190,7 @@ fn test_poll_codeindex_bg_result_drains_completion() {
 
     let payload = Ok((
         "\u{2705} Graph built: 42 edges (30 EXTRACTED, 12 INFERRED) in 100ms.".to_string(),
-        "codeindex: graph built (42 edges)".to_string(),
+        status_text::codeindex_graph_built(42),
     ));
     {
         let mut guard = app.code_index_bg_result.lock().unwrap();
@@ -194,7 +199,7 @@ fn test_poll_codeindex_bg_result_drains_completion() {
 
     app.poll_codeindex_bg_result();
 
-    assert_eq!(app.status, "codeindex: graph built (42 edges)");
+    assert_eq!(app.status, status_text::codeindex_graph_built(42));
     assert!(
         !app.code_index_graph_spawned,
         "spawned latch must clear once the result is drained"
@@ -222,8 +227,9 @@ fn test_poll_codeindex_bg_result_reports_error() {
     app.poll_codeindex_bg_result();
 
     assert!(!app.code_index_reindex_spawned);
-    assert!(
-        app.status.contains("failed"),
+    assert_eq!(
+        app.status,
+        status_text::CODEINDEX_TASK_FAILED,
         "status must surface the failure; got: {}",
         app.status
     );

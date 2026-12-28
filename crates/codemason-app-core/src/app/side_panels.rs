@@ -161,7 +161,7 @@ impl App {
         {
             Ok(true) => {
                 self.memory_cache_dirty = true;
-                self.status = format!("memory #{id} updated");
+                self.status = crate::status_text::memory_updated(id);
                 self.push_log_no_agent(
                     crate::app::state::LogLevel::Info,
                     format!("memory #{id} edited from panel"),

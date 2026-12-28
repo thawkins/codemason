@@ -19,6 +19,7 @@ mod slash_support;
 #[path = "support/mod.rs"]
 mod support;
 
+use codemason_app_core::status_text;
 use slash_support::{app_with_session, enter_project, last_message};
 
 // ---------------------------------------------------------------------------
@@ -29,7 +30,7 @@ use slash_support::{app_with_session, enter_project, last_message};
 async fn help_renders_subcommand_table() {
     let mut app = app_with_session();
     app.execute_slash_command("/router help").await;
-    assert_eq!(app.status, "router: help");
+    assert_eq!(app.status, status_text::ROUTER_HELP);
     let text = last_message(&app);
     for needle in [
         "/router on",
@@ -49,14 +50,14 @@ async fn help_renders_subcommand_table() {
 async fn bare_router_is_help() {
     let mut app = app_with_session();
     app.execute_slash_command("/router").await;
-    assert_eq!(app.status, "router: help");
+    assert_eq!(app.status, status_text::ROUTER_HELP);
 }
 
 #[tokio::test]
 async fn unknown_subcommand_reports_unknown() {
     let mut app = app_with_session();
     app.execute_slash_command("/router frobnicate").await;
-    assert_eq!(app.status, "router: unknown");
+    assert_eq!(app.status, status_text::ROUTER_UNKNOWN);
     assert!(last_message(&app).contains("Unknown subcommand"));
 }
 
@@ -70,7 +71,7 @@ async fn on_enables_router() {
     app.router_enabled = false;
     app.execute_slash_command("/router on").await;
     assert!(app.router_enabled, "router_enabled should be true");
-    assert_eq!(app.status, "router: on");
+    assert_eq!(app.status, status_text::ROUTER_ON);
 }
 
 #[tokio::test]
@@ -79,7 +80,7 @@ async fn off_disables_router() {
     app.router_enabled = true;
     app.execute_slash_command("/router off").await;
     assert!(!app.router_enabled, "router_enabled should be false");
-    assert_eq!(app.status, "router: off");
+    assert_eq!(app.status, status_text::ROUTER_OFF);
 }
 
 #[tokio::test]
@@ -88,7 +89,7 @@ async fn status_reports_enabled_and_tier() {
     app.router_enabled = true;
     app.session.router_current_tier = Some("MEDIUM".to_string());
     app.execute_slash_command("/router status").await;
-    assert_eq!(app.status, "router: status");
+    assert_eq!(app.status, status_text::ROUTER_STATUS);
     let text = last_message(&app);
     assert!(
         text.contains("enabled"),
@@ -108,7 +109,7 @@ async fn status_reports_enabled_and_tier() {
 async fn tiers_lists_all_tiers() {
     let mut app = app_with_session();
     app.execute_slash_command("/router tiers").await;
-    assert_eq!(app.status, "router: tiers");
+    assert_eq!(app.status, status_text::ROUTER_TIERS);
     assert_ne!(last_message(&app), "");
 }
 
@@ -116,7 +117,7 @@ async fn tiers_lists_all_tiers() {
 async fn weights_lists_dimensions() {
     let mut app = app_with_session();
     app.execute_slash_command("/router weights").await;
-    assert_eq!(app.status, "router: weights");
+    assert_eq!(app.status, status_text::ROUTER_WEIGHTS);
     assert!(last_message(&app).contains("Weight"));
 }
 
@@ -125,14 +126,14 @@ async fn weights_override_is_not_supported() {
     let mut app = app_with_session();
     app.execute_slash_command("/router weights set complexity 0.5")
         .await;
-    assert_eq!(app.status, "router: weights not supported");
+    assert_eq!(app.status, status_text::ROUTER_WEIGHTS_UNSUPPORTED);
 }
 
 #[tokio::test]
 async fn boundaries_lists_thresholds() {
     let mut app = app_with_session();
     app.execute_slash_command("/router boundaries").await;
-    assert_eq!(app.status, "router: boundaries");
+    assert_eq!(app.status, status_text::ROUTER_BOUNDARIES);
     assert!(last_message(&app).contains("SIMPLE"));
 }
 
@@ -141,7 +142,7 @@ async fn boundaries_override_is_not_supported() {
     let mut app = app_with_session();
     app.execute_slash_command("/router boundaries set simple_medium 0.3")
         .await;
-    assert_eq!(app.status, "router: boundaries not supported");
+    assert_eq!(app.status, status_text::ROUTER_BOUNDARIES_UNSUPPORTED);
 }
 
 // ---------------------------------------------------------------------------
@@ -163,12 +164,8 @@ async fn test_with_prompt_classifies_and_records_tier() {
     let mut app = app_with_session();
     app.execute_slash_command("/router test summarise the release notes")
         .await;
-    assert!(
-        app.status.starts_with("router: test ->"),
-        "expected a classified tier, got {}",
-        app.status
-    );
-    assert!(app.session.router_current_tier.is_some());
+    let tier = app.session.router_current_tier.expect("a classified tier");
+    assert_eq!(app.status, status_text::router_tested(tier));
 }
 
 // ---------------------------------------------------------------------------
@@ -189,7 +186,7 @@ async fn reload_without_config_fails_cleanly() {
     )
     .expect("remove project config");
     app.execute_slash_command("/router reload").await;
-    assert_eq!(app.status, "router: reload failed");
+    assert_eq!(app.status, status_text::ROUTER_RELOAD_FAILED);
 }
 
 #[tokio::test]
@@ -203,7 +200,7 @@ async fn reload_with_router_section_succeeds() {
     let mut app = app_with_session();
     app.router_enabled = false;
     app.execute_slash_command("/router reload").await;
-    assert_eq!(app.status, "router: reloaded");
+    assert_eq!(app.status, status_text::ROUTER_RELOADED);
     assert!(
         app.router_enabled,
         "reload must adopt the file's enabled flag"
@@ -220,7 +217,7 @@ async fn reload_without_router_section_reports_no_config() {
     let (_guard, _env, _temp) = enter_project(config);
     let mut app = app_with_session();
     app.execute_slash_command("/router reload").await;
-    assert_eq!(app.status, "router: no config");
+    assert_eq!(app.status, status_text::ROUTER_NO_CONFIG);
 }
 
 #[tokio::test]
@@ -228,7 +225,7 @@ async fn reload_with_malformed_json_reports_parse_error() {
     let (_guard, _env, _temp) = enter_project("{ this is not json");
     let mut app = app_with_session();
     app.execute_slash_command("/router reload").await;
-    assert_eq!(app.status, "router: reload parse error");
+    assert_eq!(app.status, status_text::ROUTER_RELOAD_PARSE_ERROR);
 }
 
 #[tokio::test]

@@ -3,6 +3,7 @@
 use crate::term_events::CrosstermAppExt;
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use codemason_agent::team::{MemberStatus, TeamConfig, TeamMember, TeamStore};
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -54,8 +55,9 @@ async fn test_forcecleanup_modal_confirm_flow() {
         "pending modal should be cleared after confirm"
     );
     // After confirming, team should be cleaned up (status updated)
-    assert!(
-        app.status.contains("team force"),
+    assert_eq!(
+        app.status,
+        status_text::TEAM_FORCE_CLEANED_UP,
         "expected status to reflect force cleanup: {}",
         app.status
     );

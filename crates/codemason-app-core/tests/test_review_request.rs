@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use codemason_agent::event::Event;
 use codemason_agent::task::AgentManager;
 use codemason_app_core::app::{App, UiCommand};
+use codemason_app_core::status_text;
 use codemason_storage::{PrReviewClaimMode, PrReviewState, SessionRequest};
 
 use slash_support::{app_with_session, enter_project};
@@ -694,7 +695,7 @@ async fn test_review_it_command_turns_reviews_on_and_reviews_the_bound_request()
         reply.contains("Reviewing PR #12 of acme/app"),
         "the review starts after reviews are turned on: {reply}"
     );
-    assert_eq!(app.status, "review: request");
+    assert_eq!(app.status, status_text::review("request"));
     let written = std::fs::read_to_string(temp.path().join(".config/codemason/codemason.json"))
         .expect("global config written");
     let config: serde_json::Value = serde_json::from_str(&written).expect("config json");
@@ -738,7 +739,7 @@ async fn test_review_it_command_reviews_the_bound_request() {
         reply.contains("Reviewing PR #12 of acme/app"),
         "the immediate reply names the bound request: {reply}"
     );
-    assert_eq!(app.status, "review: request");
+    assert_eq!(app.status, status_text::review("request"));
     mock.gate.notify_one();
     let notice = wait_for_notice(&mut rx, &session_id, "review failed").await;
     assert!(notice.contains("has no usable key"), "{notice}");

@@ -28,6 +28,7 @@ use codemason_app_core::app::{
     ConfiguredProvider, FileMenuEntry, FileMenuState, HistoryPickerState, LogEntry, LogLevel,
     OutputViewState, OutputViewTarget, ProviderSetupStep, ProviderSource,
 };
+use codemason_app_core::status_text;
 
 /// Build an [`App`] backed by an in-memory database.
 fn make_app() -> App {
@@ -270,14 +271,14 @@ async fn test_slash_editlog_toggles_and_persists() {
         .await;
 
     assert!(codemason_config::edit_log::is_enabled());
-    assert!(app.status.contains("enabled"));
+    assert_eq!(app.status, status_text::EDITLOG_ENABLED);
 
     app.session.input = "/editlog off".to_string();
     app.session.input_cursor = app.session.input.chars().count();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
         .await;
     assert!(!codemason_config::edit_log::is_enabled());
-    assert!(app.status.contains("disabled"));
+    assert_eq!(app.status, status_text::EDITLOG_DISABLED);
 }
 
 #[test]
@@ -377,7 +378,7 @@ async fn test_slash_clear_empties_messages() {
         "messages should be cleared"
     );
     assert_eq!(app.session.scroll_offset, 0, "scroll should reset");
-    assert_eq!(app.status, "messages cleared");
+    assert_eq!(app.status, status_text::MESSAGES_CLEARED);
     // Should log the command start, the action, and the completion.
     assert!(
         app.log_entries.len() >= 2,
@@ -408,7 +409,7 @@ async fn test_slash_help_shows_commands() {
 
     app.execute_slash_command("/help").await;
 
-    assert_eq!(app.status, "help");
+    assert_eq!(app.status, status_text::HELP);
     // Should have created an assistant message with command list
     assert!(
         !app.session.messages.is_empty(),
@@ -485,7 +486,7 @@ async fn test_slash_system_sets_prompt() {
         app.session.agent_info.prompt.as_deref(),
         Some("You are a pirate. Respond in pirate speak.")
     );
-    assert_eq!(app.status, "system prompt updated");
+    assert_eq!(app.status, status_text::SYSTEM_PROMPT_UPDATED);
     // Should have start/action/finish logs
     assert!(app.log_entries.len() >= 2);
     assert!(app.log_entries[0].message.contains("Executing /system"));
@@ -563,8 +564,9 @@ async fn test_slash_agent_unknown_name_shows_error() {
     app.execute_slash_command("/agent nonexistent").await;
 
     assert!(
-        app.status.contains("Unknown agent"),
-        "status should warn about unknown agent: {}",
+        app.status
+            .starts_with(&status_text::unknown_agent("nonexistent", "")),
+        "status: {}",
         app.status
     );
     assert_eq!(app.session.agent_name, "general", "should not change agent");
@@ -616,7 +618,7 @@ async fn test_slash_log_clear_subagents() {
     let mut app = make_app();
     app.execute_slash_command("/log clear subagents").await;
 
-    assert_eq!(app.status, "log: subagents cleared");
+    assert_eq!(app.status, status_text::log_cleared("subagents"));
     // Directory is kept but emptied.
     assert!(subagents_dir.exists(), "subagents dir should still exist");
     assert_eq!(
@@ -641,7 +643,7 @@ async fn test_slash_log_clear_panics() {
     let mut app = make_app();
     app.execute_slash_command("/log clear panics").await;
 
-    assert_eq!(app.status, "log: panics cleared");
+    assert_eq!(app.status, status_text::log_cleared("panics"));
     assert!(panics_dir.exists(), "panics dir should still exist");
     assert_eq!(
         std::fs::read_dir(&panics_dir).unwrap().count(),
@@ -665,14 +667,14 @@ async fn test_slash_log_clear_missing_dir_reports_zero() {
 
     let mut app = make_app();
     app.execute_slash_command("/log clear subagents").await;
-    assert_eq!(app.status, "log: subagents cleared");
+    assert_eq!(app.status, status_text::log_cleared("subagents"));
 }
 
 #[tokio::test]
 async fn test_slash_log_clear_no_target_shows_usage() {
     let mut app = make_app();
     app.execute_slash_command("/log clear").await;
-    assert_eq!(app.status, "log: clear usage");
+    assert_eq!(app.status, status_text::LOG_CLEAR_USAGE);
 }
 
 #[tokio::test]
@@ -692,7 +694,7 @@ async fn test_slash_log_clear_research() {
     let mut app = make_app();
     app.execute_slash_command("/log clear research").await;
 
-    assert_eq!(app.status, "log: research cleared");
+    assert_eq!(app.status, status_text::log_cleared("research"));
     assert!(research_dir.exists(), "research dir should still exist");
     assert_eq!(
         std::fs::read_dir(&research_dir).unwrap().count(),
@@ -716,14 +718,14 @@ async fn test_slash_log_clear_research_missing_dir_reports_zero() {
 
     let mut app = make_app();
     app.execute_slash_command("/log clear research").await;
-    assert_eq!(app.status, "log: research cleared");
+    assert_eq!(app.status, status_text::log_cleared("research"));
 }
 
 #[tokio::test]
 async fn test_slash_log_help_shows_help_text() {
     let mut app = make_app();
     app.execute_slash_command("/log help").await;
-    assert_eq!(app.status, "log: help");
+    assert_eq!(app.status, status_text::LOG_HELP);
 }
 
 #[tokio::test]
@@ -740,7 +742,7 @@ async fn test_slash_log_clear_editlog() {
     let mut app = make_app();
     app.execute_slash_command("/log clear editlog").await;
 
-    assert_eq!(app.status, "log: editlog cleared");
+    assert_eq!(app.status, status_text::log_cleared("editlog"));
     assert!(editlog_dir.exists(), "editlog dir should still exist");
     assert_eq!(
         std::fs::read_dir(&editlog_dir).unwrap().count(),
@@ -764,7 +766,7 @@ async fn test_slash_log_clear_editlog_missing_dir_reports_zero() {
 
     let mut app = make_app();
     app.execute_slash_command("/log clear editlog").await;
-    assert_eq!(app.status, "log: editlog cleared");
+    assert_eq!(app.status, status_text::log_cleared("editlog"));
 }
 
 #[tokio::test]
@@ -784,7 +786,7 @@ async fn test_slash_log_clear_logwindow() {
     let mut app = make_app();
     app.execute_slash_command("/log clear logwindow").await;
 
-    assert_eq!(app.status, "log: logwindow cleared");
+    assert_eq!(app.status, status_text::log_cleared("logwindow"));
     assert!(logwindow_dir.exists(), "logwindow dir should still exist");
     assert_eq!(
         std::fs::read_dir(&logwindow_dir).unwrap().count(),
@@ -808,14 +810,14 @@ async fn test_slash_log_clear_logwindow_missing_dir_reports_zero() {
 
     let mut app = make_app();
     app.execute_slash_command("/log clear logwindow").await;
-    assert_eq!(app.status, "log: logwindow cleared");
+    assert_eq!(app.status, status_text::log_cleared("logwindow"));
 }
 
 #[tokio::test]
 async fn test_slash_log_unknown_sub_shows_usage() {
     let mut app = make_app();
     app.execute_slash_command("/log frobnicate").await;
-    assert_eq!(app.status, "log: usage");
+    assert_eq!(app.status, status_text::LOG_USAGE);
 }
 
 // -- /profile --------------------------------------------------------
@@ -843,7 +845,7 @@ async fn test_slash_llmstats_shows_average_metrics() {
 
     app.execute_slash_command("/llmstats").await;
 
-    assert_eq!(app.status, "llm stats");
+    assert_eq!(app.status, status_text::LLM_STATS);
     assert!(
         !app.session.messages.is_empty(),
         "llmstats should create a message"
@@ -864,7 +866,7 @@ async fn test_slash_llmstats_no_samples_shows_message() {
 
     app.execute_slash_command("/llmstats").await;
 
-    assert_eq!(app.status, "llm stats unavailable");
+    assert_eq!(app.status, status_text::LLM_STATS_UNAVAILABLE);
     assert!(
         !app.session.messages.is_empty(),
         "llmstats should create a message"
@@ -895,7 +897,7 @@ async fn test_slash_cost_shows_estimated_cost() {
 
     app.execute_slash_command("/cost").await;
 
-    assert_eq!(app.status, "cost summary");
+    assert_eq!(app.status, status_text::COST_SUMMARY);
     assert!(
         !app.session.messages.is_empty(),
         "cost should create a message"
@@ -913,7 +915,7 @@ async fn test_slash_cost_no_samples_shows_message() {
 
     app.execute_slash_command("/cost").await;
 
-    assert_eq!(app.status, "cost unavailable");
+    assert_eq!(app.status, status_text::COST_UNAVAILABLE);
     assert!(
         !app.session.messages.is_empty(),
         "cost should create a message"
@@ -946,7 +948,7 @@ async fn test_slash_clip_empty_window_shows_hint() {
 
     app.execute_slash_command("/clip").await;
 
-    assert_eq!(app.status, "clip: nothing to copy");
+    assert_eq!(app.status, status_text::CLIP_NOTHING);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(text.contains("From: /clip"));
     assert!(text.contains("No rendered message content"));
@@ -960,11 +962,7 @@ async fn test_slash_compact_no_session_shows_warning() {
     assert!(app.session.session_id.is_none());
 
     app.execute_slash_command("/compact").await;
-    assert!(
-        app.status.contains("No messages"),
-        "should create session then warn about empty messages: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::NO_MESSAGES_TO_COMPACT);
     assert!(
         app.session.session_id.is_some(),
         "session should be created"
@@ -978,11 +976,7 @@ async fn test_slash_compact_no_messages_shows_warning() {
     assert!(app.session.messages.is_empty());
 
     app.execute_slash_command("/compact").await;
-    assert!(
-        app.status.contains("No messages"),
-        "should warn about empty messages: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::NO_MESSAGES_TO_COMPACT);
 }
 
 // `/compress` is a deprecated alias for `/compact` (FR-009) and must
@@ -995,11 +989,7 @@ async fn test_slash_compress_alias_forwards_to_compact() {
     assert!(app.session.messages.is_empty());
 
     app.execute_slash_command("/compress").await;
-    assert!(
-        app.status.contains("No messages"),
-        "/compress should behave like /compact when there is nothing to compact: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::NO_MESSAGES_TO_COMPACT);
 }
 
 // -- /undo -----------------------------------------------------------
@@ -1012,11 +1002,7 @@ async fn test_slash_undo_no_session_shows_warning() {
     app.execute_slash_command("/undo").await;
     // The ensure_session() gate runs before the undo handler, so a session
     // will be created. The undo logic then checks for empty messages.
-    assert!(
-        app.status.contains("No messages"),
-        "should warn about no messages after session creation: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::NO_MESSAGES_TO_UNDO);
     assert!(
         app.session.session_id.is_some(),
         "session should be created"
@@ -1030,11 +1016,7 @@ async fn test_slash_undo_no_messages_shows_warning() {
     assert!(app.session.messages.is_empty());
 
     app.execute_slash_command("/undo").await;
-    assert!(
-        app.status.contains("No messages"),
-        "should warn about no messages: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::NO_MESSAGES_TO_UNDO);
 }
 
 #[tokio::test]
@@ -1077,8 +1059,7 @@ async fn test_slash_undo_removes_last_user_assistant_pair() {
     assert_eq!(app.session.messages[0].text_content(), "first question");
     assert_eq!(app.session.messages[1].text_content(), "first answer");
     assert_eq!(app.session.scroll_offset, 0);
-    assert!(app.status.contains("Undid last turn"));
-    assert!(app.status.contains("removed 2 message(s)"));
+    assert_eq!(app.status, status_text::undone(2, ""));
 }
 
 #[tokio::test]
@@ -1096,11 +1077,7 @@ async fn test_slash_undo_no_user_message_warns() {
 
     app.execute_slash_command("/undo").await;
 
-    assert!(
-        app.status.contains("No user message found"),
-        "should warn about no user message: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::UNDO_NO_USER_MESSAGE);
     assert_eq!(app.session.messages.len(), 1); // unchanged
 }
 
@@ -1134,7 +1111,7 @@ async fn test_slash_undo_removes_multiple_following_messages() {
 
     // Should remove user message and all following messages
     assert_eq!(app.session.messages.len(), 0);
-    assert!(app.status.contains("removed 3 message(s)"));
+    assert_eq!(app.status, status_text::undone(3, ""));
 }
 
 // -- /name -----------------------------------------------------------
@@ -1315,7 +1292,7 @@ async fn test_slash_model_show_without_selected_model_uses_agent_model() {
 
     app.execute_slash_command("/model show").await;
 
-    assert_eq!(app.status, "active model metadata");
+    assert_eq!(app.status, status_text::ACTIVE_MODEL_METADATA);
     let text = app
         .session
         .messages
@@ -1372,7 +1349,7 @@ async fn test_slash_model_show_displays_metadata_for_active_model() {
 
     app.execute_slash_command("/model show").await;
 
-    assert_eq!(app.status, "active model metadata");
+    assert_eq!(app.status, status_text::ACTIVE_MODEL_METADATA);
     let text = app
         .session
         .messages
@@ -1392,7 +1369,7 @@ async fn test_slash_model_show_invalid_subcommand_shows_usage() {
 
     app.execute_slash_command("/model nope").await;
 
-    assert_eq!(app.status, "Usage: /model [show]");
+    assert_eq!(app.status, status_text::MODEL_USAGE);
 }
 
 #[tokio::test]
@@ -1836,12 +1813,7 @@ async fn test_slash_unknown_command_shows_error() {
     let mut app = make_app();
     app.execute_slash_command("/foobar").await;
 
-    assert!(
-        app.status.contains("Unknown command"),
-        "should show error for unknown command: {}",
-        app.status
-    );
-    assert!(app.status.contains("foobar"));
+    assert_eq!(app.status, status_text::unknown_command("foobar"));
     // Expect at least start and completion logs plus the warning.
     assert!(app.log_entries.len() >= 2);
     assert!(app.log_entries.iter().any(|e| e.level == LogLevel::Warn));
@@ -1931,7 +1903,7 @@ async fn test_blueprints_list_empty() {
         text.contains("No blueprints found"),
         "empty list should say so: {text}"
     );
-    assert_eq!(app.status, "blueprints: list");
+    assert_eq!(app.status, status_text::BLUEPRINTS_LIST);
 }
 
 #[tokio::test]
@@ -1954,7 +1926,7 @@ async fn test_blueprints_list_installed() {
         text.contains("A demo blueprint"),
         "list should include description: {text}"
     );
-    assert_eq!(app.status, "blueprints: list");
+    assert_eq!(app.status, status_text::BLUEPRINTS_LIST);
 }
 
 #[tokio::test]
@@ -1962,7 +1934,7 @@ async fn test_blueprints_help() {
     let _guard = enter_with_cwd();
     let mut app = make_app();
     app.execute_slash_command("/blueprints help").await;
-    assert_eq!(app.status, "blueprints: help");
+    assert_eq!(app.status, status_text::BLUEPRINTS_HELP);
 }
 
 #[tokio::test]
@@ -1986,7 +1958,7 @@ async fn test_blueprints_detail() {
         "detail description: {text}"
     );
     assert!(text.contains("### Teammates"), "detail teammates: {text}");
-    assert_eq!(app.status, "blueprints: demo");
+    assert_eq!(app.status, status_text::blueprint_shown("demo"));
 }
 
 #[tokio::test]
@@ -1994,7 +1966,7 @@ async fn test_blueprints_unknown_name() {
     let _guard = enter_with_cwd();
     let mut app = make_app();
     app.execute_slash_command("/blueprints missing").await;
-    assert_eq!(app.status, "Blueprint 'missing' not found");
+    assert_eq!(app.status, status_text::blueprint_not_found("missing"));
     assert!(app.log_entries.iter().any(|e| e.level == LogLevel::Warn));
 }
 
@@ -2014,7 +1986,7 @@ async fn test_team_blueprint_still_works_after_refactor() {
         text.contains("## Blueprint: `demo`"),
         "team blueprint title: {text}"
     );
-    assert_eq!(app.status, "team: blueprint demo");
+    assert_eq!(app.status, status_text::team_blueprint_shown("demo"));
 }
 
 // -- input clearing --------------------------------------------------
@@ -2407,9 +2379,9 @@ async fn test_slash_browse_refresh_updates_cache_metadata() {
 
     app.execute_slash_command("/browse_refresh").await;
 
-    assert!(
-        app.status.starts_with("browse index refreshed"),
-        "status should reflect browse refresh"
+    assert_eq!(
+        app.status,
+        status_text::browse_refreshed(app.project_files_cache_count)
     );
     assert!(
         app.project_files_cache.is_some(),
@@ -2557,12 +2529,12 @@ async fn test_keyboard_quit_requires_ctrl_c_then_ctrl_d() {
     app.handle_key_event(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL))
         .await;
     assert!(app.is_running, "Ctrl+D alone should not quit");
-    assert!(app.status.contains("Ctrl+C first"));
+    assert_eq!(app.status, status_text::QUIT_NEEDS_CTRL_C);
 
     app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
         .await;
     assert!(app.is_running, "Ctrl+C should arm, not quit");
-    assert!(app.status.contains("Ctrl+D"));
+    assert_eq!(app.status, status_text::QUIT_ARMED);
 
     app.handle_key_event(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL))
         .await;
@@ -2588,7 +2560,7 @@ async fn test_keyboard_quit_ctrl_c_then_ctrl_c_does_not_exit() {
     app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
         .await;
     assert!(app.is_running, "second Ctrl+C should not exit");
-    assert!(app.status.contains("Ctrl+D"));
+    assert_eq!(app.status, status_text::QUIT_ARMED);
 }
 
 #[tokio::test]
@@ -2715,7 +2687,7 @@ async fn test_slash_tools_list_renders_every_registered_tool() {
 
     app.execute_slash_command("/tools list").await;
 
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
     assert!(!app.session.messages.is_empty());
     let text = app.session.messages.last().unwrap().text_content();
     let expected = app.session_processor.tool_registry.definitions().len();
@@ -2741,7 +2713,7 @@ async fn test_slash_tools_default_shows_help() {
 
     app.execute_slash_command("/tools").await;
 
-    assert_eq!(app.status, "tools help");
+    assert_eq!(app.status, status_text::TOOLS_HELP);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("`/tools list`"),
@@ -2760,7 +2732,7 @@ async fn test_slash_tools_show_alias_lists_registered_tools() {
 
     app.execute_slash_command("/tools show").await;
 
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(text.contains("Tools ("));
     assert!(text.contains("read"));
@@ -2805,10 +2777,10 @@ async fn test_slash_tools_rejects_a_removed_visibility_switch() {
     app.session.session_id = Some("test-session".to_string());
 
     app.execute_slash_command("/tools github").await;
-    assert_eq!(app.status, "tools error");
+    assert_eq!(app.status, status_text::TOOLS_ERROR);
 
     app.execute_slash_command("/tools teams on").await;
-    assert_eq!(app.status, "tools error");
+    assert_eq!(app.status, status_text::TOOLS_ERROR);
 }
 
 #[tokio::test]
@@ -2819,7 +2791,7 @@ async fn test_slash_tools_creates_session_if_none() {
     app.execute_slash_command("/tools list").await;
 
     assert!(app.session.session_id.is_some(), "should create session");
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
     assert!(!app.session.messages.is_empty());
 }
 
@@ -2912,11 +2884,7 @@ async fn test_slash_spec_update_missing_spec_id_shows_usage_error() {
 
     app.execute_slash_command("/spec update").await;
 
-    assert!(
-        app.status.contains("Usage: /spec update"),
-        "missing spec-id should show usage error, got: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::spec_usage("update"));
 }
 
 /// `/spec reverse` with a missing or invalid flag must report the specific
@@ -2972,11 +2940,14 @@ async fn test_slash_spec_reverse_usage_errors_report_cause() {
             text.contains(expected),
             "{command} should report '{expected}' in the message window, got: {text}"
         );
-        let status = app.status.to_lowercase();
-        assert!(
-            status.contains("reverse") && status.contains("usage"),
-            "{command} should keep the pointer in the status line, got: {}",
-            app.status
+        let usage = if command.contains("octocat/Hello-World") {
+            status_text::SPEC_REVERSE_USAGE.to_string()
+        } else {
+            status_text::spec_usage("reverse")
+        };
+        assert_eq!(
+            app.status, usage,
+            "{command} should keep the pointer in the status line"
         );
     }
 }
@@ -3049,12 +3020,14 @@ async fn test_slash_spec_reverse_valid_scaffold_reaches_reverse_handler() {
     // starts fetching; what matters is that it was reached rather than the
     // parse producing a usage error.
     assert!(
-        !app.status.contains("spec: reverse usage"),
+        !app.status.contains(status_text::SPEC_REVERSE_USAGE),
         "a valid scaffold invocation must not be a usage error: {}",
         app.status
     );
+    // Which one depends on whether this machine has a GitHub token.
     assert!(
-        app.status.contains("reverse:"),
+        app.status == status_text::reverse_fetching("GitHub", "octocat/Hello-World")
+            || app.status == status_text::REVERSE_NO_TOKEN,
         "the /reverse handler must be reached: {}",
         app.status
     );
@@ -3133,8 +3106,7 @@ async fn test_slash_spec_create_starts_generation() {
 
     assert_eq!(
         app.status,
-        "spec: writing specs/websocket/SPEC.md + specs/websocket/PLAN.md + \
-         specs/websocket/TESTPLAN.md...",
+        codemason_specs::SpecCommand::build_create_status("websocket"),
         "status should indicate generation"
     );
     assert!(app.session.is_processing, "should set is_processing");
@@ -3171,7 +3143,7 @@ async fn test_slash_config_show_displays_paths() {
 
     app.execute_slash_command("/config show").await;
 
-    assert_eq!(app.status, "config: show");
+    assert_eq!(app.status, status_text::CONFIG_SHOW);
     assert!(
         !app.session.messages.is_empty(),
         "config show should create a message"
@@ -3216,7 +3188,7 @@ async fn test_slash_config_no_args_shows_usage() {
 
     // `/config` with no args now shows the help table (same content family as
     // `/config help`); the status reflects help rather than the usage hint.
-    assert_eq!(app.status, "config: help");
+    assert_eq!(app.status, status_text::CONFIG_HELP);
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("/config show"),
@@ -3249,7 +3221,7 @@ async fn test_slash_config_save_errors_when_no_global_config() {
     // error arm fires. We accept both but require a non-empty message + a
     // status that starts with "config:".
     assert!(
-        app.status.starts_with("config:"),
+        [status_text::CONFIG_SAVED, status_text::CONFIG_SAVE_ERROR].contains(&app.status.as_str()),
         "status should reflect the config save attempt: {}",
         app.status
     );
@@ -3272,7 +3244,7 @@ async fn test_slash_config_list_no_saves_shows_message() {
     app.execute_slash_command("/config list").await;
 
     assert!(
-        app.status.starts_with("config:"),
+        [status_text::CONFIG_LIST, status_text::CONFIG_LIST_EMPTY].contains(&app.status.as_str()),
         "status should reflect the config list attempt: {}",
         app.status
     );
@@ -3463,7 +3435,7 @@ async fn test_slash_yolo_toggles_and_persists() {
         .await;
 
     assert!(codemason_config::yolo::is_enabled());
-    assert!(app.status.contains("ENABLED"));
+    assert_eq!(app.status, status_text::yolo_state(true));
 
     // Running again disables it.
     app.session.input = "/yolo".to_string();
@@ -3471,7 +3443,7 @@ async fn test_slash_yolo_toggles_and_persists() {
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
         .await;
     assert!(!codemason_config::yolo::is_enabled());
-    assert!(app.status.contains("disabled"));
+    assert_eq!(app.status, status_text::yolo_state(false));
 
     // The persisted value must land in the isolated global config, never in
     // the developer's real one.
@@ -3558,11 +3530,7 @@ fn test_config_save_picker_key_navigation_and_restore() {
         restored, first,
         "restore should copy the selected backup over codemason.json"
     );
-    assert!(
-        app.status.starts_with("config: restored"),
-        "status should reflect restore: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::CONFIG_RESTORED);
 
     // Open again and restore the newest backup (architect config).
     app.config_save_picker = Some(codemason_app_core::app::ConfigSavePickerState {
@@ -3722,7 +3690,7 @@ async fn test_triggers_list_empty() {
         text.contains("No trigger rules registered"),
         "empty list should say so: {text}"
     );
-    assert_eq!(app.status, "triggers: list empty");
+    assert_eq!(app.status, status_text::TRIGGERS_LIST_EMPTY);
 }
 
 #[tokio::test]
@@ -3749,7 +3717,7 @@ async fn test_triggers_list_with_rules() {
         text.contains("run cargo test"),
         "list should show action: {text}"
     );
-    assert_eq!(app.status, "triggers: list");
+    assert_eq!(app.status, status_text::TRIGGERS_LIST);
 }
 
 #[tokio::test]
@@ -3775,7 +3743,7 @@ async fn test_triggers_enable_existing_rule() {
         .await;
     let text = app.session.messages.last().unwrap().text_content();
     assert!(text.contains("enabled"), "enable should confirm: {text}");
-    assert_eq!(app.status, "triggers: enabled");
+    assert_eq!(app.status, status_text::triggers_switched(true));
 }
 
 #[tokio::test]
@@ -3788,7 +3756,7 @@ async fn test_triggers_enable_not_found() {
         text.contains("not found"),
         "enable on missing rule should say not found: {text}"
     );
-    assert_eq!(app.status, "triggers: not found");
+    assert_eq!(app.status, status_text::TRIGGERS_NOT_FOUND);
 }
 
 #[tokio::test]
@@ -3800,7 +3768,7 @@ async fn test_triggers_enable_no_id() {
         text.contains("Usage"),
         "enable with no id should show usage: {text}"
     );
-    assert_eq!(app.status, "triggers: enable usage");
+    assert_eq!(app.status, status_text::triggers_usage("enable"));
 }
 
 #[tokio::test]
@@ -3814,7 +3782,7 @@ async fn test_triggers_disable_existing_rule() {
         .await;
     let text = app.session.messages.last().unwrap().text_content();
     assert!(text.contains("disabled"), "disable should confirm: {text}");
-    assert_eq!(app.status, "triggers: disabled");
+    assert_eq!(app.status, status_text::triggers_switched(false));
 }
 
 #[tokio::test]
@@ -3827,7 +3795,7 @@ async fn test_triggers_disable_not_found() {
         text.contains("not found"),
         "disable on missing rule should say not found: {text}"
     );
-    assert_eq!(app.status, "triggers: not found");
+    assert_eq!(app.status, status_text::TRIGGERS_NOT_FOUND);
 }
 
 #[tokio::test]
@@ -3841,7 +3809,7 @@ async fn test_triggers_remove_existing_rule() {
         .await;
     let text = app.session.messages.last().unwrap().text_content();
     assert!(text.contains("removed"), "remove should confirm: {text}");
-    assert_eq!(app.status, "triggers: removed");
+    assert_eq!(app.status, status_text::TRIGGERS_REMOVED);
     let session_id = app.session.session_id.clone().expect("session");
     assert_eq!(app.storage.count_trigger_rules_for(&session_id).unwrap(), 0);
 }
@@ -3856,7 +3824,7 @@ async fn test_triggers_remove_not_found() {
         text.contains("not found"),
         "remove on missing rule should say not found: {text}"
     );
-    assert_eq!(app.status, "triggers: not found");
+    assert_eq!(app.status, status_text::TRIGGERS_NOT_FOUND);
 }
 
 #[tokio::test]
@@ -3868,7 +3836,7 @@ async fn test_triggers_remove_no_id() {
         text.contains("Usage"),
         "remove with no id should show usage: {text}"
     );
-    assert_eq!(app.status, "triggers: remove usage");
+    assert_eq!(app.status, status_text::TRIGGERS_REMOVE_USAGE);
 }
 
 #[tokio::test]
@@ -3884,7 +3852,7 @@ async fn test_triggers_status_empty() {
         text.contains("Total rules") && text.contains('0'),
         "status should show zero rules: {text}"
     );
-    assert_eq!(app.status, "triggers: status");
+    assert_eq!(app.status, status_text::TRIGGERS_STATUS);
 }
 
 #[tokio::test]
@@ -3909,7 +3877,7 @@ async fn test_triggers_status_with_rules() {
         text.contains("Active") && text.contains('2'),
         "status should show 2 active: {text}"
     );
-    assert_eq!(app.status, "triggers: status");
+    assert_eq!(app.status, status_text::TRIGGERS_STATUS);
 }
 
 #[tokio::test]
@@ -3929,7 +3897,7 @@ async fn test_triggers_help() {
         text.contains("remove") && text.contains("status"),
         "help should list remove and status: {text}"
     );
-    assert_eq!(app.status, "triggers: help");
+    assert_eq!(app.status, status_text::TRIGGERS_HELP);
 }
 
 #[tokio::test]
@@ -3941,7 +3909,7 @@ async fn test_triggers_unknown_subcommand() {
         text.contains("Unknown sub-command"),
         "unknown sub-command should warn: {text}"
     );
-    assert_eq!(app.status, "triggers: unknown");
+    assert_eq!(app.status, status_text::TRIGGERS_UNKNOWN);
 }
 // -- /inbox slash command tests ----------------------------------------
 
@@ -3956,7 +3924,7 @@ async fn test_inbox_list_empty() {
         text.contains("Inbox is empty"),
         "empty inbox should say so: {text}"
     );
-    assert_eq!(app.status, "inbox: list empty");
+    assert_eq!(app.status, status_text::INBOX_LIST_EMPTY);
 }
 
 #[tokio::test]
@@ -4003,7 +3971,7 @@ async fn test_inbox_list_with_entries() {
         text.contains("2 finding(s)"),
         "list should show count: {text}"
     );
-    assert_eq!(app.status, "inbox: list");
+    assert_eq!(app.status, status_text::INBOX_LIST);
 }
 
 #[tokio::test]
@@ -4019,7 +3987,7 @@ async fn test_inbox_claim_existing() {
         .await;
     let text = app.session.messages.last().unwrap().text_content();
     assert!(text.contains("claimed"), "claim should confirm: {text}");
-    assert_eq!(app.status, "inbox: claimed");
+    assert_eq!(app.status, status_text::inbox_marked("claimed"));
 
     // Verify the status was persisted
     let read = codemason_agent::loop_state::read_inbox(&guard.path()).unwrap();
@@ -4038,7 +4006,7 @@ async fn test_inbox_claim_not_found() {
         text.contains("not found"),
         "claim on missing entry should say not found: {text}"
     );
-    assert_eq!(app.status, "inbox: not found");
+    assert_eq!(app.status, status_text::INBOX_NOT_FOUND);
 }
 
 #[tokio::test]
@@ -4052,7 +4020,7 @@ async fn test_inbox_claim_no_id() {
         text.contains("Usage"),
         "claim with no id should show usage: {text}"
     );
-    assert_eq!(app.status, "inbox: claimed usage");
+    assert_eq!(app.status, status_text::inbox_usage("claimed"));
 }
 
 #[tokio::test]
@@ -4068,7 +4036,7 @@ async fn test_inbox_dismiss_existing() {
         .await;
     let text = app.session.messages.last().unwrap().text_content();
     assert!(text.contains("dismissed"), "dismiss should confirm: {text}");
-    assert_eq!(app.status, "inbox: dismissed");
+    assert_eq!(app.status, status_text::inbox_marked("dismissed"));
 
     // Verify the status was persisted
     let read = codemason_agent::loop_state::read_inbox(&guard.path()).unwrap();
@@ -4087,7 +4055,7 @@ async fn test_inbox_dismiss_not_found() {
         text.contains("not found"),
         "dismiss on missing entry should say not found: {text}"
     );
-    assert_eq!(app.status, "inbox: not found");
+    assert_eq!(app.status, status_text::INBOX_NOT_FOUND);
 }
 
 #[tokio::test]
@@ -4101,7 +4069,7 @@ async fn test_inbox_dismiss_no_id() {
         text.contains("Usage"),
         "dismiss with no id should show usage: {text}"
     );
-    assert_eq!(app.status, "inbox: dismissed usage");
+    assert_eq!(app.status, status_text::inbox_usage("dismissed"));
 }
 
 #[tokio::test]
@@ -4122,7 +4090,7 @@ async fn test_inbox_clear_with_entries() {
         text.contains("Cleared 2 finding(s)"),
         "clear should report count: {text}"
     );
-    assert_eq!(app.status, "inbox: cleared");
+    assert_eq!(app.status, status_text::INBOX_CLEARED);
 
     // Verify the file is gone
     assert!(
@@ -4146,7 +4114,7 @@ async fn test_inbox_clear_empty() {
         text.contains("Cleared 0 finding(s)"),
         "clear on empty inbox should report 0: {text}"
     );
-    assert_eq!(app.status, "inbox: cleared");
+    assert_eq!(app.status, status_text::INBOX_CLEARED);
 }
 
 #[tokio::test]
@@ -4165,7 +4133,7 @@ async fn test_inbox_help() {
         "help should list sub-commands: {text}"
     );
     assert!(text.contains("clear"), "help should mention clear: {text}");
-    assert_eq!(app.status, "inbox: help");
+    assert_eq!(app.status, status_text::INBOX_HELP);
 }
 
 #[tokio::test]
@@ -4179,7 +4147,7 @@ async fn test_inbox_unknown_subcommand() {
         text.contains("Unknown sub-command"),
         "unknown sub-command should warn: {text}"
     );
-    assert_eq!(app.status, "inbox: unknown");
+    assert_eq!(app.status, status_text::INBOX_UNKNOWN);
 }
 
 #[tokio::test]
@@ -4294,7 +4262,7 @@ async fn test_slash_task_list_shows_items() {
         text.contains("second task"),
         "should list second task: {text}"
     );
-    assert_eq!(app.status, "2 task(s)");
+    assert_eq!(app.status, status_text::tasks_listed(2));
 }
 
 #[tokio::test]
@@ -4339,7 +4307,7 @@ async fn test_slash_task_help() {
         text.contains("TaskUpdate"),
         "help should mention TaskUpdate tool: {text}"
     );
-    assert_eq!(app.status, "task help");
+    assert_eq!(app.status, status_text::TASK_HELP);
 }
 
 #[tokio::test]
@@ -4354,7 +4322,7 @@ async fn test_slash_task_add_delegates_hint() {
         text.contains("TaskCreate"),
         "/task add should mention TaskCreate tool: {text}"
     );
-    assert_eq!(app.status, "Use agent tool: TaskCreate");
+    assert_eq!(app.status, status_text::TASK_USE_CREATE);
 }
 
 #[tokio::test]
@@ -4369,7 +4337,7 @@ async fn test_slash_task_update_delegates_hint() {
         text.contains("TaskUpdate"),
         "/task update should mention TaskUpdate tool: {text}"
     );
-    assert_eq!(app.status, "Use agent tool: TaskUpdate");
+    assert_eq!(app.status, status_text::TASK_USE_UPDATE);
 }
 
 #[tokio::test]
@@ -4384,7 +4352,7 @@ async fn test_slash_task_get_delegates_hint() {
         text.contains("TaskGet"),
         "/task get should mention TaskGet tool: {text}"
     );
-    assert_eq!(app.status, "Use agent tool: TaskGet");
+    assert_eq!(app.status, status_text::TASK_USE_GET);
 }
 
 #[tokio::test]
@@ -4499,21 +4467,21 @@ async fn test_model_selector_preserves_openrouter_vendor_slug() {
 async fn test_slash_spawn_help() {
     let mut app = make_app();
     app.execute_slash_command("/spawn help").await;
-    assert_eq!(app.status, "spawn: help");
+    assert_eq!(app.status, status_text::SPAWN_HELP);
 }
 
 #[tokio::test]
 async fn test_slash_spawn_bare_shows_help() {
     let mut app = make_app();
     app.execute_slash_command("/spawn").await;
-    assert_eq!(app.status, "spawn: help");
+    assert_eq!(app.status, status_text::SPAWN_HELP);
 }
 
 #[tokio::test]
 async fn test_slash_spawn_no_prompt_is_usage_error() {
     let mut app = make_app();
     app.execute_slash_command("/spawn general").await;
-    assert_eq!(app.status, "spawn: usage");
+    assert_eq!(app.status, status_text::SPAWN_USAGE);
 }
 
 #[tokio::test]
@@ -4521,7 +4489,10 @@ async fn test_slash_spawn_unknown_agent_rejected() {
     let mut app = make_app();
     app.execute_slash_command("/spawn no-such-agent-xyz do something")
         .await;
-    assert_eq!(app.status, "spawn: unknown agent 'no-such-agent-xyz'");
+    assert_eq!(
+        app.status,
+        status_text::spawn_unknown_agent("no-such-agent-xyz")
+    );
     // Nothing pending: the launch set must be free for the next /spawn (D3).
     assert_eq!(
         codemason_app_core::app::pending_spawn_launches_for_tests(&app),
@@ -4549,8 +4520,11 @@ async fn test_slash_spawn_builtin_agent_launches_detached() {
     // registration completes on the async side and is surfaced by the
     // event-loop poll. Drive one poll cycle through the test hook.
     codemason_app_core::app::poll_spawn_result_for_tests(&mut app);
+    let running = app.active_tasks.iter().any(|task| {
+        app.status == status_text::spawn_running(&codemason_app_core::app::short_id(&task.id))
+    });
     assert!(
-        app.status.starts_with("[wait] spawn:") || app.status.starts_with("spawn: detached task"),
+        running || app.status == status_text::spawn_launching("general"),
         "expected launch-in-progress or launched status, got {}",
         app.status
     );

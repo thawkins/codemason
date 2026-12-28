@@ -12,6 +12,7 @@
 //! only, and must not touch the filesystem beyond the in-memory `make_app`.
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use support::make_app;
 
 mod support;
@@ -171,6 +172,7 @@ async fn test_spec_usage_error_subcommands_report_cause_in_message_window() {
     ];
 
     for (command, expected, cause) in cases {
+        let sub = command.split(' ').nth(1).expect("a sub-command");
         let mut app = make_app();
         app.session.session_id = Some("s1".to_string());
 
@@ -190,8 +192,9 @@ async fn test_spec_usage_error_subcommands_report_cause_in_message_window() {
             text.contains(expected),
             "{command} must render the usage block containing '{expected}': {text}"
         );
-        assert!(
-            app.status.contains("Usage: /spec"),
+        assert_eq!(
+            app.status,
+            status_text::spec_usage(sub),
             "{command} must point at `/spec help` from the status line: {}",
             app.status
         );

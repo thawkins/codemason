@@ -11,6 +11,7 @@
 
 mod support;
 
+use codemason_app_core::status_text;
 use codemason_config::dir_lists;
 
 /// A folder outside the launch directory under a fresh temp root.
@@ -55,7 +56,7 @@ async fn test_add_allowed_root_writes_user_config_and_applies_at_once() {
     // Outside the launch directory and every configured root: refused.
     app.new_session_in_dir(&root);
     assert!(
-        app.status.starts_with("[warn] session: "),
+        app.status.contains(status_text::OUTSIDE_FOLDERS),
         "a folder outside every permitted root is refused first: {}",
         app.status
     );
@@ -142,7 +143,7 @@ async fn test_remove_allowed_root_takes_it_back_out_at_once() {
     let mut fresh = fresh;
     fresh.new_session_in_dir(&root);
     assert!(
-        fresh.status.starts_with("[warn] session: ") && fresh.status.contains("outside"),
+        fresh.status.contains(status_text::OUTSIDE_FOLDERS),
         "the removed root is refused again at once: {}",
         fresh.status
     );

@@ -1,6 +1,7 @@
 //! Regression tests for stream byte metrics.
 
 use codemason_agent::event::Event;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -55,7 +56,7 @@ async fn test_compression_finished_updates_last_input_tokens_and_status() {
     })
     .await;
     assert!(app.session.compress_in_progress);
-    assert_eq!(app.status, "compressing context...");
+    assert_eq!(app.status, status_text::COMPRESSING_CONTEXT);
 
     app.handle_event(Event::CompressionFinished {
         session_id: "session-1".to_string(),
@@ -68,7 +69,7 @@ async fn test_compression_finished_updates_last_input_tokens_and_status() {
     .await;
     assert!(!app.session.compress_in_progress);
     assert_eq!(app.session.last_input_tokens, 45_000);
-    assert!(app.status.contains("saved 45000 tokens"));
+    assert_eq!(app.status, status_text::compress_saved(45_000, 50.0));
 }
 
 #[tokio::test]
@@ -88,7 +89,7 @@ async fn test_compression_finished_no_change_updates_status() {
     .await;
     assert!(!app.session.compress_in_progress);
     assert_eq!(app.session.last_input_tokens, 1_000);
-    assert!(app.status.contains("compress: no change"));
+    assert_eq!(app.status, status_text::compress_unchanged(1_000));
 }
 
 #[tokio::test]

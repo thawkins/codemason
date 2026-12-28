@@ -61,6 +61,9 @@
   770 MB was empty. The next full reindex, which also runs when a project opens,
   compacts it when at least 64 MB and half of the file is unused. That takes a few
   seconds in the background.
+- `/update` with a word it does not know shows its usage. It started a check for updates.
+- Refused `/spec` commands, such as `/spec validate` with an invalid id or a change to an
+  archived spec, no longer start their status line with `spec: spec:`.
 
 ## [1.0.197] - 2026-12-27
 

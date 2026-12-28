@@ -44,6 +44,16 @@ use crate::team::task::{
 use crate::team::{DEFAULT_AGENT_TYPE, TeamMember};
 use crate::tool::TeamManagerInterface;
 
+/// Why the teammate `agent_id` of `team` is not suspended: a member that is
+/// `status` cannot be.
+#[must_use]
+pub fn cannot_suspend(agent_id: &str, team: &str, status: MemberStatus) -> String {
+    format!(
+        "teammate '{agent_id}' in team '{team}' is {} and cannot be suspended",
+        status.as_str()
+    )
+}
+
 /// How often the watchdog re-examines each member, derived from `timeout` (FR-013).
 ///
 /// The tick must be short relative to the window it polices, or a stalled member
@@ -3009,11 +3019,7 @@ impl TeamManager {
             })?;
         if current != MemberStatus::Suspended && !current.can_transition_to(MemberStatus::Suspended)
         {
-            anyhow::bail!(
-                "teammate '{agent_id}' in team '{}' is {} and cannot be suspended",
-                self.team_name,
-                current.as_str()
-            );
+            anyhow::bail!(cannot_suspend(agent_id, &self.team_name, current));
         }
         drop(store);
 

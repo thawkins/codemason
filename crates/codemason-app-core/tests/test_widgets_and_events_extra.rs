@@ -17,6 +17,7 @@ use codemason_app_core::message_text::tool_result_summary;
 use codemason_app_core::research_progress::{
     ResearchProgress, StepStatus, encode_cluster_progress_event, encode_progress_event,
 };
+use codemason_app_core::status_text;
 use codemason_research::session::{SessionEvent, SessionPhase};
 use serde_json::json;
 
@@ -715,8 +716,7 @@ async fn event_compression_started_and_finished_toggles_flag() {
     })
     .await;
     assert!(app.session.compress_in_progress);
-    let status = app.status.clone();
-    assert!(status.contains("compressing"), "got: {status}");
+    assert_eq!(app.status, status_text::COMPRESSING_CONTEXT);
 
     app.handle_event(Event::CompressionFinished {
         session_id: "sess-1".to_string(),
@@ -729,7 +729,7 @@ async fn event_compression_started_and_finished_toggles_flag() {
     .await;
     assert!(!app.session.compress_in_progress);
     assert_eq!(app.session.last_input_tokens, 500);
-    assert!(app.status.contains("saved"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::compress_saved(500, 50.0));
 
     // The no-reduction branch.
     app.handle_event(Event::CompressionFinished {
@@ -741,7 +741,7 @@ async fn event_compression_started_and_finished_toggles_flag() {
         reason: "threshold".to_string(),
     })
     .await;
-    assert!(app.status.contains("no change"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::compress_unchanged(800));
 }
 
 #[tokio::test]
@@ -765,7 +765,7 @@ async fn event_message_end_sets_ready_and_handles_init() {
     })
     .await;
     assert!(!app.session.is_processing);
-    assert_eq!(app.status, "ready");
+    assert_eq!(app.status, status_text::READY);
 }
 
 #[tokio::test]
@@ -779,7 +779,7 @@ async fn event_message_end_cancelled_halts_agent() {
     })
     .await;
     assert!(app.session.agent_halted);
-    assert!(app.status.contains("halted"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::HALTED);
 }
 
 #[tokio::test]
@@ -853,7 +853,7 @@ async fn event_agent_error_clears_processing_and_status() {
     })
     .await;
     assert!(!app.session.is_processing);
-    assert!(app.status.starts_with("error:"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::agent_error("provider unreachable"));
 }
 
 #[tokio::test]
@@ -882,7 +882,7 @@ async fn event_loop_terminated_and_change_summary_render_banner() {
     })
     .await;
     assert!(app.session.pending_rollback.is_some());
-    assert!(app.status.contains("roll back"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::LOOP_ROLLBACK_OFFER);
 }
 
 #[tokio::test]
@@ -917,10 +917,9 @@ async fn event_hook_warning_and_tool_result_flagged_set_status() {
         stderr: "warnings found".to_string(),
     })
     .await;
-    assert!(
-        app.status.starts_with("hook warning"),
-        "got: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::hook_warning("Write", "warnings found")
     );
 
     app.handle_event(Event::ToolResultFlagged {
@@ -930,7 +929,7 @@ async fn event_hook_warning_and_tool_result_flagged_set_status() {
         reason: "denied".to_string(),
     })
     .await;
-    assert!(app.status.contains("flagged"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::tool_flagged("Bash"));
 }
 
 #[tokio::test]
@@ -944,7 +943,7 @@ async fn event_security_verdict_and_quota_update() {
     })
     .await;
     assert_eq!(app.session.security_verdicts, 1);
-    assert_eq!(app.status, "security: allow Bash");
+    assert_eq!(app.status, status_text::security_verdict("allow", "Bash"));
 
     app.handle_event(Event::SecurityVerdict {
         session_id: "sess-1".to_string(),
@@ -1002,11 +1001,7 @@ async fn event_provider_loading_lifecycle() {
     })
     .await;
     assert!(app.model_loading_state.is_none());
-    assert!(
-        app.status.contains("discovery failed"),
-        "got: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::discovery_failed("Ollama"));
 }
 
 #[tokio::test]
@@ -1053,11 +1048,7 @@ async fn event_model_download_lifecycle() {
     })
     .await;
     assert!(app.model_download_state.is_none());
-    assert!(
-        app.status.contains("download failed"),
-        "got: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::download_failed("llama3"));
 }
 
 #[tokio::test]
@@ -1072,7 +1063,7 @@ async fn event_service_start_error_opens_dialog_state() {
         error: "timed out".to_string(),
     })
     .await;
-    assert_eq!(app.status, "ollama serve failed to start");
+    assert_eq!(app.status, status_text::service_not_started("ollama serve"));
 }
 
 #[tokio::test]
@@ -1459,7 +1450,7 @@ async fn event_shell_cwd_and_user_input() {
     // `UserInput` sets the working status; it does not by itself flip the
     // processing flag (that is `MessageStart`).
     assert!(
-        app.session.is_processing || app.status.contains("processing"),
+        app.session.is_processing || app.status.contains(status_text::PROCESSING),
         "got: {}",
         app.status
     );
@@ -1477,7 +1468,7 @@ async fn event_open_research_view_populates_state() {
     let view = app.research_view.as_ref().expect("research view open");
     assert_eq!(view.name, "topic-a");
     assert!(view.markdown.contains("Heading"));
-    assert!(app.status.contains("topic-a"));
+    assert_eq!(app.status, status_text::research_viewing("topic-a"));
 }
 
 #[tokio::test]
@@ -1598,7 +1589,7 @@ async fn swarm_when_already_active_warns() {
         default_agent_type: None,
     });
     app.execute_slash_command("/swarm do more work").await;
-    assert!(app.status.contains("already active"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::SWARM_ALREADY_ACTIVE);
 }
 
 #[tokio::test]
@@ -1662,7 +1653,7 @@ async fn swarm_cancel_with_state_reports_shutdown() {
     });
     app.execute_slash_command("/swarm cancel").await;
     assert!(app.session.swarm_state.is_none());
-    assert!(app.status.contains("cancelled"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::SWARM_CANCELLED);
 }
 
 // ===========================================================================
@@ -1673,7 +1664,7 @@ async fn swarm_cancel_with_state_reports_shutdown() {
 async fn research_help_lists_commands() {
     let mut app = app_with_session("sess-1");
     app.execute_slash_command("/research help").await;
-    assert_eq!(app.status, "research: help");
+    assert_eq!(app.status, status_text::RESEARCH_HELP);
     let text = joined_text(&app);
     assert!(text.to_lowercase().contains("research"), "got: {text}");
 }
@@ -1719,20 +1710,20 @@ async fn research_list_open_search_show_archive_on_empty_store() {
     // Each of these dispatches to an off-loop task over an empty research
     // store; the synchronous status line is set before the spawn.
     app.execute_slash_command("/research list").await;
-    assert!(app.status.contains("listing items"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::research_listing(false));
 
     app.execute_slash_command("/research open topic-a").await;
-    assert!(app.status.contains("opening"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::research_opening("topic-a"));
 
     app.execute_slash_command("/research search rust async")
         .await;
-    assert!(app.status.contains("searching"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::research_searching("rust async"));
 
     app.execute_slash_command("/research show topic-a").await;
-    assert!(app.status.contains("showing"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::research_showing("topic-a"));
 
     app.execute_slash_command("/research archive topic-a").await;
-    assert!(app.status.contains("archiving"), "got: {}", app.status);
+    assert_eq!(app.status, status_text::research_archiving("topic-a"));
 }
 
 // ===========================================================================

@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use codemason_app_core::app::{App, StartupSession};
+use codemason_app_core::status_text;
 
 /// Restores the cwd and the environment a test changed, even if it panics.
 struct ScratchEnv {
@@ -379,12 +380,13 @@ async fn test_run_startup_warns_about_an_unknown_execution_backend() {
     )
     .await;
 
+    let warning = app
+        .session_processor
+        .load_config_for(&app.cwd_path)
+        .unknown_execution_backend_warning()
+        .expect("the backend is not known");
     // `[warn]` keeps the line up until the setting is fixed.
-    assert!(
-        app.status.starts_with("[warn] execution_backend `dockerr`"),
-        "{}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::startup_warning(&warning));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -572,7 +574,7 @@ async fn test_codeindex_toggle_registers_where_the_tools_look() {
     );
 
     app.execute_slash_command("/codeindex on").await;
-    assert_eq!(app.status, "codeindex: on");
+    assert_eq!(app.status, status_text::CODEINDEX_ON);
     assert!(app.code_index.is_some(), "on opens an index");
     assert!(
         app.session_processor.code_index_for(&worktree).is_some(),

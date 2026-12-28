@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use codemason_agent::session::turn_snapshot::{self, SnapshotRepo};
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use codemason_types::message::{Message, MessagePart, Role};
 use support::make_app;
 
@@ -90,12 +91,10 @@ async fn test_undo_removes_turn_from_storage_and_restores_files() {
     assert_eq!(stored_texts(&app), ["first question", "first answer"]);
     assert_eq!(read(&project, "a.txt").as_deref(), Some("before"));
     assert_eq!(read(&project, "new.txt"), None);
-    assert!(
-        app.status.contains("removed 2 message(s)"),
-        "{}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::undone(2, &status_text::files_changed(2))
     );
-    assert!(app.status.contains("2 file(s) changed"), "{}", app.status);
 
     app.execute_slash_command("/redo").await;
 
@@ -106,10 +105,9 @@ async fn test_undo_removes_turn_from_storage_and_restores_files() {
     assert_eq!(app.session.messages.len(), 4);
     assert_eq!(read(&project, "a.txt").as_deref(), Some("after"));
     assert_eq!(read(&project, "new.txt").as_deref(), Some("created"));
-    assert!(
-        app.status.contains("restored 2 message(s)"),
-        "{}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::redone(2, &status_text::files_changed(2))
     );
 
     // The redone turn can be undone again.
@@ -131,7 +129,7 @@ async fn test_undo_without_snapshot_leaves_files_alone() {
     assert!(app.session.messages.is_empty());
     assert_eq!(stored_texts(&app), [] as [std::string::String; 0]);
     assert_eq!(read(&project, "a.txt").as_deref(), Some("user edit"));
-    assert!(!app.status.contains("file(s) changed"), "{}", app.status);
+    assert_eq!(app.status, status_text::undone(2, ""));
 }
 
 #[tokio::test]
@@ -152,7 +150,7 @@ async fn test_multiple_undo_then_redo_in_reverse_order() {
     assert_eq!(stored_texts(&app), ["q1", "a1", "q2", "a2"]);
 
     app.execute_slash_command("/redo").await;
-    assert_eq!(app.status, "[warn] Nothing to redo");
+    assert_eq!(app.status, status_text::NOTHING_TO_REDO);
 }
 
 #[tokio::test]
@@ -165,7 +163,7 @@ async fn test_redo_is_dropped_once_the_conversation_moves_on() {
     push(&mut app, Role::User, "a different question");
     app.execute_slash_command("/redo").await;
 
-    assert_eq!(app.status, "[warn] Nothing to redo");
+    assert_eq!(app.status, status_text::NOTHING_TO_REDO);
     assert_eq!(stored_texts(&app), ["a different question"]);
     assert!(app.session.undo_stack.is_empty());
 }
@@ -177,11 +175,11 @@ async fn test_undo_and_redo_refuse_while_the_agent_runs() {
     app.session.is_processing = true;
 
     app.execute_slash_command("/undo").await;
-    assert_eq!(app.status, "[warn] Cannot undo while the agent is running");
+    assert_eq!(app.status, status_text::UNDO_BUSY);
     assert_eq!(stored_texts(&app), ["q1"]);
 
     app.execute_slash_command("/redo").await;
-    assert_eq!(app.status, "[warn] Cannot redo while the agent is running");
+    assert_eq!(app.status, status_text::REDO_BUSY);
 }
 
 #[tokio::test]
@@ -195,7 +193,7 @@ async fn test_redo_help() {
         .expect("help creates a message")
         .text_content();
     assert!(text.starts_with("From: /redo help"), "{text}");
-    assert_eq!(app.status, "redo: help");
+    assert_eq!(app.status, status_text::REDO_HELP);
 }
 
 /// A live turn: the transcript holds its own copy of the user message, under
@@ -266,11 +264,7 @@ async fn test_undo_of_an_unstored_turn_leaves_storage_alone() {
 
     assert_eq!(app.session.messages.len(), 2);
     assert_eq!(stored_texts(&app), ["stored question", "stored answer"]);
-    assert!(
-        app.status.contains("removed 1 message(s)"),
-        "{}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::undone(1, ""));
 
     app.execute_slash_command("/redo").await;
     assert_eq!(app.session.messages.len(), 3);
@@ -294,10 +288,7 @@ async fn test_undo_refuses_while_another_session_runs_in_the_work_tree() {
 
     app.execute_slash_command("/undo").await;
 
-    assert_eq!(
-        app.status,
-        "[warn] Cannot undo while another session is running in this work tree"
-    );
+    assert_eq!(app.status, status_text::UNDO_TREE_BUSY);
     assert_eq!(stored_texts(&app), ["q1", "a1"]);
     assert_eq!(app.session.messages.len(), 2);
 }

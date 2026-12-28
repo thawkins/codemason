@@ -23,6 +23,7 @@ use codemason_app_core::app::check_it::{
     check_it_notice,
 };
 use codemason_app_core::app::{MessageOrigin, QueuedInput};
+use codemason_app_core::status_text;
 use codemason_storage::SessionRequest;
 
 /// An app with one focused session in the scratch tree, bound to `request`.
@@ -270,8 +271,9 @@ async fn test_check_it_refuses_when_the_queue_is_full() {
     assert!(body.contains("queue is full"), "{body}");
     assert_eq!(app.input_queue_len(), 1, "no second entry was queued");
     assert_eq!(app.session.messages.len(), before, "no turn was started");
-    assert!(
-        app.status.contains("queue is full"),
+    assert_eq!(
+        app.status,
+        status_text::turn_queue_full("check it"),
         "the status line says the same, got {:?}",
         app.status
     );
@@ -366,7 +368,7 @@ async fn test_check_it_drops_a_queued_instruction_when_the_request_closes() {
     );
     assert_eq!(app.session.messages.len(), before, "no turn was started");
     assert!(
-        app.status.contains("dropped") && app.status.contains("merged"),
+        app.status.starts_with(&status_text::check_it_dropped("")) && app.status.contains("merged"),
         "the drop says the request closed, got {:?}",
         app.status
     );

@@ -8,6 +8,7 @@ mod support;
 
 use codemason_app_core::app::UiCommand;
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
+use codemason_app_core::status_text;
 
 #[tokio::test]
 async fn test_ui_command_runs_while_a_turn_is_running() {
@@ -169,7 +170,7 @@ async fn test_ui_command_that_sets_a_status_still_arms_the_timer() {
 
     app.run_ui_command(UiCommand::CopyTranscript).await;
 
-    assert_eq!(app.status, "clip: nothing to copy");
+    assert_eq!(app.status, status_text::CLIP_NOTHING);
     assert!(
         app.status_set_at.is_some(),
         "an operation that set the status must still arm its expiry"

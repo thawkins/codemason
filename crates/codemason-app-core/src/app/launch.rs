@@ -67,11 +67,10 @@ impl App {
                 .map(|l| format!("{} ({})", l.agent, l.origin.label()))
                 .collect::<Vec<_>>()
                 .join(", ");
-            return Err(format!(
-                "already launching {}/{} sub-agent(s) - {} - try again when one lands",
+            return Err(crate::status_text::launches_full(
                 self.subagent_launches.len(),
                 self.subagent_launch_cap,
-                busy
+                &busy,
             ));
         }
         let id = self.next_subagent_launch_id;
@@ -126,7 +125,7 @@ impl App {
         match result.outcome {
             Ok(task_id) => {
                 self.show_job_status(origin.as_deref(), "spawn", |app| {
-                    app.status = format!("spawn: detached task {} running", short_id(&task_id));
+                    app.status = crate::status_text::spawn_running(&short_id(&task_id));
                 });
                 let text = format!(
                     "From: {label}\n## Detached sub-agent launched\n\n\
@@ -146,7 +145,7 @@ impl App {
             }
             Err(msg) => {
                 self.show_job_status(origin.as_deref(), "spawn", |app| {
-                    app.status = format!("[warn] spawn failed: {msg}");
+                    app.status = crate::status_text::spawn_failed(&msg);
                 });
                 let text = format!(
                     "From: {label}\n## [err] Could not launch detached sub-agent\n\n{msg}\n"
@@ -253,7 +252,7 @@ pub(crate) async fn detached_launch_work(
     working_dir: std::path::PathBuf,
 ) -> Result<String, String> {
     let Some(manager) = manager else {
-        return Err("sub-agent manager unavailable in this session".to_string());
+        return Err(crate::status_text::AGENTS_UNAVAILABLE.to_string());
     };
     manager
         .spawn_detached(

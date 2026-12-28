@@ -4,6 +4,7 @@
 //! because Esc already halts the turn (sets the turn cancel flag) with no
 //! dialog in between, and the chord now belongs to the Auto-fix panel.
 
+use codemason_app_core::status_text;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -35,7 +36,7 @@ async fn test_esc_stops_running_agent_with_empty_prompt() {
         flag.load(Ordering::Relaxed),
         "Esc sets the turn cancel flag"
     );
-    assert!(app.status.contains("halting agent"), "{}", app.status);
+    assert_eq!(app.status, status_text::HALTING);
 }
 
 #[tokio::test]

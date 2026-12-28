@@ -497,7 +497,7 @@ pub fn consequence(verb: AgentVerb, target: &AgentTarget) -> String {
 
 /// Reports `message` on the status line as an error.
 fn error(app: &mut App, message: &str) {
-    app.status = format!("[error] {message}");
+    app.status = crate::status_text::agent_action_failed(message);
 }
 
 /// Asks to pause, run or delete `target`: opens the yes/no confirmation,
@@ -733,7 +733,7 @@ fn pause_session(app: &mut App, session_id: &str) {
     let flag = view_of(app, session_id).and_then(|v| v.cancel_flag.clone());
     if let Some(flag) = flag {
         flag.store(true, std::sync::atomic::Ordering::Relaxed);
-        app.status = "halting agent...".to_string();
+        app.status = crate::status_text::HALTING.to_string();
     }
 }
 

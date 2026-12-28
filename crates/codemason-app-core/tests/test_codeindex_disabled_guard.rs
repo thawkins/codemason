@@ -9,6 +9,7 @@
 //! where it sits in the source (issue #67).
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -47,7 +48,7 @@ async fn test_graph_subcommands_without_index_print_not_active() {
     ] {
         let mut app = app_without_index();
         app.execute_slash_command(cmd).await;
-        assert_eq!(app.status, "codeindex: not active", "{cmd}");
+        assert_eq!(app.status, status_text::CODEINDEX_NOT_ACTIVE, "{cmd}");
         let text = last_message(&app);
         assert!(
             text.contains(NOT_ACTIVE_MARKER),

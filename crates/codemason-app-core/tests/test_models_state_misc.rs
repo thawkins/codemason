@@ -30,6 +30,7 @@ use codemason_app_core::app::{
     resolve_default_index,
 };
 use codemason_app_core::status::{StatusCategory, StatusHistory, StatusMessage};
+use codemason_app_core::status_text;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_connectors::CategoryFilter;
 use codemason_plugins::{ManifestMeta, ManifestUpdate, StoreEntry};
@@ -876,7 +877,7 @@ fn state_poll_stale_spinners_reaps_expired_latches() {
     });
     app.poll_stale_spinners();
     assert!(app.model_loading_state.is_none());
-    assert_eq!(app.status, "ready");
+    assert_eq!(app.status, status_text::READY);
 
     // A fresh latch is left alone.
     app.status = "busy".to_string();
@@ -899,7 +900,7 @@ fn state_poll_stale_spinners_reaps_expired_latches() {
     });
     app.poll_stale_spinners();
     assert!(app.model_download_state.is_none());
-    assert_eq!(app.status, "ready");
+    assert_eq!(app.status, status_text::READY);
 }
 
 #[test]
@@ -997,7 +998,7 @@ fn state_arm_and_poll_status_expiry_branches() {
             .expect("clock"),
     );
     app.poll_status_expiry();
-    assert_eq!(app.status, "ready");
+    assert_eq!(app.status, status_text::READY);
 
     // A status changed between arm and poll is not overwritten.
     app.status = "armed".to_string();
@@ -1220,43 +1221,43 @@ fn reverse_usage_and_invalid_repo_and_depth() {
     let mut app = support::make_app();
     // Empty and `help` both render the usage message.
     codemason_app_core::app::reverse_command_for_tests(&mut app, "");
-    assert_eq!(app.status, "reverse: usage");
+    assert_eq!(app.status, status_text::REVERSE_USAGE);
     codemason_app_core::app::reverse_command_for_tests(&mut app, "help");
-    assert_eq!(app.status, "reverse: usage");
+    assert_eq!(app.status, status_text::REVERSE_USAGE);
 
     // A repo with no recognisable format is rejected before any auth.
     codemason_app_core::app::reverse_command_for_tests(&mut app, "not-a-repo");
-    assert_eq!(app.status, "reverse: invalid repo");
+    assert_eq!(app.status, status_text::REVERSE_INVALID_REPO);
 
     // An unparsable --depth is rejected after the repo resolves.
     codemason_app_core::app::reverse_command_for_tests(&mut app, "octocat/Hello-World --depth abc");
-    assert_eq!(app.status, "reverse: invalid depth");
+    assert_eq!(app.status, status_text::REVERSE_INVALID_DEPTH);
     codemason_app_core::app::reverse_command_for_tests(&mut app, "octocat/Hello-World --depth 0");
-    assert_eq!(app.status, "reverse: invalid depth");
+    assert_eq!(app.status, status_text::REVERSE_INVALID_DEPTH);
     codemason_app_core::app::reverse_command_for_tests(&mut app, "octocat/Hello-World --depth 11");
-    assert_eq!(app.status, "reverse: invalid depth");
+    assert_eq!(app.status, status_text::REVERSE_INVALID_DEPTH);
 
     // A missing flag value makes the whole parse fail to usage.
     codemason_app_core::app::reverse_command_for_tests(&mut app, "octocat/Hello-World --depth");
-    assert_eq!(app.status, "reverse: usage");
+    assert_eq!(app.status, status_text::REVERSE_USAGE);
     codemason_app_core::app::reverse_command_for_tests(&mut app, "octocat/Hello-World --tech");
-    assert_eq!(app.status, "reverse: usage");
+    assert_eq!(app.status, status_text::REVERSE_USAGE);
     codemason_app_core::app::reverse_command_for_tests(&mut app, "octocat/Hello-World --create");
-    assert_eq!(app.status, "reverse: usage");
+    assert_eq!(app.status, status_text::REVERSE_USAGE);
 
     // A quoted-empty flag value (`""`) tokenizes as an empty token, which the
     // parser accepts as the repo identifier only when it is the positional.
     codemason_app_core::app::reverse_command_for_tests(&mut app, "octocat/Hello-World --tech \"\"");
     // The empty tech value parses; the GitHub gate then reports the missing token.
     assert!(
-        app.status == "reverse: no token" || app.status == "reverse: usage",
+        app.status == status_text::REVERSE_NO_TOKEN || app.status == status_text::REVERSE_USAGE,
         "status: {}",
         app.status
     );
 
     // A repo identifier that is a quoted empty string yields no positional.
     codemason_app_core::app::reverse_command_for_tests(&mut app, "\"\"");
-    assert_eq!(app.status, "reverse: usage");
+    assert_eq!(app.status, status_text::REVERSE_USAGE);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1292,14 +1293,14 @@ async fn reverse_github_no_token_reports_and_stops() {
 
     let mut app = support::make_app();
     codemason_app_core::app::reverse_command_for_tests(&mut app, "octocat/Hello-World");
-    assert_eq!(app.status, "reverse: no token");
+    assert_eq!(app.status, status_text::REVERSE_NO_TOKEN);
 
     // A GitLab identifier with no token configured reports the GitLab error.
     let prev_gitlab = std::env::var_os("GITLAB_TOKEN");
     unsafe { std::env::remove_var("GITLAB_TOKEN") };
     let mut gitlab_app = support::make_app();
     codemason_app_core::app::reverse_command_for_tests(&mut gitlab_app, "gitlab:group/project");
-    assert_eq!(gitlab_app.status, "reverse: no gitlab token");
+    assert_eq!(gitlab_app.status, status_text::REVERSE_NO_GITLAB_TOKEN);
 
     unsafe {
         match prev_token {
@@ -1357,7 +1358,7 @@ async fn reverse_spec_scaffold_refusal_reports_and_continues() {
         "the scaffold refusal is reported: {all}"
     );
     // The run continues past the refusal to the GitHub auth gate.
-    assert_eq!(app.status, "reverse: no token");
+    assert_eq!(app.status, status_text::REVERSE_NO_TOKEN);
 
     unsafe {
         match prev_no_gh {

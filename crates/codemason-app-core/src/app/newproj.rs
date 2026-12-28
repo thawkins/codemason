@@ -102,7 +102,7 @@ impl App {
         match parse_flags(&argv) {
             Ok(request) if request.is_help() => {
                 self.append_assistant_text(&format!("From: /new\n\n{}", new_usage_message()));
-                self.status = "new: help".to_string();
+                self.status = crate::status_text::NEW_HELP.to_string();
             }
             Ok(_) if self.newproj_running => {
                 self.status = "[warn] /new is already running".to_string();
@@ -113,7 +113,7 @@ impl App {
                     "From: /new\n\n[err] **{err}**\n\n{}",
                     new_usage_message()
                 ));
-                self.status = "new: usage".to_string();
+                self.status = crate::status_text::NEW_USAGE.to_string();
             }
         }
     }
@@ -134,7 +134,7 @@ impl App {
         // FR-002: refuse non-empty targets before any filesystem writes.
         if let Err(err) = enforce_empty_directory_guard(&cwd) {
             self.append_assistant_text(&format!("From: /new\n\n[err] **{err}**"));
-            self.status = "new: directory not empty".to_string();
+            self.status = crate::status_text::NEW_FOLDER_NOT_EMPTY.to_string();
             return;
         }
 
@@ -311,7 +311,7 @@ impl App {
                     "new: scaffold complete".to_owned(),
                     &text,
                 );
-                "new: scaffolded"
+                crate::status_text::NEW_SCAFFOLDED
             }
             Err(err) => {
                 self.report_outcome(
@@ -320,7 +320,7 @@ impl App {
                     "new: scaffold failed".to_owned(),
                     &format!("From: /new\n\n[err] **{err}**"),
                 );
-                "new: emission failed"
+                crate::status_text::NEW_FAILED
             }
         };
         // Arm the status auto-expiry timer so the terminal status
