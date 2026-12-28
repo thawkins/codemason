@@ -119,6 +119,9 @@ pub struct WorkflowEditor {
     /// The file of the document, spelled as [`one_spelling`] does, so that it is
     /// found to be open whatever name or path leads to it.
     file: Option<PathBuf>,
+    /// The number of the card in a transcript that is about the document, which an
+    /// agent drafted.
+    card: Option<u64>,
     /// The person has left the document by closing its window, which goes once this
     /// workflow is not the current one any more.
     pub(super) window_is_closed: bool,
@@ -236,7 +239,8 @@ pub enum Answer {
 /// What a task is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WorkKind {
-    /// Look up which file a run would use. Not asked for by the person.
+    /// Look up which file a run would use, or whether a new name is still free. Not
+    /// asked for by the person.
     Lookup,
     /// List the workflows for the start screen.
     List,
@@ -262,6 +266,8 @@ struct Work {
 #[derive(Debug)]
 enum Done {
     LookedUp(Lookup),
+    /// Whether the name of a new workflow is still free.
+    CheckedName(Result<(), String>),
     Listed(Vec<WorkflowInfo>, Vec<String>),
     Opened {
         /// The file that the name leads to, as in [`WorkflowEditor::file`], also
@@ -426,6 +432,27 @@ impl WorkflowEditor {
             opened: self.opened,
             ..Self::default()
         };
+    }
+
+    /// Show the draft of an agent, which is saved as `file` ([`one_spelling`]) and is
+    /// what `card` is about. Nothing may be open or done here.
+    ///
+    /// Nobody has asked for it, so it does not come to the front. If the person has
+    /// just asked for the editor, that still counts.
+    pub(super) fn adopt_draft(&mut self, document: Document, file: PathBuf, card: u64) {
+        debug_assert!(self.is_empty(), "the document of a person stays");
+        let (shown, raise, asked_for) = (self.shown, self.raise, self.asked_for);
+        self.close();
+        (self.shown, self.raise, self.asked_for) = (shown, raise, asked_for);
+        self.document = Some(document);
+        self.file = Some(file);
+        self.card = Some(card);
+        self.opened += 1;
+    }
+
+    /// Whether the document is the draft that the card with this number is about.
+    pub(super) fn is_of_card(&self, number: u64) -> bool {
+        self.document.is_some() && self.card == Some(number)
     }
 
     /// Remember that work of this `kind` did not happen.
@@ -1163,6 +1190,22 @@ impl App {
         }
     }
 
+    /// Look up whether the name of the open workflow, which was never saved, is still
+    /// free. When it is not, [`WorkflowEditor::error`] says so. Saving asks in any case
+    /// before it replaces a file.
+    pub(super) fn check_new_name_again(&mut self) {
+        let Some(document) = self.workflow_editor.document.as_ref() else {
+            return;
+        };
+        let name = document.file().name.clone();
+        let service = Arc::new(self.workflow_service());
+        self.start_workflow_work(WorkKind::Lookup, async move {
+            let free = blocking(&service, move |service| service.new_file(&name)).await;
+            let free = free.and_then(|free| free).map(|_| ());
+            Done::CheckedName(free.map_err(|e| e.to_string()))
+        });
+    }
+
     /// Show the document that was read, unless another workflow has its `file`:
     /// then that one comes to the front, and nothing is changed here. Two can have
     /// opened it at once, so this is where it is decided, whatever was known before.
@@ -1455,6 +1498,11 @@ impl App {
                 editor.lookup = Some(lookup);
                 editor.lookup_again = false;
             }
+            Done::CheckedName(free) => {
+                if let Err(why) = free {
+                    editor.error = Some(why);
+                }
+            }
             Done::Listed(found, unreadable) => {
                 editor.found = found;
                 editor.is_listed = true;
@@ -1581,7 +1629,7 @@ fn open(
 /// Where the workflow `name` is, or would be, although [`open`] has refused it. It
 /// can be open all the same: not saved yet, deleted or broken on disk since, or
 /// saved when a new one of that name was asked for.
-fn path_of(service: &WorkflowService, name: &str, is_new: bool) -> Option<PathBuf> {
+pub(super) fn path_of(service: &WorkflowService, name: &str, is_new: bool) -> Option<PathBuf> {
     let free = || service.new_file(name).ok().map(|file| file.path);
     let found = || match service.open_file(name) {
         // One of the user is no obstacle for a new one.
@@ -1598,7 +1646,7 @@ fn path_of(service: &WorkflowService, name: &str, is_new: bool) -> Option<PathBu
 
 /// `path` in the one spelling that every name and link of the file leads to. What
 /// does not exist yet, such as a new file, is added to that of its folder.
-fn one_spelling(path: &Path) -> PathBuf {
+pub(super) fn one_spelling(path: &Path) -> PathBuf {
     let mut folders = path.ancestors();
     let existing = folders.find_map(|folder| {
         let rest = path.strip_prefix(folder).ok()?;

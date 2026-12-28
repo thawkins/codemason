@@ -232,6 +232,8 @@ pub async fn run_gui(opts: GuiOptions) -> anyhow::Result<()> {
     if let Some(scheduled) = scheduled {
         app.use_scheduled_config(scheduled);
     }
+    // Before startup, which can start the first turn.
+    app.offer_workflow_drafting();
     // Runs here, on the runtime thread and inside its context, before the
     // window exists: it spawns the health check and Auto-fix watcher on the
     // runtime and does the blocking session and history reads off the UI

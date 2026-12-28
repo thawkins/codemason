@@ -518,6 +518,11 @@ impl App {
     ///
     /// * `event` - the event received from the bus.
     pub async fn handle_event(&mut self, event: Event) {
+        // About no session in particular: every request that waits is answered.
+        if matches!(event, Event::WorkflowDeskCalled { .. }) {
+            self.answer_workflow_desk();
+            return;
+        }
         // Auto-fix wake-ups go to the bound session, opening it if needed.
         if let Event::AutofixTrigger {
             session_id,
@@ -1401,6 +1406,7 @@ impl App {
             self.session = previous;
             return Err(e.to_string());
         }
+        self.show_waiting_draft_again();
         self.park_session(previous);
         self.bind_focused_subagent();
         self.after_focus_change();
@@ -2338,6 +2344,7 @@ impl App {
         self.session.settled_plans.clear();
         self.session.spec_settled = None;
         self.session.spec_anchor = None;
+        self.session.drop_settled_workflow_cards();
         // A halted run keeps its driver so `/resume` can continue it, which is
         // why a reset is allowed to reach here at all - the turn is not
         // executing. Left in place it would draw its card into the transcript
@@ -2761,6 +2768,7 @@ impl App {
                 }
             }
             self.forget_session_step_state(gone);
+            self.drop_workflow_draft_of(gone);
         }
         self.drop_closed_windows();
         self.persist_open_sessions();

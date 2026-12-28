@@ -462,6 +462,7 @@ const fn event_type_name(event: &Event) -> &'static str {
         Event::BackgroundTaskUpdated { .. } => "background_task_updated",
         Event::BackgroundTaskCompleted { .. } => "background_task_completed",
         Event::WorkflowRunUpdated { .. } => "workflow_run_updated",
+        Event::WorkflowDeskCalled { .. } => "workflow_desk_called",
     }
 }
 
@@ -480,6 +481,8 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             to_data(&SessionOnly { session_id })
         }
         Event::SessionHistoryReset { session_id } => to_data(&SessionOnly { session_id }),
+        // The routes do not send it: see `event_matches_session`.
+        Event::WorkflowDeskCalled { session_id } => to_data(&SessionOnly { session_id }),
         Event::ProjectUpdated { project_id } => {
             to_data(&serde_json::json!({ "project_id": project_id }))
         }

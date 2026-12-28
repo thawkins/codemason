@@ -1299,6 +1299,12 @@ pub enum Event {
         /// The text of an approval, or the reason a run ended.
         message: Option<String>,
     },
+    /// An agent's tool waits for the workflow editor of the desktop app. It only wakes
+    /// the app, which has the request itself; it is not sent to clients.
+    WorkflowDeskCalled {
+        /// The session whose agent called the tool.
+        session_id: String,
+    },
 }
 
 /// Which pull/merge request an [`Event::AutofixTrigger`] was published for.
@@ -1574,6 +1580,7 @@ impl Event {
             Self::ModelDownloadProgress { .. } => "ModelDownloadProgress",
             Self::ModelDownloadFinished { .. } => "ModelDownloadFinished",
             Self::WorkflowRunUpdated { .. } => "WorkflowRunUpdated",
+            Self::WorkflowDeskCalled { .. } => "WorkflowDeskCalled",
         }
     }
 
@@ -1667,7 +1674,8 @@ impl Event {
             | Self::ModelDownloadStarted { session_id, .. }
             | Self::ModelDownloadProgress { session_id, .. }
             | Self::ModelDownloadFinished { session_id, .. }
-            | Self::WorkflowRunUpdated { session_id, .. } => Some(session_id.as_str()),
+            | Self::WorkflowRunUpdated { session_id, .. }
+            | Self::WorkflowDeskCalled { session_id } => Some(session_id.as_str()),
             Self::CompressionStarted { session_id, .. }
             | Self::CompressionFinished { session_id, .. } => Some(session_id.as_str()),
             Self::ProviderLoadingStarted { .. } | Self::ProviderLoadingFinished { .. } => None,

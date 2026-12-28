@@ -298,6 +298,35 @@ impl Document {
         Self::new(file, agents, text, workflow, None)
     }
 
+    /// Start a workflow with what an agent drafted, unsaved until its first save. Its
+    /// steps are arranged: a `layout` is left out.
+    ///
+    /// Checks the workflow, which takes seconds for a long one, so not on the thread
+    /// of a frontend.
+    ///
+    /// # Arguments
+    ///
+    /// * `file` - the file to create, from `WorkflowService::new_file`.
+    /// * `workflow` - what was drafted.
+    /// * `agents` - the names from `WorkflowService::agent_names`.
+    ///
+    /// # Errors
+    ///
+    /// [`ParseError`] when the file format cannot hold `workflow`.
+    pub fn draft(
+        file: WorkflowFile,
+        workflow: &Workflow,
+        agents: Vec<String>,
+    ) -> Result<Self, ParseError> {
+        let arranged = Workflow {
+            layout: BTreeMap::new(),
+            ..workflow.clone()
+        };
+        let text = serde_json::to_string_pretty(&arranged)? + "\n";
+        let workflow = Workflow::parse(&text)?;
+        Ok(Self::new(file, agents, text, workflow, None))
+    }
+
     fn new(
         file: WorkflowFile,
         agents: Vec<String>,

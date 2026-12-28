@@ -253,6 +253,46 @@ impl App {
         id
     }
 
+    /// Make another workflow, with what `editor` has open, and give it a window. The
+    /// main tab keeps its own.
+    ///
+    /// # Arguments
+    ///
+    /// * `session` - the session that it belongs to, whichever is selected.
+    /// * `folder` - the folder of that session.
+    /// * `editor` - what it shows.
+    ///
+    /// # Returns
+    ///
+    /// Its id.
+    pub(super) fn add_workflow_window(
+        &mut self,
+        session: SessionOrigin,
+        folder: PathBuf,
+        editor: WorkflowEditor,
+    ) -> WorkflowId {
+        let windows = &mut self.workflow_windows;
+        let id = WorkflowId(windows.next);
+        windows.next += 1;
+        windows.parked.push(Parked {
+            home: Some(Home { session, folder }),
+            editor: Box::new(editor),
+            ..Parked::empty(id)
+        });
+        id
+    }
+
+    /// The open workflow that the card with this number is about.
+    ///
+    /// # Returns
+    ///
+    /// Its id, and whether it has a window.
+    pub(super) fn workflow_of_card(&self, number: u64) -> Option<(WorkflowId, bool)> {
+        let mut all = self.every_workflow();
+        let found = all.find(|it| it.editor.is_of_card(number))?;
+        Some((found.id, found.has_window()))
+    }
+
     /// Make the workflow of a window the current one, until [`Self::exit_workflow`].
     /// The current session stays. Cheap enough for every frame.
     ///

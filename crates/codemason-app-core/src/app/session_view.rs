@@ -36,6 +36,7 @@ use super::state::{
     RollbackOfferState, SETTLED_PLANS_MAX, SETTLED_QUESTIONS_MAX, SettledPlan, SettledQuestion,
     SettledSpec, SpecImplState,
 };
+use super::workflow_drafting::WorkflowCard;
 
 /// State owned by one open session.
 pub struct SessionView {
@@ -306,6 +307,9 @@ pub struct SessionView {
     /// than on [`SpecImplState`], which the driver may build without a
     /// transcript at all.
     pub spec_anchor: Option<String>,
+    /// The lines about workflows that the agent of this session handed over, oldest
+    /// first. They are not stored.
+    pub workflow_cards: Vec<WorkflowCard>,
     // ---- S5: usage, context snapshot and TODO cache ----
     /// Cumulative (input, output) token counts.
     pub token_usage: (u64, u64),
@@ -578,6 +582,7 @@ impl SessionView {
             settled_plans: Vec::new(),
             spec_settled: None,
             spec_anchor: None,
+            workflow_cards: Vec::new(),
             token_usage: (0, 0),
             llm_request_stats: Vec::new(),
             last_input_tokens: 0,
@@ -782,6 +787,7 @@ impl std::fmt::Debug for SessionView {
             .field("settled_plans", &self.settled_plans.len())
             .field("spec_settled", &self.spec_settled.is_some())
             .field("spec_anchor", &self.spec_anchor)
+            .field("workflow_cards", &self.workflow_cards.len())
             .field("token_usage", &self.token_usage)
             .field("last_input_tokens", &self.last_input_tokens)
             .field("selected_model", &self.selected_model)

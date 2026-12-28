@@ -875,6 +875,14 @@ fn session_id_matches_every_variant() {
     }
 }
 
+/// It is only for the app: a session of its own names whose agent has called.
+#[test]
+fn workflow_desk_called_names_its_session() {
+    let event = Event::WorkflowDeskCalled { session_id: s("s") };
+    assert_eq!(event.type_name(), "WorkflowDeskCalled");
+    assert_eq!(event.session_id(), Some("s"));
+}
+
 /// Every variant must render a non-empty `Debug` that starts with its own
 /// `type_name` - the content-free `render_event_debug` shape.
 #[test]

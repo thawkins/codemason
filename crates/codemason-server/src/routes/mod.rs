@@ -1303,8 +1303,10 @@ fn task_entry_to_response(
     }
 }
 
+/// Whether a client that follows the session `session_id` gets `event`. A call for
+/// the workflow editor is only for the desktop app, which runs in this process.
 fn event_matches_session(event: &Event, session_id: &str) -> bool {
-    event.session_id() == Some(session_id)
+    event.session_id() == Some(session_id) && !matches!(event, Event::WorkflowDeskCalled { .. })
 }
 
 /// The web UI page, embedded at compile time.
