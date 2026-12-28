@@ -18,6 +18,7 @@ use codemason_app_core::session_map::{Filters, Snapshot, Waiting, Work};
 use codemason_app_core::sessions_sidebar_state::refresh_if_dirty;
 use codemason_app_core::workflow_pane::WorkflowPaneAction;
 use codemason_storage::{NewWorkflowRun, WorkflowRunRow, WorkflowStepRow, WorkflowStepStatus};
+use codemason_workflow::Exit;
 use serde_json::json;
 
 use crate::test_session_map::{ALL, edit, fresh, question, run_spec, session};
@@ -521,6 +522,47 @@ async fn the_run_of_a_window_waits_for_its_session() {
     let (called, request) = f.app.take_workflow_window_request().expect("a request");
     assert_eq!((called, request.gets_keyboard), (id, true));
     assert!(!f.app.call_window_with_run("another"));
+}
+
+/// A dry run starts nothing: the step that it stands at neither waits for the person nor
+/// works, alone and beside a run that does wait.
+#[tokio::test]
+async fn a_dry_run_is_neither_a_wait_nor_work() {
+    let steps = json!({
+        "build": { "type": "agent", "role": "builder", "prompt": "Build it" },
+        "accept": { "type": "approval", "message": "Fine?" },
+    });
+    let links = json!([{ "from": "build", "on": "done", "to": "accept" }]);
+    let workflow = flow(steps, links);
+    for has_run in [false, true] {
+        let mut f = Fixture::new();
+        let real: &[&str] = if has_run { &["real"] } else { &[] };
+        for id in real {
+            stored_run(&f.app, id, Some(SESSION), Duration::ZERO);
+        }
+        f.save(&workflow);
+        f.app.edit_workflow("flow".to_string());
+        f.finish(None).await;
+        f.app.start_workflow_dry_run();
+        for step in ["build", "accept"] {
+            let document = f.app.workflow_editor.document.as_ref().expect("open");
+            let dry_run = document.dry_run().expect("a dry run");
+            assert_eq!(dry_run.run().open_steps(), [step]);
+            let map = updated(&mut f.app);
+            assert_eq!(map.waiting.len(), real.len(), "{step}");
+            assert_eq!(approvals_on_card(&map, SESSION), real, "{step}");
+            assert_eq!(map.counts.working, 0, "{step}");
+            let work = if has_run {
+                Work::NeedsApproval
+            } else {
+                Work::Idle
+            };
+            assert_eq!(session(&map, SESSION).work, work, "{step}");
+            f.app.change_workflow_dry_run(|dry_run| {
+                dry_run.choose(Exit::Done);
+            });
+        }
+    }
 }
 
 /// What is typed about a run is lost only when another one is shown.

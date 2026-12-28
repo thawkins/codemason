@@ -23,6 +23,7 @@ use codemason_gui::panel_windows::{WindowKey, viewport_id};
 use codemason_gui::panels::session_map::layout::SESSION_CARD;
 use codemason_gui::panels::session_map::words::{session_state, short_state};
 use codemason_gui::panels::workflow::APPROVE;
+use codemason_gui::panels::workflow_editor::dry_run::DRY_RUN_TITLE;
 use craft_ui::docking::PanelState;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, ViewportId};
@@ -164,6 +165,47 @@ fn a_run_without_a_window_is_shown_in_the_main_one() {
         rig.steps(2);
     }
     assert!(waits(&rig, &run), "nothing is approved");
+}
+
+/// The run comes in place of a dry run that is open there, which is kept.
+#[test]
+fn a_run_is_shown_in_place_of_a_dry_run() {
+    for has_window in [false, true] {
+        let (mut rig, [a, ..]) = rig_with_map();
+        select(&mut rig, &a);
+        let run = wait_in_main(&mut rig, "flow");
+        rig.act(|app| {
+            app.workflow_side = WorkflowSide::Edit;
+            app.start_workflow_dry_run();
+        });
+        let window = has_window.then(|| rig.tear_off_workflow());
+        rig.steps(3);
+        let id = window.as_ref().map_or(ViewportId::ROOT, viewport_id);
+        let sees = |rig: &Rig, label: &str| match &window {
+            Some(_) => rig.windows.has_label(id, label),
+            None => rig.harness.query_by_label(label).is_some(),
+        };
+        assert!(sees(&rig, DRY_RUN_TITLE), "{has_window}");
+        assert!(!sees(&rig, APPROVE), "{has_window}");
+
+        read(&mut rig);
+        rig.click_in(MAP, "Open workflow First");
+        rig.steps(3);
+        assert_eq!(rig.times_raised(id), 1, "{has_window}");
+        assert!(sees(&rig, APPROVE), "{has_window}");
+        assert!(!sees(&rig, DRY_RUN_TITLE), "{has_window}");
+        let check = |app: &mut App| {
+            assert_eq!(app.workflow_side, WorkflowSide::Run);
+            assert_eq!(app.workflow_pane.selected_run.as_ref(), Some(&run));
+            let document = app.workflow_editor.document.as_ref().expect("open");
+            assert!(document.dry_run().is_some(), "it is kept for later");
+        };
+        match &window {
+            Some(window) => rig.in_workflow(window, check),
+            None => rig.act(check),
+        }
+        assert!(waits(&rig, &run), "nothing is approved");
+    }
 }
 
 /// A session with a window is shown nowhere else, so the main one keeps its session.
