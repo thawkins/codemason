@@ -811,7 +811,7 @@ mod project_store;
 mod scheduled;
 pub use scheduled::{ClaimOutcome, RunOwner, ScheduledTimer, TimerClaim};
 mod scheduled_jobs;
-pub use scheduled_jobs::AppJobClaim;
+pub use scheduled_jobs::{AppJobClaim, DamagedAppJob};
 mod workflow_runs;
 pub use workflow_runs::{
     CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, WorkflowRunHead, WorkflowRunRow,

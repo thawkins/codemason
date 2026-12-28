@@ -785,3 +785,59 @@ async fn the_old_commands_are_unknown() {
         assert_eq!(app.get_command_suggestions(old), [] as [String; 0]);
     }
 }
+
+#[tokio::test]
+async fn a_damaged_job_is_told_and_can_be_removed() {
+    let (_guard, _env, _temp) = enter_project(FACTS);
+    let mut app = make_app();
+    for id in ["broken", "tests"] {
+        store_job(&app, id, Utc::now() + TimeDelta::days(1));
+    }
+    app.storage
+        .conn_lock_for_test()
+        .expect("connection")
+        .execute_batch("UPDATE scheduled_jobs SET next_due = 'never' WHERE id = 'broken'")
+        .expect("damage the row");
+
+    let text = answer(&mut app, "/scheduled").await;
+    row_with(&text, "`tests`");
+    assert!(text.contains("[warn] scheduled job `broken`"), "{text}");
+    assert!(text.contains("/scheduled remove app:broken"), "{text}");
+
+    let text = answer(&mut app, "/scheduled remove app:broken").await;
+    assert!(text.contains("`broken` deleted"), "{text}");
+    let text = answer(&mut app, "/scheduled").await;
+    assert!(!text.contains("broken"), "{text}");
+    row_with(&text, "`tests`");
+}
+
+/// A damaged job still has its id: a job of the config with that id is not taken for
+/// it.
+#[tokio::test]
+async fn the_id_of_a_damaged_job_still_asks_for_its_prefix() {
+    let (_guard, _env, _temp) = enter_project(FACTS);
+    let mut app = make_app();
+    store_job(&app, "shared", Utc::now() + TimeDelta::days(1));
+    app.storage
+        .conn_lock_for_test()
+        .expect("connection")
+        .execute_batch("UPDATE scheduled_jobs SET next_due = 'never' WHERE id = 'shared'")
+        .expect("damage the row");
+
+    for command in ["detail", "run", "log", "enable", "disable", "remove"] {
+        let text = answer(&mut app, &format!("/scheduled {command} shared")).await;
+        assert!(
+            text.contains("[warn] two jobs are named `shared`"),
+            "{command}: {text}"
+        );
+    }
+    let runs = app.storage.list_recent_runs(None, 10).expect("runs");
+    assert!(runs.is_empty(), "{runs:?}");
+    let text = answer(&mut app, "/scheduled detail config:shared").await;
+    assert_eq!(field(&text, "Folder"), "/srv/shared");
+
+    let text = answer(&mut app, "/scheduled remove app:shared").await;
+    assert!(text.contains("`shared` deleted"), "{text}");
+    let text = answer(&mut app, "/scheduled detail shared").await;
+    assert_eq!(field(&text, "Folder"), "/srv/shared");
+}

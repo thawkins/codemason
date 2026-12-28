@@ -16,7 +16,9 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use chrono::Utc;
-use codemason_agent::scheduled::{ConfigSource, FinishedRun, JobEngine, StartError};
+use codemason_agent::scheduled::{
+    ConfigSource, FinishedRun, JobEngine, StartError, damaged_job_warning,
+};
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_app_core::app::quit::MCP_SHUTDOWN_TIMEOUT;
 use codemason_app_core::app::research_job::ResearchUpdates;
@@ -112,9 +114,16 @@ pub async fn run_cli(
     }
 }
 
-/// Prints every job of both sources.
+/// Prints every job of both sources, and on stderr those that cannot be read.
 async fn list(engine: &Arc<JobEngine>) -> Result<()> {
     let jobs = engine.jobs().await?;
+    let damaged = engine.damaged_jobs().await?;
+    for job in &damaged {
+        cliprintln_err!("[warn] {}", one_line(&damaged_job_warning(job)));
+    }
+    if jobs.is_empty() && !damaged.is_empty() {
+        return Ok(());
+    }
     if jobs.is_empty() {
         cliprintln!("{EMPTY_LIST}");
         return Ok(());

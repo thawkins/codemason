@@ -11,6 +11,7 @@
 
 use codemason_app_core::app::App;
 use codemason_app_core::message_blocks::{ToolModelStatus, split_tool_list};
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -39,20 +40,20 @@ fn isolated_app() -> (
 async fn tools_bare_help_and_show_list() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/tools").await;
-    assert_eq!(app.status, "tools help");
+    assert_eq!(app.status, status_text::TOOLS_HELP);
 
     app.execute_slash_command("/tools show").await;
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
 
     app.execute_slash_command("/tools list").await;
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
 }
 
 #[tokio::test]
 async fn tools_list_includes_every_family_tool() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/tools list").await;
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
     let text = last_message(&app);
     // Tools from the former `github`, `teams`, `agents`, `plan` and
     // `codeindex` families are advertised like any other tool.
@@ -67,20 +68,20 @@ async fn tools_list_includes_every_family_tool() {
 async fn tools_invalid_subcommand_is_rejected() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/tools not-a-subcommand").await;
-    assert_eq!(app.status, "tools error");
+    assert_eq!(app.status, status_text::TOOLS_ERROR);
 
     app.execute_slash_command("/tools github").await;
-    assert_eq!(app.status, "tools error");
+    assert_eq!(app.status, status_text::TOOLS_ERROR);
 
     app.execute_slash_command("/tools teams on").await;
-    assert_eq!(app.status, "tools error");
+    assert_eq!(app.status, status_text::TOOLS_ERROR);
 }
 
 #[tokio::test]
 async fn tools_too_many_args_shows_usage() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/tools list extra").await;
-    assert_eq!(app.status, "tools error");
+    assert_eq!(app.status, status_text::TOOLS_ERROR);
 }
 
 // ---------------------------------------------------------------------------
@@ -96,7 +97,7 @@ async fn tools_list_filter_narrows_by_bundle_status_word_and_substring() {
 
     // A bundle name lists only that bundle's rows, with the Showing summary.
     app.execute_slash_command("/tools list git").await;
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
     let text = last_message(&app);
     assert!(
         text.contains(&format!("Showing 19 of {total} tools - ")),
@@ -116,7 +117,7 @@ async fn tools_list_filter_narrows_by_bundle_status_word_and_substring() {
 
     // A status word lists the rows carrying it.
     app.execute_slash_command("/tools list deferred").await;
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
     let text = last_message(&app);
     let rows = split_tool_list(&text).expect("report");
     assert!(!rows.is_empty(), "the deferred rows are listed");
@@ -133,7 +134,7 @@ async fn tools_list_filter_narrows_by_bundle_status_word_and_substring() {
 
     // A two-word status phrase is one filter.
     app.execute_slash_command("/tools list not sent").await;
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
     let rows = split_tool_list(&last_message(&app)).expect("report");
     assert!(
         rows.iter()
@@ -144,7 +145,7 @@ async fn tools_list_filter_narrows_by_bundle_status_word_and_substring() {
 
     // A tool-name substring.
     app.execute_slash_command("/tools list log").await;
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
     let rows = split_tool_list(&last_message(&app)).expect("report");
     assert!(rows.iter().any(|row| row.name == "git_log"), "{rows:?}");
     assert!(
@@ -160,7 +161,7 @@ async fn tools_list_filter_matching_nothing_is_a_usage_error() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/tools list extra").await;
-    assert_eq!(app.status, "tools error");
+    assert_eq!(app.status, status_text::TOOLS_ERROR);
     let usage = last_message(&app);
     assert!(
         usage.contains("Usage:") && usage.contains("/tools list"),
@@ -173,7 +174,7 @@ async fn tools_list_filter_matching_nothing_is_a_usage_error() {
 
     app.execute_slash_command("/tools show no-such-filter")
         .await;
-    assert_eq!(app.status, "tools error");
+    assert_eq!(app.status, status_text::TOOLS_ERROR);
     assert!(
         split_tool_list(&last_message(&app)).is_none(),
         "a refused filter is not a tool-list report"
@@ -184,7 +185,7 @@ async fn tools_list_filter_matching_nothing_is_a_usage_error() {
 async fn tools_help_names_the_filter_form() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/tools help").await;
-    assert_eq!(app.status, "tools help");
+    assert_eq!(app.status, status_text::TOOLS_HELP);
     let help = last_message(&app);
     assert!(
         help.contains("/tools list <filter>"),
@@ -225,7 +226,7 @@ async fn tools_lazy_on_and_off_persist_and_set_the_mode() {
     let _reset = LazyModeReset;
 
     app.execute_slash_command("/tools lazy on").await;
-    assert_eq!(app.status, "tools lazy");
+    assert_eq!(app.status, status_text::TOOLS_LAZY);
     assert_eq!(
         codemason_config::tools_lazy_load::mode(),
         codemason_config::LazyLoadMode::On
@@ -242,7 +243,7 @@ async fn tools_lazy_on_and_off_persist_and_set_the_mode() {
     );
 
     app.execute_slash_command("/tools lazy off").await;
-    assert_eq!(app.status, "tools lazy");
+    assert_eq!(app.status, status_text::TOOLS_LAZY);
     assert_eq!(
         codemason_config::tools_lazy_load::mode(),
         codemason_config::LazyLoadMode::Off
@@ -259,7 +260,7 @@ async fn tools_lazy_auto_and_threshold_persist() {
     let _reset = LazyModeReset;
 
     app.execute_slash_command("/tools lazy auto").await;
-    assert_eq!(app.status, "tools lazy");
+    assert_eq!(app.status, status_text::TOOLS_LAZY);
     assert_eq!(
         codemason_config::tools_lazy_load::mode(),
         codemason_config::LazyLoadMode::Auto
@@ -270,7 +271,7 @@ async fn tools_lazy_auto_and_threshold_persist() {
     );
 
     app.execute_slash_command("/tools lazy auto:25").await;
-    assert_eq!(app.status, "tools lazy");
+    assert_eq!(app.status, status_text::TOOLS_LAZY);
     assert_eq!(
         scratch_config()["tools"]["lazy_load"]["auto_threshold_percent"],
         serde_json::json!(25),
@@ -284,13 +285,13 @@ async fn tools_lazy_auto_and_threshold_persist() {
 
     // An out-of-range threshold is refused and changes nothing.
     app.execute_slash_command("/tools lazy auto:250").await;
-    assert_eq!(app.status, "tools lazy error");
+    assert_eq!(app.status, status_text::TOOLS_LAZY_ERROR);
     assert_eq!(
         scratch_config()["tools"]["lazy_load"]["auto_threshold_percent"],
         serde_json::json!(25)
     );
     app.execute_slash_command("/tools lazy auto:many").await;
-    assert_eq!(app.status, "tools lazy error");
+    assert_eq!(app.status, status_text::TOOLS_LAZY_ERROR);
 }
 
 #[tokio::test]
@@ -315,7 +316,7 @@ async fn tools_lazy_mode_survives_a_restart() {
     );
 
     app.execute_slash_command("/tools lazy show").await;
-    assert_eq!(app.status, "tools lazy show");
+    assert_eq!(app.status, status_text::TOOLS_LAZY_SHOW);
     assert!(last_message(&app).contains("**on**"));
 }
 
@@ -326,7 +327,7 @@ async fn tools_lazy_show_reports_mode_threshold_pins_and_counts() {
 
     app.execute_slash_command("/tools lazy on").await;
     app.execute_slash_command("/tools lazy show").await;
-    assert_eq!(app.status, "tools lazy show");
+    assert_eq!(app.status, status_text::TOOLS_LAZY_SHOW);
     let text = last_message(&app);
     assert!(text.contains("**on**"), "reports the mode: {text}");
     assert!(
@@ -359,7 +360,7 @@ async fn tools_lazy_refresh_starts_a_new_epoch() {
         .epoch();
 
     app.execute_slash_command("/tools lazy refresh").await;
-    assert_eq!(app.status, "tools lazy");
+    assert_eq!(app.status, status_text::TOOLS_LAZY);
     let set = app
         .session_processor
         .adopted_sets()
@@ -382,7 +383,7 @@ async fn tools_list_reports_pinned_and_deferred_statuses_from_the_adopted_set() 
 
     app.execute_slash_command("/tools lazy on").await;
     app.execute_slash_command("/tools list").await;
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
     let text = last_message(&app);
 
     let row = |name: &str| -> String {
@@ -416,17 +417,17 @@ async fn tools_lazy_help_and_unknown_argument() {
     codemason_config::tools_lazy_load::set_mode(codemason_config::LazyLoadMode::Off);
 
     app.execute_slash_command("/tools lazy").await;
-    assert_eq!(app.status, "tools lazy help");
+    assert_eq!(app.status, status_text::TOOLS_LAZY_HELP);
     let help = last_message(&app);
     for form in ["on", "off", "auto", "show", "refresh", "help"] {
         assert!(help.contains(form), "the help names `{form}`: {help}");
     }
 
     app.execute_slash_command("/tools lazy help").await;
-    assert_eq!(app.status, "tools lazy help");
+    assert_eq!(app.status, status_text::TOOLS_LAZY_HELP);
 
     app.execute_slash_command("/tools lazy nonsense").await;
-    assert_eq!(app.status, "tools lazy error");
+    assert_eq!(app.status, status_text::TOOLS_LAZY_ERROR);
     assert_eq!(
         codemason_config::tools_lazy_load::mode(),
         codemason_config::LazyLoadMode::Off,
@@ -449,7 +450,7 @@ async fn thinking_without_model_warns() {
     app.session.selected_model = None;
     app.session.agent_info.model = None;
     app.execute_slash_command("/thinking").await;
-    assert!(app.status.contains("No model selected"));
+    assert_eq!(app.status, status_text::NO_MODEL_SELECTED);
 }
 
 #[tokio::test]
@@ -459,7 +460,7 @@ async fn thinking_invalid_setting_shows_usage() {
     // invalid setting is rejected before any level lookup.
     app.session.selected_model = Some("ollama/llama3".to_string());
     app.execute_slash_command("/thinking nonsense").await;
-    assert_eq!(app.status, "Usage: /thinking [auto|off|low|medium|high]");
+    assert_eq!(app.status, status_text::THINKING_USAGE);
 }
 
 #[tokio::test]
@@ -469,7 +470,7 @@ async fn thinking_report_without_resolvable_model() {
     // empty, so the bare report renders "unknown".
     app.session.selected_model = Some("nonexistent-provider/nonexistent-model".to_string());
     app.execute_slash_command("/thinking").await;
-    assert_eq!(app.status, "thinking");
+    assert_eq!(app.status, status_text::THINKING);
     assert!(last_message(&app).contains("Supported:"));
 }
 

@@ -815,8 +815,9 @@ impl crate::app::App {
         let now = chrono::Utc::now();
         let zone = *chrono::Local::now().offset();
         self.storage
-            .list_app_jobs()
+            .list_readable_app_jobs()
             .unwrap_or_default()
+            .0
             .into_iter()
             .filter(|job| job.agent == RESEARCH_AGENT)
             .filter(|job| same_folder(Path::new(&job.directory), &self.cwd_path))

@@ -11,6 +11,7 @@
 mod support;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 /// Build an app with a live session so `append_assistant_text` records
 /// messages.
@@ -37,7 +38,7 @@ fn last_message(app: &App) -> String {
 async fn about_reports_build_info() {
     let mut app = app();
     app.execute_slash_command("/about").await;
-    assert_eq!(app.status, "about");
+    assert_eq!(app.status, status_text::ABOUT);
     let text = last_message(&app);
     assert!(text.contains("From: /about"), "header: {text}");
     assert!(text.contains("MIT"), "licence line: {text}");
@@ -64,7 +65,7 @@ async fn about_reports_compile_time_build_time() {
 async fn agents_lists_builtins() {
     let mut app = app();
     app.execute_slash_command("/agents").await;
-    assert_eq!(app.status, "agents");
+    assert_eq!(app.status, status_text::AGENTS);
     let text = last_message(&app);
     assert!(text.contains("Built-in Agents"), "header: {text}");
     assert!(
@@ -77,7 +78,7 @@ async fn agents_lists_builtins() {
 async fn context_help_renders_usage() {
     let mut app = app();
     app.execute_slash_command("/context help").await;
-    assert_eq!(app.status, "context: help");
+    assert_eq!(app.status, status_text::CONTEXT_HELP);
     assert!(last_message(&app).contains("/context refresh"));
 }
 
@@ -85,7 +86,7 @@ async fn context_help_renders_usage() {
 async fn context_refresh_clears_cache() {
     let mut app = app();
     app.execute_slash_command("/context refresh").await;
-    assert_eq!(app.status, "context refreshed");
+    assert_eq!(app.status, status_text::CONTEXT_REFRESHED);
 }
 
 #[tokio::test]
@@ -105,7 +106,7 @@ async fn context_unknown_prints_usage_without_status_change() {
 async fn mode_help_renders_table() {
     let mut app = app();
     app.execute_slash_command("/mode help").await;
-    assert_eq!(app.status, "mode: help");
+    assert_eq!(app.status, status_text::MODE_HELP);
     assert!(last_message(&app).contains("/mode architect"));
 }
 
@@ -121,15 +122,19 @@ async fn mode_status_reports_normal() {
 async fn mode_sets_role_and_clears_it() {
     let mut app = app();
     app.execute_slash_command("/mode architect").await;
-    assert!(app.session.role_mode.is_some(), "role mode should be set");
-    assert!(app.status.contains("architect"));
+    let mode = app
+        .session
+        .role_mode
+        .clone()
+        .expect("role mode should be set");
+    assert_eq!(app.status, status_text::mode_set(mode.icon(), mode.label()));
 
     app.execute_slash_command("/mode off").await;
     assert!(
         app.session.role_mode.is_none(),
         "role mode should be cleared"
     );
-    assert_eq!(app.status, "mode: normal");
+    assert_eq!(app.status, status_text::MODE_NORMAL);
 }
 
 #[tokio::test]
@@ -147,7 +152,7 @@ async fn mode_unknown_reports_available_modes() {
 async fn yolo_help_renders_help() {
     let mut app = app();
     app.execute_slash_command("/yolo help").await;
-    assert_eq!(app.status, "yolo: help");
+    assert_eq!(app.status, status_text::YOLO_HELP);
     assert!(last_message(&app).contains("YOLO mode"));
 }
 
@@ -163,17 +168,17 @@ async fn clear_empties_messages() {
         .push(codemason_agent::message::Message::user_text("s", "hi"));
     app.execute_slash_command("/clear").await;
     assert!(app.session.messages.is_empty());
-    assert_eq!(app.status, "messages cleared");
+    assert_eq!(app.status, status_text::MESSAGES_CLEARED);
 }
 
 #[tokio::test]
 async fn cancel_help_and_missing_id() {
     let mut app = app();
     app.execute_slash_command("/cancel help").await;
-    assert_eq!(app.status, "cancel: help");
+    assert_eq!(app.status, status_text::CANCEL_HELP);
 
     app.execute_slash_command("/cancel").await;
-    assert!(app.status.contains("provide a task ID"));
+    assert_eq!(app.status, status_text::CANCEL_NEEDS_ID);
 }
 
 #[tokio::test]
@@ -181,7 +186,7 @@ async fn clip_empty_window_reports_nothing_to_copy() {
     let mut app = app();
     app.session.message_content_lines.clear();
     app.execute_slash_command("/clip").await;
-    assert_eq!(app.status, "clip: nothing to copy");
+    assert_eq!(app.status, status_text::CLIP_NOTHING);
 }
 
 #[tokio::test]
@@ -189,7 +194,7 @@ async fn cost_without_samples_is_unavailable() {
     let mut app = app();
     app.session.llm_request_stats.clear();
     app.execute_slash_command("/cost").await;
-    assert_eq!(app.status, "cost unavailable");
+    assert_eq!(app.status, status_text::COST_UNAVAILABLE);
 }
 
 // ---------------------------------------------------------------------------
@@ -201,7 +206,7 @@ async fn startup_reports_timings_when_present() {
     let mut app = app();
     app.startup_timings = None;
     app.execute_slash_command("/startup").await;
-    assert_eq!(app.status, "startup: unavailable");
+    assert_eq!(app.status, status_text::STARTUP_UNAVAILABLE);
     assert!(last_message(&app).contains("No startup timings"));
 }
 
@@ -209,7 +214,7 @@ async fn startup_reports_timings_when_present() {
 async fn history_help_and_picker() {
     let mut app = app();
     app.execute_slash_command("/history help").await;
-    assert_eq!(app.status, "history: help");
+    assert_eq!(app.status, status_text::HISTORY_HELP);
 
     app.input_history = vec!["alpha".to_string(), "beta".to_string()];
     app.execute_slash_command("/history").await;
@@ -224,30 +229,30 @@ async fn history_help_and_picker() {
 async fn mouse_help_on_off_and_status() {
     let mut app = app();
     app.execute_slash_command("/mouse help").await;
-    assert_eq!(app.status, "mouse: help");
+    assert_eq!(app.status, status_text::MOUSE_HELP);
 
     app.execute_slash_command("/mouse on").await;
     assert!(app.mouse_enabled);
-    assert_eq!(app.status, "mouse: enabled");
+    assert_eq!(app.status, status_text::mouse_state(true));
 
     app.execute_slash_command("/mouse off").await;
     assert!(!app.mouse_enabled);
 
     app.execute_slash_command("/mouse").await;
-    assert!(app.status.starts_with("mouse: "));
+    assert_eq!(app.status, status_text::mouse_state(false));
 }
 
 #[tokio::test]
 async fn websearch_help_show_and_unknown() {
     let mut app = app();
     app.execute_slash_command("/websearch help").await;
-    assert_eq!(app.status, "websearch: help");
+    assert_eq!(app.status, status_text::WEBSEARCH_HELP);
 
     app.execute_slash_command("/websearch show").await;
-    assert_eq!(app.status, "websearch: status shown");
+    assert_eq!(app.status, status_text::WEBSEARCH_STATUS_SHOWN);
 
     app.execute_slash_command("/websearch frobnicate").await;
-    assert_eq!(app.status, "websearch: unknown");
+    assert_eq!(app.status, status_text::WEBSEARCH_UNKNOWN);
 }
 
 // ---------------------------------------------------------------------------
@@ -258,13 +263,13 @@ async fn websearch_help_show_and_unknown() {
 async fn toolchain_help_list_and_unknown() {
     let mut app = app();
     app.execute_slash_command("/toolchain help").await;
-    assert_eq!(app.status, "toolchain: help");
+    assert_eq!(app.status, status_text::TOOLCHAIN_HELP);
 
     app.execute_slash_command("/toolchain list").await;
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
 
     app.execute_slash_command("/toolchain frobnicate").await;
-    assert_eq!(app.status, "toolchain: usage");
+    assert_eq!(app.status, status_text::TOOLCHAIN_USAGE);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -272,7 +277,7 @@ async fn toolchain_list_unknown_language_reports_ids() {
     let mut app = app();
     app.execute_slash_command("/toolchain list notalanguage")
         .await;
-    assert_eq!(app.status, "toolchain: list");
+    assert_eq!(app.status, status_text::TOOLCHAIN_LIST);
     assert!(last_message(&app).contains("Unknown language id"));
 }
 
@@ -284,27 +289,30 @@ async fn toolchain_list_unknown_language_reports_ids() {
 async fn security_help_and_usage() {
     let mut app = app();
     app.execute_slash_command("/security help").await;
-    assert_eq!(app.status, "security: help");
+    assert_eq!(app.status, status_text::SECURITY_HELP);
 
     app.execute_slash_command("/security frobnicate").await;
-    assert_eq!(app.status, "security: usage");
+    assert_eq!(app.status, status_text::SECURITY_USAGE);
 }
 
 #[tokio::test]
 async fn prompt_help_list_and_unknown_agent() {
     let mut app = app();
     app.execute_slash_command("/prompt help").await;
-    assert_eq!(app.status, "prompt: help");
+    assert_eq!(app.status, status_text::PROMPT_HELP);
 
     app.execute_slash_command("/prompt list").await;
-    assert!(app.status.starts_with("prompt: list"), "got {}", app.status);
+    let agents = codemason_app_core::app::prompt::roster_entries(
+        codemason_agent::agent::builtin_agents(),
+        &app.custom_agent_defs,
+    );
+    assert_eq!(app.status, status_text::prompt_listed(agents.len()));
 
     app.execute_slash_command("/prompt definitely-not-an-agent")
         .await;
-    assert!(
-        app.status.starts_with("prompt: unknown subcommand"),
-        "got {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::prompt_unknown_subcommand("definitely-not-an-agent")
     );
 }
 
@@ -312,35 +320,41 @@ async fn prompt_help_list_and_unknown_agent() {
 async fn skills_help_renders_usage() {
     let mut app = app();
     app.execute_slash_command("/skills help").await;
-    assert_eq!(app.status, "skills: help");
+    assert_eq!(app.status, status_text::SKILLS_HELP);
 }
 
 #[tokio::test]
 async fn blueprints_help_list_and_unknown() {
     let mut app = app();
     app.execute_slash_command("/blueprints help").await;
-    assert_eq!(app.status, "blueprints: help");
+    assert_eq!(app.status, status_text::BLUEPRINTS_HELP);
 
     app.execute_slash_command("/blueprints list").await;
-    assert_eq!(app.status, "blueprints: list");
+    assert_eq!(app.status, status_text::BLUEPRINTS_LIST);
 
     app.execute_slash_command("/blueprints no-such-blueprint")
         .await;
-    assert!(app.status.contains("not found"));
+    assert_eq!(
+        app.status,
+        status_text::blueprint_not_found("no-such-blueprint")
+    );
 }
 
 #[tokio::test]
 async fn template_help_list_and_not_found() {
     let mut app = app();
     app.execute_slash_command("/template help").await;
-    assert_eq!(app.status, "template: help");
+    assert_eq!(app.status, status_text::TEMPLATE_HELP);
 
     app.execute_slash_command("/template").await;
-    assert_eq!(app.status, "template: listed");
+    assert_eq!(app.status, status_text::TEMPLATE_LISTED);
 
     app.execute_slash_command("/template no-such-template")
         .await;
-    assert!(app.status.contains("not found"));
+    assert_eq!(
+        app.status,
+        status_text::template_not_found("no-such-template")
+    );
 }
 
 #[tokio::test]
@@ -348,23 +362,23 @@ async fn goal_help_set_clear_show_test_and_unknown() {
     let mut app = app();
     // `/goal help` is not a recognised subcommand; the unknown arm reports it.
     app.execute_slash_command("/goal help").await;
-    assert_eq!(app.status, "goal: unknown 'help'");
+    assert_eq!(app.status, status_text::goal_unknown("help"));
 
     app.execute_slash_command("/goal set finish the release")
         .await;
-    assert!(app.status.starts_with("goal: set"));
+    assert_eq!(app.status, status_text::goal_set("finish the release"));
 
     app.execute_slash_command("/goal show").await;
-    assert_eq!(app.status, "goal: none");
+    assert_eq!(app.status, status_text::GOAL_NONE);
 
     app.execute_slash_command("/goal test").await;
-    assert_eq!(app.status, "goal: test (none)");
+    assert_eq!(app.status, status_text::GOAL_TEST_NONE);
 
     app.execute_slash_command("/goal clear").await;
-    assert_eq!(app.status, "goal: cleared");
+    assert_eq!(app.status, status_text::GOAL_CLEARED);
 
     app.execute_slash_command("/goal nonsense").await;
-    assert!(app.status.starts_with("goal: unknown"));
+    assert_eq!(app.status, status_text::goal_unknown("nonsense"));
 }
 
 // ---------------------------------------------------------------------------
@@ -375,28 +389,28 @@ async fn goal_help_set_clear_show_test_and_unknown() {
 async fn alog_help_and_unknown() {
     let mut app = app();
     app.execute_slash_command("/alog help").await;
-    assert_eq!(app.status, "alog: help");
+    assert_eq!(app.status, status_text::ALOG_HELP);
 
     app.execute_slash_command("/alog frobnicate").await;
-    assert_eq!(app.status, "alog: usage");
+    assert_eq!(app.status, status_text::ALOG_USAGE);
 }
 
 #[tokio::test]
 async fn resume_help_and_nothing_to_resume() {
     let mut app = app();
     app.execute_slash_command("/resume help").await;
-    assert_eq!(app.status, "resume: help");
+    assert_eq!(app.status, status_text::RESUME_HELP);
 
     app.session.agent_halted = false;
     app.execute_slash_command("/resume").await;
-    assert!(app.status.contains("Nothing to resume"));
+    assert_eq!(app.status, status_text::NOTHING_TO_RESUME);
 }
 
 #[tokio::test]
 async fn reload_help_renders_usage() {
     let mut app = app();
     app.execute_slash_command("/reload help").await;
-    assert_eq!(app.status, "reload: help");
+    assert_eq!(app.status, status_text::RELOAD_HELP);
     assert!(last_message(&app).contains("/reload agents"));
 }
 
@@ -404,10 +418,10 @@ async fn reload_help_renders_usage() {
 async fn tools_help_and_list() {
     let mut app = app();
     app.execute_slash_command("/tools help").await;
-    assert_eq!(app.status, "tools help");
+    assert_eq!(app.status, status_text::TOOLS_HELP);
 
     app.execute_slash_command("/tools list").await;
-    assert_eq!(app.status, "tools");
+    assert_eq!(app.status, status_text::TOOLS);
 }
 
 #[tokio::test]
@@ -434,7 +448,7 @@ async fn bash_help_and_show() {
 async fn github_help_status_and_usage() {
     let mut app = app();
     app.execute_slash_command("/github help").await;
-    assert_eq!(app.status, "github: help");
+    assert_eq!(app.status, status_text::GITHUB_HELP);
 
     app.execute_slash_command("/github status").await;
     assert!(last_message(&app).contains("From: /github"));
@@ -447,7 +461,7 @@ async fn github_help_status_and_usage() {
 async fn gitlab_help_status_and_usage() {
     let mut app = app();
     app.execute_slash_command("/gitlab help").await;
-    assert_eq!(app.status, "gitlab: help");
+    assert_eq!(app.status, status_text::GITLAB_HELP);
 
     app.execute_slash_command("/gitlab status").await;
     assert!(last_message(&app).contains("From: /gitlab"));
@@ -460,10 +474,10 @@ async fn gitlab_help_status_and_usage() {
 async fn model_and_provider_help() {
     let mut app = app();
     app.execute_slash_command("/model help").await;
-    assert_eq!(app.status, "model: help");
+    assert_eq!(app.status, status_text::MODEL_HELP);
 
     app.execute_slash_command("/provider help").await;
-    assert_eq!(app.status, "provider: help");
+    assert_eq!(app.status, status_text::PROVIDER_HELP);
 }
 
 #[tokio::test]
@@ -472,5 +486,5 @@ async fn thinking_without_model_warns() {
     app.session.selected_model = None;
     app.session.agent_info.model = None;
     app.execute_slash_command("/thinking").await;
-    assert!(app.status.contains("No model selected"));
+    assert_eq!(app.status, status_text::NO_MODEL_SELECTED);
 }
