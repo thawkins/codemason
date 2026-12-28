@@ -4,6 +4,10 @@
 
 ### Added
 
+- `Wrap it`: a `Merge into` selector in its dialog chooses the branch the pull request
+  merges into. The branch yours was derived from is preselected, as before; the remote's
+  default branch and the other branches of `origin`, as last fetched, are below it. A
+  pull request that is already open keeps its target. See SPEC.md and QUICKSTART.md.
 - Workflow editor: `Dry run` steps through the open workflow, also with unsaved changes.
   You choose how each step ends, by mouse or by keyboard only, and see where a real run
   would go, with its `parallel` and agent limits and its repeats. Each step shows its

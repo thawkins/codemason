@@ -89,7 +89,13 @@ impl Shell {
             MenuAction::Command(UiCommand::WrapIt) => {
                 // Wrap it commits, pushes and opens a request, so it asks first
                 // (`dialogs::wrap_it::show` runs it once the answer is yes).
-                dialogs::wrap_it::open(ctx);
+                // Without a session there is no checkout to choose a branch of.
+                match (self.runtime(), &self.app.session.session_id) {
+                    (Some(runtime), Some(_)) => {
+                        dialogs::wrap_it::open_for(ctx, &runtime, self.app.branch_directory());
+                    }
+                    _ => dialogs::wrap_it::open(ctx),
+                }
             }
             MenuAction::Command(UiCommand::ReviewIt) => {
                 // Review it posts a review on the bound request, so it asks first
@@ -213,19 +219,19 @@ impl Shell {
 
     /// Run the **Wrap it** command, now that its confirmation was answered.
     ///
-    /// The command itself is app-core's ([`App::wrap_it`] through
-    /// `App::run_ui_command`), so the click that answers the dialog reaches the
-    /// same backend as the ribbon entry would have; the difference is only that
-    /// the person said yes first. Without attached sources there is no runtime
-    /// to run it on, so nothing runs.
-    pub(super) fn run_wrap_it(&mut self, ctx: &egui::Context) {
-        let Some(sources) = self.sources.as_ref() else {
+    /// The command itself is app-core's ([`App::wrap_it_into`]), so the click
+    /// that answers the dialog reaches the same backend as
+    /// [`UiCommand::WrapIt`]; the difference is that the person said yes first
+    /// and could choose the branch to merge into. Without attached sources there
+    /// is no runtime to run it on, so nothing runs.
+    pub(super) fn run_wrap_it(&mut self, ctx: &egui::Context, answer: dialogs::wrap_it::Confirmed) {
+        let Some(runtime) = self.runtime() else {
             tracing::debug!("wrap it not run");
             return;
         };
-        sources
-            .runtime
-            .block_on(self.app.run_ui_command(UiCommand::WrapIt));
+        // The branch check is spawned, which needs the runtime.
+        let _entered = runtime.enter();
+        self.app.wrap_it_into(answer.target);
         ctx.request_repaint();
     }
 

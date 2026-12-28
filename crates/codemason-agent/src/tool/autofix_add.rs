@@ -36,6 +36,10 @@ const MAX_BODY_COMMITS: usize = 50;
 /// one `git rev-list`, so a repository with thousands of remote branches would
 /// otherwise run thousands of processes; the default branch is always weighed.
 const MAX_BASE_CANDIDATES: usize = 50;
+/// Most remote branches offered by [`base_choices`], newest commit first. The
+/// runner reads stdout only after git exits, so an unbounded list could fill
+/// the pipe.
+const MAX_BASE_CHOICES: usize = 500;
 
 /// Picks the base branch from `candidates`: `(branch, ahead)` pairs where
 /// `ahead` is how many commits `HEAD` has that the branch lacks. The branch
@@ -210,8 +214,22 @@ pub fn mark_gitlab_draft(title: &str) -> String {
 /// `refs/remotes/origin/x` into `remotes/origin/x` when a local branch is
 /// also named `origin/x`, and the candidate was then silently dropped.
 async fn guess_base(dir: &Path, remote: &ProjectRemote, branch: &str) -> Result<Option<String>> {
-    let namespace = format!("refs/remotes/{}/", remote.remote_name);
-    let count = format!("--count={MAX_BASE_CANDIDATES}");
+    let default = remote.default_branch.as_deref();
+    let names = remote_branches(dir, &remote.remote_name, branch, MAX_BASE_CANDIDATES).await?;
+    let candidates = weigh_bases(dir, &remote.remote_name, &names, default, branch).await?;
+    Ok(pick_base(&candidates, default))
+}
+
+/// The `limit` branches of `remote_name` with the newest commits, as last
+/// fetched, newest first and without `branch` itself.
+async fn remote_branches(
+    dir: &Path,
+    remote_name: &str,
+    branch: &str,
+    limit: usize,
+) -> Result<Vec<String>> {
+    let namespace = format!("refs/remotes/{remote_name}/");
+    let count = format!("--count={limit}");
     let refs = git(
         dir,
         &[
@@ -224,25 +242,90 @@ async fn guess_base(dir: &Path, remote: &ProjectRemote, branch: &str) -> Result<
     )
     .await?
     .unwrap_or_default();
-    let mut names: Vec<String> = refs
+    Ok(refs
         .lines()
         .filter_map(|full| full.trim().strip_prefix(&namespace))
         .filter(|name| *name != branch && *name != "HEAD")
         .map(str::to_string)
+        .collect())
+}
+
+/// The candidates [`pick_base`] chooses from: the first [`MAX_BASE_CANDIDATES`]
+/// of `names`, plus `default`, each with how far `HEAD` is ahead of it.
+async fn weigh_bases(
+    dir: &Path,
+    remote_name: &str,
+    names: &[String],
+    default: Option<&str>,
+    branch: &str,
+) -> Result<Vec<(String, u64)>> {
+    let mut weighed: Vec<&str> = names
+        .iter()
+        .take(MAX_BASE_CANDIDATES)
+        .map(String::as_str)
         .collect();
-    if let Some(default) = remote.default_branch.as_deref()
+    if let Some(default) = default
         && default != branch
-        && !names.iter().any(|name| name == default)
+        && !weighed.contains(&default)
     {
-        names.push(default.to_string());
+        weighed.push(default);
     }
     let mut candidates = Vec::new();
-    for name in names {
-        if let Some(ahead) = ahead_of(dir, &format!("{namespace}{name}")).await? {
-            candidates.push((name, ahead));
+    for name in weighed {
+        if let Some(ahead) = ahead_of(dir, &format!("refs/remotes/{remote_name}/{name}")).await? {
+            candidates.push((name.to_string(), ahead));
         }
     }
-    Ok(pick_base(&candidates, remote.default_branch.as_deref()))
+    Ok(candidates)
+}
+
+/// The branches a request from `branch` can merge into, for a person to choose
+/// from: first the one [`add_request`] would pick by itself once the session's
+/// work is committed, then `default`, then the others, newest commit first (at
+/// most `MAX_BASE_CHOICES`).
+///
+/// Uncommitted work counts as the commit it is about to become. Without that, a
+/// branch with no commit of its own yet is "already part of" its parent, which
+/// [`pick_base`] skips, and the default branch would be offered instead.
+///
+/// # Arguments
+///
+/// * `dir` - the checkout to read; nothing is fetched.
+/// * `remote_name` - the remote whose branches are listed.
+/// * `default` - the remote's default branch, if known.
+/// * `branch` - the branch the request comes from, which is left out.
+///
+/// # Errors
+///
+/// Returns an error when git cannot be run.
+pub async fn base_choices(
+    dir: &Path,
+    remote_name: &str,
+    default: Option<&str>,
+    branch: &str,
+) -> Result<Vec<String>> {
+    let names = remote_branches(dir, remote_name, branch, MAX_BASE_CHOICES).await?;
+    let mut candidates = weigh_bases(dir, remote_name, &names, default, branch).await?;
+    if has_uncommitted_changes(dir).await == Some(true) {
+        for (_, ahead) in &mut candidates {
+            *ahead += 1;
+        }
+    }
+    let parent = pick_base(&candidates, default);
+    let first = parent.into_iter().chain(default.map(str::to_string));
+    let mut choices: Vec<String> = Vec::with_capacity(names.len() + 1);
+    for name in first.filter(|name| name != branch) {
+        if !choices.contains(&name) {
+            choices.push(name);
+        }
+    }
+    let leading = choices.len();
+    for name in names {
+        if !choices[..leading].contains(&name) {
+            choices.push(name);
+        }
+    }
+    Ok(choices)
 }
 
 /// What [`add_request`] did.

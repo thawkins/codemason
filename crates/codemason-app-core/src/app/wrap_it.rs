@@ -7,6 +7,10 @@
 //! the commit message. The instruction names the `autofix_add` tool, which is
 //! what pushes the branch, opens the request and binds Auto-fix to it.
 //!
+//! The person can choose the branch the request merges into. A frontend reads
+//! the choices with [`wrap_targets`] and hands the answer to
+//! [`App::wrap_it_into`]; the instruction then names it ([`wrap_prompt`]).
+//!
 //! A shared branch is never wrapped. `main`, `master`, `devel` and whatever the
 //! project's remote calls its default branch are pushed by hand, so the command
 //! refuses there, says which branch it is and that pushing it is manual, and
@@ -26,8 +30,10 @@
 //! dispatch path (`App::dispatch_message`), the queued-input drain
 //! (`App::dispatch_queued_input`) and the housekeeping poll (`App::housekeeping`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use codemason_agent::tool::autofix_add::base_choices;
 
 use super::autofix::current_branch;
 use super::session_ops::recover_poisoned;
@@ -57,6 +63,59 @@ Wrap this session up.
    tool does the push, the request and the Auto-fix binding in one step.
 4. Report the request's number, title and URL.";
 
+/// The instruction for a request that merges into `target`.
+///
+/// # Arguments
+///
+/// * `target` - the branch the person chose, or `None` to leave it to
+///   `autofix_add`, which takes the branch this one was derived from.
+#[must_use]
+pub fn wrap_prompt(target: Option<&str>) -> String {
+    let Some(target) = target else {
+        return WRAP_IT_PROMPT.to_string();
+    };
+    format!(
+        "{WRAP_IT_PROMPT}\n\n\
+         The target branch was chosen for this request: merge into `{target}`, also when this \
+         branch was derived from another one. Pass `{target}` to `autofix_add` as `base`. If the \
+         branch already has an open request, that one is reused with the target it has: do not \
+         change it, but say so when its target is not `{target}`."
+    )
+}
+
+/// The branches the request of a wrap-up from `dir` can merge into, the one to
+/// preselect first: the branch the checkout's own one was derived from.
+///
+/// Reads git, and the remote once when the checkout does not record its default
+/// branch, so it is awaited off the UI thread.
+///
+/// # Arguments
+///
+/// * `dir` - the focused session's checkout.
+///
+/// # Returns
+///
+/// The branches, or none when there is nothing to choose: no `origin`, or a
+/// checkout a press refuses anyway ([`resolve_wrap_verdict`]), which then says
+/// why.
+pub async fn wrap_targets(dir: PathBuf) -> Vec<String> {
+    let checkout = dir.clone();
+    let verdict = tokio::task::spawn_blocking(move || resolve_wrap_verdict(&checkout)).await;
+    let Ok(WrapVerdict::Wrap {
+        branch,
+        default_branch: Some(default),
+    }) = verdict
+    else {
+        return Vec::new();
+    };
+    base_choices(&dir, REMOTE, Some(&default), &branch)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "wrap it: the target branches could not be read");
+            Vec::new()
+        })
+}
+
 /// What a **Wrap it** press decided for the focused session's checkout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WrapVerdict {
@@ -83,6 +142,8 @@ pub struct WrapCheck {
     pub session_id: String,
     /// What the check decided.
     pub verdict: WrapVerdict,
+    /// The branch the person chose to merge into, if they were asked.
+    pub target: Option<String>,
 }
 
 /// Whether `branch` is a shared branch a session must not push to: one of
@@ -205,7 +266,7 @@ fn git_trimmed(args: &[&str], dir: &Path) -> Option<String> {
 
 impl App {
     /// Ask the focused session to commit, push, open its request and turn
-    /// Auto-fix on, by injecting [`WRAP_IT_PROMPT`] into it.
+    /// Auto-fix on, by injecting [`wrap_prompt`] into it.
     ///
     /// The branch check ([`resolve_wrap_verdict`]) spawns git, so it runs on the
     /// blocking pool and its verdict is applied by a later
@@ -223,6 +284,22 @@ impl App {
     /// (`App::dispatch_queued_input`), because the turn it waited behind can
     /// switch the checkout to a shared branch first.
     pub fn wrap_it(&mut self) {
+        self.start_wrap_check(None);
+    }
+
+    /// [`App::wrap_it`] with the branch the person chose to merge into.
+    ///
+    /// # Arguments
+    ///
+    /// * `target` - the chosen branch, or `None` when there was no choice.
+    pub fn wrap_it_into(&mut self, target: Option<String>) {
+        self.start_wrap_check(target);
+        // As `run_ui_command` does for the commands that carry no value.
+        self.arm_status_expiry();
+    }
+
+    /// Start the branch check of a press whose request merges into `target`.
+    fn start_wrap_check(&mut self, target: Option<String>) {
         let Some(session_id) = self.session.session_id.clone() else {
             self.status = crate::status_text::NO_ACTIVE_SESSION.to_string();
             return;
@@ -244,6 +321,7 @@ impl App {
             *guard = Some(WrapCheck {
                 session_id,
                 verdict,
+                target,
             });
         });
     }
@@ -269,6 +347,7 @@ impl App {
         let Some(WrapCheck {
             session_id,
             verdict,
+            target,
         }) = check
         else {
             return false;
@@ -284,7 +363,7 @@ impl App {
                     // leaves the queue: it compares against the default branch
                     // this press resolved, without querying the remote again.
                     app.session.wrap_it_default_branch = default_branch;
-                    app.start_wrap_turn(&branch)
+                    app.start_wrap_turn(&branch, target.as_deref())
                 })
                 .unwrap_or_else(|| {
                     Some("[warn] wrap it: not started, because the session was closed".to_string())
@@ -324,12 +403,13 @@ impl App {
     /// # Arguments
     ///
     /// * `branch` - the branch the check allowed, for the message.
+    /// * `target` - the branch the person chose to merge into, if any.
     ///
     /// # Returns
     ///
     /// What to tell the reader when no turn was started: that the instruction
     /// was queued, or that the queue is full.
-    fn start_wrap_turn(&mut self, branch: &str) -> Option<String> {
+    fn start_wrap_turn(&mut self, branch: &str, target: Option<&str>) -> Option<String> {
         // The same gate an Auto-fix wake-up uses: a dispatched turn sets
         // `cancel_flag` at once but `is_processing` only on `MessageStart`, so
         // both are read and a second command queues instead of overlapping.
@@ -343,7 +423,7 @@ impl App {
                 return Some(crate::status_text::turn_queue_full("wrap it"));
             }
             self.session.input_queue.push_back(QueuedInput {
-                text: WRAP_IT_PROMPT.to_string(),
+                text: wrap_prompt(target),
                 image_paths: Vec::new(),
                 origin: MessageOrigin::WrapIt,
             });
@@ -351,11 +431,7 @@ impl App {
                 "wrap it: queued behind the running turn (`{branch}`)"
             ));
         }
-        self.dispatch_message(
-            WRAP_IT_PROMPT.to_string(),
-            Vec::new(),
-            MessageOrigin::WrapIt,
-        );
+        self.dispatch_message(wrap_prompt(target), Vec::new(), MessageOrigin::WrapIt);
         None
     }
 }
