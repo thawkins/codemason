@@ -14,7 +14,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::Answer;
 use codemason_app_core::workflow_dry_run::{DryRunView, Shown};
 use codemason_app_core::workflow_editor::{Edit, Selection, Step, StepKind};
-use codemason_app_core::workflow_pane::Exit;
+use codemason_app_core::workflow_pane::{Exit, WorkflowSide};
 use codemason_gui::panel_windows::{WindowKey, viewport_id};
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::workflow_editor::dry_run::{
@@ -1134,6 +1134,156 @@ fn every_control_has_a_name() {
         .get_by_role_and_label(Role::Label, WOULD_COMPLETE);
 }
 
+/// A choice by key gives the next result the focus at once or not at all: the person
+/// can be elsewhere by the time the pane is drawn again.
+#[test]
+fn a_result_takes_no_focus_later_on() {
+    let mut rig = dry_run_of(&three_kinds());
+    let choose = |rig: &mut Rig| {
+        rig.tab_to(Role::Button, "done");
+        rig.push(&[(Modifiers::NONE, Key::Enter)]);
+        rig.harness.step();
+        assert_eq!(rig.chosen_results().len(), 1);
+    };
+    let assert_no_result_has_focus = |rig: &Rig| {
+        let results = rig.harness.query_all_by(|node| {
+            let label = node.label();
+            node.role() == Role::Button
+                && ["confirmed", "contradicted", "uncertain"]
+                    .iter()
+                    .any(|it| label.as_deref() == Some(*it))
+        });
+        let focused: Vec<_> = results.map(|node| node.is_focused()).collect();
+        assert_eq!(focused, [false; 3]);
+    };
+
+    // The other side of the tab comes to the front, and the person goes on in the
+    // prompt.
+    choose(&mut rig);
+    rig.act(|app| app.workflow_side = WorkflowSide::Run);
+    rig.harness.run_steps(3);
+    let prompt = rig.harness.get_by_label(PROMPT_LABEL).rect().center();
+    rig.press_at(prompt);
+    rig.type_text("a");
+    rig.act(|app| app.workflow_side = WorkflowSide::Edit);
+    rig.harness.run_steps(3);
+    assert_no_result_has_focus(&rig);
+    rig.type_text("b");
+    assert_eq!(rig.app().session.input, "ab");
+    rig.click(RESTART);
+
+    // Something covers the pane, and takes what is typed.
+    choose(&mut rig);
+    rig.act(App::open_palette);
+    rig.harness.step();
+    assert_no_result_has_focus(&rig);
+    rig.type_text("zoom");
+    let query = rig.app().palette.as_ref().map(|it| it.query.clone());
+    assert_eq!(query.as_deref(), Some("zoom"));
+    rig.press(Key::Escape);
+    rig.harness.run_steps(3);
+    assert!(rig.app().palette.is_none());
+    assert_no_result_has_focus(&rig);
+    rig.type_text("c");
+    rig.press(Key::Enter);
+    assert_eq!(rig.chosen_results().len(), 1);
+    assert_eq!(rig.app().session.input, "ab");
+
+    // A compaction holds all keys, and takes no focus of its own.
+    rig.click(RESTART);
+    choose(&mut rig);
+    rig.act(|app| app.session.compact_in_progress = true);
+    rig.harness.run_steps(3);
+    assert_no_result_has_focus(&rig);
+    rig.act(|app| app.session.compact_in_progress = false);
+    rig.harness.run_steps(3);
+    assert_no_result_has_focus(&rig);
+    rig.assert_path_has_focus("after the compaction");
+}
+
+#[test]
+fn results_are_in_sight_with_a_warning() {
+    let mut flow = short();
+    flow["steps"]["accept"]["message"] = json!("");
+    let mut rig = dry_run_of(&flow);
+    rig.harness.set_size(vec2(500.0, 700.0));
+    rig.harness.run_steps(20);
+    let title = rig.harness.get_by_label(DRY_RUN_TITLE).rect();
+    let starts = format!("{AGENT_STARTS}: 1 of 50");
+    let starts = rig.harness.get_by_label(&starts).rect();
+    assert!(starts.left() > title.right(), "beside the title");
+    let warning = rig.harness.get_by_label("1 warning").rect();
+    assert!(warning.top() > title.bottom(), "on a row of its own");
+    let below = rig.node_rect(Role::Splitter, "Resize panels");
+    for result in ["done", "failed"] {
+        let button = rig.node_rect(Role::Button, result);
+        assert!(button.bottom() <= below.top(), "{result}: {button} {below}");
+    }
+}
+
+#[test]
+fn an_input_field_keeps_its_keys() {
+    let mut flow = two_approvals();
+    flow["inputs"] = json!({ "goal": {} });
+    let mut rig = open_with(&flow);
+    rig.click(ADD_APPROVAL);
+    rig.act(|app| app.session.input = "draft".to_string());
+    rig.click(DRY_RUN);
+    let text = rig.document().text().to_string();
+    let path = rig.dry().path();
+    rig.tab_to(Role::TextInput, "goal");
+    rig.type_text("abcd");
+    for (key, left) in [
+        (Key::Backspace, "abc"),
+        (Key::Home, "abc"),
+        (Key::Delete, "bc"),
+        (Key::ArrowRight, "bc"),
+        (Key::Backspace, "c"),
+    ] {
+        rig.press(key);
+        assert_eq!(rig.document().dry_run_inputs()["goal"], left, "{key:?}");
+        rig.assert_focus(Role::TextInput, "goal", "while it is edited");
+        assert_eq!(rig.document().text(), text, "{key:?}");
+        assert_eq!(rig.dry().path(), path, "{key:?}");
+        assert_eq!(rig.app().session.input, "draft", "{key:?}");
+    }
+}
+
+#[test]
+fn arrows_go_from_result_to_result() {
+    for size in SIZES {
+        let mut rig = dry_run_of(&three_kinds());
+        rig.harness.set_size(size);
+        rig.harness.run_steps(20);
+        rig.tab_to(Role::Button, "done");
+        // The next result can be left at once, before it was drawn with the focus.
+        rig.push(&[(Modifiers::NONE, Key::Enter)]);
+        rig.harness.step();
+        for (key, result) in [
+            (Key::ArrowRight, "contradicted"),
+            (Key::ArrowDown, "uncertain"),
+            (Key::ArrowDown, "uncertain"),
+            (Key::ArrowRight, "uncertain"),
+            (Key::ArrowUp, "contradicted"),
+            (Key::ArrowLeft, "confirmed"),
+            (Key::ArrowLeft, "confirmed"),
+            (Key::ArrowUp, "confirmed"),
+            (Key::ArrowRight, "contradicted"),
+        ] {
+            rig.push(&[(Modifiers::NONE, key)]);
+            rig.harness.step();
+            rig.type_text("x");
+            rig.assert_focus(Role::Button, result, &format!("after {key:?} at {size}"));
+            assert_eq!(rig.app().session.input, "", "after {key:?} at {size}");
+            assert_eq!(rig.chosen_results().len(), 1, "{key:?} at {size}");
+        }
+        // Enter chooses the one with the focus.
+        rig.press(Key::Enter);
+        let last = rig.chosen_results().last().copied();
+        assert_eq!(last, Some(("review", Exit::Contradicted)));
+    }
+}
+
 /// The results that were chosen in the dry run in `window`, if it has one.
 fn results_in(rig: &rig::Rig, window: &WindowKey) -> Option<Vec<Exit>> {
     rig.read_in(window, |document| {
@@ -1186,6 +1336,39 @@ fn works_in_a_window() {
     rig.close_window(&window);
     assert_eq!(rig.windows.open(), []);
     assert!(rig.app().workflow_question().is_none());
+}
+
+#[test]
+fn enter_walks_the_good_path_in_a_window() {
+    let mut rig = rig::rig();
+    rig.write_workflow("other");
+    let file = rig.dir.path().join(".codemason/workflows/flow.json");
+    std::fs::write(file, two_approvals().to_string()).expect("write");
+    rig.open_flow();
+    let window = rig.tear_off_workflow();
+    let id = viewport_id(&window);
+    rig.open_workflow("other");
+    rig.click_button_in(&window, DRY_RUN);
+    rig.press_in(&window, Modifiers::NONE, Key::Tab);
+    for count in 1..=2 {
+        assert!(rig.windows.is_role_focused(id, Role::Button, "approved"));
+        rig.press_in(&window, Modifiers::NONE, Key::Enter);
+        // Else the next press would be a repeat.
+        let release = Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        rig.windows.push(id, release);
+        rig.steps(1);
+        assert_eq!(results_in(&rig, &window), Some(vec![Exit::Approved; count]));
+    }
+    assert!(rig.windows.is_role_focused(id, Role::ListBox, PATH_LABEL));
+    assert_eq!(rig.document().file().name, "other");
+    assert!(rig.document().dry_run().is_none());
+    assert_eq!(rig.app().session.input, "");
 }
 
 /// With nothing open in the main tab, the workflow of a window goes back there.

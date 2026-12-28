@@ -20,11 +20,14 @@ use codemason_app_core::app::App;
 use codemason_app_core::workflow_dry_run::{DryEnd, DryRun, DryRunView, DryStep, Shown};
 use codemason_app_core::workflow_editor::{Document, Input, Step};
 use codemason_app_core::workflow_pane::{Exit, StepState};
-use egui::{Event, FontId, Id, Key, Rect, Role, ScrollArea, Vec2, WidgetInfo};
+use egui::{
+    Event, EventFilter, FontId, Id, Key, Modifiers, Rect, Response, Role, ScrollArea, Vec2,
+    WidgetInfo,
+};
 
 use super::super::workflow::{StepList, look};
 use super::super::workflow_canvas::{Canvas, CanvasEvent, canvas};
-use super::super::workflow_tab::keyboard::takes_keyboard;
+use super::super::workflow_tab::keyboard::{is_covered, takes_keyboard};
 use super::keyboard::list_id;
 use super::settings::{COMMAND, MESSAGE, PROMPT};
 use super::{
@@ -41,6 +44,7 @@ use crate::material::strip::{Weight, paragraph};
 use crate::material::text_field::{fits_in_field, outlined_text_area, outlined_text_field_with_id};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
+use crate::panel_windows::frame_nr;
 use crate::workflow_slot::workflow_slot;
 use crate::written_out::written_out;
 
@@ -93,6 +97,10 @@ const AREA_HEIGHT: f32 = 96.0;
 /// starts beside it.
 const TITLE_ROW: f32 = 440.0;
 
+/// The most of the height in sight that the path takes in a narrow pane, so that the
+/// results below it are in sight too.
+const PATH_SHARE: f32 = 0.25;
+
 /// Draw the open dry run, filling `ui`.
 ///
 /// # Arguments
@@ -116,6 +124,7 @@ pub(super) fn dry_run_ui(
         document,
         view,
         palette,
+        is_covered: is_covered(ui.ctx(), app),
         commands,
     };
     let is_enabled = !app.workflow_editor_blocked();
@@ -204,11 +213,55 @@ fn key_press(ctx: &egui::Context) -> Option<bool> {
     })
 }
 
+/// Move the keyboard along `buttons` with the plain arrow keys, and never off them:
+/// egui would take it to any control of the window.
+fn follow_arrows(ui: &egui::Ui, buttons: &[Response]) {
+    let Some(at) = buttons.iter().position(Response::has_focus) else {
+        return;
+    };
+    let last = buttons.len() - 1;
+    let mut to = at;
+    ui.input(|i| {
+        for event in &i.events {
+            if let Event::Key {
+                key,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+                ..
+            } = event
+            {
+                match key {
+                    Key::ArrowLeft | Key::ArrowUp => to = to.saturating_sub(1),
+                    Key::ArrowRight | Key::ArrowDown => to = (to + 1).min(last),
+                    _ => {}
+                }
+            }
+        }
+    });
+    let button = &buttons[to];
+    let filter = EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        ..EventFilter::default()
+    };
+    ui.memory_mut(|m| {
+        m.request_focus(button.id);
+        m.set_focus_lock_filter(button.id, filter);
+    });
+    if to != at {
+        // The row can wrap.
+        ui.scroll_to_rect(button.rect.expand(space::SM), None);
+        ui.ctx().request_repaint();
+    }
+}
+
 /// The dry run while it is drawn.
 struct Pane<'a> {
     document: &'a Document,
     view: &'a DryRunView,
     palette: &'a Palette,
+    /// Whether something in front of the pane takes the keys.
+    is_covered: bool,
     commands: &'a mut Vec<Command>,
 }
 
@@ -222,22 +275,24 @@ impl Pane<'_> {
         // Only warnings are left: a workflow with errors has no dry run.
         let warnings = count(self.document.issues().iter());
         facts.extend(warnings.map(|(severity, text)| (severity_icon(severity), text)));
-        // A row less, so that the results are higher up in a low pane.
-        let least = if facts.len() == 1 { TITLE_ROW } else { WIDE };
-        if ui.available_width() < least {
+        // Few rows, so that the results are high up in a low pane.
+        let width = ui.available_width();
+        let fitting = if width < WIDE {
+            usize::from(width >= TITLE_ROW)
+        } else {
+            facts.len()
+        };
+        let (beside, below) = facts.split_at(fitting);
+        ui.horizontal(|ui| {
             notice(ui, palette, Icon::Info, DRY_RUN_TITLE);
-            for (icon, text) in &facts {
+            for (icon, text) in beside {
+                // Farther apart than an icon and its text.
+                ui.add_space(space::SM);
                 icon_line(ui, palette, *icon, text, Weight::Regular);
             }
-        } else {
-            ui.horizontal(|ui| {
-                notice(ui, palette, Icon::Info, DRY_RUN_TITLE);
-                for (icon, text) in &facts {
-                    // Farther apart than an icon and its text.
-                    ui.add_space(space::SM);
-                    icon_line(ui, palette, *icon, text, Weight::Regular);
-                }
-            });
+        });
+        for (icon, text) in below {
+            icon_line(ui, palette, *icon, text, Weight::Regular);
         }
         let has_choices = !run.choices().is_empty();
         ui.horizontal_wrapped(|ui| {
@@ -265,7 +320,9 @@ impl Pane<'_> {
     fn regions(&mut self, ui: &mut egui::Ui) {
         if ui.available_width() < WIDE {
             // Not by the path: the results below must not move as that grows.
-            let rows = self.view.workflow().steps.len().clamp(1, LIST_ROWS);
+            let fitting = (ui.clip_rect().height() * PATH_SHARE / ROW_HEIGHT) as usize;
+            let steps = self.view.workflow().steps.len();
+            let rows = steps.min(LIST_ROWS).min(fitting).max(1);
             self.heading(ui, PATH_LABEL);
             self.path(ui, ROW_HEIGHT * rows as f32);
             // For the focus ring of the list.
@@ -503,12 +560,6 @@ impl Pane<'_> {
         let ink = rgb(self.palette.m3.on_surface);
         let name = written_out(ui.ctx(), &FontId::proportional(text_size::LARGE), id);
         paragraph(ui, &name, text_size::LARGE, ink);
-        let (icon, what, _) = what_it_does(self.view.workflow(), step);
-        self.remark(ui, icon, &what);
-        if let Some((attempt, most)) = run.attempt(id) {
-            self.text(ui, &format!("attempt {attempt} of {most}"));
-        }
-
         if let Some(exit) = chosen {
             self.heading(ui, RESULT);
             let (icon, _) = look(StepState::Finished(exit));
@@ -520,6 +571,13 @@ impl Pane<'_> {
         } else {
             let (state, icon, _) = standing(run.step(id));
             icon_line(ui, self.palette, icon, state, Weight::Regular);
+        }
+
+        // Below the results, which so are in one place for every kind of step.
+        let (icon, what, _) = what_it_does(self.view.workflow(), step);
+        self.remark(ui, icon, &what);
+        if let Some((attempt, most)) = run.attempt(id) {
+            self.text(ui, &format!("attempt {attempt} of {most}"));
         }
 
         let (label, is_told_more) = match step {
@@ -550,13 +608,16 @@ impl Pane<'_> {
         let key = key_press(ui.ctx());
         let is_repeated = is_multiple_click(ui.ctx()) || key == Some(true);
         let slot = View::slot(ui.ctx());
-        let view: Option<View> = ui.data(|d| d.get_temp(slot));
+        let view: View = ui.data(|d| d.get_temp(slot)).unwrap_or_default();
+        let now = (ui.ctx().viewport_id(), frame_nr(ui.ctx()));
+        let is_next = view.focus_result == Some(now) && !self.is_covered;
         ui.horizontal_wrapped(|ui| {
-            if ui.is_enabled() && view.is_some_and(|it| it.focus_result) {
+            if is_next && ui.is_enabled() {
                 // Before it is drawn, so that it gets the keys of this frame.
                 let first = ui.next_auto_id();
                 ui.memory_mut(|m| m.request_focus(first));
             }
+            let mut buttons = Vec::new();
             for exit in step.exits() {
                 let (icon, _) = look(StepState::Finished(*exit));
                 let kind = ButtonKind::Tonal;
@@ -568,7 +629,9 @@ impl Pane<'_> {
                         by_key: key.is_some(),
                     });
                 }
+                buttons.push(button);
             }
+            follow_arrows(ui, &buttons);
         });
     }
 

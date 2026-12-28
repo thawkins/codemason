@@ -31,7 +31,7 @@ use codemason_app_core::workflow_editor::{
     Document, Edit, EditError, Field, Issue, Named, Selection, Severity, StepKind, Unfinished,
 };
 use codemason_app_core::workflow_pane::{Exit, Link};
-use egui::{Id, Key, Rect, Response, ScrollArea, Sense, Vec2};
+use egui::{Id, Key, Rect, Response, ScrollArea, Sense, Vec2, ViewportId};
 
 use dry_run::dry_run_ui;
 pub(crate) use keyboard::{drop_waiting_input, has_waiting_input, take_pane_keys};
@@ -54,6 +54,7 @@ use crate::material::strip::{Weight, line, paragraph};
 use crate::material::text_field::outlined_text_field_with_id;
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
+use crate::panel_windows::frame_nr;
 use crate::workflow_slot::workflow_slot;
 
 /// The name under which the graph keeps its view.
@@ -222,8 +223,9 @@ struct View {
     fit: bool,
     /// Bring the selected card into view.
     reveal: bool,
-    /// Give the first result the keyboard.
-    focus_result: bool,
+    /// The window and its frame in which the first result gets the keyboard, and in
+    /// no later one: the person can have gone elsewhere by then.
+    focus_result: Option<(ViewportId, u64)>,
 }
 
 impl View {
@@ -525,7 +527,9 @@ fn perform(ctx: &egui::Context, app: &mut App, command: Command, view: &mut View
         }
         Command::CloseDryRun => app.close_workflow_dry_run(),
         Command::Choose { exit, by_key } => app.change_workflow_dry_run(|dry_run| {
-            view.focus_result |= dry_run.choose(exit) && by_key;
+            if dry_run.choose(exit) && by_key {
+                view.focus_result = Some((ctx.viewport_id(), frame_nr(ctx) + 1));
+            }
         }),
         Command::Back => app.change_workflow_dry_run(|view| {
             view.back();
