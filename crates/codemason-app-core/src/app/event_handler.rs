@@ -2488,13 +2488,16 @@ impl App {
 
     /// End the turn that an `AgentError` came in, and let the queue go on.
     pub(super) async fn end_turn_after_error(&mut self) {
-        if self.session.turn_in_flight() && self.session.spec_pause == SpecPause::None {
+        let in_flight = self.session.turn_in_flight();
+        if in_flight && self.session.spec_pause == SpecPause::None {
             self.session.spec_pause = SpecPause::ByError;
         }
         let flag = self.session.cancel_flag.as_ref();
-        let stopped = self.session.agent_halted || flag.is_some_and(|f| f.load(Ordering::Relaxed));
+        // An error of something else says nothing of a turn that was stopped before.
+        let stopped = in_flight
+            && (self.session.agent_halted || flag.is_some_and(|f| f.load(Ordering::Relaxed)));
         // Not for a turn that was sent and has yet to start: it can still start.
-        let is_over = self.session.turn_in_flight() && self.session.turn_task_is_over();
+        let is_over = in_flight && self.session.turn_task_is_over();
         if is_over && !stopped {
             use crate::status_text::SPEC_RUN_TURN_FAILED;
             self.report_paused_spec_impl(SPEC_RUN_TURN_FAILED).await;
@@ -2519,7 +2522,16 @@ impl App {
         }
         self.session.is_processing = false;
         self.session.cancel_flag = None;
-        self.advance_input_queue().await;
+        if stopped {
+            // The Stop can have come after the error was handled.
+            self.session.agent_halted = true;
+            self.session.turn_failed = false;
+        }
+        // As at a `MessageEnd`: the queue stays after a stop, unless `Next` was
+        // what stopped the turn.
+        if !stopped || self.session.queue_next_pending {
+            self.advance_input_queue().await;
+        }
     }
 
     /// Handle [`Event::TokenUsage`] for the focused session.

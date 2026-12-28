@@ -4913,7 +4913,8 @@ implementation (`codemason_specs::converge`).
   `AgentError` and no `MessageEnd`: the line is then written once that turn is over
   (`end_turn_after_error`), below the error and before a queued entry goes out. If
   the `MessageEnd` of that turn comes after all, the same line is corrected, not
-  written twice. A stopped turn has no such line. A task that the agent marked before the cut keeps its status; if
+  written twice. A stopped turn has no such line, and holds the queue too when it ends
+  with its error alone. A task that the agent marked before the cut keeps its status; if
   it is marked `blocked`, the transcript says that the run stops there after the
   next prompt.
 - **Plan artifacts.** The plan prompt also asks for `research.md` (Decision,

@@ -5,7 +5,8 @@
 //! Whatever an end starts has been sent once the app has handled that event.
 #![allow(clippy::await_holding_lock, clippy::future_not_send)]
 
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use codemason_agent::event::{Event, FinishReason};
@@ -204,6 +205,62 @@ async fn a_stop_at_the_end_of_the_reply_holds_the_queue() {
         } else {
             assert_stopped(&run, 1, "queue");
             assert_eq!(run.view().input_queue.len(), 1, "it waits");
+        }
+    }
+}
+
+/// A stopped turn that ends with its error alone, with the Stop before the error
+/// or after it: the queue waits as after any stop, and the run stays paused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_holds_the_queue_when_the_turn_ends_with_its_error_alone() {
+    for stop_first in [true, false] {
+        for next in [false, true] {
+            let case = format!("stop first: {stop_first}, next: {next}");
+            let mut run = Box::pin(Run::new(Fault::AcpHangs, false)).await;
+            let plan = run.plan();
+            run.app.configured_provider = Some(ConfiguredProvider {
+                id: "ollama".to_string(),
+                name: "Scripted".to_string(),
+                source: ProviderSource::Database,
+            });
+            let flag = Arc::new(AtomicBool::new(false));
+            run.app.session.cancel_flag = Some(Arc::clone(&flag));
+            run.app.session.is_processing = true;
+            run.app.session.input_queue.push_back(QueuedInput {
+                text: "later".to_string(),
+                image_paths: Vec::new(),
+                origin: MessageOrigin::User,
+            });
+            let error = Event::AgentError {
+                session_id: "s".to_string(),
+                error: "HTTP 401".to_string(),
+            };
+            if !stop_first {
+                run.app.handle_event(error.clone()).await;
+            }
+            stop(&mut run);
+            run.app.session.queue_next_pending = next;
+            // The task of the turn is over.
+            drop(flag);
+            if stop_first {
+                run.app.handle_event(error).await;
+            }
+            for _ in 0..2 {
+                run.app.resume_queue_after_focus().await;
+                run.app.resume_queue_after_compaction().await;
+            }
+            let rank = run.view().spec_impl_state.as_ref().map(|r| r.current_rank);
+            assert_eq!(rank, Some(2), "{case}: the run stays");
+            assert_eq!(run.plan(), plan, "{case}");
+            if next {
+                assert_eq!(run.view().last_prompt, "later", "{case}: it is sent");
+                assert!(run.view().input_queue.is_empty(), "{case}");
+            } else {
+                assert_stopped(&run, 0, &case);
+                assert_eq!(run.view().input_queue.len(), 1, "{case}: it waits");
+                let map = fresh(&mut run.app, ALL);
+                assert_ne!(session(&map, "s").work, Work::Failed, "{case}");
+            }
         }
     }
 }
