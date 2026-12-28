@@ -3394,7 +3394,7 @@ config folder.
    description, inputs, roles and limits of the workflow.
 3. Link steps: drag an exit of the selected step to another card, or choose `When` and
    `Go to` in the settings and press `Add link`.
-4. Press `Dry run` to try the workflow first (step 8). Nothing is started.
+4. Press `Dry run` to try the workflow first (see 8 below). Nothing is started.
 5. Press `Save`. Only what you changed is changed in the file.
 6. Press `Run`. A question shows the inputs, every step with its agent or its full
    command, and the warnings. It leaves out the prompts of the agents; read those in the
@@ -3430,26 +3430,31 @@ go. Nothing is started: no agent is asked, no command is run and no file is writ
 works with unsaved changes, but not with errors.
 
 1. Read the selected step: its command, prompt or message.
-2. Press one of its results, such as `done` or `failed`. The next step is selected.
+2. Press one of its results, such as `done` or `failed`. The first step that is open then
+   is selected.
 3. Go on until you see `The run would complete` or `The run would fail`.
 4. Press `Back` to try another result, or `Restart` to begin again.
 5. Press `Close dry run` to go on editing.
 
-- **The path** is listed under `Path so far`. Select a row to see that step as it was
-  then. The graph shows how things stand now.
+- **The path** is listed under `Path so far`. Select a row with a result to see that step
+  as it was then. A row without one is an open step, as it is now. The graph shows how
+  things stand now.
 - **Inputs** are fields below the step. An empty required one does not stop you: the
   prompt reads `(input goal)` there. The values are kept while the workflow is open. A
   real run does not get them.
-- **Output of a step** reads `(output of build)`, because nothing has run.
+- **Output of a step** reads `(output of build)`, because nothing has run. As in a real
+  run, that of a skipped step reads `(step build did not run)`, and in a loop that of the
+  repeating check is empty on the first attempt.
 - **Limits** count as in a real run: `queued` means that `parallel` is reached, and
   `Agent starts` counts towards `agent_starts`. A check that repeats shows `attempt 2 of 3`.
 - **By keyboard:** `Tab` to a result and press `Enter` or `Space`. The first result of the
   next step then has the focus, so `Enter` walks the first results to the end. The arrow
-  keys go to the other results.
+  keys go to the other results. A long command, prompt or message is a stop for `Tab` too:
+  scroll it with `Up`, `Down`, `Page Up`, `Page Down`, `Home` and `End`.
 - **Not shown:** whether a command needs your permission, how long a run takes and what it
   costs. A dry run cannot tell you whether a prompt is good.
 
-Read this before you start:
+**Read this before you start a real run:**
 
 - **Agent steps can edit files and run commands without asking.** They follow
   the rule for sub-agents (`docs/howtos/permissions.md`, 7.3); deny rules still

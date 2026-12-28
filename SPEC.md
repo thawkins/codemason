@@ -8888,12 +8888,15 @@ states the runner's start rules again.
 - **States.** An open step reads `now` or, for an approval, `waiting`; `queued` is beyond
   `parallel`. Else a step shows its exit, `skipped` or `not reached`. Several open steps
   can be answered in any order.
-- **Earlier choices.** Selecting a row of the path shows that step as it was then, with
-  `Chosen: <exit>` and no buttons; `Back` changes it. A press on a card selects the step
+- **Earlier choices.** Selecting a row of the path that has a result shows that step as it
+  was then, with `Chosen: <exit>` and no buttons; `Back` changes it. The row of an open
+  step shows it as it is now. A press on a card selects the step
   if it is open, else its last choice; a step that has not run shows what it would do.
 - **Text.** A command is shown as it is. In a prompt or message an input has its value, a
   required one without reads `(input goal)`, and the output of a step reads `(output of
-  build)` or, for a skipped step, as in a real run. Hidden characters are written out.
+  build)`. As in a real run, that of a skipped step reads `(step build did not run)`, and
+  in a loop that of the repeating check is empty on the first attempt. Hidden characters
+  are written out.
 - **Inputs.** The fields begin with the defaults. The values are kept while the workflow
   is open, also across edits and further dry runs, are not written to the file and are not
   passed to a real run.
@@ -8903,7 +8906,7 @@ states the runner's start rules again.
   exit or the agent step that found no start left. Steps that would still be running at a
   failure are named. An approval that is still unanswered reads `not reached`.
 - **`Back` and `Restart`** take back the last result and all results.
-- **While it is open** the workflow cannot be edited, saved or run from the side, and the
+- **While it is open** the workflow cannot be edited, saved or run from the pane, and the
   editor's keys do nothing. `Close dry run` returns to the editor with its selection and
   undo history. A question of the editor, such as about unsaved changes, comes first and
   its `Save` still saves. `Close`, opening another file, quitting and `Load from disk` end
@@ -8911,7 +8914,9 @@ states the runner's start rules again.
 - **Keyboard.** `Enter` or `Space` on a focused result chooses it; a held key chooses once,
   and so does a double click. After a choice by key the first result of the next step has
   the focus, so `Enter` walks the first exits; at the end the path list has it. Arrows go
-  between the results, the cards and the rows of the path.
+  between the results, the cards and the rows of the path, one for each press, and never
+  off the results. A command, prompt or message that is longer than its box is a Tab stop
+  with its name, where the arrows, `Page Up`, `Page Down`, `Home` and `End` scroll it.
 - **Windows.** Each workflow window has its own dry run. Closing the window brings the
   workflow back to an empty `Workflow` tab with its dry run; if the tab is not empty, the
   workflow and its dry run are closed.
