@@ -803,6 +803,9 @@ mod test_transcript_context_menu;
 mod test_transcript_prefs;
 #[path = "test_undo_redo.rs"]
 mod test_undo_redo;
+
+#[path = "test_update_command.rs"]
+mod test_update_command;
 #[path = "test_user_commands.rs"]
 mod test_user_commands;
 #[path = "test_websearch_probe.rs"]

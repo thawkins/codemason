@@ -722,12 +722,15 @@ fn no_transcript_menu_opens_under_an_overlay() {
     assert!(rig.app().context_menu.is_none(), "under the overlay");
 }
 
-/// A session that waits for a permission is not answered from its window, which
-/// does not show the question yet.
+/// A session that waits for a permission is not answered by keys that come to its
+/// window before it shows the question.
 #[test]
 fn a_window_answers_no_question_that_it_does_not_show() {
     let (mut rig, id, window) = rig_with_window();
     rig.act(|app| {
+        // Else a slow machine draws the frames below for longer than the answer
+        // delay, and the key counts.
+        app.advance_permission_clock_for_tests(std::time::Duration::ZERO);
         app.session.permission_queue.push_back(PermissionRequest {
             id: "permission".to_string(),
             session_id: id.clone(),
@@ -737,7 +740,6 @@ fn a_window_answers_no_question_that_it_does_not_show() {
             tool_call_id: None,
         });
     });
-    rig.steps(5);
     for key in [Key::Y, Key::Enter, Key::Escape] {
         rig.press_in(&window, Modifiers::NONE, key);
     }

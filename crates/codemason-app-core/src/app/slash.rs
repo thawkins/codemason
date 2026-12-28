@@ -191,6 +191,61 @@ pub(super) fn load_menu_skills(
     codemason_agent::skill::SkillRegistry::load(directory, &skill_dirs)
 }
 
+/// The report of `/update`.
+async fn describe_update() -> String {
+    match codemason_agent::updater::check_for_update().await {
+        Ok(Some(info)) => {
+            let notes = if info.body.is_empty() {
+                "No release notes.".to_string()
+            } else {
+                info.body.chars().take(500).collect::<String>()
+            };
+            format!(
+                "[new] Update available: **v{}**\n\n{notes}\n\nRun `/update install` to install.",
+                info.version
+            )
+        }
+        Ok(None) => format!(
+            "[ok] codemason is up to date (v{}).",
+            codemason_agent::updater::CURRENT_VERSION
+        ),
+        Err(e) => update_check_failed(&e),
+    }
+}
+
+/// Install the latest release if it is newer. The report of `/update install`.
+async fn install_update() -> String {
+    let info = match codemason_agent::updater::check_for_update().await {
+        Ok(Some(info)) => info,
+        Ok(None) => {
+            return format!(
+                "[ok] Already up to date (v{}).",
+                codemason_agent::updater::CURRENT_VERSION
+            );
+        }
+        Err(e) => return update_check_failed(&e),
+    };
+    let Some(url) = &info.download_url else {
+        return format!(
+            "[warn]  Update v{} found but no binary available for this platform.\n\n\
+             Visit https://github.com/thawkins/codemason/releases to download manually.",
+            info.version
+        );
+    };
+    let digest = info.sha256.as_deref();
+    match codemason_agent::updater::download_and_replace_verified(url, digest).await {
+        Ok(()) => format!(
+            "[ok] Updated to v{}! Please restart codemason to use the new version.",
+            info.version
+        ),
+        Err(e) => format!("[err] Install failed: {e:#}"),
+    }
+}
+
+fn update_check_failed(error: &anyhow::Error) -> String {
+    format!("[warn] Could not check for updates: {error:#}")
+}
+
 impl App {
     /// Execute one validated `SpecCommand::GovCreate` through the T-012
     /// orchestration runner (FR-006, FR-011, FR-012, FR-013, FR-014, FR-019),
@@ -7854,87 +7909,11 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.append_assistant_text(
                     "From: /update install\nv Downloading latest release...",
                 );
-                let event_bus = self.event_bus.clone();
-                let sid = self.session.session_id.clone().unwrap_or_default();
-                tokio::spawn(async move {
-                    match codemason_agent::updater::check_for_update().await {
-                        Some(info) => match info.download_url {
-                            Some(ref url) => {
-                                match codemason_agent::updater::download_and_replace(url).await {
-                                    Ok(()) => {
-                                        event_bus.publish(
-                                                    codemason_agent::event::Event::AgentError {
-                                                        session_id: sid,
-                                                        error: format!(
-                                                            "[ok] Updated to v{}! Please restart codemason to use the new version.",
-                                                            info.version
-                                                        ),
-                                                    },
-                                                );
-                                    }
-                                    Err(e) => {
-                                        event_bus.publish(
-                                            codemason_agent::event::Event::AgentError {
-                                                session_id: sid,
-                                                error: format!("[err] Install failed: {e}"),
-                                            },
-                                        );
-                                    }
-                                }
-                            }
-                            None => {
-                                event_bus.publish(codemason_agent::event::Event::AgentError {
-                                            session_id: sid,
-                                            error: format!(
-                                                "[warn]  Update v{} found but no binary available for this platform.\n\nVisit https://github.com/thawkins/codemason/releases to download manually.",
-                                                info.version
-                                            ),
-                                        });
-                            }
-                        },
-                        None => {
-                            event_bus.publish(codemason_agent::event::Event::AgentError {
-                                session_id: sid,
-                                error: format!(
-                                    "[ok] Already up to date (v{}).",
-                                    codemason_agent::updater::CURRENT_VERSION
-                                ),
-                            });
-                        }
-                    }
-                });
+                self.report_update(install_update());
             }
             "" => {
                 self.append_assistant_text("From: /update\n[search] Checking for updates...");
-                let event_bus = self.event_bus.clone();
-                let sid = self.session.session_id.clone().unwrap_or_default();
-                tokio::spawn(async move {
-                    match codemason_agent::updater::check_for_update().await {
-                        Some(info) => {
-                            let notes = if info.body.is_empty() {
-                                "No release notes.".to_string()
-                            } else {
-                                info.body.chars().take(500).collect::<String>()
-                            };
-                            event_bus.publish(codemason_agent::event::Event::AgentError {
-                                        session_id: sid,
-                                        error: format!(
-                                            "[new] Update available: **v{}**\n\n{}\n\nRun `/update install` to install.",
-                                            info.version, notes
-                                        ),
-                                    });
-                        }
-                        None => {
-                            event_bus.publish(codemason_agent::event::Event::AgentError {
-                                session_id: sid,
-                                error: format!(
-                                    "[ok] codemason is up to date (v{}).",
-                                    codemason_agent::updater::CURRENT_VERSION
-                                ),
-                            });
-                        }
-                    }
-                });
+                self.report_update(describe_update());
             }
             other => {
                 self.append_assistant_text(&format!(
@@ -7944,6 +7923,22 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.status = crate::status_text::UPDATE_UNKNOWN.to_string();
             }
         }
+    }
+
+    /// Run `update` in the background and show its report in this session.
+    ///
+    /// A notice, not an agent error: that would cut the report short and mark
+    /// the answer that runs in the session as ended.
+    fn report_update(&self, update: impl Future<Output = String> + Send + 'static) {
+        let event_bus = self.event_bus.clone();
+        let session_id = self.session.session_id.clone().unwrap_or_default();
+        tokio::spawn(async move {
+            let message = update.await;
+            event_bus.publish(codemason_agent::event::Event::AgentNotice {
+                session_id,
+                message,
+            });
+        });
     }
 
     /// Run the `/doctor` slash command.
@@ -8176,13 +8171,14 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             // Check for update
             lines.push("\n**Checking for updates...**".to_string());
             let update_msg = match codemason_agent::updater::check_for_update().await {
-                Some(info) => format!("[warn]  Update available: v{}", info.version),
-                None => {
+                Ok(Some(info)) => format!("[warn]  Update available: v{}", info.version),
+                Ok(None) => {
                     format!(
                         "[ok] Up to date (v{})",
                         codemason_agent::updater::CURRENT_VERSION
                     )
                 }
+                Err(e) => update_check_failed(&e),
             };
             lines.push(update_msg);
 
