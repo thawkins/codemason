@@ -6,7 +6,9 @@
 //! the rules for what runs next ([`state`]), the path a person tries out without starting anything
 //! ([`mod@dry_run`]), where steps are drawn
 //! ([`mod@layout`]), the edits a person can make to a file ([`edit`]) and how
-//! part of its text is changed ([`mod@splice`]). Dependencies: `serde`, `serde_json`, `thiserror`.
+//! part of its text is changed ([`mod@splice`]), and a list of edits that is
+//! proposed, then made as a whole ([`mod@proposal`]). Dependencies: `serde`, `serde_json`,
+//! `thiserror`.
 
 #![deny(unsafe_code)]
 
@@ -14,6 +16,7 @@ pub mod dry_run;
 pub mod edit;
 pub mod layout;
 pub mod model;
+pub mod proposal;
 pub mod splice;
 pub mod state;
 pub mod template;
@@ -23,6 +26,7 @@ pub use dry_run::{Choice, DryEnd, DryRun, DryStep};
 pub use edit::{Edit, EditError, Edited, apply, free_id, new_text};
 pub use layout::{COLUMN, ROW, layout};
 pub use model::{Exit, Input, Limits, Link, ParseError, Repeat, Role, Step, Workflow, is_valid_id};
+pub use proposal::{Change, Effect, Item, Mark, Misfit, Preview, Proposal, preview};
 pub use splice::{Rename, SpliceError, splice};
 pub use state::{Outcome, OutputView, RunState, StateError};
 pub use template::{
