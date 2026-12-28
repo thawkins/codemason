@@ -14,6 +14,7 @@ use chrono::Utc;
 use codemason_agent::task::{AgentManager, ReportStatus, TaskEntry, TaskStatus};
 use codemason_agent::team::{TeamStatus, TeamStore};
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use support::make_app;
 
 /// A fresh workspace under `target/temp/test_slash_team_create_leader/<test>`
@@ -96,7 +97,7 @@ async fn test_slash_team_create_leader_uninstalled_blueprint_creates_nothing() {
 
     assert!(
         app.status
-            .contains("blueprint 'no-such-bp' is not installed"),
+            .contains(&status_text::blueprint_not_installed("no-such-bp")),
         "status: {}",
         app.status
     );
@@ -171,7 +172,7 @@ async fn test_slash_team_create_leader_close_cancels_leader() {
 
     app.execute_slash_command("/team close").await;
 
-    assert_eq!(app.status, "team closed");
+    assert_eq!(app.status, status_text::TEAM_CLOSED);
     assert!(
         flag.load(Ordering::Relaxed),
         "closing the team cancels its leader"
@@ -189,7 +190,7 @@ async fn test_slash_team_create_leader_refused_seed_creates_nothing() {
     app.execute_slash_command("/team create pair alpha x").await;
 
     assert!(
-        app.status.starts_with("Failed to create team"),
+        app.status.starts_with(status_text::TEAM_CREATE_FAILED),
         "status: {}",
         app.status
     );
@@ -217,7 +218,8 @@ async fn test_slash_team_create_leader_seed_spawning_nobody_fails() {
         .await;
 
     assert!(
-        app.status.contains("none was spawned"),
+        app.status
+            .contains(codemason_agent::tool::team_create::NO_TEAMMATE_SPAWNED),
         "status: {}",
         app.status
     );

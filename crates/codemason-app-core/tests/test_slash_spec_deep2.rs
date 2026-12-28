@@ -11,6 +11,7 @@
 #![allow(clippy::await_holding_lock)]
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -67,20 +68,20 @@ fn app_without_spec() -> (
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn invalid_ids_are_rejected_by_every_id_validating_arm() {
     let (_g, _e, _t, mut app) = app_with_spec();
-    for (cmd, prefix) in [
-        ("/spec jtbd bad!id", "spec: invalid spec ID"),
-        ("/spec impl bad!id", "spec: invalid spec ID"),
-        ("/spec tasks bad!id", "spec: invalid spec ID"),
-        ("/spec update bad!id", "spec: invalid spec ID"),
-        ("/spec plan bad!id tech", "spec: invalid spec ID"),
-        ("/spec feedback bad!id a note", "spec: invalid spec ID"),
-        ("/spec coverage bad!id", "spec: invalid spec ID"),
-        ("/spec activate bad!id", "spec: invalid spec ID"),
-        ("/spec task bad!id", "spec: invalid spec ID"),
-        ("/spec status bad!id", "spec: invalid spec ID"),
+    for cmd in [
+        "/spec jtbd bad!id",
+        "/spec impl bad!id",
+        "/spec tasks bad!id",
+        "/spec update bad!id",
+        "/spec plan bad!id tech",
+        "/spec feedback bad!id a note",
+        "/spec coverage bad!id",
+        "/spec activate bad!id",
+        "/spec task bad!id",
+        "/spec status bad!id",
     ] {
         app.execute_slash_command(cmd).await;
-        assert!(app.status.starts_with(prefix), "{cmd} -> {}", app.status);
+        assert_eq!(app.status, status_text::spec_invalid_id("bad!id"), "{cmd}");
     }
 }
 
@@ -98,11 +99,8 @@ async fn invalid_name_on_parse_validated_arms_reports_usage() {
         "/spec specify bad!id a feature",
     ] {
         app.execute_slash_command(cmd).await;
-        assert!(
-            app.status.starts_with("Usage: /spec"),
-            "{cmd} -> {}",
-            app.status
-        );
+        let sub = cmd.split_whitespace().nth(1).expect("a sub-command");
+        assert_eq!(app.status, status_text::spec_usage(sub), "{cmd}");
     }
 }
 
@@ -138,7 +136,13 @@ async fn missing_spec_with_empty_tree_says_none_found() {
 async fn jtbd_missing_spec_dir_is_refused() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec jtbd nope").await;
-    assert!(app.status.contains("not found"), "got {}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::spec_failed(status_text::spec_missing(
+            "nope",
+            &app.cwd_path.join("specs").join("nope")
+        ))
+    );
     assert!(last_message(&app).contains("**Error:**"));
 }
 
@@ -147,10 +151,9 @@ async fn jtbd_unknown_agent_override_is_refused() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec jtbd sample --agent no-such-agent")
         .await;
-    assert!(
-        app.status.contains("agent 'no-such-agent' not found"),
-        "got {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::spec_agent_not_found("no-such-agent")
     );
     assert!(last_message(&app).contains("No task was spawned"));
 }
@@ -164,7 +167,7 @@ async fn impl_with_task_and_dry_run_reports_summary() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec impl sample --task T-001 --dry-run")
         .await;
-    assert_eq!(app.status, "spec: sample dry-run complete");
+    assert_eq!(app.status, status_text::spec_dry_run_complete("sample"));
     assert_ne!(last_message(&app), "");
 }
 
@@ -172,7 +175,7 @@ async fn impl_with_task_and_dry_run_reports_summary() {
 async fn impl_invalid_id_is_rejected() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec impl bad!id").await;
-    assert_eq!(app.status, "spec: invalid spec ID: bad!id");
+    assert_eq!(app.status, status_text::spec_invalid_id("bad!id"));
 }
 
 // ---------------------------------------------------------------------------
@@ -197,11 +200,7 @@ async fn tasks_with_no_task_table_reports_no_tasks() {
     )
     .expect("rewrite PLAN.md");
     app.execute_slash_command("/spec tasks sample").await;
-    assert!(
-        app.status.contains("no tasks found") || app.status.contains("parse error"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::spec_no_tasks("sample"));
 }
 
 // ---------------------------------------------------------------------------
@@ -251,11 +250,7 @@ async fn govcreate_incomplete_arguments_report_usage() {
         "/spec govcreate specid ./arch.md",
     ] {
         app.execute_slash_command(cmd).await;
-        assert!(
-            app.status.starts_with("Usage: /spec govcreate"),
-            "{cmd} -> {}",
-            app.status
-        );
+        assert_eq!(app.status, status_text::spec_usage("govcreate"), "{cmd}");
         assert!(last_message(&app).contains("missing required argument"));
     }
 }
@@ -265,7 +260,7 @@ async fn govcreate_invalid_spec_id_reports_usage() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec govcreate bad!id ./arch.md ./target")
         .await;
-    assert_eq!(app.status, "spec: govcreate usage");
+    assert_eq!(app.status, status_text::SPEC_GOVCREATE_USAGE);
     assert!(last_message(&app).contains("govcreate"));
 }
 
@@ -278,11 +273,7 @@ async fn reverse_unknown_flag_reports_usage() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec reverse owner/repo --nope")
         .await;
-    assert!(
-        app.status == "spec: reverse usage" || app.status.starts_with("Usage: /spec reverse"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::SPEC_REVERSE_USAGE);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -290,11 +281,7 @@ async fn reverse_folder_without_scaffold_flags_is_refused() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec reverse owner/repo --folder /tmp/x")
         .await;
-    assert!(
-        app.status == "spec: reverse usage" || app.status.starts_with("Usage: /spec reverse"),
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::SPEC_REVERSE_USAGE);
 }
 
 // ---------------------------------------------------------------------------
@@ -346,9 +333,9 @@ async fn list_shows_spec_only_spec() {
 async fn validate_spec_only_spec_reports_missing_plan_without_not_found() {
     let (_g, _e, _t, mut app) = app_with_spec_only();
     app.execute_slash_command("/spec validate spec-only").await;
-    assert!(
-        !app.status.contains("not found"),
-        "validate must not report not-found for a SPEC-only spec: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::SPEC_VALIDATION_COMPLETE,
+        "validate must not report not-found for a SPEC-only spec"
     );
 }

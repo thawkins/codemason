@@ -17,6 +17,7 @@
 #![allow(clippy::await_holding_lock)]
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -62,7 +63,7 @@ fn app_with_spec() -> (
 async fn list_with_one_spec_renders_row() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec list").await;
-    assert_eq!(app.status, "spec: 1 spec(s) listed");
+    assert_eq!(app.status, status_text::specs_listed(1));
     let text = last_message(&app);
     assert!(text.contains("sample"), "row: {text}");
     assert!(text.contains("draft"), "status column: {text}");
@@ -73,7 +74,8 @@ async fn list_rejects_unknown_status_and_flag() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec list --status=bogus").await;
     assert!(
-        app.status.contains("unknown status 'bogus'"),
+        app.status
+            .contains(&codemason_specs::manager::unknown_status("bogus")),
         "{}",
         app.status
     );
@@ -81,7 +83,8 @@ async fn list_rejects_unknown_status_and_flag() {
 
     app.execute_slash_command("/spec list --bogus").await;
     assert!(
-        app.status.contains("unknown argument '--bogus'"),
+        app.status
+            .contains(&status_text::spec_unknown_argument("--bogus")),
         "{}",
         app.status
     );
@@ -92,12 +95,12 @@ async fn list_status_filter_accepts_documented_space_form() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec list --status in_review")
         .await;
-    assert_eq!(app.status, "spec: 0 spec(s) listed");
+    assert_eq!(app.status, status_text::specs_listed(0));
     app.execute_slash_command("/spec list --status draft").await;
-    assert_eq!(app.status, "spec: 1 spec(s) listed");
+    assert_eq!(app.status, status_text::specs_listed(1));
     app.execute_slash_command("/spec list --status=draft --prefix sam")
         .await;
-    assert_eq!(app.status, "spec: 1 spec(s) listed");
+    assert_eq!(app.status, status_text::specs_listed(1));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -153,13 +156,15 @@ async fn list_flag_without_value_does_not_swallow_next_option() {
     app.execute_slash_command("/spec list --prefix --archived")
         .await;
     assert!(
-        app.status.contains("--prefix needs a value"),
+        app.status
+            .contains(&status_text::spec_flag_needs_value("--prefix")),
         "{}",
         app.status
     );
     app.execute_slash_command("/spec list --status=").await;
     assert!(
-        app.status.contains("--status needs a value"),
+        app.status
+            .contains(&status_text::spec_flag_needs_value("--status")),
         "{}",
         app.status
     );
@@ -182,11 +187,11 @@ async fn list_with_prefix_and_archived_filters() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec list --prefix=sample --archived")
         .await;
-    assert_eq!(app.status, "spec: 1 spec(s) listed");
+    assert_eq!(app.status, status_text::specs_listed(1));
 
     app.execute_slash_command("/spec list --prefix=nomatch")
         .await;
-    assert_eq!(app.status, "spec: 0 spec(s) listed");
+    assert_eq!(app.status, status_text::specs_listed(0));
     assert!(last_message(&app).contains("No specs found"));
 }
 
@@ -194,7 +199,7 @@ async fn list_with_prefix_and_archived_filters() {
 async fn search_with_match_renders_snippets() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec search sample").await;
-    assert_eq!(app.status, "spec: search complete");
+    assert_eq!(app.status, status_text::SPEC_SEARCH_COMPLETE);
     let text = last_message(&app);
     assert!(
         text.contains("From: /spec search 'sample'"),
@@ -207,7 +212,7 @@ async fn search_with_match_renders_snippets() {
 async fn validate_real_spec_renders_report() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec validate sample").await;
-    assert_eq!(app.status, "spec: validation complete");
+    assert_eq!(app.status, status_text::SPEC_VALIDATION_COMPLETE);
     let text = last_message(&app);
     assert!(text.contains("Validation: `sample`"), "report: {text}");
 }
@@ -216,14 +221,14 @@ async fn validate_real_spec_renders_report() {
 async fn validate_all_with_one_spec() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec validate").await;
-    assert_eq!(app.status, "spec: validation complete");
+    assert_eq!(app.status, status_text::SPEC_VALIDATION_COMPLETE);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn validate_all_with_no_specs_reports_none() {
     let (_g, _e, _t, mut app) = app_without_spec();
     app.execute_slash_command("/spec validate").await;
-    assert_eq!(app.status, "spec: validation complete");
+    assert_eq!(app.status, status_text::SPEC_VALIDATION_COMPLETE);
     assert!(last_message(&app).contains("No specs found"));
 }
 
@@ -248,7 +253,7 @@ fn app_without_spec() -> (
 async fn status_show_lists_allowed_transitions() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec status sample").await;
-    assert_eq!(app.status, "spec: status updated");
+    assert_eq!(app.status, status_text::SPEC_STATUS_UPDATED);
     let text = last_message(&app);
     assert!(text.contains("current status: `draft`"), "text: {text}");
     assert!(text.contains("Allowed transitions"), "text: {text}");
@@ -259,7 +264,7 @@ async fn status_transition_succeeds() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec status sample in_review")
         .await;
-    assert_eq!(app.status, "spec: status updated");
+    assert_eq!(app.status, status_text::SPEC_STATUS_UPDATED);
     let text = last_message(&app);
     // `transition_with_flags` applies the new status before the message is
     // formatted, so both sides read `in_review`; assert only the shape.
@@ -273,8 +278,10 @@ async fn status_unknown_status_is_rejected() {
     app.execute_slash_command("/spec status sample bogus").await;
     // The message also lists the valid statuses (#40).
     assert!(
-        app.status
-            .starts_with("spec: unknown status 'bogus' (valid: draft,"),
+        app.status.starts_with(&status_text::spec_failed(format!(
+            "{} (valid: draft,",
+            codemason_specs::manager::unknown_status("bogus")
+        ))),
         "{}",
         app.status
     );
@@ -289,7 +296,7 @@ async fn status_unknown_status_is_rejected() {
 async fn task_show_renders_details() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec task sample T-001").await;
-    assert_eq!(app.status, "spec: task complete");
+    assert_eq!(app.status, status_text::SPEC_TASK_COMPLETE);
     let text = last_message(&app);
     assert!(
         text.contains("## Task T-001 - Build the thing"),
@@ -303,7 +310,7 @@ async fn task_update_sets_status() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec task sample T-001 completed")
         .await;
-    assert_eq!(app.status, "spec: task complete");
+    assert_eq!(app.status, status_text::SPEC_TASK_COMPLETE);
     assert!(last_message(&app).contains("updated to `completed`"));
 }
 
@@ -311,7 +318,10 @@ async fn task_update_sets_status() {
 async fn task_unknown_task_is_reported() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec task sample T-999").await;
-    assert_eq!(app.status, "spec: task T-999 not found in sample");
+    assert_eq!(
+        app.status,
+        status_text::spec_failed(status_text::spec_task_not_found("T-999", "sample"))
+    );
     assert!(
         last_message(&app).contains("T-999"),
         "text: {}",
@@ -324,7 +334,10 @@ async fn task_unknown_status_is_rejected() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec task sample T-001 bogus")
         .await;
-    assert_eq!(app.status, "spec: unknown task status 'bogus'");
+    assert_eq!(
+        app.status,
+        status_text::spec_failed(status_text::spec_unknown_task_status("bogus"))
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -335,7 +348,7 @@ async fn task_unknown_status_is_rejected() {
 async fn activate_real_spec_sets_active_spec() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec activate sample").await;
-    assert_eq!(app.status, "spec: sample activated");
+    assert_eq!(app.status, status_text::spec_activated("sample"));
     assert!(
         app.session.active_spec.is_some(),
         "active spec must be recorded"
@@ -351,7 +364,9 @@ async fn activate_missing_spec_reports_error() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec activate nope").await;
     assert!(
-        app.status.starts_with("spec: failed to read nope"),
+        app.status.starts_with(&status_text::spec_failed(
+            codemason_specs::manager::read_failed("nope", &"")
+        )),
         "got {}",
         app.status
     );
@@ -362,7 +377,7 @@ async fn deactivate_active_spec_clears_it() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec activate sample").await;
     app.execute_slash_command("/spec deactivate").await;
-    assert_eq!(app.status, "spec: deactivated");
+    assert_eq!(app.status, status_text::SPEC_DEACTIVATED);
     assert!(app.session.active_spec.is_none());
 }
 
@@ -370,7 +385,7 @@ async fn deactivate_active_spec_clears_it() {
 async fn coverage_real_spec_renders_report() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec coverage sample").await;
-    assert_eq!(app.status, "spec: coverage complete");
+    assert_eq!(app.status, status_text::SPEC_COVERAGE_COMPLETE);
     assert_ne!(last_message(&app), "");
 }
 
@@ -384,7 +399,7 @@ async fn delete_with_yes_removes_directory() {
     let dir = temp.path().join("specs").join("sample");
     assert!(dir.is_dir());
     app.execute_slash_command("/spec delete sample --yes").await;
-    assert_eq!(app.status, "spec: deleted specs/sample");
+    assert_eq!(app.status, status_text::spec_deleted("sample"));
     assert!(!dir.exists(), "spec directory must be deleted");
 }
 
@@ -402,7 +417,7 @@ async fn delete_active_spec_deactivates_it() {
 async fn delete_invalid_id_is_rejected() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec delete bad!id --yes").await;
-    assert_eq!(app.status, "spec: invalid spec ID: bad!id");
+    assert_eq!(app.status, status_text::spec_invalid_id("bad!id"));
 }
 
 // ---------------------------------------------------------------------------
@@ -414,7 +429,7 @@ async fn impl_dry_run_renders_summary() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec impl sample --dry-run")
         .await;
-    assert_eq!(app.status, "spec: sample dry-run complete");
+    assert_eq!(app.status, status_text::spec_dry_run_complete("sample"));
     assert_ne!(last_message(&app), "");
 }
 
@@ -422,7 +437,7 @@ async fn impl_dry_run_renders_summary() {
 async fn impl_missing_spec_lists_available() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec impl nope").await;
-    assert_eq!(app.status, "spec: spec nope not found");
+    assert_eq!(app.status, status_text::spec_not_found("nope"));
     let text = last_message(&app);
     assert!(text.contains("Available specs"), "text: {text}");
     assert!(text.contains("sample"), "text: {text}");
@@ -437,7 +452,10 @@ async fn impl_already_implemented_is_refused() {
         .expect("rewrite SPEC.md");
 
     app.execute_slash_command("/spec impl sample").await;
-    assert_eq!(app.status, "spec: sample is implemented");
+    assert_eq!(
+        app.status,
+        status_text::spec_already("sample", "implemented")
+    );
     assert!(last_message(&app).contains("already marked as"));
 }
 
@@ -450,10 +468,9 @@ async fn feedback_appends_note_file() {
     let (_g, _e, temp, mut app) = app_with_spec();
     app.execute_slash_command("/spec feedback sample metrics dropped")
         .await;
-    assert!(
-        app.status.starts_with("spec: appending feedback"),
-        "got {}",
-        app.status
+    assert_eq!(
+        app.status,
+        codemason_specs::SpecCommand::build_feedback_status("sample")
     );
     let fb = temp.path().join("specs/sample/FEEDBACK.md");
     assert!(fb.is_file(), "FEEDBACK.md must exist at {fb:?}");
@@ -542,7 +559,7 @@ async fn tasks_on_empty_plan_reports_empty() {
     let (_g, _e, temp, mut app) = app_with_spec();
     std::fs::write(temp.path().join("specs/sample/PLAN.md"), "").expect("empty PLAN.md");
     app.execute_slash_command("/spec tasks sample").await;
-    assert_eq!(app.status, "spec: PLAN.md is empty for sample");
+    assert_eq!(app.status, status_text::spec_plan_empty("sample"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -585,7 +602,7 @@ async fn add_missing_spec_reports_available() {
 async fn govcreate_without_arguments_reports_usage() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec govcreate").await;
-    assert_eq!(app.status, "Usage: /spec govcreate - try /spec help");
+    assert_eq!(app.status, status_text::spec_usage("govcreate"));
     assert!(last_message(&app).contains("missing required argument"));
 }
 
@@ -593,7 +610,7 @@ async fn govcreate_without_arguments_reports_usage() {
 async fn reverse_without_repo_reports_usage() {
     let (_g, _e, _t, mut app) = app_with_spec();
     app.execute_slash_command("/spec reverse").await;
-    assert_eq!(app.status, "Usage: /spec reverse - try /spec help");
+    assert_eq!(app.status, status_text::spec_usage("reverse"));
     assert!(last_message(&app).contains("no repository given"));
 }
 
@@ -604,5 +621,5 @@ async fn govcreate_without_model_reports_no_model() {
     // selected the arm reports the usage-level error before touching disk.
     app.execute_slash_command("/spec govcreate newspec ./arch.md ./target")
         .await;
-    assert_eq!(app.status, "spec govcreate: no model");
+    assert_eq!(app.status, status_text::SPEC_GOVCREATE_NO_MODEL);
 }

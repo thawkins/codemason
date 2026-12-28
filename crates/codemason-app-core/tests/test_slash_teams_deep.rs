@@ -14,6 +14,7 @@
 
 use codemason_agent::team::{MemberStatus, TeamMember};
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -72,7 +73,11 @@ async fn create_with_unsafe_name_is_rejected() {
     app.execute_slash_command("/team create bp1 ../escape")
         .await;
     assert!(app.session.active_team.is_none(), "no team may be created");
-    assert_ne!(app.status, "ready", "status must name the rejection");
+    assert_ne!(
+        app.status,
+        status_text::READY,
+        "status must name the rejection"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -83,7 +88,7 @@ async fn create_with_unsafe_name_is_rejected() {
 async fn focus_without_active_team_is_refused() {
     let (_g, _e, _t, mut app) = team_app();
     app.execute_slash_command("/team focus alice").await;
-    assert_eq!(app.status, "No active team");
+    assert_eq!(app.status, status_text::NO_ACTIVE_TEAM);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -131,7 +136,7 @@ async fn focus_without_argument_clears_focus() {
     app.session.focused_teammate = Some((String::new(), "tm-001".to_string()));
 
     app.execute_slash_command("/team focus").await;
-    assert_eq!(app.status, "team: focus cleared");
+    assert_eq!(app.status, status_text::TEAM_FOCUS_CLEARED);
     assert!(app.session.focused_teammate.is_none());
 }
 
@@ -153,7 +158,8 @@ async fn message_to_real_teammate_is_delivered() {
     // session id (the mailbox authentication guard), so either the send
     // succeeds or the guard names the reason - both are the real code path.
     assert!(
-        app.status == "message sent to alice" || app.status.starts_with("Failed to send message:"),
+        app.status == status_text::message_sent("alice")
+            || app.status.starts_with(status_text::MESSAGE_SEND_FAILED),
         "unexpected status: {}",
         app.status
     );
@@ -172,7 +178,7 @@ async fn forcecleanup_without_confirm_opens_modal() {
     app.session.team_members.push(alice);
 
     app.execute_slash_command("/team forcecleanup").await;
-    assert_eq!(app.status, "forcecleanup confirmation required");
+    assert_eq!(app.status, status_text::FORCECLEANUP_CONFIRM);
     let pending = app
         .session
         .pending_forcecleanup
@@ -193,7 +199,7 @@ async fn forcecleanup_confirm_removes_team() {
 
     app.execute_slash_command("/team forcecleanup confirm")
         .await;
-    assert_eq!(app.status, "team force cleaned up");
+    assert_eq!(app.status, status_text::TEAM_FORCE_CLEANED_UP);
     assert!(app.session.active_team.is_none());
     assert!(!dir.exists(), "team dir must be removed");
     assert!(last_message(&app).contains("force cleaned up"));
@@ -204,7 +210,7 @@ async fn forcecleanup_without_active_team_reports_none() {
     let (_g, _e, _t, mut app) = team_app();
     app.execute_slash_command("/team forcecleanup confirm")
         .await;
-    assert_eq!(app.status, "No active team to clean up");
+    assert_eq!(app.status, status_text::NO_TEAM_TO_CLEAN_UP);
 }
 
 // ---------------------------------------------------------------------------
@@ -225,7 +231,7 @@ async fn inbox_list_with_entry_renders_row() {
     seed_inbox_entry(&temp);
 
     app.execute_slash_command("/inbox list").await;
-    assert_eq!(app.status, "inbox: list");
+    assert_eq!(app.status, status_text::INBOX_LIST);
     let text = last_message(&app);
     assert!(text.contains("Triage Inbox"), "header: {text}");
     assert!(text.contains("build failed on main"), "content: {text}");
@@ -238,14 +244,14 @@ async fn inbox_claim_and_dismiss_update_status() {
 
     app.execute_slash_command(&format!("/inbox claim {id}"))
         .await;
-    assert_eq!(app.status, "inbox: claimed");
+    assert_eq!(app.status, status_text::inbox_marked("claimed"));
 
     app.execute_slash_command(&format!("/inbox dismiss {id}"))
         .await;
-    assert_eq!(app.status, "inbox: dismissed");
+    assert_eq!(app.status, status_text::inbox_marked("dismissed"));
 
     app.execute_slash_command("/inbox clear").await;
-    assert_eq!(app.status, "inbox: cleared");
+    assert_eq!(app.status, status_text::INBOX_CLEARED);
     assert!(last_message(&app).contains("Cleared 1 finding"));
 }
 
@@ -253,7 +259,7 @@ async fn inbox_claim_and_dismiss_update_status() {
 async fn inbox_claim_without_id_is_a_usage_error() {
     let (_g, _e, _t, mut app) = team_app();
     app.execute_slash_command("/inbox claim").await;
-    assert_eq!(app.status, "inbox: claimed usage");
+    assert_eq!(app.status, status_text::inbox_usage("claimed"));
     assert!(last_message(&app).contains("Usage: `/inbox claimed"));
 }
 
@@ -261,7 +267,7 @@ async fn inbox_claim_without_id_is_a_usage_error() {
 async fn inbox_help_renders_reference() {
     let (_g, _e, _t, mut app) = team_app();
     app.execute_slash_command("/inbox help").await;
-    assert_eq!(app.status, "inbox: help");
+    assert_eq!(app.status, status_text::INBOX_HELP);
     assert!(last_message(&app).contains("Triage inbox findings"));
 }
 
@@ -288,7 +294,7 @@ async fn queue_list_with_entries_renders_rows() {
         });
 
     app.execute_slash_command("/queue list").await;
-    assert_eq!(app.status, "queue: 2 entries");
+    assert_eq!(app.status, status_text::queue_listed("2 entries"));
     let text = last_message(&app);
     assert!(text.contains("Input Queue"), "header: {text}");
     assert!(text.contains("first queued message"), "text: {text}");
@@ -306,7 +312,7 @@ async fn queue_clear_with_entries_empties_the_queue() {
         });
 
     app.execute_slash_command("/queue clear").await;
-    assert_eq!(app.status, "queue: cleared");
+    assert_eq!(app.status, status_text::QUEUE_CLEARED);
     assert_eq!(app.session.input_queue.len(), 0);
     assert!(last_message(&app).contains("Cleared 1 entry"));
 }
@@ -315,7 +321,7 @@ async fn queue_clear_with_entries_empties_the_queue() {
 async fn queue_next_on_empty_queue_reports_empty() {
     let (_g, _e, _t, mut app) = team_app();
     app.execute_slash_command("/queue next").await;
-    assert_eq!(app.status, "queue: next empty");
+    assert_eq!(app.status, status_text::QUEUE_NEXT_EMPTY);
 }
 
 // ---------------------------------------------------------------------------
@@ -323,14 +329,11 @@ async fn queue_next_on_empty_queue_reports_empty() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn loop_help_and_no_args_open_the_dialog() {
+async fn loop_help_reports_and_no_args_open_the_dialog() {
     let (_g, _e, _t, mut app) = team_app();
 
     app.execute_slash_command("/loop help").await;
-    assert!(
-        app.loop_setup.is_some() || app.status.contains("loop"),
-        "help path"
-    );
+    assert_eq!(app.status, status_text::LOOP_HELP);
 
     app.execute_slash_command("/loop").await;
     assert!(
@@ -344,7 +347,7 @@ async fn loop_invalid_flag_reports_error() {
     let (_g, _e, _t, mut app) = team_app();
     app.execute_slash_command("/loop coder --max-steps abc fix it")
         .await;
-    assert_eq!(app.status, "loop: invalid argument");
+    assert_eq!(app.status, status_text::LOOP_INVALID_ARGUMENT);
     assert!(last_message(&app).contains("**Error:**"));
 }
 
@@ -367,22 +370,18 @@ async fn config_help_show_list_and_usage() {
     let (_g, _e, _t, mut app) = team_app();
 
     app.execute_slash_command("/config help").await;
-    assert_eq!(app.status, "config: help");
+    assert_eq!(app.status, status_text::CONFIG_HELP);
 
     app.execute_slash_command("/config show").await;
-    assert_eq!(app.status, "config: show");
+    assert_eq!(app.status, status_text::CONFIG_SHOW);
     assert!(last_message(&app).contains("Application Paths"));
 
     // A fresh isolated config dir has no backups yet.
     app.execute_slash_command("/config list").await;
-    assert!(
-        app.status == "config: list empty" || app.status == "config: list",
-        "got {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::CONFIG_LIST_EMPTY);
 
     app.execute_slash_command("/config frobnicate").await;
-    assert_eq!(app.status, "config: usage");
+    assert_eq!(app.status, status_text::CONFIG_USAGE);
     assert!(last_message(&app).contains("Usage: `/config"));
 }
 
@@ -395,10 +394,7 @@ async fn thinking_without_model_warns() {
     let (_g, _e, _t, mut app) = team_app();
     app.session.selected_model = None;
     app.execute_slash_command("/thinking high").await;
-    assert_eq!(
-        app.status,
-        "[warn] No model selected - use /model to choose"
-    );
+    assert_eq!(app.status, status_text::NO_MODEL_SELECTED);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -406,14 +402,15 @@ async fn model_help_and_usage() {
     let (_g, _e, _t, mut app) = team_app();
 
     app.execute_slash_command("/model help").await;
-    assert_eq!(app.status, "model: help");
+    assert_eq!(app.status, status_text::MODEL_HELP);
 
     app.execute_slash_command("/model frobnicate").await;
-    assert_eq!(app.status, "Usage: /model [show]");
+    assert_eq!(app.status, status_text::MODEL_USAGE);
 
     app.execute_slash_command("/model show").await;
     assert!(
-        app.status == "[warn] No active model selected" || app.status == "active model metadata",
+        app.status == status_text::NO_ACTIVE_MODEL
+            || app.status == status_text::ACTIVE_MODEL_METADATA,
         "got {}",
         app.status
     );
@@ -424,10 +421,10 @@ async fn provider_help_and_usage() {
     let (_g, _e, _t, mut app) = team_app();
 
     app.execute_slash_command("/provider help").await;
-    assert_eq!(app.status, "provider: help");
+    assert_eq!(app.status, status_text::PROVIDER_HELP);
 
     app.execute_slash_command("/provider frobnicate").await;
-    assert_eq!(app.status, "provider: usage");
+    assert_eq!(app.status, status_text::PROVIDER_USAGE);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -444,15 +441,15 @@ async fn cancel_help_and_missing_prefix() {
     let (_g, _e, _t, mut app) = team_app();
 
     app.execute_slash_command("/cancel help").await;
-    assert_eq!(app.status, "cancel: help");
+    assert_eq!(app.status, status_text::CANCEL_HELP);
 
     app.execute_slash_command("/cancel").await;
-    assert!(app.status.contains("Please provide a task ID prefix"));
+    assert_eq!(app.status, status_text::CANCEL_NEEDS_ID);
 
     app.execute_slash_command("/cancel nosuchtask").await;
     // FR-041: the unmatched-prefix report names the prefix it matched nothing
     // for (`test_cancel_slash.rs` pins the wording).
-    assert!(app.status.contains("No task matching 'nosuchtask'"));
+    assert_eq!(app.status, status_text::no_task_matching("nosuchtask"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -460,10 +457,11 @@ async fn update_help_and_unknown_subcommand() {
     let (_g, _e, _t, mut app) = team_app();
 
     app.execute_slash_command("/update help").await;
-    assert_eq!(app.status, "update: help");
+    assert_eq!(app.status, status_text::UPDATE_HELP);
 
     app.execute_slash_command("/update frobnicate").await;
-    assert!(app.status.starts_with("update:"), "got {}", app.status);
+    // An unknown word checks for updates and leaves the status as it was.
+    assert_eq!(app.status, status_text::UPDATE_HELP);
 }
 
 // ---------------------------------------------------------------------------
@@ -474,7 +472,7 @@ async fn update_help_and_unknown_subcommand() {
 async fn doctor_help_shows_reference() {
     let (_g, _e, _t, mut app) = team_app();
     app.execute_slash_command("/doctor help").await;
-    assert_eq!(app.status, "doctor: help");
+    assert_eq!(app.status, status_text::DOCTOR_HELP);
     assert!(last_message(&app).contains("System diagnostics"));
 }
 
@@ -487,7 +485,7 @@ async fn github_help_status_and_usage() {
     let (_g, _e, _t, mut app) = team_app();
 
     app.execute_slash_command("/github help").await;
-    assert_eq!(app.status, "github: help");
+    assert_eq!(app.status, status_text::GITHUB_HELP);
 
     app.execute_slash_command("/github frobnicate").await;
     assert!(last_message(&app).contains("Usage: `/github"));
@@ -498,7 +496,7 @@ async fn gitlab_help_and_usage() {
     let (_g, _e, _t, mut app) = team_app();
 
     app.execute_slash_command("/gitlab help").await;
-    assert_eq!(app.status, "gitlab: help");
+    assert_eq!(app.status, status_text::GITLAB_HELP);
 
     app.execute_slash_command("/gitlab frobnicate").await;
     assert!(last_message(&app).contains("Usage: `/gitlab"));
