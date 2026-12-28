@@ -90,7 +90,8 @@ struct CommandsInfoReport {
     total: usize,
 }
 
-/// Read-only tool that dumps the full tool registry as JSON.
+/// Read-only tool that dumps the full tool registry as JSON, without the
+/// workflow editor's tools in a session that does not have them.
 ///
 /// Lets the LLM answer "which tools are available right now, and what are
 /// their parameters?" without guessing from the system-prompt summary.
@@ -168,7 +169,15 @@ impl Tool for ToolInfoTool {
     }
 
     async fn execute(&self, _input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
-        let entries = registry_snapshot(&ctx.tool_registry);
+        let mut entries = registry_snapshot(&ctx.tool_registry);
+        // Only a chat in the desktop app has the tools of its workflow editor.
+        if ctx
+            .tool_registry
+            .adopted_sets()
+            .editor_tools_withheld(&ctx.session_id)
+        {
+            entries.retain(|entry| !crate::session::permissions::is_editor_tool(&entry.name));
+        }
         let total = entries.len();
         // FR-018: while the session holds an adopted set (lazy mode), the
         // advertised, deferred and loaded counts come from that one set - the

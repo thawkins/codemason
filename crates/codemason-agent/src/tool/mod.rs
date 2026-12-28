@@ -1769,6 +1769,8 @@ pub fn filter_forge_tools(
 ///
 /// * `defs` - the candidate tool definitions.
 /// * `backend` - where the session's tools run.
+/// * `alias_table` - resolves an advertised alias spelling to the tool it
+///   maps onto, so an alias of one of these tools is removed with it.
 ///
 /// # Returns
 ///
@@ -1777,9 +1779,10 @@ pub fn filter_forge_tools(
 pub fn filter_editor_tools(
     defs: Arc<Vec<ToolDefinition>>,
     backend: codemason_config::ExecutionBackendKind,
+    alias_table: &alias_table::AliasTable,
 ) -> Arc<Vec<ToolDefinition>> {
     if crate::session::permissions::editor_tools_withheld(backend) {
-        without_editor_definitions(defs)
+        without_editor_definitions(defs, alias_table)
     } else {
         defs
     }
@@ -1789,8 +1792,12 @@ pub fn filter_editor_tools(
 /// when it has none.
 pub(crate) fn without_editor_definitions(
     defs: Arc<Vec<ToolDefinition>>,
+    alias_table: &alias_table::AliasTable,
 ) -> Arc<Vec<ToolDefinition>> {
-    let keeps = |def: &&ToolDefinition| !crate::session::permissions::is_editor_tool(&def.name);
+    let is_editor_tool = crate::session::permissions::is_editor_tool;
+    let keeps = |def: &&ToolDefinition| {
+        !is_editor_tool(&def.name) && !alias_table.resolve(&def.name).is_some_and(is_editor_tool)
+    };
     if defs.iter().all(|def| keeps(&def)) {
         return defs;
     }

@@ -2162,6 +2162,12 @@ impl SessionProcessor {
             &AliasTable::default(),
             AdoptedFingerprint::default(),
         );
+        // The other callers of `start_epoch` pass what the turn's filters left.
+        let definitions = if registry.adopted_sets().editor_tools_withheld(session_id) {
+            crate::tool::without_editor_definitions(definitions, &AliasTable::default())
+        } else {
+            definitions
+        };
         drop(self.start_epoch(session_id, reason, &registry, definitions));
     }
 
@@ -2322,11 +2328,6 @@ impl SessionProcessor {
             );
             return None;
         }
-        let definitions = if store.editor_tools_withheld(session_id) {
-            crate::tool::without_editor_definitions(definitions)
-        } else {
-            definitions
-        };
         let (catalogue, pinned, unknown_pins, built_in) = self.epoch_inputs(registry);
         for name in &unknown_pins {
             // FR-011: an unknown bundle name in `always_load` is ignored, never
@@ -3416,10 +3417,17 @@ impl SessionProcessor {
             && crate::tool::lazy_load::resolve_failure().is_none()
             && (editor_tools_changed || self.adopted_sets().get(session_id).is_none())
         {
+            let previous = self.adopted_sets().get(session_id);
             self.reset_epoch(
                 session_id,
                 crate::tool::lazy_load::EpochReason::SessionStart,
             );
+            // What the session had loaded stays loaded. The new set drops the
+            // names it does not have.
+            for block in previous.iter().flat_map(|set| set.loaded()) {
+                self.adopted_sets()
+                    .append(session_id, &block.bundle, block.tools.clone());
+            }
         }
 
         // T-012: per-run cost tracking. Set up a listener for `Event::TokenUsage`
@@ -5225,7 +5233,7 @@ impl SessionProcessor {
             backend,
         };
         let eager = crate::tool::filter_forge_tools(defs, forge, &turn.alias_table);
-        let eager = crate::tool::filter_editor_tools(eager, backend);
+        let eager = crate::tool::filter_editor_tools(eager, backend, &turn.alias_table);
 
         // Lazy tool loading (spec `metatoolspec` FR-003, FR-008, FR-012,
         // FR-013, FR-014).
@@ -6550,7 +6558,7 @@ impl TurnToolFilters {
             .cloned()
             .collect();
         let admitted = crate::tool::filter_forge_tools(Arc::new(admitted), self.forge, alias_table);
-        crate::tool::filter_editor_tools(admitted, self.backend)
+        crate::tool::filter_editor_tools(admitted, self.backend, alias_table)
     }
 }
 

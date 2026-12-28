@@ -12,8 +12,6 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 use codemason_workflow::{Change, Issue, Misfit, Workflow};
 
-use super::discovery::format_issues;
-
 /// Most steps in a draft or in the result of a proposal. Checking a longer
 /// chain is slow.
 pub const MAX_STEPS: usize = 50;
@@ -138,8 +136,9 @@ pub enum DeskError {
     /// Over [`MAX_STEPS`] or [`MAX_TEXT`].
     #[error("the workflow is too large: at most {MAX_STEPS} steps and {} KiB of text", MAX_TEXT / 1024)]
     TooLarge,
-    /// The errors that would be new.
-    #[error("the workflow would have these errors; correct them and send it again:\n{}", format_issues(.0))]
+    /// The errors that would be new. The text does not list them: they can quote
+    /// a workflow file, so whoever shows them marks them as data.
+    #[error("the workflow would have errors; correct them and send it again")]
     Invalid(Vec<Issue>),
     /// A change cannot be made.
     #[error("{0}. Nothing was handed over; correct the list and send all of it again")]
@@ -247,17 +246,21 @@ Example:
 
 Changes for workflow_propose, a list that is made in order and as a whole:
 - {"op": "add_step", "id": ..., "step": {...}}
-- {"op": "set_step", "id": ..., "step": {...}} replaces all of the step.
+- {"op": "set_step", "id": ..., "step": {...}} replaces all of the step: a field that is
+  left out, such as `repeat` or `timeout_secs`, is gone.
 - {"op": "delete_step", "id": ...} also deletes its links.
 - {"op": "rename_step", "from": ..., "to": ...} also changes where it is referred to.
 - {"op": "add_link", "from": ..., "on": ..., "to": ...}
 - {"op": "delete_link", "from": ..., "on": ..., "to": ...}
 - {"op": "set_description", "text": ...}
-- {"op": "set_limits", "limits": {...}}
-- {"op": "set_input", "name": ..., "input": {...}} adds or replaces it.
+- {"op": "set_limits", "limits": {...}} replaces all limits: one that is left out gets its
+  default (50, 240, 4), not its present value.
+- {"op": "set_input", "name": ..., "input": {...}} adds it or replaces all of it: without
+  `required` it is optional, and a `default` that is left out is gone.
 - {"op": "delete_input", "name": ...}
 - {"op": "rename_input", "from": ..., "to": ...}
-- {"op": "set_role", "name": ..., "role": {...}} adds or replaces it.
+- {"op": "set_role", "name": ..., "role": {...}} adds it or replaces all of it: a `model`
+  that is left out is gone.
 - {"op": "delete_role", "name": ...}
 - {"op": "rename_role", "from": ..., "to": ...}
 "#

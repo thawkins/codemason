@@ -2379,13 +2379,14 @@ impl App {
             .load_config_for(&self.cwd_path)
             .stored_backend_kind(&self.session.active_backend)
             .unwrap_or_default();
+        let aliases = codemason_agent::tool::alias_table::AliasTable::default();
         let sent = codemason_agent::tool::filter_forge_tools(
             std::sync::Arc::clone(&defs),
             forge,
-            &codemason_agent::tool::alias_table::AliasTable::default(),
+            &aliases,
         );
         let sent: std::collections::HashSet<String> =
-            codemason_agent::tool::filter_editor_tools(sent, backend)
+            codemason_agent::tool::filter_editor_tools(sent, backend, &aliases)
                 .iter()
                 .map(|def| def.name.clone())
                 .collect();

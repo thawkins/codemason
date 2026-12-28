@@ -981,7 +981,8 @@ pub struct AdoptedSetStore {
     failure_warned: parking_lot::RwLock<HashSet<String>>,
     /// Sessions whose sets are built without the tools that hand a workflow to
     /// the editor, so that neither the deferred list, `tool_search` nor
-    /// `load_tools` has them.
+    /// `load_tools` has them, nor `tool_info` lists them. Kept when a set is
+    /// dropped: it says something about the session, whatever the mode.
     without_editor_tools: parking_lot::RwLock<HashSet<String>>,
 }
 
@@ -1179,7 +1180,6 @@ impl AdoptedSetStore {
     pub fn remove(&self, session_id: &str) -> Option<AdoptedSet> {
         self.auto_decisions.write().remove(session_id);
         self.failure_warned.write().remove(session_id);
-        self.without_editor_tools.write().remove(session_id);
         self.sets.write().remove(session_id)
     }
 
