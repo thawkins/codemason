@@ -59,7 +59,7 @@ pub(super) struct Slide {
 
 impl Slide {
     /// How far they have come at `now`, 0 to 1.
-    pub fn progress(&self, ctx: &egui::Context, now: Instant) -> f32 {
+    pub(crate) fn progress(&self, ctx: &egui::Context, now: Instant) -> f32 {
         let duration = motion_time(ctx);
         if duration <= 0.0 {
             return 1.0;
@@ -76,7 +76,7 @@ fn projects(snapshot: &Snapshot) -> Vec<&str> {
 
 impl View {
     /// The view of a map that is shown for the first time.
-    pub fn new(snapshot: &Arc<Snapshot>, outer: Vec2) -> Self {
+    pub(crate) fn new(snapshot: &Arc<Snapshot>, outer: Vec2) -> Self {
         let columns = best_columns(snapshot, outer);
         Self {
             snapshot: Arc::clone(snapshot),
@@ -102,7 +102,12 @@ impl View {
     }
 
     /// Takes over a new `snapshot`. The view stays where it is; the cards slide.
-    pub fn follow(&mut self, snapshot: &Arc<Snapshot>, ctx: &egui::Context, moment: &Moment) {
+    pub(crate) fn follow(
+        &mut self,
+        snapshot: &Arc<Snapshot>,
+        ctx: &egui::Context,
+        moment: &Moment,
+    ) {
         if Arc::ptr_eq(&self.snapshot, snapshot) {
             return;
         }
@@ -140,7 +145,7 @@ impl View {
     /// size of the pane, or the person with `fit`, changes what a view that
     /// nobody has moved shows: where the text around the map takes more or less
     /// room, the map stays where it is on the screen.
-    pub fn place(
+    pub(crate) fn place(
         &mut self,
         ctx: &egui::Context,
         pane: Rect,
@@ -174,7 +179,7 @@ impl View {
     }
 
     /// The zoom a person can choose now, with the present one.
-    pub fn zoom_range(&self) -> Rangef {
+    pub(crate) fn zoom_range(&self) -> Rangef {
         let outer = self.area.size();
         let fitting = (outer / self.whole(outer).size()).min_elem();
         let present = outer.x / self.scene.width();

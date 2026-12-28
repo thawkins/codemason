@@ -40,7 +40,7 @@ pub fn wake_after(ctx: &egui::Context, id: egui::ViewportId, wait: Duration) {
 }
 
 /// What is done once when the app quits, see [`Shell::finish_quit`].
-pub struct ExitSteps<'a> {
+pub(crate) struct ExitSteps<'a> {
     app: &'a mut App,
     /// The layout, if it has changed.
     layout: Option<SavedLayout>,
@@ -52,7 +52,7 @@ pub struct ExitSteps<'a> {
 
 impl ExitSteps<'_> {
     /// Save everything, then stop the services.
-    pub fn run(self) {
+    pub(crate) fn run(self) {
         let _context = self.runtime.as_ref().map(Handle::enter);
         self.app.save_on_quit();
         if let Some(layout) = self.layout {

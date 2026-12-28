@@ -46,7 +46,7 @@ use crate::session_map::spec_is_paused;
 /// turns apart is the `cancel_flag` that each of them holds until its events are
 /// out, and that each reports its `MessageStart` before anything else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TurnError {
+pub(crate) enum TurnError {
     /// No error came since the last start or end of a turn.
     None,
     /// The turn still holds its flag, so it goes on: its own `MessageEnd` ends
@@ -65,7 +65,7 @@ pub enum TurnError {
 /// The second turn of `/spec add`: it writes the plan of the spec anew, once the
 /// first turn has added the feature.
 #[derive(Debug)]
-pub struct SpecAddUpdate {
+pub(crate) struct SpecAddUpdate {
     /// The spec that the feature was added to.
     pub(crate) spec_id: String,
     /// The `specs/` folder that holds it.

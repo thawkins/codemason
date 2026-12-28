@@ -125,7 +125,7 @@ impl App {
 /// # Returns
 ///
 /// The text for the map.
-pub fn autofix_text(kind: &str, summary: &str) -> String {
+pub(crate) fn autofix_text(kind: &str, summary: &str) -> String {
     let text = match kind {
         CI_KEY | CONFLICT_KEY | REVIEW_KEY => kind_reason(kind),
         READY_KIND => "ready to merge",

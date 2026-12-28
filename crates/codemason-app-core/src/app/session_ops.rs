@@ -4017,7 +4017,7 @@ impl App {
     /// mutates the editable input buffer (FR-031).
     ///
     /// The wake-ups of Auto-fix stay in the queue while a `/spec impl` run is
-    /// paused, and the entries behind them go out ([`SessionView::next_queued`]).
+    /// paused, and the entries behind them go out (`SessionView::next_queued`).
     pub async fn advance_input_queue(&mut self) {
         // FR-017 amendment: a queued *synchronous* slash command never sets
         // `is_processing`, so no `MessageEnd`/`AgentError` boundary follows it and

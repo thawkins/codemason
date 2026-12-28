@@ -485,7 +485,7 @@ pub fn spec_words(run: &MapSpec, work: Work) -> Run {
     fields.push(field("Tasks", format!("{done} of {total} done")));
     Run {
         detail,
-        progress: (total > 0).then(|| done as f32 / total as f32),
+        progress: (total > 0).then_some(done as f32 / total as f32),
         facts,
         tone,
         has_ended,

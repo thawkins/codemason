@@ -392,7 +392,7 @@ impl App {
 /// # Errors
 ///
 /// Returns a message when the spec cannot be read.
-pub fn read_coverage(manager: &SpecManager, id: &SpecId) -> Result<String, String> {
+pub(crate) fn read_coverage(manager: &SpecManager, id: &SpecId) -> Result<String, String> {
     let rt = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
     // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
     tokio::task::block_in_place(|| rt.block_on(manager.read_spec(id)))
