@@ -589,7 +589,7 @@ const LEFT_COLUMN: SplitSize = SplitSize::Ratio(0.20);
 /// Build the layout a first launch (or an unreadable layout file) uses.
 ///
 /// The sessions sidebar and the six fixed tabs beside it ([`PaneId::LEFT_TABS`]) form
-/// the left column, a fifth of the window ([`LEFT_COLUMN`]); the
+/// the left column, a fifth of the window (`LEFT_COLUMN`); the
 /// transcript, the workflow and the session map are tabs above the prompt in the
 /// centre, with the transcript in front; the queue and diff panes share the right
 /// column. Every [`PaneId`] is placed; [`sync_visibility`] then hides the ones the App
