@@ -219,6 +219,15 @@
 - Refused `/spec` commands, such as `/spec validate` with an invalid id or a change to an
   archived spec, no longer start their status line with `spec: spec:`.
 
+### Tests
+
+- The status texts that the slash-command suites compare now come from one place, so a
+  wording change no longer edits the same string in nine test files. The `/spec reverse`
+  test accepts a run on a machine without a GitHub token, as CI has.
+- Session map: a workflow dry run is covered as neither a wait nor work, alone and beside
+  a run that waits (`test_session_map_workflows`, `test_session_map_approvals`), and the
+  timed scene of 100 sessions now includes sessions that wait for an approval.
+
 ## [1.0.197] - 2026-12-27
 
 ### Added

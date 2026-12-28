@@ -21,6 +21,7 @@ unverified artifact.
 ```
 /update
 /update install
+/update help
 ```
 
 ## Options / Subcommands
@@ -29,6 +30,10 @@ unverified artifact.
 |------|-------------|
 | (bare) | Check for a newer release; print the version and release notes |
 | `install` | Download the newer release and replace the running binary |
+| `help` | Show the usage table |
+
+Any other word prints `[warn] Unknown subcommand` with the usage and starts no
+check.
 
 ## Examples
 
@@ -59,12 +64,14 @@ A manual download is required; see github.com/thawkins/codemason/releases
 
 ## Output
 
-Both forms print `Checking for updates...` immediately; results arrive
-asynchronously as event-bus messages appended to the transcript. A newer
+`/update` and `/update install` print their first line immediately; results
+arrive asynchronously as event-bus messages appended to the transcript. A newer
 release prints the version, the first 500 characters of release notes, and the
 install hint. An up-to-date install prints the restart reminder. When the
 release has no binary for the current platform, the manual-download message is
-shown instead.
+shown instead. `/update help` prints the usage table in the transcript, and an
+unknown word prints `[warn] Unknown subcommand` with the usage, without
+checking for an update.
 
 ## Related
 
