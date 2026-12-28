@@ -16,6 +16,7 @@ use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use codemason_app_core::app::App;
 use codemason_app_core::session_menu::{MenuAction, MenuTarget};
 use codemason_app_core::sessions_sidebar_state::{SidebarRow, SidebarState};
+use codemason_app_core::status_text;
 
 #[path = "../../codemason-app-core/tests/support/mod.rs"]
 mod support;
@@ -410,7 +411,10 @@ async fn test_project_menu_delete_only_project_is_refused() {
     app.handle_key_event(key(KeyCode::Char('d'))).await;
 
     assert!(!app.row_action_confirm_open());
-    assert!(app.status.contains("only project"), "{}", app.status);
+    let mut groups = app.sidebar.groups.iter();
+    let group = groups.find(|group| group.project_id == project);
+    let refused = status_text::project_is_the_only_one(&group.expect("the project").project.name);
+    assert!(app.status.contains(&refused), "{}", app.status);
     assert!(is_listed(&app, &project));
 }
 

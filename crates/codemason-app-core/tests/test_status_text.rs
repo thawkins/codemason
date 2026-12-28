@@ -1090,3 +1090,73 @@ fn test_status_text_paused_and_cut_off_runs() {
         assert_eq!(spec_run_cut_off(cause), text);
     }
 }
+
+#[test]
+fn test_status_text_late_results_and_windows() {
+    assert_eq!(WORKFLOW_ERROR, "workflow: error");
+    assert_eq!(AWAITING_PERMISSION, "awaiting permission");
+    assert_eq!(PLUGINS_CHECKED, "plugins: store check complete");
+    assert_eq!(NEW_RUNNING, "[warn] /new is already running");
+    assert_eq!(
+        SPEC_GOVCREATE_RUNNING,
+        "[warn] /spec govcreate is already running"
+    );
+    assert_eq!(TEAM_SHOW_NONE, "team: show all (0)");
+    assert_eq!(COMPACTION_NO_RESULT, "it ended without a result");
+    assert_eq!(NO_DIFF_OPEN, "No diff is open");
+    assert_eq!(
+        merge_it_done("PR #12", "abcdef0"),
+        "merge it: PR #12 merged at abcdef0"
+    );
+    assert_eq!(
+        editor_session_closed(true),
+        "[warn] editor: the session was closed; the text is shown when it is opened again"
+    );
+    assert_eq!(
+        editor_session_closed(false),
+        "[warn] editor: the session was closed; the text is in the log"
+    );
+    assert_eq!(
+        research_plan_waits("runtimes"),
+        "research: 'runtimes' is waiting for plan approval (/research plan approve runtimes)"
+    );
+    assert_eq!(
+        research_plan_waits_elsewhere("runtimes", "/work/p1"),
+        "research: 'runtimes' of project '/work/p1' is waiting for plan approval"
+    );
+    assert_eq!(
+        research_not_extracted("trial"),
+        "research: could not extract a table from 'trial'"
+    );
+    assert_eq!(
+        autofix_not_delivered("second"),
+        "second (not delivered: the input queue is full)"
+    );
+    assert_eq!(sandboxes("help"), "sandboxes: help");
+    assert_eq!(workflows_stay(1), "1 workflow stays in its own window");
+    assert_eq!(workflows_stay(2), "2 workflows stay in their own windows");
+}
+
+#[test]
+fn test_status_text_missing_sessions_and_project_deletion() {
+    assert_eq!(session_not_found("s"), "session not found: s");
+    assert_eq!(session_unmatched("no-such"), "no session matches `no-such`");
+    assert_eq!(
+        project_is_the_only_one("demo"),
+        "`demo` is the only project; open another one before deleting it"
+    );
+    assert_eq!(
+        project_files_unknown("expected a comma"),
+        "cannot tell which files would be deleted: expected a comma"
+    );
+    assert_eq!(
+        project_partly_deleted("gone", "disk full"),
+        "project `gone` could not be deleted completely: disk full"
+    );
+    assert_eq!(project_jobs_deleted(0), "");
+    assert_eq!(project_jobs_deleted(1), "; its 1 scheduled job is deleted");
+    assert_eq!(
+        project_jobs_deleted(2),
+        "; its 2 scheduled jobs are deleted"
+    );
+}

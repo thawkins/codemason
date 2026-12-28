@@ -185,8 +185,7 @@ impl Shell {
         }
         match self.app.workflow_windows().len() {
             0 => {}
-            1 => self.app.status = "1 workflow stays in its own window".to_string(),
-            left => self.app.status = format!("{left} workflows stay in their own windows"),
+            left => self.app.status = codemason_app_core::status_text::workflows_stay(left),
         }
     }
 

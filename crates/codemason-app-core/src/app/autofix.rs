@@ -1441,7 +1441,7 @@ impl App {
                     );
                     app.autofix_status.insert(
                         session_id.to_string(),
-                        format!("{summary} (not delivered: the input queue is full)"),
+                        crate::status_text::autofix_not_delivered(summary),
                     );
                 } else {
                     app.session.input_queue.push_back(super::QueuedInput {

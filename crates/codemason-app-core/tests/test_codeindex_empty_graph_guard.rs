@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 use codemason_codeindex::CodeIndex;
 use codemason_codeindex::types::CodeIndexConfig;
 
@@ -50,19 +51,24 @@ fn last_message(app: &App) -> String {
 
 #[tokio::test]
 async fn test_graph_queries_on_empty_graph_print_the_guard() {
-    for (cmd, sub) in [
-        ("/codeindex godnodes", "godnodes"),
-        ("/codeindex explain add_one", "explain"),
-        ("/codeindex path add_one helper", "path"),
-        ("/codeindex communities", "communities"),
+    for (cmd, status) in [
+        ("/codeindex godnodes", status_text::CODEINDEX_GODNODES_EMPTY),
+        (
+            "/codeindex explain add_one",
+            status_text::CODEINDEX_EXPLAIN_EMPTY,
+        ),
+        (
+            "/codeindex path add_one helper",
+            status_text::CODEINDEX_PATH_EMPTY,
+        ),
+        (
+            "/codeindex communities",
+            status_text::CODEINDEX_COMMUNITIES_EMPTY,
+        ),
     ] {
         let (mut app, _dir) = app_with_empty_index();
         app.execute_slash_command(cmd).await;
-        assert_eq!(
-            app.status,
-            format!("codeindex: {sub} (empty graph)"),
-            "{cmd}"
-        );
+        assert_eq!(app.status, status, "{cmd}");
         let text = last_message(&app);
         assert!(
             text.contains("No graph data available") && text.contains(GUARD_MESSAGE_MARKER),

@@ -15,6 +15,7 @@ use std::time::Duration;
 use codemason_agent::event::{Event, FinishReason};
 use codemason_agent::permission::PermissionDecision;
 use codemason_app_core::app::{App, PERMISSION_ANSWER_DELAY, WorkflowRunLink};
+use codemason_app_core::status_text;
 use codemason_storage::WorkflowRunStatus;
 use codemason_types::message::{Message, Role};
 use pulldown_cmark::{Event as Markdown, Parser, Tag, TagEnd};
@@ -225,7 +226,7 @@ async fn list_show_and_validate_render() {
     assert!(invalid.contains("step build: "), "{invalid}");
     assert!(invalid.contains("nobody-else"), "all are listed: {invalid}");
     assert!(f.run("/workflow show missing").await.contains("missing"));
-    assert_eq!(f.app.status, "workflow: error");
+    assert_eq!(f.app.status, status_text::WORKFLOW_ERROR);
 }
 
 #[tokio::test]
@@ -373,7 +374,7 @@ async fn answered_step_prompt_leaves_an_idle_session_ready() {
             ] {
                 f.app.handle_event(event).await;
             }
-            assert_eq!(f.app.status, "awaiting permission");
+            assert_eq!(f.app.status, status_text::AWAITING_PERMISSION);
             f.answer_prompt("step", here).await;
             assert!(f.app.session.permission_queue.is_empty());
             // No turn of this session ends later, so nothing would clear it.
@@ -393,11 +394,11 @@ async fn answered_own_prompt_leaves_the_session_processing() {
         let mut f = Fixture::new();
         f.app.session.is_processing = false;
         f.app.handle_event(permission(SESSION)).await;
-        assert_eq!(f.app.status, "awaiting permission");
+        assert_eq!(f.app.status, status_text::AWAITING_PERMISSION);
         f.answer_prompt(SESSION, here).await;
         assert!(f.app.session.permission_queue.is_empty());
         let status = &f.app.status;
-        assert!(status.contains("processing"), "{here}: {status}");
+        assert!(status.contains(status_text::PROCESSING), "{here}: {status}");
     }
 }
 
@@ -725,7 +726,7 @@ async fn view_command_opens_the_pane() {
         reply.contains("no workflow run `nope` was found"),
         "{reply}"
     );
-    assert_eq!(f.app.status, "workflow: error");
+    assert_eq!(f.app.status, status_text::WORKFLOW_ERROR);
     assert!(!f.app.workflow_pane.shown);
 
     let first = f.start_and_park(&approvals(&["accept"])).await;
@@ -792,7 +793,7 @@ async fn cancel_stops_a_live_run_during_a_turn_and_withdraws_its_prompt() {
     let row = f.app.storage.workflow_run(&id).expect("read").expect("run");
     assert_eq!(row.status, WorkflowRunStatus::Cancelled);
     assert!(f.app.session.permission_queue.is_empty());
-    assert_ne!(f.app.status, "awaiting permission");
+    assert_ne!(f.app.status, status_text::AWAITING_PERMISSION);
 }
 
 #[tokio::test]

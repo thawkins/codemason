@@ -21,6 +21,7 @@ use codemason_agent::provider::{ModelInfo, Provider};
 use codemason_app_core::app::App;
 use codemason_app_core::session_map::{Filters, MapSession, Work, snapshot};
 use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows, refresh_if_dirty};
+use codemason_app_core::status_text;
 use codemason_config::{Capabilities, Cost};
 use codemason_storage::RunOwner;
 use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
@@ -298,7 +299,7 @@ async fn the_log_shows_how_runs_ended() {
 
     app.execute_slash_command("/scheduled log").await;
 
-    assert_eq!(app.status, "scheduled: log");
+    assert_eq!(app.status, status_text::SCHEDULED_LOG);
     let text = slash_support::last_message(&app);
     let rows: Vec<&str> = text.lines().filter(|line| line.contains('`')).collect();
     assert_eq!(rows.len(), 3, "{text}");
@@ -325,7 +326,7 @@ async fn the_log_shows_how_runs_ended() {
     let text = slash_support::last_message(&app);
     assert!(text.contains("hook") && !text.contains("nightly"), "{text}");
     app.execute_slash_command("/scheduled log nope").await;
-    assert_eq!(app.status, "scheduled: log empty");
+    assert_eq!(app.status, status_text::SCHEDULED_LOG_EMPTY);
 }
 
 // ---------------------------------------------------------------------------

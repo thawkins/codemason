@@ -27,6 +27,7 @@ use codemason_app_core::app::{
     App, SANDBOX_DELETE_WARNING, SandboxAction, SandboxLoad, SandboxPanel, SandboxPanelRow,
     SessionView,
 };
+use codemason_app_core::status_text;
 use codemason_config::{BackendConfig, Config};
 use codemason_storage::SessionKind;
 use parking_lot::Mutex;
@@ -398,7 +399,11 @@ async fn the_answer_ends_the_status_of_its_window() {
     assert_eq!(app.status, "main");
     let entered = app.enter_session(OPEN).expect("enter");
     assert_ne!(app.status, working);
-    assert!(app.status.starts_with("sandboxes: "), "{}", app.status);
+    assert!(
+        app.status.starts_with(&status_text::sandboxes("")),
+        "{}",
+        app.status
+    );
     assert!(app.status_set_at.is_some(), "it expires");
     app.leave_session(entered);
 }
@@ -949,7 +954,10 @@ async fn a_delete_in_part_is_told_as_a_loss() {
         "{text}"
     );
     assert!(!text.contains("not deleted"), "{text}");
-    assert_eq!(app.status, "sandboxes: 0 deleted, 1 deleted in part");
+    assert_eq!(
+        app.status,
+        status_text::sandboxes("0 deleted, 1 deleted in part")
+    );
     // Another delete does remove it.
     host.failures.lock().clear();
     let text = answer(&mut app, "/sandboxes cleanup --yes").await;

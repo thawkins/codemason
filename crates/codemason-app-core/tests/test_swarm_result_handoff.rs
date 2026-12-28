@@ -547,7 +547,8 @@ async fn test_swarm_leader_cleanup_clears_swarm_state() {
     );
     app.execute_slash_command("/swarm Harden auth again").await;
     assert_ne!(
-        app.status, "[warn] A swarm is already active - use /swarm cancel first",
+        app.status,
+        status_text::SWARM_ALREADY_ACTIVE,
         "a new swarm is accepted"
     );
 

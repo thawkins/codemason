@@ -10,6 +10,7 @@ use codemason_app_core::app::{
     SelectionPane, SessionView, SlashMenuState, TextSelection,
 };
 use codemason_app_core::shortcuts::{action_catalog, action_place};
+use codemason_app_core::status_text;
 use codemason_storage::SessionKind;
 
 use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers};
@@ -351,7 +352,7 @@ async fn a_switch_without_a_match_changes_no_selection() {
     assert!(app.take_transcript_request().is_none());
     let message = window_status(&mut app, &ids[1]);
     assert!(
-        message.contains("no session matches `no-such`"),
+        message.contains(&status_text::session_unmatched("no-such")),
         "{message}"
     );
 
@@ -514,7 +515,10 @@ async fn a_panel_command_that_fails_changes_no_selection() {
     assert_eq!(selected(&app), ids[0]);
     assert!(app.session.messages.is_empty());
     assert!(transcript(view(&app, &ids[1])).contains("From: /workflow"));
-    assert_eq!(window_status(&mut app, &ids[1]), "workflow: error");
+    assert_eq!(
+        window_status(&mut app, &ids[1]),
+        status_text::WORKFLOW_ERROR
+    );
 }
 
 #[tokio::test]
@@ -791,7 +795,7 @@ async fn a_branch_session_from_a_window_takes_its_model_and_agent() {
         app.poll_pending_project_sessions();
         assert_eq!(app.status, "of the main window");
         message = window_status(&mut app, &ids[1]);
-        if message.starts_with("[warn] session: ") {
+        if message.starts_with(&status_text::session_refused("")) {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -816,7 +820,10 @@ async fn a_branch_that_fails_for_the_main_window_is_reported_there() {
     // `main` is checked out in the repository itself.
     app.execute_slash_command("/session new --branch main")
         .await;
-    branch_sessions(&mut app, |app| app.status.starts_with("[warn] session: ")).await;
+    branch_sessions(&mut app, |app| {
+        app.status.starts_with(&status_text::session_refused(""))
+    })
+    .await;
     assert_eq!(window_status(&mut app, &ids[0]), in_window);
     assert_eq!(selected(&app), ids[0]);
 }
@@ -880,7 +887,10 @@ async fn a_failing_request_after_one_that_opened_something_is_reported() {
         let expected = [MainOutcome::Shown, MainOutcome::Unchanged];
         assert_eq!(outcomes, expected, "{first}");
         let message = window_status(&mut app, &ids[1]);
-        assert!(message.contains("no session matches"), "{first}: {message}");
+        assert!(
+            message.contains(&status_text::session_unmatched("no-such")),
+            "{first}: {message}"
+        );
     }
 }
 
@@ -1060,8 +1070,8 @@ async fn an_unchanged_main_window_keeps_its_menus_and_order() {
 async fn a_message_reaches_the_window_whatever_the_main_window_says() {
     let root = crate::scratch_tempdir("place-words-");
     let (mut app, ids) = two_windows_app(root.path(), 2);
-    let words = "[warn] session: no session matches `no-such`";
-    app.status = words.to_string();
+    let words = status_text::session_refused(status_text::session_unmatched("no-such"));
+    app.status = words.clone();
     run_in_window(&mut app, &ids[1], "/session switch no-such").await;
     assert_eq!(app.status, words);
     assert_eq!(window_status(&mut app, &ids[1]), words);
@@ -1095,7 +1105,10 @@ async fn a_queue_goes_on_after_its_window_was_closed() {
 
     assert_eq!(run_main_requests(&mut app).await, [MainOutcome::Unchanged]);
     let text = transcript(view(&app, &ids[1]));
-    assert!(text.contains("no session matches `no-such`"), "{text}");
+    assert!(
+        text.contains(&status_text::session_unmatched("no-such")),
+        "{text}"
+    );
     assert!(view(&app, &ids[1]).unread);
     assert_eq!(selected(&app), ids[0]);
     assert_eq!(app.status, "ready");

@@ -102,7 +102,8 @@ impl App {
                 "workflow: unknown",
             )),
         };
-        let (text, status) = reply.unwrap_or_else(|e| (render::error(&e), "workflow: error"));
+        let (text, status) =
+            reply.unwrap_or_else(|e| (render::error(&e), crate::status_text::WORKFLOW_ERROR));
         self.show_workflow_text(&text);
         self.status = status.to_string();
     }

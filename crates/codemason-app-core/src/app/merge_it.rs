@@ -600,7 +600,7 @@ impl App {
                 let full = outcome == Some(FixedTurnOutcome::QueueFull);
                 if !selected || full {
                     let mut merged =
-                        format!("merge it: {label} merged at {}", short_sha(&head_sha));
+                        crate::status_text::merge_it_done(&label, &short_sha(&head_sha));
                     if full {
                         merged.push_str(
                             ", but the queue is full, so its report to the agent was not queued",

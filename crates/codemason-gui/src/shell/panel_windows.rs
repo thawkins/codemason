@@ -46,7 +46,7 @@ impl Shell {
             return;
         }
         if pane == PaneId::Diff && !self.app.diff_pane.shown {
-            self.app.status = "No diff is open".to_string();
+            self.app.status = codemason_app_core::status_text::NO_DIFF_OPEN.to_string();
             return;
         }
         self.windows.open(ctx, &pane.into(), tear.pointer);

@@ -242,9 +242,7 @@ impl App {
             .list_sessions_grouped()
             .map_err(|e| e.to_string())?;
         if groups.iter().all(|g| g.project_id == project_id) {
-            return Err(format!(
-                "`{name}` is the only project; open another one before deleting it"
-            ));
+            return Err(crate::status_text::project_is_the_only_one(name));
         }
         let contents = self.project_contents(project_id)?;
         self.open_row_action(RowAction::DeleteProject {
@@ -310,12 +308,8 @@ impl App {
                     .map_err(|e| e.to_string())
             })
             .map_err(|e| {
-                let gone = match jobs.len() {
-                    0 => String::new(),
-                    1 => "; its 1 scheduled job is deleted".to_string(),
-                    n => format!("; its {n} scheduled jobs are deleted"),
-                };
-                format!("project `{name}` could not be deleted completely: {e}{gone}")
+                let gone = crate::status_text::project_jobs_deleted(jobs.len());
+                crate::status_text::project_partly_deleted(name, &e) + &gone
             })?;
         self.status = format!("project: `{name}` deleted; its folder is kept");
         Ok(())
@@ -459,7 +453,7 @@ impl App {
     > {
         let config = self.session_processor.load_config_in_force();
         let config =
-            config.map_err(|e| format!("cannot tell which files would be deleted: {e:#}"))?;
+            config.map_err(|e| crate::status_text::project_files_unknown(&format!("{e:#}")))?;
         let stored = self.storage.session_backends().map_err(|e| e.to_string())?;
         let clusters = cleanup_days(&hosted_backends(&config));
         // Asked for every session, and there are only a few backends.

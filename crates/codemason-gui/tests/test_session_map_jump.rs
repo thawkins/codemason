@@ -20,6 +20,7 @@ use codemason_app_core::session_map::{
     Filters, MapAgent, MapSession, Outcome, RequestStatus, Snapshot, SpecRunState, Work,
 };
 use codemason_app_core::sessions_sidebar_state;
+use codemason_app_core::status_text;
 use codemason_config::permission::PermissionRequest;
 use codemason_gui::dock::PaneId;
 use codemason_gui::panel_windows::{WindowKey, viewport_id};
@@ -205,7 +206,10 @@ fn a_deleted_session_is_reported() {
     assert!(shows(&rig), "it is still on the map");
     reveal(&mut rig, &b);
     let status = rig.app().status.clone();
-    assert_eq!(status, format!("[warn] session: session not found: {b}"));
+    assert_eq!(
+        status,
+        status_text::session_refused(status_text::session_not_found(&b))
+    );
     assert!(!shows(&rig), "the map reads again at once");
     assert_eq!(selected(&rig), Some(c));
     assert_eq!(rig.state_of(MAP), PanelState::Front, "nothing covers it");
