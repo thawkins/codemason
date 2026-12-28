@@ -5,11 +5,17 @@
 #[path = "support/mod.rs"]
 mod support;
 
+use std::path::Path;
+
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::status_text;
 use codemason_gui::Shell;
-use codemason_gui::dialogs::wrap_it::{CANCEL_WRAP_IT, CONFIRM_WRAP_IT, WRAP_IT_TITLE, is_open};
+use codemason_gui::dialogs::wrap_it::{
+    CANCEL_WRAP_IT, CONFIRM_WRAP_IT, Confirmed, READING_TARGETS, TARGET_LABEL, WRAP_IT_TITLE,
+    is_open, open_for, show,
+};
 use codemason_gui::keys::default_keymap;
+use codemason_gui::palette::Palette;
 use craft_keymap::Platform;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -188,4 +194,156 @@ fn test_wrap_it_enter_over_a_permission_dialog_runs_nothing() {
         is_open(&harness.ctx),
         "Enter meant for the permission dialog started Wrap it"
     );
+}
+
+/// What the dialog alone answered, in a window without the shell around it.
+type Answers = Vec<Confirmed>;
+
+/// The dialog alone, open for `dir`, with its branches not read yet: the
+/// runtime runs only while a test waits in [`read_targets`].
+fn dialog_for(dir: &Path) -> (tokio::runtime::Runtime, Harness<'static, Answers>) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let catalog = codemason_app_core::theme_tokens::ThemeCatalog::builtin();
+    let palette = Palette::from_tokens(&catalog.get("codemason-dark").expect("built-in"));
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(900.0, 700.0))
+        .allow_missing_glyphs()
+        .build_ui_state(
+            move |ui, answers: &mut Answers| {
+                answers.extend(show(ui.ctx(), &palette));
+            },
+            Answers::new(),
+        );
+    open_for(&harness.ctx, runtime.handle(), dir.to_path_buf());
+    harness.run();
+    (runtime, harness)
+}
+
+/// Let git answer, until the dialog no longer says that it reads.
+fn read_targets(runtime: &tokio::runtime::Runtime, harness: &mut Harness<'static, Answers>) {
+    for _ in 0..1000 {
+        // The timer needs the runtime, so it is made inside it.
+        runtime.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        });
+        harness.run();
+        if harness.query_by_label(READING_TARGETS).is_none() {
+            return;
+        }
+    }
+    panic!("the branches were not read");
+}
+
+/// Run `git args` in `dir` with a fixed identity and without the machine's config.
+fn git(dir: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(["-c", "user.name=Wrap It Test"])
+        .args(["-c", "user.email=wrap-it@example.invalid"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .status()
+        .expect("run git");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+/// A repository on `feature/child`, whose recorded remote branches are its
+/// parent `feature/parent` and the default `main`. Nothing asks the remote.
+fn checkout(dir: &Path) {
+    git(dir, &["init", "--quiet", "--initial-branch=main"]);
+    git(dir, &["commit", "--quiet", "--allow-empty", "-m", "main"]);
+    git(dir, &["remote", "add", "origin", "file:///nonexistent.git"]);
+    git(dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let head = "refs/remotes/origin/HEAD";
+    git(dir, &["symbolic-ref", head, "refs/remotes/origin/main"]);
+    git(dir, &["switch", "--quiet", "-c", "feature/child"]);
+    git(dir, &["commit", "--quiet", "--allow-empty", "-m", "parent"]);
+    git(
+        dir,
+        &["update-ref", "refs/remotes/origin/feature/parent", "HEAD"],
+    );
+    git(dir, &["commit", "--quiet", "--allow-empty", "-m", "child"]);
+}
+
+/// The answer that names `branch`.
+fn into_branch(branch: &str) -> Confirmed {
+    Confirmed {
+        target: Some(branch.to_owned()),
+    }
+}
+
+#[test]
+fn test_wrap_it_waits_for_the_branches_and_preselects_the_parent() {
+    let scratch = support::Scratch::new();
+    checkout(scratch.dir());
+    let (runtime, mut harness) = dialog_for(scratch.dir());
+
+    // Neither the key nor the button answers before there is a choice.
+    assert!(harness.query_by_label(READING_TARGETS).is_some());
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    harness.get_by_label(CONFIRM_WRAP_IT).click();
+    harness.run();
+    assert!(is_open(&harness.ctx) && harness.state().is_empty());
+
+    read_targets(&runtime, &mut harness);
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(*harness.state(), [into_branch("feature/parent")]);
+}
+
+#[test]
+fn test_wrap_it_answers_with_the_chosen_branch() {
+    let scratch = support::Scratch::new();
+    checkout(scratch.dir());
+    let (runtime, mut harness) = dialog_for(scratch.dir());
+    read_targets(&runtime, &mut harness);
+
+    harness.get_by_label(TARGET_LABEL).click();
+    harness.run();
+    harness.get_by_label("main").click();
+    harness.run();
+    assert!(harness.state().is_empty(), "the choice is not the answer");
+    harness.get_by_label(CONFIRM_WRAP_IT).click();
+    harness.run();
+    assert_eq!(*harness.state(), [into_branch("main")]);
+}
+
+#[test]
+fn test_wrap_it_enter_on_the_selector_does_not_confirm() {
+    let scratch = support::Scratch::new();
+    checkout(scratch.dir());
+    let (runtime, mut harness) = dialog_for(scratch.dir());
+    read_targets(&runtime, &mut harness);
+
+    harness.get_by_label(TARGET_LABEL).focus();
+    harness.run();
+    // Opens the menu, goes to the other branch, takes it.
+    for key in [egui::Key::Enter, egui::Key::ArrowDown, egui::Key::Enter] {
+        harness.key_press(key);
+        harness.run();
+        assert!(harness.state().is_empty(), "{key:?} answered the question");
+    }
+    harness.get_by_label(CONFIRM_WRAP_IT).click();
+    harness.run();
+    assert_eq!(*harness.state(), [into_branch("main")]);
+}
+
+#[test]
+fn test_wrap_it_without_a_remote_asks_for_no_branch() {
+    let scratch = support::Scratch::new();
+    git(
+        scratch.dir(),
+        &["init", "--quiet", "--initial-branch=feature/local"],
+    );
+    let (runtime, mut harness) = dialog_for(scratch.dir());
+    read_targets(&runtime, &mut harness);
+    assert!(harness.query_by_label(TARGET_LABEL).is_none());
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(*harness.state(), [Confirmed { target: None }]);
 }
