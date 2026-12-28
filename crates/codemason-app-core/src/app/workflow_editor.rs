@@ -913,10 +913,12 @@ impl App {
     /// starts before [`Answer::Start`].
     ///
     /// Refused in [`WorkflowEditor::error`] when
-    /// [`Self::edited_workflow_can_run`] says so. Ignored while a question is
-    /// open.
+    /// [`Self::edited_workflow_can_run`] says so. Ignored while a question or a dry
+    /// run is open.
     pub fn run_edited_workflow(&mut self) {
-        if self.workflow_editor.question.is_some() {
+        let editor = &self.workflow_editor;
+        let document = editor.document.as_ref();
+        if editor.question.is_some() || document.is_some_and(|it| it.dry_run().is_some()) {
             return;
         }
         if let Err(why) = self.edited_workflow_can_run() {

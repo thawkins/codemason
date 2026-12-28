@@ -537,6 +537,9 @@ async fn leaving_ends_it() {
 async fn nothing_is_written() {
     let mut f = Fixture::new();
     f.open_this(&review_loop()).await;
+    // Only an unsaved text can be told from one that was written.
+    describe(&mut f.app, "mine");
+    assert!(document(&f.app).is_unsaved());
     let file = f.on_disk("flow");
     let sessions = |f: &Fixture| f.app.storage.list_sessions().expect("sessions").len();
     let before = sessions(&f);
@@ -588,6 +591,25 @@ async fn a_save_meanwhile_keeps_the_path() {
     assert_eq!(f.on_disk("flow"), mine);
     assert_eq!(dry(&f.app).path(), path);
     assert_eq!(dry(&f.app).shown(), Some(&Shown::Choice(0)));
+}
+
+#[tokio::test]
+async fn no_run_is_prepared_meanwhile() {
+    let mut f = Fixture::new();
+    f.dry_run_of(&approvals(&["a"])).await;
+    f.app.workflow_editor.error = Some("The disk is full".to_string());
+    f.app.run_edited_workflow();
+    assert!(!f.app.workflow_editor_busy());
+    f.finish(None).await;
+    assert!(f.app.workflow_editor.question.is_none());
+    assert!(is_dry(&f.app));
+    assert_eq!(error(&f.app), "The disk is full");
+
+    f.app.close_workflow_dry_run();
+    f.app.run_edited_workflow();
+    f.finish(None).await;
+    let question = &f.app.workflow_editor.question;
+    assert!(matches!(question, Some(Question::Start { .. })));
 }
 
 /// The question whether to run would come up over the dry run.

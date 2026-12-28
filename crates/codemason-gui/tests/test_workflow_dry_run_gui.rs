@@ -21,6 +21,7 @@ use codemason_gui::panels::workflow_editor::dry_run::{
     AGENT_STARTS, BACK, CLOSE_DRY_RUN, DRY_RUN_TITLE, INPUTS, PATH_LABEL, RESTART, RESULT,
     WOULD_COMPLETE, WOULD_FAIL,
 };
+use codemason_gui::panels::workflow_editor::settings::{MESSAGE, PROMPT};
 use codemason_gui::panels::workflow_editor::{
     ADD_AGENT, ADD_APPROVAL, ADD_CHECK, ADD_COMMAND, ARRANGE, DRY_RUN, FIT, REDO, RUN, SAVE,
     STEPS_LABEL, UNDO,
@@ -1282,6 +1283,178 @@ fn arrows_go_from_result_to_result() {
         let last = rig.chosen_results().last().copied();
         assert_eq!(last, Some(("review", Exit::Contradicted)));
     }
+}
+
+/// egui itself acts on an arrow in the first frame in which a control has the focus.
+#[test]
+fn quick_arrows_go_one_result_each() {
+    let mut flow = workflow(
+        json!({
+            "test": { "type": "check", "run": "true" },
+            "last": { "type": "approval", "message": "Fine?" },
+        }),
+        json!([{ "from": "test", "on": "confirmed", "to": "last" }]),
+    );
+    flow["inputs"] = json!({ "goal": {} });
+    for size in SIZES {
+        let mut rig = dry_run_of(&flow);
+        rig.harness.set_size(size);
+        rig.harness.run_steps(20);
+        rig.tab_to(Role::ListBox, PATH_LABEL);
+        let press = |rig: &mut Rig, key| {
+            rig.push(&[(Modifiers::NONE, key)]);
+            rig.harness.step();
+        };
+        press(&mut rig, Key::Tab);
+        for (key, result) in [
+            (Key::ArrowRight, "contradicted"),
+            (Key::ArrowRight, "uncertain"),
+            (Key::ArrowRight, "uncertain"),
+            (Key::ArrowDown, "uncertain"),
+            (Key::ArrowLeft, "contradicted"),
+            (Key::ArrowUp, "confirmed"),
+            (Key::ArrowLeft, "confirmed"),
+            (Key::ArrowUp, "confirmed"),
+            (Key::ArrowDown, "contradicted"),
+        ] {
+            press(&mut rig, key);
+            rig.assert_focus(Role::Button, result, &format!("after {key:?} at {size}"));
+        }
+        rig.harness.run_steps(3);
+        rig.assert_focus(Role::Button, "contradicted", "some frames later");
+
+        // The other keys that move the focus still do, also right behind an arrow.
+        press(&mut rig, Key::ArrowRight);
+        press(&mut rig, Key::Tab);
+        rig.harness.run_steps(3);
+        rig.assert_focus(Role::TextInput, "goal", "after Tab");
+        rig.press_with(Modifiers::SHIFT, Key::Tab);
+        rig.assert_focus(Role::Button, "uncertain", "after Shift+Tab");
+        press(&mut rig, Key::ArrowLeft);
+        press(&mut rig, Key::Escape);
+        rig.harness.run_steps(3);
+        rig.assert_path_has_focus("after Escape");
+        assert_eq!(rig.chosen_results(), []);
+    }
+}
+
+/// `short`, with a prompt of 500 lines and an input.
+fn long_prompt() -> Value {
+    let lines: Vec<String> = (1..=500).map(|line| format!("Line {line}")).collect();
+    let mut flow = short();
+    flow["steps"]["build"]["prompt"] = json!(lines.join("\n"));
+    flow["inputs"] = json!({ "goal": {} });
+    flow
+}
+
+/// How far the long prompt is scrolled down, and how much of it is below its box.
+fn hidden_lines(rig: &Rig) -> (f32, f32) {
+    let place = rig.node_rect(Role::ScrollView, PROMPT);
+    let text = rig.harness.get_by_label_contains("Line 499").rect();
+    (place.top() - text.top(), text.bottom() - place.bottom())
+}
+
+#[test]
+fn a_long_prompt_is_read_by_keyboard() {
+    let flow = long_prompt();
+    for size in [SIZES[0], vec2(500.0, 700.0), vec2(500.0, 580.0)] {
+        let mut rig = dry_run_of(&flow);
+        rig.harness.set_size(size);
+        rig.harness.run_steps(20);
+        rig.tab_to(Role::Button, "failed");
+        rig.push(&[(Modifiers::NONE, Key::Tab)]);
+        rig.harness.step();
+        // In consecutive frames, the first of which is that behind the Tab.
+        let mut last = 0.0;
+        for (key, is_down) in [
+            (Key::ArrowDown, true),
+            (Key::ArrowDown, true),
+            (Key::PageDown, true),
+            (Key::PageDown, true),
+            (Key::ArrowUp, false),
+            (Key::PageUp, false),
+        ] {
+            rig.push(&[(Modifiers::NONE, key)]);
+            rig.harness.step();
+            rig.assert_focus(Role::ScrollView, PROMPT, &format!("{key:?} at {size}"));
+            // What a key does is drawn in the next frame.
+            rig.harness.step();
+            let (above, _) = hidden_lines(&rig);
+            assert_eq!(above > last, is_down, "{key:?} at {size}: {above} {last}");
+            assert_ne!(above, last, "{key:?} at {size}");
+            last = above;
+        }
+
+        rig.press(Key::End);
+        rig.harness.run_steps(20);
+        let (_, below) = hidden_lines(&rig);
+        assert!(below <= 0.0, "{below} is left at {size}");
+        // The box itself is in sight, with its last line.
+        let place = rig.node_rect(Role::ScrollView, PROMPT);
+        let header = rig.node_rect(Role::Button, CLOSE_DRY_RUN);
+        assert!(place.top() >= header.bottom(), "{size}: {place} {header}");
+        let end = rig.node_rect(Role::Splitter, "Resize panels");
+        assert!(place.bottom() <= end.top(), "{size}: {place} {end}");
+
+        rig.press(Key::Home);
+        let (above, _) = hidden_lines(&rig);
+        assert!(above <= 0.0, "{above} is above at {size}");
+        // Neither end lets an arrow out, nor does a side.
+        for key in [Key::ArrowUp, Key::ArrowLeft, Key::ArrowRight, Key::End] {
+            rig.press(key);
+            rig.assert_focus(Role::ScrollView, PROMPT, &format!("{key:?} at {size}"));
+        }
+        rig.press(Key::ArrowDown);
+        rig.assert_focus(Role::ScrollView, PROMPT, "at the end");
+
+        rig.press(Key::Tab);
+        rig.assert_focus(Role::TextInput, "goal", "after Tab");
+        rig.press_with(Modifiers::SHIFT, Key::Tab);
+        rig.assert_focus(Role::ScrollView, PROMPT, "after Shift+Tab");
+        rig.press(Key::Escape);
+        rig.assert_path_has_focus("after Escape");
+    }
+}
+
+#[test]
+fn keys_on_a_long_prompt_reach_nothing_else() {
+    let mut rig = open_with(&long_prompt());
+    rig.click(ADD_APPROVAL);
+    rig.act(|app| app.session.input = "draft".to_string());
+    rig.click(DRY_RUN);
+    let text = rig.document().text().to_string();
+    let path = rig.dry().path();
+    rig.click("build, agent, now");
+    rig.tab_to(Role::ScrollView, PROMPT);
+    rig.type_text("typed");
+    rig.harness.event(Event::Paste("pasted".to_string()));
+    rig.harness.run_steps(3);
+    for (modifiers, key) in [
+        (CTRL, Key::Z),
+        (CTRL, Key::S),
+        (Modifiers::ALT, Key::ArrowDown),
+        (Modifiers::NONE, Key::Delete),
+        (Modifiers::NONE, Key::Backspace),
+        (Modifiers::NONE, Key::Enter),
+        (Modifiers::NONE, Key::Space),
+    ] {
+        rig.press_with(modifiers, key);
+        rig.assert_focus(Role::ScrollView, PROMPT, &format!("after {key:?}"));
+        assert_eq!(rig.document().text(), text, "{key:?}");
+        assert!(rig.is_unsaved(), "{key:?}");
+        assert_eq!(rig.dry().path(), path, "{key:?}");
+        assert_eq!(rig.app().session.input, "draft", "{key:?}");
+        let (above, _) = hidden_lines(&rig);
+        assert!(above <= 0.0, "{key:?} scrolls");
+    }
+
+    // A text that fits is no stop for Tab.
+    rig.click("done");
+    rig.click("accept, approval, waiting");
+    assert!(rig.is_shown("Fine?"));
+    let boxes = rig.harness.query_all_by_role(Role::ScrollView);
+    let names: Vec<_> = boxes.filter_map(|it| it.accesskit_node().label()).collect();
+    assert!(!names.iter().any(|it| it == MESSAGE), "{names:?}");
 }
 
 /// The results that were chosen in the dry run in `window`, if it has one.
