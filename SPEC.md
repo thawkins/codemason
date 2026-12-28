@@ -3880,7 +3880,7 @@ Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 3.
 | `/status` / `/mouse` | UI preferences |
 | `/skill` / `/skills` | Load or inspect skill packs |
 | `/mcp [status]\|config\|discover\|connect <id>\|disconnect <id>` | MCP server status, discovery location report, and enable/disable |
-| `/update` / `/update install` | Auto-update (reserved; not implemented) |
+| `/update` / `/update install` | Check GitHub for a newer release; `install` does not work yet (see [section 20](#20-auto-update-mechanism)) |
 
 ### 6.3 GUI Component Architecture
 
@@ -8973,16 +8973,24 @@ side.
 
 ## 20. Auto-Update Mechanism
 
-An automatic update check is on the roadmap. The GUI already reserves the `/update`
-and `/update install` slash commands, but they currently return a "not implemented"
-message. When completed, this subsystem will:
+`/update` asks the GitHub releases of codemason for the latest version and compares
+it with the version built into the binary (`crates/codemason-agent/src/updater/`).
+A newer release is reported with its version and the first 500 characters of its
+notes. `/doctor` makes the same check. Nothing checks at startup or on a schedule.
+A check that fails, for example without a network connection, is logged at debug
+level and reported as up to date.
 
-- Query a GitHub releases endpoint for the latest version tag.
-- Compare against the compile-time version baked into the binary.
-- Offer a one-command download-and-replace flow for supported platforms.
+`/update install` is meant to download the release binary and replace the running
+one, but it does not install anything yet:
 
-Until then, users should update via `cargo install` or by downloading the latest
-release binary manually.
+- It looks for an asset named after the Rust target, such as
+  `x86_64-unknown-linux-musl`. The releases use names such as
+  `codemason-v1.0.196-linux-x86_64`, so it reports that there is no binary for the
+  platform and links to the releases page.
+- It does not pass on the SHA-256 digest that the release publishes. A download
+  without a digest is refused (SEC-043), unless `CODEMASON_UPDATE_SHA256` is set.
+
+Until then, update with `cargo install` or download the latest release by hand.
 
 ---
 

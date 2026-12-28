@@ -41,7 +41,7 @@ optional items.
 | MCP servers | `[ok]` / note | count of configured MCP servers (optional) |
 | tool registry | `[ok]` | number of registered tools |
 | code index | `[ok]` / `[wait]` / note | files/symbols/size when enabled; busy/locked marker; note when disabled |
-| update status | `[ok]` / `[warn]` | latest release version; suggests `/update` |
+| update status | `[ok]` / `[warn]` | whether a newer release is available, and its version |
 
 The report ends with `*Diagnostics complete.*`
 
@@ -99,5 +99,5 @@ status marker so failures are easy to scan. The status bar shows
 - `/provider`  -  configure a provider when the report flags none
 - `/github login`  -  add the missing GitHub token
 - `/codeindex on`  -  enable the code index when disabled
-- `/update`  -  install an available update flagged by the report
+- `/update`  -  show the release notes of an available update
 - `/bug-report`  -  write a file report of session state instead

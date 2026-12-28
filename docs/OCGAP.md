@@ -205,7 +205,7 @@ Note: opencode v2 renamed config keys (`agent` to `agents`, `provider` to `provi
 | Benchmarks (`/bench`) | Yes | No | opencode |
 | Attachments | Yes (images, PDF via tool) | Yes (PNG, JPEG, GIF, WebP, PDF, text; 20 MiB) | None |
 | Voice | No | Partial (experimental API) | Codemason |
-| Self-update | No (`/update` reserved) | Yes (`opencode upgrade`) | Codemason |
+| Self-update | Partial (`/update` checks for a newer release; `/update install` does not work yet) | Yes (`opencode upgrade`) | Codemason |
 
 ## Codemason gaps ranked
 
@@ -214,7 +214,7 @@ Must (most users will notice):
 1. Undo/redo and revert-to-message. `codemason-storage::snapshot` already takes and restores file snapshots for loop capture, so the storage half exists. – please implement. **Done 2026-11-18** (branch `feat/ocgap`)
 2. User-defined slash commands from `.codemason/commands/*.md`. – please implement. **Done 2026-11-18** (branch `feat/ocgap`)
 3. Usage and cost statistics across sessions. - Please implement. **Done 2026-11-18** (branch `feat/ocgap`)
-4. Self-update (`/update` is reserved and unimplemented). - Not required
+4. Self-update (`/update` checks for a newer release, but `/update install` does not work yet). - Not required
 5. Formatters run after edits. Please implement. **Done 2026-11-18** (branch `feat/ocgap`)
 
 Later (larger or narrower):
