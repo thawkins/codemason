@@ -79,6 +79,8 @@ async fn invalid_ids_are_rejected_by_every_id_validating_arm() {
         "/spec activate bad!id",
         "/spec task bad!id",
         "/spec status bad!id",
+        "/spec validate bad!id",
+        "/spec add bad!id a feature",
     ] {
         app.execute_slash_command(cmd).await;
         assert_eq!(app.status, status_text::spec_invalid_id("bad!id"), "{cmd}");
@@ -117,6 +119,37 @@ async fn missing_spec_on_every_arm_names_the_spec() {
     ] {
         app.execute_slash_command(cmd).await;
         assert!(app.status.contains("nope"), "{cmd} -> {}", app.status);
+    }
+}
+
+/// The status line already starts with `spec: `, so a reason must not repeat it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refusal_names_the_command_family_once() {
+    let (_g, _e, temp, mut app) = app_with_spec();
+    let archived = SPEC_MD.replacen("status: draft", "status: archived", 1);
+    assert_ne!(archived, SPEC_MD, "the sample must start as a draft");
+    std::fs::write(temp.path().join("specs/sample/SPEC.md"), archived).expect("archive the spec");
+    for cmd in [
+        "/spec add nope a feature",
+        "/spec add sample a feature",
+        "/spec update sample",
+        "/spec tasks sample",
+        "/spec plan sample tech",
+        "/spec converge sample",
+        "/spec checklist sample",
+        "/spec clarify sample",
+    ] {
+        app.execute_slash_command(cmd).await;
+        let reason = app
+            .status
+            .strip_prefix(&status_text::spec_failed(""))
+            .unwrap_or_else(|| panic!("{cmd} -> {}", app.status));
+        assert!(!reason.contains("spec:"), "{cmd} -> {}", app.status);
+        assert!(
+            reason.contains("archived") || reason.contains("nope"),
+            "{cmd} -> {}",
+            app.status
+        );
     }
 }
 

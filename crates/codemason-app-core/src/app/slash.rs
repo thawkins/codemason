@@ -7898,7 +7898,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     }
                 });
             }
-            _ => {
+            "" => {
                 self.append_assistant_text("From: /update\n[search] Checking for updates...");
                 let event_bus = self.event_bus.clone();
                 let sid = self.session.session_id.clone().unwrap_or_default();
@@ -7929,6 +7929,13 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                         }
                     }
                 });
+            }
+            other => {
+                self.append_assistant_text(&format!(
+                    "From: /update\n\n[warn] Unknown subcommand `{other}`. \
+                     Usage: `/update [install|help]`"
+                ));
+                self.status = crate::status_text::UPDATE_UNKNOWN.to_string();
             }
         }
     }

@@ -476,6 +476,7 @@ fn test_status_text_builders_of_the_info_commands() {
 /// The texts the last slash command tests compare against.
 #[test]
 fn test_status_text_last_slash_constants() {
+    assert_eq!(UPDATE_UNKNOWN, "update: unknown");
     assert_eq!(NO_BENCH_RUN, "No active benchmark run");
     assert_eq!(BENCH_SHOW, "bench show");
     assert_eq!(BENCH_CANCELLING, "[wait] bench: cancellation requested");

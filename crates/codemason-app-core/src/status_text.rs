@@ -822,6 +822,9 @@ pub const QUIT_NEEDS_CTRL_C: &str = "Press Ctrl+C first, then Ctrl+D to quit";
 /// Ctrl+C was pressed, so Ctrl+D quits.
 pub const QUIT_ARMED: &str = "Press Ctrl+D to quit (or use /quit or /exit)";
 
+/// `/update` got a sub-command it does not have.
+pub const UPDATE_UNKNOWN: &str = "update: unknown";
+
 /// "enabled" or "disabled".
 const fn on_off(enabled: bool) -> &'static str {
     if enabled { "enabled" } else { "disabled" }
