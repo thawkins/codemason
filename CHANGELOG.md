@@ -4,6 +4,15 @@
 
 ### Added
 
+- Workflow drafting by an agent: ask in the chat of the desktop app for a new workflow, or
+  for changes to an open one. A draft opens unsaved, or waits until you open or discard it.
+  Changes are listed in words, and you `Accept` or `Refuse` all of them; `Show on canvas`
+  shows the result. The new tools `workflow_read`, `workflow_draft` and `workflow_propose`
+  cannot save, run or accept. Sub-agents, teammates, workflow steps, scheduled and triggered
+  runs, `cdmn run`, the server, the web API, sessions on another machine and sandbox
+  sessions do not have them. A draft or proposal that waits is lost on quitting. Not tried
+  with a real model, on Windows or with a screen reader. See SPEC.md section 19H.8 and
+  QUICKSTART.md.
 - Workflow editor: `Dry run` steps through the open workflow, also with unsaved changes.
   You choose how each step ends, by mouse or by keyboard only, and see where a real run
   would go, with its `parallel` and agent limits and its repeats. Each step shows its
@@ -40,6 +49,9 @@
 
 ### Fixed
 
+- Transcript: entries whose message is gone, such as questions and plans, changed their order
+  in each frame.
+- Transcript: at its end, it did not follow a new entry at once.
 - Scheduled jobs: changing only the letter case of a config job's id no longer runs a
   one-time job again, and a run that is still going holds the renamed job back.
 - Scheduled jobs: one stored job that cannot be read no longer hides all others or keeps

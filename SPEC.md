@@ -625,6 +625,16 @@ has a JSON schema, a permission category, and an async `execute` method.
 | `AskUserQuestion` | Ask the user a question (text or multiple-choice, with an optional default used on timeout) |
 | `think` | Record a reasoning note |
 
+#### Workflow Editor Tools
+
+Only the agent you chat with in the desktop app has them. They save and run nothing (19H.8).
+
+| Tool | Purpose |
+|------|---------|
+| `workflow_read` | Read the workflows that are open in the editor, or the file format |
+| `workflow_draft` | Hand a new, unsaved workflow to the editor |
+| `workflow_propose` | Propose changes to an open workflow, which a person accepts or refuses |
+
 #### Task Management Tools
 
 | Tool | Purpose |
@@ -661,6 +671,7 @@ has a JSON schema, a permission category, and an async `execute` method.
 | Teams | `team_*` lifecycle/task/message tools |
 | Sub-agents | `new_agent`, `cancel_agent`, `list_agents`, `wait_agents`, `agent_complete` |
 | VCS | Git local, GitHub, and GitLab issue/PR/MR/pipeline tools |
+| Workflow editor | `workflow_read`, `workflow_draft`, `workflow_propose` (desktop app only, 19H.8) |
 | PDF | `pdf_read/write` |
 | MCP | `mcp_tool` |
 | Planning | `EnterPlanMode`, `ExitPlanMode` |
@@ -8527,7 +8538,9 @@ commands (phase 1), a live view of a run in the app (phase 2, 19H.7; design:
 `docs/superpowers/specs/2026-12-22-workflow-live-view-design.md`), and an editor in
 the app (first part of phase 3, 19H.8; design:
 `docs/superpowers/specs/2026-12-23-workflow-editor-design.md`) with a dry run (second
-part, 19H.8; design: `docs/superpowers/specs/2026-12-28-workflow-dry-run-design.md`).
+part, 19H.8; design: `docs/superpowers/specs/2026-12-28-workflow-dry-run-design.md`) and
+drafting by an agent (last part, 19H.8; design:
+`docs/superpowers/specs/2026-12-28-workflow-drafting-design.md`).
 
 ### 19H.1 Files and format
 
@@ -8936,6 +8949,65 @@ states the runner's start rules again.
 - **Not shown:** whether a command needs permission, time and cost. Nothing says whether
   a prompt is good.
 
+**Drafting by an agent.** The agent you chat with in the desktop app can hand a workflow to
+the editor. A person decides what happens to it. No tool saves, runs, accepts, refuses or
+answers a question.
+
+| Tool | Does |
+| --- | --- |
+| `workflow_read` | Lists the open workflows of the session's folder, with the state of its last proposal, and the session's waiting draft. With `name`: the text with unsaved changes, its problems and a `revision`. With `format`, or when none is open: the file format, an example and the agent names. A long result comes in parts, chosen with `part` |
+| `workflow_draft` | Hands over a new workflow (`name`, `workflow`) |
+| `workflow_propose` | Proposes a list of changes to an open workflow (`name`, `revision`, `changes`) |
+
+The category of the three is `workflow:draft`. They do not ask for permission. A `deny` rule
+refuses them. They are in the lazy-loading bundle `workflow`.
+
+- **Who does not have them:** sub-agents, teammates, workflow steps, scheduled and triggered
+  runs, `cdmn run`, the server, the web API (`/webapi enable`), sessions on another machine
+  and sessions that use a sandbox. A call from there is refused.
+- **The file tools are not limited by this.** An agent that may write files can still write a
+  workflow file with them. "A person saves" holds for the three tools only.
+- **Refusals.** A draft with errors is not handed over, nor is a proposal that adds an error.
+  The agent gets the reasons; warnings do not refuse. Also refused: more than 50 steps or
+  256 KiB of text, a name that is used, a workflow that is not open, and a workflow that was
+  edited after the agent read it. The tools wait at most 10 seconds for the editor; a request
+  that timed out is not carried out later.
+- **A draft** opens unsaved, with its steps arranged, in the `Workflow` tab if that is empty
+  and the session that drafted is selected or has the same folder. It takes no keyboard and
+  does not bring the tab forward; a tab that is not in front reads `Workflow (draft ready)`.
+  Otherwise it waits: also while a name is typed on the start screen (text in the field; the
+  focus alone does not count) and while the app asks about quitting. A waiting draft has
+  `Open in a window` and `Discard` in the transcript. The window belongs to the session that
+  drafted and its folder. A new draft of that session takes the place of the waiting one.
+- **A proposal** is listed above the editor of its workflow, in the tab or the window, under
+  `The agent proposes N changes`, with the session it comes from. Each change is shown in
+  words with `+`, `~` or `-`: commands, prompts and messages in full, a changed one before and
+  after, and also what it does to other steps. Hidden characters are written out. The tab
+  reads `Workflow (proposal waiting)` while it is not shown, and the window title ends with
+  `(proposal waiting)`.
+- **`Accept`** makes all changes as one undo step. Nothing is saved. A name that is being
+  typed is used first. **`Refuse`** changes nothing. **`Show on canvas`** draws the result,
+  for looking only, with steps and links marked `new`, `changed` or `removed`.
+- **You can go on editing.** If a change no longer has exactly the effect that was listed,
+  `Accept` changes nothing and says which one, and the list stays. `Show on canvas` then shows
+  the present workflow, and the region says why. `Accept` is also not available during a dry
+  run, while a question is open and while a field is unfinished; the reason is written below.
+- **One proposal per workflow.** A new one of the same session takes the place of the waiting
+  one; one of another session is refused. Closing the workflow, opening another in its place
+  or deleting the session ends it.
+- **The transcript** of the session that drafted or proposed has a line for each, with what
+  became of it. `Show` is offered for a proposal that waits, and for a draft that is open. A proposal that ended, also one
+  that a newer one replaced, reads `ended without a decision`. `It is not saved.` is shown
+  only while that is true. At most 32 settled lines are kept per session, besides those whose
+  workflow is open.
+- **The decision** (accepted, refused, ended; a waiting draft opened or discarded) goes to
+  the agent with the next message you type in that session, in a marked note behind your
+  text. The transcript does not show the note. It starts no turn, and Auto-fix and other
+  automatic messages do not carry it.
+- **Lost on quitting,** without a question: a waiting draft, a proposal and their lines. A
+  waiting draft is also lost when its session is deleted.
+  A draft that is open counts as a workflow with unsaved changes.
+
 **Saving.** The file is replaced in one operation and keeps its permissions. A read-only
 file is refused, and so is a link that leads nowhere or out of its workflows folder. In
 a project a file that is any link is refused when `.codemason` or `workflows` is a link
@@ -8963,7 +9035,11 @@ side.
   shown.
 - A workflow file cannot be renamed, copied or deleted here, and a run that has started
   cannot be edited.
-- No agent can draft a workflow or use the editor. Drafting is planned for phase 3.
+- An agent cannot change a workflow that is not open in the editor, its name or the
+  positions of its steps. A proposal is accepted or refused as a whole. There is no request
+  box in the editor, and no drafting from a picture.
+- Drafting was not tried with a real model, so it is not known how good the drafts are. It
+  was not tried on Windows or with a screen reader.
 
 ---
 

@@ -214,6 +214,7 @@ variant, so rules keyed on `"read"` match tools that report `"file:read"`.
 | `agent:control`      | `Permission::Custom`   | `cancel_agent`, `wait_agents`            |
 | `agent:read`         | `Permission::Custom`   | `list_agents`                            |
 | `mcp`                | `Permission::Custom`   | `mcp_tool`                               |
+| `workflow:draft`     | `Permission::Custom`   | `workflow_read`, `workflow_draft`, `workflow_propose` (desktop app only; allowed without asking, a `deny` rule refuses them) |
 | `none`               | (no permission needed) | `think`, `agent_complete`                |
 
 The `Permission` enum is defined in `crates/codemason-config/src/permission.rs`
