@@ -192,6 +192,9 @@ If both have a workflow of the same name, the one in the project is used.
 
 - **In the app:** the editor in the `Workflow` tab. No JSON needed. [Example 1](#example-1-release-check)
   does it this way.
+- **By asking the agent:** describe the job in the chat of the desktop app. The agent hands
+  a draft to the editor, unsaved. Check it, then press `Save`. See "Ask the agent for a
+  workflow" in [QUICKSTART.md](../../QUICKSTART.md).
 - **By hand:** write the file in any text editor, as in examples 2 to 4. The app opens such
   a file too, and its editor changes only what you change.
 

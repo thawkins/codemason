@@ -14,6 +14,11 @@
   with a real model, on Windows or with a screen reader. See SPEC.md section 19H.8 and
   QUICKSTART.md.
 
+### Changed
+
+- A message with several text parts goes to OpenAI-compatible servers as one string, no
+  longer as a list of parts, which some of them refuse.
+
 ### Fixed
 
 - Transcript: entries whose message is gone, such as questions and plans, changed their order

@@ -868,6 +868,7 @@ The AI agent can use these tools during a session:
 | `commands_info`| JSON dump of the slash-command catalog      | `none`          |
 | `autofix_status`| Watched Auto-fix PRs/MRs and the watcher's state (`all: true` lists every binding) | `system` |
 | `autofix_add`| Push the current branch, open (or reuse) its PR/MR against the branch it came from, bind it and turn Auto-fix on; reports uncommitted work, refuses the remote's default branch | `git:write` |
+| `workflow_read`, `workflow_draft`, `workflow_propose` | Read what is open in the workflow editor, hand it a new workflow, or propose changes to an open one; desktop app only, a person decides (see "Workflows") | `workflow:draft` |
 | `DateTime` | Current date/time: RFC 3339 UTC instant, an optional fixed UTC-offset rendering, date/time fields, Unix timestamp | `none`          |
 
 Run `/tools` in the GUI to list every registered tool, or `cdmn --dry-run --json
@@ -3478,12 +3479,13 @@ works with unsaved changes, but not with errors.
 In the desktop app, describe the job in the chat: "Draft a workflow that builds a change,
 runs the tests and has it reviewed." The agent draws it. You decide.
 
-1. The draft opens in an empty `Workflow` tab, unsaved. Check it, try it with `Dry run`,
-   then press `Save`.
+1. The draft opens in an empty `Workflow` tab, unsaved. The chat stays in front: press
+   `Show` in the chat, or `Alt+2` (`Cmd+2` on macOS). Check it, try it with `Dry run`, then
+   press `Save`.
 2. If it cannot open there, the chat says that a draft is ready. Press `Open in a window`
    or `Discard`.
-3. To change an open workflow, ask in the chat. The changes are listed above the editor:
-   `The agent proposes 3 changes`.
+3. To change an open workflow, ask in the chat, then press `Show` there. The changes are
+   listed above the editor: `The agent proposes 3 changes`.
 4. Read them. `Show on canvas` shows the result, with `new`, `changed` and `removed`.
 5. Press `Accept` or `Refuse`. `Accept` makes all of them as one step that `Ctrl+Z` undoes.
    Nothing is saved until you press `Save`.
