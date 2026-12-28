@@ -13,11 +13,11 @@ use codemason_gui::panels::workflow_editor::dry_run::{
     WOULD_COMPLETE, WOULD_FAIL,
 };
 use codemason_gui::panels::workflow_editor::{
-    ADD_AGENT, ADD_APPROVAL, ADD_CHECK, ADD_COMMAND, DRY_RUN, FIT, REDO, RUN, SAVE, STEPS_LABEL,
-    UNDO,
+    ADD_AGENT, ADD_APPROVAL, ADD_CHECK, ADD_COMMAND, ARRANGE, DRY_RUN, FIT, REDO, RUN, SAVE,
+    STEPS_LABEL, UNDO,
 };
 use egui::accesskit::Role;
-use egui::{Key, Modifiers, vec2};
+use egui::{Key, Modifiers, Pos2, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
@@ -109,6 +109,21 @@ impl Rig {
             .harness
             .query_all_by_role_and_label(Role::Button, label);
         buttons.next().is_some()
+    }
+
+    /// Clicks `times` times at `at`, too fast for clicks apart. Returns when that was:
+    /// the time stands still from then on.
+    fn click_fast(&mut self, at: Pos2, times: usize) -> f64 {
+        self.harness.hover_at(at);
+        self.harness.run_steps(2);
+        // Frames of the test are too long for a double click.
+        let now = self.harness.ctx.input(|i| i.time) + 2.0;
+        self.harness.input_mut().time = Some(now);
+        for _ in 0..times {
+            self.push_click(at);
+            self.harness.run_steps(3);
+        }
+        now
     }
 
     /// Clicks the row of the path with this label.
@@ -377,6 +392,131 @@ fn a_double_click_chooses_once() {
     rig.push_click(at);
     rig.harness.run_steps(3);
     assert_eq!(rig.chosen_results().len(), 2, "a click of its own counts");
+}
+
+/// The sizes of the window at which the pane is wide and narrow.
+const SIZES: [Vec2; 2] = [vec2(1600.0, 1000.0), vec2(500.0, 900.0)];
+
+#[test]
+fn a_double_click_on_close_presses_nothing_in_the_editor() {
+    let in_editor = [
+        UNDO,
+        REDO,
+        ARRANGE,
+        FIT,
+        SAVE,
+        DRY_RUN,
+        RUN,
+        ADD_AGENT,
+        ADD_COMMAND,
+        ADD_CHECK,
+        ADD_APPROVAL,
+    ];
+    for size in SIZES {
+        let mut rig = open_with(&two_approvals());
+        rig.harness.set_size(size);
+        rig.harness.run_steps(20);
+        rig.click(ADD_APPROVAL);
+        rig.settle();
+        let places = in_editor.map(|label| (label, rig.node_rect(Role::Button, label)));
+        rig.click(DRY_RUN);
+        let close = rig.node_rect(Role::Button, CLOSE_DRY_RUN);
+        let under = places.iter().filter_map(|(label, place)| {
+            let both = place.intersect(close);
+            both.is_positive().then_some((*label, both.center()))
+        });
+        let under: Vec<_> = under.collect();
+        assert!(!under.is_empty(), "{size}: {close} {places:?}");
+        let text = rig.document().text().to_string();
+        let file = std::fs::read(rig.path("flow")).expect("file");
+        for (label, at) in under {
+            if rig.document().dry_run().is_none() {
+                rig.harness.input_mut().time = None;
+                rig.click(DRY_RUN);
+            }
+            let now = rig.click_fast(at, 3);
+            let what = format!("{label} at {size}");
+            assert!(!rig.app().workflow_editor_busy(), "{what}");
+            rig.settle();
+            assert!(rig.document().dry_run().is_none(), "{what}");
+            assert!(rig.node_rect(Role::Button, label).contains(at), "{what}");
+            assert_eq!(rig.document().text(), text, "{what}");
+            let after = std::fs::read(rig.path("flow")).expect("file");
+            assert_eq!(after, file, "{what}");
+            assert!(rig.is_unsaved(), "{what}");
+            assert!(rig.app().workflow_question().is_none(), "{what}");
+            rig.harness.input_mut().time = Some(now + 2.0);
+            rig.harness.run_steps(2);
+        }
+    }
+}
+
+#[test]
+fn a_double_click_on_dry_run_does_not_close_it() {
+    let mut narrow = 0;
+    // The rows of buttons wrap elsewhere at each width.
+    for width in [
+        1600.0, 480.0, 500.0, 520.0, 560.0, 600.0, 640.0, 680.0, 720.0,
+    ] {
+        let mut rig = open_with(&two_approvals());
+        rig.harness.set_size(vec2(width, 1000.0));
+        rig.harness.run_steps(20);
+        rig.click(DRY_RUN);
+        let close = rig.node_rect(Role::Button, CLOSE_DRY_RUN);
+        rig.click(CLOSE_DRY_RUN);
+        let both = rig.node_rect(Role::Button, DRY_RUN).intersect(close);
+        if !both.is_positive() {
+            assert!(width < SIZES[0].x, "they overlap in a wide pane");
+            continue;
+        }
+        narrow += usize::from(width < SIZES[0].x);
+        let now = rig.click_fast(both.center(), 2);
+        assert!(rig.document().dry_run().is_some(), "{width}");
+        // The third of a triple click.
+        rig.push_click(both.center());
+        rig.harness.run_steps(3);
+        assert!(rig.document().dry_run().is_some(), "{width}");
+        assert_eq!(rig.chosen_results(), [], "{width}");
+
+        // A click of its own counts.
+        rig.harness.input_mut().time = Some(now + 2.0);
+        rig.push_click(both.center());
+        rig.harness.run_steps(3);
+        assert!(rig.document().dry_run().is_none(), "{width}");
+    }
+    assert!(narrow > 0, "they overlap in a narrow pane too");
+}
+
+/// `Back` was there all along, so each click of a double click takes one back.
+#[test]
+fn a_double_click_on_back_takes_two_back() {
+    let mut rig = dry_run_of(&two_approvals());
+    rig.click("approved");
+    rig.click("approved");
+    let at = rig.node_rect(Role::Button, BACK).center();
+    rig.click_fast(at, 2);
+    assert_eq!(rig.chosen_results(), []);
+}
+
+#[test]
+fn results_stay_in_place_in_a_narrow_pane() {
+    let command = json!({ "type": "command", "run": "true" });
+    let flow = workflow(
+        json!({ "a": command, "b": command, "c": command }),
+        json!([
+            { "from": "a", "on": "done", "to": "b" },
+            { "from": "b", "on": "done", "to": "c" },
+        ]),
+    );
+    let mut rig = dry_run_of(&flow);
+    rig.harness.set_size(SIZES[1]);
+    rig.harness.run_steps(20);
+    let place = rig.node_rect(Role::Button, "done");
+    for step in ["a", "b"] {
+        rig.click("done");
+        assert_eq!(rig.node_rect(Role::Button, "done"), place, "after {step}");
+    }
+    assert_eq!(rig.chosen_results().len(), 2);
 }
 
 #[test]

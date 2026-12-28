@@ -610,3 +610,42 @@ async fn does_not_start_while_a_run_is_prepared() {
     f.app.start_workflow_dry_run();
     assert!(is_dry(&f.app));
 }
+
+/// The results in the run that the selection shows.
+fn shown_results(app: &App) -> Vec<(&str, Exit)> {
+    let choices = dry(app).shown_run().choices().iter();
+    choices.map(|it| (it.step.as_str(), it.exit)).collect()
+}
+
+#[tokio::test]
+async fn an_earlier_choice_shows_the_run_of_then() {
+    let mut f = Fixture::new();
+    f.dry_run_of(&review_loop()).await;
+    let app = &mut f.app;
+    let results = [("build", Done), ("review", Contradicted), ("build", Done)];
+    walk(app, &results);
+    assert_eq!(shown_results(app), results);
+    for (index, _) in results.iter().enumerate() {
+        change(app, |dry| dry.select(Shown::Choice(index)));
+        assert_eq!(shown_results(app), results[..index]);
+        assert_eq!(dry(app).run().choices().len(), 3, "the path is whole");
+    }
+    // What does not exist changes nothing.
+    change(app, |dry| dry.select(Shown::Choice(9)));
+    assert_eq!(shown_results(app), results[..2]);
+    change(app, |dry| dry.select(step("build")));
+    assert_eq!(shown_results(app), results);
+
+    change(app, |dry| dry.select(Shown::Choice(0)));
+    assert!(change(app, DryRunView::back));
+    assert_eq!(shown_results(app), results[..2]);
+
+    change(app, |dry| dry.select(Shown::Choice(1)));
+    walk(app, &[("build", Failed)]);
+    let other = [("build", Done), ("review", Contradicted), ("build", Failed)];
+    assert_eq!(shown_results(app), other, "after a new choice");
+
+    change(app, |dry| dry.select(Shown::Choice(1)));
+    change(app, DryRunView::restart);
+    assert_eq!(shown_results(app), []);
+}

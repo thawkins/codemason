@@ -35,6 +35,7 @@ use crate::dialogs::is_multiple_click;
 use crate::dialogs::workflow_editor::{literal, what_it_does};
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, HEIGHT};
+use crate::material::feedback::notice;
 use crate::material::step_card::{ROW_HEIGHT, StepCard, StepTone};
 use crate::material::strip::{Weight, paragraph};
 use crate::material::text_field::{fits_in_field, outlined_text_area, outlined_text_field_with_id};
@@ -193,25 +194,22 @@ impl Pane<'_> {
         let (palette, run) = (self.palette, self.view.run());
         let most = self.view.workflow().limits.agent_starts;
         let starts = format!("{AGENT_STARTS}: {} of {most}", run.agent_starts());
-        let mut facts = vec![
-            (Icon::Info, DRY_RUN_TITLE.to_string(), Weight::Strong),
-            (Icon::Agent, starts, Weight::Regular),
-        ];
+        let mut facts = vec![(Icon::Agent, starts)];
         // Only warnings are left: a workflow with errors has no dry run.
         let warnings = count(self.document.issues().iter());
-        facts.extend(
-            warnings.map(|(severity, text)| (severity_icon(severity), text, Weight::Regular)),
-        );
+        facts.extend(warnings.map(|(severity, text)| (severity_icon(severity), text)));
         if ui.available_width() < WIDE {
-            for (icon, text, weight) in &facts {
-                icon_line(ui, palette, *icon, text, *weight);
+            notice(ui, palette, Icon::Info, DRY_RUN_TITLE);
+            for (icon, text) in &facts {
+                icon_line(ui, palette, *icon, text, Weight::Regular);
             }
         } else {
             ui.horizontal(|ui| {
-                for (icon, text, weight) in &facts {
-                    icon_line(ui, palette, *icon, text, *weight);
+                notice(ui, palette, Icon::Info, DRY_RUN_TITLE);
+                for (icon, text) in &facts {
                     // Farther apart than an icon and its text.
                     ui.add_space(space::SM);
+                    icon_line(ui, palette, *icon, text, Weight::Regular);
                 }
             });
         }
@@ -240,7 +238,8 @@ impl Pane<'_> {
     /// order, as in the editor.
     fn regions(&mut self, ui: &mut egui::Ui) {
         if ui.available_width() < WIDE {
-            let rows = self.view.path().len().clamp(1, LIST_ROWS);
+            // Not by the path: the results below must not move as that grows.
+            let rows = self.view.workflow().steps.len().clamp(1, LIST_ROWS);
             self.heading(ui, PATH_LABEL);
             self.path(ui, ROW_HEIGHT * rows as f32);
             // For the focus ring of the list.
@@ -410,7 +409,7 @@ impl Pane<'_> {
             // As it was then: its prompt and its attempt can differ now.
             Shown::Choice(index) => {
                 let chosen = run.choices().get(*index).map(|choice| choice.exit);
-                self.step(ui, &run.after(*index), id, step, chosen);
+                self.step(ui, self.view.shown_run(), id, step, chosen);
             }
             Shown::Step(_) => self.step(ui, run, id, step, None),
         });

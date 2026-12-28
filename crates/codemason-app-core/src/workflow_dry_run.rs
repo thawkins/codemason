@@ -17,7 +17,7 @@ use codemason_workflow::{Exit, Workflow};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shown {
     /// The choice at this index of the path. It shows the step as it was then: take
-    /// the step's text and attempt from `run().after(index)`, not from `run()`.
+    /// the step's text and attempt from [`DryRunView::shown_run`].
     Choice(usize),
     /// A step as it is now.
     Step(String),
@@ -31,6 +31,9 @@ pub struct DryRunView {
     run: DryRun,
     /// Always something that `run` has.
     shown: Option<Shown>,
+    /// While a choice is selected, `run` as it was before it. Kept, because each
+    /// frame shows it, and it is worked out from all the choices before it.
+    before: Option<DryRun>,
 }
 
 impl DryRunView {
@@ -45,6 +48,7 @@ impl DryRunView {
             run: DryRun::new(Arc::clone(&workflow)),
             workflow,
             shown: None,
+            before: None,
         };
         view.select_first_open();
         view
@@ -54,6 +58,13 @@ impl DryRunView {
     #[must_use]
     pub const fn run(&self) -> &DryRun {
         &self.run
+    }
+
+    /// The run that the selection is shown in: for a choice as it was before that,
+    /// else as it is now.
+    #[must_use]
+    pub fn shown_run(&self) -> &DryRun {
+        self.before.as_ref().unwrap_or(&self.run)
     }
 
     /// The workflow that is walked.
@@ -91,7 +102,7 @@ impl DryRunView {
             Shown::Step(step) => self.workflow.steps.contains_key(step),
         };
         if exists {
-            self.shown = Some(shown);
+            self.show(Some(shown));
         }
     }
 
@@ -140,8 +151,9 @@ impl DryRunView {
         let Some((last, before)) = self.run.choices().split_last() else {
             return false;
         };
-        self.shown = Some(Shown::Step(last.step.clone()));
+        let shown = Shown::Step(last.step.clone());
         self.run = self.run.after(before.len());
+        self.show(Some(shown));
         true
     }
 
@@ -164,6 +176,15 @@ impl DryRunView {
     /// Select the first open step, or nothing at the end.
     fn select_first_open(&mut self) {
         let first = self.run.open_steps().first().map(ToString::to_string);
-        self.shown = first.map(Shown::Step);
+        self.show(first.map(Shown::Step));
+    }
+
+    /// Have `shown` selected, which `run` has.
+    fn show(&mut self, shown: Option<Shown>) {
+        self.before = match shown {
+            Some(Shown::Choice(index)) => Some(self.run.after(index)),
+            Some(Shown::Step(_)) | None => None,
+        };
+        self.shown = shown;
     }
 }

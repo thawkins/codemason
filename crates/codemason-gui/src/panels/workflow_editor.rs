@@ -43,6 +43,7 @@ use super::workflow::{APART_HEIGHT, StepList};
 use super::workflow_canvas::{self, Canvas, CanvasEvent, canvas};
 use super::workflow_tab::keyboard::{keep, pane_id, takes_keyboard};
 use super::workflow_tab::{header as tab_header, no_active_workflow};
+use crate::dialogs::is_multiple_click;
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, HEIGHT, button};
 use crate::material::feedback::error_banner;
@@ -226,6 +227,40 @@ impl View {
     }
 }
 
+/// Which of the two the pane shows, the editor or a dry run, for [`takes_click`].
+#[derive(Debug, Clone, Copy)]
+struct Side {
+    is_dry_run: bool,
+    /// Whether a click that began on this side has come since it is shown.
+    has_own_click: bool,
+}
+
+impl Side {
+    /// The egui memory slot of the side that was drawn last.
+    fn slot(ctx: &egui::Context) -> Id {
+        workflow_slot(ctx, Id::unique("codemason_workflow_editor_side"))
+    }
+}
+
+/// Note which side is drawn now, and say whether a click of this frame is for it.
+///
+/// The second click of a double click is not, when the first one made the switch:
+/// it was meant for the button that was there. It would save the file where
+/// [`dry_run::CLOSE_DRY_RUN`] was. Other double clicks are as everywhere.
+fn takes_click(ctx: &egui::Context, is_dry_run: bool) -> bool {
+    let slot = Side::slot(ctx);
+    let is_repeated = is_multiple_click(ctx);
+    let is_own = ctx.input(|i| i.pointer.primary_clicked()) && !is_repeated;
+    let last: Option<Side> = ctx.data(|d| d.get_temp(slot));
+    let had_own = last.is_none_or(|it| it.is_dry_run == is_dry_run && it.has_own_click);
+    let side = Side {
+        is_dry_run,
+        has_own_click: had_own || is_own,
+    };
+    ctx.data_mut(|d| d.insert_temp(slot, side));
+    side.has_own_click || !is_repeated
+}
+
 /// Draw the `Edit` side of the Workflow tab, filling `ui`, and do what was asked for in it.
 ///
 /// # Arguments
@@ -254,7 +289,9 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     notices(ui, app, palette);
     let mut commands = Vec::new();
     let document = app.workflow_editor.document.as_ref();
-    if let Some((document, view)) = document.and_then(|it| Some((it, it.dry_run()?))) {
+    let dry_run = document.and_then(|it| Some((it, it.dry_run()?)));
+    let takes_click = takes_click(ui.ctx(), dry_run.is_some());
+    if let Some((document, view)) = dry_run {
         dry_run_ui(ui, app, document, view, palette, &mut commands);
     } else {
         let top = ui.cursor().top() + space::SM;
@@ -271,6 +308,9 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
             });
     }
     keep(ui, app, home);
+    if !takes_click {
+        commands.clear();
+    }
 
     if let Some(pressed) = header.pressed {
         pressed.perform(ui.ctx(), app);
@@ -318,8 +358,11 @@ pub(super) fn forget(ctx: &egui::Context) {
     settings::forget(ctx);
     workflow_canvas::forget(ctx, CANVAS);
     workflow_canvas::forget(ctx, dry_run::CANVAS);
-    let slot = View::slot(ctx);
-    ctx.data_mut(|d| d.remove::<View>(slot));
+    let (view, side) = (View::slot(ctx), Side::slot(ctx));
+    ctx.data_mut(|d| {
+        d.remove::<View>(view);
+        d.remove::<Side>(side);
+    });
 }
 
 /// Give what a name was typed for that name.
