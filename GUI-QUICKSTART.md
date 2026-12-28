@@ -106,7 +106,7 @@ for it):
   field under it, as wide as its pane.
 - A side panel fades in when you open it. The side panels use the theme's
   Material surfaces, the sessions list has
-  wider rows, and the status bar ends with a zoom slider (50% to 200%;
+  wider rows, and the status bar ends with a zoom slider (10% to 200%;
   Ctrl+Plus and Ctrl+Minus still work). In a narrow window the rest of the
   status bar wraps beside the slider instead of running under it.
 - In a confirmation dialog the filled button is the answer `Enter` picks

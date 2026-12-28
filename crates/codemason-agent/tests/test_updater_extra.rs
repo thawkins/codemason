@@ -4,9 +4,7 @@
 //! [`download_and_replace_verified`], which fail *before* any network request
 //! when the expected digest is absent or malformed.
 
-use codemason_agent::updater::{
-    CURRENT_VERSION, download_and_replace, download_and_replace_verified, is_newer,
-};
+use codemason_agent::updater::{CURRENT_VERSION, download_and_replace_verified, is_newer};
 
 #[test]
 fn is_newer_handles_prerelease_and_prefix_variants() {
@@ -74,13 +72,13 @@ async fn download_and_replace_accepts_the_sha256_prefix_form() {
 
 #[tokio::test]
 async fn download_and_replace_without_a_digest_errors() {
-    // `download_and_replace` resolves the digest from `CODEMASON_UPDATE_SHA256`.
+    // The digest is then resolved from `CODEMASON_UPDATE_SHA256`.
     // When that variable is unset (the normal test environment) the call is
     // refused up-front. Skip the assertion if the ambient env happens to set it.
     if std::env::var("CODEMASON_UPDATE_SHA256").is_ok() {
         return;
     }
-    let err = download_and_replace("http://127.0.0.1:1/none")
+    let err = download_and_replace_verified("http://127.0.0.1:1/none", None)
         .await
         .expect_err("no digest must be refused");
     assert!(
