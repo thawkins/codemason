@@ -3024,9 +3024,12 @@ async fn test_slash_spec_reverse_valid_scaffold_reaches_reverse_handler() {
         "a valid scaffold invocation must not be a usage error: {}",
         app.status
     );
-    assert_eq!(
-        app.status,
-        status_text::reverse_fetching("GitHub", "octocat/Hello-World")
+    // Which one depends on whether this machine has a GitHub token.
+    assert!(
+        app.status == status_text::reverse_fetching("GitHub", "octocat/Hello-World")
+            || app.status == status_text::REVERSE_NO_TOKEN,
+        "the /reverse handler must be reached: {}",
+        app.status
     );
 
     let rendered = codemason_app_core::app::spec_reverse_args_for_tests(
