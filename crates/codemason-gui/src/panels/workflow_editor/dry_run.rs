@@ -133,6 +133,7 @@ pub(super) fn dry_run_ui(
         view,
         palette,
         is_covered: is_covered(ui.ctx(), app),
+        is_step_entered: false,
         commands,
     };
     let is_enabled = !app.workflow_editor_blocked();
@@ -284,6 +285,8 @@ struct Pane<'a> {
     palette: &'a Palette,
     /// Whether something in front of the pane takes the keys.
     is_covered: bool,
+    /// Whether the focus has come to a control of the selected step in this frame.
+    is_step_entered: bool,
     commands: &'a mut Vec<Command>,
 }
 
@@ -358,6 +361,10 @@ impl Pane<'_> {
         }
         let bottom = ui.clip_rect().bottom() - space::SM;
         let height = (bottom - ui.cursor().top()).max(MIN_HEIGHT);
+        // The step scrolls by itself, so it is no higher than what is in sight of a low
+        // pane: then all of it can be in sight at once.
+        let in_sight = ui.clip_rect().shrink(space::SM).height();
+        let step_height = height.min(in_sight.max(ROW_HEIGHT));
         let column = egui::Layout::top_down(egui::Align::Min);
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(Vec2::new(LIST_WIDTH, height), column, |ui| {
@@ -369,19 +376,24 @@ impl Pane<'_> {
             });
             let width = ui.available_width() - SETTINGS_WIDTH - space::SM;
             let (_, place) = ui.allocate_space(Vec2::new(width, height));
-            ui.allocate_ui_with_layout(Vec2::new(SETTINGS_WIDTH, height), column, |ui| {
+            let size = Vec2::new(SETTINGS_WIDTH, step_height);
+            let step = ui.allocate_ui_with_layout(size, column, |ui| {
                 ui.set_width(SETTINGS_WIDTH);
                 ScrollArea::vertical()
                     // Each selection begins at its top.
                     .id_salt(self.selection_id())
                     .auto_shrink(false)
-                    .max_height(height)
+                    .max_height(step_height)
                     .show(ui, |ui| {
                         // For the bar, and the focus ring at the edge.
                         ui.set_max_width(ui.available_width() - space::SM);
                         self.selected(ui);
                     });
             });
+            if self.is_step_entered {
+                // The area of the step brings the control into view only within itself.
+                ui.scroll_to_rect(step.response.rect, None);
+            }
             self.graph(ui, place);
         });
     }
@@ -621,7 +633,7 @@ impl Pane<'_> {
 
     /// The command, prompt or message `text`, which is named `label`. One that is
     /// longer than its box is a stop for Tab, where keys scroll it.
-    fn text_box(&self, ui: &mut egui::Ui, label: &str, text: &str) {
+    fn text_box(&mut self, ui: &mut egui::Ui, label: &str, text: &str) {
         // In a very low pane no key would reach the end of a higher box.
         let in_sight = ui.clip_rect().shrink(space::SM).height();
         let mut area = ScrollArea::vertical()
@@ -643,6 +655,7 @@ impl Pane<'_> {
         let place = ui.interact(area.inner_rect, id, Sense::focusable_noninteractive());
         place.widget_info(|| WidgetInfo::labeled(Role::ScrollView, ui.is_enabled(), label));
         takes_keyboard(ui, &place);
+        self.is_step_entered |= place.gained_focus();
         paint_focus_ring(ui, &place, CornerRadius::same(radius::SM), self.palette);
         if !place.has_focus() {
             return;
@@ -701,6 +714,8 @@ impl Pane<'_> {
                 buttons.push(button);
             }
             follow_arrows(ui, &buttons);
+            // After the arrows, which can have moved it.
+            self.is_step_entered |= buttons.iter().any(Response::gained_focus);
         });
     }
 
@@ -721,7 +736,7 @@ impl Pane<'_> {
     }
 
     /// The field for the input `name`. Returns whether `value` was changed.
-    fn input(&self, ui: &mut egui::Ui, name: &str, input: &Input, value: &mut String) -> bool {
+    fn input(&mut self, ui: &mut egui::Ui, name: &str, input: &Input, value: &mut String) -> bool {
         let label = plain(ui, name);
         let rule = Some(if input.required {
             "Required"
@@ -743,6 +758,7 @@ impl Pane<'_> {
             outlined_text_area(ui, self.palette, id, &label, value, height, rule, false)
         };
         takes_keyboard(ui, &field);
+        self.is_step_entered |= field.gained_focus();
         field.changed()
     }
 

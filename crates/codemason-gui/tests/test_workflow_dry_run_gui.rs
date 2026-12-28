@@ -1416,6 +1416,100 @@ fn a_long_prompt_is_read_by_keyboard() {
     }
 }
 
+impl Rig {
+    /// Checks that all of this control is in the part of the pane that scrolls.
+    #[track_caller]
+    fn assert_in_sight(&self, role: Role, label: &str, when: &str) {
+        let place = self.node_rect(role, label);
+        let header = self.node_rect(Role::Button, CLOSE_DRY_RUN);
+        let end = self.node_rect(Role::Splitter, "Resize panels");
+        let is_in_sight = place.top() >= header.bottom() && place.bottom() <= end.top();
+        assert!(is_in_sight, "{label} {when}: {place} {header} {end}");
+    }
+
+    /// Turns the wheel over the path, far down.
+    fn wheel_down(&mut self) {
+        let at = self.node_rect(Role::ListBox, PATH_LABEL).left_top() + vec2(50.0, 60.0);
+        self.harness.hover_at(at);
+        self.harness.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -400.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        });
+        self.harness.run_steps(40);
+    }
+}
+
+/// The path and the graph are higher than what is in sight of them in such a pane, so
+/// the regions scroll as a whole. The prompt is long, below it is an input or nothing.
+fn check_a_wide_low_pane(size: Vec2, has_input: bool) {
+    let mut flow = long_prompt();
+    if !has_input {
+        flow["inputs"] = json!({});
+    }
+    let when = format!("at {size}");
+    let mut rig = dry_run_of(&flow);
+    rig.harness.set_size(size);
+    rig.harness.run_steps(20);
+    rig.tab_to(Role::ScrollView, PROMPT);
+    rig.press(Key::End);
+    rig.harness.run_steps(20);
+    rig.assert_in_sight(Role::ScrollView, PROMPT, &when);
+    let (_, below) = hidden_lines(&rig);
+    assert!(below <= 0.0, "{below} is left {when}");
+    if has_input {
+        rig.press(Key::Tab);
+        rig.harness.run_steps(20);
+        rig.assert_focus(Role::TextInput, "goal", &when);
+        rig.assert_in_sight(Role::TextInput, "goal", &when);
+        rig.press_with(Modifiers::SHIFT, Key::Tab);
+    }
+
+    // The wheel can take it out of sight, and nothing brings it back until the
+    // focus moves.
+    rig.assert_focus(Role::ScrollView, PROMPT, &when);
+    rig.harness.run_steps(20);
+    let top = |rig: &Rig| rig.node_rect(Role::ListBox, PATH_LABEL).top();
+    let before = top(&rig);
+    rig.wheel_down();
+    let after = top(&rig);
+    assert!(after < before - 20.0, "{after} {before} {when}");
+    rig.harness.run_steps(40);
+    assert_eq!(top(&rig), after, "{when}");
+    rig.assert_focus(Role::ScrollView, PROMPT, "after the wheel");
+
+    rig.press_with(Modifiers::SHIFT, Key::Tab);
+    rig.harness.run_steps(20);
+    rig.assert_focus(Role::Button, "failed", &when);
+    rig.assert_in_sight(Role::Button, "failed", &when);
+    // An arrow moves the focus as well.
+    rig.wheel_down();
+    assert!(top(&rig) < before - 20.0, "{when}");
+    rig.press(Key::ArrowLeft);
+    rig.harness.run_steps(20);
+    rig.assert_focus(Role::Button, "done", &when);
+    rig.assert_in_sight(Role::Button, "done", &when);
+}
+
+#[test]
+fn what_has_the_focus_is_in_sight_at_1366_by_700() {
+    check_a_wide_low_pane(vec2(1366.0, 700.0), false);
+}
+
+#[test]
+fn what_has_the_focus_is_in_sight_at_1097_by_617() {
+    check_a_wide_low_pane(vec2(1097.0, 617.0), false);
+}
+
+#[test]
+fn what_has_the_focus_is_in_sight_above_an_input() {
+    for size in [vec2(1600.0, 580.0), vec2(1366.0, 640.0)] {
+        check_a_wide_low_pane(size, true);
+    }
+}
+
 #[test]
 fn keys_on_a_long_prompt_reach_nothing_else() {
     let mut rig = open_with(&long_prompt());
