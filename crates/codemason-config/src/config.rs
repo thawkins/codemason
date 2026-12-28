@@ -2002,6 +2002,25 @@ impl Config {
         Self::load_cached_in(directory.to_path_buf(), directory, xdg)
     }
 
+    /// The configuration that a reload applies: the `--config` file alone when
+    /// the process was started with one, as at startup, otherwise
+    /// [`Config::load_for`] `directory`.
+    ///
+    /// # Arguments
+    ///
+    /// * `directory` - the session's working directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a config file cannot be read or contains invalid
+    /// JSON.
+    pub fn reload_for(directory: &Path) -> anyhow::Result<Self> {
+        match Self::config_write_target() {
+            Some(file) => Self::load_file(&file),
+            None => Self::load_for(directory),
+        }
+    }
+
     /// The M-025 cached load for one directory.
     ///
     /// `key` identifies the cache entry (the directory the config is for);

@@ -326,6 +326,8 @@ The GUI exposes interactive management of the allowlist/denylist via `/bash`:
 
 Each `add`/`remove` accepts an optional `--global` flag to target the global config
 (`~/.config/codemason/codemason.json`) instead of the project config (`.codemason/codemason.json`).
+Started with `--config <file>`, `--global` targets that file, and `/reload` reads only that file:
+an entry added without `--global` is gone after the next `/reload` or restart.
 Changes persist to disk immediately and update the in-memory snapshot used by the tool.
 
 ---

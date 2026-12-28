@@ -744,6 +744,17 @@ fn is_help_args(args: &str) -> bool {
     matches!(args.trim(), "help" | "--help" | "-h")
 }
 
+/// The file that `/bash` and `/dirs` change, as their replies name it.
+fn list_config_file(is_global: bool) -> String {
+    if !is_global {
+        return ".codemason/codemason.json".to_string();
+    }
+    codemason_config::Config::config_write_target().map_or_else(
+        || "~/.config/codemason/codemason.json".to_string(),
+        |file| file.display().to_string(),
+    )
+}
+
 /// Build the `/mcp` display list from the merged MCP server set.
 ///
 /// The merged set is the `codemason.json` `mcp` section plus every server
@@ -5602,7 +5613,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
 
         // -- reload config --------------------------------------------------
         if do_config {
-            match codemason_agent::Config::load_for(&self.cwd_path) {
+            match codemason_agent::Config::reload_for(&self.cwd_path) {
                 Ok(cfg) => {
                     // Refresh cached provider and model selections
                     self.configured_provider = Self::detect_provider(&self.storage);
@@ -5632,7 +5643,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
 
         // -- reload mcp -----------------------------------------------------
         if do_mcp {
-            match codemason_agent::Config::load_for(&self.cwd_path) {
+            match codemason_agent::Config::reload_for(&self.cwd_path) {
                 Ok(cfg) => {
                     // Rebuild the display list from the merged server set
                     // (`codemason.json` + plugin-contributed), preserving the
@@ -6525,11 +6536,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                     codemason_agent::bash_lists::Scope::Project
                 };
                 let scope_label = if is_global { "global" } else { "project" };
-                let config_file = if is_global {
-                    "~/.config/codemason/codemason.json"
-                } else {
-                    ".codemason/codemason.json"
-                };
+                let config_file = list_config_file(is_global);
 
                 match (sub, list_type) {
                     ("add", "allow") => {
@@ -6815,11 +6822,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
             codemason_agent::dir_lists::Scope::Project
         };
         let scope_label = if is_global { "global" } else { "project" };
-        let config_file = if is_global {
-            "~/.config/codemason/codemason.json"
-        } else {
-            ".codemason/codemason.json"
-        };
+        let config_file = list_config_file(is_global);
 
         match (sub, list_type) {
             ("add", "allow") => match codemason_agent::dir_lists::add_allowlist(pattern, scope) {

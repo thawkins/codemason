@@ -29,7 +29,8 @@ Notes:
 - `--help` and `-h` also print the help page.
 - The `--global` flag may trail the entry; it is trimmed off the entry text and
   redirects the write from the project config (`.codemason/codemason.json`) to the
-  user config (`~/.config/codemason/codemason.json`).
+  user config (`~/.config/codemason/codemason.json`), or to the `--config` file
+  when codemason was started with one.
 - An empty `<entry>` prints the usage line instead of storing an empty record.
 
 ## Options / Subcommands

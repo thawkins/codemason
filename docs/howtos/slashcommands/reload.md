@@ -138,6 +138,8 @@ Output: the help table listing the `all|config|mcp|skills|agents` forms.
 - Unconditionally after any `/reload` invocation, the bash lists
   (`codemason_agent::bash_lists::load_from_config()`) and directory lists
   (`codemason_agent::dir_lists::load_from_config()`) are refreshed from config.
+- Started with `--config <file>`, codemason reloads that file and not the normal
+  config files.
 
 ## Related
 

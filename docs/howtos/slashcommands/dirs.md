@@ -29,7 +29,8 @@ Notes:
 
 - `--help`, `-h`, and the empty form also print the help page.
 - `--global` may trail the pattern; it is trimmed off the pattern text and
-  redirects the write to `~/.config/codemason/codemason.json`.
+  redirects the write to `~/.config/codemason/codemason.json`, or to the
+  `--config` file when codemason was started with one.
 - Pattern matching uses glob syntax: `*` matches any characters except `/`,
   `**` matches any characters including `/`, `?` matches a single character,
   and `[abc]` matches one character from the set.

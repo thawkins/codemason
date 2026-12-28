@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 pub enum Scope {
     /// Write to `./.codemason/codemason.json` (project-level config).
     Project,
-    /// Write to `~/.config/codemason/codemason.json` (global config).
+    /// Write to `~/.config/codemason/codemason.json` (global config), or to the
+    /// `--config` file when the process was started with one.
     Global,
 }
 
@@ -29,7 +30,8 @@ impl Scope {
     pub fn config_path(self) -> Result<PathBuf> {
         match self {
             Self::Project => Ok(PathBuf::from(".codemason").join("codemason.json")),
-            Self::Global => crate::Config::global_config_path()
+            Self::Global => crate::Config::config_write_target()
+                .or_else(crate::Config::global_config_path)
                 .context("Cannot determine global config directory"),
         }
     }

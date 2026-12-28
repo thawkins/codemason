@@ -8231,7 +8231,8 @@ the engine once its port is bound, because a claimed time is used up even if the
 process then ends. The app also keeps the jobs of its start-up config when it was
 started with `--config <file>`. For both, only the jobs come from that file;
 the agents, the model and the `backends` entries of a run come from the normal config
-files. The shell command builds an engine that never ticks.
+files, and the folders it may use (`dirs`) from the `--config` file. The shell command
+builds an engine that never ticks.
 
 A tick runs every `scheduler_tick_secs`. It closes interrupted runs, then claims and
 starts each due job. While there are no jobs of either kind, a tick only reads the

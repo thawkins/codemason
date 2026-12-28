@@ -46,6 +46,9 @@
   now also hold outside the app: in shell commands such as `cdmn workflow run`, and in the
   server. Only the app loaded them, so a command on your deny list still ran there. With
   `--config`, the app starts with the lists of that file and no longer with your user config's.
+- Started with `--config <file>`, the app takes the permitted folders from that file.
+  `/reload` and the `Dirs` dialog read it again and no longer your user config, so a folder
+  you add there works at once. `/bash` and `/dirs` with `--global` save to it.
 - `docs/howtos/permissions.md` showed permission rules that had no effect: the key in
   `codemason.json` is `permission`, not `permissions`; a `bash` pattern matches the program
   name only (`git`, not `git status*`); and a general `**` rule goes before the specific ones.

@@ -41,7 +41,7 @@ fn global() -> &'static RwLock<BashLists> {
 /// For a reload (e.g. `/reload`): it replaces the in-memory state. At startup
 /// [`crate::sync_runtime_flags`] sets the lists.
 pub fn load_from_config() {
-    match crate::config::Config::load() {
+    match crate::config::Config::reload_for(std::path::Path::new(".")) {
         Ok(cfg) => sync_from_config(&cfg),
         Err(e) => {
             tracing::warn!("bash_lists: failed to load config: {e}");

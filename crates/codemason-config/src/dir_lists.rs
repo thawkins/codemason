@@ -205,7 +205,7 @@ pub fn builtin_only_dir_lists() -> DirLists {
 /// For a reload (e.g. `/reload`): it replaces the in-memory state. At startup
 /// [`crate::sync_runtime_flags`] sets the lists.
 pub fn load_from_config() {
-    match crate::config::Config::load() {
+    match crate::config::Config::reload_for(std::path::Path::new(".")) {
         Ok(cfg) => sync_from_config(&cfg),
         Err(e) => {
             // H-3 (ANTIPAT): a config load failure must NOT silently disable the

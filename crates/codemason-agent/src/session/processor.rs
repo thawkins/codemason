@@ -1056,6 +1056,26 @@ fn fallback_global_config() -> codemason_config::Config {
     }
 }
 
+/// `config` with the `dirs` section of the `--config` file, if the process was
+/// started with one: the folders it permits, and not those of the user config.
+/// A file that cannot be read permits none.
+fn with_dirs_in_force(mut config: codemason_config::Config) -> codemason_config::Config {
+    let Some(file) = codemason_config::Config::config_write_target() else {
+        return config;
+    };
+    config.dirs = match codemason_config::Config::load_file(&file) {
+        Ok(explicit) => {
+            config_loaded(&file);
+            explicit.dirs
+        }
+        Err(e) => {
+            config_broken(&file, &e, "the --config file cannot be loaded");
+            codemason_config::Config::default().dirs
+        }
+    };
+    config
+}
+
 /// Names the config of the folder the process was launched in, in the log.
 const LAUNCH_CONFIG: &str = "launch folder";
 
@@ -2667,6 +2687,7 @@ impl SessionProcessor {
                 (fallback_global_config(), Some(format!("{e:#}")))
             }
         };
+        let cfg = with_dirs_in_force(cfg);
         // Record every candidate config path, including the ones that did not
         // exist: `cfg.config_paths` only lists files that were loaded, so a file
         // created later (by another process or an editor) would otherwise never
@@ -2677,6 +2698,7 @@ impl SessionProcessor {
         {
             watched_paths.push(global);
         }
+        watched_paths.extend(codemason_config::Config::config_write_target());
         if let Ok(cwd) = std::env::current_dir() {
             let project = cwd.join(".codemason").join("codemason.json");
             let project = std::path::absolute(&project).unwrap_or(project);
@@ -3127,11 +3149,11 @@ impl SessionProcessor {
         match codemason_config::Config::load_for(directory) {
             Ok(cfg) => {
                 config_loaded(directory);
-                Arc::new(cfg)
+                Arc::new(with_dirs_in_force(cfg))
             }
             Err(e) => {
                 config_broken(directory, &e, CONFIG_LOAD_FAILED);
-                Arc::new(fallback_global_config())
+                Arc::new(with_dirs_in_force(fallback_global_config()))
             }
         }
     }
