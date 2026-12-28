@@ -9,13 +9,14 @@
 // The fixture owns the lock guard, so its futures stay on the test thread.
 #![allow(clippy::future_not_send)]
 
-use codemason_agent::event::Event;
 use std::time::{Duration, Instant};
 
+use codemason_agent::event::{Event, FinishReason};
 use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::Answer;
 use codemason_app_core::session_map::{Filters, Snapshot, Waiting, Work};
 use codemason_app_core::sessions_sidebar_state::refresh_if_dirty;
+use codemason_app_core::workflow_pane::WorkflowPaneAction;
 use codemason_storage::{NewWorkflowRun, WorkflowRunRow, WorkflowStepRow, WorkflowStepStatus};
 use serde_json::json;
 
@@ -300,6 +301,76 @@ async fn a_refused_or_cancelled_run_waits_no_more() {
         assert_eq!(f.app.session_map.needs_you(), 0, "{command}");
         assert_eq!(updated(&mut f.app).waiting, [], "{command}");
     }
+}
+
+/// A decision made here on a run of another process. No event of it comes, and the map
+/// is not read, so the title has to follow by itself.
+#[tokio::test]
+async fn the_title_follows_a_decision_for_another_process() {
+    for in_pane in [false, true] {
+        let mut f = Fixture::new();
+        let run = f.start_and_park(&approvals(&["accept"])).await;
+        let now = chrono::Utc::now().timestamp_millis();
+        let claimed = f.app.storage.claim_workflow_run(&run, "other", now, 0);
+        assert!(claimed.expect("claim").is_some());
+        f.app.sidebar.dirty = false;
+        tick(&mut f.app).await;
+        assert_eq!(f.app.session_map.needs_you(), 1, "in the pane: {in_pane}");
+        if in_pane {
+            f.app.open_workflow_pane(Some(run.clone()));
+            f.finish_reads().await;
+            let accept = WorkflowPaneAction::Approve {
+                step: "accept".to_string(),
+                attempt: 1,
+                note: String::new(),
+            };
+            f.app.request_workflow_action(accept);
+            assert!(f.app.workflow_action_running());
+            f.finish(None).await;
+        } else {
+            f.run(&format!("/workflow approve {run} accept")).await;
+        }
+        f.app.count_changed_waits();
+        assert_eq!(f.app.session_map.needs_you(), 0, "in the pane: {in_pane}");
+    }
+}
+
+/// A session whose last turn failed is shown whatever else it is, and says so.
+#[tokio::test]
+async fn a_failed_session_is_shown_while_a_run_of_it_waits() {
+    let mut f = Fixture::new();
+    let none = Filters {
+        working: false,
+        needs_you: false,
+        waits_for_autofix: false,
+        open_requests: false,
+        idle: false,
+    };
+    stored_run(&f.app, "run", Some(SESSION), Duration::from_secs(60));
+    f.app.sidebar.dirty = true;
+    assert_eq!(fresh(&mut f.app, none).projects.len(), 0);
+    for event in [
+        Event::MessageStart {
+            session_id: SESSION.to_string(),
+            message_id: "m".to_string(),
+        },
+        Event::TurnFailed {
+            session_id: SESSION.to_string(),
+            message_id: "m".to_string(),
+        },
+        Event::MessageEnd {
+            session_id: SESSION.to_string(),
+            message_id: "m".to_string(),
+            reason: FinishReason::Stop,
+        },
+    ] {
+        f.app.handle_event(event).await;
+    }
+    let map = fresh(&mut f.app, none);
+    assert_eq!(map.projects.len(), 1, "it is shown");
+    let card = session(&map, SESSION);
+    assert_eq!(card.work, Work::NeedsApproval);
+    assert!(card.turn_failed);
 }
 
 /// Every wait of one session is reached, the longest first.

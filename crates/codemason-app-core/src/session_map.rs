@@ -145,6 +145,9 @@ pub struct MapSession {
     pub branch: Option<String>,
     /// What it is doing.
     pub work: Work,
+    /// Whether its last turn failed, also when `work` says that it waits for the
+    /// person. Such a session is shown whatever the filters.
+    pub turn_failed: bool,
     /// Since when, for a session that is open in this process.
     pub since: Option<Instant>,
     /// The session it was forked from, when that one is shown too.
@@ -633,7 +636,7 @@ fn build(app: &App, filters: Filters) -> Snapshot {
             counts.waits_for_autofix += usize::from(groups.waits_for_autofix);
             counts.idle += usize::from(groups.idle);
             add_waits(app, &mut waiting, waits);
-            if session.work == Work::Failed || groups.any_of(filters) {
+            if session.turn_failed || groups.any_of(filters) {
                 sessions.push(session);
             }
         }
@@ -847,6 +850,7 @@ fn map_session(app: &App, id: &str, title: &str) -> MapSession {
         title: display_title(id, title),
         branch: checkout.and_then(|c| c.branch.clone()),
         work: session_work(app, id),
+        turn_failed: view_of(app, id).is_some_and(SessionView::last_turn_failed),
         since: app.work_since(id),
         forked_from: app.sidebar.session_forks.get(id).cloned(),
         loop_run: loop_run(app, id).cloned(),

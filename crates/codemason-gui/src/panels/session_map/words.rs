@@ -81,19 +81,12 @@ pub fn session_state(session: &MapSession, now: Instant) -> State {
             };
             State::new(words, Icon::Autofix, MapTone::Working)
         }
-        Work::NeedsPermission => needs_you("permission"),
-        Work::NeedsAnswer => needs_you("question"),
-        Work::NeedsPlan => needs_you("plan"),
         Work::NeedsApproval => needs_you(&approval(session.approvals.len())),
-        Work::LoopEnded => needs_you("loop finished"),
-        Work::SpecEnded => {
-            let stopped = (session.spec_run.as_ref()).is_some_and(|s| stop_reason(s).is_some());
-            needs_you(if stopped {
-                "spec stopped"
-            } else {
-                "spec finished"
-            })
-        }
+        Work::NeedsPermission
+        | Work::NeedsAnswer
+        | Work::NeedsPlan
+        | Work::LoopEnded
+        | Work::SpecEnded => needs_you(need(session).unwrap_or_default()),
         Work::WaitsForAutofix => {
             let words = match session.requests.first() {
                 Some((_, _, number)) => format!("waits for Auto-fix on #{number}"),
@@ -129,10 +122,81 @@ pub fn session_state(session: &MapSession, now: Instant) -> State {
         let own = since.filter(|_| is_waiting);
         since = Some(own.map_or(longest.since, |own| own.min(longest.since)));
     }
+    if session.turn_failed && state.tone == MapTone::Waiting {
+        state.words = format!("failed, {}", state.words);
+    }
     if let Some(age) = since.and_then(|since| age(now.saturating_duration_since(since))) {
         state.words = format!("{}, {age}", state.words);
     }
     state
+}
+
+/// The state of a session that waits for the person, for a card where the words of
+/// [`session_state`] have no room, as when it waits for two things. It leaves out for how
+/// long, and what the card of a run says already.
+///
+/// # Arguments
+///
+/// * `session` - the session.
+///
+/// # Returns
+///
+/// `None` for a session whose words are short whatever it does.
+#[must_use]
+pub fn short_state(session: &MapSession) -> Option<String> {
+    if session.approvals.is_empty() && !session.turn_failed {
+        return None;
+    }
+    let approvals = (!session.approvals.is_empty()).then(|| approval(session.approvals.len()));
+    let own = need(session).map(ToString::to_string);
+    let needs: Vec<String> = own.into_iter().chain(approvals).collect();
+    let does = match session.work {
+        _ if needs.is_empty() => return None,
+        _ if session.turn_failed => "failed, ",
+        Work::Working => "working, ",
+        Work::Paused => "paused, ",
+        Work::NeedsPermission
+        | Work::NeedsAnswer
+        | Work::NeedsPlan
+        | Work::NeedsApproval
+        | Work::LoopEnded
+        | Work::SpecEnded
+        | Work::WaitsForAutofix
+        | Work::Unread
+        | Work::Failed
+        | Work::Idle
+        | Work::Blocked
+        | Work::Done => "",
+    };
+    Some(format!("{does}needs: {}", needs.join(", ")))
+}
+
+/// What `session` itself needs from the person, but for the approvals of its workflow
+/// runs.
+fn need(session: &MapSession) -> Option<&'static str> {
+    match session.work {
+        Work::NeedsPermission => Some("permission"),
+        Work::NeedsAnswer => Some("question"),
+        Work::NeedsPlan => Some("plan"),
+        Work::LoopEnded => Some("loop finished"),
+        Work::SpecEnded => {
+            let spec = session.spec_run.as_ref();
+            Some(if spec.is_some_and(|spec| stop_reason(spec).is_some()) {
+                "spec stopped"
+            } else {
+                "spec finished"
+            })
+        }
+        Work::Working
+        | Work::NeedsApproval
+        | Work::WaitsForAutofix
+        | Work::Unread
+        | Work::Failed
+        | Work::Idle
+        | Work::Paused
+        | Work::Blocked
+        | Work::Done => None,
+    }
 }
 
 /// What `count` runs of a session wait for.

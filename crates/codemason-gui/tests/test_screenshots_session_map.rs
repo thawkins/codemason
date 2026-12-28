@@ -40,6 +40,7 @@ fn session(id: &str, title: &str, branch: &str, work: Work, minutes: u64) -> Map
         title: title.to_string(),
         branch: Some(branch.to_string()),
         work,
+        turn_failed: work == Work::Failed,
         since: ago(minutes),
         forked_from: None,
         loop_run: None,

@@ -298,6 +298,8 @@ impl App {
                 ) {
                     self.forget_workflow_run(&report.run.run_session_id);
                 }
+                // Nor do they tell the session map, which has the run as waiting.
+                self.read_waiting_runs();
                 (
                     format!(
                         "{done} {step}. The decision is stored for the process that runs \

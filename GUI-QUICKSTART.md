@@ -1810,7 +1810,9 @@ you look at something else.
   a command of a workflow asks for permission, that session needs you; while the command
   runs, the session is working.
 - **Workflow approvals.** When a workflow run waits for your approval, the card of its
-  session says `needs you: approval`, also after a restart.
+  session says `needs you: approval`, also after a restart. If its last turn failed, it says
+  `failed` too. A card without room for all of it uses fewer words, such as
+  `needs: permission, approval`.
 - **Jobs** made with `/scheduled` have a card for their session. It works while the job runs,
   also when you have not opened the session.
 - **Look around:** drag to move the map, zoom with `Ctrl` | `Cmd` and the wheel, and press `Fit` to

@@ -220,6 +220,8 @@ impl App {
         let selected = self.workflow_pane.selected_run.as_deref() == Some(&*action.run_id);
         let text = match result {
             Ok((text, result)) => {
+                // No event tells of a decision for a runner in another process.
+                self.read_waiting_runs();
                 match result {
                     ActionResult::Done => {}
                     // Its last event is handled, so nothing would remove the link.

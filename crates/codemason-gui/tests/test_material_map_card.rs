@@ -44,6 +44,7 @@ fn card(title: &str, tone: MapTone) -> MapCard<'_> {
         title,
         detail: "feat/x",
         state: "a state",
+        short_state: None,
         icon: Icon::Warning,
         tone,
         is_small: false,
@@ -59,7 +60,8 @@ fn texts(harness: &Harness<'_>) -> Vec<(String, Color32, Rect)> {
     let shapes = harness.output().shapes.iter();
     let texts = shapes.filter_map(|clipped| match &clipped.shape {
         egui::Shape::Text(text) => Some((
-            text.galley.text().to_owned(),
+            // `Galley::text` also has what is cut off.
+            text.galley.rows.iter().map(|row| row.text()).collect(),
             text.galley.job.sections[0].format.color,
             text.galley.rect.translate(text.pos.to_vec2()),
         )),
@@ -222,7 +224,6 @@ fn test_material_map_card_long_text_stays_inside() {
     }
 }
 
-/// The state is what the button is about.
 /// Both fit over the edge of a card, each with an id of its own: the second one stays
 /// the same control when the first goes and it takes its place.
 #[test]
@@ -234,6 +235,7 @@ fn test_material_map_card_has_room_for_two_buttons() {
     let mut harness = support_material::builder().build_ui(move |ui| {
         let card = MapCard {
             state: "needs you: permission, approval, 12 min",
+            short_state: Some("needs: permission, approval"),
             action: is_asking.get().then_some("Answer"),
             other_action: Some("Open workflow"),
             ..card("Fix it", MapTone::Waiting)
@@ -251,7 +253,8 @@ fn test_material_map_card_has_room_for_two_buttons() {
     assert!(workflow.left() >= card.left() && answer.right() < card.right());
     let texts = texts(&harness);
     let state = texts.iter().find(|(text, ..)| text.starts_with("needs"));
-    let (_, _, at) = state.expect("the state");
+    let (text, _, at) = state.expect("the state");
+    assert_eq!(text, "needs: permission, approval");
     assert!(at.bottom() <= workflow.top(), "{at:?}");
 
     asks.set(false);
@@ -266,6 +269,7 @@ fn test_material_map_card_has_room_for_two_buttons() {
     assert!(first.1.is_some() && first.1 == last.1, "{first:?} {last:?}");
 }
 
+/// The state is what the button is about.
 #[test]
 fn test_material_map_card_button_cuts_no_state_short() {
     let palette = support_material::palette();

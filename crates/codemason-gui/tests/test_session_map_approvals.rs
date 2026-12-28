@@ -7,6 +7,8 @@
 mod rig;
 #[path = "support/mod.rs"]
 mod support;
+#[path = "support_material.rs"]
+mod support_material;
 
 use std::time::{Duration, Instant};
 
@@ -16,9 +18,10 @@ use codemason_app_core::app::workflow_editor::Answer;
 use codemason_app_core::session_map::{MapApproval, MapSession, Work};
 use codemason_app_core::workflow_pane::WorkflowSide;
 use codemason_gui::dock::PaneId;
-use codemason_gui::material::map_card::MapTone;
+use codemason_gui::material::map_card::{MapCard, MapTone, map_card};
 use codemason_gui::panel_windows::{WindowKey, viewport_id};
-use codemason_gui::panels::session_map::words::session_state;
+use codemason_gui::panels::session_map::layout::SESSION_CARD;
+use codemason_gui::panels::session_map::words::{session_state, short_state};
 use codemason_gui::panels::workflow::APPROVE;
 use craft_ui::docking::PanelState;
 use egui::accesskit::Role;
@@ -335,4 +338,96 @@ fn a_card_says_that_a_run_waits() {
     }
     let state = session_state(&card(Idle, None, &[]), now);
     assert_eq!((&*state.words, state.tone), ("idle", MapTone::Resting));
+}
+
+/// Every state that waits for the person can be read to its end on a card. What has no
+/// room is said in fewer words, not cut off.
+#[test]
+fn a_card_has_room_for_all_that_a_session_waits_for() {
+    use Work::{LoopEnded, NeedsAnswer, NeedsApproval, NeedsPermission, NeedsPlan, Paused};
+    use Work::{SpecEnded, Working};
+    let now = Instant::now() + Duration::from_secs(7200);
+    let since = now - Duration::from_secs(59 * 60);
+    let mut cards = Vec::new();
+    for work in [
+        NeedsPermission,
+        NeedsAnswer,
+        NeedsPlan,
+        NeedsApproval,
+        LoopEnded,
+        SpecEnded,
+        Working,
+        Paused,
+    ] {
+        for turn_failed in [false, true] {
+            // A session that works has no failed turn, and one whose run has ended says
+            // that only when no approval waits.
+            let is_busy = matches!(work, Working | Paused);
+            let most = if matches!(work, LoopEnded | SpecEnded) {
+                0
+            } else {
+                2
+            };
+            let least = usize::from(is_busy || work == NeedsApproval);
+            for runs in (least..=most).filter(|_| !(is_busy && turn_failed)) {
+                let approval = |run: usize| MapApproval {
+                    run_id: format!("run-{run}"),
+                    since,
+                };
+                cards.push(MapSession {
+                    turn_failed,
+                    since: Some(since),
+                    approvals: (0..runs).map(approval).collect(),
+                    ..session("a", work)
+                });
+            }
+        }
+    }
+    for card in cards {
+        let case = format!("{card:?}");
+        let state = session_state(&card, now);
+        assert_eq!(state.tone, MapTone::Waiting, "{case}");
+        assert_eq!(state.words.contains("failed"), card.turn_failed, "{case}");
+        assert!(state.words.ends_with(", 59 min"), "{case}: {}", state.words);
+        let short = short_state(&card);
+        let (words, fewer) = (state.words.clone(), short.clone());
+        let harness = support_material::builder().build_ui(move |ui| {
+            let palette = support_material::palette();
+            let card = MapCard {
+                title: "a",
+                detail: "",
+                state: &words,
+                short_state: fewer.as_deref(),
+                icon: state.icon,
+                tone: state.tone,
+                is_small: false,
+                is_round: false,
+                is_pressable: true,
+                action: None,
+                other_action: None,
+            };
+            let place = egui::Rect::from_min_size(egui::pos2(40.0, 30.0), SESSION_CARD);
+            map_card(ui, &palette, place, &card, 0.0);
+        });
+        let shapes = harness.output().shapes.iter();
+        let lines: Vec<String> = shapes
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => {
+                    Some(text.galley.rows.iter().map(|row| row.text()).collect())
+                }
+                _ => None,
+            })
+            .collect();
+        let is_whole = |line: &String| *line == state.words || Some(line) == short.as_ref();
+        assert!(lines.iter().any(is_whole), "{case}: {lines:?}");
+        if let Some(short) = short {
+            assert_eq!(
+                short.contains("failed"),
+                card.turn_failed,
+                "{case}: {short}"
+            );
+            let says_approval = short.contains("approval");
+            assert_eq!(says_approval, !card.approvals.is_empty(), "{case}: {short}");
+        }
+    }
 }

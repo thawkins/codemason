@@ -127,6 +127,9 @@ pub struct MapCard<'a> {
     pub detail: &'a str,
     /// The state in words.
     pub state: &'a str,
+    /// What is drawn in place of `state` where that has no room. A small card has
+    /// none.
+    pub short_state: Option<&'a str>,
     /// The icon of the state.
     pub icon: Icon,
     /// The colour family of the state.
@@ -320,7 +323,11 @@ fn paint(
                 muted,
             ));
         }
-        lines.push((elided_galley(ui, card.state, small, ink, width), ink));
+        let mut state = elided_galley(ui, card.state, small.clone(), ink, width);
+        if let Some(short) = card.short_state.filter(|_| state.elided) {
+            state = elided_galley(ui, short, small, ink, width);
+        }
+        lines.push((state, ink));
         paint_lines(ui, pos2(left, rect.center().y), button, lines);
     }
     paint_focus_ring(ui, response, corner, palette);

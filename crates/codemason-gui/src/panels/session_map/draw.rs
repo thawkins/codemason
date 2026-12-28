@@ -443,7 +443,9 @@ impl Content<'_> {
     ) {
         let id = CardId::Session(session.id.clone());
         if let Some(place) = places.get(&id) {
-            let State { words, icon, tone } = words::session_state(session, self.moment.now);
+            let state = words::session_state(session, self.moment.now);
+            let State { words, icon, tone } = state;
+            let short = words::short_state(session);
             let rect = self.at(&id, *place);
             let pulse = self.pulse(ui, rect, tone, true);
             let palette = self.palette;
@@ -455,6 +457,7 @@ impl Content<'_> {
                     title: &session.title,
                     detail: session.branch.as_deref().unwrap_or_default(),
                     state: &words,
+                    short_state: short.as_deref(),
                     icon,
                     tone,
                     is_small: false,
@@ -584,6 +587,7 @@ impl Content<'_> {
                 title: &agent.name,
                 detail: "",
                 state: &words,
+                short_state: None,
                 icon,
                 tone,
                 is_small: true,
@@ -622,6 +626,7 @@ impl Content<'_> {
                 title: &title,
                 detail: &request.detail,
                 state: &words,
+                short_state: None,
                 icon,
                 tone,
                 is_small: false,

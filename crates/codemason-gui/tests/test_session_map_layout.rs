@@ -21,6 +21,7 @@ fn session(id: &str) -> MapSession {
         title: id.to_string(),
         branch: None,
         work: Work::Idle,
+        turn_failed: false,
         since: None,
         forked_from: None,
         loop_run: None,

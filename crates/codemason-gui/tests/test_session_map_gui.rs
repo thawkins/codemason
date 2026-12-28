@@ -117,6 +117,7 @@ pub fn session(id: &str, work: Work) -> MapSession {
         title: id.to_string(),
         branch: Some(format!("feat/{id}")),
         work,
+        turn_failed: work == Work::Failed,
         since: None,
         forked_from: None,
         loop_run: None,
