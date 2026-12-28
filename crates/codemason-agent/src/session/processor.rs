@@ -28,7 +28,7 @@ use uuid::Uuid;
 use crate::agent::AgentInfo;
 use crate::cost::{UsageRecord, compute_run_cost, merged_prices};
 use crate::error::classify_message;
-use crate::event::{Event, EventBus, FinishReason};
+use crate::event::{CutOff, Event, EventBus, FinishReason};
 use crate::llm::{ChatContent, ChatMessage, ContentPart, ToolDefinition};
 use crate::message::{Message, MessagePart, Role, ToolCallState, ToolCallStatus};
 use crate::permission::PermissionChecker;
@@ -1076,6 +1076,18 @@ fn with_dirs_in_force(mut config: codemason_config::Config) -> codemason_config:
     config
 }
 
+/// The end to record of a turn that ended with `reason`, where `cut_off` cut it
+/// off and `reason` may not say so.
+fn recorded_end(reason: &FinishReason, cut_off: Option<CutOff>) -> FinishReason {
+    match cut_off {
+        None => reason.clone(),
+        Some(_) if *reason == FinishReason::Cancelled => reason.clone(),
+        Some(CutOff::StepLimit | CutOff::ReplyLength) => FinishReason::Truncation,
+        Some(CutOff::ContextWindow) => FinishReason::ContextWindow,
+        Some(CutOff::Blocked) => FinishReason::ContentFilter,
+    }
+}
+
 /// Names the config of the folder the process was launched in, in the log.
 const LAUNCH_CONFIG: &str = "launch folder";
 
@@ -1271,6 +1283,34 @@ impl SessionProcessor {
         });
     }
 
+    /// Fills in what `spec` leaves unset from the `loop` section of the config:
+    /// a `None` budget means "the config default applies" (T-002 semantics).
+    ///
+    /// # Arguments
+    ///
+    /// * `spec` - what a loop is to be started with.
+    ///
+    /// # Returns
+    ///
+    /// The spec with the budgets the loop runs under.
+    #[must_use]
+    pub fn with_loop_defaults(&self, mut spec: LoopSpec) -> LoopSpec {
+        let loop_defaults = self.load_config_cached().r#loop.clone();
+        if spec.max_steps.is_none() {
+            spec.max_steps = Some(loop_defaults.max_steps);
+        }
+        if spec.cost_limit.is_none() {
+            spec.cost_limit = loop_defaults.cost_limit;
+        }
+        // Checkpoint-prompt timeout: a `None` spec value resolves to the
+        // config default so `active_loop_specs` always holds the effective
+        // value (the permission layer reads it from the spec).
+        if spec.checkpoint_timeout_secs.is_none() {
+            spec.checkpoint_timeout_secs = Some(loop_defaults.checkpoint_timeout_secs);
+        }
+        spec
+    }
+
     /// Start a goal-driven loop run for `session_id` (spec `agentloop`).
     ///
     ///
@@ -1287,23 +1327,10 @@ impl SessionProcessor {
     /// exactly as before.
     ///
     /// [`LoopTracker`]: crate::session::loop_state::LoopTracker
-    pub async fn start_loop(&self, session_id: &str, mut spec: LoopSpec) {
-        // T-003 (FR-013, FR-014): a `None` budget in the spec means "the
-        // config default applies" (T-002 semantics); resolve it here so
-        // the tracker's budget_breach gates are always armed.
-        let loop_defaults = self.load_config_cached().r#loop.clone();
-        if spec.max_steps.is_none() {
-            spec.max_steps = Some(loop_defaults.max_steps);
-        }
-        if spec.cost_limit.is_none() {
-            spec.cost_limit = loop_defaults.cost_limit;
-        }
-        // Checkpoint-prompt timeout: a `None` spec value resolves to the
-        // config default so `active_loop_specs` always holds the effective
-        // value (the permission layer reads it from the spec).
-        if spec.checkpoint_timeout_secs.is_none() {
-            spec.checkpoint_timeout_secs = Some(loop_defaults.checkpoint_timeout_secs);
-        }
+    pub async fn start_loop(&self, session_id: &str, spec: LoopSpec) {
+        // T-003 (FR-013, FR-014): resolved here so the tracker's
+        // budget_breach gates are always armed.
+        let spec = self.with_loop_defaults(spec);
         let tracker = crate::session::loop_state::LoopTracker::new(&spec);
         // T-012 (FR-018): record the workspace's git state when the session
         // directory sits inside a repository; when it does not, warn that
@@ -1682,10 +1709,6 @@ impl SessionProcessor {
     /// the raw local estimate - which charges every tool definition - against
     /// the compaction threshold.
     ///
-    /// Passing `0` for `tokens` records "the provider has reported nothing that
-    /// describes the current history", which is what a compaction that replaced
-    /// the history leaves behind.
-    ///
     /// # Arguments
     ///
     /// * `session_id` - the session the report belongs to.
@@ -1710,6 +1733,21 @@ impl SessionProcessor {
                 "session state cache lock poisoned; input-token figure not persisted"
             );
         }
+    }
+
+    /// Record that a compaction replaced the history of `session_id`
+    /// ([`crate::session::cache::SessionState::note_compaction`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the compacted session.
+    /// * `history_tokens` - estimate of the compacted conversation.
+    pub(crate) fn note_compaction(&self, session_id: &str, history_tokens: usize) {
+        self.session_manager
+            .session_state_cache(session_id)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .note_compaction(history_tokens);
     }
 
     /// Write a mutated loop tracker back to `active_loops` so budget gates
@@ -3676,7 +3714,9 @@ impl SessionProcessor {
             turn_snapshot_taken: false,
             cumulative_model_wait_ms: 0,
             compaction_attempted_this_turn: false,
+            full_window_compacted: false,
             last_finish_reason: None,
+            step_limit_reached: false,
             // P-17: reuse the per-step ContentPart buffers across loop iterations
             // to avoid reallocating two `Vec<ContentPart>`s on every step. They
             // are emptied via `std::mem::take` when pushed into `chat_messages`,
@@ -3737,6 +3777,7 @@ impl SessionProcessor {
         // request really is over the window and the tools survive on a turn
         // compaction brings back under it.
         self.fit_tools_for_step(env, state).await;
+        self.note_request(env, state);
         // After the fit, so `ToolsSent` advertises the surface this step sends.
         self.publish_tools_sent(env, state, step);
 
@@ -3810,6 +3851,14 @@ impl SessionProcessor {
                 &env.turn.working_dir,
                 step,
             );
+        }
+        // The next request holds this reply and the results of its tools, so
+        // it does not fit into a window that this reply has filled.
+        if !self.has_room_to_continue(env, state).await {
+            // The tokens of this step are in the loop's tally already.
+            self.end_loop_cut_off(env, CutOff::ContextWindow, (0, 0))
+                .await;
+            return std::ops::ControlFlow::Break(StepExit::Break);
         }
         std::ops::ControlFlow::Continue(())
     }
@@ -3942,6 +3991,8 @@ impl SessionProcessor {
                 session_id: session_id.to_string(),
                 error: format!("Reached maximum steps ({max_steps})"),
             });
+            self.publish_turn_cut_off(session_id, &env.assistant_msg_id, CutOff::StepLimit);
+            state.step_limit_reached = true;
             return std::ops::ControlFlow::Break(StepExit::Break);
         }
 
@@ -4056,64 +4107,203 @@ impl SessionProcessor {
                     "pre-send compaction trigger fired"
                 );
             }
-            if decision.should_compact {
+            let session_state = self.session_manager.session_state_cache(session_id);
+            let held = {
+                let mut session_state = session_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                session_state.assume_fixed_tokens(
+                    state
+                        .token_tracker
+                        .fixed_tokens(Some(state.system_prompt.as_ref())),
+                );
+                session_state.holds_compaction(
+                    &turn.session_config.compaction,
+                    context_window,
+                    current_tokens,
+                )
+            };
+            if decision.should_compact && !held {
                 // Summarise the stored history, replace it in storage
                 // with the compaction message plus the verbatim recent
                 // tail, and send that from this step on.
-                state.compaction_attempted_this_turn = true;
-                if let Some(outcome) = self
-                    .run_pre_send_compaction(
-                        session_id,
-                        turn,
-                        &state.chat_messages,
-                        context_window,
-                        &env.assistant_msg_id,
-                    )
-                    .await
+                if let Err(e) = self.compact_history(env, state, decision.threshold).await
+                    && e.is::<crate::compaction::SummaryCutOff>()
                 {
-                    let new_chat = crate::compaction::convert::messages_to_chat_messages(
-                        &outcome.new_messages,
-                    );
-                    state.chat_messages = Arc::new(new_chat);
-                    state.compressed_this_turn = true;
-                    // Fired only now that the compacted history is stored
-                    // and is what this turn sends, so a hook never observes
-                    // the old history.
-                    crate::hooks::fire_compaction_hooks(
-                        &turn.parsed_hook_configs,
-                        &turn.working_dir,
-                        "auto",
-                        outcome.original_tokens,
-                        outcome.compressed_tokens,
-                    );
-                    // The history was replaced: no provider count describes
-                    // it yet, so drop the anchor *and* the count. The
-                    // outcome's `compressed_tokens` is a local estimate of
-                    // the new history, not a provider report; storing it as
-                    // the reported count would pin the effective size at
-                    // that figure (with no anchor `anchored_request_tokens`
-                    // returns the count verbatim), so the history could grow
-                    // back to the threshold without ever compacting again.
-                    state.reported_anchor_estimate = None;
-                    // Re-arm candidate: the trigger stays disarmed until
-                    // the provider's next report confirms the request is
-                    // back under the threshold (the local estimate can
-                    // undercount system/tool overhead). A summary that
-                    // did not shrink the history never re-arms.
-                    if outcome.compressed_tokens < outcome.original_tokens {
-                        state.rearm_below_threshold = Some(decision.threshold);
-                    }
-                    state.last_reported_input_tokens = 0;
-                    self.persist_reported_input_tokens(session_id, 0, None);
-                    tracing::info!(
-                        original_tokens = outcome.original_tokens,
-                        compressed_tokens = outcome.compressed_tokens,
-                        kept_messages = outcome.kept_message_count,
-                        "pre-send compaction applied"
-                    );
+                    session_state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .note_cut_off_compaction(context_window, current_tokens as usize);
                 }
             }
         }
+    }
+
+    /// Summarise the stored history and continue the turn from the compacted
+    /// form.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - the turn's read-only context.
+    /// * `state` - the turn's mutable loop state (history, token anchors and
+    ///   compaction flags are updated in place).
+    /// * `threshold` - the token count that triggers a compaction; the next
+    ///   provider report must be under it for another one in this turn.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the history is shorter than it was.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of a compaction that failed, which has been reported.
+    async fn compact_history(
+        &self,
+        env: &TurnEnv<'_>,
+        state: &mut TurnState,
+        threshold: usize,
+    ) -> Result<bool> {
+        let session_id = env.session_id;
+        let turn = env.turn;
+        state.compaction_attempted_this_turn = true;
+        let outcome = self
+            .run_pre_send_compaction(
+                session_id,
+                turn,
+                &state.chat_messages,
+                env.context_window,
+                &env.assistant_msg_id,
+            )
+            .await?;
+        let new_chat = crate::compaction::convert::messages_to_chat_messages(&outcome.new_messages);
+        state.chat_messages = Arc::new(new_chat);
+        state.compressed_this_turn = true;
+        // Fired only now that the compacted history is stored and is what
+        // this turn sends, so a hook never observes the old history.
+        crate::hooks::fire_compaction_hooks(
+            &turn.parsed_hook_configs,
+            &turn.working_dir,
+            "auto",
+            outcome.original_tokens,
+            outcome.compressed_tokens,
+        );
+        // The history was replaced: no provider count describes it yet, so
+        // drop the anchor *and* the count. The outcome's `compressed_tokens`
+        // is a local estimate of the new history, not a provider report;
+        // storing it as the reported count would pin the effective size at
+        // that figure (with no anchor `anchored_request_tokens` returns the
+        // count verbatim), so the history could grow back to the threshold
+        // without ever compacting again.
+        state.reported_anchor_estimate = None;
+        // Re-arm candidate: the trigger stays disarmed until the provider's
+        // next report confirms the request is back under the threshold (the
+        // local estimate can undercount system/tool overhead). A summary that
+        // did not shrink the history never re-arms.
+        // Up to the buffer limit the session state holds back a compaction
+        // that cannot help (`holds_compaction`); above it the window is full.
+        let shrunk = outcome.compressed_tokens < outcome.original_tokens;
+        if shrunk {
+            let full = crate::compaction::request_input_budget(
+                env.context_window,
+                &turn.session_config.compaction,
+            );
+            state.rearm_below_threshold = Some(threshold.max(full));
+        }
+        state.last_reported_input_tokens = 0;
+        self.note_compaction(session_id, outcome.compressed_tokens);
+        tracing::info!(
+            original_tokens = outcome.original_tokens,
+            compressed_tokens = outcome.compressed_tokens,
+            kept_messages = outcome.kept_message_count,
+            "pre-send compaction applied"
+        );
+        Ok(shrunk)
+    }
+
+    /// Tell the session state about the request that this step sends, with the
+    /// tools that were fitted to it
+    /// ([`crate::session::cache::SessionState::note_request`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - the turn's read-only context.
+    /// * `state` - the turn's loop state.
+    fn note_request(&self, env: &TurnEnv<'_>, state: &mut TurnState) {
+        // The tracker counts the tools as part of an estimate.
+        state.token_tracker.estimate(
+            Some(state.system_prompt.as_ref()),
+            &state.chat_messages,
+            &state.tool_definitions[..],
+            self.get_cached_tool_definition_bytes(),
+        );
+        let fixed = state
+            .token_tracker
+            .fixed_tokens(Some(state.system_prompt.as_ref()));
+        self.session_manager
+            .session_state_cache(env.session_id)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .note_request(env.context_window, fixed);
+    }
+
+    /// The compaction settings for `session_id`, with the verbatim tail made to
+    /// fit under the limit ([`crate::compaction::fit_keep_to_limit`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session to compact.
+    /// * `config` - the configured settings.
+    /// * `context_window` - the model's context window in tokens.
+    pub(crate) fn fitted_compaction(
+        &self,
+        session_id: &str,
+        config: &codemason_config::CompactionConfig,
+        context_window: usize,
+    ) -> codemason_config::CompactionConfig {
+        let fixed = self
+            .session_manager
+            .session_state_cache(session_id)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .fixed_tokens();
+        crate::compaction::fit_keep_to_limit(config, context_window, fixed)
+    }
+
+    /// Whether the turn may send another request after the last reply.
+    ///
+    /// Always `true` unless that reply ended because the context window is
+    /// full. A further request would only end the same way, so the history is
+    /// compacted first, also when automatic compaction is off, as after a
+    /// request that the provider refused as too long. That happens once in a
+    /// turn: a window that is full again right after it cannot be helped, and
+    /// the turn must come to an end.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - the turn's read-only context.
+    /// * `state` - the turn's mutable loop state.
+    async fn has_room_to_continue(&self, env: &TurnEnv<'_>, state: &mut TurnState) -> bool {
+        // A turn that the user stopped ends before its next request.
+        if state.last_finish_reason != Some(FinishReason::ContextWindow)
+            || env.interrupt_requested()
+        {
+            return true;
+        }
+        if state.full_window_compacted || state.compaction_attempted_this_turn {
+            return false;
+        }
+        state.full_window_compacted = true;
+        let config = &env.turn.session_config.compaction;
+        let threshold = crate::compaction::estimator::compaction_threshold(
+            env.context_window,
+            0,
+            config.buffer,
+            config.threshold,
+        );
+        // A failure has been reported; without room the turn ends.
+        self.compact_history(env, state, threshold)
+            .await
+            .unwrap_or(false)
     }
 
     /// Fit this step's tool surface to the model's request budget.
@@ -4365,7 +4555,7 @@ impl SessionProcessor {
             compressed_this_turn: state.compressed_this_turn,
             compaction_attempted_this_turn: state.compaction_attempted_this_turn,
             last_reported_input_tokens: state.last_reported_input_tokens,
-            last_finish_reason: state.last_finish_reason.clone(),
+            last_finish_reason: None,
             token_tracker: std::mem::take(&mut state.token_tracker),
         };
         // The surface this step's fit settled on: the prompt and tool
@@ -4401,9 +4591,9 @@ impl SessionProcessor {
         state.compressed_this_turn = loop_state.compressed_this_turn;
         state.compaction_attempted_this_turn = loop_state.compaction_attempted_this_turn;
         state.last_reported_input_tokens = loop_state.last_reported_input_tokens;
-        if let Some(reason) = loop_state.last_finish_reason.clone() {
-            state.last_finish_reason = Some(reason);
-        }
+        // Also when this reply gave none: the reason of the one before it must
+        // not end the turn.
+        state.last_finish_reason = loop_state.last_finish_reason;
 
         if llm_result.last_input_tokens > 0 {
             state.last_reported_input_tokens = llm_result.last_input_tokens;
@@ -4584,6 +4774,9 @@ impl SessionProcessor {
             .get()
             .is_some_and(|m| m.has_inbox(session_id))
         {
+            // The message is answered even when no room can be made: the
+            // provider then refuses the request, and the user sees why.
+            self.has_room_to_continue(env, state).await;
             if !llm_result.text_buffer.is_empty() {
                 Arc::make_mut(&mut state.chat_messages).push(ChatMessage {
                     role: "assistant".to_string(),
@@ -4609,6 +4802,7 @@ impl SessionProcessor {
             && !state.subagent_summary_nudged
             && llm_result.text_buffer.len() < SUBAGENT_NARRATION_BYTE_LIMIT
             && !looks_like_structured_deliverable(&llm_result.text_buffer)
+            && self.has_room_to_continue(env, state).await
         {
             state.subagent_summary_nudged = true;
             let narration = std::mem::take(&mut llm_result.text_buffer);
@@ -4672,6 +4866,7 @@ impl SessionProcessor {
             && state.consecutive_stall_nudges
                 < crate::session::stall_guard::MAX_CONSECUTIVE_STALL_NUDGES
             && state.stall_nudges < crate::session::stall_guard::MAX_STALL_NUDGES_PER_TURN
+            && self.has_room_to_continue(env, state).await
         {
             state.stall_nudges += 1;
             state.consecutive_stall_nudges += 1;
@@ -4685,8 +4880,9 @@ impl SessionProcessor {
         }
         // The stall was detected but the budget refused the nudge. Say
         // so, instead of ending the turn in silence right after the
-        // "Stall detected" notice above.
-        if stalled {
+        // "Stall detected" notice above. A turn that a full context window
+        // ends says so at its end, and "continue" would not help there.
+        if stalled && state.last_finish_reason != Some(FinishReason::ContextWindow) {
             self.event_bus.publish(Event::AgentNotice {
                 session_id: session_id.to_string(),
                 message: format!(
@@ -4703,17 +4899,22 @@ impl SessionProcessor {
         // failure with steps remaining appends the failure output as
         // an observation and continues; failure with the budget
         // breached ends the run as `budget_exhausted`.
+        let tokens = (llm_result.last_input_tokens, llm_result.last_output_tokens);
         match self
-            .run_verification_gate(
-                session_id,
-                turn,
-                (llm_result.last_input_tokens, llm_result.last_output_tokens),
-                state.loop_tracker.as_ref(),
-            )
+            .run_verification_gate(session_id, turn, tokens, state.loop_tracker.as_ref())
             .await
         {
             Some(std::ops::ControlFlow::Break(())) => return StepExit::Break,
-            Some(std::ops::ControlFlow::Continue(observation)) => {
+            Some(std::ops::ControlFlow::Continue((notice, observation))) => {
+                if !self.has_room_to_continue(env, state).await {
+                    self.end_loop_cut_off(env, CutOff::ContextWindow, tokens)
+                        .await;
+                    return StepExit::Break;
+                }
+                self.event_bus.publish(Event::AgentNotice {
+                    session_id: session_id.to_string(),
+                    message: notice,
+                });
                 Arc::make_mut(&mut state.chat_messages).push(ChatMessage {
                     role: "user".to_string(),
                     content: ChatContent::Text(observation),
@@ -4733,16 +4934,25 @@ impl SessionProcessor {
         // Goal-driven loop stop condition 1 (FR-010): a no-tool-call
         // response with no verification command means the goal was
         // reached - terminate with `GoalAchieved`, publish
-        // `Event::LoopTerminated`, and stop.
-        self.terminate_loop_inner(
-            session_id,
-            crate::session::loop_state::StopCondition::GoalAchieved,
-            Some((llm_result.last_input_tokens, llm_result.last_output_tokens)),
-            None,
-            None,
-            Some(&turn.working_dir),
-        )
-        .await;
+        // `Event::LoopTerminated`, and stop. A reply that was cut off is no
+        // answer, so it does not mean that.
+        let cut_off = state
+            .last_finish_reason
+            .as_ref()
+            .and_then(FinishReason::cut_off);
+        if let Some(cause) = cut_off {
+            self.end_loop_cut_off(env, cause, tokens).await;
+        } else {
+            self.terminate_loop_inner(
+                session_id,
+                crate::session::loop_state::StopCondition::GoalAchieved,
+                Some(tokens),
+                None,
+                None,
+                Some(&turn.working_dir),
+            )
+            .await;
+        }
         // The loop is over. Drop the turn's working copy of the tracker so a
         // Stop-hook continuation below runs as a plain step: otherwise the
         // next `begin_loop_step` would persist the unstopped copy back into
@@ -4761,7 +4971,10 @@ impl SessionProcessor {
             .into_iter()
             .filter(|text| !text.trim().is_empty())
             .collect();
-        if !stop_guidance.is_empty() && state.stop_continuations < MAX_STOP_CONTINUATIONS {
+        if !stop_guidance.is_empty()
+            && state.stop_continuations < MAX_STOP_CONTINUATIONS
+            && self.has_room_to_continue(env, state).await
+        {
             state.stop_continuations += 1;
             self.event_bus.publish(Event::AgentNotice {
                 session_id: session_id.to_string(),
@@ -4776,6 +4989,32 @@ impl SessionProcessor {
             return StepExit::Continue;
         }
         StepExit::Break
+    }
+
+    /// End an active loop whose last reply was cut off, with the status
+    /// `error` and the cause.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - the turn's read-only context.
+    /// * `cause` - what cut the reply off.
+    /// * `tokens` - the input and output tokens of the last exchange.
+    async fn end_loop_cut_off(&self, env: &TurnEnv<'_>, cause: CutOff, tokens: (u64, u64)) {
+        let reason = match cause {
+            CutOff::StepLimit => "the turn reached its limit of steps",
+            CutOff::ReplyLength => "the reply was cut off before it was complete",
+            CutOff::ContextWindow => "the reply was cut off: the model's context window is full",
+            CutOff::Blocked => "the reply was blocked or refused",
+        };
+        self.terminate_loop_inner(
+            env.session_id,
+            crate::session::loop_state::StopCondition::UnrecoverableError,
+            Some(tokens),
+            None,
+            Some(reason.to_string()),
+            Some(&env.turn.working_dir),
+        )
+        .await;
     }
 
     /// End-of-step bookkeeping: inject finished background sub-agent and
@@ -4919,10 +5158,18 @@ impl SessionProcessor {
         tokio::task::yield_now().await;
         publish_run_cost_summary(total_elapsed_ms);
         let end_reason = state.last_finish_reason.unwrap_or(FinishReason::Stop);
+        let cut_off = state.step_limit_reached.then_some(CutOff::StepLimit);
         // Publish `MessageEnd` even when the final save failed: an early return
         // here would leave the UI waiting on an open message for good.
-        self.publish_turn_end(session_id, env.agent, end_reason, msg_id_for_end, run_id)
-            .await;
+        self.publish_turn_end(
+            session_id,
+            env.agent,
+            end_reason,
+            cut_off,
+            msg_id_for_end,
+            run_id,
+        )
+        .await;
         // FR-033: the Stop (`on_session_end`) hooks have already run inside the
         // loop, where a blocking hook can feed findings back to the model, so no
         // second dispatch happens here.
@@ -5352,7 +5599,9 @@ impl SessionProcessor {
     /// failure leaves the stored history unchanged and is reported as a
     /// notice; the turn still sends the compacted request.
     ///
-    /// Returns `None` when summarisation failed; the turn then continues
+    /// # Errors
+    ///
+    /// Returns the error when summarisation failed; the turn then continues
     /// with the uncompressed history.
     async fn run_pre_send_compaction(
         &self,
@@ -5361,7 +5610,7 @@ impl SessionProcessor {
         chat_messages: &[ChatMessage],
         context_window: usize,
         assistant_msg_id: &str,
-    ) -> Option<crate::compaction::CompactionOutcome> {
+    ) -> Result<crate::compaction::CompactionOutcome> {
         let messages = crate::compaction::convert::chat_messages_to_messages(chat_messages);
         let previous_summary = messages
             .iter()
@@ -5375,13 +5624,15 @@ impl SessionProcessor {
                                 .to_string(),
                         });
         }
+        let config =
+            self.fitted_compaction(session_id, &turn.session_config.compaction, context_window);
         let compact_result = crate::compaction::compact(
             session_id,
             messages,
             &turn.model_ref.model_id,
             context_window,
-            0,
-            &turn.session_config.compaction,
+            self.resolve_max_output(&turn.model_ref).await,
+            &config,
             previous_summary.as_deref(),
             &turn.client,
             &self.event_bus,
@@ -5399,7 +5650,7 @@ impl SessionProcessor {
                 self.store_pre_send_compaction(
                     session_id,
                     &outcome.compaction_message,
-                    &turn.session_config.compaction,
+                    &config,
                     context_window,
                     assistant_msg_id,
                 )
@@ -5408,14 +5659,14 @@ impl SessionProcessor {
                 // against: start a new lazy-load cache epoch (spec
                 // `metatoolspec` FR-016).
                 self.reset_epoch(session_id, crate::tool::lazy_load::EpochReason::Compaction);
-                Some(outcome)
+                Ok(outcome)
             }
             Err(e) => {
                 warn!(
                     error = %e,
                     "pre-send compaction failed; continuing with uncompressed history"
                 );
-                None
+                Err(e)
             }
         }
     }
@@ -5586,15 +5837,16 @@ impl SessionProcessor {
     /// T-005 (FR-007, FR-010): run an active loop's verification gate after a
     /// no-tool-call response. Returns `None` when no gate is configured,
     /// `Break` once the loop was terminated (goal achieved or budget
-    /// exhausted), and `Continue(observation)` when the failure output must be
-    /// appended and the loop continued.
+    /// exhausted), and `Continue((notice, observation))` when the failure
+    /// output must be appended and the loop continued; `notice` tells the user
+    /// so.
     async fn run_verification_gate(
         &self,
         session_id: &str,
         turn: &crate::session::loop_steps::TurnClient,
         tokens: (u64, u64),
         loop_tracker: Option<&crate::session::loop_state::LoopTracker>,
-    ) -> Option<std::ops::ControlFlow<(), String>> {
+    ) -> Option<std::ops::ControlFlow<(), (String, String)>> {
         // Bind the spec outside the `if let` scrutinee so the
         // `active_loop_specs` read guard drops immediately (clippy
         // significant_drop_in_scrutinee).
@@ -5663,15 +5915,12 @@ impl SessionProcessor {
                     &verify_cmd,
                     &outcome,
                 );
-                self.event_bus.publish(Event::AgentNotice {
-                    session_id: session_id.to_string(),
-                    message: format!(
-                        "Verification gate failed - {label}. Appending \
+                let notice = format!(
+                    "Verification gate failed - {label}. Appending \
                                  the failure output as an observation and \
                                  continuing the loop."
-                    ),
-                });
-                return Some(std::ops::ControlFlow::Continue(observation));
+                );
+                return Some(std::ops::ControlFlow::Continue((notice, observation)));
             }
         }
         None
@@ -5861,6 +6110,10 @@ impl SessionProcessor {
                             task.agent_name,
                             codemason_types::strutil::short_prefix(&task.id, 8)
                         );
+                        if task.report_status == crate::task::ReportStatus::Truncated {
+                            text.push_str("\n\n");
+                            text.push_str(crate::task::TRUNCATED_REPORT_NOTE);
+                        }
                         // The injected body may later be cut by the
                         // generic 12k tool-result truncation; point at
                         // the durable on-disk report so the model can
@@ -5976,11 +6229,16 @@ impl SessionProcessor {
 
     /// Record the turn's terminal reason, warn an interactive session about a
     /// truncated reply, publish `Event::MessageEnd`, and log the completion.
+    ///
+    /// `cut_off` is what cut the turn off where `end_reason` does not say so. It
+    /// has been published, and is recorded as for a dispatched turn
+    /// ([`recorded_end`]).
     async fn publish_turn_end(
         &self,
         session_id: &str,
         agent: &AgentInfo,
         end_reason: FinishReason,
+        cut_off: Option<CutOff>,
         message_id: String,
         run_id: &codemason_types::id::RunId,
     ) {
@@ -5990,22 +6248,27 @@ impl SessionProcessor {
         self.last_message_end_reason
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(session_id.to_string(), end_reason.clone());
+            .insert(session_id.to_string(), recorded_end(&end_reason, cut_off));
         // Interactive sessions get a visible hint when the provider
         // silently truncated the reply or stopped it at a content filter.
         if agent.mode != crate::agent::AgentMode::Subagent
-            && matches!(
-                end_reason,
-                FinishReason::Length | FinishReason::Truncation | FinishReason::ContentFilter
-            )
+            && let Some(cause) = end_reason.cut_off()
         {
-            self.event_bus.publish(Event::AgentNotice {
-                session_id: session_id.to_string(),
-                message: format!(
+            let message = if cause == CutOff::ContextWindow {
+                "The reply was cut off: the model's context window is full. \
+                 The saved reply may be incomplete. Make room with /compact \
+                 before you continue."
+                    .to_string()
+            } else {
+                format!(
                     "The provider ended the response without completing it ({}). \
                        The saved reply may be incomplete.",
                     crate::session::finish_reason_label(&end_reason)
-                ),
+                )
+            };
+            self.event_bus.publish(Event::AgentNotice {
+                session_id: session_id.to_string(),
+                message,
             });
         }
         self.event_bus.publish(Event::MessageEnd {
@@ -6028,18 +6291,34 @@ impl SessionProcessor {
     /// Publish the terminal `MessageEnd` of a dispatched (ACP or remote) turn
     /// with the same bookkeeping the local loop's finalise path records: the
     /// session's last end reason and the activity-log termination.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session of the turn.
+    /// * `message_id` - the id that the `MessageEnd` carries.
+    /// * `reason` - the reason that the `MessageEnd` carries.
+    /// * `cut_off` - what cut the turn off, where `reason` does not say so. It
+    ///   is published first, and the recorded reason says it too, so that a
+    ///   sub-agent, a workflow step or a job that runs such a turn sees it.
+    /// * `run_id` - the run in the activity log.
+    /// * `termination` - how the activity log records the end.
     pub(crate) async fn publish_dispatch_turn_end(
         &self,
         session_id: &str,
         message_id: String,
         reason: FinishReason,
+        cut_off: Option<CutOff>,
         run_id: &codemason_types::id::RunId,
         termination: codemason_types::activity::TerminationReason,
     ) {
+        let recorded = recorded_end(&reason, cut_off);
+        if let Some(cause) = cut_off {
+            self.publish_turn_cut_off(session_id, &message_id, cause);
+        }
         self.last_message_end_reason
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(session_id.to_string(), reason.clone());
+            .insert(session_id.to_string(), recorded);
         self.event_bus.publish(Event::MessageEnd {
             session_id: session_id.to_string(),
             message_id,
@@ -6052,14 +6331,45 @@ impl SessionProcessor {
         .await;
     }
 
-    /// Publish the `AgentError` + terminal `MessageEnd` pair for a turn whose
-    /// setup failed before the loop could run, so the UI leaves the processing
-    /// state instead of waiting for a message end that never comes.
+    /// Say that the turn whose `MessageEnd` is published next has failed.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session of the turn.
+    /// * `message_id` - the id that the `MessageEnd` will carry.
+    pub(crate) fn publish_turn_failed(&self, session_id: &str, message_id: &str) {
+        self.event_bus.publish(Event::TurnFailed {
+            session_id: session_id.to_string(),
+            message_id: message_id.to_string(),
+        });
+    }
+
+    /// Say that the turn that the `MessageEnd` of `message_id` will close was
+    /// cut off, where the reason of that end does not say so.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session of the turn.
+    /// * `message_id` - the id that the `MessageEnd` will carry.
+    /// * `cause` - what cut the turn off.
+    fn publish_turn_cut_off(&self, session_id: &str, message_id: &str, cause: CutOff) {
+        self.event_bus.publish(Event::TurnCutOff {
+            session_id: session_id.to_string(),
+            message_id: message_id.to_string(),
+            cause,
+        });
+    }
+
+    /// Publish the `AgentError`, the `TurnFailed` and the terminal `MessageEnd`
+    /// of a turn whose setup failed before the loop could run, so the UI leaves
+    /// the processing state instead of waiting for a message end that never
+    /// comes, and does not take that end for a success.
     pub(crate) fn publish_turn_error(&self, session_id: &str, message_id: &str, error: &str) {
         self.event_bus.publish(Event::AgentError {
             session_id: session_id.to_string(),
             error: error.to_string(),
         });
+        self.publish_turn_failed(session_id, message_id);
         self.event_bus.publish(Event::MessageEnd {
             session_id: session_id.to_string(),
             message_id: message_id.to_string(),
@@ -6597,11 +6907,16 @@ struct TurnState {
     cumulative_model_wait_ms: u64,
     /// Whether auto-compaction already ran (and is disarmed) this turn.
     compaction_attempted_this_turn: bool,
+    /// Whether the history was compacted this turn because a reply ended in a
+    /// full context window.
+    full_window_compacted: bool,
     /// Finish reason observed by the inner loop for the most recent
     /// assistant message this turn. Used at finalise time to publish
     /// a visible notice for interactive sessions when the provider
     /// silently truncated the reply.
     last_finish_reason: Option<FinishReason>,
+    /// Whether the turn ended because it had taken all the steps it may take.
+    step_limit_reached: bool,
     /// The assistant turn's content parts for the current step.
     assistant_content_parts: Vec<ContentPart>,
     /// The tool-result parts for the current step.

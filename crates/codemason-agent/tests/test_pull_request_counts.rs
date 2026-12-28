@@ -751,3 +751,52 @@ async fn test_pull_request_counts_github_counts_a_renamed_repository() {
         "the renamed repository's own requests are counted, and the fork's are not"
     );
 }
+
+#[tokio::test]
+async fn test_a_history_refresh_stores_the_target_branch() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/9"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "number": 9, "state": "closed", "merged_at": "2026-11-01T00:00:00Z",
+            "title": "Stacked", "html_url": "https://github.com/acme/app/pull/9",
+            "head": { "ref": "stacked" }, "base": { "ref": "base-work" }
+        })))
+        .mount(&server)
+        .await;
+    let m = managers();
+    let project = project_with_sessions(&m, "base", RemoteKind::GitHub, &["stacked"]);
+    let session = m
+        .storage
+        .list_sessions_grouped()
+        .expect("sessions")
+        .into_iter()
+        .find(|g| g.project_id == project.id)
+        .and_then(|g| g.sessions.first().map(|s| s.id.clone()))
+        .expect("session");
+    m.storage
+        .set_session_request(&codemason_storage::SessionRequest {
+            session_id: session,
+            forge: "github".to_string(),
+            host: "github.com".to_string(),
+            repo: "acme/app".to_string(),
+            number: 9,
+            title: "Stacked".to_string(),
+            web_url: "https://github.com/acme/app/pull/9".to_string(),
+            head_branch: "stacked".to_string(),
+            state: "merged".to_string(),
+        })
+        .expect("bind");
+    let service = PullRequestCounts::new(m.storage.clone(), m.events.clone());
+
+    let changed = service
+        .refresh_request_history_with(|_| Some(github(&server)))
+        .await;
+
+    assert_eq!(changed, 1, "the branch was stored");
+    let key = ("github.com".to_string(), "acme/app".to_string(), 9);
+    assert_eq!(
+        m.storage.request_bases().expect("bases").get(&key),
+        Some(&"base-work".to_string())
+    );
+}

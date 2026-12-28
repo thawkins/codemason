@@ -50,7 +50,7 @@ and server-sent events so any frontend can drive the agent.
 REST endpoints (all except `/health`, `/openapi.json` and the webhook of a scheduled job require the bearer token):
 
 - **Sessions** — `GET|POST /sessions`, `GET|DELETE /sessions/{id}`, `GET|POST /sessions/{id}/messages`, `POST /sessions/{id}/abort`, `POST /sessions/{id}/permission/{req_id}`.
-- **Tasks** — `GET|POST /sessions/{id}/tasks`, `GET|DELETE /sessions/{id}/tasks/{tid}`.
+- **Tasks** — `GET|POST /sessions/{id}/tasks`, `GET|DELETE /sessions/{id}/tasks/{tid}`. A task has `report_status`: `complete`, `continued` (cut off, then completed) or `truncated` (`result` is only a part). It means something only once `status` is `completed`; before that it is `complete`.
 - **Config / providers** — `GET /config`, `GET /providers`.
 - **Events** — `GET /events` (SSE).
 - **Memory** (`/memory`) — `GET /search`, `POST /store`, `DELETE /{id}`, `GET /visualisation` (+ `/graph`, `/tags`, `/heatmap`).

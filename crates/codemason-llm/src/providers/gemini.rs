@@ -605,6 +605,11 @@ impl LlmClient for GeminiClient {
                         pending_usage = merge_usage(pending_usage, usage);
                     }
 
+                    // A blocked prompt gets no candidate, so no finish reason.
+                    if parsed["promptFeedback"]["blockReason"].is_string() {
+                        pending_finish = Some(FinishReason::ContentFilter);
+                    }
+
                     // Handle candidates
                     if let Some(candidates) = parsed["candidates"].as_array() {
                         for candidate in candidates {
@@ -659,7 +664,16 @@ impl LlmClient for GeminiClient {
                                 let reason = match finish_reason {
                                     "STOP" => FinishReason::Stop,
                                     "MAX_TOKENS" => FinishReason::Length,
-                                    "SAFETY" | "RECITATION" => FinishReason::ContentFilter,
+                                    "SAFETY"
+                                    | "RECITATION"
+                                    | "LANGUAGE"
+                                    | "BLOCKLIST"
+                                    | "PROHIBITED_CONTENT"
+                                    | "SPII"
+                                    | "IMAGE_SAFETY"
+                                    | "IMAGE_PROHIBITED_CONTENT"
+                                    | "IMAGE_RECITATION"
+                                    | "ESCALATION" => FinishReason::ContentFilter,
                                     "OTHER" => FinishReason::Stop,
                                     _ => FinishReason::Stop,
                                 };

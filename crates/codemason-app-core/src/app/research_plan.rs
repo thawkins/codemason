@@ -220,7 +220,7 @@ impl App {
         let known = self.drop_research_plan(&key);
         if notice.ended {
             if known {
-                self.status = format!("research: '{}' no longer waits for plan approval", key.name);
+                self.status = crate::status_text::research_plan_closed(&key.name);
             }
             self.show_next_research_plan();
             return;

@@ -27,6 +27,8 @@
 //! - [`badge`]: small state-label pills;
 //! - [`step_card`]: one workflow step as a card on a graph, with its exits,
 //!   and as a row of a step list;
+//! - [`map_card`]: a session, an agent or a request on the session map;
+//! - [`run_card`]: a loop or a spec run on the session map, with its progress;
 //! - [`stepper`]: a horizontal rail of steps, one node each, labelled beneath;
 //! - [`strip`]: a header's named facts, one strip per line, and the single
 //!   lines and paragraphs a pane states under them;
@@ -51,9 +53,11 @@ pub mod feedback;
 pub mod grid;
 pub mod icon_button;
 pub mod list;
+pub mod map_card;
 pub mod menu;
 pub mod radio;
 pub mod rating;
+pub mod run_card;
 pub mod segmented;
 pub mod select;
 pub mod sheet;
@@ -85,7 +89,7 @@ pub const DISABLED_CONTENT_OPACITY: f32 = 0.38;
 pub const DISABLED_CONTAINER_OPACITY: f32 = 0.12;
 
 /// Width of the focus ring, in points.
-const FOCUS_RING_WIDTH: f32 = 3.0;
+pub(crate) const FOCUS_RING_WIDTH: f32 = 3.0;
 
 /// Gap between a component and its focus ring, in points.
 const FOCUS_RING_GAP: f32 = 2.0;

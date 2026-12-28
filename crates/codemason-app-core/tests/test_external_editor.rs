@@ -5,6 +5,7 @@
 
 use codemason_app_core::app::OriginPlace;
 use codemason_app_core::external_editor::{edit_in_external_editor, edit_prompt_file};
+use codemason_app_core::status_text;
 
 mod support;
 
@@ -73,7 +74,10 @@ fn test_external_editor_app_failure_keeps_the_prompt() {
     app.finish_external_edit(Err(anyhow::anyhow!("editor 'vim' exited with 1")));
     assert!(!app.is_input_locked());
     assert_eq!(app.session.input, "draft");
-    assert!(app.status.starts_with("editor: "), "{}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::editor_failed("editor 'vim' exited with 1")
+    );
 }
 
 #[tokio::test]

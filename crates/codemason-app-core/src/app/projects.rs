@@ -129,7 +129,7 @@ fn split_quoted(args: &str) -> Result<Vec<String>, String> {
         }
     }
     if quote.is_some() {
-        return Err("unclosed quote".to_string());
+        return Err(crate::status_text::UNCLOSED_QUOTE.to_string());
     }
     if in_word {
         words.push(current);
@@ -164,7 +164,7 @@ pub(super) fn parse_new_session_args(args: &str) -> Result<NewSessionOptions, St
                 let value = words
                     .next()
                     .filter(|v| !v.starts_with("--"))
-                    .ok_or_else(|| format!("{word} needs a value"))?;
+                    .ok_or_else(|| crate::status_text::option_needs_value(&word))?;
                 if word == "--project" {
                     options.project = Some(value);
                 } else {
@@ -172,24 +172,16 @@ pub(super) fn parse_new_session_args(args: &str) -> Result<NewSessionOptions, St
                 }
             }
             flag if flag.starts_with("--") => {
-                return Err(format!(
-                    "unknown option `{flag}`; use --project <name> or --branch <branch>"
-                ));
+                return Err(crate::status_text::session_new_unknown_option(flag));
             }
             _ if options.path.is_none() => options.path = Some(word),
             _ => {
-                return Err(
-                    "usage: /session new [path] [--project <name>] [--branch <branch>] \
-                     (quote a value that contains spaces)"
-                        .to_string(),
-                );
+                return Err(crate::status_text::SESSION_NEW_USAGE.to_string());
             }
         }
     }
     if options.path.is_some() && options.project.is_some() {
-        return Err(
-            "give a path or --project, not both (quote a value that contains spaces)".to_string(),
-        );
+        return Err(crate::status_text::SESSION_NEW_PATH_AND_PROJECT.to_string());
     }
     Ok(options)
 }
@@ -280,7 +272,7 @@ impl App {
         self.project_manager()
             .find(key)
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("no project named `{key}` (/project list shows them)"))
+            .ok_or_else(|| crate::status_text::project_unknown(key))
     }
 
     /// Starts the focused session on its project's base model, when the
@@ -639,7 +631,7 @@ impl App {
             gitlab_host.as_deref(),
             &self.github_hosts(),
         )
-        .ok_or_else(|| format!("`{target}` is not a GitHub or GitLab repository URL"))?;
+        .ok_or_else(|| crate::status_text::not_a_repository_url(target))?;
         let name = remote.path.rsplit('/').next().unwrap_or("repo").to_string();
         let dest = self.cwd_path.join(&name);
         if dest.exists() {
@@ -951,9 +943,11 @@ impl App {
             }
             .map(|p| self.project_summary(&p)),
             "list" => self.project_list_text(),
-            "add" if rest.is_empty() => Err("usage: /project add <path-or-url>".to_string()),
+            "add" if rest.is_empty() => Err(crate::status_text::PROJECT_ADD_USAGE.to_string()),
             "add" => self.project_add(rest),
-            "rename" if rest.is_empty() => Err("usage: /project rename <name>".to_string()),
+            "rename" if rest.is_empty() => {
+                Err(crate::status_text::PROJECT_RENAME_USAGE.to_string())
+            }
             "rename" => self.target_project(rest).and_then(|(project, name)| {
                 if name.is_empty() {
                     return Err("usage: /project rename [--project <id>] <name>".to_string());
@@ -992,16 +986,15 @@ impl App {
                     p.name
                 ))
             }),
-            other => Err(format!(
-                "unknown subcommand `{other}` (/project help lists them)"
-            )),
+            other => Err(crate::status_text::subcommand_unknown("project", other)),
         };
         match result {
             Ok(text) => {
                 self.append_assistant_text(&from_cmd(&format!("project {sub}"), &text));
-                self.status = format!("project: {}", if sub.is_empty() { "show" } else { sub });
+                self.status =
+                    crate::status_text::project(if sub.is_empty() { "show" } else { sub });
             }
-            Err(message) => self.status = format!("project: {message}"),
+            Err(message) => self.status = crate::status_text::project(message),
         }
         self.sidebar.dirty = true;
     }

@@ -16,6 +16,7 @@
 use std::sync::MutexGuard;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -137,7 +138,7 @@ async fn test_i18n_help_renders_usage() {
         text.contains("From: /i18n help") && text.contains("/i18n on"),
         "help must render the usage table, got: {text}"
     );
-    assert_eq!(app.status, "i18n: help", "/i18n help status");
+    assert_eq!(app.status, status_text::I18N_HELP, "/i18n help status");
 }
 
 #[tokio::test]
@@ -168,7 +169,7 @@ async fn test_i18n_status_reports_state() {
         text.contains("From: /i18n status") && text.contains("UI internationalisation"),
         "status must report the state, got: {text}"
     );
-    assert_eq!(app.status, "i18n: status");
+    assert_eq!(app.status, status_text::I18N_STATUS);
 }
 
 // ---------------------------------------------------------------------------

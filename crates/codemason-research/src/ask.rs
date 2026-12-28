@@ -61,8 +61,33 @@ pub trait AskModel: Send + Sync {
     /// Complete `prompt` under `system` and return the answer text.
     ///
     /// # Errors
-    /// Any provider failure.
+    /// Any provider failure, and an answer that was cut off.
     async fn complete(&self, system: &str, prompt: &str) -> anyhow::Result<String>;
+
+    /// Complete `prompt` under `system`, also when the answer is cut off. A
+    /// model that can tell must override this; by default an answer is whole.
+    ///
+    /// # Errors
+    /// Any provider failure.
+    async fn reply(&self, system: &str, prompt: &str) -> anyhow::Result<AskReply> {
+        let text = self.complete(system, prompt).await?;
+        Ok(AskReply {
+            text,
+            cut_off: false,
+        })
+    }
+}
+
+/// Ends an answer that was cut off.
+const CUT_OFF_NOTE: &str = "\n\n[The answer was cut off, so it may be incomplete.]";
+
+/// An answer of an [`AskModel`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskReply {
+    /// The text that came.
+    pub text: String,
+    /// Whether the answer was cut off, so that `text` is not all of it.
+    pub cut_off: bool,
 }
 
 /// One ranked piece of a source.
@@ -421,10 +446,13 @@ pub async fn ask(
     }
     let prompt = build_ask_prompt(question, history, &chosen);
     let reply = model
-        .complete(ASK_SYSTEM, &prompt)
+        .reply(ASK_SYSTEM, &prompt)
         .await
         .map_err(|e| AskError::Model(e.to_string()))?;
-    let turn = check_answer(question, &reply, &chosen);
+    let mut turn = check_answer(question, &reply.text, &chosen);
+    if reply.cut_off {
+        turn.answer.push_str(CUT_OFF_NOTE);
+    }
     let line = serde_json::to_string(&turn).map_err(|e| AskError::Io(e.to_string()))?;
     append_turn_line(&ask_path(root, &valid), &line)
         .await

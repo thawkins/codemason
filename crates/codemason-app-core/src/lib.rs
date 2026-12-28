@@ -41,6 +41,7 @@ pub mod research_adapter;
 pub mod research_progress;
 pub mod scheduled_panel;
 pub mod scheduled_tables;
+pub mod session_map;
 pub mod session_menu;
 pub mod sessions_sidebar_state;
 pub mod shortcuts;

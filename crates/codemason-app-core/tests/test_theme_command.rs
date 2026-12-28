@@ -2,6 +2,7 @@
 //! reporting, errors.
 
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
+use codemason_app_core::status_text;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 
 mod support;
@@ -80,12 +81,13 @@ async fn test_theme_help_and_unknown_name() {
 
     app.execute_slash_command("/theme help").await;
     assert!(last_text(&app).starts_with("From: /theme help"));
-    assert_eq!(app.status, "theme: help");
+    assert_eq!(app.status, status_text::THEME_HELP);
 
     app.execute_slash_command("/theme solarized").await;
     assert!(last_text(&app).contains("Unknown theme `solarized`"));
     assert_eq!(
-        app.status, "theme: usage",
+        app.status,
+        status_text::THEME_USAGE,
         "an unknown name is still reported"
     );
     assert_eq!(
@@ -290,7 +292,11 @@ async fn test_theme_command_retry_clears_the_save_warning() {
         named("nord"),
         "the switch applies even when it cannot be saved"
     );
-    assert!(app.status.starts_with("[warn] theme: "), "{}", app.status);
+    assert!(
+        app.status.starts_with(status_text::THEME_NOT_SAVED),
+        "{}",
+        app.status
+    );
     assert_eq!(saved_theme(&target), None, "nothing was written");
 
     // The retry, once the config can be written, saves and clears it.
@@ -298,7 +304,8 @@ async fn test_theme_command_retry_clears_the_save_warning() {
     app.execute_slash_command("/theme nord").await;
     assert_eq!(saved_theme(&target).as_deref(), Some("nord"));
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "the switch that saved clears the warning the failed one set: {}",
         app.status
     );
@@ -317,7 +324,11 @@ async fn test_theme_command_retry_leaves_an_unrelated_status_alone() {
     std::fs::remove_dir(&parent).expect("drop the empty dir");
     std::fs::write(&parent, "not a directory").expect("obstruct the parent");
     app.execute_slash_command("/theme nord").await;
-    assert!(app.status.starts_with("[warn] theme: "), "{}", app.status);
+    assert!(
+        app.status.starts_with(status_text::THEME_NOT_SAVED),
+        "{}",
+        app.status
+    );
 
     std::fs::remove_file(&parent).expect("clear the obstruction");
     app.status = "codeindex: indexing".to_string();

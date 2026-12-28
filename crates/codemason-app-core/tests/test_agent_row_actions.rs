@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
+use codemason_agent::team::manager::cannot_suspend;
 use codemason_agent::team::{MemberStatus, PlanStatus, TeamManager, TeamMember, TeamStore};
 use codemason_app_core::agent_rows::{
     AgentTarget, AgentVerb, RowRequest, Toggle, request, request_row, target_of, toggle_of, tooltip,
@@ -21,6 +22,7 @@ use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 use codemason_app_core::sessions_sidebar_state::{
     SidebarRow, build_rows, open_row_menu, refresh_if_dirty, shell_label,
 };
+use codemason_app_core::status_text;
 use codemason_storage::SessionKind;
 
 #[path = "support/mod.rs"]
@@ -977,10 +979,19 @@ async fn test_agent_row_actions_failed_teammate_action_shows_error() {
     app.dispatch_suspend_teammate("alpha", "tm-001");
     eventually(|| {
         app.poll_timers();
-        app.status.starts_with("[error] ")
+        app.status
+            .starts_with(&status_text::agent_action_failed(""))
     })
     .await;
-    assert!(app.status.contains("cannot be suspended"), "{}", app.status);
+    assert!(
+        app.status.contains(&cannot_suspend(
+            "tm-001",
+            "alpha",
+            MemberStatus::PlanPending
+        )),
+        "{}",
+        app.status
+    );
 }
 
 #[tokio::test]
@@ -1084,7 +1095,12 @@ async fn test_agent_row_actions_leader_delete_unresolved_dir_reports_error() {
     );
     assert!(request_row(&mut app, at, RowRequest::Delete));
     app.row_action_confirm_accept();
-    assert!(app.status.starts_with("[error] "), "{}", app.status);
+    assert!(
+        app.status
+            .starts_with(&status_text::agent_action_failed("")),
+        "{}",
+        app.status
+    );
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert!(focused_team.exists(), "nothing else is deleted");
 }
@@ -1113,7 +1129,12 @@ async fn test_agent_row_actions_space_on_idle_session_opens_it() {
         }
     ));
     assert!(app.row_action_confirm.is_none(), "nothing to confirm");
-    assert!(!app.status.starts_with("[error]"), "{}", app.status);
+    assert!(
+        !app.status
+            .starts_with(&status_text::agent_action_failed("")),
+        "{}",
+        app.status
+    );
     assert_eq!(app.session.session_id.as_deref(), Some(other.as_str()));
     assert_ne!(other, primary);
 }
@@ -1148,7 +1169,7 @@ async fn test_agent_row_actions_run_background_session_keeps_status() {
     app.row_action_confirm_accept();
     assert_eq!(app.session.session_id.as_deref(), Some(primary.as_str()));
     assert!(
-        !app.status.contains("processing"),
+        !app.status.contains(status_text::PROCESSING),
         "the focused status line is not left on processing: {}",
         app.status
     );

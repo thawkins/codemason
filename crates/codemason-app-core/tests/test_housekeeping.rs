@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use codemason_app_core::app::{
     HOUSEKEEPING_INTERVAL, PendingQuestion, QUESTION_COUNTDOWN_TICK, QuestionRequest, SessionView,
 };
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -55,7 +56,7 @@ async fn test_housekeeping_runs_the_gated_polls_when_due() {
     assert!(app.websearch_test_result.lock().expect("slot").is_empty());
     // The websearch poll runs before the compaction poll, whose failure
     // status is the last one written.
-    assert_eq!(app.status, "[warn] compact failed: boom");
+    assert_eq!(app.status, status_text::compact_failed("boom"));
 }
 
 #[tokio::test]

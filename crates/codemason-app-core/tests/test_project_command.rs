@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use codemason_agent::project::Project;
+use codemason_agent::project::worktree::{invalid_branch_name, worktree_exists};
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -175,16 +177,14 @@ async fn test_project_command_show_and_list() {
 
     app.execute_slash_command("/project show no-such-project")
         .await;
-    assert!(
-        app.status.contains("no project named"),
-        "status: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::project(status_text::project_unknown("no-such-project"))
     );
     app.execute_slash_command("/project frobnicate").await;
-    assert!(
-        app.status.contains("unknown subcommand"),
-        "status: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::project(status_text::subcommand_unknown("project", "frobnicate"))
     );
 }
 
@@ -233,10 +233,11 @@ async fn test_project_command_rename_and_model_edit_the_focused_project() {
 
     app.execute_slash_command("/project model not-a-model")
         .await;
-    assert!(
-        app.status.contains("<provider>/<model>"),
-        "status: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::project(
+            codemason_agent::project::parse_model_ref("not-a-model").expect_err("not a model")
+        )
     );
     assert!(
         app.focused_project_for_test()
@@ -252,7 +253,10 @@ async fn test_project_command_rename_and_model_edit_the_focused_project() {
         None
     );
     app.execute_slash_command("/project rename").await;
-    assert!(app.status.contains("usage"), "status: {}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::project(status_text::PROJECT_RENAME_USAGE)
+    );
 }
 
 #[tokio::test]
@@ -273,17 +277,25 @@ async fn test_project_command_add_registers_permitted_directories_only() {
     );
 
     app.execute_slash_command("/project add /").await;
-    assert!(app.status.contains("outside"), "status: {}", app.status);
+    assert!(
+        app.status.contains(status_text::OUTSIDE_FOLDERS),
+        "{}",
+        app.status
+    );
 
     app.execute_slash_command("/project add https://example.com/acme/app.git")
         .await;
-    assert!(
-        app.status.contains("not a GitHub or GitLab"),
-        "status: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::project(status_text::not_a_repository_url(
+            "https://example.com/acme/app.git"
+        ))
     );
     app.execute_slash_command("/project add").await;
-    assert!(app.status.contains("usage"), "status: {}", app.status);
+    assert_eq!(
+        app.status,
+        status_text::project(status_text::PROJECT_ADD_USAGE)
+    );
 }
 
 #[tokio::test]
@@ -295,10 +307,9 @@ async fn test_project_command_remove_needs_no_live_sessions() {
     let launch = app.focused_project_for_test().expect("launch project");
     app.execute_slash_command(&format!("/project remove {}", launch.id))
         .await;
-    assert!(
-        app.status.contains("live session"),
-        "status: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::project(manager.remove(&launch.id).expect_err("live"))
     );
     assert!(manager.find(&launch.id).expect("find").is_some());
 
@@ -399,7 +410,8 @@ async fn test_project_command_session_new_with_a_branch_gets_its_own_worktree() 
     // A second session on the same branch is refused and nothing changes.
     app.execute_slash_command("/session new --project branched --branch feature/login")
         .await;
-    settle(&mut app, |app| app.status.contains("already exists")).await;
+    let taken = worktree_exists("feature/login", &app.cwd_path);
+    settle(&mut app, |app| app.status.contains(&taken)).await;
     assert_eq!(app.session.session_id.as_deref(), Some(id.as_str()));
 }
 
@@ -414,17 +426,38 @@ async fn test_project_command_session_new_rejects_bad_options() {
     let before = app.session.session_id.clone();
 
     for (command, expected) in [
-        ("/session new --branch", "needs a value"),
-        ("/session new --project", "needs a value"),
-        ("/session new --project --branch x", "needs a value"),
-        ("/session new --bogus", "unknown option"),
-        ("/session new --project nope", "no project named"),
-        ("/session new src --project bad_options", "not both"),
-        ("/session new --project \"bad_options", "unclosed quote"),
+        (
+            "/session new --branch",
+            status_text::option_needs_value("--branch"),
+        ),
+        (
+            "/session new --project",
+            status_text::option_needs_value("--project"),
+        ),
+        (
+            "/session new --project --branch x",
+            status_text::option_needs_value("--project"),
+        ),
+        (
+            "/session new --bogus",
+            status_text::session_new_unknown_option("--bogus"),
+        ),
+        (
+            "/session new --project nope",
+            status_text::project_unknown("nope"),
+        ),
+        (
+            "/session new src --project bad_options",
+            status_text::SESSION_NEW_PATH_AND_PROJECT.to_string(),
+        ),
+        (
+            "/session new --project \"bad_options",
+            status_text::UNCLOSED_QUOTE.to_string(),
+        ),
     ] {
         app.execute_slash_command(command).await;
         assert!(
-            app.status.contains(expected),
+            app.status.contains(&expected),
             "{command}: status was {}",
             app.status
         );
@@ -434,7 +467,8 @@ async fn test_project_command_session_new_rejects_bad_options() {
     // A bad branch name is found when the worktree is created.
     app.execute_slash_command("/session new --project bad_options --branch bad..name")
         .await;
-    settle(&mut app, |app| app.status.contains("not a valid branch")).await;
+    let invalid = invalid_branch_name("bad..name");
+    settle(&mut app, |app| app.status.contains(&invalid)).await;
     assert_eq!(
         app.session.session_id, before,
         "a failed branch session must not switch"
@@ -491,10 +525,9 @@ async fn test_project_command_session_new_keeps_paths_and_names_with_spaces() {
     // Unquoted, the second word is a stray argument, not part of the name.
     app.execute_slash_command("/session new --project Other App")
         .await;
-    assert!(
-        app.status.contains("quote a value"),
-        "status: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::session_refused(status_text::SESSION_NEW_PATH_AND_PROJECT)
     );
 }
 
@@ -599,7 +632,11 @@ async fn test_project_command_session_new_refuses_a_project_outside_permitted_ro
         format!("/session new --project {} --branch feature/x", project.id),
     ] {
         app.execute_slash_command(&command).await;
-        assert!(app.status.contains("outside"), "{command}: {}", app.status);
+        assert!(
+            app.status.contains(status_text::OUTSIDE_FOLDERS),
+            "{command}: {}",
+            app.status
+        );
     }
 
     // Only a subdirectory is permitted: asking for a branch session there
@@ -611,7 +648,11 @@ async fn test_project_command_session_new_refuses_a_project_outside_permitted_ro
         allowed_subdir.display()
     ))
     .await;
-    assert!(app.status.contains("outside"), "status: {}", app.status);
+    assert!(
+        app.status.contains(status_text::OUTSIDE_FOLDERS),
+        "{}",
+        app.status
+    );
 
     assert_eq!(
         app.session.session_id, before,

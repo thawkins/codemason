@@ -65,14 +65,14 @@ impl App {
                     let output =
                         blueprints::render_blueprint_list(&blueprint_dirs, "/team blueprint");
                     self.append_assistant_text(&output);
-                    self.status = "team: blueprints".to_string();
+                    self.status = crate::status_text::TEAM_BLUEPRINTS.to_string();
                 } else if let Some(output) = blueprints::render_blueprint_detail(
                     &blueprint_dirs,
                     rest.trim(),
                     "/team blueprint",
                 ) {
                     self.append_assistant_text(&output);
-                    self.status = format!("team: blueprint {}", rest.trim());
+                    self.status = crate::status_text::team_blueprint_shown(rest.trim());
                 } else {
                     self.status = crate::status_text::blueprint_not_found(rest.trim());
                 }
@@ -768,7 +768,7 @@ than assumed.
                     self.status = crate::status_text::TEAM_DELETED.to_string();
                 }
                 Err(e) => {
-                    self.status = format!("Failed to delete team: {e}");
+                    self.status = crate::status_text::team_delete_failed(&e);
                     self.push_log_no_agent(
                         LogLevel::Error,
                         format!("team delete failed for '{}': {}", rest, e),
@@ -895,7 +895,7 @@ than assumed.
                                 ));
                             }
                             self.append_assistant_text(&output);
-                            self.status = format!("{} task(s)", task_list.tasks.len());
+                            self.status = crate::status_text::tasks_listed(task_list.tasks.len());
                         }
                         Err(e) => {
                             self.status = format!("Failed to read tasks: {e}");
@@ -1142,7 +1142,7 @@ than assumed.
              The team is still active, so nothing was cleared. Retry once the cause is fixed, \
              or run `/team forcecleanup` to deactivate and remove it regardless."
         ));
-        self.status = format!("team cleanup failed: {reason}");
+        self.status = crate::status_text::team_cleanup_failed(reason);
         std::ops::ControlFlow::Break(())
     }
 
@@ -1299,7 +1299,7 @@ than assumed.
                     self.status = crate::status_text::TEAM_FORCE_CLEANED_UP.to_string();
                 }
                 Err(e) => {
-                    self.status = format!("Failed to force cleanup team: {}", e);
+                    self.status = crate::status_text::team_force_cleanup_failed(&e);
                     self.push_log_no_agent(
                         LogLevel::Error,
                         format!("forcecleanup failed for '{}': {}", team_name, e),

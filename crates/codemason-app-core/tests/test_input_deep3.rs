@@ -28,6 +28,7 @@ use codemason_app_core::app::{
 };
 use codemason_app_core::input::InputAction;
 use codemason_app_core::input_field::InputField;
+use codemason_app_core::status_text;
 
 /// A plain (no-modifier) key press.
 fn key(code: KeyCode) -> KeyEvent {
@@ -244,7 +245,8 @@ async fn select_provider_enter_router_without_providers_warns_and_stays() {
     });
     app.handle_key_event(key(KeyCode::Enter)).await;
     assert_eq!(
-        app.status, "[warn] No concrete providers - configure one first",
+        app.status,
+        status_text::NO_CONCRETE_PROVIDERS,
         "the router needs a concrete provider first"
     );
     assert!(matches!(
@@ -937,7 +939,7 @@ async fn history_picker_copy_key_copies_without_closing() {
     );
 
     app.handle_key_event(key(KeyCode::Char('c'))).await;
-    assert_eq!(app.status, "history: copied to clipboard");
+    assert_eq!(app.status, status_text::HISTORY_COPIED);
     assert!(app.history_picker.is_some(), "'c' keeps the picker open");
 
     // Down past the last entry is a no-op.
@@ -972,7 +974,7 @@ async fn config_save_picker_navigation_and_cancel_are_routed() {
     assert_eq!(app.config_save_picker.as_ref().expect("open").selected, 0);
     app.handle_key_event(key(KeyCode::Esc)).await;
     assert!(app.config_save_picker.is_none());
-    assert_eq!(app.status, "config list: cancelled");
+    assert_eq!(app.status, status_text::CONFIG_LIST_CANCELLED);
 }
 
 // ===========================================================================
@@ -992,7 +994,7 @@ async fn memory_delete_confirmation_deletes_and_reports() {
     });
     app.handle_key_event(key(KeyCode::Enter)).await;
     assert!(app.pending_memory_delete.is_none());
-    assert_eq!(app.status, format!("memory #{id} deleted"));
+    assert_eq!(app.status, status_text::memory_deleted(id));
 
     // A stale id reports "not found" instead of failing silently.
     app.pending_memory_delete = Some(PendingMemoryDelete {
@@ -1000,7 +1002,7 @@ async fn memory_delete_confirmation_deletes_and_reports() {
         preview: "gone".to_string(),
     });
     app.handle_key_event(key(KeyCode::Enter)).await;
-    assert_eq!(app.status, "memory #99999 not found");
+    assert_eq!(app.status, status_text::memory_not_found(99_999));
 
     // Esc cancels the confirmation.
     app.pending_memory_delete = Some(PendingMemoryDelete {
@@ -1009,5 +1011,5 @@ async fn memory_delete_confirmation_deletes_and_reports() {
     });
     app.handle_key_event(key(KeyCode::Esc)).await;
     assert!(app.pending_memory_delete.is_none());
-    assert_eq!(app.status, "memory delete cancelled");
+    assert_eq!(app.status, status_text::MEMORY_DELETE_CANCELLED);
 }

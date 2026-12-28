@@ -7,7 +7,8 @@ pub(crate) use codemason_agent::research_adapter::*;
 
 use std::sync::Arc;
 
-use codemason_agent::event::{Event, EventBus};
+use codemason_agent::OneShotReply;
+use codemason_agent::event::{Event, EventBus, FinishReason};
 
 /// TUI observer that mirrors research session events to the log panel and
 /// status bar using [`Event::AgentNotice`].
@@ -38,8 +39,9 @@ impl codemason_research::SessionObserver for TuiResearchObserver {
 
 /// One-shot LLM helper for the `/swarm` decomposition call: builds a client
 /// from the session's active provider, sends the system+user message pair, and
-/// collects the streaming `TextDelta` events into a single `String`. A
-/// `StreamEvent::Error` fails the call; `StreamEvent::Finish` ends it.
+/// collects the streaming `TextDelta` events into one [`OneShotReply`], which
+/// says whether it was cut off. A `StreamEvent::Error` fails the call;
+/// `StreamEvent::Finish` ends it.
 pub(crate) struct CodemasonCompleter {
     pub(crate) registry: Arc<codemason_agent::provider::ProviderRegistry>,
     pub(crate) storage: Arc<codemason_agent::storage::Storage>,
@@ -48,7 +50,7 @@ pub(crate) struct CodemasonCompleter {
 }
 
 impl CodemasonCompleter {
-    pub(crate) async fn complete(&self, system: &str, user: &str) -> anyhow::Result<String> {
+    pub(crate) async fn complete(&self, system: &str, user: &str) -> anyhow::Result<OneShotReply> {
         use anyhow::Context as _;
         use codemason_agent::llm::{ChatContent, ChatMessage, ChatRequest, StreamEvent};
         use futures::StreamExt as _;
@@ -88,14 +90,18 @@ impl CodemasonCompleter {
         };
 
         let mut stream = client.chat(request).await.context("starting LLM stream")?;
-        let mut result = String::new();
+        let mut text = String::new();
+        let mut finish = FinishReason::Stop;
         while let Some(event) = stream.next().await {
             match event {
-                StreamEvent::TextDelta { text } => result.push_str(&text),
+                StreamEvent::TextDelta { text: delta } => text.push_str(&delta),
                 StreamEvent::Error { message } => {
                     anyhow::bail!("LLM stream error: {message}")
                 }
-                StreamEvent::Finish { .. } => break,
+                StreamEvent::Finish { reason } => {
+                    finish = reason;
+                    break;
+                }
                 // Reasoning, tool-call, usage and rate-limit events carry no
                 // answer text for a one-shot completion.
                 StreamEvent::ReasoningStart
@@ -109,7 +115,7 @@ impl CodemasonCompleter {
                 | StreamEvent::RateLimit { .. } => {}
             }
         }
-        Ok(result)
+        Ok(OneShotReply { text, finish })
     }
 }
 

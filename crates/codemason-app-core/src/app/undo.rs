@@ -52,7 +52,7 @@ impl App {
             return;
         };
         if self.session.is_processing {
-            self.status = "[warn] Cannot undo while the agent is running".to_string();
+            self.status = crate::status_text::UNDO_BUSY.to_string();
             return;
         }
         let stored = match self.storage.get_messages(&session_id) {
@@ -63,7 +63,7 @@ impl App {
             }
         };
         if self.session.messages.is_empty() && stored.is_empty() {
-            self.status = "[warn] No messages to undo".to_string();
+            self.status = crate::status_text::NO_MESSAGES_TO_UNDO.to_string();
             return;
         }
         let is_user = |msg: &Message| msg.role == codemason_types::Role::User;
@@ -76,7 +76,7 @@ impl App {
             })
         });
         if view_idx.is_none() && stored_idx.is_none() {
-            self.status = "[warn] No user message found to undo".to_string();
+            self.status = crate::status_text::UNDO_NO_USER_MESSAGE.to_string();
             self.push_log_no_agent(
                 LogLevel::Warn,
                 "Undo: no user message found in conversation".to_string(),
@@ -84,8 +84,7 @@ impl App {
             return;
         }
         if stored_idx.is_some() && self.other_session_running_in_work_tree() {
-            self.status =
-                "[warn] Cannot undo while another session is running in this work tree".to_string();
+            self.status = crate::status_text::UNDO_TREE_BUSY.to_string();
             return;
         }
 
@@ -120,10 +119,7 @@ impl App {
             redo_tree,
         });
 
-        self.status = format!(
-            "Undid last turn (removed {removed_count} message(s){}); /redo restores it",
-            files_note(&files)
-        );
+        self.status = crate::status_text::undone(removed_count, &files_note(&files));
         self.push_log_no_agent(
             LogLevel::Info,
             format!(
@@ -140,7 +136,7 @@ impl App {
             return;
         };
         if self.session.is_processing {
-            self.status = "[warn] Cannot redo while the agent is running".to_string();
+            self.status = crate::status_text::REDO_BUSY.to_string();
             return;
         }
         let anchor = match self.storage.get_messages(&session_id) {
@@ -160,7 +156,7 @@ impl App {
             self.session.undo_stack.clear();
         }
         let Some(turn) = self.session.undo_stack.pop() else {
-            self.status = "[warn] Nothing to redo".to_string();
+            self.status = crate::status_text::NOTHING_TO_REDO.to_string();
             return;
         };
         if turn.redo_tree.is_some() && self.other_session_running_in_work_tree() {
@@ -201,10 +197,7 @@ impl App {
             };
         }
 
-        self.status = format!(
-            "Redid last turn (restored {restored_count} message(s){})",
-            files_note(&files)
-        );
+        self.status = crate::status_text::redone(restored_count, &files_note(&files));
         self.push_log_no_agent(
             LogLevel::Info,
             format!(
@@ -262,7 +255,7 @@ impl App {
 fn files_note(files: &Result<Vec<String>, String>) -> String {
     match files {
         Ok(changed) if changed.is_empty() => String::new(),
-        Ok(changed) => format!(", {} file(s) changed", changed.len()),
+        Ok(changed) => crate::status_text::files_changed(changed.len()),
         Err(_) => ", files NOT restored - see log".to_string(),
     }
 }

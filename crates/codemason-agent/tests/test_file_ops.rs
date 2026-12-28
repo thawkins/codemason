@@ -145,14 +145,6 @@ async fn commit_all_rollback_restores_files_sharing_a_stem() {
     assert_eq!(std::fs::read_to_string(&toml).unwrap(), "toml-original\n");
 }
 
-/// Make `dir` read-only (`0o555`) or writable again (`0o755`).
-#[cfg(unix)]
-fn set_readonly(dir: &std::path::Path, readonly: bool) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let mode = if readonly { 0o555 } else { 0o755 };
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).expect("set permissions");
-}
-
 /// A backup that cannot be written is a per-file error like any other: the
 /// batch reports it and rolls back the files already written, instead of
 /// returning `Err` and leaving those files half-applied.
@@ -161,11 +153,15 @@ fn set_readonly(dir: &std::path::Path, readonly: bool) {
 async fn commit_all_rolls_back_when_a_backup_write_fails() {
     let dir = crate::test_temp_dir().expect("tempdir");
     let a = write(dir.path(), "a.txt", "a-original\n");
-    let b = write(dir.path(), "locked/b.txt", "b-original\n");
-    // Backup names are unique, so a blocker file cannot be planted at b's
-    // backup path; a read-only parent directory makes the backup create fail.
-    let locked = dir.path().join("locked");
-    set_readonly(&locked, true);
+    // Backup names are unique, so a blocker file cannot be planted at b's backup
+    // path. A backup is named after the whole file name, and b's is so long that
+    // no room is left for more, which fails for root too. The temp file of the
+    // write replaces the extension and does fit: only the backup can fail.
+    let b = write(
+        dir.path(),
+        &format!("b.{}", "x".repeat(240)),
+        "b-original\n",
+    );
 
     let mut staging = EditStaging::new(false);
     staging
@@ -181,7 +177,6 @@ async fn commit_all_rolls_back_when_a_backup_write_fails() {
         .commit_all(1)
         .await
         .expect("backup failure must be reported per file, not as Err");
-    set_readonly(&locked, false);
     assert_eq!(result.errors.len(), 1, "one error for b");
     assert_eq!(result.errors[0].0, b);
     assert!(result.applied.is_empty(), "rollback clears applied");

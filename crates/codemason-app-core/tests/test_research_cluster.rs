@@ -6,6 +6,7 @@ mod support;
 use std::sync::MutexGuard;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 /// A test [`App`] built on the shared crate-wide fixture.
 ///
@@ -112,7 +113,10 @@ async fn test_research_cluster_missing_folder() {
 
     app.execute_slash_command("/research cluster missing").await;
 
-    assert_eq!(app.status, "research: cluster 'missing' folder missing");
+    assert_eq!(
+        app.status,
+        status_text::research_cluster_refused("missing", "folder missing")
+    );
     // The refusal is a failed research card, not a message beside one.
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
@@ -142,7 +146,10 @@ async fn test_research_cluster_no_sources_folder() {
     app.execute_slash_command("/research cluster no-sources")
         .await;
 
-    assert_eq!(app.status, "research: cluster 'no-sources' no sources");
+    assert_eq!(
+        app.status,
+        status_text::research_cluster_refused("no-sources", "no sources")
+    );
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("`research/no-sources/sources/` folder not found"),
@@ -160,7 +167,10 @@ async fn test_research_cluster_empty_sources() {
 
     app.execute_slash_command("/research cluster empty").await;
 
-    assert_eq!(app.status, "research: cluster 'empty' empty sources");
+    assert_eq!(
+        app.status,
+        status_text::research_cluster_refused("empty", "empty sources")
+    );
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("`research/empty/sources/` is empty"),
@@ -181,7 +191,10 @@ async fn test_research_cluster_rejects_existing_concepts_without_force() {
     app.execute_slash_command("/research cluster existing")
         .await;
 
-    assert_eq!(app.status, "research: cluster 'existing' already clustered");
+    assert_eq!(
+        app.status,
+        status_text::research_cluster_refused("existing", "already clustered")
+    );
     let text = app.session.messages.last().unwrap().text_content();
     assert!(
         text.contains("`research/existing/CONCEPTS.md` already exists"),

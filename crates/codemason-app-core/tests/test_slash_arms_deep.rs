@@ -31,6 +31,7 @@ use codemason_agent::team::{
 };
 use codemason_app_core::app::App;
 use codemason_app_core::app::{ConfiguredProvider, ProviderSource};
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -82,7 +83,7 @@ fn write_global_config(json: &str) {
 async fn active_team_on_disk(app: &mut App, name: &str) {
     app.execute_slash_command(&format!("/team create bp1 {name}"))
         .await;
-    assert_eq!(app.status, format!("team: {name}"));
+    assert_eq!(app.status, status_text::team_created(name));
 }
 
 fn task_entry(id: &str, agent: &str) -> TaskEntry {
@@ -116,7 +117,7 @@ fn task_entry(id: &str, agent: &str) -> TaskEntry {
 async fn team_create_without_blueprint_reports_usage() {
     let (_g, _e, _t, mut app) = team_app();
     app.execute_slash_command("/team create").await;
-    assert_eq!(app.status, "Usage: /team create <blueprint> [name]");
+    assert_eq!(app.status, status_text::TEAM_CREATE_USAGE);
     assert!(app.session.active_team.is_none());
 }
 
@@ -127,7 +128,7 @@ async fn team_status_lists_populated_roster_and_empty_roster() {
 
     // Empty roster branch.
     app.execute_slash_command("/team status").await;
-    assert_eq!(app.status, "team: status");
+    assert_eq!(app.status, status_text::TEAM_STATUS);
     assert!(last_message(&app).contains("no teammates yet"));
 
     // Populated roster branch, including a model override.
@@ -162,7 +163,7 @@ async fn team_show_all_covers_global_scope_and_broken_team() {
     std::fs::write(broken.join("config.json"), "{ not json").expect("write bad config");
 
     app.execute_slash_command("/team show").await;
-    assert_eq!(app.status, "team: show all");
+    assert_eq!(app.status, status_text::TEAM_SHOW_ALL);
     let text = last_message(&app);
     // One table row per team, so the scope lives in the row's own Scope cell
     // rather than in a `scope:global` annotation line.
@@ -185,7 +186,11 @@ async fn team_show_all_covers_global_scope_and_broken_team() {
 async fn team_show_unknown_name_reports_load_failure() {
     let (_g, _e, _t, mut app) = team_app();
     app.execute_slash_command("/team show ghost-team").await;
-    assert!(app.status.starts_with("Failed to load team:"));
+    assert!(
+        app.status.starts_with(&status_text::team_load_failed("")),
+        "status: {}",
+        app.status
+    );
     assert!(app.status.contains("ghost-team"));
 }
 
@@ -201,7 +206,7 @@ async fn team_delete_unknown_name_reports_load_failure() {
     app.execute_slash_command("/team delete ghost-team --force")
         .await;
     assert!(
-        app.status.starts_with("Failed to load team:"),
+        app.status.starts_with(&status_text::team_load_failed("")),
         "status: {}",
         app.status
     );
@@ -232,7 +237,7 @@ async fn team_delete_reports_remove_failure() {
             .await;
         std::fs::set_permissions(&teams_dir, original).expect("restore teams dir mode");
         assert!(
-            app.status.starts_with("Failed to delete team:"),
+            app.status.starts_with(&status_text::team_delete_failed("")),
             "status: {}",
             app.status
         );
@@ -260,13 +265,16 @@ async fn team_blueprint_lists_and_reports_missing() {
     .expect("write spawn prompts");
 
     app.execute_slash_command("/team blueprint").await;
-    assert_eq!(app.status, "team: blueprints");
+    assert_eq!(app.status, status_text::TEAM_BLUEPRINTS);
     let list = last_message(&app);
     assert!(list.contains("demo-blueprint"), "text: {list}");
 
     app.execute_slash_command("/team blueprint no-such-blueprint")
         .await;
-    assert_eq!(app.status, "Blueprint 'no-such-blueprint' not found");
+    assert_eq!(
+        app.status,
+        status_text::blueprint_not_found("no-such-blueprint")
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -288,7 +296,8 @@ async fn team_message_reports_send_failure_and_missing_team() {
     app.execute_slash_command(&format!("/team message alice {oversized}"))
         .await;
     assert!(
-        app.status.starts_with("Failed to send message:"),
+        app.status
+            .starts_with(&status_text::message_send_failed("")),
         "status: {}",
         app.status
     );
@@ -302,7 +311,7 @@ async fn team_message_reports_send_failure_and_missing_team() {
     .expect("remove team dir");
     app.execute_slash_command("/team message alice ping").await;
     assert!(
-        app.status.starts_with("Failed to load team:"),
+        app.status.starts_with(&status_text::team_load_failed("")),
         "status: {}",
         app.status
     );
@@ -327,7 +336,7 @@ async fn team_tasks_renders_completed_and_cancelled_rows() {
         .expect("add cancelled task");
 
     app.execute_slash_command("/team tasks").await;
-    assert_eq!(app.status, "2 task(s)");
+    assert_eq!(app.status, status_text::tasks_listed(2));
     let text = last_message(&app);
     assert!(text.contains("completed"), "text: {text}");
     assert!(text.contains("cancelled"), "text: {text}");
@@ -339,7 +348,7 @@ async fn team_tasks_without_task_file_reports_no_tasks() {
     active_team_on_disk(&mut app, "empty-task-team").await;
 
     app.execute_slash_command("/team tasks").await;
-    assert_eq!(app.status, "0 task(s)");
+    assert_eq!(app.status, status_text::tasks_listed(0));
     assert!(last_message(&app).contains("(no tasks)"));
 }
 
@@ -356,7 +365,7 @@ async fn team_tasks_with_missing_team_directory_fails_to_load() {
 
     app.execute_slash_command("/team tasks").await;
     assert!(
-        app.status.starts_with("Failed to load team:"),
+        app.status.starts_with(&status_text::team_load_failed("")),
         "status: {}",
         app.status
     );
@@ -376,7 +385,7 @@ async fn team_clear_removes_task_file_and_reports_missing_team() {
         .expect("add task");
 
     app.execute_slash_command("/team clear").await;
-    assert_eq!(app.status, "team tasks cleared");
+    assert_eq!(app.status, status_text::TEAM_TASKS_CLEARED);
     assert!(last_message(&app).contains("Cleared 1 task(s)"));
 
     std::fs::remove_dir_all(
@@ -387,7 +396,7 @@ async fn team_clear_removes_task_file_and_reports_missing_team() {
     .expect("remove team dir");
     app.execute_slash_command("/team clear").await;
     assert!(
-        app.status.starts_with("Failed to load team:"),
+        app.status.starts_with(&status_text::team_load_failed("")),
         "status: {}",
         app.status
     );
@@ -401,7 +410,7 @@ async fn team_cleanup_removes_on_disk_team() {
     assert!(dir.is_dir());
 
     app.execute_slash_command("/team cleanup").await;
-    assert_eq!(app.status, "team cleaned up");
+    assert_eq!(app.status, status_text::TEAM_CLEANED_UP);
     assert!(app.session.active_team.is_none());
     assert!(!dir.exists(), "team dir must be removed");
     assert!(last_message(&app).contains("cleaned up"));
@@ -430,10 +439,10 @@ async fn team_cleanup_reports_a_persisted_member_the_cached_roster_lacks() {
         text.contains("alice"),
         "the transcript must name the persisted teammate: {text}"
     );
-    assert!(
-        app.status.contains("1 teammate(s)"),
-        "the status must count the persisted teammate, not the empty cache: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::team_members_active(1),
+        "the status must count the persisted teammate, not the empty cache"
     );
     assert_eq!(
         app.session.active_team.as_ref().map(|t| t.name.as_str()),
@@ -446,30 +455,64 @@ async fn team_cleanup_reports_a_persisted_member_the_cached_roster_lacks() {
     );
 }
 
+/// The longest path the system takes, with the zero that ends it.
+#[cfg(unix)]
+const PATH_MAX: usize = if cfg!(target_os = "linux") {
+    4096
+} else {
+    1024
+};
+
+/// Creates folders in `base` down to one whose path is `length` bytes long.
+#[cfg(unix)]
+fn with_path_length(base: &std::path::Path, length: usize) -> std::path::PathBuf {
+    let mut dir = base.to_path_buf();
+    loop {
+        let missing = length - dir.as_os_str().len();
+        if missing == 0 {
+            break;
+        }
+        // A name takes a slash too, so 1 must never be left over.
+        let name = if missing > 202 { 200 } else { missing - 1 };
+        dir.push("d".repeat(name));
+    }
+    std::fs::create_dir_all(&dir).expect("long path");
+    dir
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn team_cleanup_keeps_session_state_when_the_config_write_fails() {
     let (_g, _e, temp, mut app) = team_app();
     active_team_on_disk(&mut app, "unwritable").await;
-    let dir = temp.path().join(".codemason/teams/unwritable");
-    assert!(dir.is_dir());
+    assert!(temp.path().join(".codemason/teams/unwritable").is_dir());
 
     // Make the atomic rewrite impossible without disturbing the roster read that
-    // runs first: `TeamStore::update` reads `config.json` and then writes a synced
-    // temp file beside it, so a read-only team directory fails the write while
-    // the earlier load still succeeds.
+    // runs first: `TeamStore::update` reads `config.json` and then writes a temp
+    // file with a longer name beside it. In a folder whose path leaves room for
+    // the first name only, that write fails, for root too, which a read-only
+    // folder does not stop.
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
-            .expect("make the team dir read-only");
-    }
+    let dir = {
+        let project = temp.path().canonicalize().expect("project path");
+        let project = with_path_length(
+            &project,
+            PATH_MAX - 30 - "/.codemason/teams/unwritable".len(),
+        );
+        std::fs::rename(temp.path().join(".codemason"), project.join(".codemason"))
+            .expect("move the team");
+        app.cwd = project.display().to_string();
+        app.cwd_path = project.clone();
+        let dir = project.join(".codemason/teams/unwritable");
+        TeamStore::load(&dir).expect("the config can be read");
+        let temp_name = format!(".config.json.{}", uuid::Uuid::new_v4());
+        std::fs::write(dir.join(temp_name), "").expect_err("no temp file fits");
+        dir
+    };
 
     app.execute_slash_command("/team cleanup").await;
 
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let text = all_messages(&app);
         assert!(
             text.contains("was not cleaned up"),
@@ -480,8 +523,9 @@ async fn team_cleanup_keeps_session_state_when_the_config_write_fails() {
             "the cause must be named: {text}"
         );
         assert!(
-            app.status.starts_with("team cleanup failed:"),
-            "the status must report the failure: {}",
+            app.status
+                .starts_with(&status_text::team_cleanup_failed("")),
+            "status: {}",
             app.status
         );
         assert_eq!(
@@ -493,10 +537,6 @@ async fn team_cleanup_keeps_session_state_when_the_config_write_fails() {
             dir.is_dir(),
             "a folder whose config could not be rewritten must be kept"
         );
-
-        // Leave the fixture removable for the tempdir's own cleanup.
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
-            .expect("restore permissions");
     }
 }
 
@@ -515,7 +555,7 @@ async fn team_forcecleanup_deactivates_persisted_members() {
 
     app.execute_slash_command("/team forcecleanup confirm")
         .await;
-    assert_eq!(app.status, "team force cleaned up");
+    assert_eq!(app.status, status_text::TEAM_FORCE_CLEANED_UP);
     assert!(app.session.active_team.is_none());
     assert!(!dir.exists(), "team dir must be removed");
     let text = last_message(&app);
@@ -536,7 +576,8 @@ async fn team_forcecleanup_with_missing_directory_reports_failure() {
     app.execute_slash_command("/team forcecleanup confirm")
         .await;
     assert!(
-        app.status.starts_with("Failed to force cleanup team:"),
+        app.status
+            .starts_with(&status_text::team_force_cleanup_failed("")),
         "status: {}",
         app.status
     );
@@ -565,7 +606,7 @@ async fn config_show_reports_env_file_and_inline_content_sources() {
     }
 
     app.execute_slash_command("/config show").await;
-    assert_eq!(app.status, "config: show");
+    assert_eq!(app.status, status_text::CONFIG_SHOW);
     let text = last_message(&app);
     assert!(text.contains("Env (CODEMASON_CONFIG)"), "text: {text}");
     // The source column is rendered in a narrow table cell and therefore wraps,
@@ -593,7 +634,7 @@ async fn config_save_reports_backup_failure_without_global_config() {
     let (_g, _e, _t, mut app) = isolated_app();
     // The isolated global config home has no codemason.json yet.
     app.execute_slash_command("/config save").await;
-    assert_eq!(app.status, "config: save error");
+    assert_eq!(app.status, status_text::CONFIG_SAVE_ERROR);
     assert!(last_message(&app).contains("Failed to back up global config"));
 }
 
@@ -603,10 +644,10 @@ async fn config_save_then_list_opens_picker() {
     write_global_config(r#"{ "defaultAgent": "general" }"#);
 
     app.execute_slash_command("/config save").await;
-    assert_eq!(app.status, "config: saved");
+    assert_eq!(app.status, status_text::CONFIG_SAVED);
 
     app.execute_slash_command("/config list").await;
-    assert_eq!(app.status, "config: list");
+    assert_eq!(app.status, status_text::CONFIG_LIST);
     let picker = app.config_save_picker.as_ref().expect("picker populated");
     assert_eq!(picker.entries.len(), 1);
     assert_eq!(picker.selected, 0);
@@ -633,7 +674,7 @@ async fn init_config_reports_create_dir_error() {
     }
 
     app.execute_slash_command("/init config").await;
-    assert_eq!(app.status, "init config: error");
+    assert_eq!(app.status, status_text::INIT_CONFIG_ERROR);
     assert!(
         last_message(&app).contains("Failed to create config directory"),
         "text: {}",
@@ -669,7 +710,7 @@ async fn init_config_reports_write_error() {
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
         .expect("restore config dir mode");
 
-    assert_eq!(app.status, "init config: error");
+    assert_eq!(app.status, status_text::INIT_CONFIG_ERROR);
     assert!(
         last_message(&app).contains("Failed to write config file"),
         "text: {}",
@@ -821,10 +862,7 @@ async fn thinking_rejects_level_when_model_has_no_thinking_support() {
     app.session.selected_model = Some("azure_foundry/unknown-model".to_string());
 
     app.execute_slash_command("/thinking high").await;
-    assert_eq!(
-        app.status,
-        "[warn] Active model does not support configurable thinking"
-    );
+    assert_eq!(app.status, status_text::THINKING_UNSUPPORTED);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -833,7 +871,7 @@ async fn thinking_off_is_persisted_without_support_check() {
     app.session.selected_model = Some("azure_foundry/unknown-model".to_string());
 
     app.execute_slash_command("/thinking off").await;
-    assert_eq!(app.status, "thinking: off");
+    assert_eq!(app.status, status_text::thinking_set("off"));
     assert_eq!(
         app.storage
             .get_setting("thinking_level")
@@ -856,7 +894,7 @@ async fn cancel_targets_benchmark_flag_and_active_task() {
     app.active_bench_cancel = Some(Arc::clone(&flag));
 
     app.execute_slash_command("/cancel bench").await;
-    assert_eq!(app.status, "[wait] bench: cancellation requested");
+    assert_eq!(app.status, status_text::BENCH_CANCELLING);
     assert!(flag.load(Ordering::Relaxed), "cancel flag must be set");
 
     app.active_bench_task_id = None;
@@ -868,10 +906,9 @@ async fn cancel_targets_benchmark_flag_and_active_task() {
     // `AgentManager::cancel_agent` and the Agents window retires the row when
     // the registry reports the transition (`test_cancel_slash` owns the full
     // delegation contract).
-    assert!(
-        app.status.starts_with("Cancellation requested for"),
-        "status: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::cancel_requested("task-abc", "explore")
     );
     assert_eq!(app.active_tasks.len(), 1);
 }
@@ -881,10 +918,10 @@ async fn bench_show_and_cancel_without_active_run() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/bench show").await;
-    assert_eq!(app.status, "bench show");
+    assert_eq!(app.status, status_text::BENCH_SHOW);
 
     app.execute_slash_command("/bench cancel").await;
-    assert_eq!(app.status, "No active benchmark run");
+    assert_eq!(app.status, status_text::NO_BENCH_RUN);
     assert!(last_message(&app).contains("No active benchmark run"));
 }
 
@@ -1096,7 +1133,7 @@ async fn agents_lists_global_oasf_agent_and_diagnostics() {
 
     app.execute_slash_command("/reload agents").await;
     app.execute_slash_command("/agents").await;
-    assert_eq!(app.status, "agents");
+    assert_eq!(app.status, status_text::AGENTS);
     let text = last_message(&app);
     assert!(text.contains("global-reviewer"), "text: {text}");
     // The scope label is `project`/`global`; the format label is `oasf`.
@@ -1142,7 +1179,7 @@ async fn reload_config_reports_parse_failure_for_config_and_mcp() {
     codemason_config::Config::invalidate_load_cache();
 
     app.execute_slash_command("/reload all").await;
-    assert_eq!(app.status, "reload");
+    assert_eq!(app.status, status_text::RELOAD);
     let text = last_message(&app);
     assert!(text.contains("Config reload failed"), "text: {text}");
     assert!(text.contains("MCP reload failed"), "text: {text}");
@@ -1165,7 +1202,7 @@ async fn yolo_persist_failure_is_reported() {
     app.execute_slash_command("/yolo").await;
     assert!(
         app.status
-            .starts_with("[warn] failed to persist YOLO mode:"),
+            .starts_with(&status_text::yolo_persist_failed("")),
         "status: {}",
         app.status
     );
@@ -1233,7 +1270,7 @@ async fn mcp_list_renders_needs_auth_and_failed_statuses() {
     ];
 
     app.execute_slash_command("/mcp").await;
-    assert_eq!(app.status, "mcp");
+    assert_eq!(app.status, status_text::MCP);
     let text = last_message(&app);
     assert!(text.contains("needs auth"), "text: {text}");
     assert!(text.contains("failed: spawn refused"), "text: {text}");
@@ -1270,12 +1307,12 @@ async fn autopilot_invalid_argument_and_status_off() {
 
     app.execute_slash_command("/autopilot on --max-time soon")
         .await;
-    assert_eq!(app.status, "autopilot: invalid argument");
+    assert_eq!(app.status, status_text::AUTOPILOT_INVALID_ARGUMENT);
     assert!(last_message(&app).contains("--max-time soon"));
 
     app.execute_slash_command("/autopilot on --max-tokens 100 --max-time 60")
         .await;
-    assert_eq!(app.status, " autopilot");
+    assert_eq!(app.status, status_text::AUTOPILOT);
     let text = last_message(&app);
     assert!(text.contains("Token budget: 100"), "text: {text}");
     assert!(text.contains("Time limit: 60s"), "text: {text}");
@@ -1298,7 +1335,7 @@ async fn swarm_decomposition_runs_with_an_unusable_provider() {
 
     app.execute_slash_command("/swarm audit the repository")
         .await;
-    assert_eq!(app.status, "[wait] swarm: decomposing goal...");
+    assert_eq!(app.status, status_text::SWARM_DECOMPOSING);
     assert!(last_message(&app).contains("Swarm Decomposition"));
 
     // Wait for the background task to deposit its (error) outcome.
@@ -1358,12 +1395,12 @@ async fn websearch_test_and_search_hand_off_to_the_background_renderer() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/websearch test").await;
-    assert_eq!(app.status, "websearch: testing engines...");
+    assert_eq!(app.status, status_text::WEBSEARCH_TESTING);
     assert!(last_message(&app).contains("Starting Websearch test"));
 
     app.execute_slash_command("/websearch search rust ownership")
         .await;
-    assert_eq!(app.status, "websearch: searching...");
+    assert_eq!(app.status, status_text::WEBSEARCH_SEARCHING);
     assert!(last_message(&app).contains("Starting web search for \"rust ownership\""));
 }
 
@@ -1433,7 +1470,7 @@ async fn init_analysis_dispatches_a_background_run() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/init").await;
-    assert_eq!(app.status, "init: analysing project...");
+    assert_eq!(app.status, status_text::INIT_ANALYSING);
     assert!(app.session.is_processing);
     let text = all_messages(&app);
     assert!(text.contains("Analysing project"), "text: {text}");
@@ -1572,10 +1609,9 @@ async fn codeindex_language_list_and_graph_usage() {
     let text = last_message(&app);
     assert!(text.contains("Supported Languages"), "text: {text}");
     assert!(text.contains("**Total:"), "text: {text}");
-    assert!(
-        app.status.starts_with("codeindex: ") && app.status.ends_with("languages supported"),
-        "status: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::codeindex_languages(codemason_codeindex::scanner::SUPPORTED_LANGUAGES.len())
     );
 
     app.execute_slash_command("/codeindex graph bogus").await;
@@ -1592,14 +1628,14 @@ async fn codeindex_on_twice_reports_already_active_with_watcher() {
     app.code_index = None;
 
     app.execute_slash_command("/codeindex on").await;
-    assert_eq!(app.status, "codeindex: on");
+    assert_eq!(app.status, status_text::CODEINDEX_ON);
     assert!(
         app.code_index_watch_session.is_some(),
         "file watcher must start"
     );
 
     app.execute_slash_command("/codeindex on").await;
-    assert_eq!(app.status, "codeindex: on");
+    assert_eq!(app.status, status_text::CODEINDEX_ON);
     assert!(
         last_message(&app).contains("already active and enabled"),
         "text: {}",
@@ -1650,11 +1686,7 @@ async fn codeindex_rebuild_with_populated_index_reports_documents() {
     attach_built_graph_index(&mut app, temp.path());
 
     app.execute_slash_command("/codeindex rebuild").await;
-    assert!(
-        app.status.starts_with("codeindex: FTS rebuilt ("),
-        "status: {}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::codeindex_fts_rebuilt(3));
     assert!(last_message(&app).contains("FTS rebuild complete"));
 }
 
@@ -1663,11 +1695,11 @@ async fn codeindex_skillgen_installs_then_updates() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/codeindex skillgen").await;
-    assert!(
-        app.status.starts_with("codeindex: skillgen ("),
-        "status: {}",
-        app.status
-    );
+    let skill = global_config_dir().join("skills/graphify");
+    let references = std::fs::read_dir(skill.join("references"))
+        .expect("the references of the skill")
+        .count();
+    assert_eq!(app.status, status_text::codeindex_skillgen(1 + references));
     assert!(last_message(&app).contains("Installed graphify skill"));
 
     app.execute_slash_command("/codeindex skillgen").await;
@@ -1690,12 +1722,12 @@ async fn codeindex_explain_and_path_report_missing_symbols() {
 
     app.execute_slash_command("/codeindex explain nosuchsymbol")
         .await;
-    assert_eq!(app.status, "codeindex: explain (not found)");
+    assert_eq!(app.status, status_text::CODEINDEX_EXPLAIN_NOT_FOUND);
     assert!(last_message(&app).contains("not found in the index"));
 
     app.execute_slash_command("/codeindex path root nosuchsymbol")
         .await;
-    assert_eq!(app.status, "codeindex: path (no path)");
+    assert_eq!(app.status, status_text::CODEINDEX_PATH_NONE);
     assert!(last_message(&app).contains("No path found between"));
 }
 
@@ -1703,7 +1735,7 @@ async fn codeindex_explain_and_path_report_missing_symbols() {
 async fn codeindex_graph_lang_without_language_shows_usage() {
     let (_g, _e, _t, mut app) = isolated_app();
     app.execute_slash_command("/codeindex graph lang").await;
-    assert_eq!(app.status, "codeindex: graph lang (usage)");
+    assert_eq!(app.status, status_text::CODEINDEX_GRAPH_LANG_USAGE);
 }
 
 // ---------------------------------------------------------------------------
@@ -1744,7 +1776,7 @@ async fn router_reload_uses_the_global_config_when_project_config_is_absent() {
     );
 
     app.execute_slash_command("/router reload").await;
-    assert_eq!(app.status, "router: reloaded");
+    assert_eq!(app.status, status_text::ROUTER_RELOADED);
     let text = last_message(&app);
     assert!(text.contains("Router config reloaded from"), "text: {text}");
 }
@@ -1762,7 +1794,7 @@ async fn router_reload_reports_provider_router_parse_error() {
     .expect("write project config");
 
     app.execute_slash_command("/router reload").await;
-    assert_eq!(app.status, "router: reload parse error");
+    assert_eq!(app.status, status_text::ROUTER_RELOAD_PARSE_ERROR);
     assert!(last_message(&app).contains("Failed to parse provider.router"));
 }
 
@@ -1775,7 +1807,7 @@ async fn router_reload_reports_whole_file_parse_error() {
     std::fs::write(&project, "{ not json").expect("write broken project config");
 
     app.execute_slash_command("/router reload").await;
-    assert_eq!(app.status, "router: reload parse error");
+    assert_eq!(app.status, status_text::ROUTER_RELOAD_PARSE_ERROR);
     assert!(last_message(&app).contains("Failed to parse codemason.json"));
 }
 
@@ -1786,7 +1818,7 @@ async fn router_status_reports_disabled_without_a_tier() {
     app.session.router_current_tier = None;
 
     app.execute_slash_command("/router status").await;
-    assert_eq!(app.status, "router: status");
+    assert_eq!(app.status, status_text::ROUTER_STATUS);
     let text = last_message(&app);
     assert!(text.contains("Router status: **disabled**"), "text: {text}");
     assert!(text.contains("Current tier: none"), "text: {text}");
@@ -1861,7 +1893,7 @@ async fn codeindex_on_and_off_report_unsaved_when_the_config_is_read_only() {
     app.execute_slash_command("/codeindex on").await;
     std::fs::set_permissions(&codemason_dir, original.clone()).expect("restore .codemason mode");
 
-    assert_eq!(app.status, "codeindex: on (unsaved)");
+    assert_eq!(app.status, status_text::CODEINDEX_ON_UNSAVED);
     assert!(last_message(&app).contains("could not open index"));
 
     // Disable with an index attached so the `was_active` message is the one
@@ -1872,7 +1904,7 @@ async fn codeindex_on_and_off_report_unsaved_when_the_config_is_read_only() {
     app.execute_slash_command("/codeindex off").await;
     std::fs::set_permissions(&codemason_dir, original).expect("restore .codemason mode");
 
-    assert_eq!(app.status, "codeindex: off (unsaved)");
+    assert_eq!(app.status, status_text::CODEINDEX_OFF_UNSAVED);
     assert!(last_message(&app).contains("saving config failed"));
 }
 
@@ -1886,7 +1918,7 @@ async fn codeindex_graph_lang_reports_a_refused_spawn() {
 
     app.execute_slash_command("/codeindex graph lang rust")
         .await;
-    assert_eq!(app.status, "codeindex: graph lang failed");
+    assert_eq!(app.status, status_text::CODEINDEX_GRAPH_LANG_FAILED);
     assert!(last_message(&app).contains("Graph lang build failed"));
 }
 
@@ -1911,7 +1943,7 @@ async fn codeindex_skillgen_reports_an_unwritable_skills_dir() {
     app.execute_slash_command("/codeindex skillgen").await;
     std::fs::set_permissions(&dir, original).expect("restore global config dir mode");
 
-    assert_eq!(app.status, "codeindex: skillgen failed");
+    assert_eq!(app.status, status_text::CODEINDEX_SKILLGEN_FAILED);
     assert!(last_message(&app).contains("Failed to generate graphify skill"));
 }
 
@@ -1955,7 +1987,7 @@ async fn router_reload_reports_a_read_error() {
     app.execute_slash_command("/router reload").await;
     std::fs::set_permissions(&project, original).expect("restore config mode");
 
-    assert_eq!(app.status, "router: reload read error");
+    assert_eq!(app.status, status_text::ROUTER_RELOAD_READ_ERROR);
     assert!(last_message(&app).contains("Failed to read"));
 }
 

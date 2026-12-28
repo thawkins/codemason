@@ -9,6 +9,7 @@
 mod support;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 /// A test [`App`] built on the shared crate-wide fixture.
 fn make_app() -> App {
@@ -25,7 +26,7 @@ async fn test_slash_status_preserved_immediately_after_command() {
     app.execute_slash_command("/help").await;
 
     // Right after the command, the status is the command-specific value.
-    assert_eq!(app.status, "help");
+    assert_eq!(app.status, status_text::HELP);
     // The expiry timer should be armed.
     assert!(app.status_set_at.is_some());
 }
@@ -38,7 +39,7 @@ async fn test_slash_status_expires_to_ready() {
     app.session.session_id = Some("s1".to_string());
 
     app.execute_slash_command("/help").await;
-    assert_eq!(app.status, "help");
+    assert_eq!(app.status, status_text::HELP);
 
     // Simulate the grace period having elapsed by backdating the armed instant.
     app.status_set_at = Some(
@@ -49,7 +50,7 @@ async fn test_slash_status_expires_to_ready() {
 
     app.poll_status_expiry();
 
-    assert_eq!(app.status, "ready");
+    assert_eq!(app.status, status_text::READY);
     assert!(app.status_set_at.is_none());
 }
 
@@ -61,10 +62,10 @@ async fn test_slash_status_expiry_skips_if_status_changed() {
     app.session.session_id = Some("s1".to_string());
 
     app.execute_slash_command("/help").await;
-    assert_eq!(app.status, "help");
+    assert_eq!(app.status, status_text::HELP);
 
     // Simulate the agent starting to process and setting a "busy" status.
-    app.status = "busy - wait for the current turn to finish".to_string();
+    app.status = status_text::BUSY.to_string();
     // Backdate the timer so the grace period has elapsed.
     app.status_set_at = Some(
         std::time::Instant::now()
@@ -75,7 +76,7 @@ async fn test_slash_status_expiry_skips_if_status_changed() {
     app.poll_status_expiry();
 
     // The timer is cleared but the busy status is preserved.
-    assert_eq!(app.status, "busy - wait for the current turn to finish");
+    assert_eq!(app.status, status_text::BUSY);
     assert!(app.status_set_at.is_none());
 }
 
@@ -143,7 +144,7 @@ async fn test_status_set_by_a_slash_command_still_arms_the_timer() {
 
     app.execute_slash_command("/help").await;
 
-    assert_eq!(app.status, "help");
+    assert_eq!(app.status, status_text::HELP);
     assert!(
         app.status_set_at.is_some(),
         "a command that set the status must still arm its expiry"
@@ -194,12 +195,12 @@ async fn test_slash_status_expiry_keeps_timer_before_grace_period() {
     app.session.session_id = Some("s1".to_string());
 
     app.execute_slash_command("/help").await;
-    assert_eq!(app.status, "help");
+    assert_eq!(app.status, status_text::HELP);
 
     // Poll immediately - the grace period hasn't elapsed.
     app.poll_status_expiry();
 
-    assert_eq!(app.status, "help");
+    assert_eq!(app.status, status_text::HELP);
     assert!(app.status_set_at.is_some());
 }
 
@@ -212,7 +213,7 @@ async fn test_slash_error_status_not_armed() {
     // /cancel with no argument produces an error status.
     app.execute_slash_command("/cancel").await;
 
-    assert!(app.status.starts_with("[warn]"));
+    assert_eq!(app.status, status_text::CANCEL_NEEDS_ID);
     assert!(
         app.status_set_at.is_none(),
         "error statuses should not arm the expiry timer"
@@ -289,7 +290,7 @@ fn test_research_progress_status_is_async_in_progress() {
             .expect("now - 5s is representable"),
     );
     app.poll_status_expiry();
-    assert_eq!(app.status, "ready");
+    assert_eq!(app.status, status_text::READY);
 }
 
 /// `/help` followed by a `/research create` must still let the "help" line
@@ -307,13 +308,13 @@ async fn test_research_launch_leaves_a_previous_status_to_expire() {
     app.session.session_id = Some("s1".to_string());
 
     app.execute_slash_command("/help").await;
-    assert_eq!(app.status, "help");
+    assert_eq!(app.status, status_text::HELP);
 
     app.execute_slash_command("/research create statusrun a topic about rust")
         .await;
 
     // The run reports on its own card, so the line it found is still on screen...
-    assert_eq!(app.status, "help", "a run writes no status line");
+    assert_eq!(app.status, status_text::HELP, "a run writes no status line");
     // ...and it must still be the line whose expiry the timer owns.
     assert_eq!(
         app.status_snapshot, "help",
@@ -329,5 +330,9 @@ async fn test_research_launch_leaves_a_previous_status_to_expire() {
     );
     app.poll_status_expiry();
 
-    assert_eq!(app.status, "ready", "the stale help line is cleared");
+    assert_eq!(
+        app.status,
+        status_text::READY,
+        "the stale help line is cleared"
+    );
 }

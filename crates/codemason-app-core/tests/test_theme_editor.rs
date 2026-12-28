@@ -3,6 +3,7 @@
 
 use codemason_app_core::app::App;
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
+use codemason_app_core::status_text;
 use codemason_app_core::theme_tokens::{
     Rgb, ThemeCatalog, ThemeSelection, save_theme, set_user_themes_dir_override,
 };
@@ -173,7 +174,7 @@ fn test_theme_editor_save_failure_keeps_editor() {
     let editor = app.theme_editor.as_ref().expect("editor stays open");
     assert_eq!(editor.draft.accent, RED);
     assert!(
-        app.status.starts_with("[warn] theme not saved: "),
+        app.status.starts_with(status_text::THEME_EDIT_NOT_SAVED),
         "{}",
         app.status
     );
@@ -263,10 +264,9 @@ fn test_theme_editor_reset_reports_a_remaining_override() {
     app.open_theme_editor("nord");
     app.reset_theme_to_default();
     assert!(!scratch.themes().join("b-nord.json").exists());
-    assert!(
-        app.status.contains("still replaced by") && app.status.contains("a-nord.json"),
-        "{}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::theme_still_replaced("nord", &scratch.themes().join("a-nord.json"))
     );
 
     // The user removes the other file and presses reset again: nothing
@@ -276,7 +276,8 @@ fn test_theme_editor_reset_reports_a_remaining_override() {
     app.open_theme_editor("nord");
     app.reset_theme_to_default();
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "a reset with nothing left to report clears the earlier one: {}",
         app.status
     );
@@ -295,7 +296,7 @@ async fn test_theme_editor_esc_with_unsaved_edits_asks_first() {
     let _ = app.handle_key(esc).await;
     let editor = app.theme_editor.as_ref().expect("first Esc keeps the edit");
     assert_eq!(editor.draft.accent, RED);
-    assert!(app.status.contains("Esc again"), "{}", app.status);
+    assert_eq!(app.status, status_text::THEME_EDIT_UNSAVED);
     let _ = app.handle_key(esc).await;
     assert!(app.theme_editor.is_none(), "second Esc discards");
 }
@@ -344,7 +345,7 @@ fn assert_reset_refused_for_project_theme(scratch: &ScratchThemes, symlink: bool
     assert!(user_copy.is_file());
     assert!(app.theme_editor.is_some());
     assert!(
-        app.status.starts_with("[warn] theme not reset: "),
+        app.status.starts_with(status_text::THEME_EDIT_NOT_RESET),
         "{}",
         app.status
     );
@@ -381,7 +382,7 @@ fn test_theme_editor_successful_save_clears_the_save_warning() {
     app.set_theme_colour("accent", RED);
     app.save_theme_edit();
     assert!(
-        app.status.starts_with("[warn] theme not saved: "),
+        app.status.starts_with(status_text::THEME_EDIT_NOT_SAVED),
         "{}",
         app.status
     );
@@ -392,7 +393,8 @@ fn test_theme_editor_successful_save_clears_the_save_warning() {
     assert!(app.theme_editor.is_none(), "the retry closes the editor");
     assert!(scratch.themes().join("nord.json").is_file());
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "the saved retry clears the warning the failed one set: {}",
         app.status
     );
@@ -408,7 +410,11 @@ fn test_theme_editor_successful_save_leaves_an_unrelated_status_alone() {
     app.open_theme_editor("nord");
     app.set_theme_colour("accent", RED);
     app.save_theme_edit();
-    assert!(app.status.starts_with("[warn] theme not saved: "));
+    assert!(
+        app.status.starts_with(status_text::THEME_EDIT_NOT_SAVED),
+        "{}",
+        app.status
+    );
 
     std::fs::remove_file(scratch.themes()).expect("clear the obstruction");
     app.status = "codeindex: indexing".to_string();
@@ -433,11 +439,12 @@ async fn test_theme_editor_esc_prompt_is_cleared_by_the_close() {
         mods: Modifiers::default(),
     };
     let _ = app.handle_key(esc).await;
-    assert!(app.status.contains("Esc again"), "{}", app.status);
+    assert_eq!(app.status, status_text::THEME_EDIT_UNSAVED);
     let _ = app.handle_key(esc).await;
     assert!(app.theme_editor.is_none());
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "the prompt goes with the editor it describes: {}",
         app.status
     );
@@ -452,11 +459,12 @@ fn test_theme_editor_save_clears_the_esc_prompt() {
     app.open_theme_editor("nord");
     app.set_theme_colour("accent", RED);
     app.escape_theme_edit();
-    assert!(app.status.contains("Esc again"), "{}", app.status);
+    assert_eq!(app.status, status_text::THEME_EDIT_UNSAVED);
     app.save_theme_edit();
     assert!(app.theme_editor.is_none());
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "the saved edit clears the unsaved-edits prompt: {}",
         app.status
     );
@@ -489,7 +497,7 @@ fn test_theme_editor_successful_reset_clears_the_reset_warning() {
     app.open_theme_editor("nord");
     app.reset_theme_to_default();
     assert!(
-        app.status.starts_with("[warn] theme not reset: "),
+        app.status.starts_with(status_text::THEME_EDIT_NOT_RESET),
         "{}",
         app.status
     );
@@ -505,7 +513,8 @@ fn test_theme_editor_successful_reset_clears_the_reset_warning() {
     assert!(app.theme_editor.is_none());
     assert!(!user_copy.exists());
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "the reset that succeeded clears the warning the failed one set: {}",
         app.status
     );
@@ -531,7 +540,7 @@ fn test_theme_editor_reset_retry_rereads_the_catalog_after_a_project_file_goes()
     app.open_theme_editor("nord");
     app.reset_theme_to_default();
     assert!(
-        app.status.starts_with("[warn] theme not reset: "),
+        app.status.starts_with(status_text::THEME_EDIT_NOT_RESET),
         "{}",
         app.status
     );
@@ -550,7 +559,8 @@ fn test_theme_editor_reset_retry_rereads_the_catalog_after_a_project_file_goes()
         "the reset now has nothing to refuse"
     );
     assert_eq!(
-        app.status, "ready",
+        app.status,
+        status_text::READY,
         "the retry that succeeded clears the stale refusal: {}",
         app.status
     );

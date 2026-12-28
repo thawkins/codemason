@@ -12,6 +12,7 @@
 #![allow(clippy::await_holding_lock)]
 
 use codemason_agent::tool::lazy_load::AdoptedStatus;
+use codemason_app_core::status_text;
 use codemason_config::LazyLoadMode;
 
 #[path = "slash_support/mod.rs"]
@@ -55,7 +56,7 @@ async fn test_codeindex_off_and_on_flip_the_focused_sessions_lazy_base_set() {
     assert!(set.names().contains(&"codeindex_search"));
 
     app.execute_slash_command("/codeindex off").await;
-    assert_eq!(app.status, "codeindex: off");
+    assert_eq!(app.status, status_text::CODEINDEX_OFF);
     let set = app
         .session_processor
         .adopted_sets()
@@ -73,7 +74,7 @@ async fn test_codeindex_off_and_on_flip_the_focused_sessions_lazy_base_set() {
     );
 
     app.execute_slash_command("/codeindex on").await;
-    assert_eq!(app.status, "codeindex: on");
+    assert_eq!(app.status, status_text::CODEINDEX_ON);
     let set = app
         .session_processor
         .adopted_sets()
@@ -159,7 +160,7 @@ async fn test_codeindex_unsaved_toggle_leaves_the_lazy_base_set_alone() {
     app.execute_slash_command("/codeindex off").await;
     std::fs::set_permissions(&codemason_dir, original).expect("restore .codemason mode");
 
-    assert_eq!(app.status, "codeindex: off (unsaved)");
+    assert_eq!(app.status, status_text::CODEINDEX_OFF_UNSAVED);
     assert!(last_message(&app).contains("saving config failed"));
     let set = app
         .session_processor

@@ -284,7 +284,9 @@ cdmn run --agent explore "How does the config system work?"
 # Use Ollama
 cdmn run --model ollama/llama3.2 "Write a hello world in Rust"
 
-# Skip the GUI and stream to stdout
+# Skip the GUI and stream to stdout. The exit code is 1 when the turn failed, the
+# reply was cut off or the run reached its step limit. In the last two cases
+# the text received until then is still printed.
 cdmn run --no-tui "List all tasks"
 
 # Auto-approve all tool calls (no permission prompts)
@@ -434,12 +436,12 @@ the user-global `~/.config/codemason/codemason.json`. Rejected keys are logged a
   // Context-window compaction (OpenCode-derived summarisation)
   "compaction": {
     "auto": true,          // auto-summarise before send (FR-008)
-    "threshold": 0.7,    // trigger above 70% of the model's context window (used exactly as written; the 70% floor applies only to the buffer fallback)
+    "threshold": 0.4,    // trigger above 40% of the model's context window, 400k of 1M (used exactly as written; where a compaction cannot get 5% of the window below it, the next one waits for 20% growth)
     "buffer": 0.10,       // fallback response/safety buffer as a fraction of the window when threshold is null (FR-011)
     "keep": { "tokens": 0.20 },  // fraction of the window kept as recent turns verbatim (FR-011)
     // Optional fast/cheap model for the summarisation call (/compact only):
     // "model": { "provider_id": "ollama", "model_id": "qwen2.5:1.5b" },
-    // Optional summary budget (default 1500) and tool-output truncation (default 2000):
+    // Optional summary budget (default 1500; asked for once more with four times as many if a summary is cut off; raise it if that is not enough) and tool-output truncation (default 2000):
     // "summary_tokens": 1500,
     // "tool_output_max_chars": 2000
   },
@@ -903,7 +905,8 @@ The one-shot form `/loop <agent> [flags] <goal>` accepts `--max-steps N`,
 `--cost_limit N`, and `--timeout N` overrides in any position; the default
 step budget is 512 (`loop.max_steps` in `codemason.json`). A loop with no
 scope works inside its working directory only: its file tools cannot reach
-outside it and bash cannot write outside it.
+outside it and bash cannot write outside it. The `Session map` tab shows the
+progress of a loop, and keeps a card when it ends until you press `Acknowledged`.
 See [`docs/howtos/loopprogramming.md`](docs/howtos/loopprogramming.md).
 
 For a goal that takes days or weeks, ask the agent to create an **initiative**:
@@ -1369,6 +1372,8 @@ curl http://localhost:9100/sessions/{sid}/tasks \
 # Get task details
 curl http://localhost:9100/sessions/{sid}/tasks/{task_id} \
   -H "Authorization: Bearer token"
+# Once "status" is "completed", "report_status": "truncated" means that "result" is only
+# a part of the report. Before that it says nothing.
 
 # Cancel a task
 curl -X DELETE http://localhost:9100/sessions/{sid}/tasks/{task_id} \
@@ -2265,6 +2270,13 @@ them; `/spec impl` refuses to start while any item is unticked unless given
 `--ignore-checklists`. With `sdd.quality_checklists` on, the first
 `/spec impl` seeds `checklists/requirements.md`.
 
+The `Session map` tab shows how far `/spec impl` has come. A task counts as done
+only when its turn ended well: if the turn failed, was cut off, or its reply was
+blocked or refused, the run pauses at that task until your next prompt. That prompt can
+be about anything: once it is answered, the run sends the open task again. Autopilot
+leaves a paused run alone, and Auto-fix messages wait in the queue. When the run
+has ended, `Check coverage` on its card shows the report of `/spec coverage`.
+
 `/spec converge <spec-id>` checks the code against every requirement after
 `/spec impl`. When everything is met it logs `Converged` in
 `specs/<spec-id>/CONVERGENCE.md` and leaves `PLAN.md` unchanged; otherwise it
@@ -2574,8 +2586,8 @@ The GUI supports mouse interaction:
 - **Drag a pane tab** — move, split or float a dockable pane; the layout is
   saved and restored on the next start (see `GUI-QUICKSTART.md`, "Panes and
   layout").
-- **Drag a tab out of the window** — `Diff`, `Sessions`, `Context`, `Auto-fix`,
-  `Log`, `Tasks` and `Memory` open in a window of their own. `Move to own window` in
+- **Drag a tab out of the window** — `Session map`, `Diff`, `Sessions`, `Context`,
+  `Auto-fix`, `Log`, `Tasks` and `Memory` open in a window of their own. `Move to own window` in
   the tab's right-click menu does the same. Close the window to put the tab back (see
   `GUI-QUICKSTART.md`, "Tabs in windows of their own").
 - **Drag the `Transcript` tab out of the window** — the selected session opens in a
@@ -2583,6 +2595,9 @@ The GUI supports mouse interaction:
   menu and `Move Transcript to Own Window` in the command palette do the same. Close
   the window to have the session in the main window again; draft, attachments and queue
   are kept (see `GUI-QUICKSTART.md`, "Sessions in windows of their own").
+- **Look at the `Session map` tab** — all active sessions with their agents, pull
+  requests, loops and spec runs. `Go to next waiting` takes you to what needs you (see
+  `GUI-QUICKSTART.md`, "Session map").
 - **Drag the `Workflow` tab out of the window** - the open workflow gets a window of its
   own, and the tab is empty for the next one. `Move to own window` in the tab's
   right-click menu and `Move Workflow to Own Window` in the command palette do the same.

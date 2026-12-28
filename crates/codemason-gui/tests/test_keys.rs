@@ -1505,3 +1505,38 @@ fn test_keys_moved_action_old_chord_no_longer_runs_it() {
         [yolo]
     );
 }
+
+/// On Linux an Alt press comes with the character of its key, which must not keep it from
+/// the action it is bound to.
+#[test]
+fn test_route_runs_an_alt_chord_with_its_text_while_typing() {
+    let path = scratch("alt-chord-with-text").join("gui-keys.json");
+    std::fs::write(
+        &path,
+        r#"{ "view.session_map": "Alt+3", "window.session_map": "Alt+K" }"#,
+    )
+    .expect("write overrides");
+    for platform in [Platform::Linux, Platform::Windows] {
+        let (keymap, warnings) = load_keymap(platform, &path);
+        assert_eq!(warnings, Vec::<String>::new());
+        let mut router = KeyRouter::new(keymap);
+        for (key, text, action) in [
+            (egui::Key::Num1, "1", "view.transcript"),
+            (egui::Key::Num3, "3", "view.session_map"),
+            (egui::Key::K, "k", "window.session_map"),
+        ] {
+            let mut input = input_with(vec![
+                press(key, egui::Modifiers::ALT),
+                egui::Event::Text(text.into()),
+                press(egui::Key::A, egui::Modifiers::NONE),
+                egui::Event::Text("a".into()),
+            ]);
+
+            let keys = router.route(&mut input, TYPING);
+
+            assert_eq!(keys, Vec::new());
+            assert_eq!(router.take_actions(), [action], "{platform:?} Alt+{text}");
+            assert_eq!(texts(&input), ["a"], "typed after it");
+        }
+    }
+}

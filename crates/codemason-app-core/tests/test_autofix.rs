@@ -14,6 +14,7 @@ use codemason_agent::project::{ProjectRemote, RemoteKind};
 use codemason_app_core::app::App;
 use codemason_app_core::app::autofix::{bind_message, parse_request_ref};
 use codemason_app_core::open_in::{LaunchEnv, url_spec};
+use codemason_app_core::status_text;
 use codemason_storage::SessionRequest;
 
 #[path = "support/mod.rs"]
@@ -330,13 +331,14 @@ async fn test_autofix_bind_without_remote_and_unknown_subcommand() {
          {failure}"
     );
     assert_eq!(
-        app.status, "autofix: bind",
+        app.status,
+        status_text::autofix("bind"),
         "the status line names the command"
     );
 
     app.execute_slash_command("/autofix frobnicate").await;
     assert!(
-        last_message(&app).contains("[err] unknown subcommand"),
+        last_message(&app).contains(&status_text::subcommand_unknown("autofix", "frobnicate")),
         "{}",
         last_message(&app)
     );
@@ -468,6 +470,7 @@ async fn test_autofix_bind_of_a_merged_request_warns_that_nothing_will_watch_it(
         title: "Add menu".to_string(),
         web_url: "https://github.com/acme/app/pull/12".to_string(),
         source_branch: "menu".to_string(),
+        target_branch: "main".to_string(),
         state: RequestState::Merged,
         diff_stats: None,
         problem: codemason_storage::RequestProblem::default(),

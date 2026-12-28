@@ -12,6 +12,7 @@ use crate::term_events::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModi
 use crate::term_events::handle_key;
 use codemason_agent::event::Event;
 use codemason_app_core::input::InputAction;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -29,7 +30,8 @@ async fn test_enter_submits_plain_message_while_processing() {
         _ => panic!("expected SendMessage action while busy"),
     }
     assert_ne!(
-        app.status, "busy - wait for the current turn to finish",
+        app.status,
+        status_text::BUSY,
         "a plain message must not be rejected while the agent executes"
     );
 }
@@ -65,7 +67,8 @@ async fn test_plain_char_is_accepted_while_processing() {
         "the input field stays editable while the agent executes"
     );
     assert_ne!(
-        app.status, "busy - wait for the current turn to finish",
+        app.status,
+        status_text::BUSY,
         "typing must not be rejected while the agent executes"
     );
 }
@@ -83,7 +86,8 @@ async fn test_slash_command_is_accepted_while_processing() {
         _ => panic!("FR-017 amendment: a slash command is queueable, not refused"),
     }
     assert_ne!(
-        app.status, "busy - wait for the current turn to finish",
+        app.status,
+        status_text::BUSY,
         "a slash command must not be rejected while the agent executes"
     );
 }
@@ -97,7 +101,7 @@ async fn test_bang_command_is_refused_while_processing() {
     let action = handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)).await;
 
     assert!(action.is_none(), "bang commands keep their busy guard");
-    assert_eq!(app.status, "busy - wait for the current turn to finish");
+    assert_eq!(app.status, status_text::BUSY);
 }
 
 #[tokio::test]
@@ -116,7 +120,7 @@ async fn test_focused_teammate_does_not_gate_a_send_while_processing() {
         matches!(action, Some(InputAction::SendMessage(ref text)) if text == "hello teammate"),
         "a focused teammate must not gate the send, got {action:?}"
     );
-    assert_ne!(app.status, "busy - wait for the current turn to finish");
+    assert_ne!(app.status, status_text::BUSY);
 }
 
 #[tokio::test]

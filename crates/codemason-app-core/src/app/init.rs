@@ -136,6 +136,7 @@ impl App {
         let model_settings = Self::load_model_settings(&storage, &mut sub);
         let t0 = Instant::now();
         let sidebar = crate::sessions_sidebar_state::SidebarState::load(&storage);
+        let session_map = crate::session_map::SessionMapState::new(&storage);
         let (themes, theme, theme_warnings) = Self::load_themes(&cwd_path);
         let mut app = Self {
             session: Self::initial_session_view(
@@ -148,6 +149,7 @@ impl App {
             ),
             background: crate::app::SessionRegistry::default(),
             sidebar,
+            session_map,
             request_counts: Arc::new(
                 codemason_agent::project::requests::PullRequestCounts::new(
                     Arc::clone(&storage),

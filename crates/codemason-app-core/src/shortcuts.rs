@@ -240,6 +240,7 @@ const ACTIONS: &[ActionSpec] = &[
         key: None,
         leader_key: None,
     },
+    keyless("view.session_map", "Show Session Map", None),
     keyless("window.transcript", "Move Transcript to Own Window", None),
     keyless("window.workflow", "Move Workflow to Own Window", None),
     keyless("window.diff", "Move Diff to Own Window", None),
@@ -249,6 +250,7 @@ const ACTIONS: &[ActionSpec] = &[
     keyless("window.log", "Move Log to Own Window", None),
     keyless("window.tasks", "Move Tasks to Own Window", None),
     keyless("window.memory", "Move Memory to Own Window", None),
+    keyless("window.session_map", "Move Session Map to Own Window", None),
     keyless("window.bring_back", "Bring All Tabs Back", None),
     keyless("help.shortcuts", "Show Keyboard Shortcuts", None),
 ];
@@ -289,7 +291,8 @@ pub fn action_place(id: &str) -> CommandPlace {
         "panel.log" | "panel.tasks" | "panel.memory" | "panel.context" | "panel.autofix"
         | "workflow.edit" | "workflow.view" | "view.workflow" | "window.workflow"
         | "window.diff" | "window.sessions" | "window.context" | "window.autofix"
-        | "window.log" | "window.tasks" | "window.memory" => CommandPlace::Panel,
+        | "window.log" | "window.tasks" | "window.memory" | "view.session_map"
+        | "window.session_map" => CommandPlace::Panel,
         "mode.yolo" | "mode.edit_log" | "mode.gcf" | "app.quit" => CommandPlace::App,
         _ => CommandPlace::Session,
     }

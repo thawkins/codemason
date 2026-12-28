@@ -28,6 +28,7 @@ use codemason_storage::SessionRequest;
 use super::App;
 use super::helpers::from_cmd;
 use crate::autofix_panel::AutofixMode;
+use crate::session_map::{Outcome, autofix_text, spec_is_paused};
 
 /// How often the Auto-fix panel re-reads the bindings and the watcher
 /// heartbeat while it is shown. The watcher stores its heartbeat once a poll
@@ -521,11 +522,11 @@ impl App {
         let request = match self.session_request_of(session_id) {
             Ok(Some(request)) => request,
             Ok(None) => {
-                self.status = "autofix: nothing to remove (not bound)".to_string();
+                self.status = crate::status_text::AUTOFIX_NOT_BOUND.to_string();
                 return;
             }
             Err(e) => {
-                self.status = format!("autofix: {e}");
+                self.status = crate::status_text::autofix(e);
                 return;
             }
         };
@@ -677,9 +678,7 @@ impl App {
             // Its own argument is not part of the command: `/autofix help me`
             // asks for help with `me`, and gets the help text.
             "help" => Ok(AUTOFIX_HELP.to_string()),
-            other => Err(format!(
-                "unknown subcommand `{other}` (/autofix help lists them)"
-            )),
+            other => Err(crate::status_text::subcommand_unknown("autofix", other)),
         };
         let shown = if sub.is_empty() { "status" } else { sub };
         // Every arm reports its failure in the transcript, not only in the
@@ -691,7 +690,7 @@ impl App {
             Err(message) => format!("[err] {message}"),
         };
         self.append_assistant_text(&from_cmd(&format!("autofix {shown}"), &body));
-        self.status = format!("autofix: {shown}");
+        self.status = crate::status_text::autofix(shown);
         self.sidebar.dirty = true;
     }
 }
@@ -1350,7 +1349,7 @@ impl App {
     /// (`paused`, `closed`, and `ready` unless `vcs.autofix.wake_on_green` asks
     /// for the green wake-up) is shown as a notice. A background session
     /// is marked unread and the `on_notification` hook runs with kind
-    /// `autofix`.
+    /// `autofix`. What became of the trigger is an event of the session map.
     ///
     /// # Arguments
     ///
@@ -1394,10 +1393,19 @@ impl App {
         self.autofix_status
             .insert(session_id.to_string(), summary.to_string());
         self.sidebar.dirty = true;
+        let key = (request.host.clone(), request.repo.clone(), request.number);
+        let text = autofix_text(kind, summary);
+        // What a wake-up comes to unless a branch below delivers it.
+        let mut outcome = if prompt.is_empty() {
+            Outcome::Notice
+        } else {
+            Outcome::NotDelivered
+        };
         let focused = self.session.session_id.as_deref() == Some(session_id);
         if !focused && self.background.position(session_id).is_none() {
             if let Err(e) = self.open_in_background(session_id) {
                 tracing::warn!(error = %e, session_id, "autofix: could not open session");
+                self.note_event(session_id, Some(key), kind, text, outcome);
                 return;
             }
         }
@@ -1417,6 +1425,8 @@ impl App {
                 || app.session.compact_in_progress
                 || app.session.auto_compact_in_progress
                 || app.session.pending_send_after_compact.is_some()
+                // Only a prompt of the user continues a paused `/spec impl` run.
+                || spec_is_paused(&app.session)
             {
                 // The same cap the user's own submissions obey (spec
                 // `inputqueue` FR-004/FR-015). Without it an unresponsive
@@ -1439,6 +1449,7 @@ impl App {
                         image_paths: Vec::new(),
                         origin: super::MessageOrigin::Autofix,
                     });
+                    outcome = Outcome::Queued;
                 }
             } else {
                 // An Auto-fix message leaves the draft being typed alone.
@@ -1447,6 +1458,7 @@ impl App {
                     Vec::new(),
                     super::MessageOrigin::Autofix,
                 );
+                outcome = Outcome::Woken;
             }
             if !read {
                 app.session.unread = true;
@@ -1463,6 +1475,7 @@ impl App {
                 app.status = summary.to_string();
             }
         });
+        self.note_event(session_id, Some(key), kind, text, outcome);
         tracing::info!(session_id, kind, summary, "autofix trigger");
     }
 
@@ -1680,6 +1693,11 @@ impl App {
             // once the fact behind it is no longer true; this is the one place
             // that sees every binding, so it is where that is noticed.
             self.forget_spent_autofix_summaries(bindings);
+        }
+        // A poll stores what it read without an event of its own, so this is
+        // where the sidebar's cached copy learns that there is news.
+        if read.view.watcher.last_poll_at != self.autofix_panel.watcher.last_poll_at {
+            self.sidebar.dirty = true;
         }
         self.autofix_panel = read.view;
     }

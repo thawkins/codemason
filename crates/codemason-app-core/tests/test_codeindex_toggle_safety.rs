@@ -7,6 +7,8 @@
 //! - A successful toggle writes only `code_index.enabled` into the loaded
 //!   project file; it must not copy user-global secrets into it.
 
+use codemason_app_core::status_text;
+
 #[path = "support/mod.rs"]
 mod support;
 
@@ -46,10 +48,13 @@ async fn test_codeindex_toggle_never_overwrites_global_when_project_config_is_br
     let mut app = support::make_app();
     app.cwd_path = temp.path().to_path_buf();
 
-    for command in ["/codeindex off", "/codeindex on"] {
+    for (command, unsaved) in [
+        ("/codeindex off", status_text::CODEINDEX_OFF_UNSAVED),
+        ("/codeindex on", status_text::CODEINDEX_ON_UNSAVED),
+    ] {
         app.execute_slash_command(command).await;
-        assert!(
-            app.status.ends_with("(unsaved)"),
+        assert_eq!(
+            app.status, unsaved,
             "{command}: a failed load must be reported, got status {:?}",
             app.status
         );
@@ -70,7 +75,7 @@ async fn test_codeindex_toggle_writes_only_its_key_into_the_project_file() {
     app.cwd_path = temp.path().to_path_buf();
 
     app.execute_slash_command("/codeindex off").await;
-    assert_eq!(app.status, "codeindex: off");
+    assert_eq!(app.status, status_text::CODEINDEX_OFF);
 
     let project: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(temp.path().join(".codemason/codemason.json")).expect("read"),

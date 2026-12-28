@@ -44,6 +44,16 @@ use crate::team::task::{
 use crate::team::{DEFAULT_AGENT_TYPE, TeamMember};
 use crate::tool::TeamManagerInterface;
 
+/// Why the teammate `agent_id` of `team` is not suspended: a member that is
+/// `status` cannot be.
+#[must_use]
+pub fn cannot_suspend(agent_id: &str, team: &str, status: MemberStatus) -> String {
+    format!(
+        "teammate '{agent_id}' in team '{team}' is {} and cannot be suspended",
+        status.as_str()
+    )
+}
+
 /// How often the watchdog re-examines each member, derived from `timeout` (FR-013).
 ///
 /// The tick must be short relative to the window it polices, or a stalled member
@@ -378,12 +388,29 @@ impl TeammateTurns {
                 self.record_failure(last_error);
                 return;
             }
+            if let Some(cut_off) = self.cut_off_turn() {
+                self.record_failure(cut_off);
+                return;
+            }
             self.park().await;
             match self.next_turn(&mut prompted).await {
                 Some(next) => prompt = next,
                 None => return,
             }
         }
+    }
+
+    /// Why the turn that just ended did not finish the member's work, when its
+    /// reply was cut off. It is not retried: it would be cut off again.
+    ///
+    /// A member that is no longer `Working` has reported the end of its work
+    /// itself, before the reply that was cut off.
+    fn cut_off_turn(&self) -> Option<String> {
+        let reason = self.processor.last_message_end_reason(&self.child_sid)?;
+        reason.cut_off()?;
+        let working = self.manager.member_status(&self.agent_id)
+            == Some(crate::team::config::MemberStatus::Working);
+        working.then(|| format!("the teammate's reply was cut off ({reason})"))
     }
 
     /// Runs one turn with `prompt`, retrying transient failures.
@@ -498,13 +525,13 @@ impl TeammateTurns {
     }
 
     /// Records the member as `Failed` with `last_error`, once the retries are
-    /// exhausted or after a permanent error.
+    /// exhausted, after a permanent error or after a reply that was cut off.
     fn record_failure(&self, last_error: String) {
         tracing::error!(
             team = %self.team_name,
             agent_id = %self.agent_id,
-            "Teammate agent loop failed after {} retries",
-            Self::MAX_RETRIES
+            error = %last_error,
+            "Teammate has failed"
         );
         // FR-008: the failure verdict goes through the single status writer
         // (`Working | Spawning -> Failed` are the only legal edges here).
@@ -3009,11 +3036,7 @@ impl TeamManager {
             })?;
         if current != MemberStatus::Suspended && !current.can_transition_to(MemberStatus::Suspended)
         {
-            anyhow::bail!(
-                "teammate '{agent_id}' in team '{}' is {} and cannot be suspended",
-                self.team_name,
-                current.as_str()
-            );
+            anyhow::bail!(cannot_suspend(agent_id, &self.team_name, current));
         }
         drop(store);
 

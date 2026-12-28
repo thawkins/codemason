@@ -71,7 +71,7 @@ impl App {
             let minutes = crate::BENCH_STALE_SECS / 60;
             self.clear_active_bench();
             self.show_job_status(origin.as_deref(), "bench", |app| {
-                app.status = "bench: timed out".to_string();
+                app.status = crate::status_text::BENCH_TIMED_OUT.to_string();
             });
             self.report_outcome(
                 origin.as_deref(),
@@ -130,7 +130,7 @@ impl App {
                     &message,
                 );
                 self.show_job_status(origin.as_deref(), "bench", |app| {
-                    app.status = "bench: done".to_string();
+                    app.status = crate::status_text::BENCH_DONE.to_string();
                     // Arm the status auto-expiry timer so "bench: done"
                     // transitions to "ready" after the grace period.
                     app.arm_status_expiry();
@@ -140,7 +140,7 @@ impl App {
                 self.bench_last_summary = Some(format!("Benchmark run failed: {msg}"));
                 self.bench_last_finished_at = Some(chrono::Utc::now());
                 self.show_job_status(origin.as_deref(), "bench", |app| {
-                    app.status = format!("[warn] bench failed: {msg}");
+                    app.status = crate::status_text::bench_failed(&msg);
                 });
                 self.report_outcome(
                     origin.as_deref(),
@@ -495,15 +495,14 @@ impl App {
         options: codemason_bench::BenchRunOptions,
     ) {
         if self.active_bench_task_id.is_some() {
-            self.status = "[warn] A benchmark run is already active.".to_string();
+            self.status = crate::status_text::BENCH_ALREADY_ACTIVE.to_string();
             return;
         }
 
         let selected_model = match self.session.selected_model.as_deref() {
             Some(model) => model,
             None => {
-                self.status =
-                    "[warn] /bench run requires a configured model - use /model".to_string();
+                self.status = crate::status_text::BENCH_NEEDS_MODEL.to_string();
                 return;
             }
         };
@@ -517,7 +516,7 @@ impl App {
         ) {
             Ok(selection) => selection,
             Err(e) => {
-                self.status = format!("[warn] Invalid model selection: {e}");
+                self.status = crate::status_text::bench_invalid_model(&e);
                 return;
             }
         };
@@ -533,7 +532,7 @@ impl App {
         if let Err(e) =
             codemason_bench::validate_run_prerequisites(&project_root, &target, &options)
         {
-            self.status = format!("[warn] {e}");
+            self.status = crate::status_text::bench_refused(&e);
             self.append_assistant_text(&format!("From: /bench run\n[err] {e}"));
             return;
         }

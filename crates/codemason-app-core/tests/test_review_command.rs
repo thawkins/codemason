@@ -15,6 +15,7 @@ mod slash_support;
 mod support;
 
 use codemason_app_core::app::{App, SLASH_COMMANDS};
+use codemason_app_core::status_text;
 use codemason_storage::{PrReviewClaimMode, PrReviewFinish, SessionRequest};
 
 use slash_support::{app_with_session, enter_project};
@@ -156,7 +157,7 @@ async fn test_review_help_renders_usage_while_off() {
     ] {
         assert!(text.contains(needle), "help omits {needle}: {text}");
     }
-    assert_eq!(app.status, "review: help");
+    assert_eq!(app.status, status_text::review("help"));
 }
 
 #[tokio::test]
@@ -181,7 +182,7 @@ async fn test_review_status_defaults_to_off_and_main_model() {
         text.contains("not bound"),
         "an unbound session must say so: {text}"
     );
-    assert_eq!(app.status, "review: status");
+    assert_eq!(app.status, status_text::review("status"));
 }
 
 #[tokio::test]
@@ -200,7 +201,7 @@ async fn test_review_on_and_off_persist_in_the_global_file_only() {
     let text = last_text(&app);
     assert!(text.contains("From: /review on"), "{text}");
     assert!(text.contains("**on**"), "{text}");
-    assert_eq!(app.status, "review: on");
+    assert_eq!(app.status, status_text::review("on"));
     assert!(saved_review().enabled(), "vcs.review.enabled must be saved");
     // FR-007: applies without a restart.
     assert!(
@@ -218,7 +219,7 @@ async fn test_review_on_and_off_persist_in_the_global_file_only() {
     );
 
     app.execute_slash_command("/review off").await;
-    assert_eq!(app.status, "review: off");
+    assert_eq!(app.status, status_text::review("off"));
     assert!(last_text(&app).contains("**off**"), "{}", last_text(&app));
     assert!(!saved_review().enabled());
     assert!(
@@ -346,7 +347,7 @@ async fn test_review_model_default_removes_the_choice_and_restores_main_model() 
 
     app.execute_slash_command("/review model default").await;
 
-    assert_eq!(app.status, "review: model");
+    assert_eq!(app.status, status_text::review("model"));
     let text = last_text(&app);
     assert!(text.contains("main model"), "{text}");
     assert!(text.contains(MAIN_MODEL), "{text}");

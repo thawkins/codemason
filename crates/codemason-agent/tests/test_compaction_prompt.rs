@@ -6,7 +6,7 @@ use codemason_agent::compaction::prompt::*;
 
 #[test]
 fn test_build_prompt_new_summary() {
-    let prompt = build_prompt(None, &["[User]: hello\n\n[Assistant]: hi"]);
+    let prompt = build_prompt(None, &["[User]: hello\n\n[Assistant]: hi"], 1_500);
     assert!(prompt.contains("Create a new anchored summary"));
     assert!(prompt.contains("## Objective"));
     assert!(prompt.contains("## Work State"));
@@ -15,7 +15,11 @@ fn test_build_prompt_new_summary() {
 
 #[test]
 fn test_build_prompt_update_summary() {
-    let prompt = build_prompt(Some("## Objective\n- Old goal"), &["[User]: new info"]);
+    let prompt = build_prompt(
+        Some("## Objective\n- Old goal"),
+        &["[User]: new info"],
+        1_500,
+    );
     assert!(prompt.contains("Update the anchored summary"));
     assert!(prompt.contains("## Objective"));
     assert!(prompt.contains("<previous-summary>"));
@@ -24,8 +28,14 @@ fn test_build_prompt_update_summary() {
 
 #[test]
 fn test_build_prompt_multiple_contexts() {
-    let prompt = build_prompt(None, &["context A", "context B"]);
+    let prompt = build_prompt(None, &["context A", "context B"], 1_500);
     let a_pos = prompt.find("context A").unwrap();
     let b_pos = prompt.find("context B").unwrap();
     assert!(b_pos > a_pos);
+}
+
+#[test]
+fn test_build_prompt_names_the_length_limit() {
+    let prompt = build_prompt(None, &["context"], 1_234);
+    assert!(prompt.contains("under 1234 tokens"), "{prompt}");
 }

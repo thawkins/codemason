@@ -460,8 +460,11 @@ async fn update_help_and_unknown_subcommand() {
     assert_eq!(app.status, status_text::UPDATE_HELP);
 
     app.execute_slash_command("/update frobnicate").await;
-    // An unknown word checks for updates and leaves the status as it was.
-    assert_eq!(app.status, status_text::UPDATE_HELP);
+    // An unknown word is refused; it must not start a check for updates.
+    assert_eq!(app.status, status_text::UPDATE_UNKNOWN);
+    let text = last_message(&app);
+    assert!(text.contains("`frobnicate`"), "text: {text}");
+    assert!(!text.contains("Checking for updates"), "text: {text}");
 }
 
 // ---------------------------------------------------------------------------

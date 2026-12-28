@@ -6,7 +6,7 @@
 //! synthetic creation prompt.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_agent::event::Event;
 use codemason_agent::github::{GitHubClient, build_reverse_prompt};
@@ -18,6 +18,7 @@ use codemason_tools_extended::archdoc::{
 use codemason_tools_extended::project_scaffold::{ScaffoldRequest, ScaffoldSummary};
 use codemason_tools_vcs::vcs_provider::{VcsProvider, parse_reverse_repo};
 
+use crate::app::command_turn::{fail_unstarted_turn, run_command_turn};
 use crate::app::state::{App, LogLevel};
 
 /// Parsed `/reverse` command arguments.
@@ -412,7 +413,7 @@ impl App {
             Some(p) => p,
             None => {
                 self.append_assistant_text(&reverse_help_message());
-                self.status = "reverse: usage".to_string();
+                self.status = crate::status_text::REVERSE_USAGE.to_string();
                 return;
             }
         };
@@ -439,7 +440,7 @@ impl App {
             Ok(p) => p,
             Err(msg) => {
                 self.append_assistant_text(&format!("From: /reverse\n\n{msg}"));
-                self.status = "reverse: invalid repo".to_string();
+                self.status = crate::status_text::REVERSE_INVALID_REPO.to_string();
                 return;
             }
         };
@@ -455,7 +456,7 @@ impl App {
             Ok(n) => n,
             Err(msg) => {
                 self.append_assistant_text(&format!("From: /reverse\n\n[err] **{msg}**"));
-                self.status = "reverse: invalid depth".to_string();
+                self.status = crate::status_text::REVERSE_INVALID_DEPTH.to_string();
                 return;
             }
         };
@@ -483,7 +484,7 @@ impl App {
                         "From: /reverse\n\n[err] **No GitHub token configured.**\n\n\
                          Run `/github login` to authenticate, then re-run `/reverse`.",
                     );
-                    self.status = "reverse: no token".to_string();
+                    self.status = crate::status_text::REVERSE_NO_TOKEN.to_string();
                     return;
                 }
             }
@@ -497,7 +498,7 @@ impl App {
                          Personal Access Token, or set the `GITLAB_TOKEN` environment \
                          variable.",
                     );
-                    self.status = "reverse: no gitlab token".to_string();
+                    self.status = crate::status_text::REVERSE_NO_GITLAB_TOKEN.to_string();
                     return;
                 }
             }
@@ -509,7 +510,7 @@ impl App {
         }
 
         // FR-017: status messages and log entries include the provider label.
-        self.status = format!("[wait] reverse: {provider_label}: {repo_id}...");
+        self.status = crate::status_text::reverse_fetching(&provider_label, &repo_id);
         self.push_log_no_agent(
             LogLevel::Info,
             format!("reverse: fetching {repo_id} via {provider_label}"),
@@ -585,10 +586,11 @@ impl App {
                         Ok(c) => c,
                         Err(e) => {
                             tracing::warn!(error = %e, "reverse: GitHub client failed");
-                            event_bus.publish(Event::AgentError {
-                                session_id: sid_clone.clone(),
-                                error: format!("reverse: GitHub client failed: {e}"),
-                            });
+                            fail_unstarted_turn(
+                                &event_bus,
+                                sid_clone.clone(),
+                                format!("reverse: GitHub client failed: {e}"),
+                            );
                             return;
                         }
                     };
@@ -619,11 +621,12 @@ impl App {
                     let token = match &gitlab_token {
                         Some(t) => t.clone(),
                         None => {
-                            event_bus.publish(Event::AgentError {
-                                session_id: sid_clone.clone(),
-                                error: "reverse: No GitLab token configured. Run /gitlab setup."
+                            fail_unstarted_turn(
+                                &event_bus,
+                                sid_clone.clone(),
+                                "reverse: No GitLab token configured. Run /gitlab setup."
                                     .to_string(),
-                            });
+                            );
                             return;
                         }
                     };
@@ -651,10 +654,7 @@ impl App {
                             } else {
                                 format!("reverse: {repo_id_for_spawn}: {e}")
                             };
-                            event_bus.publish(Event::AgentError {
-                                session_id: sid_clone.clone(),
-                                error: msg,
-                            });
+                            fail_unstarted_turn(&event_bus, sid_clone.clone(), msg);
                             return;
                         }
                     };
@@ -692,12 +692,22 @@ impl App {
             );
             let task = build_llm_task(&context, tech_for_spawn.as_deref());
 
-            if let Err(e) = processor.process_message(&sid, &task, &agent, flag).await {
-                tracing::warn!(error = %e, "reverse: LLM generation failed");
-                event_bus.publish(Event::AgentError {
-                    session_id: sid.clone(),
-                    error: format!("reverse: LLM generation failed: {e}"),
-                });
+            let stopped = flag.clone();
+            let done = run_command_turn(
+                processor,
+                event_bus.clone(),
+                sid.clone(),
+                task,
+                agent,
+                flag,
+                "reverse: LLM generation",
+            )
+            .await;
+            if !done {
+                return;
+            }
+            // A turn that the user stopped is no error, but has no prompt either.
+            if stopped.load(Ordering::Relaxed) {
                 return;
             }
 

@@ -33,6 +33,7 @@ use codemason_types::ThinkingConfig;
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::{ConfiguredProvider, ProviderSource};
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -258,8 +259,9 @@ async fn test_rollback_offer_arms_on_change_summary() {
     assert_eq!(offer.iterations, 3);
     assert_eq!(offer.diffstat, "+6 -2 lines across 2 files");
     assert_eq!(offer.files.len(), 2);
-    assert!(
-        app.status.contains("roll back"),
+    assert_eq!(
+        app.status,
+        status_text::LOOP_ROLLBACK_OFFER,
         "status line hints at the rollback keys: {}",
         app.status
     );
@@ -499,7 +501,7 @@ async fn test_change_summary_renders_diffstat_and_rollback_offer() {
         "offer names both keys: {transcript}"
     );
     // The status-line hint from T-013 still holds.
-    assert!(app.status.contains("roll back"));
+    assert_eq!(app.status, status_text::LOOP_ROLLBACK_OFFER);
 }
 
 /// The snapshot plumbing round-trips through the storage restore helper.

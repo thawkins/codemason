@@ -19,6 +19,7 @@
 use std::sync::MutexGuard;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -145,7 +146,7 @@ async fn mcp_remove_deletes_the_configured_entry_and_keeps_everything_else() {
     );
     assert_eq!(config["username"], "alice", "other keys survive: {config}");
     assert!(!app.mcp_servers.iter().any(|s| s.id == "echo"));
-    assert_eq!(app.status, "mcp: remove");
+    assert_eq!(app.status, status_text::MCP_REMOVE);
 }
 
 #[tokio::test]
@@ -224,7 +225,7 @@ async fn mcp_remove_without_an_id_shows_usage() {
 
     app.execute_slash_command("/mcp remove").await;
 
-    assert_eq!(app.status, "Usage: /mcp remove <id>");
+    assert_eq!(app.status, status_text::MCP_REMOVE_USAGE);
 }
 
 #[tokio::test]

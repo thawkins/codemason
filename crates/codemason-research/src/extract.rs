@@ -405,8 +405,12 @@ async fn extract_row(
     model: &dyn AskModel,
 ) -> TableRow {
     let prompt = build_extract_prompt(columns, &meta.title, body);
-    let (cells, error) = match model.complete(EXTRACT_SYSTEM, &prompt).await {
-        Ok(reply) => match parse_reply(&reply, columns, body) {
+    let (cells, error) = match model.reply(EXTRACT_SYSTEM, &prompt).await {
+        Ok(reply) if reply.cut_off => (
+            vec![TableCell::default(); columns.len()],
+            Some("the model's reply was cut off".to_string()),
+        ),
+        Ok(reply) => match parse_reply(&reply.text, columns, body) {
             Ok(cells) => (cells, None),
             Err(e) => (vec![TableCell::default(); columns.len()], Some(e)),
         },

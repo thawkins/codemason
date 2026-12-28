@@ -28,6 +28,7 @@
 use chrono::Utc;
 use codemason_agent::task::{AgentManager, ReportStatus, TaskEntry, TaskStatus};
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -115,7 +116,7 @@ async fn cancel_refuses_an_ambiguous_prefix_and_lists_the_matches() {
 
     app.execute_slash_command("/cancel explore-").await;
 
-    assert_eq!(app.status, "Ambiguous task prefix 'explore-'");
+    assert_eq!(app.status, status_text::ambiguous_task("explore-"));
     let text = all_messages(&app);
     assert!(
         text.contains("Ambiguous task prefix `explore-`"),
@@ -172,7 +173,7 @@ async fn cancel_names_the_live_ids_when_no_task_matches() {
 
     app.execute_slash_command("/cancel zzzz").await;
 
-    assert_eq!(app.status, "No task matching 'zzzz'");
+    assert_eq!(app.status, status_text::no_task_matching("zzzz"));
     let text = all_messages(&app);
     assert!(text.contains("No live task matches `zzzz`"), "text: {text}");
     // FR-041: the live ids, not only the echoed prefix. The listing uses the
@@ -188,7 +189,7 @@ async fn cancel_says_there_are_no_live_tasks_when_the_mirror_is_empty() {
 
     app.execute_slash_command("/cancel anything").await;
 
-    assert_eq!(app.status, "No task matching 'anything'");
+    assert_eq!(app.status, status_text::no_task_matching("anything"));
     assert!(
         last_message(&app).contains("Live tasks: no live sub-agent tasks"),
         "text: {}",
@@ -237,7 +238,10 @@ async fn cancel_requests_through_the_registry_and_keeps_the_row() {
     app.execute_slash_command("/cancel explore-req").await;
 
     // The request, not the outcome, is reported.
-    assert_eq!(app.status, "Cancellation requested for explore- (explore)");
+    assert_eq!(
+        app.status,
+        status_text::cancel_requested("explore-", "explore")
+    );
     let text = all_messages(&app);
     assert!(
         text.contains("Cancellation requested for `explore-`"),
@@ -284,7 +288,10 @@ async fn cancel_reports_the_registry_status_of_a_finished_task() {
 
     app.execute_slash_command("/cancel done-").await;
 
-    assert_eq!(app.status, "Task done-000 is already completed");
+    assert_eq!(
+        app.status,
+        status_text::task_already("done-000", "completed")
+    );
     let text = all_messages(&app);
     assert!(text.contains("is already `completed`"), "text: {text}");
     assert!(
@@ -305,7 +312,7 @@ async fn cancel_still_targets_the_active_benchmark_before_tasks() {
 
     app.execute_slash_command("/cancel bench").await;
 
-    assert_eq!(app.status, "[wait] bench: cancellation requested");
+    assert_eq!(app.status, status_text::BENCH_CANCELLING);
     assert!(flag.load(std::sync::atomic::Ordering::Relaxed));
 }
 
@@ -314,7 +321,7 @@ async fn cancel_help_and_the_empty_prefix_guard_are_unchanged() {
     let (_g, _e, _t, mut app) = isolated_app();
 
     app.execute_slash_command("/cancel help").await;
-    assert_eq!(app.status, "cancel: help");
+    assert_eq!(app.status, status_text::CANCEL_HELP);
     // The help body is rendered as a table, so assert on the headings rather
     // than on a phrase the column wrapping would split.
     let text = last_message(&app);
@@ -325,10 +332,7 @@ async fn cancel_help_and_the_empty_prefix_guard_are_unchanged() {
     assert!(text.contains("Subcommand"), "text: {text}");
 
     app.execute_slash_command("/cancel").await;
-    assert_eq!(
-        app.status,
-        "[warn] Please provide a task ID prefix: /cancel <id>"
-    );
+    assert_eq!(app.status, status_text::CANCEL_NEEDS_ID);
 }
 
 /// Enter in a focused running sub-agent goes to that agent's inbox, even
@@ -355,9 +359,6 @@ async fn enter_in_a_running_subagent_targets_its_inbox_not_the_queue() {
         .await;
 
     assert_eq!(app.input_queue_len(), 0, "the message was queued");
-    assert_eq!(
-        app.status,
-        "[warn] explore has finished; the message was not sent"
-    );
+    assert_eq!(app.status, status_text::agent_finished("explore"));
     assert_eq!(app.session.input, "also check the README");
 }

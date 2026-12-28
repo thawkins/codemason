@@ -4,7 +4,11 @@
 //! take the text from here, so a change of wording is made in one place.
 //! `tests/test_status_text.rs` pins the exact wording of each.
 //!
-//! Dependencies: none.
+//! The line of a paused `/spec impl` run, which goes to the transcript, is here too.
+//!
+//! Dependencies: `codemason-agent` for what cut a turn off.
+
+use codemason_agent::event::CutOff;
 
 /// The idle status.
 pub const READY: &str = "ready";
@@ -47,6 +51,21 @@ pub const AUTOPILOT: &str = " autopilot";
 
 /// Autopilot stopped because its time was up.
 pub const AUTOPILOT_TIME_LIMIT: &str = "autopilot: time limit reached";
+
+/// Autopilot stopped because the next turn would end at the full window too.
+pub const AUTOPILOT_WINDOW_FULL: &str = "autopilot: context window is full";
+
+/// `Next` finds only entries that wait for a paused `/spec impl` run.
+pub const QUEUE_NEXT_WAITS_FOR_SPEC: &str =
+    "queue: Auto-fix waits until the paused spec run goes on";
+
+/// `Next` leaves a running turn of a `/spec impl` run alone.
+pub const QUEUE_NEXT_KEEPS_SPEC_TURN: &str =
+    "queue: only Auto-fix wake-ups are waiting - the spec run goes on";
+
+/// How a paused `/spec impl` run goes on, for the end of its line.
+pub const SPEC_RUN_GOES_ON: &str = "Send a prompt to continue the run. After the reply, a task that is still open is sent \
+     again.";
 
 /// A message was sent with no provider set up.
 pub const NO_PROVIDER: &str = "[!] No provider configured - use /provider to set up";
@@ -522,9 +541,635 @@ pub const QUEUE_HELP: &str = "queue: help";
 /// `/queue` got a sub-command it does not have.
 pub const QUEUE_UNKNOWN: &str = "queue: unknown";
 
+/// `/bench cancel` found no run.
+pub const NO_BENCH_RUN: &str = "No active benchmark run";
+
+/// `/bench show` ran.
+pub const BENCH_SHOW: &str = "bench show";
+
+/// The benchmark run was asked to stop.
+pub const BENCH_CANCELLING: &str = "[wait] bench: cancellation requested";
+
+/// `/system` found no system prompt.
+pub const NO_SYSTEM_PROMPT: &str = "No system prompt set";
+
+/// `/system` set the system prompt.
+pub const SYSTEM_PROMPT_UPDATED: &str = "system prompt updated";
+
+/// `/system help` ran.
+pub const SYSTEM_HELP: &str = "system: help";
+
+/// `/task help` ran.
+pub const TASK_HELP: &str = "task help";
+
+/// `/task add` points at the tool that adds a task.
+pub const TASK_USE_CREATE: &str = "Use agent tool: TaskCreate";
+
+/// `/task update` points at the tool that changes a task.
+pub const TASK_USE_UPDATE: &str = "Use agent tool: TaskUpdate";
+
+/// `/task get` points at the tool that shows a task.
+pub const TASK_USE_GET: &str = "Use agent tool: TaskGet";
+
+/// `/thinking` cannot set a level for this model.
+pub const THINKING_UNSUPPORTED: &str = "[warn] Active model does not support configurable thinking";
+
+/// `/undo` found no message of the user.
+pub const UNDO_NO_USER_MESSAGE: &str = "[warn] No user message found to undo";
+
+/// `/undo` found an empty conversation.
+pub const NO_MESSAGES_TO_UNDO: &str = "[warn] No messages to undo";
+
+/// `/compact` found an empty conversation.
+pub const NO_MESSAGES_TO_COMPACT: &str = "[warn] No messages to compact";
+
+/// `/undo help` ran.
+pub const UNDO_HELP: &str = "undo: help";
+
+/// `/name help` ran.
+pub const NAME_HELP: &str = "name: help";
+
+/// `/agent help` ran.
+pub const AGENT_HELP: &str = "agent: help";
+
+/// `/alog on` ran.
+pub const ALOG_ON: &str = "alog: on";
+
+/// `/alog off` ran.
+pub const ALOG_OFF: &str = "alog: off";
+
+/// `/alog delete` ran.
+pub const ALOG_DELETED: &str = "alog: deleted";
+
+/// `/alog export` ran.
+pub const ALOG_EXPORTED: &str = "alog: exported";
+
+/// `/bug-report` wrote the report.
+pub const BUG_REPORT_GENERATED: &str = "bug-report: generated";
+
+/// `/codeindex explain` does not know the symbol.
+pub const CODEINDEX_EXPLAIN_NOT_FOUND: &str = "codeindex: explain (not found)";
+
+/// `/codeindex path` found no path between the symbols.
+pub const CODEINDEX_PATH_NONE: &str = "codeindex: path (no path)";
+
+/// `/codeindex graph lang` failed.
+pub const CODEINDEX_GRAPH_LANG_FAILED: &str = "codeindex: graph lang failed";
+
+/// `/codeindex skillgen` failed.
+pub const CODEINDEX_SKILLGEN_FAILED: &str = "codeindex: skillgen failed";
+
+/// The code index is on, but that could not be saved.
+pub const CODEINDEX_ON_UNSAVED: &str = "codeindex: on (unsaved)";
+
+/// The code index is off, but that could not be saved.
+pub const CODEINDEX_OFF_UNSAVED: &str = "codeindex: off (unsaved)";
+
+/// `/config list` ran.
+pub const CONFIG_LIST: &str = "config: list";
+
+/// `/config save` ran.
+pub const CONFIG_SAVED: &str = "config: saved";
+
+/// `/config save` failed.
+pub const CONFIG_SAVE_ERROR: &str = "config: save error";
+
+/// A saved configuration was put back.
+pub const CONFIG_RESTORED: &str = "config: restored";
+
+/// `/connectors` ran.
+pub const CONNECTORS: &str = "connectors";
+
+/// `/plugins` ran.
+pub const PLUGINS: &str = "plugins";
+
+/// `/mcp` listed the servers.
+pub const MCP: &str = "mcp";
+
+/// `/mcp config` ran.
+pub const MCP_CONFIG: &str = "mcp: config";
+
+/// `/mcp help` ran.
+pub const MCP_HELP: &str = "mcp: help";
+
+/// `/reload` ran.
+pub const RELOAD: &str = "reload";
+
+/// `/help` ran.
+pub const HELP: &str = "help";
+
+/// `/cost` ran.
+pub const COST_SUMMARY: &str = "cost summary";
+
+/// `/editlog show` ran.
+pub const EDITLOG_SHOWN: &str = "editlog: shown";
+
+/// `/editlog show` found an empty log.
+pub const EDITLOG_EMPTY: &str = "editlog: empty";
+
+/// `/editlog analyse` ran.
+pub const EDITLOG_ANALYSED: &str = "editlog: analysed";
+
+/// `/editlog analyse` found no failed edit.
+pub const EDITLOG_NO_FAILURES: &str = "editlog: no failures";
+
+/// `/gcf help` ran.
+pub const GCF_HELP: &str = "gcf: help";
+
+/// `/gcf show` ran.
+pub const GCF_SHOW: &str = "gcf: show";
+
+/// `/gcf` got a sub-command it does not have.
+pub const GCF_USAGE: &str = "gcf: usage";
+
+/// `/i18n help` ran.
+pub const I18N_HELP: &str = "i18n: help";
+
+/// `/i18n status` ran.
+pub const I18N_STATUS: &str = "i18n: status";
+
+/// `/inbox list` found no entry.
+pub const INBOX_LIST_EMPTY: &str = "inbox: list empty";
+
+/// `/inbox` was given an entry that does not exist.
+pub const INBOX_NOT_FOUND: &str = "inbox: not found";
+
+/// `/inbox` got a sub-command it does not have.
+pub const INBOX_UNKNOWN: &str = "inbox: unknown";
+
+/// `/init config` failed.
+pub const INIT_CONFIG_ERROR: &str = "init config: error";
+
+/// `/init` started.
+pub const INIT_ANALYSING: &str = "init: analysing project...";
+
+/// `/llmstats` ran.
+pub const LLM_STATS: &str = "llm stats";
+
+/// `/llmstats` found no figures.
+pub const LLM_STATS_UNAVAILABLE: &str = "llm stats unavailable";
+
+/// `/log clear` lacks what to clear.
+pub const LOG_CLEAR_USAGE: &str = "log: clear usage";
+
+/// `/osinfo help` ran.
+pub const OSINFO_HELP: &str = "osinfo: help";
+
+/// `/osinfo` got a sub-command it does not have.
+pub const OSINFO_USAGE: &str = "osinfo: usage";
+
+/// `/prompt` is putting the prompt together.
+pub const PROMPT_RENDERING: &str = "[wait] prompt";
+
+/// `/queue list` found an empty queue.
+pub const QUEUE_LIST_EMPTY: &str = "queue: list empty";
+
+/// `/router help` ran.
+pub const ROUTER_HELP: &str = "router: help";
+
+/// `/router reload` ran.
+pub const ROUTER_RELOADED: &str = "router: reloaded";
+
+/// `/router reload` found no configuration to read.
+pub const ROUTER_RELOAD_FAILED: &str = "router: reload failed";
+
+/// `/router reload` could not understand the configuration.
+pub const ROUTER_RELOAD_PARSE_ERROR: &str = "router: reload parse error";
+
+/// `/router reload` could not read the configuration.
+pub const ROUTER_RELOAD_READ_ERROR: &str = "router: reload read error";
+
+/// `/router weights` cannot change the weights.
+pub const ROUTER_WEIGHTS_UNSUPPORTED: &str = "router: weights not supported";
+
+/// `/router boundaries` cannot change the boundaries.
+pub const ROUTER_BOUNDARIES_UNSUPPORTED: &str = "router: boundaries not supported";
+
+/// `/scheduled help` ran.
+pub const SCHEDULED_HELP: &str = "scheduled: help";
+
+/// `/scheduled list` ran.
+pub const SCHEDULED_LIST: &str = "scheduled: list";
+
+/// `/scheduled list` found no job.
+pub const SCHEDULED_LIST_EMPTY: &str = "scheduled: list empty";
+
+/// `/scheduled log` ran.
+pub const SCHEDULED_LOG: &str = "scheduled: log";
+
+/// `/scheduled log` found no run.
+pub const SCHEDULED_LOG_EMPTY: &str = "scheduled: log empty";
+
+/// `/scheduled detail` ran.
+pub const SCHEDULED_DETAIL: &str = "scheduled: detail";
+
+/// `/scheduled` got a sub-command it does not have.
+pub const SCHEDULED_UNKNOWN: &str = "scheduled: unknown";
+
+/// `/scheduled add` made the job.
+pub const SCHEDULED_ADDED: &str = "scheduled: added";
+
+/// `/scheduled add` lacks its quoted prompt.
+pub const SCHEDULED_ADD_NO_PROMPT: &str = "scheduled: add missing prompt";
+
+/// `/scheduled add` lacks its agent.
+pub const SCHEDULED_ADD_NO_AGENT: &str = "scheduled: add missing agent";
+
+/// `/scheduled add` lacks its schedule.
+pub const SCHEDULED_ADD_NO_SCHEDULE: &str = "scheduled: add missing schedule";
+
+/// `/scheduled add` could not understand the schedule.
+pub const SCHEDULED_ADD_PARSE_ERROR: &str = "scheduled: add parse error";
+
+/// `/scheduled add` could not store the job.
+pub const SCHEDULED_ADD_STORE_ERROR: &str = "scheduled: add store error";
+
+/// `/scheduled remove` ran.
+pub const SCHEDULED_REMOVED: &str = "scheduled: removed";
+
+/// `/scheduled enable` ran.
+pub const SCHEDULED_ENABLED: &str = "scheduled: enabled";
+
+/// `/scheduled disable` ran.
+pub const SCHEDULED_DISABLED: &str = "scheduled: disabled";
+
+/// `/status` showed the earlier status lines.
+pub const STATUS_HISTORY_SHOWN: &str = "status: history shown";
+
+/// `/status clear` ran.
+pub const STATUS_HISTORY_CLEARED: &str = "status: history cleared";
+
+/// `/team blueprint` listed the blueprints.
+pub const TEAM_BLUEPRINTS: &str = "team: blueprints";
+
+/// `/triggers help` ran.
+pub const TRIGGERS_HELP: &str = "triggers: help";
+
+/// `/triggers list` ran.
+pub const TRIGGERS_LIST: &str = "triggers: list";
+
+/// `/triggers list` found no rule.
+pub const TRIGGERS_LIST_EMPTY: &str = "triggers: list empty";
+
+/// `/triggers` was given a rule that does not exist.
+pub const TRIGGERS_NOT_FOUND: &str = "triggers: not found";
+
+/// `/triggers remove` lacks its rule.
+pub const TRIGGERS_REMOVE_USAGE: &str = "triggers: remove usage";
+
+/// `/triggers remove` ran.
+pub const TRIGGERS_REMOVED: &str = "triggers: removed";
+
+/// `/triggers status` ran.
+pub const TRIGGERS_STATUS: &str = "triggers: status";
+
+/// `/triggers` got a sub-command it does not have.
+pub const TRIGGERS_UNKNOWN: &str = "triggers: unknown";
+
+/// `/websearch search` started.
+pub const WEBSEARCH_SEARCHING: &str = "websearch: searching...";
+
+/// `/websearch test` started.
+pub const WEBSEARCH_TESTING: &str = "websearch: testing engines...";
+
+/// `/yolo` got a sub-command it does not have.
+pub const YOLO_USAGE: &str = "yolo: usage";
+
+/// Ctrl+D was pressed without Ctrl+C before it.
+pub const QUIT_NEEDS_CTRL_C: &str = "Press Ctrl+C first, then Ctrl+D to quit";
+
+/// Ctrl+C was pressed, so Ctrl+D quits.
+pub const QUIT_ARMED: &str = "Press Ctrl+D to quit (or use /quit or /exit)";
+
+/// `/update` got a sub-command it does not have.
+pub const UPDATE_UNKNOWN: &str = "update: unknown";
+
+/// The GitHub sign-in finished.
+pub const GITHUB_AUTHENTICATED: &str = "GitHub authenticated";
+
+/// The GitHub sign-in failed.
+pub const GITHUB_LOGIN_FAILED: &str = "GitHub login failed";
+
+/// A command that needs a session ran without one.
+pub const NO_SESSION: &str = "No active session";
+
+/// `/mcp remove` lacks its server ID.
+pub const MCP_REMOVE_USAGE: &str = "Usage: /mcp remove <id>";
+
+/// `/mcp remove` answered.
+pub const MCP_REMOVE: &str = "mcp: remove";
+
+/// A prompt was sent before a model was chosen.
+pub const NO_MODEL_FOR_PROMPT: &str = "[!] No model selected - use /model to choose";
+
+/// `/bench run` found no model to use.
+pub const BENCH_NEEDS_MODEL: &str = "[warn] /bench run requires a configured model - use /model";
+
+/// `/bench run` ran while another run is active.
+pub const BENCH_ALREADY_ACTIVE: &str = "[warn] A benchmark run is already active.";
+
+/// `/bench help` ran.
+pub const BENCH_HELP: &str = "bench help";
+
+/// `/bench list` ran.
+pub const BENCH_LIST: &str = "bench list";
+
+/// `/bench status` ran.
+pub const BENCH_STATUS: &str = "bench status";
+
+/// A benchmark run finished.
+pub const BENCH_DONE: &str = "bench: done";
+
+/// A benchmark run took too long.
+pub const BENCH_TIMED_OUT: &str = "bench: timed out";
+
+/// `/redo` ran while the agent works.
+pub const REDO_BUSY: &str = "[warn] Cannot redo while the agent is running";
+
+/// `/undo` ran while the agent works.
+pub const UNDO_BUSY: &str = "[warn] Cannot undo while the agent is running";
+
+/// `/undo` ran while another session works in the same folder.
+pub const UNDO_TREE_BUSY: &str =
+    "[warn] Cannot undo while another session is running in this work tree";
+
+/// `/redo` found no undone turn.
+pub const NOTHING_TO_REDO: &str = "[warn] Nothing to redo";
+
+/// `/redo help` ran.
+pub const REDO_HELP: &str = "redo: help";
+
+/// A `!` prompt has no command.
+pub const EMPTY_SHELL_COMMAND: &str = "[warn] Empty shell command";
+
+/// The router setup found no provider to route to.
+pub const NO_CONCRETE_PROVIDERS: &str = "[warn] No concrete providers - configure one first";
+
+/// The status line after a backend switch could not be persisted.
+///
+/// A `[warn]` line never expires, so the retry that saves clears this exact
+/// message again (`App::clear_resolved_status`).
+pub const BACKEND_NOT_SAVED: &str = "[warn] backend: switch not saved";
+
+/// `/backend help` ran.
+pub const BACKEND_HELP: &str = "backend: help";
+
+/// The project fixes the backend.
+pub const BACKEND_SET_BY_PROJECT: &str = "backend: set by the project";
+
+/// The chosen backend cannot run.
+pub const BACKEND_UNAVAILABLE: &str = "backend: unavailable";
+
+/// There is no such backend.
+pub const BACKEND_UNKNOWN: &str = "backend: unknown";
+
+/// The agent works, so the input was refused.
+pub const BUSY: &str = "busy - wait for the current turn to finish";
+
+/// The graph build did not start.
+pub const CODEINDEX_GRAPH_FAILED: &str = "codeindex: graph build failed";
+
+/// The rebuild of the index did not start.
+pub const CODEINDEX_REINDEX_FAILED: &str = "codeindex: reindex failed";
+
+/// The session is compacted, then the prompt is sent.
+pub const COMPACTING_BEFORE_SEND: &str = "compacting before send...";
+
+/// The session is being compacted.
+pub const COMPACTING: &str = "compacting...";
+
+/// The context is being compressed.
+pub const COMPRESSING_CONTEXT: &str = "compressing context...";
+
+/// `/db help` ran.
+pub const DB_HELP: &str = "db: help";
+
+/// `/db` got arguments it cannot use.
+pub const DB_USAGE: &str = "db: usage";
+
+/// The agent was stopped.
+pub const HALTED: &str = "halted - /resume to continue";
+
+/// The agent is asked to stop.
+pub const HALTING: &str = "halting agent...";
+
+/// An entry of the prompt history was copied.
+pub const HISTORY_COPIED: &str = "history: copied to clipboard";
+
+/// `/loop` found no model.
+pub const LOOP_NEEDS_MODEL: &str = "loop: no model selected - use /model first";
+
+/// `/loop` found no provider.
+pub const LOOP_NEEDS_PROVIDER: &str = "loop: no provider configured - use /provider first";
+
+/// The loop setup has no goal.
+pub const LOOP_NEEDS_GOAL: &str = "loop: set a goal to start";
+
+/// The loop setup shows the kept values.
+pub const LOOP_SETUP_RESTORED: &str = "loop: setup restored";
+
+/// The user kept the memory.
+pub const MEMORY_DELETE_CANCELLED: &str = "memory delete cancelled";
+
+/// `/new` will not write into a folder with files.
+pub const NEW_FOLDER_NOT_EMPTY: &str = "new: directory not empty";
+
+/// `/new` could not write the project.
+pub const NEW_FAILED: &str = "new: emission failed";
+
+/// `/new help` ran.
+pub const NEW_HELP: &str = "new: help";
+
+/// `/new` wrote the project.
+pub const NEW_SCAFFOLDED: &str = "new: scaffolded";
+
+/// `/new` got arguments it cannot use.
+pub const NEW_USAGE: &str = "new: usage";
+
+/// `/osinfo` ran.
+pub const OSINFO_SHOWN: &str = "osinfo: show";
+
+/// `/queue next` waits for the running turn.
+pub const QUEUE_NEXT_DEFERRED: &str = "queue: next deferred";
+
+/// The next queued entry waits for the compaction.
+pub const QUEUE_NEXT_COMPACTING: &str = "queue: next deferred - compaction in progress";
+
+/// `/queue next` sent the next entry.
+pub const QUEUE_NEXT_DISPATCHED: &str = "queue: next dispatched";
+
+/// The queue has no entry to run.
+pub const QUEUE_NOTHING_TO_RUN: &str = "queue: nothing to run - the queue is empty";
+
+/// `/research cluster` got a name it cannot use.
+pub const RESEARCH_CLUSTER_INVALID_NAME: &str = "research: cluster invalid name";
+
+/// `/research create` got a name that is taken.
+pub const RESEARCH_NAME_EXISTS: &str = "research: create name exists";
+
+/// `/research create` got a collection that does not exist.
+pub const RESEARCH_UNKNOWN_COLLECTION: &str = "research: create unknown collection";
+
+/// `/reverse` got a depth it does not have.
+pub const REVERSE_INVALID_DEPTH: &str = "reverse: invalid depth";
+
+/// `/reverse` got a repository it cannot read.
+pub const REVERSE_INVALID_REPO: &str = "reverse: invalid repo";
+
+/// `/reverse` found no GitLab token.
+pub const REVERSE_NO_GITLAB_TOKEN: &str = "reverse: no gitlab token";
+
+/// `/reverse` found no GitHub token.
+pub const REVERSE_NO_TOKEN: &str = "reverse: no token";
+
+/// `/reverse` got arguments it cannot use.
+pub const REVERSE_USAGE: &str = "reverse: usage";
+
+/// `/skill help` ran.
+pub const SKILL_HELP: &str = "skill: help";
+
+/// `/stats` ran.
+pub const STATS: &str = "stats";
+
+/// `/stats help` ran.
+pub const STATS_HELP: &str = "stats: help";
+
+/// `/stats` got arguments it cannot use.
+pub const STATS_USAGE: &str = "stats: usage";
+
+/// `/theme help` ran.
+pub const THEME_HELP: &str = "theme: help";
+
+/// `/theme` got a theme that does not exist.
+pub const THEME_USAGE: &str = "theme: usage";
+
+/// `/triggers add` got a rule it cannot use.
+pub const TRIGGERS_ADD_REFUSED: &str = "triggers: add refused";
+
+/// `/triggers add` stored the rule.
+pub const TRIGGERS_ADDED: &str = "triggers: added";
+
+/// `/websearch test` finished.
+pub const WEBSEARCH_TESTED: &str = "websearch: engine test complete";
+
+/// `/websearch search` finished.
+pub const WEBSEARCH_SEARCHED: &str = "websearch: search complete";
+
+/// Part of each refusal to push a protected branch.
+pub const PROTECTED_BRANCH: &str = "is a protected branch";
+
+/// Part of each refusal of a folder that no session may use.
+pub const OUTSIDE_FOLDERS: &str =
+    "is outside the launch directory and every `dirs.allowed_roots` entry";
+
+/// `/project add` lacks its folder or URL.
+pub const PROJECT_ADD_USAGE: &str = "usage: /project add <path-or-url>";
+
+/// `/project rename` lacks its name.
+pub const PROJECT_RENAME_USAGE: &str = "usage: /project rename <name>";
+
+/// `/session new` got an argument too many.
+pub const SESSION_NEW_USAGE: &str = "usage: /session new [path] [--project <name>] [--branch <branch>] (quote a value that contains spaces)";
+
+/// `/session new` got two places to work in.
+pub const SESSION_NEW_PATH_AND_PROJECT: &str =
+    "give a path or --project, not both (quote a value that contains spaces)";
+
+/// A quoted value has no closing quote.
+pub const UNCLOSED_QUOTE: &str = "unclosed quote";
+
+/// The session in use works, so it stays as it is.
+pub const SESSION_BUSY: &str = "this session is running; press Esc to stop it first";
+
+/// The named session works, so it stays as it is.
+pub const OTHER_SESSION_BUSY: &str = "that session is running; stop it first";
+
+/// An agent of the named session works, so it stays as it is.
+pub const SESSION_AGENT_BUSY: &str =
+    "a sub-agent or teammate of that session is still running; stop it first";
+
+/// The named session works, so it is not reset.
+pub const SESSION_RESET_BUSY: &str =
+    "that session is still working; wait for it to finish, or stop it, before resetting";
+
+/// The session watches no request.
+pub const AUTOFIX_NOT_BOUND: &str = "autofix: nothing to remove (not bound)";
+
+/// The session watches another request by now.
+pub const AUTOFIX_BINDING_CHANGED: &str = "autofix: nothing to remove (the binding changed)";
+
+/// A loop ended, and its changes can be undone.
+pub const LOOP_ROLLBACK_OFFER: &str =
+    "loop ended - Enter: roll back to pre-loop snapshot, Esc: keep changes";
+
+/// The rebuild of the index or graph failed.
+pub const CODEINDEX_TASK_FAILED: &str = "[warn] codeindex: background task failed";
+
+/// The changes of the loop were undone.
+pub const ROLLBACK_COMPLETE: &str = "rollback complete";
+
+/// No snapshot of the time before the loop was found.
+pub const ROLLBACK_NOTHING: &str = "rollback: nothing to restore";
+
+/// The `/spec govcreate` run is asked to stop.
+pub const SPEC_GOVCREATE_CANCELLING: &str = "spec govcreate: cancelling...";
+
+/// The code for the sign-in was copied.
+pub const DEVICE_CODE_COPIED: &str = "[ok] Device code copied to clipboard";
+
+/// Where the prompt of a failed compaction is.
+pub const PROMPT_RETURNED: &str = "your prompt is back in the input";
+
+/// The session has nothing that can start an agent.
+pub const AGENTS_UNAVAILABLE: &str = "sub-agent manager unavailable in this session";
+
+/// The chosen model cannot chat.
+pub const CHAT_MODEL_NEEDED: &str = "Selected model is not available for chat/completions; use /model and pick a non-Codex chat model";
+
+/// The status line when the chosen theme could not be saved as the startup
+/// theme.
+///
+/// A `[warn]` line never expires, so the switch that saves clears this exact
+/// message again (`App::clear_resolved_status`).
+pub const THEME_NOT_SAVED: &str = "[warn] theme: ";
+
+/// The status line when the edited theme could not be written.
+///
+/// A `[warn]` line never expires, so the save that finally succeeds clears
+/// this exact message again (`App::clear_resolved_status`).
+pub const THEME_EDIT_NOT_SAVED: &str = "[warn] theme not saved: ";
+
+/// The status line when a built-in theme could not be reset.
+///
+/// Cleared by the reset that finally succeeds, like [`THEME_EDIT_NOT_SAVED`].
+pub const THEME_EDIT_NOT_RESET: &str = "[warn] theme not reset: ";
+
+/// The status line when the reset deleted the file but another one still
+/// replaces the theme.
+///
+/// Cleared by the reset that finally leaves nothing replacing it - the user
+/// removes the second file and presses reset again - like
+/// [`THEME_EDIT_NOT_RESET`].
+pub const THEME_EDIT_STILL_REPLACED: &str = "[warn] theme reset: ";
+
+/// The status line asking for a second Esc to discard unsaved edits.
+///
+/// Not a warning, but it describes an editor that is now open with edits, so
+/// the save that closes the editor clears it as well.
+pub const THEME_EDIT_UNSAVED: &str = "unsaved theme edits: press Esc again to discard them";
+
 /// "enabled" or "disabled".
 const fn on_off(enabled: bool) -> &'static str {
     if enabled { "enabled" } else { "disabled" }
+}
+
+/// How `/yolo` names the setting.
+const fn yolo_label(enabled: bool) -> &'static str {
+    if enabled {
+        "ENABLED [warn]"
+    } else {
+        "disabled"
+    }
 }
 
 /// YOLO mode was switched with its key.
@@ -740,6 +1385,38 @@ pub fn spec_implementing_parallel(
     total: impl std::fmt::Display,
 ) -> String {
     format!("spec: implementing {id} - tasks {first}-{last}/{total} in parallel")
+}
+
+/// The start of the line of a paused `/spec impl` run, before the cause. `open` are the
+/// tasks it waits at, if any.
+#[must_use]
+pub fn spec_run_paused(open: &[&str]) -> String {
+    if open.is_empty() {
+        "[warn] Paused: ".to_string()
+    } else {
+        format!("[warn] Paused at **{}**: ", open.join(", "))
+    }
+}
+
+/// Why a `/spec impl` run is paused: its turn failed. The error is above the line.
+pub const SPEC_RUN_TURN_FAILED: &str = "the turn failed";
+
+/// Why a `/spec impl` run is paused: `cause` cut its turn off.
+#[must_use]
+pub const fn spec_run_cut_off(cause: CutOff) -> &'static str {
+    match cause {
+        CutOff::StepLimit => "the turn reached its limit of steps",
+        CutOff::ReplyLength => "the reply was cut off",
+        CutOff::ContextWindow => "the model's context window is full",
+        CutOff::Blocked => "the reply was blocked or refused",
+    }
+}
+
+/// A paused `/spec impl` run ends at its blocked `task`, in place of
+/// [`SPEC_RUN_GOES_ON`].
+#[must_use]
+pub fn spec_run_stops_at(task: &str) -> String {
+    format!("**{task}** is marked as blocked, so the run stops after your next prompt.")
 }
 
 /// Every task of the spec `id` is done.
@@ -1104,4 +1781,589 @@ pub fn codeindex_godnodes(count: usize) -> String {
 #[must_use]
 pub fn codeindex_communities(count: usize) -> String {
     format!("codeindex: communities ({count} found)")
+}
+
+/// A task list with `count` tasks is shown.
+#[must_use]
+pub fn tasks_listed(count: usize) -> String {
+    format!("{count} task(s)")
+}
+
+/// `/mcp` `command` lacks its server.
+#[must_use]
+pub fn mcp_server_usage(command: &str) -> String {
+    format!("Usage: /mcp {command} <id>")
+}
+
+/// `/yolo` ran; `enabled` is the setting.
+#[must_use]
+pub fn yolo_state(enabled: bool) -> String {
+    format!("YOLO mode {}", yolo_label(enabled))
+}
+
+/// `/yolo` could not save its setting, for `reason`.
+#[must_use]
+pub fn yolo_persist_failed(reason: impl std::fmt::Display) -> String {
+    format!("[warn] failed to persist YOLO mode: {reason}")
+}
+
+/// `/blueprints` showed the blueprint `name`.
+#[must_use]
+pub fn blueprint_shown(name: &str) -> String {
+    format!("blueprints: {name}")
+}
+
+/// `/team blueprint` showed the blueprint `name`.
+#[must_use]
+pub fn team_blueprint_shown(name: &str) -> String {
+    format!("team: blueprint {name}")
+}
+
+/// `/team delete` failed for `reason`.
+#[must_use]
+pub fn team_delete_failed(reason: impl std::fmt::Display) -> String {
+    format!("Failed to delete team: {reason}")
+}
+
+/// `/team cleanup` failed for `reason`.
+#[must_use]
+pub fn team_cleanup_failed(reason: impl std::fmt::Display) -> String {
+    format!("team cleanup failed: {reason}")
+}
+
+/// `/team forcecleanup` failed for `reason`.
+#[must_use]
+pub fn team_force_cleanup_failed(reason: impl std::fmt::Display) -> String {
+    format!("Failed to force cleanup team: {reason}")
+}
+
+/// `/thinking` set `level`.
+#[must_use]
+pub fn thinking_set(level: &str) -> String {
+    format!("thinking: {level}")
+}
+
+/// `/gcf on` or `/gcf off`, the `command`, ran and was saved.
+#[must_use]
+pub fn gcf_switched(command: &str) -> String {
+    format!("gcf: {command}")
+}
+
+/// Translation was switched `on` or off.
+#[must_use]
+pub fn i18n_state(on: bool) -> String {
+    format!("i18n: {}", if on { "on" } else { "off" })
+}
+
+/// `/i18n list` found `count` catalogs.
+#[must_use]
+pub fn i18n_catalogs(count: usize) -> String {
+    format!("i18n: {count} catalog(s)")
+}
+
+/// `/log clear` emptied the `log`.
+#[must_use]
+pub fn log_cleared(log: &str) -> String {
+    format!("log: {log} cleared")
+}
+
+/// `/scheduled` `command` was used with missing arguments.
+#[must_use]
+pub fn scheduled_usage(command: &str) -> String {
+    format!("scheduled: {command} usage")
+}
+
+/// `/scheduled` `command` was not carried out.
+#[must_use]
+pub fn scheduled_refused(command: &str) -> String {
+    format!("scheduled: {command} refused")
+}
+
+/// `/scheduled run` started the job `id`.
+#[must_use]
+pub fn scheduled_run(id: &str) -> String {
+    format!("scheduled: run {id}")
+}
+
+/// `/triggers` `command` lacks its rule.
+#[must_use]
+pub fn triggers_usage(command: &str) -> String {
+    format!("triggers: {command} usage")
+}
+
+/// `/triggers enable` or `/triggers disable` ran.
+#[must_use]
+pub fn triggers_switched(enabled: bool) -> String {
+    format!("triggers: {}", on_off(enabled))
+}
+
+/// The `task` of `agent` was asked to stop.
+#[must_use]
+pub fn cancel_requested(task: &str, agent: &str) -> String {
+    format!("Cancellation requested for {task} ({agent})")
+}
+
+/// There is no slash command `command`.
+#[must_use]
+pub fn unknown_command(command: &str) -> String {
+    format!("Unknown command: /{command}")
+}
+
+/// There is no `agent`; `available` names the ones there are.
+#[must_use]
+pub fn unknown_agent(agent: &str, available: &str) -> String {
+    format!("Unknown agent '{agent}'. Available: {available}")
+}
+
+/// `/browse_refresh` found `files` files.
+#[must_use]
+pub fn browse_refreshed(files: usize) -> String {
+    format!("browse index refreshed ({files})")
+}
+
+/// `/undo` `removed` messages; `files` tells what became of the files.
+#[must_use]
+pub fn undone(removed: usize, files: &str) -> String {
+    format!("Undid last turn (removed {removed} message(s){files}); /redo restores it")
+}
+
+/// There is no skill `name`.
+#[must_use]
+pub fn skill_not_found(name: &str) -> String {
+    format!("skill: '{name}' not found")
+}
+
+/// `/spawn` is starting `agent`.
+#[must_use]
+pub fn spawn_launching(agent: impl std::fmt::Display) -> String {
+    format!("[wait] spawn: launching {agent} ...")
+}
+
+/// The `task` that `/spawn` started runs.
+#[must_use]
+pub fn spawn_running(task: &str) -> String {
+    format!("spawn: detached task {task} running")
+}
+
+/// `/reverse` is reading `repo` from `provider`.
+#[must_use]
+pub fn reverse_fetching(provider: &str, repo: &str) -> String {
+    format!("[wait] reverse: {provider}: {repo}...")
+}
+
+/// `/skill` or `/skills`, the `command`, listed the skills.
+#[must_use]
+pub fn skills_listed(command: &str) -> String {
+    command.to_string()
+}
+
+/// `/prompt` showed the prompt of `agent` in `mode`, with its `tools`.
+#[must_use]
+pub fn prompt_shown(agent: &str, mode: &str, tools: Option<usize>) -> String {
+    let tools = tools.map_or_else(|| "no".to_string(), |count| count.to_string());
+    format!("prompt: {agent} ({mode}, {tools} tools)")
+}
+
+/// More than one task has an ID that begins with `prefix`.
+#[must_use]
+pub fn ambiguous_task(prefix: &str) -> String {
+    format!("Ambiguous task prefix '{prefix}'")
+}
+
+/// `task` cannot be cancelled: it ended with `status`.
+#[must_use]
+pub fn task_already(task: &str, status: impl std::fmt::Display) -> String {
+    format!("Task {task} is already {status}")
+}
+
+/// A message came too late for `agent`.
+#[must_use]
+pub fn agent_finished(agent: &str) -> String {
+    format!("[warn] {agent} has finished; the message was not sent")
+}
+
+/// `/bench` could not run, for `reason`.
+#[must_use]
+pub fn bench_refused(reason: impl std::fmt::Display) -> String {
+    format!("[warn] {reason}")
+}
+
+/// `/autofix` answered with `shown`: the sub-command, or the reason it failed.
+#[must_use]
+pub fn autofix(shown: impl std::fmt::Display) -> String {
+    format!("autofix: {shown}")
+}
+
+/// The graph has `edges` edges.
+#[must_use]
+pub fn codeindex_graph_built(edges: impl std::fmt::Display) -> String {
+    format!("codeindex: graph built ({edges} edges)")
+}
+
+/// The agent failed with `summary`.
+#[must_use]
+pub fn agent_error(summary: impl std::fmt::Display) -> String {
+    format!("error: {summary}")
+}
+
+/// The skill `name` is starting.
+#[must_use]
+pub fn skill_invoking(name: &str) -> String {
+    format!("invoking skill /{name}...")
+}
+
+/// The memory `id` was deleted.
+#[must_use]
+pub fn memory_deleted(id: i64) -> String {
+    format!("memory #{id} deleted")
+}
+
+/// The memory `id` is gone.
+#[must_use]
+pub fn memory_not_found(id: i64) -> String {
+    format!("memory #{id} not found")
+}
+
+/// The plugin command `command` runs.
+#[must_use]
+pub fn plugin_command(command: &str) -> String {
+    format!("plugin command /{command}")
+}
+
+/// The plugin command `command` needs a plugin host.
+#[must_use]
+pub fn plugin_command_needs_host(command: &str) -> String {
+    format!("{} requires the plugin host", plugin_command(command))
+}
+
+/// The user command `command` runs.
+#[must_use]
+pub fn user_command(command: &str) -> String {
+    format!("user command /{command}")
+}
+
+/// The research `name` runs already.
+#[must_use]
+pub fn research_already_running(name: &str) -> String {
+    format!("research: '{name}' is already running")
+}
+
+/// The research `name` runs, so it stays where it is.
+#[must_use]
+pub fn research_not_moved(name: &str) -> String {
+    format!("research: '{name}' is running; not moved")
+}
+
+/// `/research cluster` left `name` alone, for `reason`.
+#[must_use]
+pub fn research_cluster_refused(name: &str, reason: &str) -> String {
+    format!("research: cluster '{name}' {reason}")
+}
+
+/// The security check gave `verdict` for a call of `tool`.
+#[must_use]
+pub fn security_verdict(verdict: &str, tool: &str) -> String {
+    format!("security: {verdict} {tool}")
+}
+
+/// `/verbosity` answered with `shown`: the level, or the reason it was refused.
+#[must_use]
+pub fn verbosity(shown: impl std::fmt::Display) -> String {
+    format!("verbosity: {shown}")
+}
+
+/// The compaction failed for `reason`.
+#[must_use]
+pub fn compact_failed(reason: impl std::fmt::Display) -> String {
+    format!("[warn] compact failed: {reason}")
+}
+
+/// An action on a row of the agent list failed for `reason`.
+#[must_use]
+pub fn agent_action_failed(reason: impl std::fmt::Display) -> String {
+    format!("[error] {reason}")
+}
+
+/// The request `label` is no longer watched.
+#[must_use]
+pub fn autofix_removed(label: &str) -> String {
+    autofix(format!("removed {label}"))
+}
+
+/// The queued check was not started, for `reason`.
+#[must_use]
+pub fn check_it_dropped(reason: &str) -> String {
+    format!("[warn] check it: the queued instruction was dropped - {reason}")
+}
+
+/// The session is gone, but not its worktree at `path`, for `reason`.
+#[must_use]
+pub fn session_worktree_kept(path: &std::path::Path, reason: &str) -> String {
+    format!(
+        "session deleted; its worktree `{}` was kept: {reason}",
+        path.display()
+    )
+}
+
+/// `/session` could not do what it was asked, for `reason`.
+#[must_use]
+pub fn session_refused(reason: impl std::fmt::Display) -> String {
+    format!("[warn] session: {reason}")
+}
+
+/// `/project` answered with `shown`: the sub-command, or the reason it failed.
+#[must_use]
+pub fn project(shown: impl std::fmt::Display) -> String {
+    format!("project: {shown}")
+}
+
+/// There is no project `name`.
+#[must_use]
+pub fn project_unknown(name: &str) -> String {
+    format!("no project named `{name}` (/project list shows them)")
+}
+
+/// The slash command `command` has no sub-command `sub`.
+#[must_use]
+pub fn subcommand_unknown(command: &str, sub: &str) -> String {
+    format!("unknown subcommand `{sub}` (/{command} help lists them)")
+}
+
+/// `target` cannot be cloned.
+#[must_use]
+pub fn not_a_repository_url(target: &str) -> String {
+    format!("`{target}` is not a GitHub or GitLab repository URL")
+}
+
+/// `option` of `/session new` came without its value.
+#[must_use]
+pub fn option_needs_value(option: &str) -> String {
+    format!("{option} needs a value")
+}
+
+/// `/session new` has no `option`.
+#[must_use]
+pub fn session_new_unknown_option(option: &str) -> String {
+    format!("unknown option `{option}`; use --project <name> or --branch <branch>")
+}
+
+/// The sidebar has no section `name`.
+#[must_use]
+pub fn section_unknown(name: &str) -> String {
+    format!("no section named `{name}`")
+}
+
+/// The session lost its `removed` messages.
+#[must_use]
+pub fn session_reset(removed: impl std::fmt::Display) -> String {
+    format!("session reset: {removed} message(s) removed")
+}
+
+/// The download of `model` failed.
+#[must_use]
+pub fn download_failed(model: &str) -> String {
+    format!("download failed: {model}")
+}
+
+/// The models of `provider` could not be read.
+#[must_use]
+pub fn discovery_failed(provider: &str) -> String {
+    format!("{provider}: discovery failed")
+}
+
+/// The external editor failed for `reason`.
+#[must_use]
+pub fn editor_failed(reason: impl std::fmt::Display) -> String {
+    format!("editor: {reason}")
+}
+
+/// The `/spec govcreate` run ended in `state`.
+#[must_use]
+pub fn spec_govcreate(state: &str) -> String {
+    format!("spec govcreate: {state}")
+}
+
+/// The settings of the provider `name` are shown.
+#[must_use]
+pub fn provider_shown(name: &str) -> String {
+    format!("provider show: {name}")
+}
+
+/// The provider `name` was reset.
+#[must_use]
+pub fn provider_reset(name: &str) -> String {
+    format!("[ok] Provider {name} reset - credentials removed")
+}
+
+/// The stored credential of the provider `name` is gone.
+#[must_use]
+pub fn credential_cleared(name: &str) -> String {
+    format!("[ok] Cleared the stored credential for {name}")
+}
+
+/// The stored credential of the provider `name` is still there.
+#[must_use]
+pub fn credential_not_cleared(name: &str) -> String {
+    format!("[err] Could not clear the stored credential for {name}")
+}
+
+/// The input queue holds its `capacity` of entries.
+#[must_use]
+pub fn queue_full(capacity: usize) -> String {
+    format!("queue full (max {capacity}) - wait for the current turn to finish")
+}
+
+/// The memory `id` was changed.
+#[must_use]
+pub fn memory_updated(id: i64) -> String {
+    format!("memory #{id} updated")
+}
+
+/// An agent did not start, for `reason`.
+#[must_use]
+pub fn spawn_failed(reason: impl std::fmt::Display) -> String {
+    format!("[warn] spawn failed: {reason}")
+}
+
+/// `/spawn` was refused for `reason`.
+#[must_use]
+pub fn spawn_refused(reason: impl std::fmt::Display) -> String {
+    format!("[warn] spawn: {reason}")
+}
+
+/// No more than `cap` agents may start at once; `busy` names those that do.
+#[must_use]
+pub fn launches_full(count: usize, cap: usize, busy: &str) -> String {
+    format!("already launching {count}/{cap} sub-agent(s) - {busy} - try again when one lands")
+}
+
+/// A benchmark run failed for `reason`.
+#[must_use]
+pub fn bench_failed(reason: impl std::fmt::Display) -> String {
+    format!("[warn] bench failed: {reason}")
+}
+
+/// `/bench run` cannot use the chosen model, for `reason`.
+#[must_use]
+pub fn bench_invalid_model(reason: impl std::fmt::Display) -> String {
+    format!("[warn] Invalid model selection: {reason}")
+}
+
+/// The research `name` is being deleted.
+#[must_use]
+pub fn research_deleting(name: &str) -> String {
+    format!("research: deleting '{name}'...")
+}
+
+/// The research `name` runs, so it is not deleted.
+#[must_use]
+pub fn research_not_deleted(name: &str) -> String {
+    format!("research: '{name}' is running; not deleted")
+}
+
+/// The research items are searched for `query`.
+#[must_use]
+pub fn research_searching(query: &str) -> String {
+    format!("research: searching for '{query}'...")
+}
+
+/// The plan of the research `name` needs no answer any more.
+#[must_use]
+pub fn research_plan_closed(name: &str) -> String {
+    format!("research: '{name}' no longer waits for plan approval")
+}
+
+/// The changes of the loop could not be undone, for `reason`.
+#[must_use]
+pub fn rollback_failed(reason: impl std::fmt::Display) -> String {
+    format!("[err] rollback failed: {reason}")
+}
+
+/// The model of the last run, `model`, is gone.
+#[must_use]
+pub fn model_unavailable(model: &str) -> String {
+    format!("Previous model `{model}` is no longer available - please choose a new one")
+}
+
+/// The start of the app found a problem in the settings.
+#[must_use]
+pub fn startup_warning(warning: &str) -> String {
+    format!("[warn] {warning}")
+}
+
+/// The context lost `tokens` tokens, `percent` of its size.
+#[must_use]
+pub fn compress_saved(tokens: usize, percent: f64) -> String {
+    format!("compress: saved {tokens} tokens ({percent:.0}%)")
+}
+
+/// The context of `tokens` tokens was not compressed.
+#[must_use]
+pub fn compress_unchanged(tokens: usize) -> String {
+    format!("compress: no change ({tokens} tokens, 80% threshold)")
+}
+
+/// The theme `name` is in use, but not stored, for `reason`.
+#[must_use]
+pub fn theme_not_saved(name: &str, reason: impl std::fmt::Display) -> String {
+    format!("{THEME_NOT_SAVED}{name} (not saved: {reason})")
+}
+
+/// The theme `name` was reset, but the file `other` replaces it.
+#[must_use]
+pub fn theme_still_replaced(name: &str, other: &std::path::Path) -> String {
+    format!(
+        "{THEME_EDIT_STILL_REPLACED}{name}, but it is still replaced by {}",
+        other.display()
+    )
+}
+
+/// `/thinking-display` has no `mode`.
+#[must_use]
+pub fn thinking_display_unknown(mode: &str) -> String {
+    format!("thinking-display: unknown `{mode}`, use show, hide or collapse")
+}
+
+/// What `/undo` and `/redo` add when they changed `count` files.
+#[must_use]
+pub fn files_changed(count: usize) -> String {
+    format!(", {count} file(s) changed")
+}
+
+/// `/redo` brought back `restored` messages; `files` says what happened to the files.
+#[must_use]
+pub fn redone(restored: usize, files: &str) -> String {
+    format!("Redid last turn (restored {restored} message(s){files})")
+}
+
+/// **Wrap it** does not push `branch`.
+#[must_use]
+pub fn wrap_it_protected(branch: &str) -> String {
+    format!("[warn] wrap it: `{branch}` {PROTECTED_BRANCH} - it can only be pushed by hand")
+}
+
+/// The queued **Wrap it** was not started: the checkout is on `branch` now.
+#[must_use]
+pub fn wrap_it_dropped(branch: &str) -> String {
+    format!(
+        "[warn] wrap it: `{branch}` {PROTECTED_BRANCH} - the queued instruction was dropped, it can only be pushed by hand"
+    )
+}
+
+/// How to tell git which branch is the default one of `remote`.
+#[must_use]
+pub fn record_default_branch(remote: &str) -> String {
+    format!("record it with `git remote set-head {remote} -a` in the checkout and try again")
+}
+
+/// The compaction failed for `reason`; `note` says where the prompt that waited for it is.
+#[must_use]
+pub fn compact_failed_prompt_returned(note: &str, reason: impl std::fmt::Display) -> String {
+    format!("[warn] compact failed, {note}: {reason}")
+}
+
+/// The turn of the ribbon entry `label` was not queued: the queue is full.
+#[must_use]
+pub fn turn_queue_full(label: &str) -> String {
+    format!("[warn] {label}: the queue is full - wait for the current turn to finish")
 }

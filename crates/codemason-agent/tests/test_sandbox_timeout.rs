@@ -111,6 +111,19 @@ fn sleeps(seconds: u64) -> bool {
         .any(|line| line.ends_with(wanted.as_bytes()))
 }
 
+/// Whether a `sleep` of `seconds` is left. One that was killed can still be there
+/// for a moment.
+async fn stays(seconds: u64) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while sleeps(seconds) {
+        if Instant::now() > deadline {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
 /// The command ends while its watchdog is at each step of its own start.
 ///
 /// `setsid` first on `PATH` delays the watchdog's process group, and `kill`
@@ -159,6 +172,40 @@ async fn a_command_that_ends_at_once_never_waits_for_the_watchdog() {
     }
 }
 
+/// A shell holds `TERM` back while it starts a process, and a process has none of
+/// the signals that wait for its parent. So the watchdog can start its `sleep`
+/// after every `TERM` has been sent, and die only then.
+///
+/// `setsid` first on `PATH` runs a watchdog that does this each time.
+#[tokio::test]
+async fn a_sleep_that_the_watchdog_starts_late_is_ended_too() {
+    let setsid = on_path("setsid").expect("setsid is installed");
+    for (nth, shell) in shells().into_iter().enumerate() {
+        // Seconds no other test sleeps, to find what is left behind.
+        let limit = 7060 + nth as u64;
+        let scratch = crate::test_temp_dir().expect("scratch");
+        let shim = scratch.path().join("setsid");
+        let late =
+            format!("trap : TERM; (trap \"\" TERM; sleep 0.5); sleep {limit} & kill -KILL $$");
+        let setsid = setsid.display();
+        let text = format!(
+            "#!/bin/sh\ncase \"$3\" in *'kill -KILL'*) exec {setsid} sh -c '{late}' ;; esac\n\
+             exec {setsid} \"$@\"\n"
+        );
+        std::fs::write(&shim, text).expect("write shim");
+        let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&shim, executable).expect("chmod shim");
+        let prelude = format!("PATH={}:$PATH; ", scratch.path().display());
+        let sandbox = HostShell::new(shell, prelude, scratch.path());
+        // Long enough for the watchdog to hold `TERM` back.
+        let run = sandbox.bash("sleep 0.2; exit 3", limit);
+        let output = tokio::time::timeout(Duration::from_secs(10), run).await;
+        let output = output.expect("no wait").expect("a result");
+        assert_eq!(output.metadata.expect("metadata")["exit_code"], 3);
+        assert!(!stays(limit).await, "{shell:?}: the watchdog was left");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn many_short_commands_never_wait_for_the_watchdog() {
     const LIMIT: u64 = 7090;
@@ -174,7 +221,7 @@ async fn many_short_commands_never_wait_for_the_watchdog() {
         let ended = tokio::time::timeout(Duration::from_secs(25), all).await;
         assert!(ended.is_ok(), "{shell:?}: a command waited");
     }
-    assert!(!sleeps(LIMIT), "a watchdog was left");
+    assert!(!stays(LIMIT).await, "a watchdog was left");
 }
 
 /// `dash`, the `sh` of Debian, reports a job that a signal ended. The watchdog is

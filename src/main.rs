@@ -2196,6 +2196,7 @@ async fn run_plain_interactive(
                 ) {
                     return Err(cli::CliExit::failure().into());
                 }
+                report_cut_off(session_processor, &session.id);
             }
             Err(e) => tracing::error!(error = %e, "Failed to process message"),
         }
@@ -2233,7 +2234,7 @@ async fn launch_gui(
     // `run_gui`'s future is large; box it so it is heap-allocated
     // rather than inlined into this caller's future
     // (clippy::large_futures).
-    Box::pin(codemason_gui::run_gui(codemason_gui::GuiOptions {
+    let result = Box::pin(codemason_gui::run_gui(codemason_gui::GuiOptions {
         event_bus,
         storage,
         provider_registry,
@@ -2248,8 +2249,29 @@ async fn launch_gui(
         timings,
         launcher,
     }))
-    .await?;
-    Ok(())
+    .await;
+    window_end(result)
+}
+
+/// What the end of the window means for the program, which is told here when the display
+/// was lost.
+fn window_end(result: Result<()>) -> Result<()> {
+    let Err(e) = result else { return Ok(()) };
+    match e.downcast_ref() {
+        // The app has saved and stopped what it does when its window is closed. That is
+        // no failure of the program.
+        Some(codemason_gui::GuiLaunchError::DisplayLost { saved: true, .. }) => {
+            cliprintln_err!("codemason: {e}");
+            Ok(())
+        }
+        // Said here, as `main` may not get to it: when libX11 calls `exit`, the process
+        // ends as soon as the program has. `program_end` does not say it again.
+        Some(codemason_gui::GuiLaunchError::DisplayLost { saved: false, .. }) => {
+            cliprintln_err!("codemason: {e}");
+            Err(e)
+        }
+        _ => Err(e),
+    }
 }
 
 /// Run one headless agent turn for `prompt` and print the reply.
@@ -2335,7 +2357,7 @@ async fn run_headless(
         prompt.clone()
     };
 
-    match session_processor
+    let cut_off = match session_processor
         .process_message(
             &session.id,
             &final_prompt,
@@ -2351,6 +2373,7 @@ async fn run_headless(
             ) {
                 return Err(cli::CliExit::failure().into());
             }
+            report_cut_off(session_processor, &session.id)
         }
         Err(e) => {
             tracing::error!(error = %e, "Run failed");
@@ -2359,12 +2382,27 @@ async fn run_headless(
             session_processor.shutdown_mcp().await;
             std::process::exit(1);
         }
-    }
+    };
     // Tear down MCP connections so the stdio server children codemason
     // spawned are killed before this short-lived process exits.
     session_processor.shutdown_mcp().await;
     drain_headless_autofix(autofix.as_ref()).await;
+    if cut_off {
+        // A script must not take the printed text for the whole answer.
+        return Err(cli::CliExit::failure().into());
+    }
     Ok(())
+}
+
+/// Says on stderr that the last reply of `session_id` was cut off, when it was,
+/// and returns whether that is so.
+fn report_cut_off(session_processor: &SessionProcessor, session_id: &str) -> bool {
+    let reason = session_processor.last_message_end_reason(session_id);
+    let Some(reason) = reason.filter(|reason| reason.cut_off().is_some()) else {
+        return false;
+    };
+    cliprintln_err!("the reply was cut off ({reason}); the text above may be incomplete");
+    true
 }
 
 /// How long a one-shot `cdmn run` waits for the turns its Auto-fix wake-ups
@@ -3062,9 +3100,29 @@ fn main() -> Result<()> {
         .spawn(move || main_body(gui_launcher))
         .map_err(|e| anyhow::anyhow!("failed to spawn program body thread: {e}"))?;
     gui_host.serve();
-    body.join().unwrap_or_else(|payload| {
+    let result = body.join().unwrap_or_else(|payload| {
         std::panic::resume_unwind(payload);
-    })
+    });
+    program_end(result)
+}
+
+/// The end of `main`, which prints an error that it returns. [`window_end`] has already
+/// told of a display that was lost without a save.
+fn program_end(result: Result<()>) -> Result<()> {
+    if !is_clean_exit(&result) {
+        std::process::exit(1);
+    }
+    result
+}
+
+/// Whether the program has ended as it should, so that the next start has nothing to
+/// report. An error is no crash; a display that was lost before the app could save is.
+fn is_clean_exit(result: &Result<()>) -> bool {
+    let error = result.as_ref().err().and_then(|e| e.downcast_ref());
+    !matches!(
+        error,
+        Some(codemason_gui::GuiLaunchError::DisplayLost { saved: false, .. })
+    )
 }
 
 /// Wrap the tokio entrypoint so the runtime is shut down with a bounded
@@ -3076,17 +3134,20 @@ fn main() -> Result<()> {
 /// the process alive burning CPU after the TUI had already exited. Arming a
 /// `shutdown_timeout` bounds that wait so the prompt returns promptly.
 ///
-/// `gui_launcher` reaches the main thread's GUI host; it is dropped when
-/// `async_main` returns, which lets the main thread stop serving.
+/// `gui_launcher` reaches the main thread's GUI host; it is dropped at the very end,
+/// which lets the main thread stop serving. After the loss of the display that thread
+/// waits for it before it ends the process, so that the crash marker is written.
 fn main_body(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
     let working_dir = crate::working_dir();
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|e| anyhow::anyhow!("failed to create tokio runtime: {e}"))?;
-    let result = runtime.block_on(async_main(gui_launcher));
+    let result = runtime.block_on(async_main(gui_launcher.clone()));
     // A normal return (including an error propagated out of `async_main`)
     // clears the crash marker so the next start does not report a phantom
     // abort. Process-wide state only; failure to mark is not worth failing on.
-    let _ = crate::crash_dump::write_record(&data_dir(), &working_dir, "clean exit"); // INTENTIONAL: best-effort crash-marker cleanup on a normal exit
+    if is_clean_exit(&result) {
+        let _ = crate::crash_dump::write_record(&data_dir(), &working_dir, "clean exit"); // INTENTIONAL: best-effort crash-marker cleanup on a normal exit
+    }
     // Give leftover blocking tasks 2 seconds, then abandon (not abort) them
     // and return: outstanding blocking tasks finish in the background while
     // the process exits normally.

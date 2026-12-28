@@ -23,6 +23,7 @@ use crate::scheduled_tables::{
     JOB_COLUMNS, JOB_ID_COLUMN, LOG_SHOWN, RUN_COLUMNS, RUN_JOB_COLUMN, agent, empty_log,
     job_cells, next_due, notes, run_cells, zone_of,
 };
+use crate::status_text;
 
 /// The `/scheduled add` flag that keeps a job's session history.
 ///
@@ -102,15 +103,21 @@ enum AddProblem {
 }
 
 impl AddProblem {
-    /// What to tell, and the end of the status line.
+    /// What to tell, and the status line.
     fn told(self) -> (&'static str, &'static str) {
         match self {
             Self::Prompt => (
                 "The prompt must be enclosed in double quotes.",
-                "missing prompt",
+                status_text::SCHEDULED_ADD_NO_PROMPT,
             ),
-            Self::Agent => ("Missing agent and schedule expression.", "missing agent"),
-            Self::Schedule => ("Missing schedule expression.", "missing schedule"),
+            Self::Agent => (
+                "Missing agent and schedule expression.",
+                status_text::SCHEDULED_ADD_NO_AGENT,
+            ),
+            Self::Schedule => (
+                "Missing schedule expression.",
+                status_text::SCHEDULED_ADD_NO_SCHEDULE,
+            ),
         }
     }
 }
@@ -125,37 +132,48 @@ impl App {
             "" | "list" => self.show_scheduled_list(),
             "add" => self.scheduled_add_command(rest),
             "log" => self.show_scheduled_log(rest),
-            "help" | "--help" | "-h" => self.answer_scheduled("help", HELP, "help"),
+            "help" | "--help" | "-h" => {
+                self.answer_scheduled("help", HELP, status_text::SCHEDULED_HELP)
+            }
             "remove" | "enable" | "disable" | "detail" | "run" if rest.is_empty() => self
                 .answer_scheduled(
                     &sub,
                     &format!("Usage: `/scheduled {sub} <id>`"),
-                    &format!("{sub} usage"),
+                    &status_text::scheduled_usage(&sub),
                 ),
             "remove" => {
                 let removed = self.scheduled_delete(rest);
-                self.answer_change("remove", removed, "[ok]", "removed");
+                self.answer_change("remove", removed, "[ok]", status_text::SCHEDULED_REMOVED);
             }
             "enable" => {
                 let enabled = self.scheduled_set_enabled(rest, true);
-                self.answer_change("enable", enabled, "[ok]", "enabled");
+                self.answer_change("enable", enabled, "[ok]", status_text::SCHEDULED_ENABLED);
             }
             "disable" => {
                 let disabled = self.scheduled_set_enabled(rest, false);
-                self.answer_change("disable", disabled, "[pause]", "disabled");
+                self.answer_change(
+                    "disable",
+                    disabled,
+                    "[pause]",
+                    status_text::SCHEDULED_DISABLED,
+                );
             }
             "run" => {
                 let started = self.scheduled_run_now(rest).await;
-                self.answer_change("run", started, "[ok]", &format!("run {rest}"));
+                self.answer_change("run", started, "[ok]", &status_text::scheduled_run(rest));
             }
             "detail" => match self.scheduled_job(rest) {
-                Ok(job) => self.answer_scheduled("detail", &detail(&job, Utc::now()), "detail"),
+                Ok(job) => self.answer_scheduled(
+                    "detail",
+                    &detail(&job, Utc::now()),
+                    status_text::SCHEDULED_DETAIL,
+                ),
                 Err(refused) => self.refuse_scheduled("detail", &refused),
             },
             _ => self.answer_scheduled(
                 "",
                 &format!("[warn] Unknown sub-command '{sub}'. Use `/scheduled help` for usage."),
-                "unknown",
+                status_text::SCHEDULED_UNKNOWN,
             ),
         }
     }
@@ -165,12 +183,16 @@ impl App {
     fn answer_scheduled(&mut self, sub: &str, text: &str, status: &str) {
         let command = format!("/scheduled {sub}");
         self.append_assistant_text(&format!("From: {}\n\n{text}", command.trim_end()));
-        self.status = format!("scheduled: {status}");
+        self.status = status.to_string();
     }
 
     /// Shows why the sub-command `sub` was not carried out.
     fn refuse_scheduled(&mut self, sub: &str, refused: &str) {
-        self.answer_scheduled(sub, &format!("[warn] {refused}"), &format!("{sub} refused"));
+        self.answer_scheduled(
+            sub,
+            &format!("[warn] {refused}"),
+            &status_text::scheduled_refused(sub),
+        );
     }
 
     /// Shows the outcome of a sub-command that changes or starts a job: its
@@ -194,14 +216,14 @@ impl App {
             .and_then(|jobs| Ok((jobs, self.damaged_scheduled_jobs()?)));
         match read {
             Ok((jobs, damaged)) if jobs.is_empty() && damaged.is_empty() => {
-                self.answer_scheduled("list", EMPTY_LIST, "list empty");
+                self.answer_scheduled("list", EMPTY_LIST, status_text::SCHEDULED_LIST_EMPTY);
             }
             Ok((jobs, damaged)) => {
                 let mut text = format!("## Scheduled Jobs\n\n{}", jobs_table(&jobs, Utc::now()));
                 for warning in damaged {
                     text.push_str(&format!("\n\n[warn] {warning}"));
                 }
-                self.answer_scheduled("list", &text, "list");
+                self.answer_scheduled("list", &text, status_text::SCHEDULED_LIST);
             }
             Err(refused) => self.refuse_scheduled("list", &refused),
         }
@@ -213,11 +235,11 @@ impl App {
         match self.scheduled_runs(name, LOG_SHOWN) {
             Ok(runs) if runs.is_empty() => {
                 let text = format!("[i]  {}", empty_log(name));
-                self.answer_scheduled("log", &text, "log empty");
+                self.answer_scheduled("log", &text, status_text::SCHEDULED_LOG_EMPTY);
             }
             Ok(runs) => {
                 let text = format!("## Execution Log\n\n{}", runs_table(&runs));
-                self.answer_scheduled("log", &text, "log");
+                self.answer_scheduled("log", &text, status_text::SCHEDULED_LOG);
             }
             Err(refused) => self.refuse_scheduled("log", &refused),
         }
@@ -233,7 +255,7 @@ impl App {
                  Add `{KEEP_SESSION_FLAG}` before the prompt to keep the job's session \
                  history instead of restarting it each run."
             );
-            self.answer_scheduled("add", &text, "add usage");
+            self.answer_scheduled("add", &text, &status_text::scheduled_usage("add"));
             return;
         }
         let new = match parse_new_job(typed) {
@@ -241,7 +263,7 @@ impl App {
             Err(problem) => {
                 let (told, status) = problem.told();
                 let text = format!("[warn] {told}\n\nFormat: `{FORM}`\n{EXAMPLE}");
-                self.answer_scheduled("add", &text, &format!("add {status}"));
+                self.answer_scheduled("add", &text, status);
                 return;
             }
         };
@@ -255,15 +277,15 @@ impl App {
         let (text, status) = match added {
             Ok(job) => (
                 format!("[ok] Scheduled job created.\n\n{}", added_table(&job)),
-                "added",
+                status_text::SCHEDULED_ADDED,
             ),
             Err(AppJobError::BadSchedule { text, reason }) => (
                 format!("[err] Failed to parse schedule `{text}`:\n  {reason}"),
-                "add parse error",
+                status_text::SCHEDULED_ADD_PARSE_ERROR,
             ),
             Err(AppJobError::Storage(e)) => (
                 format!("[err] Failed to store the job: {e}"),
-                "add store error",
+                status_text::SCHEDULED_ADD_STORE_ERROR,
             ),
             Err(
                 error @ (AppJobError::BadId(_)
@@ -272,7 +294,10 @@ impl App {
                 | AppJobError::Taken { .. }
                 | AppJobError::Unknown(_)
                 | AppJobError::TimePassed(_)),
-            ) => (format!("[err] {error}"), "add store error"),
+            ) => (
+                format!("[err] {error}"),
+                status_text::SCHEDULED_ADD_STORE_ERROR,
+            ),
         };
         self.answer_scheduled("add", &text, status);
     }

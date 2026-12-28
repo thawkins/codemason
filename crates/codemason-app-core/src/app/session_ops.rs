@@ -1,6 +1,6 @@
 //! Session, team, and miscellaneous operations for the TUI and GUI.
 use std::collections::BTreeSet;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LockResult, MutexGuard};
 
 use crate::context_items::{self, bytes_to_tokens};
@@ -42,6 +42,7 @@ use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
 use crate::app::autofix::current_branch;
 use crate::app::check_it::stored_state_refusal;
 use crate::app::helpers::{MentionSpan, short_id, short_session_id};
+use crate::app::session_view::TurnError;
 use crate::app::wrap_it::branch_is_protected;
 
 /// How long a permission request must have been on the screen
@@ -1077,7 +1078,8 @@ impl App {
     ///
     /// Mirrors the agent loop's pre-send check: it fires only when
     /// `compaction.auto` is enabled and the provider-reported context usage of
-    /// the last request exceeds the configured threshold. That count is what
+    /// the last request exceeds the configured threshold, unless a compaction
+    /// cannot help yet (`SessionState::holds_compaction`). That count is what
     /// the status bar and Context panel show as the window percentage, so the
     /// decision matches the number the user is looking at.
     pub(crate) fn should_auto_compact_before_send(&self) -> bool {
@@ -1087,10 +1089,10 @@ impl App {
         {
             return false;
         }
-        if self.session.session_id.is_none()
-            || self.session.messages.is_empty()
-            || self.session.last_input_tokens == 0
-        {
+        let Some(session_id) = self.session.session_id.as_deref() else {
+            return false;
+        };
+        if self.session.messages.is_empty() || self.session.last_input_tokens == 0 {
             return false;
         }
         let config = match codemason_agent::Config::load_for(&self.cwd_path) {
@@ -1113,7 +1115,7 @@ impl App {
 
         // Use the shared estimator logic so the GUI pre-send check matches the
         // agent/server path. The threshold is a fraction of the model's context
-        // window (default 70%), which makes the trigger independent of the
+        // window (default 40%), which makes the trigger independent of the
         // model's absolute context size.
         let threshold = codemason_agent::compaction::compaction_threshold(
             context_window,
@@ -1122,6 +1124,18 @@ impl App {
             config.compaction.threshold,
         ) as u64;
         self.session.last_input_tokens > threshold
+            && !recover_poisoned(
+                self.session_processor
+                    .session_manager
+                    .session_state_cache(session_id)
+                    .lock(),
+                "session_state",
+            )
+            .holds_compaction(
+                &config.compaction,
+                context_window,
+                self.session.last_input_tokens,
+            )
     }
 
     /// Start manual compaction (the `/compact` / `/compress` slash commands)
@@ -1142,7 +1156,7 @@ impl App {
             return false;
         };
         if self.session.messages.is_empty() {
-            self.status = "[warn] No messages to compact".to_string();
+            self.status = crate::status_text::NO_MESSAGES_TO_COMPACT.to_string();
             return false;
         }
         self.start_provider_compaction_for_session(&sid, auto_triggered)
@@ -1171,7 +1185,7 @@ impl App {
         // Strip the leading `!` and trim surrounding whitespace.
         let command = raw.strip_prefix('!').unwrap_or(&raw).trim().to_string();
         if command.is_empty() {
-            self.status = "[warn] Empty shell command".to_string();
+            self.status = crate::status_text::EMPTY_SHELL_COMMAND.to_string();
             return;
         }
 
@@ -1471,9 +1485,7 @@ impl App {
             || self.session.pending_send_after_compact.is_some();
         if busy {
             if self.session.input_queue.len() >= self.input_queue_capacity {
-                self.status = format!(
-                    "[warn] {label}: the queue is full - wait for the current turn to finish"
-                );
+                self.status = crate::status_text::turn_queue_full(label);
                 return FixedTurnOutcome::QueueFull;
             }
             self.session.input_queue.push_back(QueuedInput {
@@ -3935,10 +3947,7 @@ impl App {
         image_paths: Vec<std::path::PathBuf>,
     ) -> Result<(), QueuedInput> {
         if self.session.input_queue.len() >= self.input_queue_capacity {
-            self.status = format!(
-                "queue full (max {}) - wait for the current turn to finish",
-                self.input_queue_capacity
-            );
+            self.status = crate::status_text::queue_full(self.input_queue_capacity);
             return Err(QueuedInput {
                 text,
                 image_paths,
@@ -4001,6 +4010,9 @@ impl App {
     /// instead of re-arming at every later boundary. A `Next`-triggered dispatch
     /// preserves whatever draft the user is editing, so selecting the row never
     /// mutates the editable input buffer (FR-031).
+    ///
+    /// The wake-ups of Auto-fix stay in the queue while a `/spec impl` run is
+    /// paused, and the entries behind them go out (`SessionView::next_queued`).
     pub async fn advance_input_queue(&mut self) {
         // FR-017 amendment: a queued *synchronous* slash command never sets
         // `is_processing`, so no `MessageEnd`/`AgentError` boundary follows it and
@@ -4027,9 +4039,9 @@ impl App {
             // still parked. Cleared here, not by `resume_queue_after_focus`, so
             // a compaction or turn that holds the boundary keeps it set.
             self.session.queue_awaits_focus = false;
-            if !next_pending && self.session.input_queue.is_empty() {
+            let Some(next) = self.session.next_queued() else {
                 return;
-            }
+            };
             // What was written after a command that the main window runs goes
             // after it: `/session close` must not close over a turn that the next
             // entry has started.
@@ -4051,7 +4063,7 @@ impl App {
                 self.session.queue_awaits_focus = true;
                 return;
             }
-            let Some(entry) = self.session.input_queue.pop_front() else {
+            let Some(entry) = self.session.input_queue.remove(next) else {
                 return;
             };
             let had_dialog = self.has_app_dialog();
@@ -4063,8 +4075,10 @@ impl App {
             }
             // A plain message starts an asynchronous turn that sets `is_processing`,
             // so it ends the drain; a synchronous slash command leaves the boundary
-            // free and the loop continues with the next queued entry.
-            if is_busy {
+            // free and the loop continues with the next queued entry. A command that
+            // starts a turn (a skill, `/resume`) has only set `cancel_flag` by now,
+            // which the guard above does not read, so it ends the drain here.
+            if is_busy || self.session.turn_in_flight() {
                 return;
             }
         }
@@ -4075,7 +4089,8 @@ impl App {
     /// request to the main window, an open dialog, or that nothing showed the
     /// session. Those end after the pass or between two, so the frontend has to be
     /// told that one is needed. It asks what that function asks: a queue that would
-    /// stop there again must not keep the app awake.
+    /// stop there again must not keep the app awake, nor one in which nothing may
+    /// go out ([`SessionView::next_queued`]).
     ///
     /// Only a turn that was dispatched and has not started yet does keep it awake
     /// ([`SessionView::is_turn_dispatched`]): it can end without an event, and then
@@ -4088,6 +4103,7 @@ impl App {
         };
         view.queue_awaits_focus
             && !view.is_queue_held()
+            && view.next_queued().is_some()
             && (view.queue_next_pending || !view.returned_prompt_waits())
             && !self.waits_for_main_window(view)
             && (!view.next_queued_is_command() || is_shown())
@@ -4101,10 +4117,27 @@ impl App {
     /// in between only postpones the command to a later pass. So does a turn that
     /// was dispatched and has not started yet: autopilot can start one just before
     /// this, and a second one would run beside it.
+    ///
+    /// A turn that is over without a start may only not have been heard of yet: its
+    /// error would count for the next turn. So the queue goes on one pass later, when
+    /// what the turn has published is handled. Until then the turn keeps its flag,
+    /// which tells its error and its end from those of the next one, and whether it
+    /// was stopped. One whose prompt could not be stored has published nothing.
     pub async fn resume_queue_after_focus(&mut self) {
-        if self.session.queue_awaits_focus && !self.session.is_turn_dispatched() {
-            self.advance_input_queue().await;
+        if !self.session.queue_awaits_focus || self.session.is_turn_dispatched() {
+            return;
         }
+        if !self.session.is_processing
+            && let Some(flag) = self.session.cancel_flag.as_ref()
+        {
+            let flag = Arc::downgrade(flag);
+            if !self.session.unheard_turn.ptr_eq(&flag) {
+                self.session.unheard_turn = flag;
+                return;
+            }
+            self.session.cancel_flag = None;
+        }
+        self.advance_input_queue().await;
     }
 
     /// Resume a queue drain that a completed compaction left waiting.
@@ -4129,6 +4162,21 @@ impl App {
     ///
     /// Also run for every parked session, by [`App::poll_background_sessions`].
     pub async fn resume_queue_after_compaction(&mut self) {
+        // The turn of an error is over, and no `MessageEnd` of it was handled.
+        if self.session.turn_error == TurnError::Running && self.session.turn_task_is_over() {
+            self.end_turn_after_error().await;
+        }
+        let ended = |skill: &mut (tokio::task::JoinHandle<()>, _)| skill.0.is_finished();
+        if let Some((_, flag)) = self.session.forked_skill.take_if(ended) {
+            let current = self.session.cancel_flag.as_ref();
+            if current.is_some_and(|current| Arc::ptr_eq(current, &flag)) {
+                self.session.cancel_flag = None;
+                // Its error, if it could not start, may still be on its way.
+                self.session.turn_error = TurnError::Ended;
+                // As after a turn, the queue stays when the user stopped it.
+                self.session.queue_awaits_drain |= !flag.load(Ordering::Relaxed);
+            }
+        }
         if self.session.queue_awaits_prompt && !self.session.returned_prompt_waits() {
             self.session.queue_awaits_prompt = false;
             self.session.queue_awaits_drain = true;
@@ -4190,10 +4238,7 @@ impl App {
                         .to_string(),
                 ),
                 Some(branch) if branch_is_protected(branch, default_branch.as_deref()) => {
-                    Some(format!(
-                        "[warn] wrap it: `{branch}` is a protected branch - the queued instruction \
-                         was dropped, it can only be pushed by hand"
-                    ))
+                    Some(crate::status_text::wrap_it_dropped(branch))
                 }
                 Some(_) => None,
             };
@@ -4230,9 +4275,7 @@ impl App {
                 Err(message) => Some(message),
             };
             if let Some(reason) = refusal {
-                self.refuse_in_session(format!(
-                    "[warn] check it: the queued instruction was dropped - {reason}"
-                ));
+                self.refuse_in_session(crate::status_text::check_it_dropped(&reason));
                 self.push_log_no_agent(
                     LogLevel::Warn,
                     "check it: queued instruction dropped - there is no open bound request"
@@ -4287,7 +4330,7 @@ impl App {
         if self.session.input_queue.is_empty() {
             // FR-023: the `Next` row is non-selectable with an empty queue, so
             // this is only reachable defensively; report and close.
-            self.status = "queue: nothing to run - the queue is empty".to_string();
+            self.status = crate::status_text::QUEUE_NOTHING_TO_RUN.to_string();
             self.close_queue_menu();
             return;
         }
@@ -4298,11 +4341,22 @@ impl App {
             || self.session.auto_compact_in_progress
             || self.session.pending_send_after_compact.is_some()
         {
-            self.status = "queue: next deferred - compaction in progress".to_string();
+            self.status = crate::status_text::QUEUE_NEXT_COMPACTING.to_string();
             self.push_log_no_agent(
                 LogLevel::Warn,
                 "queue: Next deferred - compaction owns the turn (FR-030)".to_string(),
             );
+            self.close_queue_menu();
+            return;
+        }
+        // The pause that follows a stopped spec turn holds the wake-ups back, so
+        // with nothing else to send the turn goes on.
+        let mut queue = self.session.input_queue.iter();
+        if self.session.is_processing
+            && self.session.spec_impl_state.is_some()
+            && queue.all(|entry| entry.origin == MessageOrigin::Autofix)
+        {
+            self.status = crate::status_text::QUEUE_NEXT_KEEPS_SPEC_TURN.to_string();
             self.close_queue_menu();
             return;
         }
@@ -4324,10 +4378,15 @@ impl App {
             // Nothing to stop, so the oldest entry runs straight away on the
             // shared asynchronous path (FR-024, NFR-006). The same pending flag
             // drives it so the editable draft is preserved (FR-031).
+            let Some(next) = self.session.next_queued() else {
+                self.status = crate::status_text::QUEUE_NEXT_WAITS_FOR_SPEC.to_string();
+                self.close_queue_menu();
+                return;
+            };
             let text = self
                 .session
                 .input_queue
-                .front()
+                .get(next)
                 .map(|e| crate::app::helpers::truncate_to_char_boundary(&e.text, 120))
                 .unwrap_or_default();
             self.push_log_no_agent(
@@ -4364,7 +4423,7 @@ impl App {
             if !self.session.agent_halted {
                 self.status = crate::status_text::NOTHING_TO_RESUME.to_string();
             } else if !self.dispatch_resume_continuation() {
-                self.status = "No active session".to_string();
+                self.status = crate::status_text::NO_SESSION.to_string();
             }
         }
         self.close_queue_menu();
@@ -4405,16 +4464,15 @@ impl App {
         let processor = self.session_processor.clone();
         let flag = Arc::new(AtomicBool::new(false));
         self.session.cancel_flag = Some(flag.clone());
-        tokio::spawn(async move {
-            if let Err(e) = processor
-                .process_message(&sid, resume_text, &agent, flag)
-                .await
-            {
-                // Resume failures surface to the user through the status line,
-                // so they must be visible at the default log level too.
-                tracing::warn!(error = %e, "Failed to resume agent");
-            }
-        });
+        tokio::spawn(crate::app::command_turn::run_command_turn(
+            processor,
+            self.event_bus.clone(),
+            sid,
+            resume_text.to_string(),
+            agent,
+            flag,
+            "resume",
+        ));
         true
     }
 
@@ -5473,7 +5531,7 @@ impl App {
                                 result.edges_inferred,
                                 result.elapsed_ms
                             ),
-                            format!("codeindex: graph built ({} edges)", result.edges_total),
+                            crate::status_text::codeindex_graph_built(result.edges_total),
                         )
                     })
                 };
@@ -5572,7 +5630,7 @@ impl App {
                 let text = format!("[err] {msg}");
                 self.report_outcome(origin.as_deref(), LogLevel::Error, msg, &text);
                 self.show_job_status(origin.as_deref(), "codeindex", |app| {
-                    app.status = "[warn] codeindex: background task failed".to_string();
+                    app.status = crate::status_text::CODEINDEX_TASK_FAILED.to_string();
                 });
             }
         }
@@ -5595,7 +5653,7 @@ impl App {
         };
         match outcome {
             Ok(true) => {
-                self.status = "rollback complete".to_string();
+                self.status = crate::status_text::ROLLBACK_COMPLETE.to_string();
                 self.append_assistant_text(
                     "[ok] Rolled back to the pre-loop snapshot; loop changes reverted.",
                 );
@@ -5605,11 +5663,11 @@ impl App {
                 );
             }
             Ok(false) => {
-                self.status = "rollback: nothing to restore".to_string();
+                self.status = crate::status_text::ROLLBACK_NOTHING.to_string();
                 self.append_assistant_text("No pending pre-loop capture was found to restore.");
             }
             Err(e) => {
-                self.status = format!("[err] rollback failed: {e}");
+                self.status = crate::status_text::rollback_failed(&e);
                 self.append_assistant_text(&format!(
                     "[err] Rollback failed: {e}. The pre-loop capture is kept - retry \
                      the rollback to try again."
@@ -5840,7 +5898,7 @@ impl App {
             }
             Err(e) => {
                 // Surface a visible assistant message so slash commands don't fail silently.
-                self.status = format!("error: {}", e);
+                self.status = crate::status_text::agent_error(&e);
                 let msg = format!("From: /system\nFailed to create session: {}", e);
                 self.append_assistant_text(&msg);
                 false

@@ -29,6 +29,7 @@ use codemason_app_core::app::{
 };
 use codemason_app_core::input::InputAction;
 use codemason_app_core::input_field::InputField;
+use codemason_app_core::status_text;
 use codemason_llm::providers::azure_resource::AzureResourceEntry;
 use codemason_llm::providers::router_config::RouterConfig;
 
@@ -577,7 +578,7 @@ async fn device_flow_pending_esc_copies_and_other() {
             .await
             .is_none()
     );
-    assert!(app.status.contains("Device code copied"));
+    assert_eq!(app.status, status_text::DEVICE_CODE_COPIED);
     assert!(handle_key(&mut app, key(KeyCode::Esc)).await.is_none());
     assert!(app.provider_setup.is_none());
 }
@@ -812,7 +813,7 @@ async fn show_provider_config_empty_and_router_report() {
     });
     assert!(handle_key(&mut app, key(KeyCode::Enter)).await.is_none());
     assert!(app.provider_setup.is_none());
-    assert!(app.status.contains("provider show"));
+    assert_eq!(app.status, status_text::provider_shown("Anthropic"));
 }
 
 #[tokio::test]
@@ -829,7 +830,7 @@ async fn reset_provider_navigation_and_enter() {
     // Enter resets the highlighted provider's credentials and closes.
     assert!(handle_key(&mut app, key(KeyCode::Enter)).await.is_none());
     assert!(app.provider_setup.is_none());
-    assert!(app.status.contains("reset"));
+    assert_eq!(app.status, status_text::provider_reset("Ollama (Local)"));
 }
 
 // ===========================================================================

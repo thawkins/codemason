@@ -261,8 +261,18 @@ async fn an_enabled_acp_agent_is_known_by_its_id() {
 
 #[tokio::test]
 async fn a_cut_off_reply_is_an_error() {
+    ends_as_cut_off(LlmFinishReason::Length).await;
+}
+
+#[tokio::test]
+async fn a_reply_cut_off_by_a_full_window_is_an_error() {
+    ends_as_cut_off(LlmFinishReason::ContextWindow).await;
+}
+
+/// Runs a job whose reply the provider ends with `finish`.
+async fn ends_as_cut_off(finish: LlmFinishReason) {
     let script = Script {
-        finish: LlmFinishReason::Length,
+        finish,
         ..Script::replying()
     };
     let f = fixture(config_with(vec![definition("long")]), Some(&script));

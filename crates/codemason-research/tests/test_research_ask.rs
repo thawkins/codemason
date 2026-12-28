@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use codemason_research::ask::{
-    AskModel, NOT_COVERED_MARKER, PASSAGE_CHARS, Passage, ask, check_answer, chunk_text,
+    AskModel, AskReply, NOT_COVERED_MARKER, PASSAGE_CHARS, Passage, ask, check_answer, chunk_text,
     load_passages, load_thread, rank_passages,
 };
 use codemason_research::{AskError, ResearchName};
@@ -49,6 +49,7 @@ fn three_sources(root: &Path) {
 /// A model that records its prompt and replies with a fixed text.
 struct StubModel {
     reply: String,
+    cut_off: bool,
     prompt: Mutex<String>,
 }
 
@@ -56,6 +57,7 @@ impl StubModel {
     fn new(reply: &str) -> Self {
         Self {
             reply: reply.to_string(),
+            cut_off: false,
             prompt: Mutex::new(String::new()),
         }
     }
@@ -66,6 +68,13 @@ impl AskModel for StubModel {
     async fn complete(&self, _system: &str, prompt: &str) -> anyhow::Result<String> {
         *self.prompt.lock().expect("lock") = prompt.to_string();
         Ok(self.reply.clone())
+    }
+
+    async fn reply(&self, system: &str, prompt: &str) -> anyhow::Result<AskReply> {
+        Ok(AskReply {
+            text: self.complete(system, prompt).await?,
+            cut_off: self.cut_off,
+        })
     }
 }
 
@@ -369,4 +378,21 @@ fn test_no_two_web_sources_share_a_number() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A part of an answer is of use, but the reader must know that it is one.
+#[tokio::test]
+async fn test_research_ask_marks_a_cut_off_answer() {
+    let tmp = crate::test_temp_dir().expect("temp dir");
+    three_sources(tmp.path());
+    let mut model = StubModel::new("Tokio leads [#2], but");
+    model.cut_off = true;
+    let turn = ask(tmp.path(), "runtimes", "Which leads?", &model)
+        .await
+        .expect("answered");
+    assert!(turn.answer.starts_with("Tokio leads [#2], but"));
+    assert!(turn.answer.contains("cut off"), "{}", turn.answer);
+    assert_eq!(turn.cited, vec![2]);
+    let thread = load_thread(tmp.path(), "runtimes").expect("thread");
+    assert_eq!(thread, vec![turn], "the thread says so too");
 }

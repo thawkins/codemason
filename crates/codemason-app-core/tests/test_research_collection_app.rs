@@ -3,6 +3,7 @@
 mod support;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 fn app_in(dir: &std::path::Path) -> App {
     let mut app = support::make_app();
@@ -46,7 +47,7 @@ async fn test_research_collection_unknown_collection_refuses_the_run() {
     let mut app = app_in(dir.path());
     app.execute_slash_command("/research create runtimes rust async --collection nosuch")
         .await;
-    assert_eq!(app.status, "research: create unknown collection");
+    assert_eq!(app.status, status_text::RESEARCH_UNKNOWN_COLLECTION);
     assert!(
         !dir.path().join("research/runtimes").exists(),
         "no run started"
@@ -71,6 +72,6 @@ async fn test_research_collection_move_refuses_a_running_item() {
         .await;
     let text = joined_text(&app);
     assert!(text.contains("Not moved."), "{text}");
-    assert_eq!(app.status, "research: 'runtimes' is running; not moved");
+    assert_eq!(app.status, status_text::research_not_moved("runtimes"));
     drop(held);
 }

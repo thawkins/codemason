@@ -32,6 +32,9 @@
 //!   `context_window - max(output_tokens, context_window * buffer_fraction)`,
 //!   raised to at least 70 % of the window.
 //!
+//! Where a compaction cannot bring the request under the threshold, the next
+//! automatic one waits for growth ([`compaction_hold`]).
+//!
 //! The effective count prefers the provider-reported `input_tokens` from the
 //! previous turn when available (FR-002), falling back to the local estimate on
 //! the first request of a session or whenever the provider omits usage data.
@@ -48,10 +51,11 @@
 
 use codemason_types::event::{Event, EventBus};
 use codemason_types::llm::{ChatContent, ChatMessage, ChatRequest, ContentPart, ToolDefinition};
+use codemason_types::message::{Message, MessagePart, Role};
 
 use codemason_config::compaction::CompactionConfig;
 
-use crate::session::history::TOOL_DEFINITION_OVERHEAD_BYTES;
+use crate::session::history::{TOOL_DEFINITION_OVERHEAD_BYTES, tool_result_bytes_for_llm};
 
 /// Characters per token for the estimation fallback.
 ///
@@ -167,6 +171,53 @@ pub fn estimate_message_tokens(message: &ChatMessage) -> usize {
     estimate_text_tokens_from_bytes(bytes)
         + MESSAGE_OVERHEAD_TOKENS
         + images.saturating_mul(IMAGE_TOKEN_ESTIMATE)
+}
+
+/// Estimate the token count of a [`Message`] of the history in a request.
+///
+/// The result is that of [`estimate_message_tokens`] for the chat messages it
+/// is sent as: its own, and one with the results of its tool calls. They are
+/// not built, because that would read each picture from disk. A picture whose
+/// file is gone is counted, although it is not sent.
+#[must_use]
+pub fn estimate_history_message_tokens(message: &Message) -> usize {
+    let role = match message.role {
+        Role::User => "user",
+        Role::Assistant | Role::Compaction => "assistant",
+    };
+    let mut bytes = role.len();
+    let mut images = 0usize;
+    let mut result_bytes = 0usize;
+    let mut results = 0usize;
+    for part in &message.parts {
+        match part {
+            MessagePart::Text { text } | MessagePart::Reasoning { text, .. } => bytes += text.len(),
+            MessagePart::Image(_) => images += 1,
+            MessagePart::ToolCall {
+                tool,
+                call_id,
+                state,
+            } => {
+                // Anything but an object is sent as `{}`.
+                let input = if state.input.is_object() {
+                    json_serialized_len(&state.input)
+                } else {
+                    2
+                };
+                bytes += call_id.len() + tool.len() + input;
+                result_bytes += call_id.len() + tool_result_bytes_for_llm(tool, state);
+                results += 1;
+            }
+        }
+    }
+    let mut tokens = estimate_text_tokens_from_bytes(bytes)
+        + MESSAGE_OVERHEAD_TOKENS
+        + images.saturating_mul(IMAGE_TOKEN_ESTIMATE);
+    if results > 0 {
+        tokens +=
+            estimate_text_tokens_from_bytes("user".len() + result_bytes) + MESSAGE_OVERHEAD_TOKENS;
+    }
+    tokens
 }
 
 /// Estimate the token cost of a slice of tool definitions.
@@ -327,8 +378,14 @@ impl RequestTokenTracker {
             self.tool_key = Some(tool_key);
         }
 
-        let system_tokens = system.map_or(0, estimate_text_tokens);
-        system_tokens + self.tool_tokens + self.message_total
+        self.fixed_tokens(system) + self.message_total
+    }
+
+    /// The part of the last [`Self::estimate`] that no compaction makes
+    /// smaller: the system prompt and the tool definitions.
+    #[must_use]
+    pub fn fixed_tokens(&self, system: Option<&str>) -> usize {
+        system.map_or(0, estimate_text_tokens) + self.tool_tokens
     }
 }
 
@@ -485,6 +542,102 @@ pub fn compaction_threshold(
             candidate.max(floor).min(context_window)
         }
     }
+}
+
+/// Fraction of the context window by which a request must grow before the next
+/// automatic compaction, when a compaction cannot help.
+pub const COMPACTION_GROWTH_FRACTION: f64 = 0.2;
+
+/// Fraction of the context window that a compaction must leave free under the
+/// limit to be of help. With less, the next one would follow after a turn or two.
+pub const COMPACTION_MIN_ROOM_FRACTION: f64 = 0.05;
+
+/// Fraction of the context window up to which the next automatic compaction
+/// waits at most after one whose summary was cut off, so that it is tried again
+/// before the window is full.
+pub const CUT_OFF_HOLD_MAX_FRACTION: f64 = 0.98;
+
+/// The request size up to which an automatic compaction is held back, because
+/// it cannot help.
+///
+/// A request holds more than the conversation: the system prompt and the tool
+/// definitions go out each time, and no summary makes them smaller. When they
+/// or the request that the last compaction left do not stay under the limit by
+/// [`COMPACTION_MIN_ROOM_FRACTION`] of the window, another one is no use until
+/// the request has grown by [`COMPACTION_GROWTH_FRACTION`] of it. The wait ends
+/// early at the buffer limit (the one of `threshold: null`), so that the reply
+/// still fits, unless the request starts over that limit already.
+///
+/// # Arguments
+///
+/// * `config` - compaction configuration.
+/// * `context_window` - the model's context window in tokens.
+/// * `fixed_tokens` - size of the system prompt and the tool definitions.
+/// * `compacted_tokens` - size of the request that the last compaction left, or
+///   `None` when there was none on this window.
+///
+/// # Returns
+///
+/// The size, or `None` when a compaction can help and the limit alone decides.
+#[must_use]
+pub fn compaction_hold(
+    config: &CompactionConfig,
+    context_window: usize,
+    fixed_tokens: usize,
+    compacted_tokens: Option<usize>,
+) -> Option<usize> {
+    let share = |fraction: f64| (context_window as f64 * fraction) as usize;
+    let limit = compaction_threshold(context_window, 0, config.buffer, config.threshold);
+    // The first is an estimate, the second mostly a count of the provider. The
+    // larger one is taken, so an estimate that is too high makes the wait longer.
+    let start = fixed_tokens.max(compacted_tokens.unwrap_or(0));
+    if start + share(COMPACTION_MIN_ROOM_FRACTION) <= limit {
+        return None;
+    }
+    let grown = start + share(COMPACTION_GROWTH_FRACTION);
+    let cap = compaction_threshold(context_window, 0, config.buffer, None);
+    Some(if start < cap { grown.min(cap) } else { grown })
+}
+
+/// The compaction settings with the verbatim tail made to fit under the limit.
+///
+/// The tail may take half of what the limit leaves beside the system prompt
+/// and the tool definitions, so that the conversation has room to grow before
+/// the next compaction. With the summary, it also leaves
+/// [`COMPACTION_MIN_ROOM_FRACTION`] of the window free, so that this compaction
+/// counts as one that helped. When the system prompt and the tool definitions
+/// alone make the next compaction wait ([`compaction_hold`]), the buffer limit
+/// (the one of `threshold: null`) takes the place of the limit, because that is
+/// where the next compaction comes at the latest. The tail is never more than
+/// the configured `keep.tokens`, which stays as it is when the fixed part does
+/// not fit under the buffer limit either.
+///
+/// # Arguments
+///
+/// * `config` - compaction configuration.
+/// * `context_window` - the model's context window in tokens.
+/// * `fixed_tokens` - size of the system prompt and the tool definitions.
+#[must_use]
+pub fn fit_keep_to_limit(
+    config: &CompactionConfig,
+    context_window: usize,
+    fixed_tokens: usize,
+) -> CompactionConfig {
+    let mut fitted = config.clone();
+    let threshold = if compaction_hold(config, context_window, fixed_tokens, None).is_some() {
+        None
+    } else {
+        config.threshold
+    };
+    let limit = compaction_threshold(context_window, 0, config.buffer, threshold);
+    if fixed_tokens < limit && context_window > 0 {
+        let room = limit - fixed_tokens;
+        let free = (context_window as f64 * COMPACTION_MIN_ROOM_FRACTION) as usize;
+        let beside_summary = room.saturating_sub(free + config.summary_output_tokens());
+        let share = (room as f64 / 2.0).min(beside_summary as f64) / context_window as f64;
+        fitted.keep.tokens = Some(config.keep_fraction().min(share));
+    }
+    fitted
 }
 
 /// Evaluate whether compaction should fire for the upcoming LLM request.

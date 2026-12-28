@@ -51,6 +51,9 @@ mod test_screenshots_research_view;
 #[path = "test_screenshots_scheduled.rs"]
 mod test_screenshots_scheduled;
 #[cfg(feature = "screenshots")]
+#[path = "test_screenshots_session_map.rs"]
+mod test_screenshots_session_map;
+#[cfg(feature = "screenshots")]
 #[path = "test_screenshots_workflows.rs"]
 mod test_screenshots_workflows;
 
@@ -126,6 +129,8 @@ pub fn permission_bits_enforced() -> bool {
 
 #[path = "test_activity_rows.rs"]
 mod test_activity_rows;
+#[path = "test_any_key_dialog_gui.rs"]
+mod test_any_key_dialog_gui;
 #[path = "test_app_id.rs"]
 mod test_app_id;
 #[path = "test_autofix_panel_gui.rs"]
@@ -152,6 +157,8 @@ mod test_dialogs_more;
 mod test_diff_pane;
 #[path = "test_dirs_dialog_gui.rs"]
 mod test_dirs_dialog_gui;
+#[path = "test_display_loss.rs"]
+mod test_display_loss;
 #[path = "test_dock.rs"]
 mod test_dock;
 #[path = "test_dock_tab_counts.rs"]
@@ -210,6 +217,8 @@ mod test_material_grid;
 mod test_material_icon_button;
 #[path = "test_material_list.rs"]
 mod test_material_list;
+#[path = "test_material_map_card.rs"]
+mod test_material_map_card;
 #[path = "test_material_menu.rs"]
 mod test_material_menu;
 #[path = "test_material_radio.rs"]
@@ -323,6 +332,20 @@ mod test_ribbon_overflow_gui;
 mod test_runtime_context;
 #[path = "test_sandboxes_dialog.rs"]
 mod test_sandboxes_dialog;
+#[path = "test_session_map_approvals.rs"]
+mod test_session_map_approvals;
+#[path = "test_session_map_gui.rs"]
+mod test_session_map_gui;
+#[path = "test_session_map_ids.rs"]
+mod test_session_map_ids;
+#[path = "test_session_map_jump.rs"]
+mod test_session_map_jump;
+#[path = "test_session_map_layout.rs"]
+mod test_session_map_layout;
+#[path = "test_session_map_motion.rs"]
+mod test_session_map_motion;
+#[path = "test_session_map_window.rs"]
+mod test_session_map_window;
 #[path = "test_session_windows_dialogs.rs"]
 mod test_session_windows_dialogs;
 #[path = "test_session_windows_files.rs"]
@@ -470,6 +493,8 @@ mod test_tasks_panel_gui;
 mod test_teams_tui_gui;
 #[path = "test_template_dialog_gui.rs"]
 mod test_template_dialog_gui;
+#[path = "test_text_cursor.rs"]
+mod test_text_cursor;
 #[path = "test_text_field_clipboard.rs"]
 mod test_text_field_clipboard;
 #[path = "test_title_bar.rs"]
