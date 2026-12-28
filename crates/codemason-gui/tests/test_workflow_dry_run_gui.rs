@@ -1432,18 +1432,6 @@ impl Rig {
         let at = self.node_rect(Role::ListBox, PATH_LABEL).left_top() + vec2(50.0, 60.0);
         self.wheel_down_at(at, 400.0);
     }
-
-    fn wheel_down_at(&mut self, at: Pos2, by: f32) {
-        self.harness.hover_at(at);
-        self.harness.event(Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: vec2(0.0, -by),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Wheel,
-            modifiers: Modifiers::NONE,
-        });
-        self.harness.run_steps(40);
-    }
 }
 
 /// The path and the graph are higher than what is in sight of them in such a pane, so
@@ -1546,41 +1534,59 @@ fn a_press_on_an_input_does_not_move_the_pane() {
                 let place = rig.node_rect(role, "goal");
                 assert!(rig.node_rect(Role::ListBox, PATH_LABEL).top() < path.y - 20.0);
 
-                let mut now = rig.harness.ctx.input(|i| i.time) + 2.0;
-                let mut step = |rig: &mut Rig| {
-                    now += 1.0 / 60.0;
-                    rig.harness.input_mut().time = Some(now);
-                    rig.harness.step();
-                };
                 rig.assert_in_sight(role, "goal", &when);
                 let at = pos2(place.left() + 50.0, place.center().y);
-                rig.harness.input_mut().events.push(Event::PointerMoved(at));
-                step(&mut rig);
-                for pressed in [true, false] {
-                    rig.harness.input_mut().events.push(Event::PointerButton {
-                        pos: at,
-                        button: PointerButton::Primary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    });
-                    if pressed {
-                        for _ in 0..frames {
-                            step(&mut rig);
-                        }
-                    }
-                }
-                for _ in 0..30 {
-                    step(&mut rig);
-                }
+                rig.hold_mouse(at, frames);
                 rig.assert_focus(role, "goal", &when);
                 assert_eq!(rig.node_rect(role, "goal"), place, "{when}");
-                rig.harness.input_mut().events.push(Event::Text("X".into()));
-                step(&mut rig);
-                step(&mut rig);
+                rig.type_text("X");
                 let typed = rig.document().dry_run_inputs()["goal"].clone();
                 assert!(typed.contains('X'), "{typed:?}, {when}");
                 assert_eq!(typed.replacen('X', "", 1), value, "{when}");
             }
+        }
+    }
+}
+
+/// The same for a field of which an edge cuts a part off.
+#[test]
+fn a_press_on_a_cut_input_moves_nothing() {
+    let lines = "first line of it\nsecond line of it\nthird line of it";
+    let short_field = (Role::TextInput, "hello world");
+    let long_field = (Role::MultilineTextInput, lines);
+    for (size, is_wheeled, (role, value)) in [
+        (vec2(1366.0, 700.0), false, short_field),
+        (vec2(1366.0, 700.0), false, long_field),
+        (vec2(1097.0, 617.0), true, long_field),
+        (vec2(1366.0, 640.0), true, long_field),
+    ] {
+        for frames in [5, 0] {
+            let when = format!("{value:?} at {size}, held for {frames} frames");
+            let mut flow = short();
+            flow["inputs"] = json!({ "goal": { "default": value } });
+            let mut rig = dry_run_of(&flow);
+            rig.harness.set_size(size);
+            rig.harness.run_steps(20);
+            if is_wheeled {
+                let result = rig.node_rect(Role::Button, "done").center();
+                rig.wheel_down_at(result, 400.0);
+                let path = rig.node_rect(Role::ListBox, PATH_LABEL).left_top();
+                rig.wheel_down_at(path + vec2(50.0, 60.0), 40.0);
+            }
+            let place = rig.node_rect(role, "goal");
+            let y = if is_wheeled {
+                place.bottom() - 8.0
+            } else {
+                place.top() + 8.0
+            };
+            rig.hold_mouse(pos2(place.left() + 50.0, y), frames);
+            rig.assert_focus(role, "goal", &when);
+            let after = rig.node_rect(role, "goal");
+            rig.type_text("X");
+            let typed = rig.document().dry_run_inputs()["goal"].clone();
+            assert!(typed.contains('X'), "{typed:?}, {when}");
+            assert_eq!(typed.replacen('X', "", 1), value, "{when}");
+            assert_eq!(after, place, "{when}");
         }
     }
 }

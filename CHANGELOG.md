@@ -36,6 +36,8 @@
 
 - Holding Enter on a workflow's `Cancel run` no longer confirms the question that it
   brings up. A cancelled run cannot be resumed.
+- Workflow tab: a press on a field that is partly scrolled out of sight no longer moves it
+  under the pointer, which selected text that the next key then overwrote.
 - Code index: the database (`.codemason/codeindex/index.db`) gives unused space back to
   the disk. It kept the size of the largest index it ever held, here 939 MB of which
   770 MB was empty. The next full reindex, which also runs when a project opens,

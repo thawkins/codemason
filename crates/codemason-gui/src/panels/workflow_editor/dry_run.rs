@@ -28,7 +28,7 @@ use egui::{
 
 use super::super::workflow::{StepList, look};
 use super::super::workflow_canvas::{Canvas, CanvasEvent, canvas};
-use super::super::workflow_tab::keyboard::{is_covered, takes_keyboard};
+use super::super::workflow_tab::keyboard::{is_covered, is_entered, takes_keyboard};
 use super::keyboard::list_id;
 use super::settings::{COMMAND, MESSAGE, PROMPT};
 use super::{
@@ -285,7 +285,7 @@ struct Pane<'a> {
     palette: &'a Palette,
     /// Whether something in front of the pane takes the keys.
     is_covered: bool,
-    /// Whether the focus has come to a control of the selected step in this frame.
+    /// Whether a control of the selected step [is entered](is_entered) in this frame.
     is_step_entered: bool,
     commands: &'a mut Vec<Command>,
 }
@@ -390,11 +390,7 @@ impl Pane<'_> {
                         self.selected(ui);
                     });
             });
-            // Not at a press of the mouse, which is on something in sight. The text would
-            // move under the pointer, and egui takes that for a selection by dragging. A
-            // quick press is over within its frame.
-            let is_pressed = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
-            if self.is_step_entered && !is_pressed {
+            if self.is_step_entered {
                 // The area of the step brings the control into view only within itself.
                 ui.scroll_to_rect(step.response.rect, None);
             }
@@ -659,7 +655,7 @@ impl Pane<'_> {
         let place = ui.interact(area.inner_rect, id, Sense::focusable_noninteractive());
         place.widget_info(|| WidgetInfo::labeled(Role::ScrollView, ui.is_enabled(), label));
         takes_keyboard(ui, &place);
-        self.is_step_entered |= place.gained_focus();
+        self.is_step_entered |= is_entered(&place);
         paint_focus_ring(ui, &place, CornerRadius::same(radius::SM), self.palette);
         if !place.has_focus() {
             return;
@@ -719,7 +715,7 @@ impl Pane<'_> {
             }
             follow_arrows(ui, &buttons);
             // After the arrows, which can have moved it.
-            self.is_step_entered |= buttons.iter().any(Response::gained_focus);
+            self.is_step_entered |= buttons.iter().any(is_entered);
         });
     }
 
@@ -762,7 +758,7 @@ impl Pane<'_> {
             outlined_text_area(ui, self.palette, id, &label, value, height, rule, false)
         };
         takes_keyboard(ui, &field);
-        self.is_step_entered |= field.gained_focus();
+        self.is_step_entered |= is_entered(&field);
         field.changed()
     }
 
