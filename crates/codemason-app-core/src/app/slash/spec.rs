@@ -1225,7 +1225,8 @@ impl App {
             Ok(spec) => {
                 self.session.active_spec = Some(spec_id.clone());
                 self.spec_manager = Some(Arc::new(mgr));
-                // Also set on the session processor so auto-updates work.
+                // Also set on the session processor, which puts the spec into
+                // the prompt and hands its id to the tools.
                 // Wrap the nested `block_on` in `block_in_place` so it
                 // releases the current worker instead of deadlocking on
                 // the UI runtime (FUNC-015).

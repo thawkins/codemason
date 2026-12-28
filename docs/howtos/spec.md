@@ -1357,18 +1357,16 @@ status, and seeds new tracker tasks from the spec's `PLAN.md` entry (with an
 pre-populated rows. The `/spec impl` dispatch prompts instruct the agent to
 mark each tracker task `in_progress` BEFORE starting work on it.
 
-### Automatic task completion after writes
+### What completes a task
 
-When an agent turn writes files into the active spec's own directory
-(`specs/<id>/`) and the session has an active spec, any task currently marked
-`in_progress` is automatically advanced to `completed` (with its completion
-timestamp recorded). This heuristic is deliberately guarded by
-`writes_in_spec_dir`: file-writing tools (`Write`, `Edit`, `multiedit`,
-`patch`, `apply_patch`, `create`, `append_to_file`) whose target path resolves
-OUTSIDE the spec directory (docs, scratch files, snapshots) never complete
-spec tasks, so editing unrelated files cannot silently corrupt `PLAN.md`. To
-mark tasks complete explicitly — or to mark a task done whose file lives
-outside the spec directory — use `/spec task <spec-id> <task-id> completed`.
+A task is set to `completed` in `PLAN.md` in one of these ways:
+
+- the agent calls `spec_task_update`;
+- you run `/spec task <spec-id> <task-id> completed`;
+- a `/spec impl` run completes its task when the turn of that task ends well.
+
+Files that the agent writes into the spec's folder (`specs/<id>/`) do not change
+the status of any task.
 
 ### Task completion timestamps
 

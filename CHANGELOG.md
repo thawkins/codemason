@@ -223,6 +223,13 @@
 - Refused `/spec` commands, such as `/spec validate` with an invalid id or a change to an
   archived spec, no longer start their status line with `spec: spec:`.
 
+### Removed
+
+- Removed the automatic completion of spec tasks when the agent wrote a file into the folder
+  of the active spec. It never worked: the new status was not saved to `PLAN.md`. All it did
+  was to write `SPEC.md` anew with its status header. A task is completed by the agent with
+  `spec_task_update`, by you with `/spec task`, or by a `/spec impl` run.
+
 ## [1.0.197] - 2026-12-27
 
 ### Added

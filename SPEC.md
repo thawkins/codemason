@@ -4976,17 +4976,13 @@ an empty placeholder. Frontmatter regeneration via `update_frontmatter`
 preserves keys the lifecycle manager does not model (e.g. `research:`
 linkage), quoting values that contain YAML-special characters.
 
-### 10.10c Automatic Task Completion on Spec-Directory Writes
+### 10.10c What Completes a Task
 
-When an agent turn writes files inside the active spec's directory
-(`specs/<id>/`) and the session has an active spec, tasks in the `in_progress`
-state are automatically advanced to `completed` with a completion timestamp.
-The heuristic is guarded by `writes_in_spec_dir`: only file-writing tools
-(`Write`, `Edit`, `multiedit`, `patch`, `apply_patch`, `create`,
-`append_to_file`) whose resolved target path sits inside the spec directory
-count. Writes elsewhere in the workspace (docs, scratch files, snapshots)
-never complete spec tasks, preventing unrelated edits from silently corrupting
-`PLAN.md`.
+Three things set the status of a spec task to `completed` in `PLAN.md`: the
+agent's `spec_task_update` tool, the user's `/spec task <spec-id> <task-id>
+completed`, and the `/spec impl` driver, at the end of a turn that finished its
+task. A write into the folder of the active spec (`specs/<id>/`) changes no
+status and leaves `SPEC.md` and `PLAN.md` as they are.
 
 ### 10.10d Session Task Tracker Sync
 
