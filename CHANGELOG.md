@@ -13,6 +13,17 @@
   sessions do not have them. A draft or proposal that waits is lost on quitting. Not tried
   with a real model, on Windows or with a screen reader. See SPEC.md section 19H.8 and
   QUICKSTART.md.
+
+### Fixed
+
+- Transcript: entries whose message is gone, such as questions and plans, changed their order
+  in each frame.
+- Transcript: at its end, it did not follow a new entry at once.
+
+## [1.0.198] - 2026-12-28
+
+### Added
+
 - A manual for workflows, `docs/howtos/WORKFLOWS.md`: how they work, how to set them up, and
   four worked examples, step by step with pictures.
 - `Wrap it`: a `Merge into` selector in its dialog chooses the branch the pull request
@@ -91,9 +102,6 @@
 
 ### Fixed
 
-- Transcript: entries whose message is gone, such as questions and plans, changed their order
-  in each frame.
-- Transcript: at its end, it did not follow a new entry at once.
 - The `bash` and `dirs` allow and deny lists, and the built-in protection of system folders,
   now also hold outside the app: in shell commands such as `cdmn workflow run`, and in the
   server. Only the app loaded them, so a command on your deny list still ran there. With
