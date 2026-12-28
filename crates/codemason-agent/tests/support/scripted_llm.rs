@@ -44,6 +44,12 @@ pub enum ScriptedReply {
     /// content (the shape of a Codex `response.incomplete` with
     /// `max_output_tokens`).
     EmptyTruncated,
+    /// Text that the provider ends with the given reason.
+    Ends(&'static str, LlmFinishReason),
+    /// A `think` call that the provider ends with the given reason.
+    ToolCallEnds(LlmFinishReason),
+    /// A `think` call whose stream stops with no word on why.
+    ToolCallSilent,
     /// A stream that ends with no events at all (a connection that closed with
     /// no finish signal and no content).
     SilentEof,
@@ -69,6 +75,9 @@ pub struct ScriptedProvider {
     /// When set, every `chat` call waits for one permit and uses it up, so a
     /// test decides when the model answers.
     pub gate: Option<Arc<tokio::sync::Semaphore>>,
+    /// Whether a reply reports the size of its request, as a provider does, and
+    /// not a fixed number of tokens.
+    pub reports_size: bool,
     /// The thinking config advertised on the one model.
     pub thinking_config: Option<ThinkingConfig>,
 }
@@ -82,6 +91,7 @@ struct ScriptedClient {
     notify_chat: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     chat_delay: Option<Duration>,
     gate: Option<Arc<tokio::sync::Semaphore>>,
+    reports_size: bool,
 }
 
 /// The stream of one named tool call, up to its `Finish { ToolUse }`.
@@ -114,6 +124,7 @@ impl LlmClient for ScriptedClient {
         &self,
         request: ChatRequest,
     ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
+        let size = codemason_agent::compaction::estimate_chat_request_tokens(&request);
         self.captured.lock().expect("captured lock").push(request);
         self.call_count.fetch_add(1, Ordering::SeqCst);
         let reply = {
@@ -139,7 +150,7 @@ impl LlmClient for ScriptedClient {
         if let Some(gate) = &self.gate {
             gate.acquire().await.expect("gate is open").forget();
         }
-        let events: Vec<StreamEvent> = match reply {
+        let mut events: Vec<StreamEvent> = match reply {
             ScriptedReply::Panic => panic!("scripted panic"),
             ScriptedReply::TextOnly(text) => vec![
                 StreamEvent::TextDelta {
@@ -164,8 +175,33 @@ impl LlmClient for ScriptedClient {
             ScriptedReply::EmptyTruncated => vec![StreamEvent::Finish {
                 reason: LlmFinishReason::Length,
             }],
+            ScriptedReply::Ends(text, reason) => vec![
+                StreamEvent::TextDelta {
+                    text: text.to_string(),
+                },
+                StreamEvent::Finish { reason },
+            ],
+            ScriptedReply::ToolCallEnds(reason) => {
+                let args = r#"{"thought":"go on"}"#.to_string();
+                let mut events = tool_call_events("think", args);
+                events.pop();
+                events.push(StreamEvent::Finish { reason });
+                events
+            }
+            ScriptedReply::ToolCallSilent => {
+                let mut events = tool_call_events("think", r#"{"thought":"go on"}"#.to_string());
+                events.pop();
+                events
+            }
             ScriptedReply::SilentEof => Vec::new(),
         };
+        if self.reports_size {
+            for event in &mut events {
+                if let StreamEvent::Usage { input_tokens, .. } = event {
+                    *input_tokens = size as u64;
+                }
+            }
+        }
         Ok(Box::pin(stream::iter(events)))
     }
 }
@@ -217,6 +253,7 @@ impl Provider for ScriptedProvider {
             notify_chat: self.notify_chat.clone(),
             chat_delay: self.chat_delay,
             gate: self.gate.clone(),
+            reports_size: self.reports_size,
         }))
     }
 }

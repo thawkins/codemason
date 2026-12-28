@@ -5,6 +5,7 @@ use std::sync::Arc;
 use codemason_agent::team::{self, MemberStatus};
 
 use crate::research_adapter::CodemasonCompleter;
+use codemason_agent::OneShotReply;
 
 // State types from app/state.rs
 use crate::app::state::{App, LogLevel};
@@ -951,10 +952,11 @@ impl App {
             };
             let system = team::DECOMPOSITION_SYSTEM_PROMPT;
             let user = team::build_decomposition_user_prompt(&goal);
-            let outcome = match completer.complete(system, &user).await {
-                Ok(text) => Ok(text),
-                Err(e) => Err(e.to_string()),
-            };
+            let outcome = completer
+                .complete(system, &user)
+                .await
+                .and_then(OneShotReply::into_complete)
+                .map_err(|e| e.to_string());
             if let Ok(mut guard) = swarm_result.lock() {
                 *guard = Some(outcome);
             }

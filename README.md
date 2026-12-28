@@ -23,6 +23,8 @@ command line, as an HTTP server and inside your editor.
   code index, behind per-category permissions and checked shell commands.
 - **Many agents at once** - parallel sessions, background agents, teams that share
   a task list, and workflows you draw on a canvas.
+- **One map of it all** - the session map shows every active session with its agents, pull
+  requests, loops and spec runs, and takes you to what waits for you.
 - **Room for big screens** - drag sessions, workflows, diff, context, log, task and
   other panels out into windows of their own, across a large monitor or several.
 - **Less context spent on tools** - lazy tool loading sends a small core set and lets

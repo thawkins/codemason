@@ -271,17 +271,20 @@ impl RecipeModel {
             let reply = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => return Err(RecipeError::Cancelled),
-                reply = self.model.complete(system, prompt) => reply,
+                reply = self.model.reply(system, prompt) => reply,
             }
             .map_err(|e| RecipeError::Model {
                 stage: waiting_for.to_string(),
                 message: format!("{e:#}"),
             })?;
-            if let Some(value) = read_json(&reply) {
+            if !reply.cut_off
+                && let Some(value) = read_json(&reply.text)
+            {
                 return Ok(value);
             }
             tracing::debug!(
                 waiting_for,
+                cut_off = reply.cut_off,
                 "research: the model's reply was not usable JSON"
             );
         }

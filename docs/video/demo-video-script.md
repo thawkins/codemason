@@ -5,8 +5,8 @@
 - **Audience:** developers who already use, or have tried, an AI coding agent.
 - **Message:** codemason runs many agents at once and shows you where you are needed.
 - **Checked against:** the code and documents of `main` at `ee6365cb`, 2026-12-27; no scene
-  was tried out in the app. Scenes 2 to 12 show features that are in `main`. Scene 13 shows
-  the session map, which is not in `main` yet, and says so.
+  was tried out in the app. Scenes 2 to 13 show features that are in `main`; the session map
+  of scene 13 came with the merge of `worktree-session-work`.
 
 Quoted text is the voice-over, timed at about 145 words a minute; the rest of
 each scene is for the action on screen. **Type** is entered
@@ -214,16 +214,14 @@ open `History`.
 > project while codemason is open. Every run is kept in one history. Even with several
 > windows open, a due job starts only once.
 
-## Scene 13 - In development (7:00 - 7:35)
-
-**Label on screen for the whole scene:** `In development - preview, may change`
+## Scene 13 - See everything at once (7:00 - 7:35)
 
 **Screen:** The session map: projects as boxes, sessions, agents and pull requests as cards.
 One card says `needs you: permission`. Dots move along the line from a working session to its
 pull request. Press `Answer`: the session that waits comes to the front.
 
-> Everything so far works today. This part is still being built: the session map. One view
-> with your active sessions, their agents, and their pull requests. You see what is
+> And this is where it all comes together: the session map. One view with your active
+> sessions, their agents, and their pull requests. You see what is
 > working, which request waits for another, and what is waiting for you. One press takes
 > you there. Loops and spec runs show their progress, and when one ends, its card stays
 > until you acknowledge it.
@@ -238,14 +236,7 @@ pull request. Press `Answer`: the session that waits comes to the front.
 
 ---
 
-## Features still in development
-
-Check this table on the day of recording. When the feature is in `main`, remove the label
-and the sentence "This part is still being built" from scene 13.
-
-| Feature | State on 2026-12-27 | Can be filmed when |
-| --- | --- | --- |
-| Session map | Built and documented on branch `worktree-session-work`, with the jump to a waiting session. No pull request yet | It is in `main`. Until then, film a build of that branch, or the mockup |
+## Not shown
 
 - **Left out for length:** `/loop`, `/spec`, plugins, MCP servers, connectors, custom
   agents, memory, the HTTP server and editor support over ACP.

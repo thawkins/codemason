@@ -1035,7 +1035,7 @@ graph LR
 | Phase | Responsibility |
 |-------|----------------|
 | Build Context | Assemble system prompt, memories, code index, conversation history |
-| Compact | Summarise conversation history when the provider-reported context usage (what the status bar shows, plus any growth since that request) exceeds the configured percentage of the model's context window (`threshold`, default 70%) or, when `threshold` is null, `context_window - max(output_tokens, compaction.buffer)` (FR-003); emergency compaction on provider context-overflow errors (FR-004) |
+| Compact | Summarise conversation history when the provider-reported context usage (what the status bar shows, plus any growth since that request) exceeds the configured percentage of the model's context window (`threshold`, default 40%) or, when `threshold` is null, `context_window - max(output_tokens, compaction.buffer)` (FR-003); emergency compaction on provider context-overflow errors (FR-004) |
 | LLM Call | Send request to selected provider |
 | Stream | Emit assistant chunks and tool call events |
 | Execute Tools | Check permissions, run tools, record results |
@@ -1129,6 +1129,26 @@ the dead pid, and the host's core-dump command. The hint is `coredumpctl
 list/info/debug <pid>` when `/proc/sys/kernel/core_pattern` pipes into a helper
 (typical `systemd-coredump` hosts), otherwise the `core_pattern` file path or
 the macOS `/cores` convention. A clean or forced exit never reports.
+
+**The loss of the X display is neither.** When the X server goes away, libX11 calls the C
+function `exit` on the thread of the window, or winit panics where it unwraps the error of a
+request. `codemason_gui::display_loss` catches both and does what closing the window does: it
+saves, stops the services, lets the program return (marker `clean exit`) and prints
+`codemason: the connection to the display was lost`. Nothing is asked, so unsaved changes to
+workflows, in the tab and in windows, are lost. The first is caught by a thread-local value,
+which glibc drops in `exit`; libX11 has then printed its own line, and the exit code stays 1.
+The second is caught by the panic hook, before it reports anything, and the exit code is 0. A
+panic counts as a lost display only on the thread of an X11 window, outside of the app's own
+code (the shell, the hooks of its egui plugins, its handler of GPU errors), when no other panic
+came before it and connections are refused where xcb looks for the server that `DISPLAY` names:
+the sockets of this computer, then for `:N` also port 6000 + N of localhost, or the port of the
+named host. Within 2 seconds that must be certain. A server that takes the connection counts as
+there, even if it closes it without an answer, as `ssh -X` and other proxies do. Every other
+panic is reported as before; so is one that comes when the server has only dropped this client,
+or is back at once. An error that the toolkit returns is treated by the same rule; it is logged
+and stands behind the line above. If the display goes away while the app itself is drawing,
+nothing is saved: the line says so, and the marker stays `running`, so that the next start
+reports it. None of this applies to Wayland, macOS and Windows.
 
 **GUI clipboard reads never use `arboard` on the UI thread.** On Wayland the
 window serves its own clipboard selection from the UI thread, so an `arboard`
@@ -1228,8 +1248,16 @@ the picture is silently lost.
 - **Incomplete replies.** A Responses `response.incomplete` frame (and a
   `response.completed` whose `response.status` is `incomplete`) ends the stream
   with `length`, or with `content_filter` when its `incomplete_details.reason`
-  is `content_filter`; the session loop names either cut in its notice
-  (`publish_turn_end` notices `length`, `truncation` and `content_filter`), so a
+  is `content_filter`. Other providers report a refused or blocked reply with a
+  stop reason that becomes `content_filter` too: Claude's `refusal` (Anthropic,
+  and Bedrock `InvokeModel`), Bedrock Converse's `content_filtered` and
+  `guardrail_intervened`, and Gemini's `SAFETY`, `RECITATION`, `LANGUAGE`,
+  `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `IMAGE_SAFETY`,
+  `IMAGE_PROHIBITED_CONTENT`, `IMAGE_RECITATION` and `ESCALATION`, and its
+  `promptFeedback.blockReason` for a blocked prompt. The text received before the
+  block is kept, and the request is not resent. The session loop names either cut
+  in its notice (`publish_turn_end` notices `length`, `context_window`,
+  `truncation` and `content_filter`), so a
   reply is never presented as a clean stop. An incomplete frame yields the
   `Usage` counters it reports, so a cut reply's input-token anchor is still
   written. A cut that carried no text and no tool call is resent once - while
@@ -1250,6 +1278,36 @@ the picture is silently lost.
   error naming the refusal rather than as a length cut; a missing or null
   `usage`, a missing counter or an absent `output` array keeps the truncation
   reading.
+- **Replies cut off by a full context window.** Claude ends such a reply with
+  `model_context_window_exceeded` (Anthropic, and Bedrock `InvokeModel` and
+  Converse); it becomes `FinishReason::ContextWindow` (`context_window`). The
+  other providers document no value of their own for it. `FinishReason::cut_off`
+  is the one definition of a reply that was cut off: `length`, `truncation`,
+  `context_window` and `content_filter`. Such a reply is kept and shown, and is
+  never a finished one: a `/loop` ends with `error` unless its verification
+  command passes, a teammate fails, a pull request review is not posted, the
+  report of a sub-agent (foreground and background) and of a forked skill is
+  marked as incomplete, `/spec add` and `/spec reverse --create` do not start
+  their second step, `cdmn run` prints the text and exits with 1, and the
+  OpenAI route answers `length` or `content_filter`. ACP clients get
+  `max_tokens`. Where a turn would go on by itself after a `context_window`
+  reply (a stall nudge, tool results, a failed verification, a Stop hook), it
+  compacts the history first, once in a turn and also with `compaction.auto`
+  off. If that was done already or makes the history no shorter, the turn ends
+  and the notice says that the window is full. Autopilot stops then.
+- **Cut off replies to calls outside a turn.** `send_one_shot` returns a cut off
+  reply as an error, and `send_one_shot_reply` with the reason of its end, for a
+  caller that has a use for the part that came. A cut off compaction summary
+  fails the compaction (section 5.4). The security analyzer asks the user, unless
+  the part that came denies the action. A restated pull request review is not
+  posted, `/swarm` does not start, and `/spec govcreate` writes no spec; a cut off
+  extraction there falls back to the mechanical structure. `/research cluster`
+  fails, leaves `CONCEPTS.md` as it is and keeps the part in
+  `CONCEPTS.partial.md`; the next complete list removes that file if its first
+  line is ours. `/research ask` marks the answer as cut off, a table row
+  has an error, and a comparison or tracker asks once more. Page summaries,
+  titles, plans, search queries and deck texts of a research run use their
+  fallback, and its concepts section is left out.
 - **Tool-surface fitting.** The model-facing tool definitions are fitted to what
   the provider accepts once per step, after the pre-send compaction has settled
   the history that step sends: MCP bridge and plugin definitions (`mcp_*`,
@@ -1801,14 +1859,14 @@ provider entry (`thinking`, `env`, `models`) still merges.
   },
   // OpenCode-derived summarisation compaction (recommended).
   // Compaction triggers when estimated request tokens exceed the configured
-  // percentage of the model's context window. `threshold: 0.7` means the
-  // summarisation runs once usage crosses 70 % of the available context,
+  // percentage of the model's context window. `threshold: 0.4` means the
+  // summarisation runs once usage crosses 40 % of the available context,
   // regardless of the model's absolute context size. When `threshold` is
   // null, the fraction-based fallback `context_window - max(output_tokens,
   // buffer)` is used instead.
   "compaction": {
     "auto": true,
-    "threshold": 0.7,
+    "threshold": 0.4,
     "buffer": 0.10,
     "keep": { "tokens": 0.20 }
   },
@@ -1985,12 +2043,12 @@ and summary output-token values).
     // overflow compaction runs on provider context-overflow errors (FR-008).
     "auto": true,
     // Fraction of the model's context window at which automatic pre-send
-    // compaction triggers (0.0–1.0). Default: 0.7 (70 %). This is the
-    // recommended, model-independent trigger: 70 % of a 32k window is 22.4k
-    // tokens, while 70 % of a 200k window is 140k tokens. The value is used
+    // compaction triggers (0.0–1.0). Default: 0.4 (40 %), the
+    // same share for every model: 80k tokens of a 200k window, and 400k tokens
+    // of a 1M window. The value is used
     // exactly as written - 0.5 means 50 %. The 70 % floor applies only to the
     // buffer-based fallback used when `threshold` is null.
-    "threshold": 0.7,
+    "threshold": 0.4,
     // Response/safety buffer as a fraction of the model's context window.
     // Only used when `threshold` is null. Compaction then triggers when
     // estimated request tokens exceed context_window - max(output_tokens,
@@ -2018,7 +2076,7 @@ and summary output-token values).
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `auto` | bool | `true` | Enable automatic pre-send compaction (FR-008) |
-| `threshold` | f64 | `0.7` | Fraction of context window that triggers compaction; model-independent, and used exactly as written (so `0.5` means 50 %) |
+| `threshold` | f64 | `0.4` | Fraction of context window that triggers compaction; model-independent, and used exactly as written (so `0.5` means 50 %) |
 | `buffer` | f64 | `0.10` | Fallback response/safety buffer as a fraction of the context window when `threshold` is null (FR-011) |
 | `keep.tokens` | f64 | `0.20` | Fraction of context window reserved for recent turns preserved verbatim (FR-011) |
 | `model` | object | none | Optional fast/cheap model override for the summarisation call (`/compact` and `compact_session` only); the session's primary model is used when unset. The pre-send auto-compaction path always uses the session's primary model and publishes an `AgentNotice` when an override is configured |
@@ -2050,6 +2108,32 @@ An explicit `threshold` is the trigger point and is honoured exactly. When
 70 % of the model's context window, so automatic pre-send compaction never fires
 on routine prompts that fill less than 70 % of the available context. Emergency
 overflow compaction is not subject to this floor.
+
+A compaction makes only the conversation shorter. The system prompt and the
+tool definitions, about 52,000 tokens with the built-in tools, go out with every
+request. So a compaction cannot help when they, or the request that the last
+compaction left, leave less than 5 % of the window free under the limit, or when
+the summary was cut off. The next automatic one then waits until the request has
+grown by 20 % of the window, but at most up to the limit that applies when
+`threshold` is null, unless the request is over that one too; after a cut off
+summary it waits at most up to 98 % of the window. The kept tail, measured as it
+is sent, takes at most half of the room that the limit leaves beside the system
+prompt and the tool definitions, leaves 5 % of the window and the length of the
+summary free, and is never more than `keep.tokens`. The last message is always kept
+in full, even when it does not fit. Where the system prompt and
+the tool definitions alone make the next compaction wait, the limit for a null
+`threshold` takes the place of the limit here.
+
+This applies to an explicit `threshold` as well. With the built-in tools, a
+window of 128,000 tokens is over the default limit from the start. `/compact` and
+the compactions after an overflow or a reply that filled the window do not wait.
+Both checks ask `SessionState::holds_compaction`: the one before a prompt is sent
+(`App::should_auto_compact_before_send`) and the one before each request of a
+turn. The size that a compaction left is the provider's count of the first
+request after it, without what was added since. That first request is never
+compacted; a later one of the same turn can be, when tool results filled the
+window again. In a session that has sent no request since the start, `/compact`
+measures the system prompt and the tools of the default agent.
 
 The model's context window is resolved by
 `SessionProcessor::resolve_context_window` from the provider registry's static
@@ -2091,16 +2175,27 @@ compacted history instead of compacting the whole history again. A storage
 failure leaves the stored history unchanged and is published as an
 `AgentNotice`; `/compact` returns it as an error.
 
+A summary that reached its own length limit is asked for once more with four
+times the limit, but no more than the model and the window allow. A summary that
+is still cut off, or was for another reason, fails the compaction, because it
+would replace the history for good: the stored history stays, and the `AgentNotice` names `compaction.summary_tokens`
+where the length of the summary was the limit. The turn goes on without another
+try, and so do the next ones until the request has grown as described above. A
+prompt that waited for the compaction goes back into the input once. After any
+other failure the next turn tries again.
+
 The compaction summary output length defaults to `1500` tokens (configurable
-via `compaction.summary_tokens`) and tool outputs are truncated to `2000`
-characters (`compaction.tool_output_max_chars`) before being serialised into
+via `compaction.summary_tokens`), a limit that the summary prompt names. Tool
+outputs are truncated to `2000` characters (`compaction.tool_output_max_chars`) before being serialised into
 the summarisation prompt. The prompt itself is capped adaptively at
 `min(60,000 chars, context_window * 4 / 2)` so small local models are not
-swamped. The summarisation stream has a hard 180-second overall cap plus a
+swamped. Each summarisation stream has a hard 180-second overall cap plus a
 60-second per-chunk stall timeout, and progress is reported every 10 seconds
 with the elapsed time and character count received so far. When
 `compaction.model` is set, the `/compact` path builds a dedicated client for
-the override model instead of reusing the session's primary model. The
+the override model instead of reusing the session's primary model. The latest
+messages that are kept still take their share of the window of the primary model,
+which gets them. The
 pre-send auto-compaction path always uses the session's primary model and
 publishes an `AgentNotice` when an override is configured.
 
@@ -2579,6 +2674,7 @@ key press that runs it, if any). The actions and their default keys
 (`Ctrl+N` | `Cmd+N`), `teammate.next` (`Alt+Down` | `Cmd+Alt+Down`),
 `teammate.prev` (`Alt+Up` | `Cmd+Alt+Up`), `app.quit` (`Ctrl+D` | `Cmd+Q`),
 `view.transcript` (`Alt+1` | `Cmd+1`), `view.workflow` (`Alt+2` | `Cmd+2`),
+`view.session_map` (no default chord),
 `palette.show` (`Ctrl+P` | `Cmd+P`), `model.cycle_recent` (`F2`),
 `picker.model`, `picker.agent`, `picker.session`, `session.undo`,
 `session.redo`, `prompt.editor` and `help.shortcuts` (no default chord; all
@@ -2819,10 +2915,10 @@ one, cancelling a running agent.
 
 ### 6.1 GUI Layout
 
-The GUI is a set of dockable panes (Transcript, Workflow, Prompt, Sessions, Log,
-Tasks, Memory, Context, Auto-fix, Queue, Diff): drag a tab to move or
+The GUI is a set of dockable panes (Transcript, Workflow, Session map, Prompt, Sessions,
+Log, Tasks, Memory, Context, Auto-fix, Queue, Diff): drag a tab to move or
 float a pane; the layout persists. Closing a floating pane window docks what is in it
-where it was (`dock::dock_floating`). Seven of them can have a window of their own
+where it was (`dock::dock_floating`). Eight of them can have a window of their own
 (6.1d), and so can a session (6.1e) and a workflow (6.1f). The panels below are
 those panes and the modal dialogs:
 
@@ -2867,7 +2963,7 @@ to the session that owns them (its own id, a sub-agent's parent, or a
 teammate's lead); work for a background session runs the normal handlers
 with that session swapped into focus, so background sessions keep running
 and their permission requests queue on them rather than opening a dialog.
-The swap (`App::enter_background`/`leave_background`) points `cwd_path` at
+The swap (`App::swap_in`/`swap_out`) points `cwd_path` at
 the parked session's directory while its handlers run, and restores the
 focused view's status line and expiry timer, `/` and `@` menus and Teams
 popup afterwards, so parked work never changes what the user is looking at.
@@ -3423,7 +3519,8 @@ delivering then would put the previous request's CI failure, reviewer text and
 branch into a turn about the new one; an unreadable binding counts as "not this
 one", for the same reason an unreadable Auto-fix state counts as off. The
 GUI sends the prompt to the session as a user message, or queues it when
-the session is busy; the queue obeys the same capacity as a typed submission
+the session is busy or its `/spec impl` run is paused (see 16.4); the queue
+obeys the same capacity as a typed submission
 (`inputqueue` FR-004/FR-015), so an unresponsive session does not collect
 wake-ups without bound, and a wake-up dropped for want of room is named in
 the Auto-fix status line rather than discarded silently. A session that is not
@@ -3544,14 +3641,14 @@ reason it failed (FR-014).
 
 ### 6.1d Tabs in windows of their own
 
-`Diff`, `Sessions`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory`
+`Session map`, `Diff`, `Sessions`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory`
 (`PaneId::can_tear_off`) can each be shown in a window of the desktop, one window per tab.
-`Prompt` and `Queue` cannot. The left column that holds these tabs, except `Diff`, stays in
-the main window: it cannot be moved or floated, and one that an older version saved as
-floating is docked when the layout is loaded. `Transcript` and `Workflow` never leave the main window: they open a window
-for what they show, the selected session (6.1e) or the open workflow (6.1f). The window of a
-tab shows what the tab would show, so it follows the session selected in the main window,
-and its title is the tab's title.
+`Prompt` and `Queue` cannot. The left column that holds these tabs, except `Session map` and
+`Diff`, stays in the main window: it cannot be moved or floated, and one that an older
+version saved as floating is docked when the layout is loaded. `Transcript` and `Workflow`
+never leave the main window: they open a window for what they show, the selected session
+(6.1e) or the open workflow (6.1f). The window of a tab shows what the tab would show, so it
+follows the session selected in the main window, and its title is the tab's title.
 
 **Opening** (`Shell::tear_off`):
 
@@ -3562,9 +3659,8 @@ and its title is the tab's title.
 - `Move to own window` in the tab's right-click menu. For the tabs of the left
   column it is the only entry (`dock_tabs`).
 - `Move <tab> to Own Window` in the command palette (`window.diff`, `window.sessions`,
-  `window.context`,
-  `window.autofix`, `window.log`, `window.tasks`, `window.memory`; no
-  default keys). `Diff` needs an open diff.
+  `window.context`, `window.autofix`, `window.log`, `window.tasks`, `window.memory`,
+  `window.session_map`; no default keys). `Diff` needs an open diff.
 
 The window opens where the tab was let go, or beside the main window. On Wayland the
 desktop chooses the place.
@@ -3714,14 +3810,16 @@ status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`
   Nothing happens under a dialog, a right-click menu or the menu of the queue, or in the
   main window while its session has a window. The `/`, `@` and `+` menus do not stop it.
 - **Drawing.** A session's window asks for no frame while nothing changes in it, except for
-  its blinking cursor while it has the keyboard. But each frame of the main window, and each
-  pass of its `logic` without one, redraws every session's window (`wake_panel_windows`),
-  whether something has changed there or not. An idle app has such frames too: twice a second
-  while the cursor blinks in the main window, every 20 seconds while the session list is
-  shown (its look for pull requests), and every 3 seconds while the Workflow tab or a
-  workflow window shows a run (`App::next_periodic_due`). Each window draws its transcript
-  from its own cache, so that only a streamed reply is rendered again, as a whole.
-  `benches/bench_session_windows.rs` measures it.
+  its cursor, which blinks until 10 seconds after the last input there. But each frame of
+  the main window, and each pass of its `logic` without one, redraws every session's window
+  (`wake_panel_windows`), whether something has changed there or not. An idle app has such
+  frames too: twice a second while the cursor blinks in the main window (`text_cursor`
+  stops it 10 seconds after the last key, text or click there; it then stays visible),
+  every 20 seconds while the session list is shown (its look for pull requests), and every
+  3 seconds while the Workflow tab or a workflow window shows a run
+  (`App::next_periodic_due`). Each window draws its transcript from its own cache, so that
+  only a streamed reply is rendered again, as a whole. `benches/bench_session_windows.rs`
+  measures it.
 - **Not included.** The windows are not opened again after a restart; the sessions are. A
   window cannot be dragged back into the main one, and the terminal frontend has none.
 
@@ -3810,6 +3908,109 @@ Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 3.
   main window also when another window has the file, because that is known only once the
   file was looked up. The terminal frontend has no such windows.
 
+### 6.1g Session map
+
+The `Session map` tab shows all active sessions, their agents, pull requests, loops and
+spec runs as one picture, says what waits for the person, and goes there. Design:
+`docs/superpowers/specs/2026-12-26-session-map-design.md`. The state is
+`codemason_app_core::session_map`, the pane `panels/session_map.rs`.
+
+- **The tab.** Beside `Workflow`; it can be moved but not closed, and a saved layout gets it
+  once. `view.session_map` brings it to the front and `window.session_map` gives it a
+  window (6.1d); neither has a default key. Its title is `Session map`, or
+  `Session map (N waiting)`, and stays current while the map is hidden or paused
+  (`App::count_changed_waits`).
+- **Cards.** One box for each project, in the order of the sidebar, or `No project`. A
+  session has its title, branch and state: `working`, `working in a loop`, `working on a
+  spec`, `needs you: ...`, `waits for Auto-fix on #N`, `finished, unread`, `failed` or
+  `idle`. Below it are its agents and teammates, of the finished ones the 3 newest. To the
+  right are its open requests: `Auto-fix paused`, `conflict with its base`, `checks failed`,
+  `checks running`, `ready to merge`, `open` or `state unavailable`. `checks running` and
+  `ready to merge` are known only for a request that Auto-fix watches; any other without a
+  problem is `open`.
+- **Workflow steps.** A step that is an agent has its card below the session where the
+  permission requests of its run are answered: where the run was last started or continued
+  in this process, or, while that session is not open, where it was started first. For a run
+  started in a window (6.1f), that is the session the window was torn off from. A command
+  step has no card: that session is `working` while the command runs, and `needs you` when it
+  asks for permission.
+- **Workflow approvals.** A run that waits for an approval waits on the map, once, however
+  many of its steps wait. It has no card; that of its session says `needs you: approval` (or
+  `2 approvals` for two runs), or `working, needs you: approval`, with how long the longest of
+  them has waited, and has the button `Open workflow`. After a failed turn it says `failed,
+  needs you: approval`. Where such words have no room, the card draws fewer
+  (`words::short_state`), such as `needs: permission, approval`. The runs are read from storage
+  (`Storage::waiting_workflow_runs`): when a run of this process reports something, with each
+  update of the map and with each refresh of the sidebar. So a run from before the start
+  waits too, and one of another process, such as `codemason workflow run`. A decision made
+  in another process shows with the next update; while the map is hidden or paused, the
+  number in the title follows it with the next refresh of the sidebar. A run whose session
+  has no card, because it is archived, its project is hidden or there is none, is counted
+  and is reached with `Go to next waiting (N)`.
+- **Jobs.** The session of a job that was made in the app (19F.6, `/scheduled`) has a card. It is
+  `working` while this process runs the job, also when the session is not open; that can
+  take an update or two to appear (`App::poll_active_tasks_reconcile`). Runs of jobs from
+  the config file are not shown.
+- **Lines.** `opened` (session to request), session to agent, `forked from` (dashed) and
+  `waits for`: a request waits for another open one of the same repository when its target
+  is the branch the other comes from, unless that is the default branch. A fork
+  made by an older version has no line.
+- **Colours and motion.** Blue is work going on, yellow waits for the person, cyan is
+  Auto-fix, red is a failure, green is ready to merge, purple is done and grey is at rest;
+  an icon and words always say the same. Dots run along the lines of work in progress, the
+  icons of work turn, and the cards of sessions that wait pulse. There are at most 30
+  frames a second. While nothing moves the map asks for one frame at each update, which the
+  shell's housekeeping follows with another, and for none while it is hidden or paused. The
+  cursor of the prompt draws the window, and the map in it, twice a second while it blinks,
+  which is until 10 seconds after the last input.
+- **Filters.** `Working`, `Needs you`, `Waiting for Auto-fix`, `Open PR` and `Idle`, each
+  with its number. All but `Idle` are on at first. `finished, unread` is in the `Idle`
+  group, so such a session is hidden at first, unless it has an open request (`Open PR`). One
+  whose last turn failed is always shown, also while it waits for something
+  (`MapSession::turn_failed`). The filters and `Pause` are not kept after a restart, only the
+  rate of the updates is.
+- **Updates.** `Update every` 1, 2 (default), 5, 10 or 30 s, kept as the setting
+  `session_map_update_secs`. Requests keep the schedule of the forge refresh. `Pause` stops
+  the reading and the motion until `Resume`; `Fit` shows the whole map. An update never
+  moves the view. Drawing reads no file and no database; only an update does.
+- **Loops and spec runs.** A running `/loop` has a card with its goal, what ends it
+  (`Done when <command> passes`, or the agent says so), steps, tokens and limits. A
+  `/spec impl` run has one with its present task, `N of M tasks done` and the next task; a
+  paused one says so and counts as waiting. The tooltip has the rest.
+- **Completion cards.** When a run ends, its card says how (`Loop finished: goal reached`,
+  `Spec stopped: <name>`, ...) and counts as waiting until `Acknowledged` is pressed, or a
+  new run of its kind starts in that session. It is stored (`session_run_ends`, schema 32),
+  so it is there after a restart. A run that still goes on when codemason is closed leaves
+  no card. Deleting a session removes its completion cards, and archiving it hides them.
+  `Check coverage`, on an ended spec run, shows the report of `/spec coverage` over the map;
+  no agent runs and nothing is written to the session.
+- **Events.** What Auto-fix, loops and spec runs report is marked on the map for 5 seconds
+  when it happens and listed under `Events`: the last 50 since the start. A press on a line
+  goes to its session.
+- **Going there.** `Answer` is on a session or agent that asks for a permission, an answer
+  or a plan, `Open session` on a request with a paused Auto-fix and on a paused spec run,
+  `Open workflow` on a session with a run that waits for an approval; with several runs, it
+  goes to the one that has waited longest.
+  `Go to next waiting (N)` goes through all that waits, the longest wait first. A press on
+  a session or an agent goes there too, and one on a request opens it in the browser. A
+  session with a window of its own is shown there and the main window stays as it is; any
+  other is selected in the main window, with its transcript in front. For an agent it is
+  the session in which its question can be answered. While a dialog waits for an answer,
+  only its window comes to the front. A jump answers, approves, resumes and acknowledges
+  nothing.
+- **Going to a run** (`Shell::reveal_run`). A workflow window that has the run open comes to
+  the front with its `Run` side. Without one, the main window shows the run in the
+  `Workflow` tab, and selects the session of the run first, because the tab works in the
+  folder of the selected session. A session with a window of its own is not selected; if
+  the session that is selected then has another folder, the tab can only view the run, and
+  the approval is given with `/workflow approve` in the window of the session. A run
+  without a session can also only be viewed from another folder. The keyboard is on the list
+  of steps, not on `Approve`.
+- **Older versions.** `gui-layout.json` names the new pane. A version without the map
+  cannot read that layout and starts with the default one.
+- **Not included.** What sessions and jobs of another codemason process do: these are shown
+  as idle. Only a workflow run of it that waits for an approval is counted, as above.
+
 ### 6.2 Slash Commands
 
 | Command | Description |
@@ -3864,7 +4065,7 @@ Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 3.
 | `/scheduled [list]\|add\|remove\|enable\|disable\|detail\|run\|log\|help` | Manage the scheduled jobs of the app and run those of the user config (spec `openhands` FR-013, FR-014, FR-018). CLI parity via `cdmn scheduled` for `list`, `run` and `log`. See sections 16A and 19F |
 | `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|view [run]\|edit [name]\|new <name>\|help` | Saved multi-agent workflows: write, start, watch, approve, cancel and resume them. `/workflow cancel`, `view`, `edit` and `new` also run while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`, except `view`, `edit` and `new`. See section 19H |
 | `/i18n on\|off\|status\|list\|<locale>\|help` | UI internationalisation: enable translation, set the locale, list installed catalogs (spec `openhands` FR-027) |
-| `/queue list\|clear\|next\|help` | Inspect the message input queue (messages and slash commands submitted while the agent executes; spec `inputqueue` FR-013/FR-017 amendment) |
+| `/queue list\|clear\|next\|help` | Inspect the message input queue (messages and slash commands submitted while the agent executes; spec `inputqueue` FR-013/FR-017 amendment). An entry that starts a turn holds back the ones behind it until that turn has ended, `/plan` and both turns of `/spec add` included |
 | `/toolchain list [lang] [--json]` | Language toolchain report |
 | `/blueprints help\|list` | List installed team blueprints |
 | `/skill help\|list\|<name> [args]` | Load or inspect skill packs: list them, or load and invoke `<name>` |
@@ -4144,12 +4345,15 @@ server **refuses to start** rather than serve the surface unauthenticated
 `POST /v1/chat/completions` bridges the last user message to one
 `SessionProcessor` turn and answers in the OpenAI dialect:
 
-- `stream:false` returns one `chat.completion` JSON object (FR-011).
+- `stream:false` returns one `chat.completion` JSON object (FR-011). Its
+  `finish_reason` is `stop`, or `length` / `content_filter` for a reply that was
+  cut off.
 - `stream:true` returns a `text/event-stream` of `chat.completion.chunk` events -
   an opening `delta.role = "assistant"` chunk, one chunk per assistant
   `TextDelta`, and a terminal chunk carrying the mapped `finish_reason`
   (`stop` / `length` / `tool_calls` / `content_filter`) - terminated by a
-  `data: [DONE]` sentinel (FR-012).
+  `data: [DONE]` sentinel (FR-012). It names a cut off reply as `stream:false`
+  does, also for an ACP agent, whose `MessageEnd` does not say so.
 
 Both paths run every tool call through the same permission layer as a native
 request (`auto_approve` is never forced); a tool needing confirmation raises the
@@ -4536,7 +4740,7 @@ graph LR
 | `/spec plan <name> <tech-context>` | Generate or regenerate PLAN.md from existing SPEC.md using technology context as guidance, with phased milestones and `[P]` markers (10.8d), plus `research.md` and `quickstart.md` |
 | `/spec tasks <name>` | Generate TASKS.md (ordered task list from PLAN.md, plus a per-phase checklist when PLAN.md has milestones) and, unless `/spec plan` wrote one, quickstart.md (validation scenarios from SPEC.md) |
 | `/spec update <specname>` | Re-read `SPEC.md` and regenerate `PLAN.md` + `TESTPLAN.md` (preserves unchanged task IDs) |
-| `/spec add <id> <requirement>` | Add an incremental requirement to an existing spec |
+| `/spec add <id> <requirement>` | Add an incremental requirement to an existing spec; when that turn ends well, a second one writes `PLAN.md` and `TESTPLAN.md` anew, before anything queued. Stop ends either |
 | `/spec feedback <spec-id> <note>` | Append a production feedback note to `FEEDBACK.md` |
 | `/spec analyze <spec-id> [--deep]` | Read-only check that `SPEC.md`, `PLAN.md` and `TASKS.md` agree, ranked critical to low (10.8a) |
 | `/spec converge <spec-id>` | Have the agent check every requirement against the code; unmet ones become `Converge:` tasks in PLAN.md, and the verdict is logged in `CONVERGENCE.md` (10.8c) |
@@ -4689,6 +4893,24 @@ implementation (`codemason_specs::converge`).
   and `wait_agents`. The driver derives the group from its runner snapshot:
   when the turn ends it stops on any blocked group task, auto-completes the
   rest and advances past the group. Without the flag every group is one task.
+  A turn that failed (`Event::TurnFailed` before its `MessageEnd`) or was
+  stopped changes no task: the run is paused at the group. The next good turn can
+  be about anything, so it completes no task (`SpecPause`): the run then sends the
+  prompt of the group again, and only that turn completes it. If the agent has
+  marked every task of the group as completed by then, the run advances; if one is
+  blocked, it stops. A turn that was cut off or whose reply was blocked pauses the
+  run in the same way: its `MessageEnd` has the reason `Length`,
+  `ContextWindow`, `Truncation` or `ContentFilter`, or
+  `Event::TurnCutOff` came before it (a local turn at its step limit, an ACP
+  `max_tokens`, `max_turn_requests` or `refusal`). The session has not failed
+  by that. For a turn that was cut off, and for a failed one that reports its end
+  with a `MessageEnd`, the transcript names the tasks that are still open and one
+  cause (`report_paused_spec_impl`). An ordinary error of the model, such as an
+  API error or a broken stream, gives only an `AgentError` and no `MessageEnd`:
+  the transcript then shows the error without that line, and the run is paused
+  all the same. A task that the agent marked before the cut keeps its status; if
+  it is marked `blocked`, the transcript says that the run stops there after the
+  next prompt.
 - **Plan artifacts.** The plan prompt also asks for `research.md` (Decision,
   Alternatives considered, Rationale per decision) and a runnable
   `quickstart.md`. `/spec tasks` keeps a quickstart without its own footer
@@ -6359,7 +6581,21 @@ Autopilot ends when:
 
 - The agent calls `agent_complete(summary)`.
 - A safety limit is reached.
+- A reply was cut off because the model's context window is full.
 - The user sends `/autopilot off` or `Esc`.
+
+While a `/spec impl` run of the session is paused (its last turn failed, was
+stopped or was cut off, or its reply was blocked), autopilot sends no
+continuation, and one that was pending is dropped. It stays on, and its time
+limit still counts. After the next good turn, from a prompt that the user typed or
+queued, the run sends its open task again, and autopilot goes on with it.
+
+The wake-ups of Auto-fix wait too: while the run is paused they are queued, and
+one that was queued before the pause stays in its place
+(`SessionView::next_queued`). The user's own entries go past them, also with `Next` and
+`/queue next`. If the turn that continues the run fails or is cut off, they go
+on waiting. Once the run goes on, the queue is sent at the end of a turn as
+usual. If the run ends in the pause, the next housekeeping pass sends them.
 
 ### 16.4.1 `new_agent` parameter contract
 
@@ -6380,7 +6616,7 @@ file BEFORE `agent_complete`; an `agent_complete` whose promised file was
 never written is a failed run. Every completed sub-agent run (detached or
 not) also persists its FULL output to `log/subagents/<task-id>.md`, and the
 `SubagentComplete` event carries the real loop `finish_reason`
-(`stop`/`truncation`/`length`/`cancelled`/`error`) recorded by the session
+(`stop`/`truncation`/`length`/`context_window`/`content_filter`/`cancelled`/`error`) recorded by the session
 loop so a provider-side cut is reported as truncation, not a healthy finish.
 A provider that reports a **tool-use finish with no parsed tool call** is
 treated the same way (spec `uniformtools` FR-022): the step is reclassified as
@@ -7876,7 +8112,9 @@ that mirrors the remote stream onto the local bus lives in
   `tool_call_start`/`tool_call_end`, `tool_result`, `agent_notice`,
   `permission_requested`, and `question_requested` render exactly like a local turn
   (FR-021). The assistant placeholder is persisted and updated with the mirrored
-  text, so a remote turn is resumable like any other.
+  text, so a remote turn is resumable like any other. A `turn_failed` frame marks
+  the local turn as failed too, and a `turn_cut_off` frame as cut off, also when
+  this version does not know its `cause`: that counts as `reply_length`.
 - **Auth and descriptor (FR-004, FR-030).** A `remote` descriptor carries `url`
   (base URL) and `api_key`; the key is sent as a bearer token on every request and
   is redacted from diagnostics. `Config::effective_backend_config()` resolves both
@@ -8045,7 +8283,7 @@ so the user sees the reasoning.
   an analyzer `deny` is a hard denial reported to the model, an analyzer `allow` can
   satisfy a bare `Ask` (no explicit policy rule) but never overrides an explicit
   policy `Deny` or a forced destructive-action checkpoint, and an analyzer `ask` -
-  or any failure (missing model, provider error, unparseable output, timeout) -
+  or any failure (missing model, provider error, unparseable output, an `allow` that was cut off, timeout) -
   degrades to the normal interactive prompt via `SecurityVerdict::fail_safe`, so a
   broken analyzer can never silently broaden access.
 - **Model (FR-006).** `security_analyzer.model` routes the analyzer to a
@@ -8145,6 +8383,8 @@ Failure handling is first-class (FR-036): a non-zero exit, a malformed stdout
 frame, a JSON-RPC error reply, or a silent subprocess that outlives its turn
 budget all fail the turn - the relay never blocks indefinitely. Configuration is
 the `acp.agents` registry plus an optional `acp.default_agent`.
+A turn that the user stops is not a failure (`AcpError::is_cancelled`): it ends as
+`cancelled` with no error, as a local or a remote turn does.
 
 ### 19E.2 ACP server on stdio (T-008; FR-022, FR-028)
 

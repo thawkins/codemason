@@ -659,6 +659,21 @@ fn view(step: &ProviderSetupStep, app: &App) -> StepView {
     }
 }
 
+/// Whether the step that any key closes is in front, and gets the keys.
+///
+/// # Arguments
+///
+/// * `app` - the App whose dialog state is read.
+///
+/// # Returns
+///
+/// `true` for the step that says what was configured.
+#[must_use]
+pub(crate) fn closes_on_any_key(app: &App) -> bool {
+    matches!(app.provider_setup, Some(ProviderSetupStep::Done { .. }))
+        && super::active(app) == Some(super::ActiveDialog::Provider)
+}
+
 /// Move the highlight of a list step to `index`, as its Up and Down keys do.
 fn set_selected(app: &mut App, index: usize) {
     match app.provider_setup.as_mut() {

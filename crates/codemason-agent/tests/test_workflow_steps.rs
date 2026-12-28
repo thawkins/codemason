@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use codemason_agent::Config;
 use codemason_agent::event::{Event, EventBus};
-use codemason_agent::llm::ChatRequest;
+use codemason_agent::llm::{ChatRequest, LlmFinishReason};
 use codemason_agent::permission::{PermissionAction, PermissionChecker, PermissionDecision};
 use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::SessionManager;
@@ -301,6 +301,17 @@ async fn cut_off_reply_is_failed() {
 
     assert_eq!(result.exit, Exit::Failed);
     assert!(result.reason.unwrap().contains("cut off"));
+}
+
+#[tokio::test]
+async fn a_reply_cut_off_by_a_full_window_is_failed() {
+    let cut = ScriptedReply::Ends("Partial.", LlmFinishReason::ContextWindow);
+    let f = Setup::replies(vec![cut]).build(PromptMode::Never);
+
+    let result = run_agent(&f.env, &role(), "Build it", None, |_| {}).await;
+
+    assert_eq!(result.exit, Exit::Failed);
+    assert!(result.reason.unwrap().contains("cut off (context_window)"));
 }
 
 #[tokio::test]

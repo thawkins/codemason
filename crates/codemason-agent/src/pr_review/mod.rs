@@ -481,6 +481,12 @@ impl PrReviewer {
         worktree.remove_now();
 
         let answer_text = match response {
+            // It may still parse, but it can lack findings.
+            Ok(result) if result.entry.report_status == crate::task::ReportStatus::Truncated => {
+                return Err(
+                    claim_guard.fail("the answer of the reviewing agent was cut off".to_string())
+                );
+            }
             Ok(result) if result.entry.status == crate::task::TaskStatus::Completed => {
                 result.response
             }

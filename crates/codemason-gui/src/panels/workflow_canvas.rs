@@ -662,7 +662,7 @@ fn pan_by(response: &Response) -> Vec2 {
 
 /// Tell assistive technology where a control of the scene is: egui leaves the
 /// zoom and pan out, and it would look for the control elsewhere.
-fn place_node(ui: &egui::Ui, response: &Response, to_window: TSTransform) {
+pub(super) fn place_node(ui: &egui::Ui, response: &Response, to_window: TSTransform) {
     ui.ctx().accesskit_node_builder(response.id, |node| {
         let zoom = f64::from(to_window.scaling);
         node.set_transform(Affine::new([
@@ -1043,30 +1043,37 @@ fn take_repeats(ctx: &egui::Context) {
 impl View {
     /// Move the view so that `card` is in it. Returns whether it moved.
     fn reveal(&mut self, card: Rect) -> bool {
-        let card = card.expand(MARGIN);
-        if self.scene.contains_rect(card.shrink(MARGIN)) {
-            return false;
-        }
-        // The near edge wins when the card is larger than the view.
-        let shift = |view: Rangef, card: Rangef| {
-            if card.min < view.min || card.span() > view.span() {
-                card.min - view.min
-            } else {
-                (card.max - view.max).max(0.0)
-            }
-        };
-        self.scene = self.scene.translate(Vec2::new(
-            shift(self.scene.x_range(), card.x_range()),
-            shift(self.scene.y_range(), card.y_range()),
-        ));
-        self.fitted = false;
-        true
+        let is_moved = reveal(&mut self.scene, card);
+        self.fitted &= !is_moved;
+        is_moved
     }
+}
+
+/// Move `scene`, the part of a canvas that is shown, so that `card` is in it.
+/// Returns whether it moved.
+pub(super) fn reveal(scene: &mut Rect, card: Rect) -> bool {
+    if scene.contains_rect(card) {
+        return false;
+    }
+    let card = card.expand(MARGIN);
+    // The near edge wins when the card is larger than the view.
+    let shift = |view: Rangef, card: Rangef| {
+        if card.min < view.min || card.span() > view.span() {
+            card.min - view.min
+        } else {
+            (card.max - view.max).max(0.0)
+        }
+    };
+    *scene = scene.translate(Vec2::new(
+        shift(scene.x_range(), card.x_range()),
+        shift(scene.y_range(), card.y_range()),
+    ));
+    true
 }
 
 /// Draw the head of an arrow at `tip`, in the colour of `line` and larger for a
 /// wide one. `back` is the direction it comes from.
-fn draw_arrow(ui: &egui::Ui, tip: Pos2, back: Vec2, line: Stroke) {
+pub(super) fn draw_arrow(ui: &egui::Ui, tip: Pos2, back: Vec2, line: Stroke) {
     let size = ARROW * (line.width / LINE).sqrt();
     let base = tip + back * size.x;
     let side = back.rot90() * size.y;

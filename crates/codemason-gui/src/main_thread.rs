@@ -17,7 +17,7 @@
 //! Dependencies: `std::sync::mpsc` for the handoff, a `tokio` oneshot for the
 //! result, and `eframe` for the window.
 
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use codemason_agent::event::Event;
 use codemason_app_core::app::App;
@@ -27,6 +27,7 @@ use tokio::sync::oneshot;
 
 use craft_window::restore::{Monitor, MonitorKey};
 
+use crate::display_loss::{self, Launch, Watch};
 use crate::platform::window::{self, WindowGeometry};
 use crate::{GuiLaunchError, SharedShell, Shell, bridge, dock, keys, signal};
 
@@ -83,7 +84,7 @@ impl std::fmt::Debug for GuiLaunch {
 }
 
 /// A launch plus the channel its window result goes back on.
-type LaunchRequest = (GuiLaunch, oneshot::Sender<Result<(), GuiLaunchError>>);
+pub(crate) type LaunchRequest = (GuiLaunch, oneshot::Sender<Result<(), GuiLaunchError>>);
 
 /// Sending side of the handoff, held by the runtime thread.
 #[derive(Debug, Clone)]
@@ -123,7 +124,9 @@ impl GuiLauncher {
     /// # Errors
     ///
     /// Returns [`GuiLaunchError::Backend`] when the main-thread host is gone
-    /// or dropped the request, or the error the window itself reported.
+    /// or dropped the request, or the error the window itself reported. After
+    /// [`GuiLaunchError::DisplayLost`] the main thread only waits until every launcher
+    /// is dropped, and then ends the process.
     pub async fn launch(&self, launch: GuiLaunch) -> Result<(), GuiLaunchError> {
         let (done_tx, done_rx) = oneshot::channel();
         self.tx
@@ -143,7 +146,29 @@ impl MainThreadHost {
     /// arrives (a non-GUI run) it simply waits for the program thread's
     /// launcher to drop.
     pub fn serve(self) {
-        self.serve_with(run_window);
+        self.serve_watched(run_window);
+    }
+
+    /// Like [`Self::serve`], with `run` in place of the eframe window, which can be told
+    /// to stand guard over the display.
+    ///
+    /// # Arguments
+    ///
+    /// * `run` - shows one launch and returns its result.
+    #[doc(hidden)]
+    pub fn serve_watched(
+        self,
+        mut run: impl FnMut(GuiLaunch, &Watch, &Launch) -> Result<(), GuiLaunchError>,
+    ) {
+        let host = Arc::new(Mutex::new(self.rx));
+        loop {
+            let request = host.lock().unwrap_or_else(PoisonError::into_inner).recv();
+            let Ok((launch, done)) = request else { break };
+            let channel = Launch::new(done, Arc::clone(&host));
+            let watch = Watch::new();
+            let result = run(launch, &watch, &channel);
+            channel.finish(result.map_err(|err| watch.explain(err)));
+        }
     }
 
     /// Like [`Self::serve`], with `run` in place of the eframe window.
@@ -159,8 +184,9 @@ impl MainThreadHost {
     }
 }
 
-/// Show `launch` in an eframe window until the window closes.
-fn run_window(launch: GuiLaunch) -> Result<(), GuiLaunchError> {
+/// Show `launch` in an eframe window until the window closes. When the display is lost
+/// before, `channel` gets the result and this may not return ([`display_loss`]).
+fn run_window(launch: GuiLaunch, watch: &Watch, channel: &Launch) -> Result<(), GuiLaunchError> {
     let GuiLaunch {
         app,
         events,
@@ -196,6 +222,7 @@ fn run_window(launch: GuiLaunch) -> Result<(), GuiLaunchError> {
         APP_NAME,
         native_options,
         Box::new(|cc| {
+            let _app = display_loss::app_code();
             // A GPU device error (a swapchain acquire that ran out of
             // memory) must drop the frame, not panic: without this
             // handler wgpu's default one takes the whole window down.
@@ -286,7 +313,9 @@ fn run_window(launch: GuiLaunch) -> Result<(), GuiLaunchError> {
             shell = shell
                 .with_keymap(keymap)
                 .with_leader_bindings(leader_bindings);
-            Ok(Box::new(SharedShell::new(shell)))
+            let shell = SharedShell::new(shell);
+            watch.arm(shell.downgrade(), channel.clone(), is_x11(cc));
+            Ok(Box::new(shell))
         }),
     );
     drop(host_context);
@@ -297,4 +326,15 @@ fn run_window(launch: GuiLaunch) -> Result<(), GuiLaunchError> {
         task.abort();
     }
     result.map_err(|e| GuiLaunchError::Backend(e.to_string()))
+}
+
+/// Whether the window that `cc` creates is one of an X server.
+fn is_x11(cc: &eframe::CreationContext<'_>) -> bool {
+    use eframe::wgpu::rwh::{HasDisplayHandle, RawDisplayHandle};
+    cc.display_handle().is_ok_and(|display| {
+        matches!(
+            display.as_raw(),
+            RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_)
+        )
+    })
 }

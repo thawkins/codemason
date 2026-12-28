@@ -366,7 +366,7 @@ fn collect_events(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> SeenEvent
                 FinishReason::ContentFilter => seen.message_end_content_filter = true,
                 FinishReason::ToolUse => seen.message_end_tool_use = true,
                 FinishReason::Cancelled => seen.message_end_cancelled = true,
-                FinishReason::Truncation => {}
+                FinishReason::ContextWindow | FinishReason::Truncation => {}
             },
             Event::ToolCallStart { .. } => seen.tool_call_start = true,
             Event::ToolCallEnd { .. } => seen.tool_call_end = true,
@@ -926,7 +926,7 @@ async fn test_pre_send_compaction_with_model_override() -> Result<()> {
         .create_session(working_dir)
         .expect("session created");
 
-    // Seed enough volume to exceed the 70 % compaction threshold.
+    // Seed enough volume to exceed the 40 % compaction threshold.
     let pad = "x".repeat(4_000);
     for i in 0..120 {
         let role = if i % 2 == 0 {
@@ -1003,7 +1003,7 @@ async fn test_pre_send_compaction_skipped_when_reported_usage_is_low() -> Result
         .expect("session created");
 
     // A long history, so the local estimate is large, plus a provider count of
-    // 20 % of a 200k window. The threshold is 70 % = 140k.
+    // 20 % of a 200k window. The threshold is 40 % = 80k.
     let pad = "x".repeat(4_000);
     for i in 0..120 {
         let role = if i % 2 == 0 {

@@ -19,6 +19,7 @@ use codemason_agent::event::Event;
 use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
 use codemason_agent::provider::{ModelInfo, Provider};
 use codemason_app_core::app::App;
+use codemason_app_core::session_map::{Filters, MapSession, Work, snapshot};
 use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows, refresh_if_dirty};
 use codemason_config::{Capabilities, Cost};
 use codemason_storage::RunOwner;
@@ -399,4 +400,45 @@ async fn a_job_session_appears_once_with_a_clock() {
         })
         .collect();
     assert_eq!(clocks, ["report"], "{rows:?}");
+}
+
+/// The card of session `id` on a map with the filters it starts with, and how many
+/// sessions work.
+fn card(app: &mut App, id: &str) -> (Option<MapSession>, usize) {
+    app.sidebar.dirty = true;
+    let map = snapshot(app, Filters::default());
+    let mut sessions = map.projects.into_iter().flat_map(|p| p.sessions);
+    (sessions.find(|s| s.id == id), map.counts.working)
+}
+
+/// The session of a job is not open, so no view tells that its run is live.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_map_shows_a_running_job_as_working() {
+    let mut rig = Rig::new();
+    rig.add("report");
+    rig.app.scheduled_run_now("report").await.expect("run now");
+
+    let deadline = Duration::from_secs(20);
+    let running = tokio::time::timeout(deadline, async {
+        while rig.app.active_tasks.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            rig.app.poll_active_tasks_reconcile();
+        }
+    });
+    running.await.expect("the app learns of the run");
+    let session = rig.runs("report").remove(0).session_id.expect("a session");
+    let (shown, working) = card(&mut rig.app, &session);
+    let shown = shown.expect("a running job is shown");
+    assert_eq!((shown.work, working), (Work::Working, 1));
+    assert!(shown.since.is_some(), "the card tells for how long");
+
+    rig.finish("report").await;
+    let ended = tokio::time::timeout(deadline, async {
+        while !rig.app.active_tasks.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            rig.app.poll_active_tasks_reconcile();
+        }
+    });
+    ended.await.expect("the app learns of the end");
+    assert_eq!(card(&mut rig.app, &session), (None, 0));
 }

@@ -194,6 +194,9 @@ impl App {
             // Focus sessions whose branch worktrees finished being created.
             self.poll_pending_project_sessions();
 
+            // Note since when sessions work and wait, map open or not.
+            self.update_work_clock();
+
             // Refresh cached code-index stats on their throttled interval.
             self.refresh_code_index_stats();
 
@@ -208,6 +211,10 @@ impl App {
             // bridged server the startup loop connected (FR-009).
             self.refresh_connector_statuses().await;
         }
+
+        // How much waits for the user is in the title of the map's tab. This is
+        // cheap while nothing changes, and a change must not wait for a pass.
+        self.count_changed_waits();
 
         // Flush dirty history to disk (non-blocking, debounced).
         self.flush_history_if_due();

@@ -55,6 +55,7 @@ impl egui::plugin::Plugin for SelectionPerWindow {
     // The input hook and not the begin of the pass, which egui's plugin sees
     // first.
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        let _app = crate::display_loss::app_code();
         let window = input.viewport_id;
         let outer = (window != ViewportId::ROOT)
             .then(|| swap(ctx, self.kept.remove(&window).unwrap_or_default()));
@@ -62,6 +63,7 @@ impl egui::plugin::Plugin for SelectionPerWindow {
     }
 
     fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
+        let _app = crate::display_loss::app_code();
         // There is none for the pass in which this plugin was added.
         if let Some(Pass { window, outer }) = self.passes.pop()
             && let Some(outer) = outer

@@ -19,17 +19,50 @@
   nothing is open there; otherwise the workflow is closed, after a question about unsaved
   changes. The windows are not opened again after a restart. See SPEC.md section 6.1f and
   "Workflows in windows of their own" in GUI-QUICKSTART.md.
+- Session map: a tab beside `Workflow` that shows all active sessions with their agents,
+  pull requests, loops and spec runs, and what waits for you. Lines show which session
+  opened a request, was forked from another, and which request waits for another one. The
+  title has the number, such as `Session map (3 waiting)`, also while the map is hidden or
+  paused. `Answer`, `Open session` and `Go to next waiting` go to the session in the window
+  that shows it, and answer nothing by themselves. Filters choose what is shown, and
+  `Update every` how often. The tab can have a window of its own, and the actions
+  `view.session_map` and `window.session_map` can get a key in `gui-keys.json`. See SPEC.md
+  section 6.1g and "Session map" in GUI-QUICKSTART.md.
+- A workflow run that waits for an approval counts as waiting on the session map, also after
+  a restart. `Open workflow` on the card of its session goes to the window that shows the
+  run, or to the `Workflow` tab. You approve it there. A session whose workflow runs a
+  command is shown as working.
+- A loop or a `/spec impl` run that has ended leaves a card on the session map until you
+  press `Acknowledged`, also after a restart. `Check coverage` on the card of a spec run
+  shows the report of `/spec coverage`.
 - `Sessions` can have a window of its own, like the tabs beside it: drag the tab out, or
   use `Move to own window` in its right-click menu, or `Move Sessions to Own Window` in the
   command palette. The keys and the menu of the list work there, `Alt+S` brings the window
   to the front, and closing it puts the tab back.
-- A pane that floats inside the main window has a close button, also `Workflow`. Closing the
-  floating window docks its panes where they were.
+- A pane that floats inside the main window has a close button, also `Workflow` and
+  `Session map`. Closing the floating window docks its panes where they were.
 - A two-minute animation of the CodeMason features in `assets/animations/`: a video, a page
   for the browser, and the AniCraft project to change it.
 
 ### Changed
 
+- A conversation is compacted at 40 % of the model's context window by default, no longer
+  at 70 %: at 400,000 tokens of a window of one million. Your own `compaction.threshold`
+  still applies as you wrote it. A `codemason.json` that codemason created, at the first
+  start or with `/init config`, has the line `"threshold": 0.7` and keeps the old value:
+  change it to `0.4` or delete the line.
+- An automatic compaction does not run at every prompt where it cannot help. The system
+  prompt and the tool definitions, about 52,000 tokens, stay in every request. Where they
+  alone are over the limit, as with a window of 128,000 tokens, or a compaction does not get
+  at least 5 % of the window below it, the next one waits until the request has grown by
+  20 % of the window.
+- A compaction keeps fewer of the latest messages where `compaction.keep.tokens` does not
+  fit under the limit, such as about 14,000 tokens of a window of 200,000. Tool results and
+  pictures count there with the size that they have in a request. With a
+  `compaction.model`, `/compact` measures them against the window of the session's model.
+- The hook variables `CODEMASON_COMPACTION_TOKENS_BEFORE` and `CODEMASON_COMPACTION_TOKENS_AFTER`
+  and the figures of a finished compaction are now the size of the conversation as it is
+  sent, without the system prompt and the tools.
 - The `Workflow` tab stays in the main window when you move a workflow out, and is empty
   for the next one. `Alt+2` (`Cmd+2` on macOS) always goes to that tab, and no longer to a
   window. `Bring All Tabs Back` brings back one workflow, if the tab is empty.
@@ -37,9 +70,15 @@
   and no longer in the main one, and stops only that window.
 - Quitting asks one question about all workflows with unsaved changes, with `Save all`,
   `Discard all` and `Cancel`, once a workflow in a window has some.
+- The saved panel layout has the new `Session map` tab. An older version of codemason cannot
+  read it and starts with the default layout, so going back resets yours.
 
 ### Fixed
 
+- Anthropic: the context window of a model is the one that the Models API gives, such as
+  1,000,000 tokens. It was read from a field that the API does not have, so every model had
+  200,000. The list of models that is stored already keeps the old value: open `/model`,
+  which reads the list again, and choose the model once more.
 - Scheduled jobs: changing only the letter case of a config job's id no longer runs a
   one-time job again, and a run that is still going holds the renamed job back.
 - Scheduled jobs: one stored job that cannot be read no longer hides all others or keeps
@@ -69,6 +108,121 @@
   codemason is up to date.
 - The report of `/update` is shown in full and is no error any more. It was cut off after
   120 characters and marked an answer that was running as ended.
+- The first character typed over the dialog `Provider configured` is not lost. Any key still
+  closes it, and text also goes to the prompt: a character, a paste, or what an input
+  method composes. `Enter`, `Esc`, a typed space, arrows and shortcuts only close it.
+- An agent that has finished is listed once. When it ended while the list of agents was
+  being compared, it came back as running for a moment and was then listed twice.
+- An idle window is no longer drawn twice a second for the blinking cursor of a text field.
+  10 seconds after the last key, text or click in a window its cursor stops blinking and
+  stays visible; the next one starts the blinking again.
+- The GUI quick start and the page of `/autopilot` give the time limit of `Alt+O` as it is:
+  5000 seconds, not 1800.
+- On Linux, `Alt+1` and `Alt+2` go to the transcript and the workflow while the prompt has the
+  keyboard, and so does every other `Alt` key with a character that `gui-keys.json` binds.
+  They did nothing there, because the character counted as typed. This does not work yet
+  where the key types another character than the binding names: a digit on a keyboard whose
+  number row types symbols, or a letter on a layout that is not Latin.
+- When the X display goes away, the app ends as when its window is closed: it saves the
+  input history and the layout, stops the MCP servers and says in one line that the
+  connection to the display was lost. Before, it ended with a panic report or without
+  saving, and the next start could warn of a crash. A real panic is reported as before,
+  also over `ssh -X`. If the display goes away while the app is drawing, nothing is saved;
+  it says so, and the next start reports it. On Wayland nothing has changed.
+- `/spec impl` no longer marks a task as completed when its turn failed because the model
+  client could not be created, or the remote backend or the ACP agent failed. It did so for
+  every task that was left and then reported the spec as implemented, with no work done.
+  The run now stays at its task until you go on. The HTTP event stream has a new
+  `turn_failed` event before the `message_end` of such a turn.
+- The reply of a trigger's run that is shown in the chat (`promote_to_chat`) is not lost when
+  the run ends at once, as it does when its model is not available. The chat then said that
+  the result was no longer available. The run now has its reader before it starts.
+- A turn goes on when the stream of a reply stops right after a tool call without a reason.
+  If the reply before it had filled the context window, the turn ended there.
+- A turn that ended at its maximum number of steps is recorded as cut off for whoever
+  started it, such as a teammate's lead or an ACP client, as it was for an external agent
+  already. A turn that a remote server reports as cut off for a cause that this version does
+  not know no longer counts as finished.
+- A short `Bash` command in a container or pod no longer leaves the `sleep` of its timeout
+  running there. The signal that ends the timeout could come while the shell was starting that
+  `sleep`, which then never got it.
+- `/spec impl` no longer marks a task as completed when its turn was cut off, by the maximum
+  number of steps or by the length of the reply. The run pauses at the task and says why in
+  the transcript; a prompt continues it. The HTTP event stream has a new `turn_cut_off`
+  event for a turn whose `message_end` does not give that reason.
+- When the turn of a `/spec impl` task fails and reports its end, the transcript says at
+  which task the run is paused, as it does for a turn that was cut off. After an ordinary
+  error of the model, such as an API error or a broken stream, no end is reported: the
+  transcript then shows the error without that line. The run is paused all the same.
+- A paused `/spec impl` run no longer takes the next good turn, whatever it was about, for
+  the work on its open task. That turn completes nothing: the run sends the task again after
+  it, and goes on once that turn has ended well. If the agent has marked the task as
+  completed itself, the run goes on with the next one.
+- `/spec impl` no longer marks a task as completed when the reply was blocked by the content
+  filter of the provider or refused by an external ACP agent. The run pauses at the task and
+  says why, as it does for a turn that was cut off. The `turn_cut_off` event has the new
+  cause `blocked` for a refusal of an ACP agent. The line in the transcript names only the
+  tasks that are still open, and no longer says that a prompt continues the run when a task
+  is marked as `blocked`.
+- A reply that Claude refused, that an Amazon Bedrock filter or guardrail stopped, or that
+  Gemini blocked for any of its reasons is recorded as `content_filter`, not as a normal end.
+  The session says that the reply may be incomplete, a `/spec impl` run pauses, the report of
+  a sub-agent is marked as truncated, and a workflow step or a scheduled job fails instead of
+  using the reply. The text received before the block is kept.
+- A reply that Claude ended because its context window is full (Anthropic and Amazon Bedrock)
+  is treated as cut off, not as finished. The session says so and names `/compact`. A turn
+  that goes on by itself compacts the history first, once, and otherwise stops. Autopilot
+  stops too.
+- A reply that was cut off, by its length, by a full context window or by a content filter, no
+  longer counts as finished in these places: a `/loop` ends with `error`, unless its
+  verification command passes; a teammate is reported as failed; a pull request review is not
+  posted; an agent is told that the report of its sub-agent is incomplete, also in the
+  foreground, and the session is told so of a skill that ran on its own; `/spec add` and
+  `/spec reverse --create` do not start their second step; `/v1/chat/completions` without
+  streaming gives the `finish_reason` `length` or `content_filter`; and a research report says
+  that it may be incomplete. A sub-agent, workflow step or scheduled job that an external ACP
+  agent runs is judged the same way, also at the agent's limit of steps.
+- `cdmn run` prints a reply that was cut off, says so on stderr and exits with 1, not 0. It
+  does the same when the run has reached its step limit.
+- A compaction whose summary was cut off no longer replaces the conversation with a part of
+  a summary. A summary that is too long is asked for once more with four times
+  `compaction.summary_tokens`. If that is cut off too, the compaction fails and says so, a
+  prompt that waited for it goes back into the input, and the next automatic compaction
+  waits until the request has grown by 20 % of the window. If that goes on, raise
+  `compaction.summary_tokens`.
+- `/research cluster` no longer writes a list that was cut off as `CONCEPTS.md`, nor replaces
+  a complete one with it. It fails and keeps the part in `CONCEPTS.partial.md`, which goes
+  when a complete list is written.
+- A reply that was cut off is not taken for a whole one in the other single calls to a model
+  either. The security analyzer does not allow an action on it, a restated pull request
+  review is not posted, `/swarm` does not start and `/spec govcreate` writes no spec.
+  `/research ask` marks such an answer, and a research run uses its fallbacks.
+- The streamed OpenAI route answers `length` or `content_filter` when an ACP agent ends its
+  reply early, as the other form of the route does. It said `stop`.
+- The HTTP routes of sub-agents have the new field `report_status` (`complete`, `continued` or
+  `truncated`), which tells whether `result` is the whole report.
+- Autopilot no longer restarts a paused `/spec impl` run with a prompt of its own. The run
+  waits for your prompt; after that autopilot works as before. It stays on during the pause,
+  and its time limit still counts.
+- Auto-fix no longer starts a turn in a session whose `/spec impl` run is paused. Its
+  wake-ups wait in the input queue, your own prompts go past them, and they are sent when the
+  run no longer holds the session: once it has gone on and ended, or was ended in the pause.
+- A skill command or `/resume` in the input queue no longer lets the next entry start a second
+  turn beside it. The entries behind it wait until its turn has ended, also after a skill that
+  runs in a session of its own or that cannot start.
+- Stop now reaches the turn of `/plan`, also when the agent asked for the plan or you rejected
+  one, and a queued message no longer runs beside that turn. If the turn cannot start, the
+  session says so and the queue goes on.
+- `/spec add` starts its second turn, which writes the plan anew, as soon as the first one has
+  ended. Queued messages wait for it and Stop reaches it. If an error ended the first turn,
+  the session names the `/spec update` that is left to do.
+- When the model request of a message that a client of the web API sent to an open session
+  fails, two queued messages no longer run at the same time, and Stop reaches the one that
+  was sent.
+- `Next` in the queue menu no longer stops a running `/spec impl` turn when only Auto-fix
+  wake-ups are queued. The turn goes on and the status bar says why.
+- Stopping a turn of an external ACP agent ends it as cancelled, like any other turn, and
+  no longer reports an error. `/resume` continues it.
 - `/update` with a word it does not know shows its usage. It started a check for updates.
 - Refused `/spec` commands, such as `/spec validate` with an invalid id or a change to an
   archived spec, no longer start their status line with `spec: spec:`.

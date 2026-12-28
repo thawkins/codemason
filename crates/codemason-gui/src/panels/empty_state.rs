@@ -1,4 +1,5 @@
-//! The empty state of the Messages pane.
+//! The empty state of the Messages pane, and that of a pane with nothing to
+//! show ([`nothing_ui`]).
 //!
 //! A session with no messages shows the product name, the version, three
 //! starter actions and one tip instead of a blank pane. A starter action
@@ -11,8 +12,8 @@ use codemason_app_core::app::App;
 use egui::accesskit::Role;
 use egui::{RichText, WidgetInfo};
 
-use crate::material::button::small_button;
-use crate::palette::Palette;
+use crate::material::button::{ButtonKind, button, small_button};
+use crate::palette::{Palette, rgb};
 
 /// Accessible name of the empty-state group.
 pub const EMPTY_STATE_LABEL: &str = "Welcome";
@@ -83,4 +84,35 @@ pub fn empty_state_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     group
         .response
         .widget_info(|| WidgetInfo::labeled(Role::Group, true, EMPTY_STATE_LABEL));
+}
+
+/// Draw the empty state of a pane that has nothing to show, in its middle.
+///
+/// # Arguments
+///
+/// * `ui` - the pane's ui.
+/// * `palette` - the active palette.
+/// * `text` - says that there is nothing.
+/// * `action` - the label of a button that changes that, if one can.
+///
+/// # Returns
+///
+/// Whether the button was pressed.
+pub fn nothing_ui(ui: &mut egui::Ui, palette: &Palette, text: &str, action: Option<&str>) -> bool {
+    let room = crate::metrics::space::XL.mul_add(-2.0, ui.available_height() / 2.0);
+    ui.vertical_centered(|ui| {
+        ui.add_space(room.max(0.0));
+        ui.label(
+            RichText::new(text)
+                .size(crate::metrics::text_size::LARGE)
+                .color(rgb(palette.m3.on_surface_variant)),
+        );
+        ui.add_space(crate::metrics::space::MD);
+        action.is_some_and(|label| {
+            let button = button(ui, palette, ButtonKind::Tonal, None, label);
+            super::keyboard_owner::register(ui.ctx(), button.id);
+            button.clicked()
+        })
+    })
+    .inner
 }

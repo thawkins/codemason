@@ -423,7 +423,10 @@ fn extract_prompt(frame: &Value) -> String {
 fn stop_reason(reason: &FinishReason) -> &'static str {
     match reason {
         FinishReason::Stop | FinishReason::ToolUse => "end_turn",
-        FinishReason::Length | FinishReason::Truncation => "max_tokens",
+        // ACP has no reason of its own for a full context window.
+        FinishReason::Length | FinishReason::ContextWindow | FinishReason::Truncation => {
+            "max_tokens"
+        }
         FinishReason::ContentFilter => "refusal",
         FinishReason::Cancelled => "cancelled",
     }

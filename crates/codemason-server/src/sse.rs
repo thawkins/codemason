@@ -394,6 +394,8 @@ const fn event_type_name(event: &Event) -> &'static str {
         Event::AgentNotice { .. } => "agent_notice",
         Event::AutofixTrigger { .. } => "autofix_trigger",
         Event::AgentError { .. } => "agent_error",
+        Event::TurnFailed { .. } => "turn_failed",
+        Event::TurnCutOff { .. } => "turn_cut_off",
         Event::McpStatusChanged { .. } => "mcp_status_changed",
         Event::McpServerEnabledChanged { .. } => "mcp_server_enabled_changed",
         Event::TokenUsage { .. } => "token_usage",
@@ -650,6 +652,21 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
         }),
 
         Event::AgentError { session_id, error } => to_data(&SessionError { session_id, error }),
+
+        Event::TurnFailed {
+            session_id,
+            message_id,
+        } => to_data(&serde_json::json!({"session_id": session_id, "message_id": message_id})),
+
+        Event::TurnCutOff {
+            session_id,
+            message_id,
+            cause,
+        } => to_data(&serde_json::json!({
+            "session_id": session_id,
+            "message_id": message_id,
+            "cause": cause.as_str(),
+        })),
 
         Event::McpStatusChanged { server_id, status } => {
             to_data(&ServerStatus { server_id, status })

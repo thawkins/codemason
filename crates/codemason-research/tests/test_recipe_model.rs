@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use codemason_research::ask::AskReply;
 use codemason_research::recipe::events::RecipeEvent;
 use codemason_research::recipe::evidence::{
     Evidence, NAME_CHARS, VALUE_CHARS, clean_name, clean_value, fenced_page, site_of,
@@ -520,5 +521,46 @@ fn test_site_of_names_one_site_one_way() {
         ("www.example.com/a", ""),
     ] {
         assert_eq!(site_of(url), site, "{url}");
+    }
+}
+
+/// The first replies of the script are cut off.
+struct CutFirst {
+    script: Arc<Scripted>,
+    cuts: usize,
+}
+
+#[async_trait]
+impl AskModel for CutFirst {
+    async fn complete(&self, system: &str, prompt: &str) -> anyhow::Result<String> {
+        self.script.complete(system, prompt).await
+    }
+
+    async fn reply(&self, system: &str, prompt: &str) -> anyhow::Result<AskReply> {
+        Ok(AskReply {
+            text: self.complete(system, prompt).await?,
+            cut_off: self.script.calls() <= self.cuts,
+        })
+    }
+}
+
+/// A reply that was cut off can still hold a value, such as a draft.
+#[tokio::test]
+async fn test_ask_json_asks_again_after_a_cut_off_reply() {
+    for cuts in [1, 2] {
+        let script = Scripted::new([r#"["draft"]"#, r#"["whole"]"#]);
+        let model = CutFirst {
+            script: script.clone(),
+            cuts,
+        };
+        let model = RecipeModel::new(Arc::new(model), Arc::new(NoopObserver), RunCancel::new());
+        let list = model.ask_json::<Vec<String>>("listing", "s", "p").await;
+        assert_eq!(script.calls(), 2);
+        if cuts == 1 {
+            assert_eq!(list.unwrap(), ["whole"]);
+        } else {
+            let error = list.unwrap_err();
+            assert!(matches!(error, RecipeError::BadReply { .. }), "{error:?}");
+        }
     }
 }

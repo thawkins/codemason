@@ -208,6 +208,9 @@ Evaluate whether the goal has been satisfied. Be conservative - only mark as sat
                 StreamEvent::Error { message, .. } => {
                     return Err(anyhow::anyhow!("LLM error: {}", message));
                 }
+                StreamEvent::Finish { reason } if reason.cut_off().is_some() => {
+                    anyhow::bail!("the evaluation was cut off ({reason})");
+                }
                 _ => {}
             }
         }

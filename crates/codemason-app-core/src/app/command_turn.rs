@@ -24,6 +24,8 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 /// its prefix; if the processor already reported the failure, nothing more is
 /// published, because a second terminal error would end whatever turn the
 /// first one allowed the input queue to start.
+///
+/// Returns whether the turn ended without an error.
 pub(super) async fn run_command_turn(
     processor: Arc<SessionProcessor>,
     event_bus: Arc<EventBus>,
@@ -32,7 +34,30 @@ pub(super) async fn run_command_turn(
     agent: AgentInfo,
     cancel_flag: Arc<AtomicBool>,
     label: &'static str,
-) {
+) -> bool {
+    let failure = format!("{label} failed");
+    run_turn(
+        processor,
+        event_bus,
+        session_id,
+        prompt,
+        agent,
+        cancel_flag,
+        &failure,
+    )
+    .await
+}
+
+/// [`run_command_turn`] with the whole prefix of the error, `failure`.
+pub(super) async fn run_turn(
+    processor: Arc<SessionProcessor>,
+    event_bus: Arc<EventBus>,
+    session_id: String,
+    prompt: String,
+    agent: AgentInfo,
+    cancel_flag: Arc<AtomicBool>,
+    failure: &str,
+) -> bool {
     let is_own_error = |event: &Event| matches!(event, Event::AgentError { session_id: sid, .. } if *sid == session_id);
     let mut events = event_bus.subscribe();
     let mut reported = false;
@@ -53,7 +78,7 @@ pub(super) async fn run_command_turn(
         }
     };
     let Err(error) = result else {
-        return;
+        return true;
     };
     // Events published just before the turn returned are still buffered.
     loop {
@@ -63,11 +88,28 @@ pub(super) async fn run_command_turn(
             Err(TryRecvError::Empty | TryRecvError::Closed) => break,
         }
     }
-    tracing::warn!(%error, label, "command turn failed");
+    tracing::warn!(%error, failure, "command turn failed");
     if !reported {
-        event_bus.publish(Event::AgentError {
-            session_id,
-            error: format!("{label} failed: {error}"),
-        });
+        fail_unstarted_turn(&event_bus, session_id, format!("{failure}: {error}"));
     }
+    false
+}
+
+/// Publishes `error` as the end of a turn that failed before the processor
+/// started it.
+///
+/// Every turn starts with a `MessageStart`: the session takes an error that
+/// comes before it for a late one of the turn before.
+///
+/// # Arguments
+///
+/// * `event_bus` - the bus that the session listens to.
+/// * `session_id` - the session whose turn this is.
+/// * `error` - what is shown to the user.
+pub(super) fn fail_unstarted_turn(event_bus: &EventBus, session_id: String, error: String) {
+    event_bus.publish(Event::MessageStart {
+        session_id: session_id.clone(),
+        message_id: codemason_types::id::MessageId::new().to_string(),
+    });
+    event_bus.publish(Event::AgentError { session_id, error });
 }

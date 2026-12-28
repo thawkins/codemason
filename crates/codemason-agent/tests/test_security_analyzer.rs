@@ -113,6 +113,7 @@ fn test_fail_safe_verdict_is_always_ask() {
 struct StaticClient {
     chunks: Vec<String>,
     delay: Option<std::time::Duration>,
+    finish: codemason_agent::llm::LlmFinishReason,
 }
 
 #[async_trait::async_trait]
@@ -123,7 +124,7 @@ impl LlmClient for StaticClient {
     ) -> anyhow::Result<
         std::pin::Pin<Box<dyn futures::Stream<Item = codemason_agent::llm::StreamEvent> + Send>>,
     > {
-        use codemason_agent::llm::{LlmFinishReason, StreamEvent};
+        use codemason_agent::llm::StreamEvent;
         if let Some(d) = self.delay {
             tokio::time::sleep(d).await;
         }
@@ -133,7 +134,7 @@ impl LlmClient for StaticClient {
             .map(|c| StreamEvent::TextDelta { text: c.clone() })
             .collect();
         events.push(StreamEvent::Finish {
-            reason: LlmFinishReason::Stop,
+            reason: self.finish.clone(),
         });
         Ok(Box::pin(futures::stream::iter(events)))
     }
@@ -147,6 +148,7 @@ async fn test_analyze_tool_action_collects_streamed_verdict() {
             "\"allow\",\"rationale\":\"read\"}".to_string(),
         ],
         delay: None,
+        finish: codemason_agent::llm::LlmFinishReason::Stop,
     });
     let verdict = analyze_tool_action(&client, "m", "read", "{}", 5).await;
     assert_eq!(verdict.decision, PermissionAction::Allow);
@@ -158,7 +160,38 @@ async fn test_analyze_tool_action_empty_response_is_fail_safe() {
     let client: Arc<dyn LlmClient> = Arc::new(StaticClient {
         chunks: vec![],
         delay: None,
+        finish: codemason_agent::llm::LlmFinishReason::Stop,
     });
     let verdict = analyze_tool_action(&client, "m", "Bash", "{}", 5).await;
     assert_eq!(verdict.decision, PermissionAction::Ask);
+}
+
+/// What is missing may be the reason against the action: a cut off answer can
+/// refuse it, but not allow it.
+#[tokio::test]
+async fn test_analyze_tool_action_never_allows_on_a_cut_off_answer() {
+    use codemason_agent::llm::LlmFinishReason;
+    for finish in [
+        LlmFinishReason::Length,
+        LlmFinishReason::ContextWindow,
+        LlmFinishReason::Truncation,
+        LlmFinishReason::ContentFilter,
+    ] {
+        for (answer, expected) in [
+            ("I would allow this, unless", PermissionAction::Ask),
+            (r#"{"verdict":"allow"}"#, PermissionAction::Ask),
+            (r#"{"verdict":"deny"}"#, PermissionAction::Deny),
+        ] {
+            let client: Arc<dyn LlmClient> = Arc::new(StaticClient {
+                chunks: vec![answer.to_string()],
+                delay: None,
+                finish: finish.clone(),
+            });
+            let verdict = analyze_tool_action(&client, "m", "Bash", "{}", 5).await;
+            assert_eq!(verdict.decision, expected, "{finish}: {answer}");
+            if expected == PermissionAction::Ask {
+                assert!(verdict.rationale.contains("cut off"), "{verdict:?}");
+            }
+        }
+    }
 }

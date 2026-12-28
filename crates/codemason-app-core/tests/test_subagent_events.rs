@@ -196,7 +196,13 @@ async fn test_complete_records_report_status_and_removes_the_row() {
 #[tokio::test]
 async fn test_complete_logs_a_truncation_marker_when_the_reply_was_cut() {
     // `ReportStatus::from_finish_reason_label` classifies every provider cut.
-    for reason in ["length", "truncation", "content_filter", "truncated"] {
+    for reason in [
+        "length",
+        "context_window",
+        "truncation",
+        "content_filter",
+        "truncated",
+    ] {
         let mut app = app_with_session("s1");
         start(&mut app, "s1", "explore-a1b2c3d4", "child-1", "explore").await;
         complete(&mut app, "s1", "explore-a1b2c3d4", "child-1", reason).await;

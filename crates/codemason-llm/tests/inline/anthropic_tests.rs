@@ -31,6 +31,25 @@ fn test_anthropic_model_to_info_uses_live_thinking_capability() {
     assert_eq!(model.max_output, Some(32_000));
 }
 
+/// The Models API gives the context window as `max_input_tokens`. Without it
+/// (the field can be null) the default applies.
+#[test]
+fn test_anthropic_model_to_info_reads_max_input_tokens() {
+    let window = |max_input_tokens: Value| {
+        let entry = json!({
+            "id": "claude-test",
+            "type": "model",
+            "display_name": "Claude Test",
+            "max_input_tokens": max_input_tokens,
+            "max_tokens": 128_000,
+        });
+        let model = anthropic_model_to_info(&entry, &HashMap::new()).expect("model info");
+        model.context_window
+    };
+    assert_eq!(window(json!(1_000_000)), 1_000_000);
+    assert_eq!(window(Value::Null), DEFAULT_CONTEXT_WINDOW);
+}
+
 // ---------------------------------------------------------------------------
 // chat() / SSE parsing via a local mock server
 // ---------------------------------------------------------------------------
@@ -384,4 +403,49 @@ async fn test_anthropic_signed_thinking_reaches_the_loop_as_its_own_event() {
         signature_at < call_at,
         "the signature closes the thinking block, so it precedes the call"
     );
+}
+
+/// A refusal is recorded as a filtered reply, and the text that came before it
+/// is kept. The other stop reasons keep their mapping.
+#[tokio::test]
+async fn test_anthropic_refusal_is_a_filtered_reply() {
+    let mut wrong = Vec::new();
+    for (stop_reason, expected) in [
+        ("refusal", FinishReason::ContentFilter),
+        ("end_turn", FinishReason::Stop),
+        ("stop_sequence", FinishReason::Stop),
+        ("max_tokens", FinishReason::Length),
+        ("model_context_window_exceeded", FinishReason::ContextWindow),
+        ("tool_use", FinishReason::ToolUse),
+    ] {
+        let sse = format!(
+            "event: content_block_delta\n\
+             data: {{\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"Part\"}}}}\n\n\
+             event: message_delta\n\
+             data: {{\"delta\":{{\"stop_reason\":\"{stop_reason}\"}}}}\n\n"
+        );
+        let url = spawn_anthropic_sse(sse).await;
+        let events: Vec<StreamEvent> = anthropic_client(url)
+            .chat(anthropic_request())
+            .await
+            .expect("chat")
+            .collect()
+            .await;
+        let finishes: Vec<&FinishReason> = events
+            .iter()
+            .filter_map(|e| match e {
+                StreamEvent::Finish { reason } => Some(reason),
+                _ => None,
+            })
+            .collect();
+        let text_kept = events
+            .iter()
+            .any(|e| matches!(e, StreamEvent::TextDelta { text } if text == "Part"));
+        if finishes != [&expected] || !text_kept {
+            wrong.push(format!(
+                "{stop_reason}: {finishes:?}, text kept: {text_kept}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

@@ -78,8 +78,9 @@ const INTENT_PREFIXES: &[&str] = &[
 /// # Returns
 ///
 /// `true` when the reply is empty (unless cancelled or content-filtered),
-/// when it was truncated by the provider (`Length` or a silent
-/// `Truncation`), or when it is a short progress note whose last sentence
+/// when it was truncated by the provider (`Length`,
+/// `ContextWindow` or a silent `Truncation`), or when it is a short progress
+/// note whose last sentence
 /// announces a next step.
 #[must_use]
 pub fn is_stalled_turn(finish: Option<&FinishReason>, after_tool_work: bool, text: &str) -> bool {
@@ -98,7 +99,7 @@ pub fn is_stalled_turn(finish: Option<&FinishReason>, after_tool_work: bool, tex
     }
     if matches!(
         finish,
-        Some(FinishReason::Length | FinishReason::Truncation)
+        Some(FinishReason::Length | FinishReason::ContextWindow | FinishReason::Truncation)
     ) {
         return true;
     }

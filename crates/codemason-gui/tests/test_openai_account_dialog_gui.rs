@@ -189,6 +189,16 @@ fn test_signed_in_openai_account_selection_skips_device_flow_and_opens_model_pic
                 "http://127.0.0.1:1/backend-api/codex",
             )
             .expect("seed local base URL");
+        // The first configured provider counts, and credentials in the
+        // environment (such as AWS_ACCESS_KEY_ID) configure one too.
+        for (id, _) in PROVIDER_LIST
+            .iter()
+            .filter(|(id, _)| *id != "openai_account")
+        {
+            app.storage
+                .set_setting(&format!("provider_{id}_disabled"), "true")
+                .expect("opt out of the other providers");
+        }
         let selected = PROVIDER_LIST
             .iter()
             .position(|(pid, _)| *pid == "openai_account")

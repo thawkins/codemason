@@ -11,7 +11,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use codemason_agent::agent::ModelRef;
 use codemason_agent::goal::{GoalCondition, GoalEvaluator, build_evaluation_context};
-use codemason_agent::llm::{ChatRequest, LlmClient, StreamEvent};
+use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
 use codemason_agent::message::{Message, MessagePart, Role};
 use futures::stream;
 
@@ -19,6 +19,7 @@ use futures::stream;
 struct ScriptedClient {
     reply: String,
     fail: bool,
+    finish: LlmFinishReason,
 }
 
 #[async_trait::async_trait]
@@ -35,7 +36,7 @@ impl LlmClient for ScriptedClient {
                 text: self.reply.clone(),
             },
             StreamEvent::Finish {
-                reason: codemason_agent::llm::LlmFinishReason::Stop,
+                reason: self.finish.clone(),
             },
         ];
         Ok(Box::pin(stream::iter(events)))
@@ -55,6 +56,7 @@ fn evaluator(reply: &str, fail: bool) -> GoalEvaluator {
         Arc::new(ScriptedClient {
             reply: reply.to_string(),
             fail,
+            finish: LlmFinishReason::Stop,
         }),
     )
 }
@@ -123,6 +125,21 @@ async fn evaluate_propagates_provider_error() {
         .await
         .expect_err("provider error must propagate");
     assert!(err.to_string().contains("provider unavailable"));
+}
+
+/// A cut off verdict decides nothing: what is missing may take it back.
+#[tokio::test]
+async fn evaluate_refuses_a_cut_off_reply() {
+    let client = ScriptedClient {
+        reply: "SATISFIED: YES\nREASONING: all but".to_string(),
+        fail: false,
+        finish: LlmFinishReason::Length,
+    };
+    let error = GoalEvaluator::new(model_ref(), Arc::new(client))
+        .evaluate(&GoalCondition::new("done"), "ctx")
+        .await
+        .expect_err("a part of an evaluation is not one");
+    assert!(error.to_string().contains("cut off"), "{error}");
 }
 
 #[test]

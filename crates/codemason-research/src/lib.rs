@@ -117,7 +117,7 @@ pub use analysis::{
     build_source_bodies, cap_findings_to_limit, chunk_source_bodies, merge_chunk_results,
     summarize_source_bodies, total_body_chars,
 };
-pub use ask::{AskError, AskModel, AskTurn};
+pub use ask::{AskError, AskModel, AskReply, AskTurn};
 pub use brief::generate_research_brief;
 pub use cancel::RunCancel;
 pub use cite_checker::{CitationCheckResult, check_citations};
@@ -134,8 +134,8 @@ pub use cluster::{
     build_cluster_payload_sync, build_concept_extraction_prompt,
     build_concept_extraction_prompt_for_limit, build_concepts_payload_from_bodies,
     concepts_section_for_research, estimate_max_payload_bytes, format_concepts_md,
-    format_concepts_md_with_sources, load_web_source_metadata, resolve_context_window_tokens,
-    write_concepts_md,
+    format_concepts_md_with_sources, keep_partial_concepts, load_web_source_metadata,
+    resolve_context_window_tokens, write_concepts_md,
 };
 pub use contradiction::{
     ContradictionClaim, ContradictionConfig, ContradictionEdge, ContradictionGraph,

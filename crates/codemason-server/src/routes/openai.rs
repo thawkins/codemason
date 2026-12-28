@@ -570,6 +570,10 @@ async fn run_completion(state: AppState, prepared: PreparedTurn) -> axum::respon
 
     match result {
         Ok(message) => {
+            let finish_reason = processor
+                .last_message_end_reason(&prepared.session_id)
+                .as_ref()
+                .map_or("stop", completed_finish_reason);
             let completion = ChatCompletion {
                 id: format!("chatcmpl-{}", uuid::Uuid::new_v4()),
                 object: "chat.completion",
@@ -581,7 +585,7 @@ async fn run_completion(state: AppState, prepared: PreparedTurn) -> axum::respon
                         role: "assistant",
                         content: message.text_content(),
                     },
-                    finish_reason: "stop",
+                    finish_reason,
                 }],
                 usage: Usage {
                     prompt_tokens,
@@ -607,12 +611,24 @@ async fn run_completion(state: AppState, prepared: PreparedTurn) -> axum::respon
     }
 }
 
+/// The `finish_reason` of a completion whose turn has ended with `reason`.
+///
+/// The turn ran its own tools, so none of them is left for the client to call,
+/// also when a tool call was the last step.
+fn completed_finish_reason(reason: &FinishReason) -> &'static str {
+    if reason.cut_off().is_some() {
+        map_finish_reason(reason)
+    } else {
+        "stop"
+    }
+}
+
 /// Map a codemason loop [`FinishReason`] to its OpenAI `finish_reason` string.
 fn map_finish_reason(reason: &FinishReason) -> &'static str {
     match reason {
         FinishReason::Stop | FinishReason::Cancelled => "stop",
         FinishReason::ToolUse => "tool_calls",
-        FinishReason::Length | FinishReason::Truncation => "length",
+        FinishReason::Length | FinishReason::ContextWindow | FinishReason::Truncation => "length",
         FinishReason::ContentFilter => "content_filter",
     }
 }
@@ -651,8 +667,9 @@ fn chunk_frame(
 /// chunks terminated by `data: [DONE]` (FR-012).
 ///
 /// The turn runs in a spawned task so the SSE response returns immediately; the
-/// stream mirrors the session's `TextDelta` events as content chunks and maps
-/// the terminal `MessageEnd` reason onto the final chunk's `finish_reason`. The
+/// stream mirrors the session's `TextDelta` events as content chunks. The final
+/// chunk's `finish_reason` is that of the terminal `MessageEnd`, or, when the
+/// processor has recorded that the turn was cut off, that of the record. The
 /// turn's completion is signalled over a oneshot so a turn that fails without
 /// publishing a `MessageEnd` still terminates the stream rather than hanging.
 fn stream_completion(state: AppState, prepared: PreparedTurn) -> axum::response::Response {
@@ -761,6 +778,14 @@ fn stream_completion(state: AppState, prepared: PreparedTurn) -> axum::response:
                     }
                 }
             }
+        }
+
+        // The `MessageEnd` of an ACP turn says `Stop` also for a reply that was
+        // cut off, so the reason that the processor recorded comes first.
+        if let Some(reason) = processor.last_message_end_reason(&session_id)
+            && reason.cut_off().is_some()
+        {
+            finish = map_finish_reason(&reason);
         }
 
         // Terminal chunk carries the mapped `finish_reason`, then the OpenAI

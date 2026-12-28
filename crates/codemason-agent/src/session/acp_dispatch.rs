@@ -16,7 +16,7 @@ use codemason_config::{AcpAgentConfig, Config, job_sandbox};
 
 use crate::acp::{self, AcpError, AcpUpdate};
 use crate::agent::AgentInfo;
-use crate::event::{Event, EventBus, FinishReason};
+use crate::event::{CutOff, Event, EventBus, FinishReason};
 use crate::message::{Message, MessagePart, Role};
 use crate::session::processor::SessionProcessor;
 
@@ -166,7 +166,8 @@ impl SessionProcessor {
     /// final assistant text and publishes `MessageEnd`. A relay failure (non-zero
     /// exit, malformed frame, JSON-RPC error, or timeout) is surfaced as an
     /// `AgentError` and returned as an `Err`, failing the turn with no local
-    /// re-execution (FR-036).
+    /// re-execution (FR-036). A turn that the user stopped ends as cancelled and
+    /// returns its message with no text.
     ///
     /// # Errors
     ///
@@ -220,8 +221,12 @@ impl SessionProcessor {
         .await;
 
         // 4. Persist the final assistant message (the accumulated agent text).
+        let mut cut_off = None;
         let (text, failure): (String, Option<AcpError>) = match outcome {
-            Ok(outcome) => (outcome.text, None),
+            Ok(outcome) => {
+                cut_off = cut_off_for(&outcome.stop_reason);
+                (outcome.text, None)
+            }
             Err(error) => (String::new(), Some(error)),
         };
         let mut assistant_msg = Message::new(
@@ -240,6 +245,7 @@ impl SessionProcessor {
                     session_id,
                     assistant_msg_id,
                     FinishReason::Stop,
+                    cut_off,
                     run_id,
                     codemason_types::activity::TerminationReason::Completed,
                 )
@@ -250,16 +256,32 @@ impl SessionProcessor {
                 // answer.
                 Ok(assistant_msg)
             }
+            // The user asked to stop: a cancellation, as on the local and the
+            // remote path, and not a failure.
+            Some(error) if error.is_cancelled() => {
+                self.publish_dispatch_turn_end(
+                    session_id,
+                    assistant_msg_id,
+                    FinishReason::Cancelled,
+                    None,
+                    run_id,
+                    codemason_types::activity::TerminationReason::Interrupted,
+                )
+                .await;
+                Ok(assistant_msg)
+            }
             Some(error) => {
                 let detail = describe(&error, &agent_id);
                 self.event_bus.publish(Event::AgentError {
                     session_id: session_id.to_string(),
                     error: detail,
                 });
+                self.publish_turn_failed(session_id, &assistant_msg_id);
                 self.publish_dispatch_turn_end(
                     session_id,
                     assistant_msg_id,
                     FinishReason::Stop,
+                    None,
                     run_id,
                     codemason_types::activity::TerminationReason::Interrupted,
                 )
@@ -267,6 +289,16 @@ impl SessionProcessor {
                 Err(error.into())
             }
         }
+    }
+}
+
+/// What cut a turn off that an ACP agent ended with `stop_reason`, if anything.
+fn cut_off_for(stop_reason: &str) -> Option<CutOff> {
+    match stop_reason {
+        "max_turn_requests" => Some(CutOff::StepLimit),
+        "max_tokens" => Some(CutOff::ReplyLength),
+        "refusal" => Some(CutOff::Blocked),
+        _ => None,
     }
 }
 

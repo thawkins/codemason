@@ -49,6 +49,7 @@ pub fn install_error_handler(render_state: &RenderState) {
     render_state
         .device
         .on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            let _app = crate::display_loss::app_code();
             let Some(suppressed) = throttle.admit(Instant::now()) else {
                 return;
             };

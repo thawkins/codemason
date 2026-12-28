@@ -31,9 +31,11 @@ impl Shell {
             self.open_own_window(ctx, own_window(pane));
             return;
         }
+        if let Some(pane) = pane_to_show(id) {
+            self.go_to_tab(ctx, pane);
+            return;
+        }
         match id {
-            "view.transcript" => self.go_to_tab(ctx, PaneId::Messages),
-            "view.workflow" => self.go_to_tab(ctx, PaneId::Workflow),
             "window.bring_back" => self.bring_all_back(ctx),
             "prompt.editor" => self.external_edit.start(ctx, &mut self.app),
             _ => tracing::debug!(action = id, "no handler for the action"),
@@ -313,6 +315,17 @@ impl Shell {
     }
 }
 
+/// The pane that the catalog action `id` brings to the front, in the dock or in its
+/// window.
+pub(super) fn pane_to_show(id: &str) -> Option<PaneId> {
+    match id {
+        "view.transcript" => Some(PaneId::Messages),
+        "view.workflow" => Some(PaneId::Workflow),
+        "view.session_map" => Some(PaneId::SessionMap),
+        _ => None,
+    }
+}
+
 /// The pane that the catalog action `id` shows in a window of its own. The transcript
 /// stands for the selected session.
 pub(super) fn pane_to_tear_off(id: &str) -> Option<PaneId> {
@@ -326,6 +339,7 @@ pub(super) fn pane_to_tear_off(id: &str) -> Option<PaneId> {
         "window.log" => Some(PaneId::Log),
         "window.tasks" => Some(PaneId::Tasks),
         "window.memory" => Some(PaneId::Memory),
+        "window.session_map" => Some(PaneId::SessionMap),
         _ => None,
     }
 }

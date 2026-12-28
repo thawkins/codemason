@@ -20,8 +20,10 @@
 //!   [`styled_text`] layout.
 //! - [`fonts`] builds the font stack (block and status glyphs, a bold
 //!   face, system fonts for CJK and the rest) the window installs at start.
+//! - [`display_loss`] ends the program in an orderly way when the X server goes away.
 //! - [`platform`] holds the native file dialogs ([`platform::files`]) and
 //!   the clipboard paste and copy wiring ([`platform::clipboard`]).
+//! - [`text_cursor`] stops the blinking of the text cursor when nothing is typed.
 //! - [`theme`] installs the egui visuals of the App's theme and
 //!   restyles the window when the mode changes.
 //! - [`bridge::spawn_event_bridge`] forwards agent events from the
@@ -41,6 +43,7 @@
 
 pub mod bridge;
 pub mod dialogs;
+pub mod display_loss;
 pub mod dock;
 pub mod dock_tabs;
 pub mod external_edit;
@@ -62,6 +65,7 @@ pub mod ribbon;
 pub mod shell;
 pub mod signal;
 pub mod styled_text;
+pub mod text_cursor;
 pub mod theme;
 pub mod title_bar;
 mod window_slot;
@@ -97,6 +101,19 @@ pub enum GuiLaunchError {
     /// The windowing or rendering backend failed to start or run.
     #[error("GUI backend error: {0}")]
     Backend(String),
+    /// The connection to the display was lost while the window was open.
+    #[error(
+        "the connection to the display was lost{}{}",
+        if *saved { "" } else { "; nothing was saved" },
+        cause.as_ref().map(|cause| format!(" ({cause})")).unwrap_or_default()
+    )]
+    DisplayLost {
+        /// Whether the app has done what it does when the window is closed. It cannot
+        /// when the display is lost while the app itself draws.
+        saved: bool,
+        /// What the windowing or rendering backend said of it, if it did.
+        cause: Option<String>,
+    },
 }
 
 /// Everything [`run_gui`] needs, gathered in one struct.
@@ -195,7 +212,8 @@ pub fn check_display() -> Result<(), GuiLaunchError> {
 ///
 /// Returns [`GuiLaunchError::NoDisplay`] when no display is reachable and
 /// [`GuiLaunchError::Backend`] when the main-thread host is not serving or
-/// eframe fails to start or run.
+/// eframe fails to start or run, and [`GuiLaunchError::DisplayLost`] when the display
+/// went away under the window.
 pub async fn run_gui(opts: GuiOptions) -> anyhow::Result<()> {
     check_display()?;
 

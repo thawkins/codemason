@@ -233,6 +233,8 @@ mod test_context_panel_t009;
 mod test_context_panel_t013;
 #[path = "test_context_panel_t015.rs"]
 mod test_context_panel_t015;
+#[path = "test_cut_off_one_shot.rs"]
+mod test_cut_off_one_shot;
 #[path = "test_db_command.rs"]
 mod test_db_command;
 #[path = "test_diff_view.rs"]
@@ -613,6 +615,8 @@ mod test_session_ops_more;
 mod test_session_resume;
 #[path = "test_session_windows.rs"]
 mod test_session_windows;
+#[path = "test_session_windows_runs.rs"]
+mod test_session_windows_runs;
 #[path = "test_sessions_sidebar.rs"]
 mod test_sessions_sidebar;
 #[path = "test_settled_questions.rs"]
@@ -679,6 +683,14 @@ mod test_slash_team_create_leader;
 mod test_slash_teams_deep;
 #[path = "test_slash_tools.rs"]
 mod test_slash_tools;
+#[path = "test_spec_impl_autofix.rs"]
+mod test_spec_impl_autofix;
+#[path = "test_spec_impl_autopilot.rs"]
+mod test_spec_impl_autopilot;
+#[path = "test_spec_impl_cut_off.rs"]
+mod test_spec_impl_cut_off;
+#[path = "test_spec_impl_failed_turn.rs"]
+mod test_spec_impl_failed_turn;
 #[path = "test_spec_impl_parallel.rs"]
 mod test_spec_impl_parallel;
 #[path = "test_spec_jtbd.rs"]
@@ -882,6 +894,16 @@ mod test_quit_confirmation;
 mod test_quit_workflows;
 #[path = "test_sandboxes_command.rs"]
 mod test_sandboxes_command;
+#[path = "test_session_map.rs"]
+mod test_session_map;
+#[path = "test_session_map_events.rs"]
+mod test_session_map_events;
+#[path = "test_session_map_jump.rs"]
+mod test_session_map_jump;
+#[path = "test_session_map_waits.rs"]
+mod test_session_map_waits;
+#[path = "test_session_map_workflows.rs"]
+mod test_session_map_workflows;
 #[path = "test_slash_mid_turn.rs"]
 mod test_slash_mid_turn;
 #[path = "test_status_text.rs"]

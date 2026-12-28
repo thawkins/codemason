@@ -82,6 +82,7 @@ pub mod sandboxes;
 pub mod scheduled;
 pub mod session_menu;
 pub mod shortcuts;
+pub mod spec_coverage;
 pub mod spec_create;
 pub mod spec_implement;
 pub mod stores;
@@ -380,8 +381,9 @@ pub(crate) fn covers_prompt(app: &App) -> bool {
 }
 
 /// Whether an overlay dialog of the GUI's own is in front of the window being drawn:
-/// one that stops every window (`Overlay`), or the review of a research list, which
-/// is in the window of its session.
+/// one that stops every window (`Overlay`), or one that only its window has: the
+/// review of a research list, in the window of its session, and the coverage report
+/// over a session map, in the window of the map.
 ///
 /// Both the key router and the native-menu gate read this, so a new overlay cannot be
 /// added to one and missed by the other (the Template dialog was missing from both,
@@ -396,7 +398,7 @@ pub(crate) fn covers_prompt(app: &App) -> bool {
 /// `true` while any of those overlays is open.
 #[must_use]
 pub fn overlay_open(ctx: &egui::Context) -> bool {
-    has_app_overlay(ctx) || research_review::is_open(ctx)
+    has_app_overlay(ctx) || research_review::is_open(ctx) || spec_coverage::is_open(ctx)
 }
 
 /// Whether an overlay is open that stops every window but the one that shows it.
@@ -499,6 +501,8 @@ pub(crate) struct Front {
     overlays: Vec<Overlay>,
     /// Which research list is to be checked.
     review: Option<String>,
+    /// Whether the coverage report is over the session map.
+    has_coverage: bool,
 }
 
 impl Front {
@@ -558,8 +562,12 @@ impl Front {
             subject,
             overlays: Overlay::open(ctx).collect(),
             review: research_review::shown(ctx),
+            has_coverage: spec_coverage::is_open(ctx),
         };
-        let is_empty = dialog.is_none() && front.overlays.is_empty() && front.review.is_none();
+        let is_empty = dialog.is_none()
+            && front.overlays.is_empty()
+            && front.review.is_none()
+            && !front.has_coverage;
         (!is_empty).then_some(front)
     }
 

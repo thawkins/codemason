@@ -374,7 +374,7 @@ impl ReportStatus {
     /// Classify a `SubagentComplete::finish_reason` label into the report
     /// status shown on the Agents panel.
     ///
-    /// A label of `"length"`, `"truncation"`, or `"content_filter"` means the
+    /// A label of `"length"`, `"context_window"`, `"truncation"`, or `"content_filter"` means the
     /// provider cut the reply short, so the report is incomplete
     /// ([`ReportStatus::Truncated`]); `"continued"` means the continuation
     /// retry recovered the tail ([`ReportStatus::Continued`]). Anything else
@@ -384,7 +384,9 @@ impl ReportStatus {
     pub fn from_finish_reason_label(label: &str) -> Self {
         match label {
             "continued" => Self::Continued,
-            "length" | "truncation" | "content_filter" | "truncated" => Self::Truncated,
+            "length" | "context_window" | "truncation" | "content_filter" | "truncated" => {
+                Self::Truncated
+            }
             _ => Self::Complete,
         }
     }
@@ -395,6 +397,12 @@ impl std::fmt::Display for ReportStatus {
         f.write_str(self.as_str())
     }
 }
+
+/// Tells an agent that the report it gets is one of a sub-agent whose reply was
+/// cut off ([`ReportStatus::Truncated`]).
+pub(crate) const TRUNCATED_REPORT_NOTE: &str = "[!]  Report is TRUNCATED: the reply of the \
+    sub-agent was cut off before it finished. Treat this report as incomplete - re-run the task \
+    with a narrower scope if you need the full text.";
 
 /// Starts the parent id under which the job engine registers the agent of a
 /// run (see [`crate::scheduled`]). The id of a session never starts with it.
@@ -1075,6 +1083,9 @@ impl AgentManager {
                 // terminal reason is what tells a cancel from a real finish.
                 let reason = self.processor.last_message_end_reason(&child_sid);
                 let cancelled = matches!(reason, Some(FinishReason::Cancelled));
+                let finish_reason = reason
+                    .as_ref()
+                    .map_or("stop", crate::session::finish_reason_label);
                 // The snapshot returned to the caller is taken under the same
                 // guard that marks the entry reported: once the guard drops, a
                 // concurrent drain may reap it, so a later lookup could fail.
@@ -1089,6 +1100,7 @@ impl AgentManager {
                     };
                     entry.result = Some(Arc::from(response.as_str()));
                     entry.completed_at = Some(Utc::now());
+                    entry.report_status = ReportStatus::from_finish_reason_label(finish_reason);
                     // The caller receives the result inline, so the entry is
                     // already "reported"; the next drain reaps it.
                     entry.reported = true;
@@ -1112,10 +1124,7 @@ impl AgentManager {
                         summary,
                         success: true,
                         duration_ms,
-                        finish_reason: reason
-                            .as_ref()
-                            .map_or("stop", crate::session::finish_reason_label)
-                            .to_string(),
+                        finish_reason: finish_reason.to_string(),
                         status: snapshot.status.as_str().to_string(),
                         output_file: None,
                     });
@@ -1200,6 +1209,7 @@ impl AgentManager {
             model_override,
             working_dir,
             false,
+            false,
             time_bound_secs,
             None,
             self.processor.load_config_cached(),
@@ -1244,6 +1254,7 @@ impl AgentManager {
             model_override,
             working_dir,
             false,
+            false,
             time_bound_secs,
             None,
             self.processor.load_config_cached(),
@@ -1276,7 +1287,49 @@ impl AgentManager {
             model_override,
             working_dir,
             true,
+            false,
             time_bound_secs,
+            None,
+            self.processor.load_config_cached(),
+            |_| std::future::ready(Ok(())),
+        )
+        .await
+    }
+
+    /// [`Self::spawn_detached`] for a caller that reads the result: the task has a waiter
+    /// from the start, so that no [`Self::drain_completed`] reaps it before, however soon
+    /// it ends. The caller must call [`Self::decrement_waiter`] when it has the result.
+    ///
+    /// # Arguments
+    ///
+    /// * `parent_session_id` - the session that owns the task.
+    /// * `agent_name` - the agent that runs it.
+    /// * `task_prompt` - what the agent is told.
+    /// * `working_dir` - the project the task runs in.
+    ///
+    /// # Returns
+    ///
+    /// The entry of the task as it was registered.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`Self::spawn_detached`] does. There is no waiter to take back then.
+    pub async fn spawn_detached_watched(
+        &self,
+        parent_session_id: &str,
+        agent_name: &str,
+        task_prompt: &str,
+        working_dir: &std::path::Path,
+    ) -> anyhow::Result<TaskEntry> {
+        self.spawn_background_mode(
+            parent_session_id,
+            agent_name,
+            task_prompt,
+            None,
+            working_dir,
+            true,
+            true,
+            None,
             None,
             self.processor.load_config_cached(),
             |_| std::future::ready(Ok(())),
@@ -1322,6 +1375,7 @@ impl AgentManager {
                 task_prompt,
                 model_override,
                 working_dir,
+                false,
                 false,
                 None,
                 Some(session_id),
@@ -1445,6 +1499,7 @@ impl AgentManager {
                 None,
                 &session.directory,
                 true,
+                false,
                 None,
                 Some(child_session_id.to_string()),
                 self.processor.load_config_cached(),
@@ -1457,6 +1512,7 @@ impl AgentManager {
     /// Shared implementation for [`spawn_background`] / [`spawn_detached`] /
     /// [`spawn_background_with_setup`]. `detached` toggles whether the task
     /// participates in the wait/list surface (see [`TaskEntry::detached`]);
+    /// `watched` registers it with a waiter (see [`Self::spawn_detached_watched`]);
     /// `setup` runs on the new child session id before the task is registered.
     #[allow(clippy::too_many_arguments)]
     async fn spawn_background_mode<F, Fut>(
@@ -1467,6 +1523,7 @@ impl AgentManager {
         model_override: Option<&str>,
         working_dir: &std::path::Path,
         detached: bool,
+        watched: bool,
         time_bound_secs: Option<u64>,
         existing_child: Option<String>,
         config: Arc<Config>,
@@ -1556,7 +1613,7 @@ impl AgentManager {
             &config,
             "background agent",
         );
-        let entry = build_task_entry(
+        let mut entry = build_task_entry(
             &task_id,
             parent_session_id,
             &child_sid,
@@ -1567,6 +1624,7 @@ impl AgentManager {
             time_bound_secs,
             model,
         );
+        entry.waiter_count = u32::from(watched);
         self.tasks.insert(task_id.clone(), entry.clone());
         // P-11: mark that there is at least one pending background task so
         // the agent loop's `drain_completed` call is not skipped. A detached
@@ -2736,8 +2794,7 @@ pub(crate) fn incomplete_reply(
     if entry.status != TaskStatus::Completed {
         return Some(format!("the agent was {}", entry.status));
     }
-    // The finish reason does not show the limit: it stays that of the last
-    // step taken. The loop counts a step before it checks the limit, so only
+    // The recorded reason says only that the turn was cut off. The loop counts a step before it checks the limit, so only
     // a run stopped there has counted more steps than it may take. The shared
     // loop can drop a plain-text reply given on the last allowed step, which
     // then reads as failed here: the safe direction.

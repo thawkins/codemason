@@ -404,6 +404,24 @@ fn test_reconcile_clean_merge_neither_logs_nor_repaints() {
     );
 }
 
+/// A snapshot is taken off-thread, so the completion can arrive between the
+/// moment it was taken and the moment it is adopted.
+#[test]
+fn test_reconcile_ignores_a_snapshot_older_than_the_completion() {
+    use codemason_agent::task::TaskStatus;
+    let mut app = make_app();
+    let live = entry("t1", TaskStatus::Running);
+    app.active_tasks.push(live.clone());
+    app.apply_registry_reconciliation(vec![entry("t1", TaskStatus::Completed)]);
+    assert_eq!(app.agents_history.len(), 1);
+
+    app.apply_registry_reconciliation(vec![live]);
+    assert!(app.active_tasks.is_empty(), "the agent has finished");
+
+    app.apply_registry_reconciliation(vec![entry("t1", TaskStatus::Completed)]);
+    assert_eq!(app.agents_history.len(), 1, "it finished once");
+}
+
 /// A terminated registry entry that was never painted gains no ghost row and
 /// no reconciliation log line - the safety net only repairs divergence, it
 /// never paints finished work.

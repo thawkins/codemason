@@ -48,6 +48,26 @@ impl App {
         self.refresh_workflow_pane();
     }
 
+    /// Show a run in the Workflow tab because a person has asked for it: the tab comes
+    /// to the front with the keyboard. What was typed about the run stays when the tab
+    /// has it open already.
+    ///
+    /// # Arguments
+    ///
+    /// * `run` - the full id of the run.
+    pub fn go_to_workflow_run(&mut self, run: &str) {
+        let pane = &mut self.workflow_pane;
+        if pane.selected_run.as_deref() == Some(run) {
+            pane.raise = true;
+            // What was asked for last is what is shown.
+            self.workflow_editor.raise = false;
+            self.workflow_editor.asked_for = false;
+        } else {
+            self.open_workflow_pane(Some(run.to_string()));
+        }
+        self.workflow_pane.asked_for = true;
+    }
+
     /// Show another run in the workflow pane. Clears the view, the selected
     /// step and the note, which belong to the run shown before.
     ///
@@ -200,6 +220,8 @@ impl App {
         let selected = self.workflow_pane.selected_run.as_deref() == Some(&*action.run_id);
         let text = match result {
             Ok((text, result)) => {
+                // No event tells of a decision for a runner in another process.
+                self.read_waiting_runs();
                 match result {
                     ActionResult::Done => {}
                     // Its last event is handled, so nothing would remove the link.

@@ -211,9 +211,13 @@ fn anthropic_model_to_info(
             output: 0.0,
         }),
         capabilities,
-        context_window: anthropic_usize(entry, &["context_window", "input_token_limit"])
-            .or_else(|| default.map(|model| model.context_window))
-            .unwrap_or(DEFAULT_CONTEXT_WINDOW),
+        // `max_input_tokens` is the name in the Models API.
+        context_window: anthropic_usize(
+            entry,
+            &["max_input_tokens", "context_window", "input_token_limit"],
+        )
+        .or_else(|| default.map(|model| model.context_window))
+        .unwrap_or(DEFAULT_CONTEXT_WINDOW),
         max_output: anthropic_usize(entry, &["max_output_tokens", "output_token_limit"])
             .or_else(|| default.and_then(|model| model.max_output)),
         request_multiplier: default.and_then(|model| model.request_multiplier),
@@ -597,6 +601,12 @@ pub(crate) fn messages_event_stream(
                                 let reason = match stop_reason {
                                     "tool_use" => FinishReason::ToolUse,
                                     "max_tokens" => FinishReason::Length,
+                                    "model_context_window_exceeded" => {
+                                        FinishReason::ContextWindow
+                                    }
+                                    // A safety classifier stopped the reply, before
+                                    // any text or in the middle of it.
+                                    "refusal" => FinishReason::ContentFilter,
                                     _ => FinishReason::Stop,
                                 };
                                 yield StreamEvent::Finish { reason };

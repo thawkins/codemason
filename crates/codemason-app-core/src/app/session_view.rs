@@ -22,10 +22,11 @@
 //! selected agent and teammate).
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 
 use codemason_agent::agent::AgentInfo;
+use codemason_agent::event::CutOff;
 use codemason_agent::message::Message;
 use codemason_agent::permission::PermissionRequest;
 use codemason_agent::team::{SwarmState, TeamConfig, TeamMember};
@@ -36,6 +37,58 @@ use super::state::{
     RollbackOfferState, SETTLED_PLANS_MAX, SETTLED_QUESTIONS_MAX, SettledPlan, SettledQuestion,
     SettledSpec, SpecImplState,
 };
+use crate::session_map::spec_is_paused;
+
+/// Which turn the events of a session belong to once an `AgentError` came.
+///
+/// An `AgentError` names no turn, and more events of its turn can follow: a
+/// second error, or a `MessageEnd` after a write to the database. What tells the
+/// turns apart is the `cancel_flag` that each of them holds until its events are
+/// out, and that each reports its `MessageStart` before anything else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TurnError {
+    /// No error came since the last start or end of a turn.
+    None,
+    /// The turn still holds its flag, so it goes on: its own `MessageEnd` ends
+    /// it, or else the housekeeping pass once the flag is free.
+    Running,
+    /// The error has ended the turn. All its events were out by then, so what
+    /// comes before the next `MessageStart` is of that turn and not of one that
+    /// was sent since.
+    Ended,
+    /// The error has ended a turn that this session holds no flag of: a client of
+    /// the web API started it. Its events may still be on their way, so before
+    /// the next `MessageStart` a `MessageEnd` that says it failed is of that turn.
+    EndedWithoutFlag,
+}
+
+/// Whether a good end of a turn completes the open task of the `/spec impl` run.
+///
+/// After a turn that did not finish its task, the next one can be about anything
+/// the user asked, so its good end says nothing about the task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpecPause {
+    /// It does: the turn is the one that the run has sent.
+    None,
+    /// An error has ended the turn that the run has sent. Unless its own end still
+    /// says that all went well, this is [`Self::Paused`] from the next start on.
+    ByError,
+    /// It does not: the run sends the task again, which leads back to
+    /// [`Self::None`].
+    Paused,
+}
+
+/// The second turn of `/spec add`: it writes the plan of the spec anew, once the
+/// first turn has added the feature.
+#[derive(Debug)]
+pub(crate) struct SpecAddUpdate {
+    /// The spec that the feature was added to.
+    pub(crate) spec_id: String,
+    /// The `specs/` folder that holds it.
+    pub(crate) specs_root: std::path::PathBuf,
+    /// The agent of both turns.
+    pub(crate) agent: AgentInfo,
+}
 
 /// State owned by one open session.
 pub struct SessionView {
@@ -126,10 +179,14 @@ pub struct SessionView {
     /// drain stops and resumes once the session is focused (audit AC3-04).
     pub queue_awaits_focus: bool,
     /// A queued entry was left behind by a step that cannot await a drain - the
-    /// compaction poll, which runs synchronously. The next housekeeping pass
-    /// resumes the queue, so an entry queued behind a `/compact` is not stranded
+    /// compaction poll, or the end of a paused `/spec impl` run. The next
+    /// housekeeping pass resumes the queue, so an entry queued behind a `/compact` is not stranded
     /// until some unrelated turn finishes (compaction emits no `MessageEnd`).
     pub queue_awaits_drain: bool,
+    /// A skill that runs in a session of its own, and the `cancel_flag` it was
+    /// started with. No event of this session tells its end, so the
+    /// housekeeping pass looks for it and frees the boundary for the queue.
+    pub(crate) forked_skill: Option<(tokio::task::JoinHandle<()>, Arc<AtomicBool>)>,
     /// The prompt of a failed automatic compaction went back into the input,
     /// and the queue was written after it. Read through
     /// [`Self::returned_prompt_waits`]; it ends when the person sends a
@@ -221,6 +278,9 @@ pub struct SessionView {
     /// spawned task only logs, so this slot is what keeps the UI status from
     /// being stuck at "rolling back..." forever.
     pub rollback_result: Arc<std::sync::Mutex<Option<Result<bool, String>>>>,
+    /// The second turn of a `/spec add` whose first one runs, consumed by the
+    /// `MessageEnd` of that one.
+    pub(crate) pending_spec_add_update: Option<SpecAddUpdate>,
     /// Pending `/spec reverse --create <name>` chaining: the spec name is stored
     /// here before the LLM generation task spawns, and consumed by `MessageEnd`
     /// to invoke `/spec create <name> <generated-prompt>` once the LLM
@@ -241,6 +301,8 @@ pub struct SessionView {
     /// agent turn ends, the TUI checks the just-run task's status and, if
     /// completed, dispatches the next task's prompt.
     pub spec_impl_state: Option<SpecImplState>,
+    /// Whether that run was paused since it last sent a task.
+    pub(crate) spec_pause: SpecPause,
     /// Currently active spec ID for context injection.
     pub active_spec: Option<String>,
     /// True when autopilot mode is active. Agent continues autonomously until
@@ -418,6 +480,28 @@ pub struct SessionView {
     /// `true` when a run failed while this session was in the background
     /// and the user has not focused it since (FR-04).
     pub errored: bool,
+    /// Whether the last turn that reported failed, whether or not the user has
+    /// looked since. [`Self::last_turn_failed`] is what to ask: a turn that is
+    /// on its way has not reported yet.
+    pub(crate) turn_failed: bool,
+    /// The message whose `MessageEnd` will close a turn that failed.
+    /// [`Self::turn_failed`] cannot say so while the turn runs: a turn can
+    /// survive an error it reported.
+    pub(crate) failed_message: Option<String>,
+    /// What an `AgentError` meant for the turn it came in.
+    pub(crate) turn_error: TurnError,
+    /// The `cancel_flag` of the turn that the queue has waited one pass for, because
+    /// its task was over and nothing had been heard of it. A flag and not a `bool`,
+    /// so that it says nothing about any other turn, and weak, as a turn runs while
+    /// anyone but the session holds its flag.
+    pub(super) unheard_turn: Weak<AtomicBool>,
+    /// The message whose `MessageEnd` will close a turn that was cut off, and
+    /// what cut it off.
+    pub(crate) cut_off_message: Option<(String, CutOff)>,
+    /// The last turn that ended was cut off or its reply was blocked, so a
+    /// `/spec impl` run of this session waits for the user. It is no failure of
+    /// the session.
+    pub(crate) cut_off: bool,
     // ---- M6: per-session working directory ----
     /// The directory this session works in (`sessions.directory`). Empty
     /// until the session is created or loaded; focusing the session makes it
@@ -482,10 +566,21 @@ impl SessionView {
             .is_some_and(|flag| Arc::strong_count(flag) > 1)
     }
 
-    /// Whether the next queued entry is a slash command that a person typed.
+    /// The position of the queued entry that goes out next, or `None` when none
+    /// may. This is the oldest one, but while the `/spec impl` run of the session
+    /// is paused the wake-ups of Auto-fix keep their places and wait: only a
+    /// prompt of the user continues the run.
+    pub(super) fn next_queued(&self) -> Option<usize> {
+        let paused = spec_is_paused(self);
+        let mut queue = self.input_queue.iter();
+        queue.position(|entry| !paused || entry.origin != MessageOrigin::Autofix)
+    }
+
+    /// Whether the entry that goes out next ([`Self::next_queued`]) is a slash
+    /// command that a person typed.
     pub(super) fn next_queued_is_command(&self) -> bool {
-        self.input_queue
-            .front()
+        self.next_queued()
+            .and_then(|next| self.input_queue.get(next))
             .is_some_and(|e| e.origin == MessageOrigin::User && e.text.starts_with('/'))
     }
 
@@ -529,6 +624,7 @@ impl SessionView {
             queue_next_pending: false,
             queue_awaits_focus: false,
             queue_awaits_drain: false,
+            forked_skill: None,
             queue_awaits_prompt: false,
             wrap_it_default_branch: None,
             pending_send_after_compact: None,
@@ -560,10 +656,12 @@ impl SessionView {
             pending_plan_restore: None,
             pending_rollback: None,
             rollback_result: Arc::new(std::sync::Mutex::new(None)),
+            pending_spec_add_update: None,
             pending_reverse_create: None,
             pending_reverse_create_folder: None,
             pending_reverse_answer: String::new(),
             spec_impl_state: None,
+            spec_pause: SpecPause::None,
             active_spec: None,
             autopilot_enabled: false,
             autopilot_token_budget: None,
@@ -613,6 +711,12 @@ impl SessionView {
             pending_forcecleanup: None,
             unread: false,
             errored: false,
+            turn_failed: false,
+            failed_message: None,
+            turn_error: TurnError::None,
+            unheard_turn: Weak::new(),
+            cut_off_message: None,
+            cut_off: false,
             directory: std::path::PathBuf::new(),
             tool_list_views: HashMap::new(),
         }
@@ -661,6 +765,30 @@ impl SessionView {
         {
             self.swarm_state = None;
         }
+    }
+
+    /// Whether a turn runs, or has been sent and has yet to report its start.
+    pub(crate) fn turn_in_flight(&self) -> bool {
+        self.is_processing || self.cancel_flag.is_some()
+    }
+
+    /// Whether the task of the turn that this session waits for is over: nothing
+    /// but this session holds its `cancel_flag`.
+    pub(crate) fn turn_task_is_over(&self) -> bool {
+        let flag = self.cancel_flag.as_ref();
+        flag.is_none_or(|flag| Arc::strong_count(flag) == 1)
+    }
+
+    /// Whether an event that ends a turn is of the one before the turn that was
+    /// sent last. See [`TurnError::Ended`].
+    pub(crate) fn end_is_of_an_old_turn(&self) -> bool {
+        self.turn_error == TurnError::Ended && self.turn_in_flight()
+    }
+
+    /// Whether the last turn failed and no other has been started since,
+    /// looked at or not. A turn the user stopped has not failed.
+    pub(crate) fn last_turn_failed(&self) -> bool {
+        self.turn_failed && !self.turn_in_flight()
     }
 
     /// Returns what this session needs from the user right now.
@@ -790,6 +918,11 @@ impl std::fmt::Debug for SessionView {
             .field("swarm_active", &self.swarm_state.is_some())
             .field("unread", &self.unread)
             .field("errored", &self.errored)
+            .field("turn_failed", &self.turn_failed)
+            .field("failed_message", &self.failed_message)
+            .field("cut_off_message", &self.cut_off_message)
+            .field("cut_off", &self.cut_off)
+            .field("spec_pause", &self.spec_pause)
             .field("directory", &self.directory)
             .finish_non_exhaustive()
     }

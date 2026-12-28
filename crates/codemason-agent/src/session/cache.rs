@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use crate::llm::{ChatMessage, ToolDefinition};
 use crate::session::history::history_version_of;
 use crate::tool::ToolRegistry;
+use codemason_config::compaction::CompactionConfig;
 use codemason_types::ThinkingConfig;
 
 /// Cache key for the tool-definition lists (FR-015).
@@ -206,6 +207,24 @@ pub struct SessionState {
     /// charges every tool definition - against the threshold, so compaction
     /// fired while the provider-reported usage was far below it.
     reported_anchor_estimate: Option<usize>,
+    /// Estimate of the system prompt and the tool definitions of the last
+    /// request, which no compaction makes smaller; `0` before the first one.
+    fixed_tokens: usize,
+    /// The request that the last compaction of this session left, or could not
+    /// make smaller; `None` without one.
+    compacted: Option<CompactedRequest>,
+}
+
+/// The request that a compaction left, or could not make smaller.
+#[derive(Debug, Clone, Copy)]
+struct CompactedRequest {
+    /// Its size without what was added since; only the conversation until the
+    /// first request goes out.
+    tokens: usize,
+    /// The context window it was made for, `0` until the first request goes out.
+    context_window: usize,
+    /// Whether the compaction failed because its summary was cut off.
+    cut_off: bool,
 }
 
 impl SessionState {
@@ -225,6 +244,8 @@ impl SessionState {
             cached_serialised: None,
             last_reported_input_tokens: 0,
             reported_anchor_estimate: None,
+            fixed_tokens: 0,
+            compacted: None,
         }
     }
 
@@ -251,6 +272,8 @@ impl SessionState {
         self.pending_history_version = 0;
         self.cached_serialised = None;
         self.clear_reported_input_tokens();
+        // A new history: nothing was compacted in it.
+        self.compacted = None;
     }
 
     /// Return the provider-reported input token count from the most recent LLM request.
@@ -265,11 +288,19 @@ impl SessionState {
     ///
     /// # Arguments
     ///
-    /// * `tokens` - provider-reported `input_tokens` of the request (`0` when
-    ///   unavailable).
+    /// * `tokens` - provider-reported `input_tokens` of the request. The first
+    ///   count after a compaction, less what was added since, is the size that
+    ///   the compaction left.
     /// * `anchor_estimate` - local estimate of that same request, or `None`
     ///   when it is unknown.
     pub fn set_reported_input_tokens(&mut self, tokens: u64, anchor_estimate: Option<usize>) {
+        if tokens > 0
+            && self.last_reported_input_tokens == 0
+            && let Some(compacted) = self.compacted.as_mut()
+        {
+            let added = anchor_estimate.map_or(0, |all| all.saturating_sub(compacted.tokens));
+            compacted.tokens = (tokens as usize).saturating_sub(added);
+        }
         self.last_reported_input_tokens = tokens;
         self.reported_anchor_estimate = anchor_estimate;
     }
@@ -294,6 +325,113 @@ impl SessionState {
     /// a request that carries the compacted history.
     pub fn clear_reported_input_tokens(&mut self) {
         self.set_reported_input_tokens(0, None);
+    }
+
+    /// Estimate of the part of the last request that no compaction makes
+    /// smaller, or `0` when no request was measured.
+    #[must_use]
+    pub fn fixed_tokens(&self) -> usize {
+        self.fixed_tokens
+    }
+
+    /// Set the size of the system prompt and the tool definitions when no
+    /// request was measured yet, as after a restart.
+    pub fn assume_fixed_tokens(&mut self, fixed_tokens: usize) {
+        if self.fixed_tokens == 0 {
+            self.fixed_tokens = fixed_tokens;
+        }
+    }
+
+    /// Record that a compaction replaced the history. No provider count
+    /// describes the new one, so the last count goes
+    /// ([`Self::clear_reported_input_tokens`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `history_tokens` - estimate of the compacted conversation.
+    pub fn note_compaction(&mut self, history_tokens: usize) {
+        self.clear_reported_input_tokens();
+        self.compacted = Some(CompactedRequest {
+            tokens: history_tokens,
+            context_window: 0,
+            cut_off: false,
+        });
+    }
+
+    /// Record an automatic compaction that failed because its summary was cut
+    /// off. Another try would end the same way, so it counts as one that could
+    /// not make the request smaller, but is made before the window is full
+    /// ([`crate::compaction::estimator::CUT_OFF_HOLD_MAX_FRACTION`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `context_window` - the model's context window in tokens.
+    /// * `request_tokens` - size of the request that was to be compacted.
+    pub fn note_cut_off_compaction(&mut self, context_window: usize, request_tokens: usize) {
+        self.compacted = Some(CompactedRequest {
+            tokens: request_tokens,
+            context_window,
+            cut_off: true,
+        });
+    }
+
+    /// Take note of the request that is sent now.
+    ///
+    /// # Arguments
+    ///
+    /// * `context_window` - the model's context window in tokens.
+    /// * `fixed_tokens` - estimate of its system prompt and tool definitions.
+    pub fn note_request(&mut self, context_window: usize, fixed_tokens: usize) {
+        self.fixed_tokens = fixed_tokens;
+        if let Some(compacted) = self.compacted.as_mut()
+            && compacted.context_window == 0
+        {
+            compacted.context_window = context_window;
+            compacted.tokens += fixed_tokens;
+        }
+    }
+
+    /// Whether an automatic compaction of a request that is over the limit
+    /// must wait, because it cannot help
+    /// ([`crate::compaction::compaction_hold`]) or because no request went out
+    /// since the last one. The agent loop and the check before a prompt is
+    /// sent both ask this.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - compaction configuration.
+    /// * `context_window` - the model's context window in tokens.
+    /// * `current_tokens` - size of the request.
+    #[must_use]
+    pub fn holds_compaction(
+        &self,
+        config: &CompactionConfig,
+        context_window: usize,
+        current_tokens: u64,
+    ) -> bool {
+        // What a compaction left for another window says nothing here.
+        let compacted = self
+            .compacted
+            .filter(|c| c.context_window == 0 || c.context_window == context_window);
+        if compacted.is_some_and(|c| c.context_window == 0) {
+            return true;
+        }
+        crate::compaction::compaction_hold(
+            config,
+            context_window,
+            self.fixed_tokens,
+            compacted.map(|c| c.tokens),
+        )
+        .map(|size| {
+            if compacted.is_some_and(|c| c.cut_off) {
+                let latest =
+                    context_window as f64 * crate::compaction::estimator::CUT_OFF_HOLD_MAX_FRACTION;
+                size.min(latest as usize)
+            } else {
+                size
+            }
+        })
+        .is_some_and(|size| current_tokens <= size as u64)
     }
 
     /// Return the cached chat-message list when the supplied history

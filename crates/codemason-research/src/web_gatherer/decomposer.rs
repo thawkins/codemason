@@ -413,6 +413,7 @@ impl LlmQueryDecomposer {
         crate::run_counters::record_llm_call();
         let mut stream = client.chat(request).await?;
         let mut text = String::new();
+        let mut cut_off = false;
         while let Some(event) = stream.next().await {
             match event {
                 StreamEvent::TextDelta { text: delta } => text.push_str(&delta),
@@ -423,9 +424,12 @@ impl LlmQueryDecomposer {
                 StreamEvent::Error { message } => anyhow::bail!("provider error: {message}"),
                 // Keep draining after a finish: some providers report usage
                 // after it (as `complete_once` does).
-                StreamEvent::Finish { .. } => {}
+                StreamEvent::Finish { reason } => cut_off |= reason.cut_off().is_some(),
                 _ => {}
             }
+        }
+        if cut_off {
+            anyhow::bail!("the reply of the model was cut off");
         }
 
         parse_query_decomposition(&text, self.max_queries)

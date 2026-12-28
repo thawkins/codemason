@@ -1087,6 +1087,12 @@ fn schemas() -> Value {
                 "id": { "type": "string" },
                 "agent": { "type": "string" },
                 "status": { "type": "string" },
+                "report_status": {
+                    "type": "string",
+                    "enum": ["complete", "continued", "truncated"],
+                    "description": "Whether `result` is the whole report. `continued`: it was cut off and then completed. `truncated`: it was cut off, so `result` is only a part. Read it once `status` is `completed`."
+                },
+                "result": { "type": ["string", "null"] },
                 "background": { "type": "boolean" }
             }
         },

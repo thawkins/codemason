@@ -356,22 +356,25 @@ const SANDBOX_TIMEOUT_GRACE_SECS: u64 = 10;
 /// exits with its `kill`'s status: 0 when it killed the command, nonzero
 /// when the command had already exited.
 ///
-/// A short command can end before the watchdog has a process group, or while
-/// it gets one, so the script signals the group, the watchdog itself and the
-/// group again. Whatever the watchdog had reached, it is then dead, unless it
-/// has fired, and `wait $w` returns. The last signal ends a `sleep` that began
-/// between the first two: that `sleep` keeps the group, and so the number `$w`,
-/// alive. The watchdog holds none of the output streams, whose end the runtimes
-/// wait for. `dash` reports the job that a signal ended while it waits, which would
-/// look like an error of the command.
+/// A short command can end while the watchdog is at any step of its own start, so
+/// `TERM` goes to the watchdog itself, which it reaches with or without a process
+/// group. What is left then is its `sleep`, and that can begin after the signal: a
+/// shell holds `TERM` back while it starts a process, and the new process has none
+/// of the signals that wait for its parent. So the group is ended only once `wait`
+/// has seen the watchdog die, when nothing can join it any more. The group is there
+/// as long as its `sleep` is; without one, the signal finds nothing.
+///
+/// The watchdog holds none of the output streams, whose end the runtimes wait for.
+/// `dash` reports the job that a signal ended while it waits, which would look like
+/// an error of the command.
 fn sandbox_timeout_script(inner: &str, timeout_secs: u64) -> String {
     format!(
         "setsid sh -lc {inner} & c=$!; \
          setsid sh -c \"sleep {timeout_secs}; trap '' TERM; kill -KILL -$c\" >/dev/null 2>&1 & w=$!; \
          wait $c; rc=$?; \
-         kill -TERM -$w 2>/dev/null; kill -TERM $w 2>/dev/null; \
-         kill -TERM -$w 2>/dev/null; wait $w 2>/dev/null; \
-         if [ $? -eq 0 ]; then exit {SANDBOX_TIMEOUT_EXIT}; fi; exit $rc",
+         kill -TERM $w 2>/dev/null; wait $w 2>/dev/null; \
+         if [ $? -eq 0 ]; then exit {SANDBOX_TIMEOUT_EXIT}; fi; \
+         kill -KILL -$w 2>/dev/null; exit $rc",
         inner = sq(inner)
     )
 }

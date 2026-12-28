@@ -28,7 +28,7 @@ use super::command_place::MainOutcome;
 use super::helpers::short_session_id;
 use super::project_services::root_of;
 use super::session_ops::recover_poisoned;
-use super::session_view::{Attention, SessionView};
+use super::session_view::{Attention, SessionView, TurnError};
 use super::session_windows::Selection;
 use super::state::App;
 use super::workflow_tab::TranscriptRequest;
@@ -530,6 +530,23 @@ impl App {
             self.handle_autofix_trigger(session_id, kind, summary, prompt, request);
             return;
         }
+        // The end of a loop stays on the session map, whether or not its
+        // session is open; the handler below tells the session itself.
+        if let Event::LoopTerminated {
+            session_id,
+            status,
+            iterations,
+            verification,
+            reason,
+        } = &event
+        {
+            let end = crate::session_map::LoopEnd {
+                status: status.clone(),
+                verification: verification.clone(),
+                reason: reason.clone(),
+            };
+            self.end_loop(session_id, *iterations, end);
+        }
         // Team and sub-agent lifecycle changes the Sessions pane's team rows.
         if matches!(
             event,
@@ -754,6 +771,8 @@ impl App {
             return;
         };
         let was_processing = self.session.is_processing;
+        // The user was told of the error of this turn when it came.
+        let told = self.session.turn_error == TurnError::Running;
         let was_waiting = self.session.attention() == Attention::Waiting;
         self.handle_focused_event(event).await;
         // By id: the end of a turn can run a queued command that closes the
@@ -778,7 +797,7 @@ impl App {
                 Some("waiting")
             } else if failed {
                 Some("failed")
-            } else if finished && !is_read {
+            } else if finished && !is_read && !told {
                 Some("finished")
             } else {
                 None
@@ -2358,6 +2377,7 @@ impl App {
         self.session.last_input_tokens = 0;
         self.session.unread = false;
         self.session.errored = false;
+        self.session.turn_failed = false;
         self.reset_message_cache();
     }
 

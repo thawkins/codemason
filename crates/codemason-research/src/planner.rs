@@ -263,6 +263,7 @@ impl Planner for LlmPlanner {
         };
 
         let mut text = String::new();
+        let mut cut_off = false;
         while let Some(event) = stream.next().await {
             match event {
                 StreamEvent::TextDelta { text: delta } => text.push_str(&delta),
@@ -273,13 +274,13 @@ impl Planner for LlmPlanner {
                 StreamEvent::Error { .. } => break,
                 // Keep draining after a finish: some providers report usage
                 // after it (as `complete_once` does).
-                StreamEvent::Finish { .. } => {}
+                StreamEvent::Finish { reason } => cut_off |= reason.cut_off().is_some(),
                 _ => {}
             }
         }
 
         let questions = match parse_llm_questions(&text, trimmed) {
-            Some(qs) if !qs.is_empty() => qs,
+            Some(qs) if !qs.is_empty() && !cut_off => qs,
             _ => return self.fallback.plan(topic).await,
         };
 
