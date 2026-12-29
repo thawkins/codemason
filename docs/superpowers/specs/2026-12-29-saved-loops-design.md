@@ -24,8 +24,8 @@ Today:
    found its goal met;
 2. a loop that was running when the app closed or crashed is there afterwards, paused, with
    its goal, limits, steps and tokens, and goes on from there with `Resume`;
-3. every paused loop is on the session map and counts as waiting, also when its session is
-   not open;
+3. every session with a paused or stopped loop is on the session map, also when it is idle
+   or not open, whatever the filters, and the loop counts as waiting;
 4. a loop that ended without reaching its goal can go on with `Resume` on its card, until
    the card is acknowledged;
 5. `/goal` is gone, and `/loop` does what it promised.
@@ -146,6 +146,11 @@ changed meanwhile, and the last check's reason.
 An ended loop that can be resumed has `Acknowledged` and `Resume` on its card.
 
 - The session's card says `needs you: loop paused`, in yellow, with since when.
+- **A session with a loop that can be resumed is always shown**, whatever the filters, also
+  when it does nothing else. That is a paused loop, or one that ended without reaching its
+  goal, until `Acknowledged` is pressed. A session whose last turn failed is shown in the
+  same way today (`MapSession::turn_failed`). Without this rule, turning off `Needs you`
+  would hide it.
 - It counts in `Session map (N waiting)`, is in the `Needs you` filter and is reached with
   `Go to next waiting`. It does so whoever paused it, as a paused spec run does.
 - A question or permission request of that session comes first, as for a spec run.
@@ -215,7 +220,10 @@ Documents: SPEC.md, QUICKSTART.md, GUI-QUICKSTART.md, CHANGELOG.md, `loopprogram
   that reached its goal. After a used up budget it starts at step 0.
 - `Esc`, `/loop pause`, `/loop stop` and quitting, each while a model answers and while a
   tool runs. The rollback after a restart restores the files from before the loop.
-- A paused loop of a session that is not open is on the map, in the count and in the filter.
+- An idle session with a paused, stopped, failed or out of budget loop is on the map with
+  every filter off, open or not, also after a restart. It is gone from there once the ended
+  loop is acknowledged. One whose loop reached its goal follows the filters.
+- A paused loop of a session that is not open is in the count and in the filter.
   Its buttons work with mouse and keyboard.
 - Each new test is seen to fail without its change.
 
