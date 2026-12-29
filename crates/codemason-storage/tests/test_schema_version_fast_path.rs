@@ -445,3 +445,51 @@ fn test_a_version_31_database_gains_the_map_columns_and_keeps_its_jobs() {
         assert_eq!(left, 0, "{case}: the old scheduler is gone");
     }
 }
+
+/// A version-32 database has no `autofix_default_off`, which every bind names:
+/// it gains the column, keeps its binding, and reads an off as the user's own.
+#[test]
+fn test_a_version_32_database_gains_the_autofix_default_off_column() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let path = dir.path().join("codemason.db");
+    let request = |number: u64| codemason_storage::SessionRequest {
+        session_id: "s".to_string(),
+        forge: "github".to_string(),
+        host: "github.com".to_string(),
+        repo: "o/r".to_string(),
+        number,
+        title: "Fix".to_string(),
+        web_url: format!("https://github.com/o/r/pull/{number}"),
+        head_branch: "fix".to_string(),
+        state: "open".to_string(),
+    };
+    {
+        let storage = Storage::open(&path).expect("first open");
+        storage
+            .create_session("s", "/nonexistent/p")
+            .expect("session");
+        storage
+            .bind_session_request(&request(1), false)
+            .expect("bind");
+        storage
+            .conn_lock_for_test()
+            .expect("lock")
+            .execute_batch(
+                "ALTER TABLE session_requests DROP COLUMN autofix_default_off;
+                 UPDATE settings SET value = '32' WHERE key = 'schema_version';",
+            )
+            .expect("rewind to the v32 shape");
+    }
+
+    let storage = Storage::open(&path).expect("migrate");
+    assert_eq!(
+        storage.session_request("s").expect("read"),
+        Some(request(1)),
+        "the binding is kept"
+    );
+    storage
+        .bind_session_request(&request(2), true)
+        .expect("a bind works on the migrated database");
+    let state = storage.session_autofix("s").expect("read").expect("bound");
+    assert!(!state.enabled, "an off from before is kept");
+}

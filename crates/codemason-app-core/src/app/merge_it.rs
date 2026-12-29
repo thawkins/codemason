@@ -239,8 +239,8 @@ pub fn merge_verdict(label: &str, snapshot: &Snapshot) -> MergeVerdict {
 ///
 /// `review_due` says an automatic review can start at all (a watcher with a
 /// reviewer is running); [`automatic_review_can_start`] narrows it to this
-/// binding, so a binding the watcher does not poll (Auto-fix off or paused, the
-/// session archived) is never held for a review that would never run.
+/// binding, so a binding Auto-fix does not watch (off or paused, or the session
+/// archived) is never held for a review.
 ///
 /// # Arguments
 ///

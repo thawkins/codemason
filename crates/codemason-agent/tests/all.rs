@@ -1025,6 +1025,8 @@ mod test_team_create_leader_gate;
 mod test_team_idle_give_up;
 #[path = "test_team_write_cancellation.rs"]
 mod test_team_write_cancellation;
+#[path = "test_workflow_desk.rs"]
+mod test_workflow_desk;
 #[path = "test_workflow_discovery.rs"]
 mod test_workflow_discovery;
 #[path = "test_workflow_dry_run.rs"]

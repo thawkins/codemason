@@ -855,6 +855,26 @@ fn test_native_ollama_content_is_always_a_string() {
 }
 
 #[test]
+fn test_openai_chat_content_of_texts_only_is_a_string() {
+    // Some OpenAI-compatible servers take no array of parts. Only an image needs one.
+    let text = |text: &str| ContentPart::Text {
+        text: text.to_string(),
+    };
+    let texts = message("user", vec![text("first"), text("second")]);
+    let encoded = encode_message(OPENAI_CHAT, &texts, &MessageContext::default());
+    assert_eq!(encoded[0]["content"], serde_json::json!("first\nsecond"));
+
+    let image = ContentPart::ImageUrl {
+        url: "data:image/png;base64,AAA".to_string(),
+    };
+    let mixed = message("user", vec![image, text("first"), text("second")]);
+    let encoded = encode_message(OPENAI_CHAT, &mixed, &MessageContext::default());
+    let types = encoded[0]["content"].as_array().expect("parts");
+    let types: Vec<_> = types.iter().map(|part| &part["type"]).collect();
+    assert_eq!(types, ["image_url", "text", "text"]);
+}
+
+#[test]
 fn test_responses_input_carries_tool_history_instead_of_only_text() {
     // FR-018's subject is that the Responses path used to drop every non-text part.
     // The carrier now reaches the wire; the `WireLoss` policy for the construct

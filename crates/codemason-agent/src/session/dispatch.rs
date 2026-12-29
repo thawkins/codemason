@@ -151,6 +151,8 @@ pub(crate) struct ToolDispatchContext {
     pub security_analyzer: Option<(Arc<dyn crate::llm::LlmClient>, String, u64)>,
     /// Whether this run is a sub-agent (no attached user).
     pub agent_is_subagent: bool,
+    /// Whether the session goes without the tools of the workflow editor.
+    pub editor_tools_withheld: bool,
     /// The deny rules of the run's `agent.<name>.permission` config entry,
     /// compiled once per turn; `None` when the entry has none (CO-19).
     pub agent_deny_rules: Option<Arc<crate::permission::PermissionChecker>>,
@@ -286,6 +288,15 @@ impl ToolDispatchPipeline {
                 tc.name
             );
             tracing::warn!(tool = %tc.name, "interactive tool denied in subagent run");
+            return Self::denial(tc, &reason, input, event_bus, session_id);
+        }
+        if ctx.editor_tools_withheld && crate::session::permissions::is_editor_tool(&tc.name) {
+            let reason = format!(
+                "'{}' is not available in this session: only a chat in the desktop app whose \
+                 tools run on this computer has it. Continue without it",
+                tc.name
+            );
+            tracing::warn!(tool = %tc.name, "editor tool denied in this session");
             return Self::denial(tc, &reason, input, event_bus, session_id);
         }
 

@@ -1222,6 +1222,12 @@ pub fn default_permissions() -> PermissionRuleset {
             "*",
             PermissionAction::Allow,
         ),
+        // Handing a workflow to the editor changes nothing: a person decides.
+        rule(
+            Permission::Custom("workflow:draft".to_string()),
+            "*",
+            PermissionAction::Allow,
+        ),
     ]
 }
 

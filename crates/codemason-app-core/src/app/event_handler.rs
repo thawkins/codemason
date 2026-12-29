@@ -5150,7 +5150,7 @@ impl App {
             let input = std::mem::take(&mut self.session.input);
             let cursor = self.session.input_cursor;
             let anchor = self.session.kb_select_anchor;
-            self.dispatch_user_message(text, vec![]);
+            self.without_workflow_decisions(|app| app.dispatch_user_message(text, vec![]));
             self.session.input = input;
             self.session.input_cursor = cursor;
             self.session.kb_select_anchor = anchor;

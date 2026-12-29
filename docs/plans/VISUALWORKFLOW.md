@@ -5,8 +5,8 @@ Status: direction agreed 2026-12-21 (section 7). Phase 1 (file format, runner,
 and documented in SPEC.md section 19H; a run with a real model completed on
 2026-12-22. Phase 2 (live view) was merged on 2026-12-23 (pull request 319) and is
 documented in SPEC.md section 19H.7. Phase 3: the editor was merged (pull request 335)
-and the dry run is built on branch `claude/workflow-dry-run`, not merged; both are
-documented in SPEC.md section 19H.8. Drafting by an agent is open. The dry run was
+and the dry run was merged (thawkins/codemason#389). Drafting by an agent is built, not
+merged. All three are documented in SPEC.md section 19H.8. The dry run was
 tried in a real window on 2026-12-28; a noted look at the rest of phases 2 and 3 there
 is still to be done. Phases 4 and 5 are planned in
 section 6.
@@ -268,7 +268,7 @@ and treat its published performance figures as unverified.
 | --- | --- | --- | --- |
 | 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built and merged 2026-12-22 |
 | 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Built and merged 2026-12-23; look in a real window still to be done |
-| 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Editor merged; dry run built 2026-12-28, not merged; drafting by an agent open |
+| 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Merged: editor, dry run, and drafting by an agent (2026-12-29) |
 | 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Not started |
 | 5. Desktop | MCP image support, DeskDive step | A workflow checks a real application window and stops cleanly | Not started |
 
@@ -356,16 +356,18 @@ events; a run owned by another process; `egui_kittest` tests of the pane by keyb
 
 **Not included:** any change to a workflow file.
 
-### 6.3 Phase 3: editor (editor merged, dry run built, drafting open)
+### 6.3 Phase 3: editor (editor and dry run merged, drafting built)
 
 Design: [2026-12-23-workflow-editor-design.md](../superpowers/specs/2026-12-23-workflow-editor-design.md).
 Design of the dry run:
 [2026-12-28-workflow-dry-run-design.md](../superpowers/specs/2026-12-28-workflow-dry-run-design.md).
+Design of drafting by an agent:
+[2026-12-28-workflow-drafting-design.md](../superpowers/specs/2026-12-28-workflow-drafting-design.md).
 User documentation: SPEC.md section 19H.8 and QUICKSTART.md.
 
-The first pull request has points 1 to 7 below and is merged. Point 8 (dry run) is built
-and has its own pull request. Point 9 (drafting by an agent) is open and gets its own
-design. Both problems under "Fix first" are fixed.
+The first pull request has points 1 to 7 below and is merged. Point 8 (dry run) is merged
+too (thawkins/codemason#389). Point 9 (drafting by an agent) is merged as well
+(thawkins/codemason#399), and was tried by hand with a real model. Both problems under "Fix first" are fixed.
 
 The editor was driven in the window test harness, by mouse and by keyboard only, with
 real files and a real runner but without a model. That harness has no real window, so

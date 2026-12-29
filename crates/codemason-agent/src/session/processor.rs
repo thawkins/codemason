@@ -2142,6 +2142,12 @@ impl SessionProcessor {
             &AliasTable::default(),
             AdoptedFingerprint::default(),
         );
+        // The other callers of `start_epoch` pass what the turn's filters left.
+        let definitions = if registry.adopted_sets().editor_tools_withheld(session_id) {
+            crate::tool::without_editor_definitions(definitions, &AliasTable::default())
+        } else {
+            definitions
+        };
         drop(self.start_epoch(session_id, reason, &registry, definitions));
     }
 
@@ -2290,7 +2296,7 @@ impl SessionProcessor {
         };
         if !lazy_active {
             if mode == codemason_config::LazyLoadMode::Off {
-                store.remove(session_id);
+                store.end_epoch(session_id);
             } else {
                 // Keep the `auto` decision: the session must not re-decide.
                 store.remove_set(session_id);
@@ -2328,6 +2334,30 @@ impl SessionProcessor {
             "lazy-load cache epoch reset"
         );
         Some(set)
+    }
+
+    /// Note for the session's lazy-load sets whether `turn` goes without the
+    /// tools that hand a workflow to the editor.
+    ///
+    /// # Returns
+    ///
+    /// `true` when that changed, so an existing set must be rebuilt. Without
+    /// these tools in the registry nothing ever changes.
+    fn note_editor_tools(
+        &self,
+        session_id: &str,
+        turn: &crate::session::loop_steps::TurnClient,
+        agent: &AgentInfo,
+    ) -> bool {
+        let registered = crate::session::permissions::EDITOR_TOOLS
+            .iter()
+            .any(|name| turn.tool_registry.get(name).is_some());
+        let withheld = agent.mode == crate::agent::AgentMode::Subagent
+            || crate::session::permissions::editor_tools_withheld(
+                turn.session_config.effective_execution_backend(),
+            );
+        let sets = turn.tool_registry.adopted_sets();
+        sets.withhold_editor_tools(session_id, registered && withheld)
     }
 
     /// The bundle catalogue, pinned bundles, unknown pin names and built-in
@@ -3361,15 +3391,25 @@ impl SessionProcessor {
         // A session's first turn starts its lazy-load cache epoch (spec
         // `metatoolspec` FR-016): the adopted set is built once per session so
         // later loads append to one stable array, and an epoch reset is what
-        // rebuilds it. A session that already has a set keeps it.
+        // rebuilds it. A session that already has a set keeps it, unless it
+        // has since got or lost the tools of the workflow editor, for example
+        // by moving to a sandbox.
+        let editor_tools_changed = self.note_editor_tools(session_id, &turn, agent);
         if codemason_config::tools_lazy_load::mode() != codemason_config::LazyLoadMode::Off
             && crate::tool::lazy_load::resolve_failure().is_none()
-            && self.adopted_sets().get(session_id).is_none()
+            && (editor_tools_changed || self.adopted_sets().get(session_id).is_none())
         {
+            let previous = self.adopted_sets().get(session_id);
             self.reset_epoch(
                 session_id,
                 crate::tool::lazy_load::EpochReason::SessionStart,
             );
+            // What the session had loaded stays loaded. The new set drops the
+            // names it does not have.
+            for block in previous.iter().flat_map(|set| set.loaded()) {
+                self.adopted_sets()
+                    .append(session_id, &block.bundle, block.tools.clone());
+            }
         }
 
         // T-012: per-run cost tracking. Set up a listener for `Event::TokenUsage`
@@ -5580,13 +5620,16 @@ impl SessionProcessor {
         let forge = self
             .repo_forge_kind(&turn.working_dir, &turn.session_config)
             .await;
+        let backend = turn.session_config.effective_execution_backend();
         let filters = TurnToolFilters {
             allowed_set,
             loop_tool_set,
             agent_is_subagent,
             forge,
+            backend,
         };
         let eager = crate::tool::filter_forge_tools(defs, forge, &turn.alias_table);
+        let eager = crate::tool::filter_editor_tools(eager, backend, &turn.alias_table);
 
         // Lazy tool loading (spec `metatoolspec` FR-003, FR-008, FR-012,
         // FR-013, FR-014).
@@ -6920,12 +6963,14 @@ struct TurnToolFilters {
     agent_is_subagent: bool,
     /// The hosting system of the session's checkout (the forge filter).
     forge: Option<crate::project::RemoteKind>,
+    /// Where the session's tools run (the filter of the editor's tools).
+    backend: codemason_config::ExecutionBackendKind,
 }
 
 impl TurnToolFilters {
     /// Filter `definitions` with the turn's filters, in order: the agent
     /// allowlist, the active loop's tool set, the sub-agent interactive block,
-    /// then the forge filter.
+    /// then the forge filter and the one of the workflow editor's tools.
     ///
     /// This is the one place the outbound array's filters are applied to an
     /// adopted-set resolution - the turn's first array and each step's
@@ -6947,7 +6992,8 @@ impl TurnToolFilters {
             })
             .cloned()
             .collect();
-        crate::tool::filter_forge_tools(Arc::new(admitted), self.forge, alias_table)
+        let admitted = crate::tool::filter_forge_tools(Arc::new(admitted), self.forge, alias_table);
+        crate::tool::filter_editor_tools(admitted, self.backend, alias_table)
     }
 }
 
@@ -7725,6 +7771,10 @@ mod tool_phase {
                         team_context_cache: self.team_context_cache.clone(),
                         security_analyzer: security_analyzer.clone(),
                         agent_is_subagent: agent.mode == crate::agent::AgentMode::Subagent,
+                        // Read here: the call runs in a task of its own.
+                        editor_tools_withheld: crate::session::permissions::editor_tools_withheld(
+                            turn.session_config.effective_execution_backend(),
+                        ),
                         agent_deny_rules: tool_ctx.config.as_deref().and_then(|config| {
                             crate::session::permissions::agent_deny_checker(config, &agent.name)
                         }),

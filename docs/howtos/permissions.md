@@ -235,6 +235,7 @@ variant, so rules keyed on `"read"` match tools that report `"file:read"`.
 | `agent:control`      | `Permission::Custom`   | `cancel_agent`, `wait_agents`            |
 | `agent:read`         | `Permission::Custom`   | `list_agents`                            |
 | `mcp`                | `Permission::Custom`   | `mcp_tool`                               |
+| `workflow:draft`     | `Permission::Custom`   | `workflow_read`, `workflow_draft`, `workflow_propose` (desktop app only; never ask, also not with an `ask` rule; a `deny` rule refuses them, except in YOLO mode or with automatic approval (`--yes`), which skip the general deny rules) |
 | `none`               | (no permission needed) | `think`, `agent_complete`                |
 
 The `Permission` enum is defined in `crates/codemason-config/src/permission.rs`
@@ -1018,6 +1019,8 @@ pub fn is_hardwired_auto_approved_tool(tool_name: &str) -> bool {
         || tool_name == "autofix_status"
         || tool_name == "tool_info"
         || tool_name == "commands_info"
+        // They change nothing outside the editor, where a person decides.
+        || is_editor_tool(tool_name)
 }
 
 pub fn is_hardwired_codeindex_tool(tool_name: &str) -> bool {
@@ -1043,6 +1046,12 @@ const AUTO_APPROVED_AGENT_TOOLS: &[&str] = &[
     "wait_agents",
     "agent_complete",
 ];
+
+pub const EDITOR_TOOLS: &[&str] = &["workflow_read", "workflow_draft", "workflow_propose"];
+
+pub fn is_editor_tool(tool_name: &str) -> bool {
+    EDITOR_TOOLS.contains(&tool_name)
+}
 ```
 
 The four `Task*` tools are an explicit list rather than a `task_` prefix test:
@@ -1058,6 +1067,7 @@ named a spelling the rename retired.
 | Structured memory       | `memory_store`, `memory_recall`, `memory_forget`          |
 | Interactive question    | `AskUserQuestion`                                                |
 | Introspection           | `model_info`, `codemason_info`, `tool_info`, `commands_info`, `autofix_status` |
+| Workflow editor (desktop app) | `workflow_read`, `workflow_draft`, `workflow_propose` |
 
 > **Note:** the graph tools (`codeindex_explain`, `codeindex_path`,
 > `codeindex_communities`, `codeindex_godnodes`) are **not** in the

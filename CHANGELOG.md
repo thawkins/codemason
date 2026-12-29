@@ -10,6 +10,10 @@
   gets the reason and goes on; after 10 such checks the loop stops. This costs one more
   model call each time the agent says that it is done. `loop.judge: false` turns it off,
   `loop.judge_model` gives it a model of its own, and `loop.max_goal_checks` is the limit.
+- The `Reviews` setup dialog has an `Enable Autofix for PRs` checkbox, on by default and
+  saved as `vcs.autofix.default_on`. Cleared, each pull request a session creates starts
+  with Auto-fix off, also through `autofix_add` and `Wrap it`, which used to turn it on
+  always, and also when the session's previous request had it on. `/autofix on` still works.
 
 ### Removed
 
@@ -18,11 +22,56 @@
 
 ### Changed
 
+- Auto-Review no longer depends on Auto-fix: an open pull request bound to a session is
+  reviewed once also when its Auto-fix is off. `Merge it` does not wait for that review.
+
+### Tests
+
+- A new guard, `scripts/check-test-registration.sh`, fails if a test file is missing from
+  its crate's `tests/all.rs`. Such a file is never compiled, so its tests never run. It runs
+  in CI and in `pre-flight.sh`.
+
+### Development
+
+- The `guards` skill also runs the dead-code lint and rustdoc of CI on the changed crates.
+- The Claude Code hook blocks `cargo test` other than `--doc` and `--test all`, a full
+  `cargo nextest run` whose output is not saved, and `gh pr checks --watch`.
+- A new Claude Code agent, `material-reviewer`, checks GUI changes against the Material
+  components in `codemason_gui::material`.
+
+## [1.0.199] - 2026-12-29
+
+### Added
+
+- Workflow drafting by an agent: ask in the chat of the desktop app for a new workflow, or
+  for changes to an open one. A draft opens unsaved, or waits until you open or discard it.
+  Changes are listed in words, and you `Accept` or `Refuse` all of them; `Show on canvas`
+  shows the result. The new tools `workflow_read`, `workflow_draft` and `workflow_propose`
+  cannot save, run or accept. Sub-agents, teammates, workflow steps, scheduled and triggered
+  runs, `cdmn run`, the server, the web API, sessions on another machine and sandbox
+  sessions do not have them. A draft or proposal that waits is lost on quitting. Not tried
+  on Windows or with a screen reader. See SPEC.md section 19H.8 and QUICKSTART.md.
+- The manual for workflows, `docs/howtos/WORKFLOWS.md`, has a fifth example, in which the
+  agent drafts a workflow and changes it, and a section about `Dry run`, both with pictures.
+
+### Changed
+
+- A message with several text parts goes to OpenAI-compatible servers as one string, no
+  longer as a list of parts, which some of them refuse.
 - The database keeps at most 64 KB of each text in a tool result: the start and the end,
   with a note of how much is missing. The model gets the same as before, and reports of
   sub-agents stay whole. A longer result is cut in the transcript once its session is
   read from the database again.
 - Opening a code index that is up to date no longer runs its 27 schema statements.
+
+### Fixed
+
+- Transcript: entries whose message is gone, such as questions and plans, changed their order
+  in each frame.
+- Transcript: at its end, it did not follow a new entry at once.
+- The Linux downloads (the program, `.deb` and `.rpm`) start on Ubuntu 24.04 and other
+  systems with glibc 2.39 or newer. They were built on Ubuntu 26.04 and needed glibc 2.43,
+  at least since 1.0.196.
 
 ### Tests
 

@@ -23,8 +23,8 @@ use codemason_agent::agent::ModelRef;
 use codemason_agent::pr_review::{PrReviewer, ReviewTarget};
 use codemason_agent::project::RemoteKind;
 use codemason_config::{
-    Config, ReviewModelRef, VcsReviewConfig, persist_review_enabled, persist_review_model,
-    persist_review_settings,
+    Config, ReviewModelRef, VcsConfig, VcsReviewConfig, persist_review_enabled,
+    persist_review_model, persist_review_settings,
 };
 use codemason_storage::{PrReview, PrReviewClaimMode, PrReviewState};
 
@@ -50,8 +50,9 @@ main model. Settings are saved in the user-global configuration, never in a proj
 /// The answer to a review request while `vcs.review.enabled` is false (FR-016).
 const REVIEW_OFF_HINT: &str = "Pull request reviews are **off**. Turn them on with `/review on`.";
 
-/// The `vcs.review` settings the `Agent > Setup > Reviews` dialog edits
-/// (spec `prreview` FR-001, FR-008, FR-012).
+/// The `vcs.review` settings, and the Auto-fix default of new pull requests, the
+/// `Agent > Setup > Reviews` dialog edits (spec `prreview` FR-001, FR-008,
+/// FR-012).
 ///
 /// A snapshot: the dialog edits its own copy, so nothing half-written reaches
 /// the live config and Cancel simply drops it. `enabled` is the Auto-Review
@@ -62,6 +63,10 @@ const REVIEW_OFF_HINT: &str = "Pull request reviews are **off**. Turn them on wi
 pub struct ReviewSettings {
     /// Whether Auto-Review is on (`vcs.review.enabled`).
     pub enabled: bool,
+    /// Whether a newly created pull request starts with Auto-fix on
+    /// (`vcs.autofix.default_on`). It is independent of `enabled`, and
+    /// `/autofix on` works whatever it says.
+    pub autofix_default: bool,
     /// The provider and model reviews run on, or `None` for the main model.
     pub model: Option<ReviewModelRef>,
     /// Every configured model a review can run on, each as `provider/model`,
@@ -84,17 +89,18 @@ impl App {
     /// Returns a message naming the file and the cause when it exists but
     /// cannot be read or parsed.
     pub fn review_settings(&self) -> Result<ReviewSettings, String> {
-        let review = match config_file() {
+        let vcs = match config_file() {
             Some(path) if path.exists() => {
                 let config = Config::load_file(&path)
                     .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-                config.vcs.review
+                config.vcs
             }
-            _ => VcsReviewConfig::default(),
+            _ => VcsConfig::default(),
         };
         Ok(ReviewSettings {
-            enabled: review.enabled(),
-            model: review.model,
+            enabled: vcs.review.enabled(),
+            autofix_default: vcs.autofix.default_on(),
+            model: vcs.review.model,
             models: self.review_model_choices(),
             main_model: self.active_model_ref_string(),
         })
@@ -102,11 +108,11 @@ impl App {
 
     /// Save the Reviews dialog's settings and apply them without a restart.
     ///
-    /// Both `vcs.review.enabled` and `vcs.review.model` are written in one
-    /// edit of the user-global config file (FR-002), then the config cache is
+    /// `vcs.review.enabled`, `vcs.review.model` and `vcs.autofix.default_on`
+    /// are written in one edit of the user-global config file (FR-002), then the config cache is
     /// invalidated so the change takes effect without a restart (FR-007).
-    /// Turning Auto-Review on wakes the Auto-fix watcher, so a pull request it
-    /// already watches is reviewed now rather than at the next scheduled poll
+    /// Turning Auto-Review on wakes the Auto-fix watcher, so a pull request
+    /// already bound to a session is reviewed now rather than at the next scheduled poll
     /// (FR-012).
     ///
     /// # Errors
@@ -114,8 +120,12 @@ impl App {
     /// Returns a message naming the cause when the config file cannot be
     /// written.
     pub fn save_review_settings(&mut self, settings: &ReviewSettings) -> Result<(), String> {
-        persist_review_settings(settings.enabled, settings.model.as_ref())
-            .map_err(|e| format!("could not save vcs.review settings: {e}"))?;
+        persist_review_settings(
+            settings.enabled,
+            settings.model.as_ref(),
+            settings.autofix_default,
+        )
+        .map_err(|e| format!("could not save the vcs settings: {e}"))?;
         self.session_processor.invalidate_config_cache();
         if settings.enabled {
             self.wake_autofix();

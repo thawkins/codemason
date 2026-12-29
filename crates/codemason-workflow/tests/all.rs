@@ -12,6 +12,8 @@ mod test_edit;
 mod test_layout;
 #[path = "test_model.rs"]
 mod test_model;
+#[path = "test_proposal.rs"]
+mod test_proposal;
 #[path = "test_splice.rs"]
 mod test_splice;
 #[path = "test_state.rs"]

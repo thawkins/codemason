@@ -868,6 +868,7 @@ The AI agent can use these tools during a session:
 | `commands_info`| JSON dump of the slash-command catalog      | `none`          |
 | `autofix_status`| Watched Auto-fix PRs/MRs and the watcher's state (`all: true` lists every binding) | `system` |
 | `autofix_add`| Push the current branch, open (or reuse) its PR/MR against the branch it came from, bind it and turn Auto-fix on; reports uncommitted work, refuses the remote's default branch | `git:write` |
+| `workflow_read`, `workflow_draft`, `workflow_propose` | Read what is open in the workflow editor, hand it a new workflow, or propose changes to an open one; desktop app only, a person decides (see "Workflows") | `workflow:draft` |
 | `DateTime` | Current date/time: RFC 3339 UTC instant, an optional fixed UTC-offset rendering, date/time fields, Unix timestamp | `none`          |
 
 Run `/tools` in the GUI to list every registered tool, or `cdmn --dry-run --json
@@ -1522,11 +1523,12 @@ with `gh pr create` / `glab mr create` in a shell command, is bound
 automatically **and watched from the start**: Auto-fix is on for the
 session's first binding, so CI failures and review comments come back to
 it without your asking. `/autofix off` turns it off and a later bind keeps
-it off; `vcs.autofix.default_on: false` makes every new binding start
-unwatched. To do it all in one step, ask the agent to use
+it off. To have new requests start with Auto-fix off, clear **Enable Autofix
+for PRs** in the **Agent > Setup > Reviews** dialog (it is saved as
+`vcs.autofix.default_on: false`); `/autofix on` still turns it on for a session. To do it all in one step, ask the agent to use
 `autofix_add`: it pushes the current branch, opens a PR/MR into the branch it
 was created from (or reuses the branch's open one), binds it and turns
-Auto-fix on. Only committed work reaches the request, so it says so when your
+Auto-fix on (unless you cleared that checkbox). Only committed work reaches the request, so it says so when your
 working tree has uncommitted changes, and it refuses to run on the remote's
 default branch - create a branch for the change first. The sidebar row's
 pull-request count turns green when bound (its
@@ -1626,7 +1628,8 @@ cannot turn reviews on or choose the model that reads its code.
 ```
 
 In the GUI, the Agent tab's **Setup** group carries **Reviews**: its dialog
-sets the provider/model reviews run on - **Choose model...** opens the
+holds **Enable Autofix for PRs** (whether new pull requests start with Auto-fix
+on; it does not affect reviews), and sets the provider/model reviews run on - **Choose model...** opens the
 provider and model pickers, and **Use main model** (or leaving it undefined)
 makes reviews use the main agent's model - and the **Auto-Review** switch, the
 same `vcs.review.enabled` setting `/review on` and `/review off` write.
@@ -1640,7 +1643,8 @@ directory (`reviews/<project>-<id>/pr-<n>-<commit>`), so it never sits in a
 session's worktree; a leftover one is listed by the Cleanup dialog as an orphan,
 and the one a live review still holds is left alone.
 
-With reviews on, a pull request Auto-fix watches is reviewed once, by itself,
+With reviews on, a pull request bound to a session is reviewed once, by itself,
+whether its Auto-fix is on or off,
 the first time the watcher sees it - open, from a branch of the same repository
 and with no review recorded yet. A pull request from a fork is reviewed only
 when you ask with `/review`, because the reviewing agent can run commands. A
@@ -3442,9 +3446,8 @@ wrong, press `Use the file name` in the settings of the workflow.
   If one in a window of its own has some, quitting asks once and names all of them.
   Ctrl+C in the terminal that started the app, a stop signal, logging out of the system
   and a crash cannot ask, so the changes are lost.
-- **Not in the editor:** drafting by an agent, renaming, copying or deleting
-  a workflow file, changing a run that has started, and opening a file that is not valid
-  workflow JSON.
+- **Not in the editor:** renaming, copying or deleting a workflow file, changing a run that
+  has started, and opening a file that is not valid workflow JSON.
 
 **8. Try a workflow before you run it:**
 
@@ -3476,6 +3479,32 @@ works with unsaved changes, but not with errors.
   scroll it with `Up`, `Down`, `Page Up`, `Page Down`, `Home` and `End`.
 - **Not shown:** whether a command needs your permission, how long a run takes and what it
   costs. A dry run cannot tell you whether a prompt is good.
+
+**9. Ask the agent for a workflow:**
+
+In the desktop app, describe the job in the chat: "Draft a workflow that builds a change,
+runs the tests and has it reviewed." The agent draws it. You decide.
+
+1. The draft opens in an empty `Workflow` tab, unsaved. The chat stays in front: press
+   `Show` in the chat, or `Alt+2` (`Cmd+2` on macOS). Check it, try it with `Dry run`, then
+   press `Save`.
+2. If it cannot open there, the chat says that a draft is ready. Press `Open in a window`
+   or `Discard`.
+3. To change an open workflow, ask in the chat, then press `Show` there. The changes are
+   listed above the editor: `The agent proposes 3 changes`.
+4. Read them. `Show on canvas` shows the result, with `new`, `changed` and `removed`.
+5. Press `Accept` or `Refuse`. `Accept` makes all of them as one step that `Ctrl+Z` undoes.
+   Nothing is saved until you press `Save`.
+
+- **You can go on editing** while the list waits. If your edit no longer fits it, `Accept`
+  changes nothing and says why. Undo your edit, or press `Refuse`.
+- **The agent cannot** save, run or accept anything with its workflow tools. An agent that
+  may write files can still write a workflow file with the file tools.
+- **The agent hears your decision** with the next message you type.
+- **Quitting loses** a draft that waits and a list that waits, without a question.
+- **Without these tools:** sub-agents, teammates, workflow steps, scheduled and triggered
+  runs, `cdmn run`, the server, the web API, and sessions on another machine or in a sandbox.
+- How good a draft is depends on your model, so check it before you save it.
 
 **Read this before you start a real run:**
 
