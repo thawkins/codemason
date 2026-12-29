@@ -34,6 +34,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rand::RngExt;
 
 use codemason_types::message::{Message, MessagePart, Role};
+use codemason_types::stored_output::parts_for_storage;
 
 use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_abandoned};
 
@@ -2202,6 +2203,9 @@ impl Storage {
         // the timeout first makes every subsequent pragma as patient as the
         // rest of the connection. See `BUSY_TIMEOUT_MS`.
         conn.pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)?;
+        // SQLITE T-13: the bundled SQLite is compiled with foreign keys on, the one
+        // of a system is not.
+        conn.pragma_update(None, "foreign_keys", "ON")?;
         // PERF: Use WAL so background writers (e.g. the FTS warm-up) do not
         // block concurrent readers on the main thread, and set a busy_timeout
         // so a transient lock never surfaces as an immediate `DatabaseBusy`
@@ -2307,6 +2311,7 @@ impl Storage {
     /// ```
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
         let storage = Self {
             conn: Mutex::new(conn),
             // PERF-069: in-memory databases cannot be shared with a second
@@ -5793,7 +5798,7 @@ impl Storage {
     /// Inserts one message, its search-index row and the session touch inside
     /// `tx`.
     fn insert_message_tx(tx: &rusqlite::Transaction<'_>, msg: &Message) -> Result<()> {
-        let parts_json = serde_json::to_string(&msg.parts)?;
+        let parts_json = serde_json::to_string(&parts_for_storage(&msg.parts))?;
         let role_str = msg.role.to_string();
         let created = msg.created_at.to_rfc3339();
         let updated = msg.updated_at.to_rfc3339();
@@ -5962,7 +5967,7 @@ impl Storage {
     /// Returns an error if serialization or the update fails.
     fn update_message_parts(&self, msg: &Message, sync_fts: bool) -> Result<()> {
         let mut conn = lock_conn!(self)?;
-        let parts_json = serde_json::to_string(&msg.parts)?;
+        let parts_json = serde_json::to_string(&parts_for_storage(&msg.parts))?;
         let updated = Utc::now().to_rfc3339();
         // H-008: wrap the parts update + FTS resync in a single transaction so
         // the two statements commit once instead of two implicit autocommits.
