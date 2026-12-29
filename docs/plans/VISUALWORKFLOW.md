@@ -488,6 +488,14 @@ DeskDive's own safety gates left in place. Section 5.6 has the rules.
    no model is offered the desktop tools. It is a caution chip. It allows the tools to be
    used; it does not replace the confirmation of a click or of typing. The chip ships
    together with the first desktop tool, so that it never switches nothing.
+   **Only a person can turn it on** (asked for by the owner on 2026-12-29): with a click on
+   the chip or by typing the command. No tool, agent, workflow step, trigger, HTTP route or
+   ACP client can, and YOLO and `--yes` do not. The saved value alone is not trusted, because
+   a model that can edit files could write it: the app saves a proof with it that only the app
+   makes, and a value without a valid proof counts as off and is reported. A running app never
+   takes "on" from the file. Its design must say how the proof is made and state the limit: a
+   program that runs as the user with no restrictions can get past any check of this kind.
+   Each of these ways needs a test.
 2. **Review DeskDive again** before building on it: its current release, tool names,
    licence and Windows signing. Section 2 describes v0.4.1 only. Pin the version.
 3. **Setup and consent:** desktop steps are off by default, behind the `DESK` switch. Turning them on says that
