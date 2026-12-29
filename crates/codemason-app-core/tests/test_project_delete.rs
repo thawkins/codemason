@@ -929,10 +929,7 @@ async fn a_session_in_its_own_window_goes_with_the_project() {
 /// session of its workflow run, which is not deleted with the project.
 #[tokio::test]
 async fn a_waiting_workflow_of_a_job_refuses_the_deletion() {
-    for (source, what_to_do) in [
-        (JobSource::App, "stop it or wait until it ends"),
-        (JobSource::Config, "wait until it ends"),
-    ] {
+    for source in [JobSource::App, JobSource::Config] {
         let mut rig = Rig::new();
         let gone = rig.folder("gone");
         rig.job("nightly", &gone, |_| {});
@@ -963,7 +960,8 @@ async fn a_waiting_workflow_of_a_job_refuses_the_deletion() {
         assert!(storage.park_workflow_run("wf", "w", 0).expect("park"));
 
         // Refused when the question is answered, and before it is asked.
-        let refused = format!("scheduled job `{id}` is running; {what_to_do}");
+        let refused =
+            format!("scheduled job `{id}` waits for an approval; answer it or cancel its run");
         rig.agree().await;
         assert!(rig.app.status.contains(&refused), "{}", rig.app.status);
         rig.app.status.clear();
