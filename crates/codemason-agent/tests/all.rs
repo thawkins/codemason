@@ -307,6 +307,8 @@ mod test_loop_error_kind;
 #[path = "test_loop_error_stop.rs"]
 mod test_loop_error_stop;
 
+#[path = "test_loop_goal_check.rs"]
+mod test_loop_goal_check;
 #[path = "test_loop_goal_prompt.rs"]
 mod test_loop_goal_prompt;
 

@@ -76,7 +76,8 @@ fn make_processor(
         action: PermissionAction::Allow,
     }]);
     let config: CodemasonConfig =
-        serde_json::from_str(r#"{"loop":{"max_steps":25}}"#).expect("valid config JSON");
+        serde_json::from_str(r#"{"loop":{"max_steps":25,"judge":false}}"#)
+            .expect("valid config JSON");
     let processor = Arc::new(processor_fixture::processor(
         session_manager,
         Arc::new(provider_registry),

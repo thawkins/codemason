@@ -250,7 +250,8 @@ fn make_processor(
 
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let session_manager = Arc::new(SessionManager::new(storage, event_bus.clone()));
-    let config: CodemasonConfig = serde_json::from_str("{}").expect("valid config JSON");
+    let config: CodemasonConfig =
+        serde_json::from_str(r#"{"loop":{"judge":false}}"#).expect("valid config JSON");
 
     let processor = {
         let mut processor = processor_fixture::processor(

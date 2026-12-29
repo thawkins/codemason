@@ -4854,10 +4854,10 @@ impl SessionProcessor {
             None => {}
         }
         // Goal-driven loop stop condition 1 (FR-010): a no-tool-call
-        // response with no verification command means the goal was
-        // reached - terminate with `GoalAchieved`, publish
-        // `Event::LoopTerminated`, and stop. A reply that was cut off is no
-        // answer, so it does not mean that.
+        // response with no verification command means that the agent takes
+        // the goal as reached. Once a goal check agrees, terminate with
+        // `GoalAchieved`, publish `Event::LoopTerminated`, and stop. A reply
+        // that was cut off is no answer, so it is not even checked.
         let cut_off = state
             .last_finish_reason
             .as_ref()
@@ -4865,11 +4865,18 @@ impl SessionProcessor {
         if let Some(cause) = cut_off {
             self.end_loop_cut_off(env, cause, tokens).await;
         } else {
+            let verification = match self
+                .run_goal_check(env, state, &llm_result.text_buffer)
+                .await
+            {
+                GoalGate::Reached(verification) => verification,
+                GoalGate::Exit(exit) => return exit,
+            };
             self.terminate_loop_inner(
                 session_id,
                 crate::session::loop_state::StopCondition::GoalAchieved,
                 Some(tokens),
-                None,
+                verification,
                 None,
                 Some(&turn.working_dir),
             )
@@ -4911,6 +4918,204 @@ impl SessionProcessor {
             return StepExit::Continue;
         }
         StepExit::Break
+    }
+
+    /// Decide whether a loop without a verification command has reached its
+    /// goal: a separate model call judges by what the turn did, because an
+    /// agent that says it is done can be wrong.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - the turn's read-only context.
+    /// * `state` - the turn's mutable loop state.
+    /// * `answer` - the reply without a tool call that asks for the check.
+    ///
+    /// # Returns
+    ///
+    /// [`GoalGate::Reached`] when the goal is met, or when nothing is to be
+    /// checked: no loop is active, or `loop.judge` is off. Else
+    /// [`GoalGate::Exit`], after telling the agent what is missing or ending
+    /// the loop.
+    async fn run_goal_check(
+        &self,
+        env: &TurnEnv<'_>,
+        state: &mut TurnState,
+        answer: &str,
+    ) -> GoalGate {
+        let session_id = env.session_id;
+        let spec = self.active_loop_specs.read().await.get(session_id).cloned();
+        let spec = spec.filter(|spec| spec.judge == Some(true) && state.loop_tracker.is_some());
+        let Some(spec) = spec else {
+            return GoalGate::Reached(None);
+        };
+        let evidence =
+            crate::goal::goal_evidence(&state.assistant_parts, crate::goal::MAX_EVIDENCE_BYTES);
+        let mut verdict = Err(String::new());
+        // A model that answers badly once can do better the second time.
+        for _ in 0..2 {
+            let check = tokio::select! {
+                check = self.check_goal_once(env, &spec.goal, &evidence) => check,
+                // The gates of the next step end the loop.
+                () = env.interrupted() => return GoalGate::Exit(StepExit::Continue),
+            };
+            if let Some(tracker) = state.loop_tracker.as_mut() {
+                tracker.record_tokens(check.tokens.0, check.tokens.1);
+                self.persist_loop_tracker(session_id, tracker).await;
+            }
+            verdict = check.verdict;
+            if verdict.is_ok() {
+                break;
+            }
+        }
+        let reason = match verdict {
+            Ok(verdict) if verdict.met => {
+                return GoalGate::Reached(Some(format!("goal check: {}", verdict.reason)));
+            }
+            Ok(verdict) => verdict.reason,
+            Err(e) => {
+                let reason = format!("the goal could not be checked: {e}");
+                return self.stop_unmet_loop(env, reason).await;
+            }
+        };
+
+        let limit = env.turn.session_config.r#loop.max_goal_checks.max(1);
+        let mut checks = 0;
+        let mut has_budget = true;
+        if let Some(tracker) = state.loop_tracker.as_mut() {
+            checks = tracker.record_goal_check();
+            has_budget = tracker.budget_breach().is_none();
+            self.persist_loop_tracker(session_id, tracker).await;
+        }
+        // Without a budget the gates of the next step end the loop for that.
+        if checks >= limit && has_budget {
+            let times = if checks == 1 { "check" } else { "checks" };
+            let reason =
+                format!("the goal was not met in {checks} {times}; the last one said: {reason}");
+            return self.stop_unmet_loop(env, reason).await;
+        }
+        self.event_bus.publish(Event::AgentNotice {
+            session_id: session_id.to_string(),
+            message: format!("Goal not met (check {checks} of {limit}): {reason} Continuing."),
+        });
+        let messages = Arc::make_mut(&mut state.chat_messages);
+        if !answer.is_empty() {
+            messages.push(ChatMessage {
+                role: "assistant".to_string(),
+                content: ChatContent::Text(answer.to_string()),
+            });
+        }
+        messages.push(ChatMessage {
+            role: "user".to_string(),
+            content: ChatContent::Text(format!(
+                "A check found that the goal is not met yet: {reason}\n\nThe goal: {}\n\n\
+                 Go on until it is met, and show the proof, such as the output of the tests.",
+                spec.goal
+            )),
+        });
+        GoalGate::Exit(StepExit::Continue)
+    }
+
+    /// Ask the model of the goal check once, for at most
+    /// [`GOAL_CHECK_TIMEOUT`].
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - the turn's read-only context.
+    /// * `goal` - the goal of the loop.
+    /// * `evidence` - what the turn did.
+    async fn check_goal_once(
+        &self,
+        env: &TurnEnv<'_>,
+        goal: &str,
+        evidence: &str,
+    ) -> crate::goal::GoalCheck {
+        let config = &env.turn.session_config;
+        let check = async {
+            let (model, client) = match &config.r#loop.judge_model {
+                None => (env.turn.model_ref.clone(), Arc::clone(&env.turn.client)),
+                Some(model) => {
+                    let model = crate::agent::ModelRef {
+                        provider_id: model.provider_id.clone(),
+                        model_id: model.model_id.clone(),
+                    };
+                    let client = self
+                        .client_for_model("goal check", &model, config)
+                        .await
+                        .map_err(|e| format!("{e:#}"))?;
+                    (model, client)
+                }
+            };
+            let checker = crate::goal::GoalChecker::new(model, client);
+            Ok(checker.check(goal, evidence).await)
+        };
+        let check = tokio::time::timeout(GOAL_CHECK_TIMEOUT, check).await;
+        let secs = GOAL_CHECK_TIMEOUT.as_secs();
+        check
+            .unwrap_or_else(|_| Err(format!("no answer within {secs} seconds")))
+            .unwrap_or_else(|e| crate::goal::GoalCheck {
+                verdict: Err(e),
+                tokens: (0, 0),
+            })
+    }
+
+    /// End a loop whose goal is not met, or not known to be, and that is not to
+    /// go on by itself.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - the turn's read-only context.
+    /// * `reason` - why it does not go on.
+    async fn stop_unmet_loop(&self, env: &TurnEnv<'_>, reason: String) -> GoalGate {
+        self.terminate_loop_inner(
+            env.session_id,
+            crate::session::loop_state::StopCondition::HumanIntervention,
+            None,
+            None,
+            Some(reason),
+            Some(&env.turn.working_dir),
+        )
+        .await;
+        GoalGate::Exit(StepExit::Break)
+    }
+
+    /// A client for a model that need not be the session's, such as the one a
+    /// setting names for a job of its own. The API key is found as for an agent.
+    ///
+    /// # Arguments
+    ///
+    /// * `purpose` - what it is for, named in an error.
+    /// * `model` - the model.
+    /// * `config` - the settings with the options of its provider.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the provider is not registered, has no API key or
+    /// refuses to create the client.
+    pub(crate) async fn client_for_model(
+        &self,
+        purpose: &str,
+        model: &crate::agent::ModelRef,
+        config: &codemason_config::Config,
+    ) -> Result<Arc<dyn crate::llm::LlmClient>> {
+        let provider = self
+            .provider_registry
+            .get(&model.provider_id)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "{purpose} model provider '{}' is not registered",
+                    model.provider_id
+                )
+            })?;
+        let api_key = self.resolve_api_key(&model.provider_id).await?;
+        let options = config.provider_client_options(&model.provider_id, &model.model_id);
+        let client = provider.create_client(&api_key, None, &options).await;
+        let client = client.map_err(|e| {
+            anyhow::anyhow!(
+                "failed to create {purpose} client for '{}': {e}",
+                model.model_id
+            )
+        })?;
+        Ok(Arc::from(client))
     }
 
     /// End an active loop whose last reply was cut off, with the status
@@ -6586,6 +6791,17 @@ pub(crate) fn truncate_preview(s: &str, max_chars: usize) -> String {
     codemason_types::strutil::truncate_chars(s.trim(), max_chars)
 }
 
+/// The longest wait for one goal check of a loop.
+const GOAL_CHECK_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// What the goal check of a loop decided.
+enum GoalGate {
+    /// The goal is reached, with what the check said if one ran.
+    Reached(Option<String>),
+    /// It is not; the step ends like this.
+    Exit(StepExit),
+}
+
 /// How a phase of an agent-loop step tells
 /// [`SessionProcessor::process_user_message`] to leave the step early.
 ///
@@ -6667,6 +6883,13 @@ struct TurnEnv<'a> {
 }
 
 impl TurnEnv<'_> {
+    /// Waits until the user has asked this turn to stop.
+    async fn interrupted(&self) {
+        while !self.interrupt_requested() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
     /// Whether the user has asked this turn to stop: the cancel flag, or the
     /// loop's human-interrupt flag when a loop is active.
     ///

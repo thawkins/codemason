@@ -102,39 +102,8 @@ impl SessionProcessor {
         let context_window = self.resolve_context_window(&effective_model_ref).await;
 
         let compaction_client: Arc<dyn crate::llm::LlmClient> = if cfg.compaction.model.is_some() {
-            // Build a fresh client for the override model (the provider may
-            // differ from the session's client). The API key resolution is
-            // identical to the main agent path.
-            let provider = self
-                .provider_registry
-                .get(&effective_model_ref.provider_id)
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "compaction model provider '{}' is not registered",
-                        effective_model_ref.provider_id
-                    )
-                })?;
-            let api_key = self
-                .resolve_api_key(&effective_model_ref.provider_id)
-                .await?;
-            Arc::from(
-                provider
-                    .create_client(
-                        &api_key,
-                        None,
-                        &cfg.provider_client_options(
-                            &effective_model_ref.provider_id,
-                            &effective_model_ref.model_id,
-                        ),
-                    )
-                    .await
-                    .map_err(|e| {
-                        anyhow::anyhow!(
-                            "failed to create compaction client for '{}': {e}",
-                            effective_model_ref.model_id
-                        )
-                    })?,
-            )
+            self.client_for_model("compaction", &effective_model_ref, &cfg)
+                .await?
         } else {
             // Reuse the warm per-(provider, model) client cache via a synthetic
             // subagent agent that carries no prompt, no thinking config, and a
