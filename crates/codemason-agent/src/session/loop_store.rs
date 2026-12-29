@@ -57,6 +57,8 @@ pub struct LoopStore {
     capture_dir: OnceLock<PathBuf>,
     /// What the offer to roll back a resumed loop says, by session.
     notes: parking_lot::Mutex<HashMap<String, &'static str>>,
+    /// Why the last goal check of a running loop said no, by session.
+    last_checks: parking_lot::Mutex<HashMap<String, String>>,
     /// Set when the app closes: what stops from now on was paused by that.
     is_closing: AtomicBool,
 }
@@ -293,10 +295,32 @@ impl LoopStore {
         beats.insert(session_id.to_string(), AbortOnDrop(task));
     }
 
+    /// Reports that every loop that is stored here is alive, now. It blocks.
+    pub(crate) fn beat_all(&self, storage: &Storage) -> Result<()> {
+        let running: Vec<String> = self.beats.lock().keys().cloned().collect();
+        for session_id in &running {
+            // One that has another owner by now finds that out at its own beat.
+            storage.beat_loop(session_id, owner(self.token()))?;
+        }
+        Ok(())
+    }
+
     /// Stops the heartbeat; the loop is over here, or paused.
     pub(crate) fn forget(&self, session_id: &str) {
         self.beats.lock().remove(session_id);
         self.pauses.lock().remove(session_id);
+        self.last_checks.lock().remove(session_id);
+    }
+
+    /// Remembers why a goal check found the goal of a running loop not met.
+    pub(crate) fn set_last_check(&self, session_id: &str, reason: &str) {
+        let mut last_checks = self.last_checks.lock();
+        last_checks.insert(session_id.to_string(), reason.to_string());
+    }
+
+    /// See [`Self::set_last_check`].
+    pub(crate) fn last_check(&self, session_id: &str) -> Option<String> {
+        self.last_checks.lock().get(session_id).cloned()
     }
 
     /// Stores how far a loop has come. A write that fails is logged: the work

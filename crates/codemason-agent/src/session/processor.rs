@@ -1414,6 +1414,12 @@ impl SessionProcessor {
         self.active_loops.read().await.contains_key(session_id)
     }
 
+    /// Why the last goal check of the running loop of `session_id` found the goal
+    /// not met, also one from before the loop was resumed.
+    pub fn loop_last_check(&self, session_id: &str) -> Option<String> {
+        self.loop_store.last_check(session_id)
+    }
+
     /// Drop the pre-loop capture of `session_id` (FR-020, T-013), also the
     /// stored one.
     ///
@@ -1896,6 +1902,9 @@ impl SessionProcessor {
         tracker: &crate::session::loop_state::LoopTracker,
         last_check: Option<&str>,
     ) {
+        if let Some(reason) = last_check {
+            self.loop_store.set_last_check(session_id, reason);
+        }
         let state = loop_state_guard().await;
         // Update only a run that is still active: re-inserting a removed
         // tracker would resurrect a loop whose spec and interrupt flag are

@@ -904,6 +904,8 @@ mod test_session_map;
 mod test_session_map_events;
 #[path = "test_session_map_jump.rs"]
 mod test_session_map_jump;
+#[path = "test_session_map_loops.rs"]
+mod test_session_map_loops;
 #[path = "test_session_map_waits.rs"]
 mod test_session_map_waits;
 #[path = "test_session_map_workflows.rs"]

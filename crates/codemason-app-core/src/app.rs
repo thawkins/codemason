@@ -35,7 +35,7 @@ mod compress;
 mod event_handler;
 mod init;
 mod input_handler;
-mod loop_commands;
+pub(crate) mod loop_commands;
 mod loop_dialog;
 pub mod mcp_notifications;
 mod theme_editor;

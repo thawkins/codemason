@@ -12,7 +12,7 @@ use codemason_agent::event::Event;
 use codemason_agent::message::Message;
 use codemason_agent::session::loop_resume::{LoopProgress, ResumeRefused, resume_prompt};
 use codemason_agent::session::loop_state::LoopSpec;
-use codemason_agent::session::loop_store::{PAUSED_BY_CRASH, PAUSED_BY_USER, stale_before_ms};
+use codemason_agent::session::loop_store::PAUSED_BY_USER;
 use codemason_storage::{LoopRunState, SavedLoop};
 
 use crate::app::App;
@@ -83,8 +83,7 @@ impl App {
     /// The stored loop of session `id`. One whose process is gone is paused
     /// first, so that it can be resumed.
     fn stored_loop(&self, id: &str) -> anyhow::Result<Option<SavedLoop>> {
-        self.storage
-            .pause_abandoned_loops(stale_before_ms(), PAUSED_BY_CRASH)?;
+        self.session_processor.pause_abandoned_loops()?;
         let loops = self.storage.saved_loops()?;
         Ok(loops.into_iter().find(|run| run.session_id == id))
     }
@@ -204,6 +203,7 @@ impl App {
         };
         // The next end offers the files from before the loop again.
         self.session.pending_rollback = None;
+        self.session_map.forget_paused_loop(session_id);
         self.note_loop_start(session_id, &progress);
         let shown = format!("[loop resumed] {}", progress.spec.goal);
         let agent = self.loop_dispatch_agent(&progress.spec);
@@ -346,7 +346,7 @@ impl App {
 }
 
 /// How far a stored loop has come.
-fn progress_of(run: &SavedLoop) -> serde_json::Result<LoopProgress> {
+pub(crate) fn progress_of(run: &SavedLoop) -> serde_json::Result<LoopProgress> {
     Ok(LoopProgress {
         spec: serde_json::from_str(&run.spec)?,
         steps: run.steps,
@@ -384,7 +384,8 @@ fn ended_report(run: &MapLoop) -> String {
             format!("ended - {how}")
         },
     );
-    let mut report = report(&run.spec, &state, run.steps, run.tokens, None);
+    let last_check = run.last_check.as_deref();
+    let mut report = report(&run.spec, &state, run.steps, run.tokens, last_check);
     if run.resumes_from().is_some() {
         report.push_str("\n`/loop resume` goes on with it.");
     }

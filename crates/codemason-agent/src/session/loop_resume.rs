@@ -14,6 +14,7 @@ use thiserror::Error;
 use crate::event::Event;
 use crate::session::loop_capture::{LoopCapture, git_state};
 use crate::session::loop_state::{LoopSpec, LoopTracker, StopCondition};
+use crate::session::loop_store::{PAUSED_BY_CRASH, stale_before_ms};
 use crate::session::processor::SessionProcessor;
 use crate::storage::{LoopRunState, SavedLoop};
 
@@ -187,6 +188,22 @@ impl SessionProcessor {
         }
     }
 
+    /// Pause the stored loops whose process is gone. Those of this one are alive,
+    /// also when the machine has slept and they could not say so.
+    ///
+    /// # Returns
+    ///
+    /// How many were paused.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database cannot be read or written.
+    pub fn pause_abandoned_loops(&self) -> anyhow::Result<usize> {
+        let storage = self.session_manager.storage();
+        self.loop_store.beat_all(storage)?;
+        storage.pause_abandoned_loops(stale_before_ms(), PAUSED_BY_CRASH)
+    }
+
     /// The stored loop of `session_id`, whoever runs it.
     async fn saved_loop(&self, session_id: &str) -> Result<Option<SavedLoop>, ResumeRefused> {
         let id = session_id.to_string();
@@ -222,6 +239,9 @@ impl SessionProcessor {
         let capture = self.capture_from_before(session_id).await;
         self.arm_loop(session_id, from.spec.clone(), tracker, capture, is_stored)
             .await;
+        if let Some(reason) = &from.last_check {
+            self.loop_store.set_last_check(session_id, reason);
+        }
         tracing::info!(session_id = %session_id, steps = from.steps, "goal-driven loop resumed");
         self.event_bus.publish(Event::LoopResumed {
             session_id: session_id.to_string(),
