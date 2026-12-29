@@ -11,6 +11,8 @@
 
 ### Changed
 
+- The `/spec` page, `docs/howtos/slashcommands/spec.md`, and its two PDFs no longer say
+  that a write into the folder of a spec can complete a task.
 - Auto-Review no longer depends on Auto-fix: an open pull request bound to a session is
   reviewed once also when its Auto-fix is off. `Merge it` does not wait for that review.
 
