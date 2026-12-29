@@ -74,7 +74,7 @@ In scope:
   reviewing agent, validates its findings and posts them.
 - Auto-fix acting on posted findings, and holding the ready verdict and Auto-merge until
   they are resolved.
-- One automatic review per GitHub pull request that Auto-fix watches.
+- One automatic review per GitHub pull request bound to a session.
 - A `pr_reviews` storage table with one row for each review.
 - GitHub.com and the GitHub Enterprise Server hosts under `vcs.github.hosts`.
 
@@ -202,10 +202,12 @@ asked for it.
 
 ### FR-012 - Automatic first review (event-driven)
 
-`When the Auto-fix watcher reads a watched GitHub pull request that is open, comes from a branch of the same repository, has no recorded review and vcs.review.enabled is true, the system shall start one review of it.`
+`When the Auto-fix watcher reads a GitHub pull request bound to a session that is open, comes from a branch of the same repository, has no recorded review and vcs.review.enabled is true, the system shall start one review of it.`
 
-Turning the feature on therefore also reviews pull requests that were already being
-watched, one after another (NFR-002). A pull request from a fork is reviewed only when
+Reviewing does not depend on fixing: a pull request with Auto-fix off is reviewed too
+(`AutofixWatcher::review_unwatched`), without waking its session or holding **Merge it**.
+Turning the feature on therefore also reviews pull requests that were already bound, one
+after another (NFR-002). A pull request from a fork is reviewed only when
 the user asks with `/review`, because its code is a stranger's and the agent has `Bash`.
 
 ### FR-013 - Checking out the change (event-driven)
@@ -395,8 +397,8 @@ hold a review open past this time.
    refuses `APPROVE` and `REQUEST_CHANGES` there, which FR-003 never sends.
 2. The token can write pull requests. codemason already needs this to open them.
 3. The review is shown under the token user's name, not as a separate bot account.
-4. New bindings are watched by default (`vcs.autofix.default_on`). A pull request with
-   Auto-fix off gets no automatic review, only `/review`.
+4. New bindings are watched by default (`vcs.autofix.default_on`, the Reviews dialog's
+   **Enable Autofix for PRs**). A pull request with Auto-fix off is still reviewed.
 5. The project has a local checkout to add the worktree to. Every codemason project does.
 6. A fork's pull request reviewed with `/review` can make the reviewing agent run that
    fork's code. The permission rules are the protection; with `/yolo on` there is none.

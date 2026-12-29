@@ -416,7 +416,7 @@ pub const TABS: &[RibbonTab] = &[
                         "Wrap it",
                         Icon::Clapper,
                         UiCommand::WrapIt,
-                        "Commit this session's work, push the branch and open a pull request with Auto-fix on.",
+                        "Commit this session's work, push the branch and open a pull request.",
                     ),
                     command(
                         "Review it",
