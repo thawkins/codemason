@@ -1252,8 +1252,14 @@ impl SessionProcessor {
     /// (any stop condition) - plain chat turns have no entry and behave
     /// exactly as before.
     ///
+    /// # Returns
+    ///
+    /// `false`, changing nothing, when the session has a loop that belongs to
+    /// another process or is paused: it was stored at almost the same moment. Two
+    /// loops would write to the same files and share one set of stored ones.
+    ///
     /// [`LoopTracker`]: crate::session::loop_state::LoopTracker
-    pub async fn start_loop(&self, session_id: &str, spec: LoopSpec) {
+    pub async fn start_loop(&self, session_id: &str, spec: LoopSpec) -> bool {
         // T-003 (FR-013, FR-014): resolved here so the tracker's
         // budget_breach gates are always armed.
         let spec = self.with_loop_defaults(spec);
@@ -1275,10 +1281,7 @@ impl SessionProcessor {
         let is_stored = match self.store_new_loop(session_id, &progress).await {
             NewLoop::Stored => true,
             NewLoop::NotStored => false,
-            NewLoop::Refused => {
-                self.tell_loop_not_stored(session_id, "the session has another loop");
-                false
-            }
+            NewLoop::Refused => return false,
         };
         let capture = crate::session::loop_capture::LoopCapture {
             snapshot: None,
@@ -1314,6 +1317,7 @@ impl SessionProcessor {
                 });
             }
         }
+        true
     }
 
     /// Where the loop of `session_id` works.
@@ -5428,9 +5432,10 @@ impl SessionProcessor {
                 format!("the goal was not met in {checks} {times}; the last one said: {reason}");
             return self.stop_unmet_loop(env, reason).await;
         }
+        let next = if has_budget { " Continuing." } else { "" };
         self.event_bus.publish(Event::AgentNotice {
             session_id: session_id.to_string(),
-            message: format!("Goal not met (check {checks} of {limit}): {reason} Continuing."),
+            message: format!("Goal not met (check {checks} of {limit}): {reason}{next}"),
         });
         let messages = Arc::make_mut(&mut state.chat_messages);
         if !answer.is_empty() {

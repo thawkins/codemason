@@ -1669,6 +1669,8 @@ impl App {
         self.session.turn_failed = false;
         self.session.turn_error = TurnError::None;
         self.session.turn_has_started = true;
+        // A loop that is refused has no turn.
+        self.session.pending_resume = None;
         // Of an older turn: this one says that it failed after its start.
         self.session.failed_message = None;
         self.session.spec_pause_line = None;

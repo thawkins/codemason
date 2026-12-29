@@ -625,7 +625,7 @@ impl App {
         self.file_menu = None;
         let shown = format!("[loop {}] {}", spec.agent, spec.goal);
         let agent = self.loop_dispatch_agent(&spec);
-        self.run_loop_turn(&sid, agent, shown, LoopStart::New(spec));
+        self.run_loop_turn(&sid, agent, shown, LoopStart::New(spec), None);
     }
 
     /// Resolve the [`AgentInfo`] that will drive the loop.

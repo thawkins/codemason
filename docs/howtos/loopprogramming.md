@@ -305,7 +305,8 @@ command and the agent answers without a tool call, one more model call judges:
 2. It answers met or not met, with a reason. Missing proof means not met.
 3. Met: the loop ends as `completed`, and the reason is shown.
 4. Not met: the agent gets the reason and goes on, and a notice says
-   `Goal not met (check 1 of 10): <reason> Continuing.`
+   `Goal not met (check 1 of 10): <reason> Continuing.` Without `Continuing.`, the
+   budget is used up and the loop ends.
 5. After `loop.max_goal_checks` of these the loop pauses. An answer
    that cannot be read, an error or no answer within 120 seconds is tried once more,
    and then pauses the loop too.
@@ -346,7 +347,7 @@ app. It pauses, instead of ending, in these cases:
 | `/loop pause` | `paused by you` |
 | The goal check gave up (Section 7.1) | what the check said |
 | codemason was closed | `codemason was closed` |
-| codemason crashed or was killed | `codemason stopped unexpectedly`, up to a minute later |
+| codemason crashed or was killed | `codemason stopped unexpectedly`, a minute or two later |
 
 A paused loop never goes on by itself. Type `/loop resume` in its session, or press
 `Resume` on its card in the `Session map` tab, which opens the session first. The agent is

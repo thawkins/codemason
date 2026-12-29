@@ -30,6 +30,12 @@ const BEAT: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(2);
 /// A running loop that was silent for longer has lost its process.
 const STALE_MS: i64 = 60_000;
+/// Looks for silent loops come every 10 seconds. After a longer break, this process
+/// did not run for a while, as when the computer slept: then the others were silent
+/// for that reason too.
+const LOOK_GAP_MS: i64 = 30_000;
+/// How long the others then have to report again: more than one [`BEAT`].
+const WAKE_GRACE_MS: i64 = 20_000;
 
 /// Why a loop is paused: the user asked for it.
 pub const PAUSED_BY_USER: &str = "paused by you";
@@ -44,7 +50,21 @@ pub const TAKEN_OVER: &str = "another codemason process has taken it over";
 /// have lost their process.
 #[must_use]
 pub fn stale_before_ms() -> i64 {
-    Utc::now().timestamp_millis() - STALE_MS
+    stale_before(Utc::now().timestamp_millis())
+}
+
+/// [`stale_before_ms`] at `now_ms`.
+pub(crate) const fn stale_before(now_ms: i64) -> i64 {
+    now_ms - STALE_MS
+}
+
+/// The looks for loops that have lost their process.
+#[derive(Debug, Clone, Copy)]
+struct Looks {
+    /// When the last one was, in epoch milliseconds.
+    last_ms: i64,
+    /// From when on a silent loop has lost its process.
+    trusted_from_ms: i64,
 }
 
 /// The running loops of one processor that are in the database.
@@ -70,6 +90,8 @@ pub struct LoopStore {
     last_checks: parking_lot::Mutex<HashMap<String, String>>,
     /// The ended loops whose row could not be removed yet, by session.
     ending: parking_lot::Mutex<HashMap<String, AbortOnDrop>>,
+    /// The looks for the silent loops of other processes; `None` before the first.
+    looks: parking_lot::Mutex<Option<Looks>>,
     /// Set when the app closes: what stops from now on was paused by that.
     is_closing: AtomicBool,
 }
@@ -522,6 +544,28 @@ impl LoopStore {
             storage.beat_loop(session_id, owner(self.token()))?;
         }
         Ok(())
+    }
+
+    /// Notes a look for silent loops at `now_ms`, in epoch milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// Whether a loop that is silent has lost its process. Not shortly after a break
+    /// in the looks, or after the clock was set back.
+    pub(crate) fn trusts_silence(&self, now_ms: i64) -> bool {
+        let mut looks = self.looks.lock();
+        let trusted_from_ms = match *looks {
+            None => now_ms,
+            Some(before) if (0..=LOOK_GAP_MS).contains(&(now_ms - before.last_ms)) => {
+                before.trusted_from_ms
+            }
+            Some(_) => now_ms + WAKE_GRACE_MS,
+        };
+        *looks = Some(Looks {
+            last_ms: now_ms,
+            trusted_from_ms,
+        });
+        now_ms >= trusted_from_ms
     }
 
     /// Stops the heartbeat; the loop is over here, or paused.

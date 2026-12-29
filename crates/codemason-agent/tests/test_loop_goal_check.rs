@@ -124,9 +124,11 @@ async fn test_goal_check_tokens_use_up_the_budget() {
     let mut rig = Rig::new(&json!({"cost_limit": 200}), &[], &[Some(NOT_MET)]);
     rig.run(Some(spec())).await;
     assert_eq!((rig.agent_requests(), rig.check_requests()), (1, 1));
-    let (ended, _) = rig.told();
+    let (ended, notices) = rig.told();
     assert_eq!(ended.len(), 1);
     assert_eq!(ended[0].status, "budget_exhausted");
+    let notice = "Goal not met (check 1 of 10): 3 tests still fail.";
+    assert!(notices.iter().any(|n| n == notice), "{notices:?}");
 }
 
 #[tokio::test]

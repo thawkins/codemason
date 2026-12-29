@@ -346,3 +346,86 @@ async fn test_looking_for_abandoned_loops_does_not_write() {
     })
     .await;
 }
+
+/// Another process's owner at `now_ms`.
+fn another(now_ms: i64) -> codemason_agent::storage::RunOwner<'static> {
+    codemason_agent::storage::RunOwner {
+        token: "another",
+        now_ms,
+        stale_before_ms: 0,
+    }
+}
+
+/// Stores a loop of the session that another process runs since `now_ms`.
+fn store_of_another(rig: &Rig, now_ms: i64) -> SavedLoop {
+    let run = SavedLoop {
+        session_id: rig.session_id.clone(),
+        spec: serde_json::to_string(&spec()).expect("JSON"),
+        state: LoopRunState::Running,
+        steps: 7,
+        tokens: 110,
+        goal_checks: 0,
+        pause_reason: None,
+        last_check: None,
+        started_at: now_ms / 1000,
+        changed_at: now_ms / 1000,
+    };
+    let storage = rig.processor.session_manager.storage();
+    assert!(storage.begin_loop(&run, another(now_ms)).expect("stored"));
+    rig.saved().expect("stored")
+}
+
+/// Two would write to the same files.
+#[tokio::test]
+async fn test_new_loop_is_refused_beside_one_of_another_process() {
+    let rig = Rig::new(&json!({}), &[], &[]);
+    let row = store_of_another(&rig, chrono::Utc::now().timestamp_millis());
+    assert!(!rig.processor.start_loop(&rig.session_id, spec()).await);
+    assert!(!rig.processor.loop_active(&rig.session_id).await);
+    assert_eq!(rig.saved(), Some(row));
+}
+
+const SECOND: i64 = 1000;
+const HOUR: i64 = 3600 * SECOND;
+
+/// The computer sleeps for an hour. Then the loops of the other processes were
+/// silent too, and each reports within 10 seconds.
+#[tokio::test]
+async fn test_waking_up_pauses_no_loop_that_runs_elsewhere() {
+    let rig = Rig::new(&json!({}), &[], &[]);
+    let start = chrono::Utc::now().timestamp_millis();
+    store_of_another(&rig, start);
+    let look = |at| rig.processor.pause_abandoned_loops_at(start + at);
+    for at in [0, 10 * SECOND, HOUR, HOUR + 2 * SECOND] {
+        assert_eq!(look(at).expect("a look"), 0, "{at}");
+    }
+    let storage = rig.processor.session_manager.storage();
+    let beat = storage.beat_loop(&rig.session_id, another(start + HOUR + 9 * SECOND));
+    assert!(beat.expect("a beat"));
+    for at in [10, 20, 30, 60] {
+        assert_eq!(look(HOUR + at * SECOND).expect("a look"), 0, "{at}");
+    }
+    assert_eq!(rig.saved().expect("stored").state, LoopRunState::Running);
+}
+
+/// One that does not report after the sleep has lost its process.
+#[tokio::test]
+async fn test_waking_up_pauses_a_loop_that_stays_silent() {
+    let rig = Rig::new(&json!({}), &[], &[]);
+    let start = chrono::Utc::now().timestamp_millis();
+    store_of_another(&rig, start);
+    let look = |at| rig.processor.pause_abandoned_loops_at(start + at);
+    let looks = [0, HOUR, HOUR + 10 * SECOND, HOUR + 20 * SECOND];
+    let paused = looks.map(|at| look(at).expect("a look"));
+    assert_eq!(paused, [0, 0, 0, 1]);
+}
+
+/// The app was started again after a crash: no need to wait.
+#[tokio::test]
+async fn test_first_look_pauses_a_silent_loop() {
+    let rig = Rig::new(&json!({}), &[], &[]);
+    let start = chrono::Utc::now().timestamp_millis();
+    store_of_another(&rig, start);
+    let paused = rig.processor.pause_abandoned_loops_at(start + HOUR);
+    assert_eq!(paused.expect("a look"), 1);
+}
