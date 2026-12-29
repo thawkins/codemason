@@ -64,6 +64,8 @@ pub struct LoopStore {
     stored_captures: parking_lot::Mutex<HashSet<String>>,
     /// What the offer to roll back a resumed loop says, by session.
     notes: parking_lot::Mutex<HashMap<String, &'static str>>,
+    /// What was found of the files when a loop that runs went on, by session.
+    files: parking_lot::Mutex<HashMap<String, LoopFiles>>,
     /// Why the last goal check of a running loop said no, by session.
     last_checks: parking_lot::Mutex<HashMap<String, String>>,
     /// The ended loops whose row could not be removed yet, by session.
@@ -230,12 +232,18 @@ impl LoopStore {
     ///
     /// The record. An error is logged; the next one that needs it then does not
     /// know who changed what.
+    ///
+    /// # Arguments
+    ///
+    /// * `known` - from [`Self::take_files`]; it counts also when the database
+    ///   could not take it.
     pub(crate) fn leave_files(
         storage: &Storage,
         session_id: &str,
         snapshot: &Snapshot,
+        known: Option<LoopFiles>,
     ) -> LoopFiles {
-        let record = LoopFiles::left(snapshot, read_files(storage, session_id));
+        let record = LoopFiles::left(snapshot, known.or_else(|| read_files(storage, session_id)));
         write_files(storage, session_id, &record);
         record
     }
@@ -250,6 +258,16 @@ impl LoopStore {
         let record = LoopFiles::found(snapshot, read_files(storage, session_id));
         write_files(storage, session_id, &record);
         record
+    }
+
+    /// Keeps what [`Self::find_files`] has found until the loop stops.
+    pub(crate) fn keep_files(&self, session_id: &str, files: LoopFiles) {
+        self.files.lock().insert(session_id.to_string(), files);
+    }
+
+    /// Takes what [`Self::keep_files`] kept.
+    pub(crate) fn take_files(&self, session_id: &str) -> Option<LoopFiles> {
+        self.files.lock().remove(session_id)
     }
 
     /// Whether the loop of `session_id` has another owner by now, although it is
@@ -318,6 +336,7 @@ impl LoopStore {
     pub fn forget_session(&self, session_id: &str) {
         self.forget(session_id);
         self.set_note(session_id, None);
+        self.take_files(session_id);
         self.stored_captures.lock().remove(session_id);
         let removed = self
             .capture_dir

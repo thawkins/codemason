@@ -251,7 +251,10 @@ impl App {
             .messages
             .retain(|message| Some(&message.id) != shown.as_ref());
         self.reset_message_cache();
-        self.session.pending_rollback = pending.rollback;
+        self.session.pending_rollback = pending.rollback.map(|offer| RollbackOfferState {
+            overwrite: None,
+            ..offer
+        });
         if let Some(id) = self.session.session_id.clone() {
             self.forget_loop_start(&id);
         }

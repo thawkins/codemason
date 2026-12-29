@@ -1563,10 +1563,11 @@ impl SessionProcessor {
         let Some(snapshot) = snapshot else {
             return BTreeSet::new();
         };
+        let known = self.loop_store.take_files(session_id);
         let id = session_id.to_string();
         let leave = move |storage: &crate::storage::Storage| {
             Ok(crate::session::loop_store::LoopStore::leave_files(
-                storage, &id, &snapshot,
+                storage, &id, &snapshot, known,
             ))
         };
         match self.storage_op(leave).await {
@@ -1778,7 +1779,8 @@ impl SessionProcessor {
             .iter()
             .map(|path| crate::session::loop_capture::relative_path(working_dir, path))
             .collect();
-        changed_while_paused.retain(|path| summary.files.contains(path));
+        // The files of the summary are sorted.
+        changed_while_paused.retain(|path| summary.files.binary_search(path).is_ok());
         tracing::info!(
             session_id = %session_id,
             status,

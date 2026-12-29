@@ -643,3 +643,18 @@ async fn test_files_that_changed_while_the_app_was_closed() {
         }
     }
 }
+
+/// Without its record, what was found when the loop went on must still count.
+#[tokio::test]
+async fn test_files_that_changed_while_paused_without_a_database() {
+    let mut rig = paused_after_a_write(&[], &[]).await;
+    put(&rig, "b.txt", "by the user");
+    let storage = Arc::clone(rig.processor.session_manager.storage());
+    let run = |sql: &str| {
+        let conn = storage.conn_lock_for_test().expect("lock");
+        conn.execute_batch(sql).expect("run");
+    };
+    run("CREATE TRIGGER full BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'full'); END");
+    resume(&rig).await;
+    assert_eq!(asked_about(&mut rig).0, ["b.txt"]);
+}

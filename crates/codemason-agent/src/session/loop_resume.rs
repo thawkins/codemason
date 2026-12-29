@@ -23,8 +23,8 @@ use crate::storage::{LoopRunState, SavedLoop, Storage};
 /// loop.
 const NOTE_WHILE_PAUSED: &str = "Changes made while the loop was paused are rolled back too.";
 /// Said with the offer to roll back, when it is not known what those changes are.
-const NOTE_UNCERTAIN: &str = "It is not known which files changed while the loop was paused, \
-    because codemason stopped unexpectedly.";
+const NOTE_UNCERTAIN: &str = "It is not known which files the loop changed and which were \
+    changed while it did not run, for example because codemason stopped unexpectedly.";
 /// Said with the offer to roll back, when those files are gone.
 const NOTE_FROM_RESUME: &str =
     "This goes back to when the loop was resumed: the files from before it are not kept any more.";
@@ -207,7 +207,8 @@ impl SessionProcessor {
                 && let Some(snapshot) = captures.get(session_id).and_then(|c| c.snapshot.as_ref())
                 && !self.loop_store.is_lost_now(storage, session_id)
             {
-                LoopStore::leave_files(storage, session_id, snapshot);
+                let known = self.loop_store.take_files(session_id);
+                LoopStore::leave_files(storage, session_id, snapshot, known);
             }
             // The loop stops without an end where it finds the request.
             self.loop_store.pause_on_quit(storage, session_id);
@@ -302,7 +303,11 @@ impl SessionProcessor {
                 let find =
                     move |storage: &Storage| Ok(LoopStore::find_files(storage, &id, &snapshot));
                 let files = self.storage_op(find).await;
-                let is_known = files.is_ok_and(|files| !files.is_uncertain);
+                let is_known = files.is_ok_and(|files| {
+                    let is_known = !files.is_uncertain;
+                    self.loop_store.keep_files(session_id, files);
+                    is_known
+                });
                 Some(if is_known {
                     NOTE_WHILE_PAUSED
                 } else {
