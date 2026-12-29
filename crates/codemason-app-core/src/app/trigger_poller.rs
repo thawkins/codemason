@@ -203,7 +203,7 @@ async fn poll_rule(
     let bash_lists = checker
         .read()
         .own_lists()
-        .map(|lists| Arc::clone(&lists.bash));
+        .map(|lists| Arc::clone(&lists.commands));
     let command_allowed = move |command: &str| command_allowed_by(&checker.read(), command);
     let mut condition_state = ConditionState::from_stored(row.fingerprint.as_deref());
     let matched = codemason_tools_core::bash::with_bash_lists(
