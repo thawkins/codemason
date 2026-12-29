@@ -57,7 +57,7 @@ async fn drive(run: &mut Run) {
 
 /// A run in a session with autopilot on, whose turns have `fault`.
 async fn on_autopilot(fault: Fault, parallel: bool) -> Run {
-    let mut run = Run::new(fault, parallel).await;
+    let mut run = Box::pin(Run::new(fault, parallel)).await;
     run.app.execute_slash_command("/autopilot on").await;
     assert!(run.app.session.autopilot_enabled);
     run

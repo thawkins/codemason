@@ -59,7 +59,7 @@ fn cuts_and_groups() -> impl Iterator<Item = (Fault, bool)> {
 
 /// Runs the current task of a run whose turns are cut off by `fault`.
 async fn cut_off(fault: Fault, parallel: bool, in_background: bool) -> Run {
-    let mut run = Run::new(fault, parallel).await;
+    let mut run = Box::pin(Run::new(fault, parallel)).await;
     run.dispatch();
     if in_background {
         run.app.switch_to_session("other").expect("leave it");
