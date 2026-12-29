@@ -405,7 +405,16 @@ fn make_scripted_app() -> (App, Arc<Mutex<Vec<ChatRequest>>>) {
         cached_tool_names: parking_lot::RwLock::new(None),
         cached_tool_definition_bytes: parking_lot::RwLock::new(None),
         llm_client_cache: parking_lot::RwLock::new(std::collections::HashMap::new()),
-        cached_config: parking_lot::Mutex::new(None),
+        // These loops end on the agent's word: the goal check has its own tests in
+        // `test_loop_goal_check.rs` of the agent crate.
+        cached_config: parking_lot::Mutex::new(Some(CachedConfig {
+            config: Arc::new(
+                serde_json::from_str(r#"{"loop":{"judge":false}}"#).expect("valid config JSON"),
+            ),
+            file_mtimes: Vec::new(),
+            env_overrides_present: false,
+            load_error: None,
+        })),
         team_context_cache: std::sync::Arc::new(parking_lot::RwLock::new(
             std::collections::HashMap::new(),
         )),
@@ -711,7 +720,8 @@ async fn test_slash_loop_one_shot_starts_with_documented_defaults() -> Result<()
     // Deterministic budgets: preload the processor's config cache with the
     // documented loop defaults so `start_loop` resolves against this entry.
     let config: CodemasonConfig =
-        serde_json::from_str(r#"{"loop":{"max_steps":25}}"#).expect("valid config JSON");
+        serde_json::from_str(r#"{"loop":{"max_steps":25,"judge":false}}"#)
+            .expect("valid config JSON");
     *app.session_processor.cached_config.lock() = Some(CachedConfig {
         config: std::sync::Arc::new(config),
         file_mtimes: Vec::new(),
