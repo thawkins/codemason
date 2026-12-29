@@ -90,6 +90,7 @@ fn run_and_step_records_round_trip() {
             agent_starts: 0,
             started_ms: START,
             ended_ms: None,
+            from_job: false,
         }
     );
     let attempt = storage

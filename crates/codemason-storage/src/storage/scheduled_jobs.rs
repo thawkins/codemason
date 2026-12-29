@@ -14,6 +14,7 @@ use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use super::Storage;
+use super::job_workflows::standing_sql;
 use super::project_store::known_project_id_on;
 use super::scheduled::{ClaimOutcome, RunOwner, record_claimed_run, required_time, time_column};
 
@@ -204,7 +205,9 @@ impl Storage {
 
     /// The first job that is running now, in this process or another, as seen by
     /// `owner`: one of the app's jobs `ids`, or any job, also one of the config,
-    /// whose run works in one of `sessions`. A suspended run does not count.
+    /// whose run works in one of `sessions`. A suspended run does not count. A
+    /// run that started a workflow run counts for as long as that one runs or
+    /// waits for an approval, also after it has ended itself.
     /// Returned with its source, as only a job of the app can be stopped by hand.
     ///
     /// # Errors
@@ -429,7 +432,8 @@ impl Storage {
 
 /// The first job of the app in `ids`, or of any source with a run in one of
 /// `sessions`, whose run has not ended, is not suspended and belongs to `owner`
-/// or has a recent heartbeat.
+/// or has a recent heartbeat. A run linked to a workflow run is judged by that
+/// one instead: it must run or wait.
 fn running_job_on(
     conn: &Connection,
     ids: &[String],
@@ -438,17 +442,25 @@ fn running_job_on(
 ) -> Result<Option<(JobSource, String)>> {
     Ok(conn
         .query_row(
-            "SELECT source, job_id FROM scheduled_runs \
-             WHERE ((source = ?1 AND job_id IN (SELECT value FROM json_each(?2))) \
-                 OR session_id IN (SELECT value FROM json_each(?5))) \
-             AND ended_at IS NULL AND suspended = 0 AND (owner = ?3 OR heartbeat_ms >= ?4) \
-             ORDER BY started_at LIMIT 1",
+            &format!(
+                "SELECT r.source, r.job_id \
+                 FROM scheduled_runs r LEFT JOIN workflow_runs w ON w.id = r.workflow_run_id \
+                 WHERE ((r.source = ?1 AND r.job_id IN (SELECT value FROM json_each(?2))) \
+                     OR r.session_id IN (SELECT value FROM json_each(?5))) \
+                 AND CASE WHEN r.workflow_run_id IS NULL \
+                     THEN r.ended_at IS NULL AND r.suspended = 0 \
+                         AND (r.owner = ?3 OR r.heartbeat_ms >= ?4) \
+                     ELSE {} IN ('running', 'waiting') END \
+                 ORDER BY r.started_at LIMIT 1",
+                standing_sql("?6", "?4")
+            ),
             params![
                 JobSource::App.as_str(),
                 serde_json::to_string(ids)?,
                 owner.token,
                 owner.stale_before_ms,
-                serde_json::to_string(sessions)?
+                serde_json::to_string(sessions)?,
+                owner.now_ms
             ],
             |row| {
                 let source: String = row.get(0)?;

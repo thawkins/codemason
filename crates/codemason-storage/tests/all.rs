@@ -76,6 +76,8 @@ mod test_initiative_lifecycle;
 mod test_initiatives;
 #[path = "test_installation_id.rs"]
 mod test_installation_id;
+#[path = "test_job_workflows.rs"]
+mod test_job_workflows;
 #[path = "test_knowledge_graph_crud.rs"]
 mod test_knowledge_graph_crud;
 #[path = "test_memory_crud.rs"]

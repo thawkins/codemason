@@ -9,7 +9,11 @@
 //! A run is **live**, and holds back the next one of the same job in the same
 //! folder, while it has not ended, is not suspended, was started by the
 //! schedule or by hand, and either belongs to the asking owner or has a recent
-//! heartbeat. A webhook run holds nothing back.
+//! heartbeat. A webhook run of an agent holds nothing back.
+//!
+//! A run of a workflow holds back whatever started it. Once it is linked to its
+//! workflow run it does so for as long as that one runs or waits for an
+//! approval, also after it has ended itself (see the `job_workflows` module).
 //!
 //! A job created in the app has one session, so for [`JobSource::App`] a run
 //! is live in every folder, and also while it is suspended.
@@ -28,6 +32,7 @@ use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use super::Storage;
+use super::job_workflows::standing_sql;
 
 /// Detail of a run that was skipped because another one was live.
 const SKIPPED_DETAIL: &str = "the previous run is still going";
@@ -35,12 +40,15 @@ const SKIPPED_DETAIL: &str = "the previous run is still going";
 /// Detail of a run that was skipped because the live one is suspended.
 const SUSPENDED_DETAIL: &str = "the previous run is suspended";
 
+/// Detail of a run that was skipped because an approval of the last one waits.
+const WAITING_DETAIL: &str = "the previous run waits for an approval";
+
 /// Detail of a run whose owner stopped reporting.
 const INTERRUPTED_DETAIL: &str = "interrupted: the process running it stopped";
 
 /// Column list for [`run_from_row`].
-const RUN_COLUMNS: &str = "id, source, job_id, directory, trigger, started_at, ended_at, \
-     outcome, backend, output_ref, session_id, detail, suspended";
+pub(super) const RUN_COLUMNS: &str = "id, source, job_id, directory, trigger, started_at, ended_at, \
+     outcome, backend, output_ref, session_id, detail, suspended, workflow, workflow_run_id";
 
 /// Selects the timer of the job `?1` in the folder `?2`. Versions that minded the
 /// letter case could store several: the one in this case is newer, and of others
@@ -97,6 +105,17 @@ pub struct TimerClaim<'a> {
     pub expected_due: DateTime<Utc>,
     /// The due time after this one; `None` for a one-shot.
     pub next_due: Option<DateTime<Utc>>,
+}
+
+/// The state of a run that holds back the next start of its job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// It is running.
+    Running,
+    /// Its agent is suspended.
+    Suspended,
+    /// Its workflow waits for a person to answer an approval.
+    Waiting,
 }
 
 /// What a claim of a due time led to.
@@ -272,9 +291,10 @@ impl Storage {
 
     /// Records a run that no timer started, owned by `owner`.
     ///
-    /// Returns `false` and records nothing for a manual run while a run of the
-    /// job is live (see the module documentation). A webhook run is always
-    /// recorded.
+    /// Returns `false` while another run holds this one back (see the module
+    /// documentation). Nothing is recorded then for a manual run, and a run
+    /// with outcome `skipped` for a webhook run of a workflow. A webhook run of
+    /// an agent is never held back.
     ///
     /// # Errors
     ///
@@ -282,13 +302,20 @@ impl Storage {
     pub fn start_scheduled_run(&self, run: &ScheduledRun, owner: RunOwner<'_>) -> Result<bool> {
         let mut conn = lock_conn!(self)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let refused = match run.trigger {
-            RunTrigger::Webhook | RunTrigger::Schedule => false,
-            RunTrigger::Manual => {
-                live_run(&tx, run.source, &run.job_id, &run.directory, owner)?.is_some()
-            }
+        // Nobody watches a webhook, so the history says that it was skipped. A
+        // person who starts a run sees the refusal.
+        let (can_be_held, records_skip) = match run.trigger {
+            RunTrigger::Schedule => (false, false),
+            RunTrigger::Webhook => (run.workflow.is_some(), true),
+            RunTrigger::Manual => (true, false),
         };
-        if refused {
+        if can_be_held
+            && let Some(hold) = hold_on(&tx, run.source, &run.job_id, &run.directory, owner)?
+        {
+            if records_skip {
+                insert_skipped(&tx, run, hold, owner)?;
+                tx.commit()?;
+            }
             return Ok(false);
         }
         insert_run(&tx, run, owner)?;
@@ -404,6 +431,10 @@ impl Storage {
     /// Ends as failed every run of another owner, suspended ones too, whose
     /// heartbeat is older than `owner.stale_before_ms`. Returns how many.
     ///
+    /// A run that is linked to a workflow run is left to
+    /// [`Self::settle_job_run`]: that one has a heartbeat of its own, and none
+    /// while an approval waits.
+    ///
     /// # Errors
     ///
     /// Returns an error if the update fails or `owner.now_ms` is not a time.
@@ -414,7 +445,8 @@ impl Storage {
         let conn = lock_conn!(self)?;
         let changed = conn.execute(
             "UPDATE scheduled_runs SET ended_at = ?1, outcome = ?2, detail = ?3 \
-             WHERE ended_at IS NULL AND owner <> ?4 AND heartbeat_ms < ?5",
+             WHERE ended_at IS NULL AND workflow_run_id IS NULL \
+             AND owner <> ?4 AND heartbeat_ms < ?5",
             params![
                 ended_at,
                 RunOutcome::Error.as_str(),
@@ -440,8 +472,26 @@ impl Storage {
         directory: &str,
         owner: RunOwner<'_>,
     ) -> Result<bool> {
+        let hold = self.holding_run(source, job_id, directory, owner)?;
+        Ok(hold.is_some())
+    }
+
+    /// What holds back the next start of the job in `directory`, as seen by
+    /// `owner`; `None` when nothing does. As [`Self::has_live_scheduled_run`],
+    /// with the state of that run.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn holding_run(
+        &self,
+        source: JobSource,
+        job_id: &str,
+        directory: &str,
+        owner: RunOwner<'_>,
+    ) -> Result<Option<Hold>> {
         let conn = lock_conn_read!(self)?;
-        Ok(live_run(&conn, source, job_id, directory, owner)?.is_some())
+        Ok(hold_on(&conn, source, job_id, directory, owner)?)
     }
 
     /// The `limit` most recently started runs of a job, over all folders,
@@ -575,6 +625,10 @@ impl Storage {
     /// Deletes the ended runs of a job that are not among its `keep` newest
     /// over all folders. Returns how many were deleted.
     ///
+    /// A run whose workflow run has not ended is kept as well. It may still hold
+    /// back the next start, and an interrupted one does so again once a person
+    /// resumes it, which nobody could tell without this row.
+    ///
     /// # Errors
     ///
     /// Returns an error if the delete fails.
@@ -590,7 +644,11 @@ impl Storage {
         let deleted = conn.execute(
             &format!(
                 "DELETE FROM scheduled_runs WHERE source = ?1 AND {job} \
-                 AND ended_at IS NOT NULL AND id NOT IN \
+                 AND ended_at IS NOT NULL \
+                 AND NOT EXISTS (SELECT 1 FROM workflow_runs w \
+                     WHERE w.id = scheduled_runs.workflow_run_id \
+                     AND w.status IN ('running', 'waiting')) \
+                 AND id NOT IN \
                  (SELECT id FROM scheduled_runs WHERE source = ?1 AND {job} \
                   ORDER BY started_at DESC, rowid DESC LIMIT ?3)"
             ),
@@ -617,7 +675,7 @@ fn heartbeat_on(
 }
 
 /// Records what the claim of a due time led to: the run itself, or a skipped
-/// one while another is live.
+/// one while another holds it back.
 ///
 /// `one_shot_due` is the claimed due time of a one-shot, as stored. A one-shot
 /// is claimed again at every tick until the live run ends, and one skipped row
@@ -628,7 +686,7 @@ pub(super) fn record_claimed_run(
     one_shot_due: Option<&str>,
     owner: RunOwner<'_>,
 ) -> rusqlite::Result<ClaimOutcome> {
-    let Some(suspended) = live_run(conn, run.source, &run.job_id, &run.directory, owner)? else {
+    let Some(hold) = hold_on(conn, run.source, &run.job_id, &run.directory, owner)? else {
         insert_run(conn, run, owner)?;
         return Ok(ClaimOutcome::Started);
     };
@@ -652,44 +710,42 @@ pub(super) fn record_claimed_run(
         None => false,
     };
     if !recorded {
-        let detail = if suspended {
-            SUSPENDED_DETAIL
-        } else {
-            SKIPPED_DETAIL
-        };
-        let skipped = ScheduledRun {
-            ended_at: Some(run.started_at),
-            outcome: Some(RunOutcome::Skipped),
-            detail: Some(detail.to_string()),
-            ..run.clone()
-        };
-        insert_run(conn, &skipped, owner)?;
+        insert_skipped(conn, run, hold, owner)?;
     }
     Ok(ClaimOutcome::Skipped)
 }
 
-/// The live run of the job in `directory`, as seen by `owner`: `None` if there
-/// is none, else whether all live runs are suspended.
+/// What holds back the next start of the job in `directory`, as seen by
+/// `owner` (see the module documentation). A run that runs goes before one that
+/// waits, and that before a suspended one.
 ///
-/// A job of the app has one session, so its runs count in every folder and
-/// while suspended.
-fn live_run(
+/// A linked run is judged by its workflow run alone: its own heartbeat may go
+/// on after that was interrupted, and stops while an approval waits.
+fn hold_on(
     conn: &Connection,
     source: JobSource,
     job_id: &str,
     directory: &str,
     owner: RunOwner<'_>,
-) -> rusqlite::Result<Option<bool>> {
+) -> rusqlite::Result<Option<Hold>> {
     let one_session = match source {
         JobSource::App => true,
         JobSource::Config => false,
     };
-    conn.query_row(
+    let hold: Option<i64> = conn.query_row(
         &format!(
-            "SELECT MIN(suspended) FROM scheduled_runs \
-             WHERE source = ?1 AND {} AND (?8 OR (directory = ?3 AND suspended = 0)) \
-             AND ended_at IS NULL AND trigger IN (?4, ?5) AND (owner = ?6 OR heartbeat_ms >= ?7)",
-            job_is(source)
+            "SELECT MIN(CASE \
+                 WHEN r.workflow_run_id IS NOT NULL THEN \
+                     CASE {standing} WHEN 'running' THEN 0 WHEN 'waiting' THEN 1 END \
+                 WHEN r.ended_at IS NULL AND (r.owner = ?6 OR r.heartbeat_ms >= ?7) \
+                     AND (r.workflow IS NOT NULL \
+                          OR (r.trigger IN (?4, ?5) AND (?8 OR r.suspended = 0))) \
+                     THEN r.suspended * 2 \
+             END) \
+             FROM scheduled_runs r LEFT JOIN workflow_runs w ON w.id = r.workflow_run_id \
+             WHERE r.source = ?1 AND {job} AND (?8 OR r.directory = ?3)",
+            standing = standing_sql("?9", "?7"),
+            job = job_is(source)
         ),
         params![
             source.as_str(),
@@ -699,10 +755,37 @@ fn live_run(
             RunTrigger::Manual.as_str(),
             owner.token,
             owner.stale_before_ms,
-            one_session
+            one_session,
+            owner.now_ms
         ],
         |row| row.get(0),
-    )
+    )?;
+    Ok(hold.map(|rank| match rank {
+        0 => Hold::Running,
+        1 => Hold::Waiting,
+        _ => Hold::Suspended,
+    }))
+}
+
+/// Records `run` as skipped because of `hold`.
+fn insert_skipped(
+    conn: &Connection,
+    run: &ScheduledRun,
+    hold: Hold,
+    owner: RunOwner<'_>,
+) -> rusqlite::Result<()> {
+    let detail = match hold {
+        Hold::Running => SKIPPED_DETAIL,
+        Hold::Suspended => SUSPENDED_DETAIL,
+        Hold::Waiting => WAITING_DETAIL,
+    };
+    let skipped = ScheduledRun {
+        ended_at: Some(run.started_at),
+        outcome: Some(RunOutcome::Skipped),
+        detail: Some(detail.to_string()),
+        ..run.clone()
+    };
+    insert_run(conn, &skipped, owner)
 }
 
 /// Inserts `run`, owned by `owner` with a heartbeat of now.
@@ -710,8 +793,9 @@ fn insert_run(conn: &Connection, run: &ScheduledRun, owner: RunOwner<'_>) -> rus
     conn.execute(
         "INSERT INTO scheduled_runs \
          (id, source, job_id, directory, trigger, started_at, ended_at, outcome, backend, \
-          output_ref, session_id, detail, owner, heartbeat_ms, suspended) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+          output_ref, session_id, detail, owner, heartbeat_ms, suspended, workflow, \
+          workflow_run_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
             run.id,
             run.source.as_str(),
@@ -728,6 +812,8 @@ fn insert_run(conn: &Connection, run: &ScheduledRun, owner: RunOwner<'_>) -> rus
             owner.token,
             owner.now_ms,
             run.suspended,
+            run.workflow,
+            run.workflow_run_id,
         ],
     )?;
     Ok(())
@@ -789,5 +875,8 @@ pub(super) fn run_from_row(row: &Row<'_>) -> rusqlite::Result<ScheduledRun> {
         session_id: row.get("session_id")?,
         detail: row.get("detail")?,
         suspended: row.get("suspended")?,
+        workflow: row.get("workflow")?,
+        workflow_run_id: row.get("workflow_run_id")?,
+        standing: None,
     })
 }

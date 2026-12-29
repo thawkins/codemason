@@ -137,6 +137,20 @@ impl std::fmt::Display for RunOutcome {
     }
 }
 
+/// How the workflow run that a job started stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStanding {
+    /// A process runs it, or takes it up after an answer.
+    Running,
+    /// It waits for a person to answer an approval.
+    Waiting,
+    /// It has not ended, but nobody runs it.
+    Interrupted,
+    /// It is over.
+    Ended(RunOutcome),
+}
+
 /// The durable record of one run of a scheduled job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduledRun {
@@ -166,6 +180,13 @@ pub struct ScheduledRun {
     pub detail: Option<String>,
     /// The run is paused, so it does not hold back the next one.
     pub suspended: bool,
+    /// The workflow it runs; `None` for a run of an agent.
+    pub workflow: Option<String>,
+    /// The workflow run it started, once there is one.
+    pub workflow_run_id: Option<String>,
+    /// How that workflow run stands, where a reader has looked it up. Never
+    /// stored, and `None` as read from storage.
+    pub standing: Option<RunStanding>,
 }
 
 impl ScheduledRun {
@@ -196,6 +217,9 @@ impl ScheduledRun {
             session_id: None,
             detail: None,
             suspended: false,
+            workflow: None,
+            workflow_run_id: None,
+            standing: None,
         }
     }
 

@@ -1117,6 +1117,7 @@ fn view(source: &str, status: DisplayStatus, steps: Vec<WorkflowStepRow>, own: b
             agent_starts: 0,
             started_ms: 1,
             ended_ms: None,
+            from_job: false,
         },
         status,
         steps,

@@ -15,7 +15,9 @@ use codemason_app_core::app::{App, ProjectContents, SessionToDelete};
 use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows, refresh_if_dirty};
 use codemason_app_core::status_text;
 use codemason_config::{Config, ScheduledConfig};
-use codemason_storage::{RunOwner, SessionCheckout, SessionKind};
+use codemason_storage::{
+    NewWorkflowRun, RunOwner, SessionCheckout, SessionKind, WorkflowStepStatus,
+};
 use codemason_types::{AppJob, JobSource, RunTrigger, ScheduledRun};
 use serde_json::json;
 
@@ -207,9 +209,10 @@ async fn the_jobs_of_the_project_go_and_the_others_stay() {
     rig.job("enabled", &gone, |_| {});
     rig.job("paused", &gone, |job| job.enabled = false);
     rig.job("update", &gone, |job| {
-        if let codemason_types::JobWork::Agent { agent, .. } = &mut job.work {
-            *agent = RESEARCH_AGENT.into();
-        }
+        let codemason_types::JobWork::Agent { agent, .. } = &mut job.work else {
+            panic!("`{}` runs no agent", job.id);
+        };
+        *agent = RESEARCH_AGENT.into();
     });
     rig.job("other", &rig.folder("kept"), |_| {});
     // Its folder starts with the same text.
@@ -918,5 +921,64 @@ async fn a_session_in_its_own_window_goes_with_the_project() {
         window_support::one_pass(&mut rig.app).await;
         assert!(!rig.has_session(windowed) && !rig.has_session(parked));
         assert!(!rig.is_listed(&rig.gone), "it is not listed again");
+    }
+}
+
+/// A run that waits for an approval is unfinished, although no process runs it.
+/// The run of the app's job is found by its id, that of the config by the
+/// session of its workflow run, which is not deleted with the project.
+#[tokio::test]
+async fn a_waiting_workflow_of_a_job_refuses_the_deletion() {
+    for (source, what_to_do) in [
+        (JobSource::App, "stop it or wait until it ends"),
+        (JobSource::Config, "wait until it ends"),
+    ] {
+        let mut rig = Rig::new();
+        let gone = rig.folder("gone");
+        rig.job("nightly", &gone, |_| {});
+        rig.ask().await;
+        let id = match source {
+            JobSource::App => "nightly",
+            JobSource::Config => "sweep",
+        };
+        let storage = Arc::clone(&rig.app.storage);
+        let made = storage.create_session_with("flow", &gone, None, SessionKind::Workflow);
+        made.expect("session");
+        rig.run_of(source, id, 0);
+        let run = NewWorkflowRun {
+            id: "wf".to_string(),
+            name: "release".to_string(),
+            source: "{}".to_string(),
+            inputs_json: "{}".to_string(),
+            working_dir: gone,
+            run_session_id: "flow".to_string(),
+            starter_session_id: None,
+        };
+        let job_run = format!("run-{id}");
+        let linked = storage.insert_job_workflow_run(&run, "w", &job_run, "cdmn serve", 0);
+        assert!(linked.expect("link"));
+        let waiting = WorkflowStepStatus::Waiting;
+        let asked = storage.start_workflow_step("wf", "w", "accept", waiting, false, 0);
+        assert_eq!(asked.expect("ask"), Some(1));
+        assert!(storage.park_workflow_run("wf", "w", 0).expect("park"));
+
+        // Refused when the question is answered, and before it is asked.
+        let refused = format!("scheduled job `{id}` is running; {what_to_do}");
+        rig.agree().await;
+        assert!(rig.app.status.contains(&refused), "{}", rig.app.status);
+        rig.app.status.clear();
+        rig.ask().await;
+        assert!(rig.app.status.contains(&refused), "{}", rig.app.status);
+        assert!(!rig.app.row_action_confirm_open());
+        assert_eq!(rig.jobs(), ["nightly"]);
+        assert!(rig.is_listed(&rig.gone));
+
+        let now = Utc::now().timestamp_millis();
+        let cancelled = storage.request_workflow_cancel("wf", now, now);
+        cancelled.expect("cancel");
+        rig.ask().await;
+        rig.agree().await;
+        assert!(!rig.is_listed(&rig.gone), "{}", rig.app.status);
+        assert!(rig.has_session("flow"), "it stays, as before");
     }
 }

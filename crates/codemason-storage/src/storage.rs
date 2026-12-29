@@ -821,10 +821,12 @@ macro_rules! lock_conn_read {
     };
 }
 
+mod job_workflows;
 #[path = "project_store.rs"]
 mod project_store;
+pub use job_workflows::{JobApproval, SettleRule, Settled, WaitingStep};
 mod scheduled;
-pub use scheduled::{ClaimOutcome, RunOwner, ScheduledTimer, TimerClaim};
+pub use scheduled::{ClaimOutcome, Hold, RunOwner, ScheduledTimer, TimerClaim};
 mod scheduled_jobs;
 pub use scheduled_jobs::{AppJobClaim, DamagedAppJob};
 mod workflow_runs;

@@ -88,7 +88,7 @@ pub use llm::{
 pub use message::{ImageData, Message, MessagePart, Role, ToolCallState, ToolCallStatus};
 pub use permission::PermissionDecision;
 pub use scheduled::{
-    AppJob, JobSource, JobWork, JobWorkflow, RunOutcome, RunTrigger, ScheduledRun,
+    AppJob, JobSource, JobWork, JobWorkflow, RunOutcome, RunStanding, RunTrigger, ScheduledRun,
 };
 pub use startup::StartupTimings;
 pub use thinking::{ThinkingConfig, ThinkingDisplay, ThinkingLevel};

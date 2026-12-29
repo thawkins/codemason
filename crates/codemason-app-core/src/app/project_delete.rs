@@ -294,9 +294,10 @@ impl App {
         let sessions: Vec<String> = contents.sessions().map(|it| it.id.clone()).collect();
         let below = contents.sessions().flat_map(|it| it.below.clone());
         let deleted: Vec<String> = sessions.iter().cloned().chain(below).collect();
+        let busy = self.sessions_with_workflows(project_id, &deleted)?;
         let running = self
             .storage
-            .delete_idle_app_jobs(&jobs, &deleted, self.job_engine.run_owner())
+            .delete_idle_app_jobs(&jobs, &busy, self.job_engine.run_owner())
             .map_err(|e| e.to_string())?;
         if let Some(job) = running {
             return Err(running_job(&job));
@@ -315,6 +316,22 @@ impl App {
         Ok(())
     }
 
+    /// `sessions` and those of the workflow runs that jobs started in the
+    /// project. The latter are not deleted, but such a run works in the project,
+    /// also when it is of a config job, which is in no list of the app's jobs.
+    fn sessions_with_workflows(
+        &self,
+        project_id: &str,
+        sessions: &[String],
+    ) -> Result<Vec<String>, String> {
+        let mut all = self
+            .storage
+            .job_workflow_sessions_of_project(project_id)
+            .map_err(|e| e.to_string())?;
+        all.extend_from_slice(sessions);
+        Ok(all)
+    }
+
     /// What is deleted with the project, sessions newest first. Refuses when a
     /// session or a job is running: checked for all of them first, so a delete
     /// never stops half way.
@@ -329,7 +346,8 @@ impl App {
         }
         let ids: Vec<String> = jobs.iter().map(|job| job.id.clone()).collect();
         let deleted: Vec<String> = trees.iter().flat_map(|(_, tree)| tree.clone()).collect();
-        let running = storage.running_job(&ids, &deleted, self.job_engine.run_owner());
+        let busy = self.sessions_with_workflows(project_id, &deleted)?;
+        let running = storage.running_job(&ids, &busy, self.job_engine.run_owner());
         if let Some(job) = running.map_err(text)? {
             return Err(running_job(&job));
         }
