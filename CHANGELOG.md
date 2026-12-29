@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- The `Reviews` setup dialog has an `Enable Autofix for PRs` checkbox, on by default and
+  saved as `vcs.autofix.default_on`. Cleared, each pull request a session creates starts
+  with Auto-fix off, also through `autofix_add` and `Wrap it`, which used to turn it on
+  always, and also when the session's previous request had it on. `/autofix on` still works.
+
+### Changed
+
+- Auto-Review no longer depends on Auto-fix: an open pull request bound to a session is
+  reviewed once also when its Auto-fix is off. `Merge it` does not wait for that review.
+
 ### Fixed
 
 - Queue: after an error in a turn that a client of the web API runs in an open session, for

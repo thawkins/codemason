@@ -6754,3 +6754,116 @@ async fn test_autofix_watcher_records_a_failed_automatic_review_and_starts_no_ot
     let still = last_review(&harness.storage).expect("the failure is still recorded");
     assert_eq!(still.state, PrReviewState::Failed, "{still:?}");
 }
+
+/// FR-012: reviewing does not depend on fixing. A pull request whose Auto-fix is
+/// off is still reviewed once, and the session is not woken about it.
+#[tokio::test]
+async fn test_autofix_watcher_reviews_a_pull_request_with_autofix_off() {
+    let repo = review_repo("autofix_review_unwatched");
+    repo.publish_pull(7);
+    let server = MockServer::start().await;
+    let harness = review_watcher(
+        &repo,
+        &server,
+        true,
+        ScriptedReply::TextOnly(ANSWER_EMPTY),
+        None,
+    );
+    assert!(
+        harness
+            .storage
+            .set_session_autofix(&harness.session_id, false)
+            .expect("off")
+    );
+    let mut rx = harness.events.subscribe();
+    GithubPoll {
+        sha: &repo.head_sha,
+        base_sha: Some(&repo.base_sha),
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    mount_review_endpoints(&server, 4242).await;
+
+    let fired = harness.watcher.tick().await;
+    assert!(fired.is_empty(), "nothing wakes the session: {fired:?}");
+    let notice = wait_for_notice(&mut rx, &harness.session_id).await;
+    assert!(notice.contains("review posted"), "{notice}");
+    let review = last_review(&harness.storage).expect("the review is recorded");
+    assert_eq!(review.state, PrReviewState::Posted, "{review:?}");
+
+    let before = server.received_requests().await.unwrap_or_default().len();
+    let _ = harness.watcher.tick().await;
+    assert_eq!(
+        server.received_requests().await.unwrap_or_default().len(),
+        before,
+        "a reviewed pull request with Auto-fix off is not read again"
+    );
+    assert_eq!(review_posts(&server).await, 1, "the review is posted once");
+    let state = harness
+        .storage
+        .session_autofix(&harness.session_id)
+        .expect("read")
+        .expect("bound");
+    assert!(!state.enabled, "a review does not turn Auto-fix on");
+}
+
+/// FR-012: a pull request with Auto-fix off that was merged is not reviewed, and
+/// is not read again.
+#[tokio::test]
+async fn test_autofix_watcher_stops_reading_a_merged_pull_request_with_autofix_off() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    storage.set_session_autofix("s", false).expect("off");
+    let watcher = github_watcher_with_reviewer(
+        &storage,
+        &server,
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    );
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "number": 7, "state": "closed", "merged_at": "2026-01-01T00:00:00Z",
+            "head": { "ref": "fix", "repo": { "full_name": "acme/app" } }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let _ = watcher.tick().await;
+    let _ = watcher.tick().await;
+
+    let bound = storage.session_request("s").expect("read").expect("bound");
+    assert_eq!(bound.state, "merged");
+}
+
+/// FR-012: a fork's pull request with Auto-fix off is never reviewed
+/// automatically, so it is read once and not again at every poll.
+#[tokio::test]
+async fn test_autofix_watcher_reads_a_fork_pull_request_with_autofix_off_once() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    storage.set_session_autofix("s", false).expect("off");
+    let watcher = github_watcher_with_reviewer(
+        &storage,
+        &server,
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    );
+    GithubPoll {
+        fork: true,
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+
+    let _ = watcher.tick().await;
+    let first = server.received_requests().await.unwrap_or_default().len();
+    assert_eq!(first, 1, "the pull request is read to learn it is a fork's");
+    let _ = watcher.tick().await;
+    assert_eq!(
+        server.received_requests().await.unwrap_or_default().len(),
+        first,
+        "a known fork is not read again"
+    );
+    assert_eq!(file_requests(&server).await, 0, "a fork is not reviewed");
+}

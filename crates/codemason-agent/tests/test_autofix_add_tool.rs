@@ -686,7 +686,7 @@ fn test_autofix_add_report_names_what_did_not_reach_the_request() {
         pushed: true,
         dirty: Some(true),
     };
-    let out = render(RemoteKind::GitHub, &opened);
+    let out = render(RemoteKind::GitHub, &opened, true);
     assert!(
         out.content
             .contains("Pushed the branch's new commits first")
@@ -707,7 +707,7 @@ fn test_autofix_add_report_names_what_did_not_reach_the_request() {
         pushed: false,
         dirty: Some(false),
     };
-    let out = render(RemoteKind::GitHub, &clean);
+    let out = render(RemoteKind::GitHub, &clean, true);
     assert!(
         !out.content.contains("NOT in the request"),
         "{}",
@@ -731,11 +731,46 @@ fn test_autofix_add_report_names_what_did_not_reach_the_request() {
         pushed: false,
         dirty: None,
     };
-    let out = render(RemoteKind::GitHub, &unread);
+    let out = render(RemoteKind::GitHub, &unread, true);
     assert!(
         out.content.contains("Could not read"),
         "an unread tree says so: {}",
         out.content
     );
     assert!(out.metadata.expect("metadata")["uncommitted_changes"].is_null());
+}
+
+#[tokio::test]
+async fn test_autofix_add_leaves_autofix_off_when_the_config_says_so() {
+    // `vcs.autofix.default_on = false` (the Reviews dialog's checkbox): the
+    // request is opened and bound, but not watched until the user asks.
+    let (work, _bare) = fixture("default-off");
+    git(&work, &["checkout", "-q", "-b", "fix/off"]);
+    commit(&work, "e.txt", "Fix the thing");
+    let server = MockServer::start().await;
+    no_open_pulls(&server, "fix/off").await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/pulls"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(pull(46, "fix/off")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let storage = storage();
+    let mut config = codemason_config::Config::default();
+    config.vcs.autofix.default_on = Some(false);
+    let mut ctx = ctx(Arc::clone(&storage), work.clone());
+    ctx.config = Some(Arc::new(config));
+    let remote = detect_remote_with_hosts(&work, None, &[]).expect("remote");
+    let outcome = add_request(&ctx, &json!({}), &remote, &source(&server))
+        .await
+        .expect("add");
+    let bound = storage.session_request("s").expect("read").expect("bound");
+    assert_eq!(bound.number, 46);
+    let state = storage.session_autofix("s").expect("read").expect("state");
+    assert!(!state.enabled, "the new request is not watched");
+
+    let out = render(RemoteKind::GitHub, &outcome, state.enabled);
+    assert!(out.content.contains("Auto-fix off"), "{}", out.content);
+    assert_eq!(out.metadata.expect("metadata")["autofix"], "off");
 }

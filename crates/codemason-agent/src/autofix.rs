@@ -2800,6 +2800,10 @@ pub struct AutofixWatcher {
     /// lands before the review's claim is recorded does not start a second one
     /// (FR-017). A request leaves the set when its review run ends.
     reviews_in_flight: Arc<Mutex<HashSet<RequestKey>>>,
+    /// Pull requests with Auto-fix off that came from a fork. They are never
+    /// reviewed automatically and a pull request cannot change its repository,
+    /// so [`AutofixWatcher::review_unwatched`] reads each one only once.
+    known_forks: Mutex<HashSet<RequestKey>>,
     /// How long one tick may run before its unreached bindings are deferred.
     tick_budget: Duration,
     /// Consecutive failed polls per binding, so a forge that is down or
@@ -2945,9 +2949,9 @@ fn review_remote(project: &Project, binding: &SessionRequest) -> Option<ProjectR
 /// same set [`Storage::autofix_watch_list`] returns (spec `prreview` FR-012,
 /// FR-033).
 ///
-/// An automatic review only starts for a binding the watcher polls, so a
-/// caller outside the watcher (**Merge it**) asks here and never holds a
-/// verdict for a review the watcher would never start. A read error reads as
+/// Only a watched binding's verdict waits for an automatic review, so a caller
+/// outside the watcher (**Merge it**) asks here first. A pull request with
+/// Auto-fix off is reviewed too, but nothing holds it back. A read error reads as
 /// not watched, the direction that never holds.
 #[must_use]
 pub fn binding_is_watched(storage: &Storage, binding: &SessionRequest) -> bool {
@@ -2964,16 +2968,15 @@ pub fn binding_is_watched(storage: &Storage, binding: &SessionRequest) -> bool {
     }
 }
 
-/// Whether an automatic first review of `binding`'s request can start: the
-/// request is a GitHub pull request from a branch of the same repository, the
+/// Whether an automatic first review of `binding`'s request can start and hold
+/// its verdict: the request is a GitHub pull request from a branch of the same repository, the
 /// binding is one the watcher polls ([`binding_is_watched`]), and the bound
 /// session's project resolves with a GitHub remote for it (spec `prreview`
 /// FR-012, FR-013).
 ///
 /// A caller outside a poll (**Merge it**) asks this to know whether
-/// [`review_hold`]'s "due" hold applies, so a review that would never start -
-/// including one for a binding the watcher does not poll - never holds a
-/// verdict.
+/// [`review_hold`]'s "due" hold applies: a review that would never start, and
+/// one of a binding with Auto-fix off or paused, never holds a verdict.
 #[must_use]
 pub fn automatic_review_can_start(
     storage: &Storage,
@@ -3081,6 +3084,7 @@ impl AutofixWatcher {
             review_enabled: Arc::new(|| false),
             reviewer: None,
             reviews_in_flight: Arc::new(Mutex::new(HashSet::new())),
+            known_forks: Mutex::new(HashSet::new()),
             tick_budget: default_tick_budget(config.poll_secs()),
             backoff: Mutex::new(HashMap::new()),
             merge_refused: Mutex::new(HashMap::new()),
@@ -3360,6 +3364,10 @@ impl AutofixWatcher {
             .resume_from
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = first_deferred;
+        if !lease_lost {
+            self.review_unwatched(&mut problems, &mut scope, deadline)
+                .await;
+        }
         if lease_lost {
             tracing::info!("autofix: another watcher took the poll lease mid-tick; stopping");
             return published;
@@ -3379,6 +3387,117 @@ impl AutofixWatcher {
         problems.truncate(MAX_PROBLEMS);
         self.beat(bindings.len(), published.len(), problems);
         published
+    }
+
+    /// Starts the automatic first review of open pull requests whose Auto-fix is
+    /// off (spec `prreview` FR-012): reviewing and fixing are separate settings,
+    /// so Auto-fix being off must not cost a pull request its review.
+    ///
+    /// Only the pull request itself is read, and only while a review of it is
+    /// due: nothing here wakes a session, reports a request ready or merges it.
+    async fn review_unwatched(
+        &self,
+        problems: &mut Vec<String>,
+        scope: &mut PollScope,
+        deadline: tokio::time::Instant,
+    ) {
+        if self.reviewer.is_none() || !(self.review_enabled)() {
+            return;
+        }
+        let bindings = match self.storage.review_only_list() {
+            Ok(bindings) => bindings,
+            Err(e) => {
+                tracing::warn!(error = %e, "autofix: could not read the bindings to review");
+                return;
+            }
+        };
+        let kind = RemoteKind::GitHub;
+        for binding in &bindings {
+            if tokio::time::Instant::now() >= deadline || !self.hold_lease() {
+                return;
+            }
+            let host = (kind, binding.host.clone());
+            let key: RequestKey = (binding.host.clone(), binding.repo.clone(), binding.number);
+            let known_fork = self
+                .known_forks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&key);
+            if known_fork
+                || scope.rate_limited.contains(&host)
+                || self.backoff_remaining(binding).is_some()
+                || self.automatic_review_target(binding, kind, true).is_none()
+            {
+                continue;
+            }
+            let remote = ProjectRemote {
+                kind,
+                host: binding.host.clone(),
+                path: binding.repo.clone(),
+                url: String::new(),
+                remote_name: String::new(),
+                default_branch: None,
+            };
+            let label = request_label(Some(kind), binding.number);
+            let Some(source) = (self.sources)(&remote) else {
+                problems.push(format!(
+                    "{label} ({}): no {kind} credentials for {}",
+                    binding.repo, binding.host
+                ));
+                continue;
+            };
+            let RequestSource::GitHub(client) = &source else {
+                continue;
+            };
+            let path = format!("/repos/{}/pulls/{}", binding.repo, binding.number);
+            let read = client
+                .get(&path)
+                .await
+                .map_err(|e| FetchError::from_api(&e))
+                .and_then(|pull| {
+                    RequestInfo::from_github(&pull)
+                        .map(|info| (info.state, github_same_repo(&pull, &remote.path)))
+                        .ok_or_else(|| FetchError::Other("unexpected response".to_string()))
+                });
+            let (state, same_repo) = match read {
+                Ok(read) => read,
+                Err(e) => {
+                    let hint = match &e {
+                        FetchError::RateLimited { retry_after, .. } => {
+                            scope.rate_limited.insert(host);
+                            *retry_after
+                        }
+                        _ => None,
+                    };
+                    // The error embeds the forge's response body, so only its
+                    // redacted text is logged and reported.
+                    let text = codemason_types::sanitize::redact_secrets(&e.to_string());
+                    let short: String = text.chars().take(200).collect();
+                    tracing::warn!(error = %short, session_id = %binding.session_id, "autofix: could not read a pull request to review");
+                    let wait = self.record_backoff(binding, hint);
+                    problems.push(format!(
+                        "{label} ({}): {short} (next poll in {}s)",
+                        binding.repo,
+                        wait.as_secs().max(1)
+                    ));
+                    continue;
+                }
+            };
+            self.clear_backoff(binding);
+            if state == RequestState::Open && !same_repo {
+                self.known_forks
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(key);
+            } else if state == RequestState::Open {
+                self.start_automatic_review(binding, kind, same_repo, &source);
+            } else if let Err(e) = self
+                .storage
+                .record_review_only_state(binding, state.as_str())
+            {
+                tracing::warn!(error = %e, session_id = %binding.session_id, "autofix: could not record the request's state");
+            }
+        }
     }
 
     /// How long one tick may run before the bindings it has not reached are
@@ -3484,14 +3603,14 @@ impl AutofixWatcher {
         &self,
         binding: &SessionRequest,
         kind: RemoteKind,
-        snap: &Snapshot,
+        same_repo: bool,
         source: &RequestSource,
     ) -> bool {
         let Some(AutomaticReview {
             reviewer,
             project,
             remote,
-        }) = self.automatic_review_target(binding, kind, snap)
+        }) = self.automatic_review_target(binding, kind, same_repo)
         else {
             return false;
         };
@@ -3575,13 +3694,13 @@ impl AutofixWatcher {
         &self,
         binding: &SessionRequest,
         kind: RemoteKind,
-        snap: &Snapshot,
+        same_repo: bool,
     ) -> Option<AutomaticReview> {
         let reviewer = Arc::clone(self.reviewer.as_ref()?);
         if !(self.review_enabled)() {
             return None;
         }
-        if kind != RemoteKind::GitHub || !snap.same_repo {
+        if kind != RemoteKind::GitHub || !same_repo {
             return None;
         }
         let session_id = binding.session_id.as_str();
@@ -3786,7 +3905,7 @@ impl AutofixWatcher {
         // that has no recorded review is reviewed once, on its own task so this
         // tick never waits for it (NFR-001). A fork's pull request is reviewed
         // only when the user asks with `/review`.
-        let review_due = self.start_automatic_review(binding, kind, &snap, &source);
+        let review_due = self.start_automatic_review(binding, kind, snap.same_repo, &source);
         // spec `prreview` FR-033: an automatic review that is due or running
         // holds the ready verdict and Auto-merge back, so a small pull request
         // cannot merge before its review arrives. Only the good-news verdict is
