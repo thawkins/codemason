@@ -334,6 +334,18 @@ impl Storage {
         Ok(paused)
     }
 
+    /// The sessions with a loop that is not over, also the archived ones.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn sessions_with_loops(&self) -> Result<std::collections::HashSet<String>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached("SELECT session_id FROM session_loops")?;
+        let ids = stmt.query_map([], |row| row.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Every loop that is not over, for sessions that are not archived.
     ///
     /// # Returns

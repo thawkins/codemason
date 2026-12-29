@@ -10,6 +10,7 @@
 //! Dependencies: [`Storage`] for the rows, `tokio` for the heartbeat.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -18,6 +19,7 @@ use anyhow::Result;
 use chrono::Utc;
 
 use crate::session::AbortOnDrop;
+use crate::session::loop_capture::{self, LoopCapture};
 use crate::storage::{LoopCounts, RunOwner, SavedLoop, Storage};
 
 /// How often a running loop says that it is alive.
@@ -48,6 +50,9 @@ pub struct LoopStore {
     pauses: parking_lot::Mutex<HashMap<String, String>>,
     /// The stored loops by session, each with its heartbeat.
     beats: parking_lot::Mutex<HashMap<String, AbortOnDrop>>,
+    /// Where the files from before a loop are stored. Until it is set they are
+    /// in memory only.
+    capture_dir: OnceLock<PathBuf>,
 }
 
 impl std::fmt::Debug for LoopStore {
@@ -55,6 +60,7 @@ impl std::fmt::Debug for LoopStore {
         f.debug_struct("LoopStore")
             .field("token", &self.token())
             .field("pauses", &self.pauses)
+            .field("capture_dir", &self.capture_dir)
             .finish_non_exhaustive()
     }
 }
@@ -85,6 +91,81 @@ impl LoopStore {
         self.token
             .get_or_init(|| uuid::Uuid::new_v4().to_string())
             .as_str()
+    }
+
+    /// Store the files from before each loop in `dir`. Only the first call has an
+    /// effect.
+    pub fn set_capture_dir(&self, dir: PathBuf) {
+        self.capture_dir.get_or_init(|| dir);
+    }
+
+    /// Stores the files from before the loop of `session_id`. When that fails,
+    /// none are stored: older ones would not be those of this loop.
+    pub(crate) async fn save_capture(&self, session_id: &str, capture: LoopCapture) {
+        self.with_captures(session_id, move |dir, id| {
+            loop_capture::save_capture(dir, id, &capture)
+                .inspect_err(|_| drop(loop_capture::remove_capture(dir, id)))
+        })
+        .await;
+    }
+
+    /// Removes the stored files from before the loop of `session_id`.
+    pub(crate) async fn remove_capture(&self, session_id: &str) {
+        self.with_captures(session_id, loop_capture::remove_capture)
+            .await;
+    }
+
+    /// Runs `f` on the directory of the captures, if there is one.
+    ///
+    /// # Returns
+    ///
+    /// `None` without a directory, and for an error, which is logged.
+    async fn with_captures<T: Send + 'static>(
+        &self,
+        session_id: &str,
+        f: impl FnOnce(&std::path::Path, &str) -> Result<T> + Send + 'static,
+    ) -> Option<T> {
+        let dir = self.capture_dir.get()?.clone();
+        let id = session_id.to_string();
+        let done = tokio::task::spawn_blocking(move || f(&dir, &id)).await;
+        let done = done.map_err(anyhow::Error::from).flatten();
+        done.inspect_err(|e| {
+            tracing::warn!(
+                session_id,
+                error = format!("{e:#}"),
+                "the files from before the loop"
+            );
+        })
+        .ok()
+    }
+
+    /// Forgets a session that was deleted, with its files. Its row went with it.
+    pub fn forget_session(&self, session_id: &str) {
+        self.forget(session_id);
+        let removed = self
+            .capture_dir
+            .get()
+            .map(|dir| loop_capture::remove_capture(dir, session_id));
+        if let Some(Err(e)) = removed {
+            tracing::warn!(
+                session_id,
+                error = format!("{e:#}"),
+                "loop files not removed"
+            );
+        }
+    }
+
+    /// Removes the stored files that no loop needs. It blocks.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the loops or the directory cannot be read.
+    pub fn sweep_captures(&self, storage: &Storage) -> Result<usize> {
+        let Some(dir) = self.capture_dir.get() else {
+            return Ok(0);
+        };
+        let keep = storage.sessions_with_loops()?;
+        loop_capture::sweep_captures(dir, &keep, std::time::SystemTime::now())
     }
 
     /// Whether the loop of `session_id` runs here and is in the database.

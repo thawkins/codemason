@@ -2781,6 +2781,7 @@ impl App {
                 }
             }
             self.forget_session_step_state(gone);
+            self.session_processor.loop_store.forget_session(gone);
         }
         self.drop_closed_windows();
         self.persist_open_sessions();

@@ -297,6 +297,8 @@ mod test_list_agents_tool;
 
 #[path = "test_loop_capture.rs"]
 mod test_loop_capture;
+#[path = "test_loop_capture_store.rs"]
+mod test_loop_capture_store;
 
 #[path = "test_loop_checkpoints.rs"]
 mod test_loop_checkpoints;

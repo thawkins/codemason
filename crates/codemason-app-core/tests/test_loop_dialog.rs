@@ -562,11 +562,20 @@ async fn test_confirm_spec_fields_reach_the_processor() -> Result<()> {
     // The loop-termination event proves the loop engaged and stopped on the
     // scripted no-tool-call response (stop condition 1, FR-010).
     let mut terminated = 0;
-    while let Ok(event) = rx.try_recv() {
-        if matches!(event, Event::LoopTerminated { status, .. } if status == "completed") {
-            terminated += 1;
+    // The loop ends after its request, so its end is waited for; the end of the
+    // turn comes last.
+    let turn = async {
+        while let Ok(event) = rx.recv().await {
+            match event {
+                Event::LoopTerminated { status, .. } if status == "completed" => terminated += 1,
+                Event::MessageEnd { .. } => break,
+                _ => {}
+            }
         }
-    }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), turn)
+        .await
+        .expect("the turn ends");
     assert_eq!(terminated, 1, "loop completed exactly once");
     let _ = chosen_agent; // agent preset recorded in the spec (checked below via tracker map)
     Ok(())

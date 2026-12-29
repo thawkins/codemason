@@ -1976,6 +1976,22 @@ fn build_session_processor(
     (session_manager, session_processor)
 }
 
+/// Store the files from before each `/loop` in the data directory, and remove
+/// those that no loop needs any more.
+fn wire_loop_captures(session_processor: &Arc<SessionProcessor>, storage: &Arc<Storage>) {
+    let Some(data_dir) = codemason_config::user_dirs::data_dir() else {
+        return;
+    };
+    let dir = data_dir.join("codemason").join("loops");
+    session_processor.loop_store.set_capture_dir(dir);
+    let (processor, storage) = (Arc::clone(session_processor), Arc::clone(storage));
+    tokio::task::spawn_blocking(move || {
+        if let Err(e) = processor.loop_store.sweep_captures(&storage) {
+            tracing::warn!(error = %e, "old loop files not removed");
+        }
+    });
+}
+
 /// Wire the memory extractor, agent manager and background task service.
 fn wire_agent_services(
     session_processor: &Arc<SessionProcessor>,
@@ -1985,6 +2001,7 @@ fn wire_agent_services(
     max_background_agents: usize,
     background_agent_timeout: u64,
 ) {
+    wire_loop_captures(session_processor, storage);
     if auto_extract_config.enabled {
         let extraction_engine = Arc::new(codemason_agent::memory::ExtractionEngine::new(
             auto_extract_config,

@@ -1272,6 +1272,16 @@ impl SessionProcessor {
             .unwrap_or_default();
         let git = crate::session::loop_capture::git_state(&working_dir).await;
         let is_stored = self.store_new_loop(session_id, &spec).await;
+        let capture = crate::session::loop_capture::LoopCapture {
+            snapshot: None,
+            git: git.clone(),
+        };
+        if is_stored {
+            // Also without files yet: a missing one means that they were lost.
+            self.loop_store
+                .save_capture(session_id, capture.clone())
+                .await;
+        }
         let stop = Arc::new(AtomicBool::new(false));
         {
             let _state = loop_state_guard().await;
@@ -1289,13 +1299,10 @@ impl SessionProcessor {
             self.active_loop_interrupts
                 .write()
                 .insert(session_id.to_string(), Arc::clone(&stop));
-            self.active_loop_captures.write().await.insert(
-                session_id.to_string(),
-                crate::session::loop_capture::LoopCapture {
-                    snapshot: None,
-                    git: git.clone(),
-                },
-            );
+            self.active_loop_captures
+                .write()
+                .await
+                .insert(session_id.to_string(), capture);
         }
         if is_stored {
             let storage = self.session_manager.storage();
@@ -1371,14 +1378,16 @@ impl SessionProcessor {
         self.active_loops.read().await.contains_key(session_id)
     }
 
-    /// Drop every pending pre-loop capture (FR-020, T-013).
+    /// Drop the pre-loop capture of `session_id` (FR-020, T-013), also the
+    /// stored one.
     ///
-    /// Called when the user declines a rollback offer: there is no pending
-    /// offer left to honour, so the captures are discarded and no later
-    /// rollback can resurrect them. A no-op when no captures are pending.
-    pub async fn clear_loop_captures(&self) {
-        let _state = loop_state_guard().await;
-        self.active_loop_captures.write().await.clear();
+    /// Called when the user declines a rollback offer: no later rollback can
+    /// resurrect it. A no-op without a capture. Those of other sessions stay.
+    pub async fn clear_loop_capture(&self, session_id: &str) {
+        let state = loop_state_guard().await;
+        self.active_loop_captures.write().await.remove(session_id);
+        drop(state);
+        self.loop_store.remove_capture(session_id).await;
     }
 
     /// Remove the active loop tracker for `session_id`, if any.
@@ -1394,6 +1403,7 @@ impl SessionProcessor {
         // there is no pending rollback offer to honour.
         self.active_loop_captures.write().await.remove(session_id);
         drop(state);
+        self.loop_store.remove_capture(session_id).await;
         if self.loop_store.has(session_id) {
             self.loop_store.forget(session_id);
             let storage = self.session_manager.storage();
@@ -1569,6 +1579,9 @@ impl SessionProcessor {
         // Only the snapshot slot is updated; the recorded git state stays.
         let mut updated = capture;
         updated.snapshot = snapshot;
+        self.loop_store
+            .save_capture(session_id, updated.clone())
+            .await;
         self.active_loop_captures
             .write()
             .await
@@ -1613,6 +1626,7 @@ impl SessionProcessor {
             );
             return Err(e);
         }
+        self.loop_store.remove_capture(session_id).await;
         self.active_loop_captures.write().await.remove(session_id);
         tracing::info!(
             session_id = %session_id,
@@ -1662,6 +1676,10 @@ impl SessionProcessor {
                 return;
             }
         };
+        if summary.files.is_empty() {
+            // Nothing to roll back.
+            self.loop_store.remove_capture(session_id).await;
+        }
         tracing::info!(
             session_id = %session_id,
             status,
