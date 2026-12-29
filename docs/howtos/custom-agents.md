@@ -250,6 +250,11 @@ match wins.
 
 ### Example — Read-Only Agent
 
+> **These rules do not stop a tool call.** They shape what the agent is told about itself. The
+> same is true of the built-in agents that this page calls read-only, such as `explore`. To
+> refuse edits and commands, put the `deny` rules under `agent.<name>.permission` in your
+> `codemason.json`.
+
 ```json
 "permissions": [
   { "permission": "read", "pattern": "**", "action": "allow" },

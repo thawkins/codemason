@@ -2946,7 +2946,7 @@ state survive a restart.
   processes open, each due time starts one run.
 - A time that passed while nothing was open is made up for by one run at the next
   start.
-- A job keeps **one** session, listed in the Sessions pane with a clock. By
+- A job that runs an agent keeps **one** session, listed in the Sessions pane with a clock. By
   default each run starts it empty. With `--keep-session`, or with the dialog's
   **Restart the session before each run** box unticked, each run continues it, and
   it grows. If you delete or archive the session, the next run opens a new one.
@@ -2966,7 +2966,8 @@ state survive a restart.
   time passed while it was paused, cannot be resumed: add it again with a new time.
 - `/scheduled log [id]` shows the 100 newest runs: start, job, what started it,
   outcome, backend and the reason of a failed or skipped one, or the result of a research
-  update. The reply of any other run is in the job's session.
+  update. The reply of an agent is in the job's session. A job that runs a workflow has no
+  reply: open its run with **Show run** in the dialog's **History**.
 - `cdmn session export-archive` includes a session's jobs unless you give
   `--no-scheduled`; `cdmn session import` leaves them out.
 
@@ -2980,8 +2981,10 @@ In the dialog, choose **New job** and then **A workflow** at **Runs**. Or type:
 
 **Read what it will run before you create it.** Nobody is there to answer when it runs:
 
-- Agents change files and run commands without asking, unless a rule denies it.
-- A command step that your rules do not allow fails. With YOLO or `--yes` it runs.
+- Agents change files and run commands without asking, unless a rule denies it. The config in
+  the job's folder can weaken your deny rules, so make jobs only in folders that you trust.
+- A command step that your rules do not allow fails. With YOLO or `--yes` it runs, unless a
+  deny rule under `agent.<name>.permission` of your default agent refuses it.
 - The form shows the steps and commands but not the prompts of the agents. Read those in
   the workflow editor.
 - The workflow file counts as it is when a run starts, so a later change changes the job.

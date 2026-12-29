@@ -107,7 +107,8 @@ A permission rule maps a **permission category** and a **glob pattern** to an
 
 Put `allow` rules in your global config. In a project's `codemason.json` they are
 dropped, so that a cloned repository cannot grant itself permissions; its `ask` and
-`deny` rules do apply.
+`deny` rules do apply. They come after yours, so an `ask` there can replace a `deny` of
+yours, and an `agent.<name>` entry there replaces your whole entry of that name.
 
 ### Rule Object
 
@@ -713,9 +714,9 @@ per-turn function of the run's own offered tool surface:
   must classify read-only, and the named write surfaces must still classify
   write-capable. `team:tasks` stays write-capable because `team_task_claim` and
   `team_task_complete` share it with the read-only `team_task_list`.
-- **Read-only runs get nothing**: an `explore` sub-agent, a plan reviewer, or a
-  loop restricted to reads resolves to an empty set and keeps the ordinary
-  prompt policy.
+- **Runs that are offered only read tools get nothing**: a loop restricted to
+  reads resolves to an empty set and keeps the ordinary prompt policy. The agent `explore` is not such a run: its instructions tell it to
+  change nothing, but it is offered the same tools as `general`.
 - **Only the prompt is skipped.** The loop tool-set restriction, the path
   guards, the 7-layer bash `is_safe_command` stage (which runs *before* the
   prompt), the tool-repeat guard, every pre-tool hook and an explicit policy
@@ -800,20 +801,25 @@ answered an approval:
 | Rule | Counts |
 | ---- | ------ |
 | Your user config | Yes |
-| `.codemason/codemason.json` of the job's folder | Yes, but as in every project it can only deny or ask, not allow |
+| `.codemason/codemason.json` of the job's folder | Yes, except its `allow` rules. It can weaken yours, see below |
 | `agent.<name>.permission` with `deny` | Yes, also with YOLO or `--yes` |
-| Other deny rules | Yes, but not with YOLO or `--yes` |
+| Other deny rules | Yes, but not with YOLO or `--yes`, and not for a command made up only of programs on the safe list |
 | `permissions` in the profile file of an agent | No |
 | "Always" answers that you gave in the app | No |
 | The project that the app was opened in, and a `--config` file | No |
+
+**Trust the folder before you make a job in it.** An `agent.<name>` entry in its config
+replaces yours, with your deny rules. An `ask` rule there replaces a general `deny` of yours,
+and `ask` does not hold an agent back that changes files or runs commands. Its `default_agent`
+decides whose deny rules a command step obeys.
 
 What happens without a rule:
 
 | Step | Without a rule |
 | ---- | -------------- |
 | Command | Fails, unless all its programs are on the [safe list](#5-the-7-layer-bash-security-model) (`ls`, `cat`, but also `cp`, `mv`, `mkdir`) |
-| Agent that changes files or runs commands | Goes ahead |
-| Agent that reads outside the job's folder | Asks, and is refused after 120 seconds because nobody answers |
+| Agent that changes files or runs commands | Goes ahead, also with an `ask` rule |
+| Agent that reads outside the job's folder, fetches or searches the web, or reads with a `git`, `github` or `gitlab` tool | Asks, and is refused after 120 seconds because nobody answers |
 
 To keep an agent of such a job from running a program, deny it in your user config:
 
@@ -827,11 +833,17 @@ To keep an agent of such a job from running a program, deny it in your user conf
 }
 ```
 
+The pattern is compared with the first word of each command, for this agent only. So
+`/usr/bin/git`, `sh -c "git push"` and a sub-agent with another name get past this rule.
+[WORKFLOWS.md](WORKFLOWS.md#for-a-webhook) has rules for an agent that should only read.
+
 **MCP servers.** Such a job can use only servers from your user config that run as they are
 defined there, and none of plugins or connectors.
 
-**This is not a sandbox.** An agent that may write outside the project can change your config
-and the database of codemason, and with them these rules. Use a
+**This is not a sandbox.** An agent that may write in the job's folder can change
+`.codemason/codemason.json` there, which is read again and again during the run, and so weaken
+your rules as above. One that may write outside it can also change your config and the database
+of codemason. Use a
 [sandbox backend](sandbox-backends.md) for the project if that matters.
 
 ### 7.6 Status Bar Indicator
@@ -1201,6 +1213,10 @@ if auto_approve {
 Custom agents (OASF `.json` or `.md` profiles) can define their own
 `permissions` array, which **replaces** the default ruleset for that agent.
 See `docs/howtos/custom-agents.md` for the full custom agent schema.
+
+> **These rules are not checked when a tool runs.** They shape what the agent is told about
+> itself. To refuse a tool call, put `deny` rules under `agent.<name>.permission` in your
+> `codemason.json`.
 
 ### 12.1 OASF JSON Example
 

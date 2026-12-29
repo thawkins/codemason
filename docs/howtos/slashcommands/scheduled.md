@@ -81,7 +81,7 @@ A duration is `<int><unit>`, with the unit `m` (minutes), `h` (hours), `d` (days
   each job still works in its own folder.
 - A job added in a session with a worktree of its own is tied to that folder: once
   the worktree is deleted, its runs end as `error`.
-- Its runs share one session, listed in the Sessions pane with a clock. The session
+- The runs of a job that runs an agent share one session, listed in the Sessions pane with a clock. The session
   restarts empty before each run, unless you add the job with `--keep-session`.
 - A run uses the backend of the project. `/backend` is refused in the job's session;
   change the backend with `/project backend`.
@@ -307,7 +307,7 @@ started it (`schedule`, `manual` or `webhook`), the outcome, the backend and the
 | `waiting for approval` | The workflow of the run waits for your answer |
 | `interrupted` | The workflow of the run was interrupted. The run ends as `error` at the next check |
 | `suspended` | The run was interrupted and waits to be resumed |
-| `success` | The agent gave its full reply |
+| `success` | The agent gave its full reply, or the workflow completed |
 | `error` | The agent failed, its reply was cut off, it reached its step limit or the time limit, or it could not start |
 | `cancelled` | The agent was stopped |
 | `skipped` | The run did not start, because the previous one was still going or waits for an approval |
@@ -318,6 +318,9 @@ update. The reply is elsewhere:
 - of an app job, in the job's session;
 - of a config job, in `<run id>.md` in `output_dir`, by default `log/scheduled/` in the
   job's folder. The sessions of these runs are not listed in the Sessions pane.
+
+A job that runs a workflow has no reply. Its result is the run: open it with **Show run** in the
+history of the dialog.
 
 The reason `interrupted: the process running it stopped` means that the app, server
 or shell command was closed or crashed during the run. It is noted about a minute
@@ -358,7 +361,7 @@ typed it.
 
 - **Run now** and **History** work for every job. **Run now** asks first.
 - **Pause**, **Resume**, **Delete** and **Restart the session before each run** are for
-  jobs of the app. The card of a config job names the file to edit instead.
+  jobs of the app, the last one only if the job runs an agent. The card of a config job names the file to edit instead.
 - **New job** makes a job of the open project. With **A workflow** at **Runs** it shows the
   inputs, the steps and their commands, and what you agree to. It does not show the prompts of
   the agents, and does not notice when one changes while the form is open. If anything else in
