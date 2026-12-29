@@ -268,7 +268,7 @@ async fn dispatch_tool_leaf(
         .permission_checker
         .as_ref()
         .and_then(|checker| checker.read().own_lists())
-        .map(|lists| Arc::clone(&lists.bash));
+        .map(|lists| Arc::clone(&lists.commands));
     // Kept for the shell-created request check below; only `Bash` needs it.
     let command = (tool.name() == "Bash")
         .then(|| tool_input["command"].as_str().map(str::to_string))

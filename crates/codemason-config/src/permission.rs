@@ -207,7 +207,7 @@ pub use codemason_types::permission::PermissionDecision;
 /// decides, in place of those of the process.
 pub struct OwnLists {
     /// Command names and patterns.
-    pub bash: Arc<crate::bash_lists::BashLists>,
+    pub commands: Arc<crate::bash_lists::BashLists>,
     /// Path patterns.
     pub dirs: crate::dir_lists::CompiledDirLists,
 }
@@ -342,7 +342,7 @@ impl PermissionChecker {
     pub fn for_config(config: &crate::Config) -> Self {
         Self {
             own_lists: Some(Arc::new(OwnLists {
-                bash: Arc::new(crate::bash_lists::BashLists::of(config)),
+                commands: Arc::new(crate::bash_lists::BashLists::of(config)),
                 dirs: crate::dir_lists::CompiledDirLists::of(config),
             })),
             ..Self::new(config.permission.clone())
