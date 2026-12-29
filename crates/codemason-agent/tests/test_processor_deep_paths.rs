@@ -211,7 +211,7 @@ type Harness = (
 );
 
 fn default_config() -> CodemasonConfig {
-    serde_json::from_str("{}").expect("valid default config JSON")
+    serde_json::from_str(r#"{"loop":{"judge":false}}"#).expect("valid default config JSON")
 }
 
 fn make_processor(
@@ -553,6 +553,7 @@ async fn test_stop_hook_continuation_does_not_resurrect_terminated_loop() -> Res
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let config: CodemasonConfig = serde_json::from_value(serde_json::json!({
+        "loop": { "judge": false },
         "hooks": [{
             "trigger": "on_session_end",
             "command": r#"printf '{"hookSpecificOutput":{"additionalContext":"please fix the issue"}}'"#

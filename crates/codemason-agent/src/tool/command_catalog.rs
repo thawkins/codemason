@@ -367,12 +367,6 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
         flags: EMPTY,
     },
     CommandCatalogEntry {
-        trigger: "goal",
-        description: "Goal-based autonomous stop: /goal set|clear|show|test",
-        subcommands: EMPTY,
-        flags: EMPTY,
-    },
-    CommandCatalogEntry {
         trigger: "help",
         description: "Show available slash commands",
         subcommands: HELP_TOPICS,

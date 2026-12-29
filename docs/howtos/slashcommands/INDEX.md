@@ -39,7 +39,6 @@ Per-command reference documents for the codemason GUI slash commands. Each docum
 | `/resume` | [resume](resume.md) | Resume the agent from where it was halted (/resume help) |
 | `/system` | [system](system.md) | Override the agent system prompt (/system <prompt> \| /system help) |
 | `/template` | [template](template.md) | List and apply reusable prompt templates: /template [name] [args] |
-| `/goal` | [goal](goal.md) | Goal-based autonomous stop: /goal set\|clear\|show\|test |
 | `/gcf` | [gcf](gcf.md) | Toggle GCF encoding of tool results: /gcf on\|off\|show\|help |
 | `/tools` | [tools](tools.md) | List every registered tool or control lazy loading: /tools (help) \| /tools list [<filter>]\|show [<filter>] \| /tools lazy on\|off\|auto[:N]\|show\|refresh\|help \| /tools help |
 | `/skills` | [skills](skills.md) | List all registered skills and their descriptions (/skills help) |

@@ -176,6 +176,9 @@ when the goal is achieved.
 - Goal state shall be persisted as session metadata.
 - The system shall support pause, resume, and clear operations.
 
+> Note, 2026-12-29: `/goal` stored nothing and is removed. `/loop` has the goal and the
+> evaluator; see `docs/superpowers/specs/2026-12-29-saved-loops-design.md`.
+
 ### FR-012 (Optional) — OpenAI Responses API Provider
 
 **If** a model descriptor declares `api: "openai-responses"`, the system

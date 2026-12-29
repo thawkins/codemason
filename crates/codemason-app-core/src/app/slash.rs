@@ -3508,7 +3508,6 @@ impl App {
         match cmd {
             "bug-report" => self.handle_bug_report(),
             "template" => handle_template_command(self, args),
-            "goal" => handle_goal_command(self, args),
             "osinfo" => self.handle_osinfo_command(args),
             "db" => self.handle_db_command(args),
             "stats" => self.handle_stats_command(args),
@@ -11373,102 +11372,6 @@ fn handle_template_command(app: &mut App, args: &str) {
 
         app.append_assistant_text(&output);
         app.status = crate::status_text::template_not_found(template_name);
-    }
-}
-
-/// Handle the `/goal` slash command for goal-based autonomous stop hook.
-///
-/// Usage:
-/// - `/goal set <description>` - set a goal condition
-/// - `/goal clear` - clear the current goal
-/// - `/goal show` - show the current goal status
-/// - `/goal test` - manually test if the current goal is satisfied
-fn handle_goal_command(app: &mut App, args: &str) {
-    use codemason_agent::goal::GoalCondition;
-
-    if args.is_empty() {
-        let output = r"## Goal-Based Autonomous Stop
-
-Usage:
-  `/goal set <description>` - Set a goal condition for autonomous execution
-  `/goal clear` - Clear the current goal
-  `/goal show` - Show the current goal status
-  `/goal test` - Manually test if the goal is satisfied
-
-Example:
-  `/goal set Stop when all tests pass and the build succeeds`
-
-When a goal is set, the agent will evaluate it after each turn during
-autonomous execution and halt when the goal is satisfied.";
-        app.append_assistant_text(output);
-        app.status = "goal: help".to_string();
-        return;
-    }
-
-    let (subcmd, rest) = args
-        .split_once(char::is_whitespace)
-        .map_or((args, ""), |(c, r)| (c, r.trim()));
-
-    match subcmd {
-        "set" => {
-            if rest.is_empty() {
-                app.append_assistant_text(
-                    "Usage: `/goal set <description>`\n\nPlease provide a goal description.",
-                );
-                app.status = "goal: missing description".to_string();
-                return;
-            }
-
-            // NOTE: goal persistence is not yet wired to session storage. Only
-            // the confirmation is shown; `/goal show`/`test` therefore always
-            // report "no goal set" until the storage round-trip lands (tracked
-            // by the piegap FR-011 goal-hook follow-up).
-            let goal = GoalCondition::new(rest);
-            let output = format!(
-                "## Goal Set\n\n**Goal:** {}\n\nThe agent will evaluate this goal after each turn\nand halt autonomous execution when it is satisfied.\n\nUse `/goal show` to check status or `/goal clear` to remove.",
-                goal.description
-            );
-            app.append_assistant_text(&output);
-            app.status = crate::status_text::goal_set(rest);
-        }
-        "clear" => {
-            app.append_assistant_text(
-                "## Goal Cleared\n\nThe autonomous stop goal has been removed.",
-            );
-            app.status = crate::status_text::GOAL_CLEARED.to_string();
-            // NOTE: no session-storage entry exists yet to clear; nothing to do
-            // beyond the confirmation until goal persistence is implemented.
-        }
-        "show" => {
-            // NOTE: reads from session storage once goal persistence lands; the
-            // placeholder is the honest report while no goal can be stored.
-            let output = r"## Current Goal
-
-No goal is currently set.
-
-Use `/goal set <description>` to set a goal for autonomous execution.";
-            app.append_assistant_text(output);
-            app.status = crate::status_text::GOAL_NONE.to_string();
-        }
-        "test" => {
-            // NOTE: requires a persisted goal plus a live GoalEvaluator; neither
-            // is available until goal persistence is implemented.
-            let output = r"## Goal Test
-
-No goal is currently set to test.
-
-Use `/goal set <description>` to set a goal first.";
-            app.append_assistant_text(output);
-            app.status = crate::status_text::GOAL_TEST_NONE.to_string();
-        }
-        _ => {
-            let output = format!(
-                "Unknown goal command: '{}'\n\nUsage: `/goal set|clear|show|test|help`",
-                subcmd
-            );
-            app.append_assistant_text(&output);
-            app.status = crate::status_text::goal_unknown(subcmd);
-        }
     }
 }
 

@@ -904,7 +904,10 @@ it runs a `LoopSpec` (agent, goal, verify command, scope, tool set, budget) to
 a stop condition, with checkpoint capture and an optional post-loop rollback.
 The one-shot form `/loop <agent> [flags] <goal>` accepts `--max-steps N`,
 `--cost_limit N`, and `--timeout N` overrides in any position; the default
-step budget is 512 (`loop.max_steps` in `codemason.json`). A loop with no
+step budget is 512 (`loop.max_steps` in `codemason.json`). Without a verify
+command, one more model call checks the goal each time the agent says that it is
+done; if it is not met, the loop goes on with what is missing. `loop.judge: false`
+turns the check off, and `loop.judge_model` gives it another model. A loop with no
 scope works inside its working directory only: its file tools cannot reach
 outside it and bash cannot write outside it. The `Session map` tab shows the
 progress of a loop, and keeps a card when it ends until you press `Acknowledged`.

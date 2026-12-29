@@ -49,6 +49,8 @@ autonomously toward it:
   decides whether the goal is actually achieved. This is the strongest stop
   condition: a text-only "I'm done" response does not count until the command
   exits 0.
+- **Goal check** -- without a verification command, a separate model call reads
+  what the agent did and decides whether the goal is met (Section 7.1).
 - **Tool set** (optional) -- restricts which tools the loop may use.
 - **Read-only constraints** (optional) -- glob patterns for paths the loop must
   not write.
@@ -69,6 +71,7 @@ loop remains interruptible and observable like any other turn.
 | State + enforcement | `crates/codemason-agent/src/session/loop_state.rs` | `LoopSpec`, `LoopTracker`, `StopCondition`, `LOOP_WRITE_TOOLS`, `LOOP_ALWAYS_ALLOWED_TOOLS`, the `deny_reason` predicate |
 | Runtime wiring | `crates/codemason-agent/src/session/processor.rs` | `SessionProcessor::start_loop`, `terminate_loop_inner`, `request_loop_interrupt`, `ensure_pre_loop_capture`, `rollback_loop`, `clear_loop`, `clear_loop_captures` |
 | Verification | `crates/codemason-agent/src/session/verification.rs` | `run_verification_command`, `VerificationOutcome`, `verification_failure_observation` |
+| Goal check | `crates/codemason-agent/src/goal/mod.rs` | `goal_evidence`, `GoalChecker`, `GoalVerdict` |
 | Capture / rollback | `crates/codemason-agent/src/session/loop_capture.rs` | Pre-loop snapshot, git state, change summary, `compute_change_summary` |
 | Prompt injection | `crates/codemason-agent/src/session/prompt_builders.rs` | `build_goal_loop_section` renders the `## Goal Loop` block into the turn system prompt |
 | One-shot parsing | `crates/codemason-app-core/src/app/slash.rs` | `handle_loop_command` (`/loop <agent> <goal...>`) |
@@ -105,7 +108,7 @@ One-shot defaults (documented in the handler doc comment):
 - Cost limit: the `loop.cost_limit` value from `codemason.json` (default: none).
 - Checkpoints: **on**.
 - No verification command, no scope, no read-only constraints, no tool-set
-  restriction.
+  restriction. The goal check decides when the goal is met.
 
 Three one-shot flags override the run's budgets (any position, `--flag value`
 or `--flag=value`; `--cost_limit` and `--cost-limit` are both accepted):
@@ -226,7 +229,8 @@ Guidelines:
 
 1. **State the end condition, not the journey.** The loop decides its own steps.
 2. **Prefer a machine-checkable verify command.** Its exit status is what ends
-   the loop; without one, the first tool-free answer ends it.
+   the loop; without one, the goal check of a model does, which costs a call and
+   can be wrong.
 3. **Bound the blast radius.** Use `scope` to keep work inside a directory
    subtree and `read-only` to forbid writes to specific paths.
 4. **Give a budget.** Unbounded loops burn tokens; set `max steps` (dialog or
@@ -237,8 +241,8 @@ Guidelines:
 ## 6. The LoopSpec fields
 
 `LoopSpec` (`loop_state.rs`) is the serialisable specification. `agent` and
-`goal` are required. `verify_cmd`, `scope`, `read_only`, `tool_set`, and
-`checkpoint_timeout_secs` are omitted from JSON when unset; `max_steps` and
+`goal` are required. `verify_cmd`, `scope`, `read_only`, `tool_set`,
+`checkpoint_timeout_secs` and `judge` are omitted from JSON when unset; `max_steps` and
 `cost_limit` serialise as `null` when unset (both may also be omitted on
 input); `checkpoints` is always present (bool) and must be supplied when
 deserialising a spec.
@@ -247,7 +251,7 @@ deserialising a spec.
 |---|---|---|---|
 | `agent` | `String` | `"general"` | Agent preset driving the loop |
 | `goal` | `String` | (empty) | The success state; required to start |
-| `verify_cmd` | `Option<String>` | `None` | Verification command gating achievement; `None` means a no-tool-call response completes the loop directly |
+| `verify_cmd` | `Option<String>` | `None` | Verification command gating achievement; `None` leaves it to the goal check, or with `judge` off to the first no-tool-call response |
 | `scope` | `Vec<String>` | empty | Scope-boundary globs; empty means the working directory: file tools may not touch, and bash may not write, a path outside it |
 | `read_only` | `Vec<String>` | (empty) | Read-only globs; writes to matching paths are denied and become observations |
 | `tool_set` | `Vec<String>` | (empty) | Restricted tool surface; empty means all tools |
@@ -255,6 +259,7 @@ deserialising a spec.
 | `cost_limit` | `Option<u64>` | `None` | Token-cost gate (accumulated input + output); `None` resolves to the config value, which defaults to no gate |
 | `checkpoints` | `bool` | `true` | Force destructive-action checkpoints even when an allow rule would auto-approve |
 | `checkpoint_timeout_secs` | `Option<u32>` | `None` | Per-run checkpoint-prompt timeout override (seconds); `None` resolves to the `loop.checkpoint_timeout_secs` config default (120). Set by the one-shot `--timeout` flag. |
+| `judge` | `Option<bool>` | `None` | Whether the goal check runs when there is no `verify_cmd`; `None` resolves to the `loop.judge` config value (on) |
 
 Enforcement predicates on the spec:
 
@@ -274,7 +279,9 @@ the tracker becomes stopped, after which no further stage may run.
 
 | Condition | Trigger | Published status |
 |---|---|---|
-| Goal achieved | Model responds without tool calls (plain goal loop) | `completed` |
+| Goal achieved | Model responds without tool calls, and the goal check finds the goal met | `completed` (with what the check said) |
+| Goal achieved, check off | Model responds without tool calls, and `loop.judge` is `false` | `completed` |
+| Goal not met | The goal check found the goal not met `max_goal_checks` times, or gave no usable answer twice in a row | `interrupted` (with the reason) |
 | Verification passed | Verify command exits 0 | `completed` (with the verification summary attached) |
 | Step budget reached | `max_steps` iterations consumed | `budget_exhausted` |
 | Token budget reached | accumulated input + output tokens >= `cost_limit` | `budget_exhausted` |
@@ -286,6 +293,27 @@ the tracker becomes stopped, after which no further stage may run.
 
 Note the naming: the success variant is called `GoalAchieved` internally, but
 the published status string is `completed` -- there is no `goal_achieved` status.
+
+### 7.1 The goal check
+
+An agent that says it is done can be wrong. So when a loop has no verification
+command and the agent answers without a tool call, one more model call judges:
+
+1. It gets the goal and up to 32 KB of what the agent did in this run: its texts,
+   and the names, inputs and the end of the outputs of its tools. It does not run
+   anything itself.
+2. It answers met or not met, with a reason. Missing proof means not met.
+3. Met: the loop ends as `completed`, and the reason is shown.
+4. Not met: the agent gets the reason and goes on, and a notice says
+   `Goal not met (check 1 of 10): <reason> Continuing.`
+5. After `loop.max_goal_checks` of these the loop stops as `interrupted`. An answer
+   that cannot be read, an error or no answer within 120 seconds is tried once more,
+   and then stops the loop too.
+
+The tokens of the check count for `cost_limit`. `Esc` ends the loop also while the
+check runs. An answer of the agent that was cut off is not checked; it ends the loop
+with `error`. The check uses the model of the session unless `loop.judge_model` names
+another one; the provider of that model then gets the evidence.
 
 The GUI renders a status-aware banner from
 `loop_termination_banner(status, iterations)`:
@@ -446,7 +474,10 @@ per-turn loop (see `docs/howtos/reactagent.md` for `agent_perf.*` / `stream.*`).
     "cost_limit": 200000,
     "error_retry_allowance": 3,
     "checkpoints": true,
-    "checkpoint_timeout_secs": 120
+    "checkpoint_timeout_secs": 120,
+    "judge": true,
+    "judge_model": { "provider_id": "ollama", "model_id": "qwen3:latest" },
+    "max_goal_checks": 10
   }
 }
 ```
@@ -458,6 +489,9 @@ per-turn loop (see `docs/howtos/reactagent.md` for `agent_perf.*` / `stream.*`).
 | `loop.error_retry_allowance` | `u32` | `3` | Consecutive recoverable-failure tolerance; the loop stops with status `error` once consecutive failures exceed this count |
 | `loop.checkpoints` | `bool` | `true` | Force destructive-action checkpoints even when allow rules would auto-approve |
 | `loop.checkpoint_timeout_secs` | `u32` | `120` | Seconds a forced checkpoint prompt waits before timeout counts as denial |
+| `loop.judge` | `bool` | `true` | Run the goal check of loops without a verification command |
+| `loop.judge_model` | `Option<{provider_id, model_id}>` | `None` | The model of the goal check; `None` = the model of the session |
+| `loop.max_goal_checks` | `u32` | `10` | Checks that may find the goal not met before the loop stops; 0 counts as 1 |
 
 ### Precedence rules
 
@@ -471,8 +505,8 @@ The same precedence applies to the cost limit (spec value > config value, with
 ### Merge semantics
 
 Config layers are deep-merged; overlay fields that differ from the compiled
-defaults win. `checkpoints` is monotonic during merge: once it is `false`, it
-stays `false`.
+defaults win. `checkpoints` and `judge` are monotonic during merge: once one is
+`false`, it stays `false`.
 
 The serialized config omits the `loop` section entirely when every field is at
 its default value.

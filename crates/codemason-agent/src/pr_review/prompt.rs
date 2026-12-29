@@ -220,7 +220,7 @@ fn data_safe(text: &str) -> String {
 }
 
 /// The first balanced `{...}` in `text` that parses as a JSON value.
-fn first_json_object(text: &str) -> Option<&str> {
+pub(crate) fn first_json_object(text: &str) -> Option<&str> {
     let mut search_from = 0;
     while let Some(rel) = text[search_from..].find('{') {
         let start = search_from + rel;

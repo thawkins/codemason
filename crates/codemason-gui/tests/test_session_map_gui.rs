@@ -752,6 +752,13 @@ async fn a_loop_card_says_its_criteria() {
     spec.read_only = vec!["tests/**".to_string()];
     spec.tool_set = vec!["read".to_string(), "edit".to_string()];
     held.spec = Arc::new(spec);
+    let judged = |judge| {
+        let mut run = a_loop(None);
+        let mut spec = LoopSpec::new("coder", "tidy up");
+        spec.judge = Some(judge);
+        run.spec = Arc::new(spec);
+        run
+    };
     for (run, name) in [
         (
             a_loop(None),
@@ -766,6 +773,14 @@ async fn a_loop_card_says_its_criteria() {
             held,
             "Loop: tidy up, Done when the agent says so, \
              step 12 - 1.2M tokens - must not change tests/** - 2 tools",
+        ),
+        (
+            judged(false),
+            "Loop: tidy up, Done when the agent says so, step 12 - 1.2M tokens",
+        ),
+        (
+            judged(true),
+            "Loop: tidy up, Done when a check finds the goal met, step 12 - 1.2M tokens",
         ),
     ] {
         let (_temp, harness) = harness_of(with_loop(Work::Working, run), false);

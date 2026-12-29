@@ -4,10 +4,21 @@
 
 ### Added
 
+- A `/loop` without a verify command completes only when a check finds its goal met. Until
+  now it completed as soon as the agent answered without using a tool, done or not. The
+  check is one model call that reads what the agent did. If the goal is not met, the agent
+  gets the reason and goes on; after 10 such checks the loop stops. This costs one more
+  model call each time the agent says that it is done. `loop.judge: false` turns it off,
+  `loop.judge_model` gives it a model of its own, and `loop.max_goal_checks` is the limit.
 - The `Reviews` setup dialog has an `Enable Autofix for PRs` checkbox, on by default and
   saved as `vcs.autofix.default_on`. Cleared, each pull request a session creates starts
   with Auto-fix off, also through `autofix_add` and `Wrap it`, which used to turn it on
   always, and also when the session's previous request had it on. `/autofix on` still works.
+
+### Removed
+
+- `/goal`. It said that it set a goal, but stored nothing and stopped nothing. Use
+  `/loop <agent> <goal>`.
 
 ### Changed
 

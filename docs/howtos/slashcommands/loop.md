@@ -58,7 +58,7 @@ Bare `/loop` opens the setup dialog with these fields:
 |-------|---------|
 | Agent | Agent preset used for the run |
 | Goal | The goal text the loop works toward |
-| Verify cmd | Optional verification command run by the verification gate |
+| Verify cmd | Optional verification command run by the verification gate; without one, a model checks the goal |
 | Scope | Scope globs restricting where the loop may operate |
 | Read-only | Read-only globs the loop may read but not modify |
 | Tool set | Restricts the tool set available to the loop |
@@ -114,6 +114,8 @@ Opens the setup dialog.
 - With checkpoints enabled, a pre-loop snapshot is captured before the first
   step; after the loop the rollback flow offers restoring it (Enter restores
   the pre-loop snapshot, Esc keeps the changes).
+- Without a verify command, a separate model call checks the goal each time the
+  agent says that it is done. Not met: the agent gets the reason and goes on.
 - With a verify command configured, the verification gate runs after the loop
   and its result participates in the stop decision.
 
@@ -124,11 +126,13 @@ Opens the setup dialog.
 | `loop.max_steps` | 512 | Default step budget when no `--max-steps` flag is given |
 | `loop.cost_limit` | none | Default cost budget when no `--cost_limit` flag is given |
 | `loop.checkpoint_timeout_secs` | 120 | Checkpoint timeout in seconds |
+| `loop.judge` | true | Check the goal with a model call when there is no verify command |
+| `loop.judge_model` | none | The model of that check; none is the model of the session |
+| `loop.max_goal_checks` | 10 | Checks that may find the goal not met before the loop stops |
 
 ## Related
 
 - `/autopilot` -- autonomous operation with auto-approved permissions
-- `/goal` -- set a goal condition evaluated after each turn
 - `/resume` -- continue a halted agent run
 - `/undo` -- snapshot rollback for file edits
 - `codemason.json` `loop` section -- loop defaults and checkpoint timeout

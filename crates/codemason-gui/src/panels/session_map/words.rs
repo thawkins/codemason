@@ -359,13 +359,18 @@ pub fn loop_words(run: &MapLoop, work: Work) -> Run {
         Some(limit) => format!("{} of {} tokens", short_tokens(tokens), short_tokens(limit)),
         None => format!("{} tokens", short_tokens(tokens)),
     });
+    let judge = if spec.judge == Some(true) {
+        "a check finds the goal met"
+    } else {
+        "the agent says so"
+    };
     let criteria = match &spec.verify_cmd {
         Some(command) => vec![
             Part::Text("Done when ".to_string()),
             Part::Code(command.clone()),
             Part::Text(" passes".to_string()),
         ],
-        None => vec![Part::Text("Done when the agent says so".to_string())],
+        None => vec![Part::Text(format!("Done when {judge}"))],
     };
     let mut fields = vec![
         field("Agent", spec.agent.clone()),
@@ -373,7 +378,7 @@ pub fn loop_words(run: &MapLoop, work: Work) -> Run {
             "Done when",
             match &spec.verify_cmd {
                 Some(command) => format!("{command} passes"),
-                None => "the agent says so".to_string(),
+                None => judge.to_string(),
             },
         ),
         field("Steps", steps.clone()),

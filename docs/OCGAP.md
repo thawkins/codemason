@@ -67,7 +67,7 @@ Codemason is ahead on multi-agent coordination, knowledge systems (code index, m
 | Plan approval workflow | Yes (`team_submit_plan` / `team_approve_plan`) | No | opencode |
 | Swarm decomposition | Yes (`/swarm`) | No | opencode |
 | Autopilot / autonomous loop | Yes (`/autopilot`) | Partial (`/goal`) | None |
-| Goal with reviewer confirmation | Partial (`/loop` goal-driven loop; `/goal` is a stub that does not persist the goal) | Yes (`/goal` runs until a reviewer confirms) | Codemason |
+| Goal with reviewer confirmation | Yes (`/loop`: a verify command or a separate model call confirms) | Yes (`/goal` runs until a reviewer confirms) | None |
 | Plan mode | Yes (`EnterPlanMode` / `ExitPlanMode`, `plan` agent) | Yes (`plan` agent) | None |
 | Durable initiatives (milestones) | Yes (`initiative`) | No | opencode |
 | Agent suspend / resume / kill UI | Yes (Sessions pane row icons) | UNVERIFIED | Unknown |
