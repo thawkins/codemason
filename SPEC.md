@@ -8889,7 +8889,8 @@ turn, command and spawn (`Config::load_own`, `SessionProcessor::job_rules`). The
 the folder the process was started in, a `--config` file and an "Always" answer given in
 the app do not count; `CODEMASON_CONFIG` and `CODEMASON_CONFIG_CONTENT` do. This holds
 after an approval, a restart and in every process. If the config cannot be read, the step
-fails; it does not go on under other rules.
+fails; it does not go on under other rules. A session that is not stored any more does no
+work, because nobody can say whose rules apply to it.
 
 The folder's config is trusted only in part (`Config::merge_project`). Its `allow` rules are
 dropped, but it can weaken the user's deny rules. An `agent.<name>` entry replaces the user's
@@ -8936,8 +8937,11 @@ it has no jobs.
 | Completed, failed, cancelled | Closed as `success`, `error`, `cancelled` with the reason |
 | Interrupted: no heartbeat for 60 seconds, or not taken up within 60 seconds after the last answer | Closed as `error`; the reason names `cdmn workflow resume <run>` |
 
-- Closing an interrupted run takes the workflow run from its owner, so a runner that only
-  slept stops. The run no longer holds anything back, until a person resumes it.
+- A process does not take a run that it is running itself as interrupted, also when the
+  computer slept or the database did not answer for longer than 60 seconds
+  (`workflow::live`). Other processes know only the heartbeat.
+- Closing an interrupted run takes the workflow run from its owner, so a runner of another
+  process that only slept stops. The run no longer holds anything back, until a person resumes it.
 - The lists read the state of the workflow run itself, so they are right before the next
   tick, and show how a run stands that was resumed after its `error`.
 - An interrupted run stays in the history beyond `run_history_cap` until it is resumed to
@@ -8962,8 +8966,12 @@ it has no jobs.
 - **Sent once, never twice.** The write that marks an approval, or closes a run, comes before
   the message, and only the process whose write it was sends. If it dies in between, the
   message is lost. One that a target refuses is logged and not repeated.
-- A process whose config lacks the job leaves the message to others, and closes a run only
-  5 minutes after it ended. If no process has the job any more, nobody is told.
+  A target that is slow to answer holds up neither the event for the app nor the other jobs.
+- A process whose config lacks the job, or has no targets for it, leaves the message to
+  others: at a tick it closes a run only 5 minutes after it ended. The lists show the end at
+  once, and the next run does not wait for it. If no process has targets for the job, nobody
+  is told. The engine that ran the workflow goes by its own config and closes at once, unless
+  it lacks the job. One that started a run which is interrupted now closes it at once, too.
 - A run that was closed as `error` and is resumed sends no more messages. The notice in the
   app still comes.
 

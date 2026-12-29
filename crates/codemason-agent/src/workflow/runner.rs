@@ -33,6 +33,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::MissedTickBehavior;
 
+use super::live::LiveRun;
 use super::progress::Progress;
 use super::steps::{
     CommandEnd, NO_AGENTS, StepEnv, StepResult, run_agent, run_command, run_role_check,
@@ -275,6 +276,8 @@ pub(super) struct Runner {
     time_limit_reached: bool,
     stop: watch::Sender<bool>,
     last_beat: Instant,
+    /// Held until the runner is gone.
+    _live: Option<LiveRun>,
 }
 
 /// A run that this process just became the owner of.
@@ -285,6 +288,9 @@ pub(super) struct Claim {
     /// The highest finish order at that moment. The frontends already know of
     /// the steps up to it from whoever recorded them.
     pub(super) last_order: i64,
+    /// Tells this process that the run has an owner here. `None` without an agent
+    /// manager.
+    pub(super) live: Option<LiveRun>,
 }
 
 impl Runner {
@@ -311,6 +317,7 @@ impl Runner {
             time_limit_reached: false,
             stop: watch::Sender::new(false),
             last_beat: Instant::now(),
+            _live: claim.live,
         }
     }
 

@@ -3240,8 +3240,11 @@ impl SessionProcessor {
             .session_manager
             .get_session(session_id)
             .and_then(|session| {
+                let Some(session) = session else {
+                    return Ok(None);
+                };
                 let rules = super::job_rules::load(self.session_manager.storage(), session_id)?;
-                Ok(session.map(|session| (session, rules)))
+                Ok(Some((session, rules)))
             });
         match found {
             Ok(Some((session, rules))) => {

@@ -18,7 +18,8 @@ use std::time::Duration;
 use chrono::{TimeDelta, Utc};
 use codemason_agent::event::Event;
 use codemason_agent::scheduled::{
-    ConfigSource, EngineTiming, JobEngine, ListedJob, NewAppWorkflow, add_app_workflow, run_state,
+    ConfigSource, EngineTiming, JobEngine, ListedJob, NewAppWorkflow, StartError, add_app_workflow,
+    run_state,
 };
 use codemason_agent::storage::Storage;
 use codemason_agent::workflow::{Decided, PromptMode, RunEnd, Timing, WorkflowService};
@@ -100,6 +101,7 @@ impl World {
         // No run counts as silent, however slow the machine is.
         let timing = EngineTiming {
             stale: Duration::from_secs(60),
+            read_wait: Duration::from_secs(60),
             workflow,
             ..timing()
         };
@@ -414,6 +416,84 @@ async fn a_process_without_the_job_waits_five_minutes() {
     assert_eq!(world.told().await.len(), 1, "it was closed without a word");
 }
 
+/// The config of a process can have the job without its targets.
+#[tokio::test]
+async fn a_process_without_targets_leaves_the_end_to_one_with_them() {
+    let world = World::new(&asks_then_works()).await;
+    let hourly = ConfigJob {
+        trigger: JobTrigger::Schedule {
+            schedule: "every 1h".to_string(),
+        },
+        ..world.quiet()
+    };
+    let quiet = world.process(vec![hourly]);
+    let start = Utc::now();
+    quiet.engine.tick(start).await;
+    let run = world.waiting().await;
+    let owner = world.process(vec![world.telling()]);
+    owner.engine.tick(start).await;
+    assert_eq!(world.approve(&run, "accept").await, RunEnd::Completed);
+
+    // Meanwhile the lists are right and nothing is held back, or started twice.
+    quiet.engine.tick(start).await;
+    assert_eq!(world.stored(&run).ended_at, None, "left to the other");
+    assert_eq!(world.state(&quiet, &run), "success");
+    assert!(!world.listed(&quiet).running);
+    let runs = || {
+        let runs = world.storage.list_recent_runs(None, 10).expect("runs");
+        runs.len()
+    };
+    assert_eq!(runs(), 1);
+    // The start is an hour away and the clock is not: it ended a moment ago.
+    world.sql("UPDATE scheduled_timers SET next_due = '2020-01-01T00:00:00+00:00'");
+    for _ in 0..3 {
+        quiet.engine.tick(start).await;
+    }
+    assert_eq!(runs(), 2, "one start for one due time");
+    assert_eq!(world.stored(&run).ended_at, None);
+
+    owner.engine.tick(Utc::now()).await;
+    assert_eq!(world.stored(&run).outcome, Some(RunOutcome::Success));
+    let told = world.told().await;
+    let ends = told.iter().filter(|it| it["run_id"] == run.id);
+    let ends: Vec<_> = ends.map(|it| text(&it["outcome"])).collect();
+    assert_eq!(ends, ["waiting for approval", "success"]);
+}
+
+/// Nobody has targets, so somebody has to close the run in the end.
+#[tokio::test]
+async fn a_process_without_targets_closes_a_run_after_five_minutes() {
+    let world = World::new(&one_approval()).await;
+    let run = world.waiting().await;
+    let quiet = world.process(vec![world.quiet()]);
+    world.approve(&run, "accept").await;
+    let ended = Utc::now();
+    quiet.engine.tick(ended + TimeDelta::minutes(4)).await;
+    assert_eq!(world.stored(&run).ended_at, None);
+    quiet.engine.tick(ended + TimeDelta::minutes(5)).await;
+    assert_eq!(world.stored(&run).outcome, Some(RunOutcome::Success));
+}
+
+/// The one thread for blocking work is busy for longer than a real tick waits.
+#[test]
+fn a_loaded_computer_does_not_change_what_a_tick_does() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build();
+    runtime.expect("runtime").block_on(async {
+        let world = World::new(&one_approval()).await;
+        let run = world.waiting().await;
+        world.approve(&run, "accept").await;
+        let process = world.process(vec![world.telling()]);
+        let busy = || std::thread::sleep(Duration::from_millis(1500));
+        let load = tokio::task::spawn_blocking(busy);
+        process.engine.tick(Utc::now()).await;
+        load.await.expect("joined");
+        assert_eq!(world.stored(&run).outcome, Some(RunOutcome::Success));
+    });
+}
+
 #[tokio::test]
 async fn settles_with_no_jobs_left() {
     let world = World::new(&one_approval()).await;
@@ -532,6 +612,152 @@ async fn a_runner_that_wakes_up_stops() {
     assert_eq!(records(), before, "it records nothing more");
     assert_eq!(world.script.requests().len(), 1);
     assert_eq!(world.outcomes().await, ["error"]);
+}
+
+/// The timing of a runner whose next heartbeat is an hour away, as after the
+/// computer slept.
+fn silent() -> Timing {
+    Timing {
+        tick: Duration::from_secs(3600),
+        ..timing().workflow
+    }
+}
+
+const AGE: &str = "UPDATE workflow_runs SET heartbeat_ms = heartbeat_ms - 120000";
+
+/// The computer slept and only this process is there. It knows that its own
+/// runner is alive, however old the last heartbeat is.
+#[tokio::test]
+async fn an_engine_does_not_interrupt_its_own_run() {
+    let work = flow(json!({ "work": agent() }), json!([]));
+    let world = World::with_script(&work, Script::gated()).await;
+    let hourly = ConfigJob {
+        trigger: JobTrigger::Schedule {
+            schedule: "every 1h".to_string(),
+        },
+        ..world.telling()
+    };
+    let process = world.process_timed(vec![hourly], silent());
+    let (engine, folder) = (Arc::clone(&process.engine), world.folder.path().to_owned());
+    let start = Utc::now();
+    engine.tick(start).await;
+    let run = engine.run_by_name(JOB, &folder).await.expect("start");
+    world.script.wait_for_requests(1).await;
+
+    // A person is quicker than the first tick.
+    world.sql(AGE);
+    let second = engine.run_by_name(JOB, &folder).await;
+    assert!(
+        matches!(second, Err(StartError::AlreadyRunning(_))),
+        "{second:?}"
+    );
+    world.sql(AGE);
+    engine.tick(start + TimeDelta::hours(1)).await;
+
+    let stored = world.stored(&run);
+    assert_eq!(stored.ended_at, None, "{stored:?}");
+    assert_eq!(world.state(&process, &run), "running");
+    let runs = world.storage.list_recent_runs(None, 10).expect("runs");
+    let others = runs.iter().filter(|it| it.id != run.id);
+    let others: Vec<_> = others.map(|it| it.outcome).collect();
+    assert_eq!(
+        others,
+        [Some(RunOutcome::Skipped)],
+        "no second run beside it"
+    );
+
+    world.script.open_gate();
+    wait_until("the run ends", || world.stored(&run).ended_at.is_some()).await;
+    assert_eq!(world.stored(&run).outcome, Some(RunOutcome::Success));
+    assert_eq!(world.script.requests().len(), 1);
+}
+
+/// The same for a run that this process goes on with because a person approved.
+#[tokio::test]
+async fn a_run_that_was_approved_here_is_not_interrupted_either() {
+    let world = World::with_script(&asks_then_works(), Script::gated()).await;
+    let process = world.process_timed(vec![world.telling()], silent());
+    let run = world.start(&process).await;
+    let folder = world.folder.path().to_path_buf();
+    let service =
+        WorkflowService::new(Arc::clone(&process.processor), folder).with_timing(silent());
+    let decided = service
+        .decide(workflow_id(&run), None, None, true, "", PromptMode::Never)
+        .await;
+    let Decided::Continued(handle) = decided.expect("approve") else {
+        panic!("not continued");
+    };
+    world.script.wait_for_requests(1).await;
+
+    world.sql(AGE);
+    process.engine.tick(Utc::now()).await;
+    assert_eq!(world.stored(&run).ended_at, None);
+
+    world.script.open_gate();
+    assert_eq!(handle.wait().await, RunEnd::Completed);
+    process.engine.tick(Utc::now()).await;
+    assert_eq!(world.stored(&run).outcome, Some(RunOutcome::Success));
+}
+
+/// Without its runner, a run would hold back its job for ever if this process
+/// still spoke for it.
+#[tokio::test]
+async fn a_run_whose_runner_is_gone_is_interrupted() {
+    let world = World::with_script(&asks_then_works(), Script::gated()).await;
+    let process = world.process(vec![world.telling()]);
+    let folder = world.folder.path().to_path_buf();
+    let ticked = async |run: &ScheduledRun| {
+        world.sql(AGE);
+        process.engine.tick(Utc::now()).await;
+        world.stored(run).outcome
+    };
+
+    // Its runner panics: no interval can be zero.
+    let run = world.start(&process).await;
+    let service =
+        WorkflowService::new(Arc::clone(&process.processor), folder.clone()).with_timing(Timing {
+            tick: Duration::ZERO,
+            ..timing().workflow
+        });
+    let decided = service
+        .decide(workflow_id(&run), None, None, true, "", PromptMode::Never)
+        .await;
+    let Decided::Continued(handle) = decided.expect("approve") else {
+        panic!("not continued");
+    };
+    assert_eq!(handle.wait().await, RunEnd::Panicked);
+    assert_eq!(ticked(&run).await, Some(RunOutcome::Error));
+
+    // Its runner is dropped with all that follows it.
+    let run = world.start(&process).await;
+    let service =
+        WorkflowService::new(Arc::clone(&process.processor), folder).with_timing(timing().workflow);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let id = workflow_id(&run).to_string();
+    let decided = runtime.spawn(async move {
+        service
+            .decide(&id, None, None, true, "", PromptMode::Never)
+            .await
+    });
+    assert!(matches!(
+        decided.await.expect("joined"),
+        Ok(Decided::Continued(_))
+    ));
+    world.script.wait_for_requests(1).await;
+    runtime.shutdown_background();
+    let mut outcome = None;
+    for _ in 0..500 {
+        outcome = ticked(&run).await;
+        if outcome.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(outcome, Some(RunOutcome::Error));
 }
 
 #[tokio::test]
@@ -665,6 +891,70 @@ async fn a_broken_target_stops_nothing() {
     assert_eq!(runs.expect("runs").len(), 1, "the tick went on");
     // Two for each of the two messages: none is sent again.
     assert_eq!(world.told().await.len(), 4);
+}
+
+/// A target that takes the message and never answers. The listener must live as
+/// long as the target.
+fn hanging(world: &World) -> (std::net::TcpListener, DispatchTarget) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = listener.local_addr().expect("address");
+    let target = DispatchTarget {
+        url: Some(format!("http://{address}/hook")),
+        ..world.target("webhook", "")
+    };
+    (listener, target)
+}
+
+/// Less than the time that a message may take.
+const AT_ONCE: Duration = Duration::from_secs(5);
+
+#[tokio::test]
+async fn a_slow_target_does_not_hold_up_a_tick() {
+    let world = World::new(&one_approval()).await;
+    world.waiting().await;
+    let (_listener, target) = hanging(&world);
+    let telling = ConfigJob {
+        dispatch: vec![target],
+        ..world.quiet()
+    };
+    let due = ConfigJob {
+        trigger: JobTrigger::Schedule {
+            schedule: "every 1h".to_string(),
+        },
+        ..definition("due")
+    };
+    let start = Utc::now();
+    world
+        .process(vec![due.clone()])
+        .engine
+        .tick(start - TimeDelta::hours(2))
+        .await;
+    let process = world.process(vec![telling, due]);
+    let tick = process.engine.tick_until(start, || false);
+    let ticked = tokio::time::timeout(AT_ONCE, tick).await;
+    assert!(ticked.is_ok(), "the tick waits for the target");
+    let runs = world
+        .storage
+        .list_scheduled_runs(JobSource::Config, "due", 10);
+    assert_eq!(runs.expect("runs").len(), 1);
+}
+
+#[tokio::test]
+async fn a_slow_target_does_not_hold_up_the_event() {
+    let world = World::new(&one_approval()).await;
+    let (_listener, target) = hanging(&world);
+    let telling = ConfigJob {
+        dispatch: vec![target],
+        ..world.quiet()
+    };
+    let process = world.process(vec![telling]);
+    let mut events = process.processor.event_bus.subscribe();
+    let started = process.engine.run_by_name(JOB, world.folder.path()).await;
+    started.expect("start");
+    let published =
+        async { while !matches!(events.recv().await, Ok(Event::JobApprovalWaiting { .. })) {} };
+    let published = tokio::time::timeout(AT_ONCE, published).await;
+    assert!(published.is_ok(), "the event waits for the target");
 }
 
 /// The text of an approval can hold the output of steps.

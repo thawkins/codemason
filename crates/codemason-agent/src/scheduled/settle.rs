@@ -9,69 +9,104 @@
 //! when each process dies there. The approval itself is not lost: the lists show
 //! it, and every engine publishes an event for it.
 //!
+//! A message is sent in a task of its own, so that a slow target holds up neither a
+//! tick nor an event. Only who may end the process next waits for it.
+//!
 //! Depends on [`JobEngine`] for the config and storage, and on
 //! [`notify`](super::notify) to send.
-
-use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use codemason_config::ScheduledConfig;
 use codemason_storage::{JobApproval, SettleRule, Settled};
 use codemason_types::{JobSource, RunOutcome, ScheduledRun};
 use futures::future::join_all;
+use tokio::task::JoinHandle;
 
 use super::notify::{notify, notify_waiting};
 use super::{JobEngine, run, run_owner};
 use crate::event::Event;
 
-/// How long a process whose config lacks a job leaves the end of its run to
-/// those that have it and so can tell its targets.
+/// How long a process whose config has no targets for a job leaves the end of its
+/// run to those that can tell its targets.
 const LEFT_TO_OTHERS: TimeDelta = TimeDelta::minutes(5);
 
-/// How long a tick waits for what there is to settle. When the database is busy
-/// for longer, that is left to the next tick.
-const READ_WAIT: Duration = Duration::from_millis(500);
+/// Who settles a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Settler {
+    /// Any engine, at a tick.
+    Tick,
+    /// The engine that started the run, whose runner has just stopped.
+    Starter,
+}
+
+/// A message that is being sent, to nobody if the job has no targets.
+#[derive(Debug, Default)]
+#[must_use = "a process that ends before it was sent loses it"]
+pub(super) struct Message(Option<JoinHandle<()>>);
+
+impl Message {
+    /// Sends with `send` in a task of its own.
+    fn send(send: impl Future<Output = ()> + Send + 'static) -> Self {
+        Self(Some(tokio::spawn(send)))
+    }
+
+    /// Waits until every target has answered or was given up.
+    pub(super) async fn sent(self) {
+        if let Some(task) = self.0
+            && let Err(e) = task.await
+        {
+            tracing::warn!(error = %e, "scheduled run: a notification was not sent");
+        }
+    }
+
+    /// Lets it go on by itself.
+    pub(super) fn detach(self) {}
+}
 
 impl JobEngine {
     /// Announces the approvals that wait in the runs of jobs, and closes and tells
     /// the runs whose workflow is over at `now`. What fails is logged and tried
-    /// again at the next tick, but for a message, which is sent once.
+    /// again at the next tick, but for a message, which is sent once. Returns the
+    /// messages, without waiting for them.
     ///
     /// One short read when no workflow of a job is unfinished.
-    pub async fn settle(&self, now: DateTime<Utc>) {
+    pub(super) async fn settle(&self, now: DateTime<Utc>) -> Vec<Message> {
         let read = self.processor.storage_op(|s| {
             let waiting = s.waiting_job_approvals()?;
             Ok((waiting, s.open_job_workflow_runs()?))
         });
-        let read = tokio::time::timeout(READ_WAIT, read).await;
+        let read = tokio::time::timeout(self.timing.read_wait, read).await;
         let (waiting, open) = match read {
             Ok(Ok(read)) => read,
             Ok(Err(e)) => {
                 tracing::warn!(error = %e, "scheduled jobs: could not read the unfinished runs");
-                return;
+                return Vec::new();
             }
             Err(_) => {
                 tracing::warn!("scheduled jobs: the database is busy; settling at the next tick");
-                return;
+                return Vec::new();
             }
         };
         self.publish(waiting);
         if open.is_empty() {
-            return;
+            return Vec::new();
         }
         let config = self.config();
-        // Together, so that a slow target holds up the tick only once.
-        join_all(open.iter().map(|run| async {
-            if let Err(e) = self.settle_run(run, &config, now).await {
-                tracing::warn!(run = %run.id, error = %e, "scheduled run: could not settle it");
+        let settled = open.iter().map(|run| async {
+            match self.settle_run(run, &config, now, Settler::Tick).await {
+                Ok((_, message)) => Some(message),
+                Err(e) => {
+                    tracing::warn!(run = %run.id, error = %e, "scheduled run: could not settle it");
+                    None
+                }
             }
-        }))
-        .await;
+        });
+        join_all(settled).await.into_iter().flatten().collect()
     }
 
     /// Settles the run `run` of a job, which is linked to its workflow run, and
-    /// sends the messages that this call is to send. Only the targets that the job
-    /// has in `config` are told.
+    /// begins to send the messages that this call is to send, which it returns. Only
+    /// the targets that the job has in `config` are told.
     ///
     /// # Errors
     ///
@@ -81,7 +116,8 @@ impl JobEngine {
         run: &ScheduledRun,
         config: &ScheduledConfig,
         now: DateTime<Utc>,
-    ) -> anyhow::Result<Settled> {
+        by: Settler,
+    ) -> anyhow::Result<(Settled, Message)> {
         let job = match run.source {
             JobSource::App => None,
             JobSource::Config => config.get(&run.job_id),
@@ -92,16 +128,27 @@ impl JobEngine {
         // Without a target nobody is told, so that is left to a process whose
         // config names one.
         let announce = !targets.is_empty();
-        let ended_before_ms = (!is_known).then(|| (now - LEFT_TO_OTHERS).timestamp_millis());
+        let can_tell = run.source == JobSource::App || announce;
+        // The starter goes by its own config, as for a job that runs an agent.
+        let is_left = match by {
+            Settler::Tick => !can_tell,
+            Settler::Starter => !is_known,
+        };
+        let ended_before_ms = is_left.then(|| (now - LEFT_TO_OTHERS).timestamp_millis());
 
         let (id, workflow_run) = (run.id.clone(), run.workflow_run_id.clone());
         let (token, stale) = (self.token.clone(), self.timing.stale);
+        let live = self.live_runs();
         let (settled, name_step) = self
             .processor
             .storage_op(move |s| {
+                // Not `now`: runners write their signs of life with the clock.
+                let at = run_owner(&token, stale);
+                // After `at` was taken, so that no run of this process is silent for
+                // it, however long the database takes.
+                live.keep_alive(s, at.now_ms)?;
                 let rule = SettleRule {
-                    // Not `now`: runners write their signs of life with the clock.
-                    at: run_owner(&token, stale),
+                    at,
                     announce,
                     ended_before_ms,
                 };
@@ -122,26 +169,34 @@ impl JobEngine {
             })
             .await?;
 
+        let mut message = Message::default();
         match &settled {
-            Settled::Open { announce } => {
-                let told = announce
-                    .iter()
-                    .map(|waiting| notify_waiting(targets, run, waiting, name_step));
-                join_all(told).await;
+            Settled::Open { announce } if !announce.is_empty() => {
+                let (targets, run) = (targets.to_vec(), run.clone());
+                let announce = announce.clone();
+                message = Message::send(async move {
+                    let told = announce
+                        .iter()
+                        .map(|waiting| notify_waiting(&targets, &run, waiting, name_step));
+                    join_all(told).await;
+                });
             }
+            Settled::Open { .. } | Settled::Unchanged => {}
             Settled::Closed(closed) => {
                 if closed.outcome == Some(RunOutcome::Error) {
                     let reason = closed.detail.as_deref().unwrap_or_default();
                     tracing::warn!(job = %run.job_id, run = %run.id, %reason, "scheduled run failed");
                 }
-                notify(targets, closed).await;
+                if announce {
+                    let (targets, closed) = (targets.to_vec(), closed.clone());
+                    message = Message::send(async move { notify(&targets, &closed).await });
+                }
                 if is_known {
                     run::prune_runs(self, run.source, &run.job_id, config.run_history_cap).await;
                 }
             }
-            Settled::Unchanged => {}
         }
-        Ok(settled)
+        Ok((settled, message))
     }
 
     /// Publishes the approvals that wait now, as [`Self::settle`] does.

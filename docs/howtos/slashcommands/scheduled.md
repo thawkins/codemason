@@ -203,7 +203,7 @@ workflow, the step and the command that answers, but not the text of the approva
 of the `webhook` kind, `outcome` is then `waiting for approval`. Each message is sent once. It
 is lost if:
 
-- the program stops just before it sends it, or the target refuses it;
+- the program stops before it has sent it, or the target refuses it;
 - you have removed the job from the config meanwhile. Its run is closed 5 minutes after it
   ended, and nobody is told;
 - you resumed the run after it ended as `error`. The notice in the app still comes.

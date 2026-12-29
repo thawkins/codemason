@@ -327,6 +327,25 @@ fn prompts(events: &mut Receiver<Event>) -> usize {
         .count()
 }
 
+/// A session that was deleted may have been one of a job, whose rules are not those
+/// of the process.
+#[test]
+fn a_session_that_is_gone_gets_no_rules_of_the_process() {
+    let _user = User::new(&json!({}));
+    let w = process(&allows_all(), Vec::new());
+    let sessions = &w.processor.session_manager;
+    let session = sessions.create_session(w.dir.path().to_path_buf()).unwrap();
+    block_on(async {
+        let rules = w.processor.job_rules(&session.id).await;
+        assert!(rules.unwrap().is_none(), "no job started it");
+
+        sessions.delete_session(&session.id).unwrap();
+
+        let refused = w.processor.job_rules(&session.id).await.unwrap_err();
+        assert!(refused.to_string().contains("does not exist"), "{refused}");
+    });
+}
+
 #[test]
 fn the_deny_rule_of_its_folder_holds() {
     let _user = User::new(&allows_all());

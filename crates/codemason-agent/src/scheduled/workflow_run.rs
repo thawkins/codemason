@@ -26,6 +26,7 @@ use codemason_workflow::wrap_payload;
 use futures::FutureExt;
 
 use super::run::{conclude, lost, until_stored, unusable_folder, wait_for_mcp};
+use super::settle::Settler;
 use super::{FinishedRun, JobEngine, StartedRun, Work, app_run};
 use crate::session::processor::SessionProcessor;
 use crate::workflow::{
@@ -217,9 +218,16 @@ async fn settled(
     run: ScheduledRun,
     patience: Option<Duration>,
 ) -> anyhow::Result<FinishedRun> {
-    let settle = || async { engine.settle_run(&run, &engine.config(), Utc::now()).await };
-    let settled = until_stored(engine, &run.id, patience, settle).await?;
+    let settle = || async {
+        let (config, now) = (engine.config(), Utc::now());
+        engine
+            .settle_run(&run, &config, now, Settler::Starter)
+            .await
+    };
+    let (settled, message) = until_stored(engine, &run.id, patience, settle).await?;
     engine.publish_waiting().await;
+    // The command line ends the process next.
+    message.sent().await;
     let run = match settled {
         Settled::Closed(closed) => *closed,
         Settled::Open { .. } | Settled::Unchanged => run,

@@ -8,8 +8,8 @@
 //!
 //! The rules are looked up from the session in the database for each turn, command
 //! and sub-agent. So they also hold after an approval or a restart, and for an
-//! agent that outlives the run. A lookup that fails refuses the work; it never
-//! falls back to the rules of the process.
+//! agent that outlives the run. A lookup that fails, or finds no such session,
+//! refuses the work; it never falls back to the rules of the process.
 //!
 //! Depends on `codemason-storage` (which run a session belongs to) and
 //! `codemason-config` (the config of a folder).
@@ -47,6 +47,15 @@ pub(crate) fn load(storage: &Storage, session: &str) -> Result<Option<JobRules>>
         .job_folder_of_session(session)
         .context("could not look up which rules apply to this session")?;
     let Some(folder) = folder else {
+        // Looked up after the folder: a session that is there now was there then, so
+        // it was not deleted in between with the run that it belongs to.
+        let stored = storage
+            .get_session(session)
+            .context("could not look up which rules apply to this session")?;
+        anyhow::ensure!(
+            stored.is_some(),
+            "session {session} does not exist, so it is not known which rules apply to it"
+        );
         return Ok(None);
     };
     let config = Config::load_own(Path::new(&folder))
@@ -64,8 +73,8 @@ impl SessionProcessor {
     ///
     /// # Errors
     ///
-    /// Returns an error when the run cannot be looked up or the config of its
-    /// folder cannot be loaded. The caller must not go on then.
+    /// Returns an error when `session` is not stored, the run cannot be looked up or
+    /// the config of its folder cannot be loaded. The caller must not go on then.
     pub async fn job_rules(&self, session: &str) -> Result<Option<JobRules>> {
         let session = session.to_string();
         self.storage_op(move |storage| load(storage, &session))

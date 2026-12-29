@@ -25,6 +25,7 @@ use super::discovery::{
     LoadedWorkflow, WorkflowError, WorkflowInfo, list_workflows, load_workflow,
 };
 use super::files::{self, WorkflowFile};
+use super::live::LiveRun;
 use super::progress::Progress;
 use super::runner::{Claim, RunEnd, Runner, Timing, now_ms, publish_update};
 use super::steps::{PromptMode, StepEnv};
@@ -396,7 +397,9 @@ impl WorkflowService {
         let working_dir = self.working_dir.clone();
         let (name, source) = (loaded.workflow.name.clone(), loaded.source.clone());
         let starter = starter.map(str::to_string);
-        let token = new_id();
+        let (id, token) = (new_id(), new_id());
+        // Before the run is stored: from then on others can judge it.
+        let live = self.mark_live(&id, &token);
         let owner = token.clone();
         let row = self
             .processor
@@ -409,7 +412,7 @@ impl WorkflowService {
                     None => sessions.create_session_of_kind(working_dir, SessionKind::Workflow),
                 }?;
                 let run = NewWorkflowRun {
-                    id: new_id(),
+                    id,
                     name,
                     source,
                     inputs_json,
@@ -438,6 +441,7 @@ impl WorkflowService {
             row,
             token,
             last_order: 0,
+            live,
         };
         Ok(Some((claim, progress)))
     }
@@ -802,6 +806,7 @@ impl WorkflowService {
     /// and the owner token, or `None` when it has an owner or has ended.
     async fn claim(&self, id: &str) -> Result<Option<Claim>, WorkflowError> {
         let token = new_id();
+        let live = self.mark_live(id, &token);
         let (id, owner, stale_before) = (id.to_string(), token.clone(), self.stale_before());
         let claimed = self
             .processor
@@ -817,7 +822,14 @@ impl WorkflowService {
             row,
             token,
             last_order,
+            live,
         }))
+    }
+
+    /// Mark the run `id` as alive in this process while its owner is `token`.
+    fn mark_live(&self, id: &str, token: &str) -> Option<LiveRun> {
+        let manager = self.processor.agent_manager.get()?;
+        Some(manager.live_workflow_runs.begin(id, token))
     }
 
     /// Advance the run of `claim`. One that a job started never asks, whatever

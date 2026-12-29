@@ -61,7 +61,8 @@ pub struct SettleRule<'a> {
     /// for a process that then announces them.
     pub announce: bool,
     /// Leave the run open when its workflow run ended, or was last heard of,
-    /// later than this.
+    /// later than this. An interrupted run that `at` started itself is closed all
+    /// the same.
     pub ended_before_ms: Option<i64>,
 }
 
@@ -120,6 +121,8 @@ struct OpenRun {
     standing: RunStanding,
     reason: Option<String>,
     ended_ms: Option<i64>,
+    /// Whether the engine that settles also started the run of the job.
+    is_own: bool,
     /// When it ended, or a runner or an answer was last seen.
     last_seen_ms: i64,
 }
@@ -284,9 +287,11 @@ impl Storage {
                 (outcome, ended_ms, detail)
             }
         };
-        if rule
-            .ended_before_ms
-            .is_some_and(|limit| open.last_seen_ms > limit)
+        let is_own_interrupted = open.is_own && open.standing == RunStanding::Interrupted;
+        if !is_own_interrupted
+            && rule
+                .ended_before_ms
+                .is_some_and(|limit| open.last_seen_ms > limit)
         {
             let announce = Vec::new();
             return Ok(Settled::Open { announce });
@@ -403,14 +408,15 @@ pub(super) fn job_workflow_sessions_on(
 fn open_run(conn: &Connection, run: &str, at: RunOwner<'_>) -> rusqlite::Result<Option<OpenRun>> {
     conn.query_row(
         &format!(
-            "SELECT w.id, r.announced, {} AS standing, w.reason, w.ended_ms, \
+            "SELECT w.id, r.announced, r.owner IS ?4 AS is_own, {} AS standing, \
+             w.reason, w.ended_ms, \
              COALESCE(w.ended_ms, MAX(w.heartbeat_ms, COALESCE((SELECT MAX(ended_ms) \
                  FROM workflow_steps WHERE run_id = w.id), 0))) AS last_seen_ms \
              FROM scheduled_runs r JOIN workflow_runs w ON w.id = r.workflow_run_id \
              WHERE r.id = ?1 AND r.ended_at IS NULL",
             standing_sql("?2", "?3")
         ),
-        params![run, at.now_ms, at.stale_before_ms],
+        params![run, at.now_ms, at.stale_before_ms, at.token],
         |row| {
             let standing: String = row.get("standing")?;
             Ok(OpenRun {
@@ -419,6 +425,7 @@ fn open_run(conn: &Connection, run: &str, at: RunOwner<'_>) -> rusqlite::Result<
                 standing: standing_from(&standing),
                 reason: row.get("reason")?,
                 ended_ms: row.get("ended_ms")?,
+                is_own: row.get("is_own")?,
                 last_seen_ms: row.get("last_seen_ms")?,
             })
         },

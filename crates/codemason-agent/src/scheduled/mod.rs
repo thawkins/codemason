@@ -68,7 +68,9 @@ use tokio::sync::watch;
 
 use crate::session::processor::SessionProcessor;
 use crate::workflow;
+use crate::workflow::live::LiveRuns;
 use handler::{HandlerRun, JobHandler, RESEARCH_AGENT};
+use settle::Message;
 use view_config::ViewConfig;
 
 pub use app_job::{
@@ -107,6 +109,9 @@ pub struct EngineTiming {
     /// For how long [`JobEngine::read_jobs`] remembers the backend that the
     /// config of a folder sets, and a launch config that could not be loaded.
     pub folder_backend: Duration,
+    /// How long a tick waits for what there is to settle. When the database is
+    /// busy for longer, that is left to the next tick.
+    pub read_wait: Duration,
     /// The heartbeat of the workflows that jobs run.
     pub workflow: workflow::Timing,
 }
@@ -119,6 +124,7 @@ impl Default for EngineTiming {
             poll: Duration::from_millis(250),
             mcp_wait: Duration::from_secs(30),
             folder_backend: Duration::from_secs(30),
+            read_wait: Duration::from_millis(500),
             workflow: workflow::Timing::default(),
         }
     }
@@ -369,11 +375,16 @@ impl JobEngine {
 
     /// Ends the runs of engines that are gone, then starts the jobs due at
     /// `now`. While there are no jobs, it only looks after the runs that jobs left
-    /// behind (see [`Self::settle`]). What fails is logged and tried again at the
-    /// next tick.
+    /// behind (see the `settle` module). What fails is logged and tried again at
+    /// the next tick.
+    ///
+    /// Then waits until the messages of this tick were sent, which the loop does not
+    /// do.
     #[doc(hidden)]
     pub async fn tick(self: &Arc<Self>, now: DateTime<Utc>) {
-        self.tick_until(now, || false).await;
+        for message in self.tick_and_send(now, || false).await {
+            message.sent().await;
+        }
     }
 
     /// This engine as the owner of its runs at this moment, for a caller that
@@ -989,24 +1000,56 @@ impl JobEngine {
         write: impl FnOnce(&Storage, RunOwner<'_>) -> anyhow::Result<T> + Send + 'static,
     ) -> anyhow::Result<T> {
         let (token, stale) = (self.token.clone(), self.timing.stale);
+        let live = self.live_runs();
         self.processor
             .storage_op(move |s| {
                 let owner = run_owner(&token, stale);
+                // As when settling: a run that goes on here holds back the start.
+                live.keep_alive(s, owner.now_ms)?;
                 s.interrupt_stale_scheduled_runs(owner)?;
                 write(s, owner)
             })
             .await
     }
 
-    /// [`Self::tick`], which starts no further job once `stopped` is true.
+    /// The workflow runs that this process is advancing, whether the engine started
+    /// them or a person approved or resumed them here.
+    fn live_runs(&self) -> LiveRuns {
+        let manager = self.processor.agent_manager.get();
+        manager.map_or_else(LiveRuns::default, |it| it.live_workflow_runs.clone())
+    }
+
+    /// A tick of the loop: [`Self::tick`], which starts no further job once
+    /// `stopped` is true and does not wait for the messages.
     #[doc(hidden)]
     pub async fn tick_until(
         self: &Arc<Self>,
         now: DateTime<Utc>,
         stopped: impl Fn() -> bool + Send + Sync,
     ) {
+        for message in self.tick_and_send(now, stopped).await {
+            message.detach();
+        }
+    }
+
+    /// [`Self::tick_until`], which returns the messages that are being sent.
+    async fn tick_and_send(
+        self: &Arc<Self>,
+        now: DateTime<Utc>,
+        stopped: impl Fn() -> bool + Send + Sync,
+    ) -> Vec<Message> {
         // Also without jobs: the last one can be gone while its run waits.
-        self.settle(now).await;
+        let messages = self.settle(now).await;
+        self.start_due_jobs(now, stopped).await;
+        messages
+    }
+
+    /// The part of [`Self::tick_until`] that starts the jobs due at `now`.
+    async fn start_due_jobs(
+        self: &Arc<Self>,
+        now: DateTime<Utc>,
+        stopped: impl Fn() -> bool + Send + Sync,
+    ) {
         let config = self.config();
         let app_jobs = self.app_jobs().await;
         // The loop also runs in an app whose user has no jobs, where it only

@@ -76,6 +76,7 @@ impl World {
             folder.to_path_buf(),
             EngineTiming {
                 stale: Duration::from_secs(60),
+                read_wait: Duration::from_secs(60),
                 ..timing()
             },
         );

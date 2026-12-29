@@ -609,6 +609,25 @@ fn a_run_that_ended_lately_can_be_left_open() {
     assert!(!left(&answered, late + 2 * MINUTE, late));
 }
 
+/// Nobody else needs to be left a run that the engine started itself and that
+/// nobody runs any more.
+#[test]
+fn an_interrupted_run_is_left_open_for_others_only() {
+    let storage = linked();
+    let now = NOW + 2 * MINUTE;
+    let settle_as = |token: &str| {
+        let rule = SettleRule {
+            at: seen(token, now),
+            announce: false,
+            ended_before_ms: Some(NOW - 1),
+        };
+        storage.settle_job_run("first", &rule).unwrap()
+    };
+    assert_eq!(settle_as("b"), open(&[]));
+    let run = closed(settle_as("a"));
+    assert_eq!(run.outcome, Some(RunOutcome::Error));
+}
+
 #[test]
 fn a_run_without_a_link_is_not_settled() {
     let storage = Storage::open_in_memory().unwrap();

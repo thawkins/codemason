@@ -393,6 +393,23 @@ impl Storage {
         Ok(beat)
     }
 
+    /// Records that the run `id` is alive at `now_ms`, if `owner` owns it, for a
+    /// process that knows this without a word of the runner. Unlike
+    /// [`Self::heartbeat_workflow_run`] it never moves the heartbeat back.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn keep_workflow_run_alive(&self, id: &str, owner: &str, now_ms: i64) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "UPDATE workflow_runs SET heartbeat_ms = ?3 \
+             WHERE id = ?1 AND owner = ?2 AND heartbeat_ms < ?3",
+            params![id, owner, now_ms],
+        )?;
+        Ok(())
+    }
+
     /// Records a new attempt of `step` and returns its number.
     ///
     /// `status` is `Running`, or `Waiting` for an approval. `is_agent` counts

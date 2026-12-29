@@ -631,6 +631,9 @@ pub struct AgentManager {
     /// a repair never reads are cleared on the way in), so the cap bounds the
     /// memory.
     recently_finished: Arc<parking_lot::Mutex<RecentFinishLog>>,
+    /// The workflow runs that this process is advancing, with the agents of this
+    /// manager.
+    pub(crate) live_workflow_runs: crate::workflow::live::LiveRuns,
 }
 
 /// The reaped-task records kept for the frontend repair pass, and the count of
@@ -901,6 +904,7 @@ impl AgentManager {
             background_timeout_secs,
             has_pending_background: Arc::new(AtomicBool::new(false)),
             recently_finished: Arc::new(parking_lot::Mutex::new(RecentFinishLog::default())),
+            live_workflow_runs: crate::workflow::live::LiveRuns::default(),
         }
     }
 
@@ -1217,7 +1221,7 @@ impl AgentManager {
             false,
             time_bound_secs,
             None,
-            self.processor.agent_config(parent_session_id).await?,
+            self.processor.agent_config(parent_session_id).await,
             |_| std::future::ready(Ok(())),
         )
         .await
@@ -1262,7 +1266,7 @@ impl AgentManager {
             false,
             time_bound_secs,
             None,
-            self.processor.agent_config(parent_session_id).await?,
+            self.processor.agent_config(parent_session_id).await,
             setup,
         )
         .await
@@ -1295,7 +1299,7 @@ impl AgentManager {
             false,
             time_bound_secs,
             None,
-            self.processor.agent_config(parent_session_id).await?,
+            self.processor.agent_config(parent_session_id).await,
             |_| std::future::ready(Ok(())),
         )
         .await
@@ -1336,7 +1340,7 @@ impl AgentManager {
             true,
             None,
             None,
-            self.processor.agent_config(parent_session_id).await?,
+            self.processor.agent_config(parent_session_id).await,
             |_| std::future::ready(Ok(())),
         )
         .await
@@ -1384,7 +1388,7 @@ impl AgentManager {
                 false,
                 None,
                 Some(session_id),
-                self.processor.load_config_for(working_dir),
+                Ok(self.processor.load_config_for(working_dir)),
                 |_| std::future::ready(Ok(())),
             )
             .await;
@@ -1507,7 +1511,7 @@ impl AgentManager {
                 false,
                 None,
                 Some(child_session_id.to_string()),
-                self.processor.agent_config(child_session_id).await?,
+                self.processor.agent_config(child_session_id).await,
                 |_| std::future::ready(Ok(())),
             )
             .await?;
@@ -1518,7 +1522,8 @@ impl AgentManager {
     /// [`spawn_background_with_setup`]. `detached` toggles whether the task
     /// participates in the wait/list surface (see [`TaskEntry::detached`]);
     /// `watched` registers it with a waiter (see [`Self::spawn_detached_watched`]);
-    /// `setup` runs on the new child session id before the task is registered.
+    /// `setup` runs on the new child session id before the task is registered. An error
+    /// in `config` refuses the task, but only after the limit has.
     #[allow(clippy::too_many_arguments)]
     async fn spawn_background_mode<F, Fut>(
         &self,
@@ -1531,7 +1536,7 @@ impl AgentManager {
         watched: bool,
         time_bound_secs: Option<u64>,
         existing_child: Option<String>,
-        config: Arc<Config>,
+        config: anyhow::Result<Arc<Config>>,
         setup: F,
     ) -> anyhow::Result<TaskEntry>
     where
@@ -1570,6 +1575,8 @@ impl AgentManager {
                 )
             );
         }
+
+        let config = config?;
 
         // D4 fix: Generate human-readable task ID based on agent name
         // e.g., "explore-a1b2c3d4" instead of full UUID
