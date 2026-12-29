@@ -14,6 +14,20 @@
 - Auto-Review no longer depends on Auto-fix: an open pull request bound to a session is
   reviewed once also when its Auto-fix is off. `Merge it` does not wait for that review.
 
+### Tests
+
+- A new guard, `scripts/check-test-registration.sh`, fails if a test file is missing from
+  its crate's `tests/all.rs`. Such a file is never compiled, so its tests never run. It runs
+  in CI and in `pre-flight.sh`.
+
+### Development
+
+- The `guards` skill also runs the dead-code lint and rustdoc of CI on the changed crates.
+- The Claude Code hook blocks `cargo test` other than `--doc` and `--test all`, a full
+  `cargo nextest run` whose output is not saved, and `gh pr checks --watch`.
+- A new Claude Code agent, `material-reviewer`, checks GUI changes against the Material
+  components in `codemason_gui::material`.
+
 ## [1.0.199] - 2026-12-29
 
 ### Added

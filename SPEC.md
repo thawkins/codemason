@@ -1729,6 +1729,14 @@ baseline of `0`, and ships a `--self-test` that proves an inline body fails the
 gate while a `#[path]` hook passes. It runs in the `security-guards` CI job and
 in `pre-flight.sh`.
 
+**Test-registration gate.** `scripts/check-test-registration.sh` is a wrapper over
+`scripts/check_test_registration.py`. Every crate sets `autotests = false`, so a
+test file that is missing from `tests/all.rs` is never compiled and its tests
+never run. The scanner follows `mod` declarations from `tests/all.rs` and from
+the `#[cfg(test)] #[path]` hooks in the sources, and rejects each file with a test
+function that it does not reach. It has a `--self-test` and runs in the
+`security-guards` CI job and in `pre-flight.sh`.
+
 **Production unwraps.** Constant-regex `expect`/`unwrap` sites that remain in
 production code carry `// INVARIANT:` or `no-panic-ok` markers; see
 `scripts/check-security-unwraps.sh` in 4.6e.
