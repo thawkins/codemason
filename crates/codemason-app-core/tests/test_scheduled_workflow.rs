@@ -203,6 +203,13 @@ async fn the_answer_says_whether_the_rules_are_checked() {
                          not allow fails. Agents can change files and run commands without \
                          asking, unless a rule denies it.";
     const UNCHECKED: &str = "these rules are not checked, so such a command runs.";
+    const YOLO: &str = "Nobody is there to answer for a command step that your permission rules do \
+                        not allow. YOLO is on: these rules are not checked, so such a command \
+                        runs. Agents can change files and run commands without asking.";
+    const YES: &str = "Nobody is there to answer for a command step that your permission rules do \
+                       not allow. The app was started with `--yes`: these rules are not checked, \
+                       so such a command runs. Agents can change files and run commands without \
+                       asking.";
     for (id, yolo, yes) in [
         ("none", false, false),
         ("yolo", true, false),
@@ -224,6 +231,15 @@ async fn the_answer_says_whether_the_rules_are_checked() {
         let checked = !yolo && !yes;
         assert_eq!(told.contains(FAILS), checked, "{id}: {told}");
         assert_eq!(told.contains(UNCHECKED), !checked, "{id}: {told}");
+        // Nothing follows: the text does not promise what still holds.
+        let expected = if yolo {
+            YOLO
+        } else if yes {
+            YES
+        } else {
+            FAILS
+        };
+        assert!(told.trim_end().ends_with(expected), "{id}: {told}");
         assert_eq!(told.contains("YOLO is on"), yolo, "{id}: {told}");
         assert_eq!(told.contains("`--yes`"), yes && !yolo, "{id}: {told}");
         assert!(

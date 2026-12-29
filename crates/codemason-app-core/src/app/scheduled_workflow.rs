@@ -36,17 +36,15 @@ const RULES_CHECKED: &str = "Nobody is there to answer: a command step that your
                              without asking, unless a rule denies it.";
 
 /// See [`App::unattended`].
-const YOLO_ON: &str = "Nobody is there to answer for a command step that your general permission \
-                       rules do not allow. YOLO is on: these rules are not checked, so such a \
-                       command runs. Agents can change files and run commands without asking. \
-                       The deny rules of single agents still hold.";
+const YOLO_ON: &str = "Nobody is there to answer for a command step that your permission rules do \
+                       not allow. YOLO is on: these rules are not checked, so such a command \
+                       runs. Agents can change files and run commands without asking.";
 
 /// See [`App::unattended`].
-const STARTED_WITH_YES: &str = "Nobody is there to answer for a command step that your general \
-                                permission rules do not allow. The app was started with `--yes`: \
-                                these rules are not checked, so such a command runs. Agents can \
-                                change files and run commands without asking. The deny rules of \
-                                single agents and the lists of forbidden commands still hold.";
+const STARTED_WITH_YES: &str = "Nobody is there to answer for a command step that your permission \
+                                rules do not allow. The app was started with `--yes`: these rules \
+                                are not checked, so such a command runs. Agents can change files \
+                                and run commands without asking.";
 
 /// An input that a workflow declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,8 +115,11 @@ impl App {
     /// What a person who makes a workflow job agrees to besides its steps, as it is
     /// now. An agent of a step needs no rule that allows its commands, as every
     /// sub-agent. While YOLO or `--yes` is on, the runs of jobs do not check the
-    /// general permission rules, those that deny included; the deny rules under
-    /// `agent.<name>` hold, and with `--yes` also the lists of forbidden commands.
+    /// general permission rules, those that deny included.
+    ///
+    /// The texts for YOLO and `--yes` leave out what still holds: the deny rules
+    /// under `agent.<name>` in the config, and with `--yes` also the lists of
+    /// forbidden commands. They may promise less than is checked, never more.
     #[must_use]
     pub fn unattended(&self) -> &'static str {
         if codemason_config::yolo::is_enabled() {
