@@ -10,8 +10,8 @@ dropping `memories_fts`), T-05, T-06, T-11 and T-14 have landed in
 `crates/codemason-storage/src/storage.rs` (each marked `SQLITE T-NN` in the code).
 T-04 and T-08 have landed in `crates/codemason-codeindex`, T-07 in `crates/codemason-storage`
 (opt-in) and T-12 in `SourceVault` and `ContentCache`. T-10 is dropped: its index is used.
-T-02, T-09 and T-13 were re-checked at `d6d2e4ba` (2026-12-28): T-02 has landed in part, T-09 is open,
-and T-13 is settled, because its finding (P-10) was wrong. Each remediation item is a separate, independently verifiable task.
+T-02, T-09 and T-13 landed on 2026-12-29: T-02 without its part on reasoning, and T-13 mostly by
+itself, because its finding (P-10) was wrong. Each remediation item is a separate, independently verifiable task.
 
 ---
 
@@ -77,18 +77,18 @@ crate, no `tokio-rusqlite`, no ORM.
 
 ### 1.3 Schema ownership
 
-Three migration idioms coexist. Only `Storage` has a version-gated fast path.
+Three migration idioms coexist. `Storage` and `IndexStore` have a version-gated fast path.
 
 | Store | Entry point | Versioning |
 |---|---|---|
 | `Storage` | `Storage::migrate` (`storage.rs:807`) | `SCHEMA_VERSION = 2` row in `settings`; skips 34 DDL statements + 7 `pragma_table_info` probes when current |
 | `ActivityLog` | `ActivityLog::migrate` (`activity_log.rs:246`) | none; pure `CREATE ... IF NOT EXISTS` |
-| `IndexStore` | `IndexStore::init_schema` (`store.rs:155`) | `SCHEMA_VERSION = 4` row in `schema_version` (compared only to raise the row) |
+| `IndexStore` | `IndexStore::init_schema` (`store.rs:155`) | `SCHEMA_VERSION = 5` row in `schema_version`; skips the 27 DDL statements when current |
 | `SourceVault` | `SourceVault::migrate` (`source_vault.rs:405`) | none; `ALTER TABLE` with ignored error |
 | `ContentCache` | `ContentCache::init` (`cache.rs:258`) | none; `SELECT col LIMIT 0` probes then `ALTER` |
 
-`IndexStore::init_schema` compares its version row only after the DDL, to raise
-the number, so it re-runs all 27 DDL statements on every open. See [T-09](#t-09---remove-the-unread-schema-version-write-in-the-code-index).
+`IndexStore::init_schema` compared its version row only after the DDL, so it re-ran
+all of it on every open. See [T-09](#t-09---remove-the-unread-schema-version-write-in-the-code-index).
 
 ### 1.4 Pragmas - current state
 
@@ -100,7 +100,7 @@ the number, so it re-runs all 27 DDL statements on every open. See [T-09](#t-09-
 | `wal_autocheckpoint` | 500 pages | no | **no** | no | no |
 | `journal_size_limit` | 32 MiB | no | **no** | no | no |
 | `temp_store = MEMORY` | no | no | yes | no | no |
-| `foreign_keys = ON` | yes, by the bundled SQLite (T-13) | n/a | yes | n/a | n/a |
+| `foreign_keys = ON` | yes (T-13) | n/a | yes | n/a | n/a |
 | `cache_size` | default | default | default | default | default |
 | `mmap_size` | default | default | default | default | default |
 
@@ -507,16 +507,19 @@ instead (there is one such site today, `replace_fts_row` at
 
 #### T-02 - Bound and prune `messages.parts`
 
-**Status (2026-12-28):** landed in part.
+**Status (2026-12-29):** landed, except for part 1.
 
-- Part 1 (reasoning) is open. Reasoning is stored at full length: a message with
-  1 000 000 characters of it takes 1 000 032 in `parts`. It can no longer just be
-  dropped, as proposed below: a provider that declares `echo_reasoning` gets it back
-  with its signature, also after a restart, and a shortened text does not match the
-  signature. Only text without a signature could go.
-- Part 2 (tool output) is open. `create_message` has no cap. Tools limit what they
-  return themselves, such as `Bash` at about 30 000 characters and `Read` at 200 000,
-  and `history.rs` shortens a result to 12 000 characters only for the request.
+- Part 1 (reasoning) was not done. Reasoning is stored at full length, because a
+  provider that declares `echo_reasoning` gets it back with its signature, also after a
+  restart, and a shortened text does not match the signature.
+- Part 2 (tool output) has landed. `codemason_types::stored_output::parts_for_storage`
+  keeps at most 64 KiB of each text in the output or the error of a tool call: the
+  start and the end, with a note of how much is missing between them. That is more than
+  the 14 000 characters of a result that a request holds, and the request says the same
+  for a cut result as for a whole one. The exception is a JSON result above 64 KiB with
+  `gcf` on: it is sent as start and end later, even if its GCF form fitted before.
+  The reports of `wait_agents` and `list_agents` are never cut. A session
+  shows the cut result once it is read from the database again. Rows from before stay as they are.
 - Part 3 (retention) has landed in another form. `prune_messages_older_than` deletes
   by age when `storage.retention` is enabled, which it is not by default (section 3.1).
   There is no `prune_session_messages`: a compaction replaces the stored history of its
@@ -793,10 +796,11 @@ needs a production caller - see the note under T-07.4).
 
 #### T-09 - Remove the unread schema-version write in the code index
 
-**Status (2026-12-28):** open. The row is read, but only after the DDL and to raise the
-number, so the 27 statements still run on every open. All of them are `IF NOT EXISTS`,
-so this costs time and breaks nothing. The row must stay: `IndexStore::schema_version`
-returns it, and `test_graph_readonly.rs` checks it.
+**Status (2026-12-29):** landed with the fast path. `init_schema` sets the pragmas, reads
+the version and runs the statements only when it is not `SCHEMA_VERSION`. That is 5 now,
+so an index from before runs them once more. Each change of the statements needs a new
+version. `test_codeindex_schema_fastpath.rs` drops an index of the database to see
+whether they ran.
 
 **Size:** 30 minutes. **Depends on:** nothing.
 
@@ -907,15 +911,15 @@ reads only the entries it removes. Tests: `test_mf_cache.rs`.
 
 #### T-13 - Decide the `foreign_keys` question in `Storage`
 
-**Status (2026-12-28):** settled, choice A is in force. `rusqlite` is used with its
+**Status (2026-12-29):** landed, choice A is in force. `rusqlite` is used with its
 `bundled` SQLite, which `libsqlite3-sys` compiles with `SQLITE_DEFAULT_FOREIGN_KEYS=1`,
 so each connection enforces the keys without the pragma. A message for an unknown
 session is refused with `FOREIGN KEY constraint failed`. The keys to `sessions` have no
 `ON DELETE CASCADE`: `delete_session_rows` deletes the rows of a session itself, the
 session last. Those of `memory_tags` and `kg_relationships` cascade.
 
-This depends on the build: with the SQLite of the system the default is off. No test
-pins it, and `Storage::open` does not set the pragma.
+With the SQLite of the system the default is off, so `Storage` also sets the pragma
+itself since 2026-12-29, and `test_foreign_keys_enforced.rs` pins it.
 
 **Size:** 2 hours. **Depends on:** T-01 and T-03 (both change what cleanup is
 manual).

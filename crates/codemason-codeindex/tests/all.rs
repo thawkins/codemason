@@ -27,6 +27,8 @@ mod test_cmake_parser;
 mod test_cmake_parser_extra;
 #[path = "test_codeindex.rs"]
 mod test_codeindex;
+#[path = "test_codeindex_schema_fastpath.rs"]
+mod test_codeindex_schema_fastpath;
 #[path = "test_fts_diag.rs"]
 mod test_fts_diag;
 #[path = "test_go_parser.rs"]

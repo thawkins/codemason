@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- The database keeps at most 64 KB of each text in a tool result: the start and the end,
+  with a note of how much is missing. The model gets the same as before, and reports of
+  sub-agents stay whole. A longer result is cut in the transcript once its session is
+  read from the database again.
+- Opening a code index that is up to date no longer runs its 27 schema statements.
+
+### Tests
+
+- The foreign keys of the database are pinned by a test, and set by codemason itself
+  instead of only by the SQLite it is built with.
+
 ## [1.0.198] - 2026-12-28
 
 ### Added
