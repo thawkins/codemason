@@ -125,6 +125,9 @@ impl App {
 /// # Returns
 ///
 /// The text for the map.
+// `session_map` re-exports it for the Auto-fix handler, which `pub(super)` would not allow, and CI's
+// dead-code lint refuses the `pub` that `redundant_pub_crate` suggests.
+#[allow(clippy::redundant_pub_crate)]
 pub(crate) fn autofix_text(kind: &str, summary: &str) -> String {
     let text = match kind {
         CI_KEY | CONFLICT_KEY | REVIEW_KEY => kind_reason(kind),
