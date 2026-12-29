@@ -1,6 +1,7 @@
 //! `autofix_add` - open a pull request (GitHub) or merge request (GitLab)
 //! for the current branch, bind it to the session and turn Auto-fix on
-//! (spec SESSIONMENU).
+//! (spec SESSIONMENU), unless `vcs.autofix.default_on` is `false`: then a new
+//! request starts with Auto-fix off and `/autofix on` turns it on.
 //!
 //! The request merges the working tree's current branch into the branch it
 //! was derived from on the `origin` remote. Git does not record that, so
@@ -358,7 +359,9 @@ pub enum AddOutcome {
 }
 
 /// Opens or finds the current branch's request on `remote`, binds it to
-/// the top-level session of `ctx.session_id` and turns Auto-fix on.
+/// the top-level session of `ctx.session_id` and turns Auto-fix on, unless
+/// `vcs.autofix.default_on` is `false` (then a request already bound keeps its
+/// setting and any other one starts with Auto-fix off).
 ///
 /// # Arguments
 ///
@@ -424,10 +427,37 @@ pub async fn add_request(
     let info = match &outcome {
         AddOutcome::Opened { info, .. } | AddOutcome::Existing { info, .. } => info,
     };
-    storage
-        .bind_session_request_watched(&info.to_session_request(&ctx.session_id, remote))
-        .context("could not store the binding with Auto-fix on")?;
+    let request = info.to_session_request(&ctx.session_id, remote);
+    if autofix_default(ctx) {
+        storage.bind_session_request_watched(&request)
+    } else {
+        storage.bind_session_request(&request, false)
+    }
+    .context("could not store the binding")?;
     Ok(outcome)
+}
+
+/// Whether a new request starts with Auto-fix on (`vcs.autofix.default_on`).
+fn autofix_default(ctx: &ToolContext) -> bool {
+    ctx.config
+        .as_ref()
+        .is_none_or(|c| c.vcs.autofix.default_on())
+}
+
+/// Whether Auto-fix is on for the request the calling session is bound to. The
+/// request is already open when this is asked, so a failed read is logged and
+/// answered with the configured default rather than failing the call.
+fn autofix_is_on(ctx: &ToolContext, storage: &codemason_storage::Storage) -> bool {
+    let state = storage
+        .root_session_id(&ctx.session_id)
+        .and_then(|root| storage.session_autofix(&root));
+    match state {
+        Ok(state) => state.is_some_and(|s| s.enabled),
+        Err(e) => {
+            tracing::warn!(error = %e, "autofix_add: could not read the Auto-fix state");
+            autofix_default(ctx)
+        }
+    }
 }
 
 /// Refuses `branch` when it is `remote`'s default branch.
@@ -593,7 +623,8 @@ impl Tool for AutofixAddTool {
         "Open a pull request (GitHub) or merge request (GitLab) on the `origin` remote that \
          merges the current branch into the branch it was derived from, bind it to this \
          session and turn Auto-fix on, so the session is woken when CI fails, the branch \
-         conflicts or a reviewer comments. The base branch is the remote branch the current \
+         conflicts or a reviewer comments (when the user's settings turn Auto-fix off for new \
+         requests, it stays off and the report says so). The base branch is the remote branch the current \
          commit diverged from most recently (else the default branch), judged from the \
          remote branches as last fetched; pass 'base' to choose it. Only committed work is \
          in the request: uncommitted changes stay local and the report says so. Refused on \
@@ -649,17 +680,18 @@ impl Tool for AutofixAddTool {
             .source_for(&remote)
             .with_context(|| format!("no {} credentials for {}", remote.kind, remote.host))?;
         let outcome = add_request(ctx, &input, &remote, &source).await?;
-        Ok(render(remote.kind, &outcome))
+        Ok(render(remote.kind, &outcome, autofix_is_on(ctx, storage)))
     }
 }
 
 /// The tool output for `outcome` - the text the model and the CLI read.
+/// `autofix` says whether Auto-fix is on for the bound request.
 ///
 /// Public so the text can be pinned by a test: the lines about a push and
 /// about uncommitted changes are the only place the caller learns what did
 /// *not* reach the request (see `tests/test_autofix_add_tool.rs`).
 #[must_use]
-pub fn render(kind: RemoteKind, outcome: &AddOutcome) -> ToolOutput {
+pub fn render(kind: RemoteKind, outcome: &AddOutcome, autofix: bool) -> ToolOutput {
     let (info, verb, base, pushed, dirty) = match outcome {
         AddOutcome::Opened {
             info,
@@ -695,11 +727,17 @@ pub fn render(kind: RemoteKind, outcome: &AddOutcome) -> ToolOutput {
              committed may be missing from the request."
         }
     };
+    let autofix_note = if autofix {
+        "Auto-fix on: the session is woken when CI fails, the branch conflicts or a reviewer \
+         comments."
+    } else {
+        "Auto-fix off, as the user's settings ask for new requests; the user can turn it on \
+         with /autofix on."
+    };
     ToolOutput {
         content: format!(
-            "{verb} {label} \"{}\": `{}`{into}. {}\n\nBound to this session with Auto-fix \
-             on: the session is woken when CI fails, the branch conflicts or a reviewer \
-             comments.{push_note}{dirty_note}",
+            "{verb} {label} \"{}\": `{}`{into}. {}\n\nBound to this session with \
+             {autofix_note}{push_note}{dirty_note}",
             info.title, info.source_branch, info.web_url
         ),
         metadata: Some(json!({
@@ -712,7 +750,7 @@ pub fn render(kind: RemoteKind, outcome: &AddOutcome) -> ToolOutput {
             "base": base,
             "pushed": pushed,
             "uncommitted_changes": dirty,
-            "autofix": "on",
+            "autofix": if autofix { "on" } else { "off" },
         })),
     }
 }

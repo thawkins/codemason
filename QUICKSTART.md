@@ -1520,11 +1520,12 @@ with `gh pr create` / `glab mr create` in a shell command, is bound
 automatically **and watched from the start**: Auto-fix is on for the
 session's first binding, so CI failures and review comments come back to
 it without your asking. `/autofix off` turns it off and a later bind keeps
-it off; `vcs.autofix.default_on: false` makes every new binding start
-unwatched. To do it all in one step, ask the agent to use
+it off. To have new requests start with Auto-fix off, clear **Enable Autofix
+for PRs** in the **Agent > Setup > Reviews** dialog (it is saved as
+`vcs.autofix.default_on: false`); `/autofix on` still turns it on for a session. To do it all in one step, ask the agent to use
 `autofix_add`: it pushes the current branch, opens a PR/MR into the branch it
 was created from (or reuses the branch's open one), binds it and turns
-Auto-fix on. Only committed work reaches the request, so it says so when your
+Auto-fix on (unless you cleared that checkbox). Only committed work reaches the request, so it says so when your
 working tree has uncommitted changes, and it refuses to run on the remote's
 default branch - create a branch for the change first. The sidebar row's
 pull-request count turns green when bound (its
@@ -1624,7 +1625,8 @@ cannot turn reviews on or choose the model that reads its code.
 ```
 
 In the GUI, the Agent tab's **Setup** group carries **Reviews**: its dialog
-sets the provider/model reviews run on - **Choose model...** opens the
+holds **Enable Autofix for PRs** (whether new pull requests start with Auto-fix
+on; it does not affect reviews), and sets the provider/model reviews run on - **Choose model...** opens the
 provider and model pickers, and **Use main model** (or leaving it undefined)
 makes reviews use the main agent's model - and the **Auto-Review** switch, the
 same `vcs.review.enabled` setting `/review on` and `/review off` write.
@@ -1638,7 +1640,8 @@ directory (`reviews/<project>-<id>/pr-<n>-<commit>`), so it never sits in a
 session's worktree; a leftover one is listed by the Cleanup dialog as an orphan,
 and the one a live review still holds is left alone.
 
-With reviews on, a pull request Auto-fix watches is reviewed once, by itself,
+With reviews on, a pull request bound to a session is reviewed once, by itself,
+whether its Auto-fix is on or off,
 the first time the watcher sees it - open, from a branch of the same repository
 and with no review recorded yet. A pull request from a fork is reviewed only
 when you ask with `/review`, because the reviewing agent can run commands. A
