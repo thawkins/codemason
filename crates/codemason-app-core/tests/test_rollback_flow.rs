@@ -632,7 +632,7 @@ async fn test_rollback_asks_again_before_it_overwrites() {
 /// loop had ended.
 async fn edited_after_the_end() -> (App, tempfile::TempDir, std::path::PathBuf) {
     let mut app = make_scripted_app();
-    let (_dir_guard, target) = arm_capture(&app).await;
+    let (dir, target) = arm_capture(&app).await;
     let captures = app.session_processor.active_loop_captures.read().await;
     let snapshot = captures["sess-rollback"].snapshot.as_ref();
     let id = snapshot.expect("a snapshot").id.clone();
@@ -646,13 +646,13 @@ async fn edited_after_the_end() -> (App, tempfile::TempDir, std::path::PathBuf) 
         .expect("recorded");
     app.session.session_id = Some("sess-rollback".to_string());
     app.handle_event(change_summary("sess-rollback")).await;
-    (app, _dir_guard, target)
+    (app, dir, target)
 }
 
 /// The offer was open while the user went on working.
 #[tokio::test]
 async fn test_rollback_asks_when_files_changed_since_the_end() {
-    let (mut app, _dir, target) = edited_after_the_end().await;
+    let (mut app, _dir, target) = Box::pin(edited_after_the_end()).await;
 
     app.handle_key_event(key(KeyCode::Enter)).await;
     for _ in 0..1000 {
@@ -698,7 +698,7 @@ async fn comes_back(app: &mut App, tries: usize) -> bool {
 /// The user goes on before the files are compared.
 #[tokio::test]
 async fn test_rollback_does_not_ask_over_a_running_turn() {
-    let (mut app, _dir, _target) = edited_after_the_end().await;
+    let (mut app, _dir, _target) = Box::pin(edited_after_the_end()).await;
     app.handle_key_event(key(KeyCode::Enter)).await;
     app.session.is_processing = true;
     assert!(!comes_back(&mut app, 60).await, "a turn runs");
@@ -706,7 +706,7 @@ async fn test_rollback_does_not_ask_over_a_running_turn() {
     assert!(comes_back(&mut app, 1000).await, "it is over");
 
     // The loop went on: its next end makes the offer.
-    let (mut app, _dir, _target) = edited_after_the_end().await;
+    let (mut app, _dir, _target) = Box::pin(edited_after_the_end()).await;
     app.handle_key_event(key(KeyCode::Enter)).await;
     app.handle_event(Event::LoopResumed {
         session_id: "sess-rollback".to_string(),

@@ -695,7 +695,7 @@ async fn test_files_that_changed_while_the_offer_was_open() {
 async fn closed_while_it_wrote(
     kept: &std::path::Path,
     calls: usize,
-    meanwhile: impl Fn(&Rig),
+    meanwhile: impl Fn(&Rig) + Send + Sync,
 ) -> Rig {
     let db = kept.join("test.db");
     let storage = Arc::new(Storage::open(&db).expect("a database"));
