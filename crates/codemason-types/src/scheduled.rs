@@ -7,6 +7,8 @@
 //! (UTC) strings in SQLite and carried here as [`chrono::DateTime<Utc>`].
 //! Depends on `chrono`, `serde` and the schedule grammar of [`crate::schedule`].
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -204,15 +206,39 @@ impl ScheduledRun {
     }
 }
 
+/// The workflow a job runs and the values of its inputs, by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobWorkflow {
+    /// The name of the workflow.
+    pub name: String,
+    /// The value of each input that is given.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inputs: BTreeMap<String, String>,
+}
+
+/// What a job created in the app does. A type of its own, so that no reader can
+/// take the missing prompt of a workflow job for an empty one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobWork {
+    /// An agent is asked to do something.
+    Agent {
+        /// The agent that runs it.
+        agent: String,
+        /// What the agent is asked to do.
+        prompt: String,
+    },
+    /// A workflow runs.
+    Workflow(JobWorkflow),
+}
+
 /// A job created in the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppJob {
     /// The job's id, unique over all folders.
     pub id: String,
-    /// The agent that runs it.
-    pub agent: String,
-    /// What the agent is asked to do.
-    pub prompt: String,
+    /// What it does.
+    pub work: JobWork,
     /// The folder of the project the job belongs to.
     pub directory: String,
     /// The schedule as typed.
@@ -254,11 +280,48 @@ impl AppJob {
         schedule: &str,
         now: DateTime<Utc>,
     ) -> Result<Self, ScheduleParseError> {
+        let work = JobWork::Agent { agent, prompt };
+        Self::with_work(id, work, directory, schedule, now)
+    }
+
+    /// [`Self::new`] for a job that runs `workflow`. It never has a session and
+    /// is not stateful.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ScheduleParseError`] if `schedule` cannot be read.
+    pub fn for_workflow(
+        id: String,
+        workflow: JobWorkflow,
+        directory: String,
+        schedule: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Self, ScheduleParseError> {
+        let work = JobWork::Workflow(workflow);
+        Self::with_work(id, work, directory, schedule, now)
+    }
+
+    /// The agent that runs it; `None` for a job that runs a workflow.
+    #[must_use]
+    pub fn agent(&self) -> Option<&str> {
+        match &self.work {
+            JobWork::Agent { agent, .. } => Some(agent),
+            JobWork::Workflow(_) => None,
+        }
+    }
+
+    /// The new job that does `work`.
+    fn with_work(
+        id: String,
+        work: JobWork,
+        directory: String,
+        schedule: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Self, ScheduleParseError> {
         let parsed = parse_schedule(schedule, now)?;
         Ok(Self {
             id,
-            agent,
-            prompt,
+            work,
             directory,
             schedule: schedule.to_string(),
             start_at: parsed.schedule.start_at,

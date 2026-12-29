@@ -299,6 +299,7 @@ pub fn definition(id: &str) -> ConfigJob {
         enabled: true,
         webhook_secret_env: None,
         directory: None,
+        workflow: None,
     }
 }
 

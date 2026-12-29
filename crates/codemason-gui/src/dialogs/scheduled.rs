@@ -451,9 +451,11 @@ impl Card {
     /// The card of `job`, for the project that `app` has open.
     fn new(job: ListedJob, app: &App) -> Self {
         let research_item = match &job.definition {
-            JobDefinition::App(row) if row.agent == RESEARCH_AGENT => {
-                parse_research_job_prompt(&row.prompt).map(|(name, _)| name)
-            }
+            JobDefinition::App(row) if row.agent() == Some(RESEARCH_AGENT) => job
+                .definition
+                .prompt()
+                .and_then(parse_research_job_prompt)
+                .map(|(name, _)| name),
             JobDefinition::App(_) | JobDefinition::Config(_) => None,
         };
         Self {
@@ -941,7 +943,12 @@ fn card_ui(
         // reads at the wall clock it will start at.
         let zone = zone_of(job, now);
         schedule_line(ui, palette, job, zone);
-        small(ui, format!("Agent: {}", agent(job)), quiet);
+        // A workflow is named by `agent` with its own word in front.
+        let runs = match job.definition.workflow() {
+            Some(_) => agent(job).into_owned(),
+            None => format!("Agent: {}", agent(job)),
+        };
+        small(ui, runs, quiet);
         if let Some(next) = next_run_summary(job, now, zone) {
             small(ui, format!("Next run: {next}"), quiet);
         }
@@ -959,7 +966,11 @@ fn card_ui(
         // the item it updates says more, and its report is one click away.
         let preview = match &card.research_item {
             Some(name) => format!("Updates research/{name}"),
-            None => prompt_summary(job.definition.prompt()),
+            None => job
+                .definition
+                .prompt()
+                .map(prompt_summary)
+                .unwrap_or_default(),
         };
         if !preview.is_empty() {
             let preview = RichText::new(preview).size(text_size::SMALL).italics();

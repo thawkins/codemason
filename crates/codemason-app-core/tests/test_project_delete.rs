@@ -206,7 +206,11 @@ async fn the_jobs_of_the_project_go_and_the_others_stay() {
     let gone = rig.folder("gone");
     rig.job("enabled", &gone, |_| {});
     rig.job("paused", &gone, |job| job.enabled = false);
-    rig.job("update", &gone, |job| job.agent = RESEARCH_AGENT.into());
+    rig.job("update", &gone, |job| {
+        if let codemason_types::JobWork::Agent { agent, .. } = &mut job.work {
+            *agent = RESEARCH_AGENT.into();
+        }
+    });
     rig.job("other", &rig.folder("kept"), |_| {});
     // Its folder starts with the same text.
     rig.job("neighbour", &rig.folder("gone2"), |_| {});

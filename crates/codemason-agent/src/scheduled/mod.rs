@@ -61,8 +61,10 @@ use crate::session::processor::SessionProcessor;
 use handler::{HandlerRun, JobHandler, RESEARCH_AGENT};
 use view_config::ViewConfig;
 
-pub use app_job::{AppJobError, NewAppJob, add_app_job, set_app_job_enabled};
-pub use job::{ConfigSource, Job, JobKind, service_config};
+pub use app_job::{
+    AppJobError, NewAppJob, NewAppWorkflow, add_app_job, add_app_workflow, set_app_job_enabled,
+};
+pub use job::{ConfigSource, Job, JobKind, Work, service_config};
 pub use listing::{
     JobDefinition, JobStart, ListedJob, NameError, WebhookSecret, find_job, run_state,
 };
@@ -217,9 +219,13 @@ impl StartedRun {
         payload: &str,
     ) -> Self {
         let job = Job::from_config(def, folder);
+        let prompt = match &job.work {
+            Work::Agent { prompt, .. } => job::render_prompt(prompt, payload),
+            Work::Workflow(_) => String::new(),
+        };
         Self {
             config: config.clone(),
-            prompt: job::render_prompt(&job.prompt, payload),
+            prompt,
             run: new_run(&job, trigger, def.backend_label().to_string()),
             job,
         }
@@ -243,7 +249,10 @@ impl StartedRun {
         let job = Job::from_app(job);
         Self {
             config,
-            prompt: job.prompt.clone(),
+            prompt: match &job.work {
+                Work::Agent { prompt, .. } => prompt.clone(),
+                Work::Workflow(_) => String::new(),
+            },
             run: new_run(&job, trigger, backend),
             job,
         }
@@ -386,7 +395,9 @@ impl JobEngine {
         let mut listed = Vec::new();
         for job in storage.list_readable_app_jobs()?.0 {
             // As in `of_handled_job`: this work is done on this computer.
-            let handled = job.agent == RESEARCH_AGENT || self.handler_for(&job.agent).is_some();
+            let handled = job
+                .agent()
+                .is_some_and(|agent| agent == RESEARCH_AGENT || self.handler_for(agent).is_some());
             let backend = if handled {
                 ExecutionBackendKind::Local.as_str().to_string()
             } else if let Some(setting) = app_run::project_setting(storage, &job)? {
@@ -461,7 +472,9 @@ impl JobEngine {
             };
             let next_due = timer
                 .filter(|timer| {
-                    !timer.done && def.trigger.schedule() == Some(timer.schedule.as_str())
+                    !timer.done
+                        && def.trigger.schedule() == Some(timer.schedule.as_str())
+                        && def.conflict().is_none()
                 })
                 .map(|timer| timer.next_due);
             let last_run = if repeated {
@@ -682,23 +695,25 @@ impl JobEngine {
             .storage_op(move |s| s.app_job(&job_id))
             .await?
             .ok_or_else(|| StartError::UnknownJob(id.to_string()))?;
-        let handler = self.handler_for(&job.agent);
-        if handler.is_none() && job.agent == RESEARCH_AGENT {
+        let Some(agent) = job.agent().map(str::to_string) else {
+            return Err(StartError::Refused(no_workflow_yet(id)));
+        };
+        let handler = self.handler_for(&agent);
+        if handler.is_none() && agent == RESEARCH_AGENT {
             return Err(StartError::Refused(format!(
                 "`{id}` is a research update, which this process cannot run"
             )));
         }
         let Some(handler) = handler else {
-            let (processor, agent) = (Arc::clone(&self.processor), job.agent.clone());
+            let (processor, wanted) = (Arc::clone(&self.processor), agent.clone());
             let folder = PathBuf::from(&job.directory);
             let known =
-                tokio::task::spawn_blocking(move || run::has_agent(&processor, &agent, &folder))
+                tokio::task::spawn_blocking(move || run::has_agent(&processor, &wanted, &folder))
                     .await
                     .context("could not look for the agent")?;
             if !known {
                 return Err(StartError::Refused(format!(
-                    "No agent named `{}` is available in this project.",
-                    job.agent
+                    "No agent named `{agent}` is available in this project."
                 )));
             }
             let backend = app_run::backend_label(&self.processor, &job).await?;
@@ -824,6 +839,12 @@ impl JobEngine {
         }
         let def = enabled_definition(&config, id)
             .ok_or_else(|| StartError::UnknownJob(id.to_string()))?;
+        if let Some(conflict) = def.conflict() {
+            return Err(StartError::Refused(never_runs(&def.id, &conflict)));
+        }
+        if def.workflow.is_some() {
+            return Err(StartError::Refused(no_workflow_yet(&def.id)));
+        }
         let started = StartedRun::of_config_job(&config, def, folder, trigger, payload);
         self.record_start(started).await
     }
@@ -891,6 +912,11 @@ impl JobEngine {
                     def.id
                 ));
                 continue;
+            }
+            if let Some(conflict) = def.conflict() {
+                self.warn_once(never_runs(&def.id, &conflict));
+            } else if def.workflow.is_some() {
+                self.warn_once(no_workflow_yet(&def.id));
             }
             let Some(text) = def.trigger.schedule() else {
                 continue;
@@ -969,9 +995,14 @@ impl JobEngine {
             }
             return Ok(());
         }
-        let handler = self.handler_for(&job.agent);
+        // It stays due, so an engine that can run it starts it.
+        let Some(agent) = job.agent() else {
+            self.warn_once(no_workflow_yet(&job.id));
+            return Ok(());
+        };
+        let handler = self.handler_for(agent);
         // Left to an engine that can run it.
-        if handler.is_none() && job.agent == RESEARCH_AGENT {
+        if handler.is_none() && agent == RESEARCH_AGENT {
             return Ok(());
         }
         let trigger = RunTrigger::Schedule;
@@ -1059,7 +1090,9 @@ impl JobEngine {
         }
         let due = timer.next_due;
         let next_due = parsed.schedule.advance_next_due(due, now);
-        let switched_on = config.is_enabled() && def.enabled;
+        // A job that cannot run is passed over as a switched-off one is, so that
+        // it does not start for an old time once its config is put right.
+        let switched_on = config.is_enabled() && def.enabled && def.workflow.is_none();
         let pass = if switched_on {
             // Switching a job on must not start it for a time it was off.
             let paused = self.paused.lock();
@@ -1164,6 +1197,16 @@ impl JobEngine {
         tokio::spawn(run::execute(Arc::clone(self), started, handled, None));
         run
     }
+}
+
+/// Why the config job `id`, with this [`ConfigJob::conflict`], is not started.
+fn never_runs(id: &str, conflict: &str) -> String {
+    format!("scheduled job `{id}` never runs: it {conflict}")
+}
+
+/// Why the workflow job `id` is not started.
+fn no_workflow_yet(id: &str) -> String {
+    format!("`{id}` runs a workflow, which this version cannot start")
 }
 
 /// What to tell about a job of the app that cannot be read.

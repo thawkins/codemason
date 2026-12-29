@@ -15,8 +15,8 @@
 
 use std::sync::Arc;
 
-use codemason_agent::scheduled::Job;
 use codemason_agent::scheduled::handler::{HandlerRun, JobHandler, RESEARCH_AGENT};
+use codemason_agent::scheduled::{Job, Work};
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_research::RunCancel;
 use codemason_research::run_claim::ItemRunClaim;
@@ -57,10 +57,14 @@ impl JobHandler for ResearchUpdates {
     }
 
     fn prepare(&self, job: &Job) -> Result<HandlerRun, String> {
-        let Some((name, notify_always)) = parse_research_job_prompt(&job.prompt) else {
+        let prompt = match &job.work {
+            Work::Agent { prompt, .. } => prompt,
+            Work::Workflow(_) => return Err("a workflow is not a research update".to_string()),
+        };
+        let Some((name, notify_always)) = parse_research_job_prompt(prompt) else {
             return Err(format!(
                 "`{}` is not a research schedule prompt (expected `/research update <name>`)",
-                job.prompt
+                prompt
             ));
         };
         let folder = job.directory.clone();

@@ -12,7 +12,7 @@
 
 use chrono::{DateTime, Utc};
 use codemason_agent::scheduled::{AppJobError, JobDefinition, ListedJob, WebhookSecret};
-use codemason_types::{AppJob, ScheduledRun};
+use codemason_types::{AppJob, JobWork, ScheduledRun};
 
 use super::App;
 use super::mdtable::table;
@@ -291,6 +291,7 @@ impl App {
                 error @ (AppJobError::BadId(_)
                 | AppJobError::NoAgent
                 | AppJobError::NoPrompt
+                | AppJobError::NoWorkflow
                 | AppJobError::Taken { .. }
                 | AppJobError::Unknown(_)
                 | AppJobError::TimePassed(_)),
@@ -348,17 +349,22 @@ fn field_table(fields: Vec<(&str, String)>) -> String {
 /// What `/scheduled add` tells of the new `job`.
 fn added_table(job: &AppJob) -> String {
     let zone = card_zone(job);
-    field_table(vec![
+    let (runs, prompt) = match &job.work {
+        JobWork::Agent { agent, prompt } => (("Agent", code(agent)), Some(prompt)),
+        JobWork::Workflow(workflow) => (("Workflow", code(&workflow.name)), None),
+    };
+    let mut fields = vec![
         ("ID", code(&job.id)),
-        ("Agent", code(&job.agent)),
+        runs,
         (
             "Schedule",
             format!("{} ({})", code(&job.schedule), schedule_summary(job, zone)),
         ),
         ("Session", session_summary(job).to_string()),
         ("Next due", display_instant(job.next_due, zone)),
-        ("Prompt", format!("\"{}\"", job.prompt)),
-    ])
+    ];
+    fields.extend(prompt.map(|prompt| ("Prompt", format!("\"{prompt}\""))));
+    field_table(fields)
 }
 
 /// The table of `/scheduled list`.
@@ -377,7 +383,10 @@ fn detail(job: &ListedJob, now: DateTime<Utc>) -> String {
     let mut fields = vec![
         ("ID", code(job.id())),
         ("Source", job.source().to_string()),
-        ("Agent", code(agent(job))),
+        match job.definition.workflow() {
+            Some(workflow) => ("Workflow", code(&workflow.name)),
+            None => ("Agent", code(&agent(job))),
+        },
         ("Starts", job.starts_on(zone)),
         ("State", job.state().to_string()),
         ("Next due", next_due(job, now, zone)),
@@ -405,13 +414,12 @@ fn detail(job: &ListedJob, now: DateTime<Utc>) -> String {
             }
         }
     }
-    let prompt = job.definition.prompt();
+    let told = format!("## Job `{}`\n\n{}", job.id(), field_table(fields));
+    let Some(prompt) = job.definition.prompt() else {
+        return told;
+    };
     let fence = fence_around(prompt);
-    format!(
-        "## Job `{}`\n\n{}\n**Prompt:**\n\n{fence}\n{prompt}\n{fence}",
-        job.id(),
-        field_table(fields)
-    )
+    format!("{told}\n**Prompt:**\n\n{fence}\n{prompt}\n{fence}")
 }
 
 /// The fence of a code block that `text` cannot end early: longer than every

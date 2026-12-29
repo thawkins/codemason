@@ -1668,7 +1668,10 @@ fn test_research_list_schedule_form_creates_a_schedule() {
         .expect("read")
         .expect("the form stored a schedule");
     assert_eq!(row.schedule, "every 7d");
-    assert_eq!(row.prompt, "/research update topic-a --notify-always");
+    assert_eq!(
+        agent_and_prompt(&row).1,
+        "/research update topic-a --notify-always"
+    );
     open_list(&mut harness);
     harness
         .get_by_label(&format!("{MORE_LABEL} topic-a"))
@@ -4003,5 +4006,13 @@ fn test_tab_reaches_every_source_of_the_table_tab() {
         harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
         harness.run();
         assert!(harness.get_by_label(label).is_focused(), "back to {label}");
+    }
+}
+
+/// The agent and prompt of the stored agent job `job`.
+fn agent_and_prompt(job: &codemason_types::AppJob) -> (&str, &str) {
+    match &job.work {
+        codemason_types::JobWork::Agent { agent, prompt } => (agent, prompt),
+        codemason_types::JobWork::Workflow(_) => panic!("a workflow job"),
     }
 }

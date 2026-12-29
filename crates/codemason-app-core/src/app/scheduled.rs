@@ -51,6 +51,7 @@ fn refusal(error: &AppJobError, failed: &str) -> String {
         AppJobError::BadId(_)
         | AppJobError::NoAgent
         | AppJobError::NoPrompt
+        | AppJobError::NoWorkflow
         | AppJobError::BadSchedule { .. }
         | AppJobError::Taken { .. }
         | AppJobError::Unknown(_)
@@ -229,7 +230,7 @@ impl App {
             format!(
                 "scheduled add: job {} agent={} schedule={} session={}",
                 job.id,
-                job.agent,
+                job.agent().unwrap_or_default(),
                 job.schedule,
                 if reset_session { "restart" } else { "continue" }
             ),
@@ -448,6 +449,6 @@ impl App {
             .session_processor
             .storage_op(move |s| s.app_job(&id))
             .await;
-        matches!(job, Ok(Some(job)) if job.agent == RESEARCH_AGENT)
+        matches!(job, Ok(Some(job)) if job.agent() == Some(RESEARCH_AGENT))
     }
 }

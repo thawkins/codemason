@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use codemason_config::{Config, ConfigJob, DispatchTarget, ScheduledConfig};
 use codemason_types::schedule::Schedule;
-use codemason_types::{AppJob, JobSource};
+use codemason_types::{AppJob, JobSource, JobWork, JobWorkflow};
 
 /// Where an engine reads the jobs of the user config from.
 #[derive(Debug, Clone)]
@@ -29,16 +29,29 @@ pub fn service_config(config: &Config) -> ScheduledConfig {
     }
 }
 
+/// What a run of a [`Job`] does.
+#[derive(Debug, Clone)]
+pub enum Work {
+    /// An agent is asked to do something.
+    Agent {
+        /// The agent to run; `None` for the default agent of the folder's
+        /// config.
+        agent: Option<String>,
+        /// What the agent is asked to do. For a config job it is a template
+        /// that may contain `{{payload}}`.
+        prompt: String,
+    },
+    /// A workflow runs.
+    Workflow(JobWorkflow),
+}
+
 /// One job, ready to run.
 #[derive(Debug, Clone)]
 pub struct Job {
     /// The id, unique within its source.
     pub id: String,
-    /// The agent to run; `None` for the default agent of the folder's config.
-    pub agent: Option<String>,
-    /// What the agent is asked to do. For a config job it is a template that
-    /// may contain `{{payload}}`.
-    pub prompt: String,
+    /// What a run of it does.
+    pub work: Work,
     /// The folder the job runs in: canonical, or as given when it does not
     /// exist or is not an absolute path.
     pub directory: PathBuf,
@@ -84,8 +97,13 @@ impl Job {
     pub fn from_app(job: &AppJob) -> Self {
         Self {
             id: job.id.clone(),
-            agent: Some(job.agent.clone()),
-            prompt: job.prompt.clone(),
+            work: match &job.work {
+                JobWork::Agent { agent, prompt } => Work::Agent {
+                    agent: Some(agent.clone()),
+                    prompt: prompt.clone(),
+                },
+                JobWork::Workflow(workflow) => Work::Workflow(workflow.clone()),
+            },
             directory: PathBuf::from(&job.directory),
             kind: JobKind::App {
                 reset_session: job.reset_session,
@@ -104,8 +122,13 @@ impl Job {
             .map_or_else(|| folder.to_path_buf(), expand_home);
         Self {
             id: def.id.clone(),
-            agent: def.agent.clone(),
-            prompt: def.prompt.clone(),
+            work: match &def.workflow {
+                None => Work::Agent {
+                    agent: def.agent.clone(),
+                    prompt: def.prompt.clone(),
+                },
+                Some(workflow) => Work::Workflow(workflow.clone()),
+            },
             directory: canonical(directory),
             kind: JobKind::Config {
                 backend: def.backend_label().to_string(),

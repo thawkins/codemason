@@ -12,13 +12,13 @@ use std::sync::Arc;
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use codemason_agent::scheduled::handler::{HandlerRun, JobHandler, RESEARCH_AGENT};
 use codemason_agent::scheduled::{
-    ConfigSource, Job, ListedJob, NameError, NewAppJob, StartError, WebhookSecret, add_app_job,
-    find_job, run_state, set_app_job_enabled,
+    ConfigSource, Job, ListedJob, NameError, NewAppJob, NewAppWorkflow, StartError, WebhookSecret,
+    add_app_job, add_app_workflow, find_job, run_state, set_app_job_enabled,
 };
 use codemason_agent::storage::Storage;
 use codemason_config::{Config, ConfigJob, DispatchTarget, JobTrigger, ScheduledConfig};
 use codemason_storage::RunOwner;
-use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
+use codemason_types::{JobSource, JobWorkflow, RunOutcome, RunTrigger, ScheduledRun};
 
 use scheduled_fixture::{Process, Script, config_with, definition, process, wait_until};
 
@@ -76,6 +76,19 @@ impl World {
             reset_session: true,
         };
         add_app_job(&self.storage, &new, Utc::now()).expect("add the job");
+    }
+
+    fn add_workflow(&self, id: &str, schedule: &str) {
+        let new = NewAppWorkflow {
+            id,
+            schedule,
+            folder: self.a.path(),
+            workflow: JobWorkflow {
+                name: "nightly".to_string(),
+                inputs: std::collections::BTreeMap::new(),
+            },
+        };
+        add_app_workflow(&self.storage, &new, Utc::now()).expect("add the job");
     }
 
     fn pause(&self, id: &str) {
@@ -1075,4 +1088,113 @@ async fn a_config_id_in_another_letter_case_keeps_its_history() {
     let started = run.expect("the run").started_at;
     assert_eq!(job(&jobs, "nightly").last_run, Some(started));
     assert_eq!(job(&jobs, "tides").last_run, None);
+}
+
+/// A config job `id` that runs the workflow `nightly`.
+fn runs_workflow(id: &str) -> ConfigJob {
+    ConfigJob {
+        prompt: String::new(),
+        workflow: Some(JobWorkflow {
+            name: "nightly".to_string(),
+            inputs: std::collections::BTreeMap::new(),
+        }),
+        ..definition(id)
+    }
+}
+
+#[tokio::test]
+async fn lists_say_why_a_conflicting_job_never_runs() {
+    let world = World::new();
+    let conflicting = ConfigJob {
+        agent: Some("general".to_string()),
+        trigger: JobTrigger::Schedule {
+            schedule: "every 1h".to_string(),
+        },
+        ..runs_workflow("both")
+    };
+    let conflict = conflicting.conflict().expect("a conflict");
+    let process = world.process(vec![conflicting, scheduled("nightly", "every 1d")]);
+    process.engine.tick(Utc::now()).await;
+
+    let jobs = world.list(&process);
+
+    let warns = |name: &str| {
+        job(&jobs, name)
+            .warnings()
+            .iter()
+            .any(|w| w.contains(&conflict))
+    };
+    assert!(warns("both"));
+    assert!(!warns("nightly"));
+    assert_eq!(job(&jobs, "both").upcoming(), None, "it never runs");
+}
+
+#[tokio::test]
+async fn an_older_version_cannot_run_it() {
+    let world = World::new();
+    world.add_workflow("tides", "every 1h");
+
+    let guard = world.storage.conn_lock_for_test().expect("lock");
+    let (agent, prompt): (String, String) = guard
+        .query_row("SELECT agent, prompt FROM scheduled_jobs", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("the row");
+    drop(guard);
+
+    // All that an older version reads.
+    assert_eq!((&*agent, &*prompt), ("workflow:nightly", ""));
+    let folder = world.a.path();
+    assert!(!codemason_agent::agent::agent_exists(
+        &agent,
+        &Config::default(),
+        folder
+    ));
+}
+
+#[tokio::test]
+async fn a_workflow_job_is_refused_at_every_start() {
+    let world = World::new();
+    world.add_workflow("tides", "every 1h");
+    let timed = ConfigJob {
+        trigger: JobTrigger::Schedule {
+            schedule: "every 1h".to_string(),
+        },
+        ..runs_workflow("timed")
+    };
+    let both = ConfigJob {
+        backend: Some("local".to_string()),
+        ..runs_workflow("both")
+    };
+    let conflict = both.conflict().expect("a conflict");
+    let process = world.process(vec![runs_workflow("hook"), timed, both]);
+    let engine = &process.engine;
+    let folder = world.b.path();
+
+    for name in ["app:tides", "config:hook", "config:timed", "config:both"] {
+        let refused = engine.run_by_name(name, folder).await;
+        assert!(
+            matches!(&refused, Err(StartError::Refused(why)) if why.contains("workflow")),
+            "{name}: {refused:?}"
+        );
+    }
+    for id in ["hook", "both"] {
+        let refused = engine.run_webhook(id, folder, "{}").await;
+        assert!(
+            matches!(&refused, Err(StartError::Refused(why)) if why.contains("workflow")),
+            "{id}: {refused:?}"
+        );
+    }
+    let said = engine.run_by_name("config:both", folder).await;
+    let said = said.expect_err("refused").to_string();
+    assert!(said.contains(&conflict), "{said}");
+
+    let start = Utc::now();
+    for hour in [0, 2, 4] {
+        engine.tick(start + TimeDelta::hours(hour)).await;
+    }
+
+    let runs = world.storage.list_recent_runs(None, 10).expect("runs");
+    assert!(runs.is_empty(), "{runs:?}");
+    assert_eq!(world.script.requests(), Vec::<String>::new());
 }

@@ -18,6 +18,8 @@
 //!         "id": "on-issue",        // unique id (also the webhook URL segment)
 //!         "agent": "general",      // agent to run
 //!         "prompt": "Triage issue {{payload}}",
+//!         // or, in place of "agent", "prompt" and "backend":
+//!         // "workflow": { "name": "triage-issue", "inputs": { "issue": "x" } },
 //!         "trigger": { "kind": "webhook" },        // or { "kind": "schedule", "schedule": "every 2m" }
 //!         "webhook_secret_env": "ON_ISSUE_WEBHOOK_SECRET", // required to accept webhooks
 //!         "backend": "local",      // where the agent's commands run; default local
@@ -45,6 +47,7 @@
 
 use std::path::PathBuf;
 
+use codemason_types::JobWorkflow;
 use serde::{Deserialize, Serialize};
 
 /// The `scheduled` block (FR-013, FR-014, FR-018, FR-033).
@@ -127,6 +130,11 @@ pub struct ConfigJob {
     /// prompt.
     #[serde(default)]
     pub prompt: String,
+    /// The workflow the job runs, in place of `agent` and `prompt`. A job that
+    /// sets it together with `agent`, `prompt` or `backend` never runs (see
+    /// [`ConfigJob::conflict`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<JobWorkflow>,
     /// How the run is triggered.
     pub trigger: JobTrigger,
     /// The execution backend of the run's agent (FR-033): a kind or the id of
@@ -163,6 +171,20 @@ impl ConfigJob {
     #[must_use]
     pub fn display_name(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.id)
+    }
+
+    /// Why the job never runs, when it sets `workflow` together with a field
+    /// that only a job of an agent has; `None` for any other job.
+    #[must_use]
+    pub fn conflict(&self) -> Option<String> {
+        self.workflow.as_ref()?;
+        let other = [
+            ("agent", self.agent.is_some()),
+            ("prompt", !self.prompt.is_empty()),
+            ("backend", self.backend.is_some()),
+        ];
+        let (field, _) = other.into_iter().find(|(_, set)| *set)?;
+        Some(format!("sets `workflow` together with `{field}`"))
     }
 
     /// The execution backend of the run's agent (`backend`, or `"local"` when

@@ -116,8 +116,8 @@ async fn test_scheduled_add_with_named_id_every_repeat() {
         .app_job("nightly")
         .expect("query")
         .expect("job should exist");
-    assert_eq!(row.agent, "general");
-    assert_eq!(row.prompt, "Run tests");
+    assert_eq!(agent_and_prompt(&row).0, "general");
+    assert_eq!(agent_and_prompt(&row).1, "Run tests");
 }
 
 #[tokio::test]
@@ -559,9 +559,9 @@ async fn test_scheduled_add_keep_session_flag_keeps_the_history() {
     );
     // The flag is an option, not a position: the name, the agent and the
     // schedule are still read from the words around it, and it is not the name.
-    assert_eq!(row.agent, "general");
+    assert_eq!(agent_and_prompt(&row).0, "general");
     assert_eq!(row.schedule, "every 1h");
-    assert_eq!(row.prompt, "Summarise");
+    assert_eq!(agent_and_prompt(&row).1, "Summarise");
     let out = last_text(&app);
     assert!(
         out.contains("continues its session each run"),
@@ -591,4 +591,12 @@ async fn test_scheduled_add_keep_session_flag_is_read_between_the_positions() {
         .expect("job should exist");
     assert!(!row.reset_session, "the flag was read wherever it sat");
     assert_eq!(row.schedule, "every 1h");
+}
+
+/// The agent and prompt of the stored agent job `job`.
+fn agent_and_prompt(job: &codemason_types::AppJob) -> (&str, &str) {
+    match &job.work {
+        codemason_types::JobWork::Agent { agent, prompt } => (agent, prompt),
+        codemason_types::JobWork::Workflow(_) => panic!("a workflow job"),
+    }
 }

@@ -8,6 +8,8 @@
 //! Depends on `codemason-agent` (the jobs as listed), `codemason-types` (runs)
 //! and [`crate::scheduled_panel`] (the words for times).
 
+use std::borrow::Cow;
+
 use chrono::{DateTime, FixedOffset, Utc};
 use codemason_agent::scheduled::{JobDefinition, ListedJob, run_state};
 use codemason_types::ScheduledRun;
@@ -77,13 +79,17 @@ pub fn zone_of(job: &ListedJob, now: DateTime<Utc>) -> FixedOffset {
     local_zone(job.next_due.unwrap_or(now))
 }
 
-/// The agent of `job`; `default` when a job of the config names none.
+/// The agent of `job`, or `default` when a job of the config names none; for a
+/// job that runs a workflow, `Workflow: <name>`.
 #[must_use]
-pub fn agent(job: &ListedJob) -> &str {
-    match &job.definition {
-        JobDefinition::App(job) => &job.agent,
-        JobDefinition::Config(job) => job.agent.as_deref().unwrap_or("default"),
+pub fn agent(job: &ListedJob) -> Cow<'_, str> {
+    if let Some(workflow) = job.definition.workflow() {
+        return Cow::Owned(format!("Workflow: {}", workflow.name));
     }
+    Cow::Borrowed(match &job.definition {
+        JobDefinition::App(job) => job.agent().unwrap_or_default(),
+        JobDefinition::Config(job) => job.agent.as_deref().unwrap_or("default"),
+    })
 }
 
 /// When `job` runs next, or `-` when no schedule will start it.

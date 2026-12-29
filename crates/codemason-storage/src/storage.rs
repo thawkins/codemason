@@ -168,7 +168,14 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// would never create them, and then no session could be deleted or forked.
 /// `tests/test_schema_version_fast_path.rs` holds a version-31 database to the
 /// repair, and a version-30 one to both.
-pub const SCHEMA_VERSION: u32 = 32;
+///
+/// Version 33 adds what a job that runs a workflow needs: the columns
+/// `scheduled_jobs.workflow` and `workflow_inputs`, `scheduled_runs.workflow`,
+/// `workflow_run_id` and `announced`, and `workflow_runs.from_job`. A
+/// version-32 database takes the fast path and would never get them, and then no
+/// job could be read. `tests/test_scheduled_migration.rs` holds a version-32
+/// database to the repair.
+pub const SCHEMA_VERSION: u32 = 33;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -1179,7 +1186,8 @@ const SCHEMA_DDL: &str = "
              active_ms INTEGER NOT NULL DEFAULT 0,
              agent_starts INTEGER NOT NULL DEFAULT 0,
              started_ms INTEGER NOT NULL,
-             ended_ms INTEGER
+             ended_ms INTEGER,
+             from_job INTEGER NOT NULL DEFAULT 0
              );
 
              -- One row per attempt of a step. `finish_order` is the order
@@ -1217,7 +1225,9 @@ const SCHEMA_DDL: &str = "
              reset_session INTEGER NOT NULL,
              next_due TEXT NOT NULL,
              last_fired TEXT,
-             created_at TEXT NOT NULL
+             created_at TEXT NOT NULL,
+             workflow TEXT,
+             workflow_inputs TEXT
              );
 
              -- Scheduled jobs: when each job is next due. `directory` is empty
@@ -1249,7 +1259,10 @@ const SCHEMA_DDL: &str = "
              detail TEXT,
              owner TEXT NOT NULL,
              heartbeat_ms INTEGER NOT NULL,
-             suspended INTEGER NOT NULL DEFAULT 0
+             suspended INTEGER NOT NULL DEFAULT 0,
+             workflow TEXT,
+             workflow_run_id TEXT,
+             announced TEXT NOT NULL DEFAULT '[]'
              );
 
              CREATE INDEX IF NOT EXISTS idx_scheduled_runs_job
@@ -1588,6 +1601,29 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
              PRIMARY KEY (session_id, kind)
          );",
     )?;
+    Ok(())
+}
+
+/// Adds the columns of jobs that run a workflow (version 33).
+fn add_workflow_job_columns(tx: &Connection) -> Result<()> {
+    for (table, col, ty) in [
+        ("scheduled_jobs", "workflow", "TEXT"),
+        ("scheduled_jobs", "workflow_inputs", "TEXT"),
+        ("scheduled_runs", "workflow", "TEXT"),
+        ("scheduled_runs", "workflow_run_id", "TEXT"),
+        ("scheduled_runs", "announced", "TEXT NOT NULL DEFAULT '[]'"),
+        ("workflow_runs", "from_job", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        let has_col: bool = tx
+            .prepare_cached(&format!(
+                "SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{col}'"
+            ))?
+            .query_row([], |r| r.get::<_, i64>(0))?
+            > 0;
+        if !has_col {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty};"))?;
+        }
+    }
     Ok(())
 }
 
@@ -2386,6 +2422,7 @@ impl Storage {
         add_memory_columns(&tx)?;
         migrate_pr_reviews(&tx)?;
         add_pr_review_owner(&tx)?;
+        add_workflow_job_columns(&tx)?;
         record_schema_version(&tx)?;
         // After `record_schema_version`, which gives the message index the
         // shape that deleting a session relies on.

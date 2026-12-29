@@ -28,7 +28,7 @@ use futures::FutureExt;
 
 use super::backend::{SessionBackendGuard, backend_descriptor, stored_label};
 use super::notify::notify;
-use super::{FinishedRun, Job, JobEngine, JobKind, Prepared, StartedRun, app_run};
+use super::{FinishedRun, Job, JobEngine, JobKind, Prepared, StartedRun, Work, app_run};
 use crate::agent::resolve_agent_with_customs_and_model;
 use crate::session::processor::SessionProcessor;
 use crate::task::{
@@ -162,7 +162,11 @@ async fn work(
     }
     let processor = &engine.processor;
     let config = processor.load_config_for(folder);
-    let agent = job.agent.as_deref().unwrap_or(&config.default_agent);
+    let agent = match &job.work {
+        Work::Agent { agent, .. } => agent.as_deref().unwrap_or(&config.default_agent),
+        // Refused at every start, so no run of one is recorded.
+        Work::Workflow(_) => return Ending::Failed("the job runs a workflow".to_string()),
+    };
     let is_acp = is_acp_agent(processor, &config, agent, folder);
     // Resolving an unknown name would silently give a blank agent.
     if !crate::agent::agent_exists(agent, &config, folder) && !is_acp {
@@ -236,7 +240,9 @@ async fn work(
         }
     }
     let prompt = match &job.kind {
-        JobKind::App { stateful: true, .. } => app_run::prompt_with_notes(job).await,
+        JobKind::App { stateful: true, .. } => {
+            app_run::prompt_with_notes(job, &started.prompt).await
+        }
         JobKind::App {
             stateful: false, ..
         }

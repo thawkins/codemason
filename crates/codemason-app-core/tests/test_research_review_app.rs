@@ -11,7 +11,7 @@ use codemason_agent::event::Event;
 use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
 use codemason_agent::provider::{ModelInfo, Provider};
 use codemason_agent::scheduled::handler::{JobHandler, RESEARCH_AGENT};
-use codemason_agent::scheduled::{Job, JobKind};
+use codemason_agent::scheduled::{Job, JobKind, Work};
 use codemason_agent::tool::{Tool, ToolContext, ToolOutput};
 use codemason_app_core::app::App;
 use codemason_app_core::app::research_job::ResearchUpdates;
@@ -637,8 +637,10 @@ async fn test_a_job_update_publishes_an_alert_of_its_folder() {
     std::fs::write(item.join("RESEARCH-2026-12-01.md"), report).expect("report");
     let job = Job {
         id: "research-models".to_string(),
-        agent: Some(RESEARCH_AGENT.to_string()),
-        prompt: "/research update models --notify-always".to_string(),
+        work: Work::Agent {
+            agent: Some(RESEARCH_AGENT.to_string()),
+            prompt: "/research update models --notify-always".to_string(),
+        },
         directory: dir.path().to_path_buf(),
         kind: JobKind::App {
             reset_session: true,
@@ -708,8 +710,10 @@ async fn test_a_dropped_job_update_leaves_its_item_as_it_was() {
     std::fs::write(root.join("models/RESEARCH-2026-12-01.md"), report).expect("report");
     let job = Job {
         id: "research-models".to_string(),
-        agent: Some(RESEARCH_AGENT.to_string()),
-        prompt: "/research update models --notify-always".to_string(),
+        work: Work::Agent {
+            agent: Some(RESEARCH_AGENT.to_string()),
+            prompt: "/research update models --notify-always".to_string(),
+        },
         directory: dir.path().to_path_buf(),
         kind: JobKind::App {
             reset_session: true,

@@ -12,7 +12,7 @@
 use chrono::{DateTime, FixedOffset, Utc};
 use codemason_config::{ConfigJob, ExecutionBackendKind, JobTrigger};
 use codemason_types::schedule::{Schedule, parse_schedule};
-use codemason_types::{AppJob, JobSource, ScheduledRun};
+use codemason_types::{AppJob, JobSource, JobWork, JobWorkflow, ScheduledRun};
 
 /// The path segment that the routes of single runs take, so that no config job
 /// with this id can be reached there.
@@ -46,12 +46,27 @@ impl JobDefinition {
         }
     }
 
-    /// What its agent is asked to do.
+    /// What its agent is asked to do; `None` for a job that runs a workflow.
     #[must_use]
-    pub fn prompt(&self) -> &str {
+    pub fn prompt(&self) -> Option<&str> {
         match self {
-            Self::App(job) => &job.prompt,
-            Self::Config(job) => &job.prompt,
+            Self::App(job) => match &job.work {
+                JobWork::Agent { prompt, .. } => Some(prompt),
+                JobWork::Workflow(_) => None,
+            },
+            Self::Config(job) => job.workflow.is_none().then_some(job.prompt.as_str()),
+        }
+    }
+
+    /// The workflow it runs, if it runs one.
+    #[must_use]
+    pub fn workflow(&self) -> Option<&JobWorkflow> {
+        match self {
+            Self::App(job) => match &job.work {
+                JobWork::Agent { .. } => None,
+                JobWork::Workflow(workflow) => Some(workflow),
+            },
+            Self::Config(job) => job.workflow.as_ref(),
         }
     }
 
@@ -257,6 +272,11 @@ impl ListedJob {
         if self.repeated {
             let warning = "an earlier job has the same id: only that one runs";
             warnings.push(warning.to_string());
+        }
+        if let JobDefinition::Config(job) = &self.definition
+            && let Some(conflict) = job.conflict()
+        {
+            warnings.push(format!("it never runs: it {conflict}"));
         }
         if self.source() == JobSource::Config && self.id() == RUNS_SEGMENT {
             warnings.push(format!(

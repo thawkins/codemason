@@ -181,7 +181,11 @@ fn a_job_is_added_trimmed_in_its_canonical_folder() {
 
     assert_eq!(world.job("report"), job);
     assert_eq!(
-        (&*job.agent, &*job.schedule, &*job.prompt),
+        (
+            agent_and_prompt(&job).0,
+            &*job.schedule,
+            agent_and_prompt(&job).1
+        ),
         ("general", "every 1h", "do it")
     );
     assert_eq!(job.directory, stored(world.a.path()));
@@ -1100,5 +1104,13 @@ async fn a_run_that_was_taken_over_saves_nothing() {
         assert_eq!(world.runs("watch"), after_takeover);
         assert!(!world.a.path().join("loop-state").exists());
         assert!(read_inbox(world.a.path()).expect("inbox").is_empty());
+    }
+}
+
+/// The agent and prompt of the stored agent job `job`.
+fn agent_and_prompt(job: &codemason_types::AppJob) -> (&str, &str) {
+    match &job.work {
+        codemason_types::JobWork::Agent { agent, prompt } => (agent, prompt),
+        codemason_types::JobWork::Workflow(_) => panic!("a workflow job"),
     }
 }

@@ -397,9 +397,13 @@ fn test_scheduled_dialog_create_form_adds_a_run() {
     let runs = stored(&harness);
     assert_eq!(runs.len(), 1, "the run is stored");
     assert_eq!(runs[0].id, "nightly");
-    assert_eq!(runs[0].agent, "general", "the default agent is used");
+    assert_eq!(
+        agent_and_prompt(&runs[0]).0,
+        "general",
+        "the default agent is used"
+    );
     assert_eq!(runs[0].schedule, "every 30m");
-    assert_eq!(runs[0].prompt, "Run the tests");
+    assert_eq!(agent_and_prompt(&runs[0]).1, "Run the tests");
     // Back on the list, with the new card drawn from storage.
     harness.get_by_label("nightly");
 }
@@ -1393,4 +1397,12 @@ fn a_damaged_job_is_told_over_the_other_cards() {
 
     assert_eq!(buttons(&harness, HISTORY), 1, "the other card is there");
     assert!(shows(&harness, "`broken` cannot be read"));
+}
+
+/// The agent and prompt of the stored agent job `job`.
+fn agent_and_prompt(job: &codemason_types::AppJob) -> (&str, &str) {
+    match &job.work {
+        codemason_types::JobWork::Agent { agent, prompt } => (agent, prompt),
+        codemason_types::JobWork::Workflow(_) => panic!("a workflow job"),
+    }
 }

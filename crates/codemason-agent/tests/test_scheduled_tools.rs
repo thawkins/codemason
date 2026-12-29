@@ -122,8 +122,8 @@ async fn test_scheduled_add_creates_job() {
         .app_job("nightly")
         .expect("query")
         .expect("job should exist");
-    assert_eq!(row.agent, "general");
-    assert_eq!(row.prompt, "Run tests");
+    assert_eq!(agent_and_prompt(&row).0, "general");
+    assert_eq!(agent_and_prompt(&row).1, "Run tests");
     assert!(row.enabled, "new jobs should be enabled by default");
 }
 
@@ -592,4 +592,43 @@ async fn the_list_tells_of_a_damaged_job() {
 
     assert!(text.contains("| `tides` |"), "{text}");
     assert!(text.contains("`broken` cannot be read"), "{text}");
+}
+
+#[tokio::test]
+async fn scheduled_list_names_the_workflow_of_a_job() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
+    let folder = crate::test_temp_dir().expect("tempdir");
+    let new = codemason_agent::scheduled::NewAppWorkflow {
+        id: "tides",
+        schedule: "every 1h",
+        folder: folder.path(),
+        workflow: codemason_types::JobWorkflow {
+            name: "nightly".to_string(),
+            inputs: std::collections::BTreeMap::new(),
+        },
+    };
+    codemason_agent::scheduled::add_app_workflow(&storage, &new, chrono::Utc::now())
+        .expect("add the job");
+
+    let out = ScheduledListTool
+        .execute(json!({}), &ctx)
+        .await
+        .expect("list");
+
+    assert!(out.content.contains("Workflow: nightly"), "{}", out.content);
+    assert!(!out.content.contains("workflow:nightly"), "{}", out.content);
+    assert!(
+        !out.content.contains("\"\""),
+        "no empty prompt: {}",
+        out.content
+    );
+}
+
+/// The agent and prompt of the stored agent job `job`.
+fn agent_and_prompt(job: &codemason_types::AppJob) -> (&str, &str) {
+    match &job.work {
+        codemason_types::JobWork::Agent { agent, prompt } => (agent, prompt),
+        codemason_types::JobWork::Workflow(_) => panic!("a workflow job"),
+    }
 }

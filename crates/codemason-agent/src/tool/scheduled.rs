@@ -20,6 +20,7 @@
 
 use anyhow::{Context, Result};
 use chrono::Utc;
+use codemason_types::JobWork;
 use codemason_types::tool_args::no_parameters_schema;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -155,10 +156,7 @@ impl Tool for ScheduledAddTool {
         })?;
 
         let next_due = job.next_due.to_rfc3339();
-        // FR-008: no byte-offset slicing; `truncate_bytes` steps back to a char
-        // boundary so a multi-byte codepoint in the prompt cannot panic, and
-        // leaves the prompt unchanged when it already fits (no stray ellipsis).
-        let prompt_preview = codemason_types::strutil::truncate_bytes(&job.prompt, 80);
+        let (agent, prompt) = shown_work(&job.work, 80);
 
         let content = format!(
             "[ok] Scheduled job created.\n\n\
@@ -168,16 +166,16 @@ impl Tool for ScheduledAddTool {
              | Schedule | `{}` |\n\
              | Session | {} |\n\
              | Next due | {next_due} |\n\
-             | Prompt | \"{prompt_preview}\" |",
+             | Prompt | {prompt} |",
             job.id,
-            job.agent,
+            agent,
             job.schedule,
             session_behaviour(reset_session),
         );
 
         let metadata = json!({
             "id": job.id,
-            "agent": job.agent,
+            "agent": agent,
             "schedule": job.schedule,
             "reset_session": reset_session,
             "next_due": next_due,
@@ -187,6 +185,20 @@ impl Tool for ScheduledAddTool {
             content,
             metadata: Some(metadata),
         })
+    }
+}
+
+/// The agent and prompt cells of `work`, the prompt cut to `len` bytes. A
+/// workflow job shows its workflow and has no prompt.
+fn shown_work(work: &JobWork, len: usize) -> (String, String) {
+    match work {
+        JobWork::Agent { agent, prompt } => {
+            // FR-008: `truncate_bytes` steps back to a char boundary, so a
+            // multi-byte codepoint in the prompt cannot panic.
+            let preview = codemason_types::strutil::truncate_bytes(prompt, len);
+            (agent.clone(), format!("\"{preview}\""))
+        }
+        JobWork::Workflow(workflow) => (format!("Workflow: {}", workflow.name), "-".to_string()),
     }
 }
 
@@ -313,18 +325,17 @@ impl Tool for ScheduledListTool {
         ];
 
         for row in &rows {
-            // FR-008: char-boundary-safe truncation, no byte-offset slicing.
-            let prompt_preview = codemason_types::strutil::truncate_bytes(&row.prompt, 40);
+            let (agent, prompt) = shown_work(&row.work, 40);
             let enabled_str = if row.enabled { "[ok]" } else { "[x]" };
             lines.push(format!(
-                "| `{}` | `{}` | `{}` | {} | {} | {} | \"{}\" |",
+                "| `{}` | `{}` | `{}` | {} | {} | {} | {} |",
                 row.id,
-                row.agent,
+                agent,
                 row.schedule,
                 enabled_str,
                 session_behaviour(row.reset_session),
                 row.next_due.to_rfc3339(),
-                prompt_preview,
+                prompt,
             ));
         }
         for job in &damaged {

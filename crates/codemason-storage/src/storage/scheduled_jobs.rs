@@ -5,11 +5,12 @@
 //! module), and a due time is claimed the same way. Depends on `rusqlite`,
 //! `chrono` and the connections of [`Storage`].
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use codemason_types::{AppJob, JobSource, ScheduledRun};
+use codemason_types::{AppJob, JobSource, JobWork, JobWorkflow, ScheduledRun};
+use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use super::Storage;
@@ -18,7 +19,8 @@ use super::scheduled::{ClaimOutcome, RunOwner, record_claimed_run, required_time
 
 /// Column list for [`job_from_row`].
 const JOB_COLUMNS: &str = "id, agent, prompt, directory, schedule, start_at, session_id, \
-     enabled, stateful, reset_session, next_due, last_fired, created_at";
+     enabled, stateful, reset_session, next_due, last_fired, created_at, workflow, \
+     workflow_inputs";
 
 /// A request to start the run of one due time of an app job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,17 +50,28 @@ impl Storage {
     ///
     /// Returns an error if the write fails.
     pub fn insert_app_job(&self, job: &AppJob) -> Result<bool> {
+        // A workflow job also gets an agent that does not exist, so that a
+        // version that knows no `workflow` column fails it.
+        let (agent, prompt, workflow, inputs) = match &job.work {
+            JobWork::Agent { agent, prompt } => (agent.clone(), prompt.as_str(), None, None),
+            JobWork::Workflow(workflow) => (
+                format!("workflow:{}", workflow.name),
+                "",
+                Some(workflow.name.as_str()),
+                Some(serde_json::to_string(&workflow.inputs)?),
+            ),
+        };
         let conn = lock_conn!(self)?;
         let changed = conn.execute(
             &format!(
                 "INSERT INTO scheduled_jobs ({JOB_COLUMNS}) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
                  ON CONFLICT(id) DO NOTHING"
             ),
             params![
                 job.id,
-                job.agent,
-                job.prompt,
+                agent,
+                prompt,
                 job.directory,
                 job.schedule,
                 job.start_at.map(|at| at.to_rfc3339()),
@@ -69,6 +82,8 @@ impl Storage {
                 job.next_due.to_rfc3339(),
                 job.last_fired.map(|at| at.to_rfc3339()),
                 job.created_at.to_rfc3339(),
+                workflow,
+                inputs,
             ],
         )?;
         Ok(changed > 0)
@@ -443,12 +458,32 @@ fn running_job_on(
         .optional()?)
 }
 
+/// What the job of `row` does. The `workflow` column decides, not the agent.
+fn work_from_row(row: &Row<'_>) -> rusqlite::Result<JobWork> {
+    let Some(name) = row.get::<_, Option<String>>("workflow")? else {
+        return Ok(JobWork::Agent {
+            agent: row.get("agent")?,
+            prompt: row.get("prompt")?,
+        });
+    };
+    let inputs = match row.get::<_, Option<String>>("workflow_inputs")? {
+        Some(text) => serde_json::from_str(&text).map_err(|e| {
+            let column = row
+                .as_ref()
+                .column_index("workflow_inputs")
+                .unwrap_or_default();
+            rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(e))
+        })?,
+        None => BTreeMap::new(),
+    };
+    Ok(JobWork::Workflow(JobWorkflow { name, inputs }))
+}
+
 /// Maps a row selected as [`JOB_COLUMNS`].
 fn job_from_row(row: &Row<'_>) -> rusqlite::Result<AppJob> {
     Ok(AppJob {
         id: row.get("id")?,
-        agent: row.get("agent")?,
-        prompt: row.get("prompt")?,
+        work: work_from_row(row)?,
         directory: row.get("directory")?,
         schedule: row.get("schedule")?,
         start_at: time_column(row, "start_at")?,

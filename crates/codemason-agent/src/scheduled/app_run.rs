@@ -156,16 +156,16 @@ pub(super) async fn reset_session(
     Ok(true)
 }
 
-/// The prompt of `job` with the notes of its last run. Notes that cannot be
+/// The `prompt` of `job` with the notes of its last run. Notes that cannot be
 /// read are logged and left out.
-pub(super) async fn prompt_with_notes(job: &Job) -> String {
+pub(super) async fn prompt_with_notes(job: &Job, prompt: &str) -> String {
     let (folder, id) = (job.directory.clone(), job.id.clone());
     let loaded = blocking(move || LoopState::load(&folder, &id)).await;
     let state = loaded.unwrap_or_else(|e| {
         tracing::warn!(job = %job.id, error = %e, "scheduled run: starting without its loop state");
         LoopState::default()
     });
-    inject_state_into_prompt(&job.prompt, &state)
+    inject_state_into_prompt(prompt, &state)
 }
 
 /// Saves the loop state and the inbox entries that `reply` contains in the
