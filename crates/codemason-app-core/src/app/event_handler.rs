@@ -436,6 +436,8 @@ impl App {
             {
                 self.on_research_alert(message);
             }
+            // The run of a job belongs to no session.
+            Event::JobApprovalWaiting { .. } => self.read_job_approvals(),
             // An extraction's progress and table belong to a research item.
             Event::AgentNotice { ref message, .. }
                 if message.starts_with(crate::app::research_extract::RESEARCH_EXTRACT_PREFIX) =>

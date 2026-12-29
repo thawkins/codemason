@@ -4059,6 +4059,9 @@ pub struct App {
     /// The last change alert a scheduled research update raised, until the
     /// user dismisses it or opens its change summary.
     pub research_alert: Option<crate::app::research_schedule::ResearchAlert>,
+    /// The approvals that wait in workflow runs of jobs. Boxed for the same reason
+    /// as `research_ask`.
+    pub(super) job_notices: Box<crate::app::job_notice::JobNotices>,
     /// The Ask thread of the research item open in the viewer. Boxed so the
     /// thread does not grow every `App` future past clippy's large-future
     /// limit.

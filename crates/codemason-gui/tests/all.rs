@@ -30,6 +30,9 @@ pub mod screenshots;
 #[path = "test_screenshots_delete_project.rs"]
 mod test_screenshots_delete_project;
 #[cfg(feature = "screenshots")]
+#[path = "test_screenshots_job_notice.rs"]
+mod test_screenshots_job_notice;
+#[cfg(feature = "screenshots")]
 #[path = "test_screenshots_readme.rs"]
 mod test_screenshots_readme;
 #[cfg(feature = "screenshots")]
@@ -177,6 +180,8 @@ mod test_gpu_report_throttle;
 mod test_housekeeping;
 #[path = "test_image_load.rs"]
 mod test_image_load;
+#[path = "test_job_notice_gui.rs"]
+mod test_job_notice_gui;
 #[path = "test_keys.rs"]
 mod test_keys;
 #[path = "test_launch.rs"]

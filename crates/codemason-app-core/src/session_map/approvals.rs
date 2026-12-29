@@ -45,7 +45,7 @@ fn instant_of(unix_ms: i64) -> Instant {
 
 impl App {
     /// Reads which workflow runs wait for an approval. A read that fails keeps the
-    /// last ones.
+    /// last ones. The notices about jobs follow in the background.
     pub(crate) fn read_waiting_runs(&mut self) {
         let rows = match self.storage.waiting_workflow_runs() {
             Ok(rows) => rows,
@@ -54,6 +54,10 @@ impl App {
                 return;
             }
         };
+        // An idle window sleeps on: when no run waits, none of a job does.
+        if !rows.is_empty() || self.job_notice().is_some() {
+            self.read_job_approvals();
+        }
         let before = std::mem::take(&mut self.session_map.waiting_runs);
         let runs = rows.into_iter().map(|row| {
             let known = before.iter().find(|run| run.row == row);

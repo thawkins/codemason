@@ -105,6 +105,7 @@ pub use self::session_registry::SessionRegistry;
 pub use self::session_view::{Attention, SessionView};
 pub use self::sessions::title_from_prompt;
 pub mod check_it;
+pub mod job_notice;
 pub mod merge_it;
 pub mod research_ask;
 pub mod research_collection;

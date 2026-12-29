@@ -118,6 +118,7 @@ impl App {
     /// folder of the session in which it is typed.
     pub(in crate::app) fn workflow_service(&self) -> WorkflowService {
         WorkflowService::new(Arc::clone(&self.session_processor), self.workflow_folder())
+            .with_job_runs_of_any_folder()
     }
 
     fn workflow_list(&self) -> Reply {

@@ -182,6 +182,7 @@ impl App {
             status: crate::status_text::READY.to_string(),
             status_set_at: None,
             research_alert: None,
+            job_notices: Default::default(),
             research_ask: Default::default(),
             research_extract: Default::default(),
             research_documents: Default::default(),

@@ -11,7 +11,7 @@ use codemason_gui::material::elevation_shadow;
 use codemason_gui::material::feedback::{
     CIRCULAR_SIZE, STACKED_TRACK_HEIGHT, SWATCH_SIZE, TRACK_HEIGHT, card_tooltip,
     circular_progress, circular_progress_sized, linear_progress, slider, snackbar,
-    stacked_progress, swatch,
+    snackbar_with_actions, stacked_progress, swatch,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -144,6 +144,37 @@ fn test_material_feedback_snackbar_reports_its_action() {
     harness.get_by_label("Undo").click();
     harness.run();
     assert!(*harness.state());
+}
+
+#[test]
+fn test_material_feedback_snackbar_with_actions_wraps_and_says_which_was_pressed() {
+    let palette = support_material::palette();
+    let size = egui::vec2(400.0, 300.0);
+    let text = format!("Saved in /{}", "folder".repeat(30));
+    let shown = text.clone();
+    let mut harness = support_material::builder().with_size(size).build_ui_state(
+        move |ui, pressed: &mut Vec<usize>| {
+            let id = egui::Id::unique("test_snackbar");
+            let actions = ["Open", "Dismiss"];
+            let bar =
+                snackbar_with_actions(ui.ctx(), &palette, id, "Saved", &shown, 200.0, &actions);
+            pressed.extend(bar.iter().position(egui::Response::clicked));
+        },
+        Vec::new(),
+    );
+    let bar = harness.get_by_role_and_label(Role::Status, "Saved").rect();
+    assert!(bar.left() >= 0.0 && bar.right() <= size.x, "{bar}");
+    assert!((bar.bottom() - 200.0).abs() < 0.5, "{bar}");
+    let line = harness.get_by_label(&text).rect();
+    assert!(bar.contains_rect(line), "{line} in {bar}");
+    for name in ["Dismiss", "Open"] {
+        let button = harness.get_by_role_and_label(Role::Button, name);
+        assert!(bar.contains_rect(button.rect()), "{name}");
+        assert!(button.rect().top() >= line.bottom(), "{name}");
+        button.click();
+        harness.run();
+    }
+    assert_eq!(*harness.state(), [1, 0]);
 }
 
 #[test]

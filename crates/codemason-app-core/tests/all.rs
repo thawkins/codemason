@@ -343,6 +343,8 @@ mod test_input_queue_slash;
 mod test_input_transition_spool;
 #[path = "test_input_unicode.rs"]
 mod test_input_unicode;
+#[path = "test_job_notice.rs"]
+mod test_job_notice;
 #[path = "test_late_results.rs"]
 mod test_late_results;
 #[path = "test_layout_extra.rs"]
