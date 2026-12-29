@@ -17,7 +17,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use chrono::Utc;
 use codemason_agent::scheduled::{
-    ConfigSource, FinishedRun, JobEngine, StartError, damaged_job_warning,
+    ConfigSource, FinishedRun, JobEngine, StartError, damaged_job_warning, run_state,
 };
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_app_core::app::quit::MCP_SHUTDOWN_TIMEOUT;
@@ -26,8 +26,9 @@ use codemason_app_core::scheduled_tables::{
     JOB_COLUMNS, LOG_SHOWN, RUN_COLUMNS, empty_log, job_cells, run_cells,
 };
 use codemason_config::ScheduledConfig;
-use codemason_types::RunOutcome;
 use codemason_types::sanitize_terminal::sanitize_terminal;
+use codemason_types::strutil::short_prefix;
+use codemason_types::{RunOutcome, RunStanding, ScheduledRun};
 
 use crate::cli::CliExit;
 use crate::cli_out::{cliprint, cliprint_err, cliprintln, cliprintln_err};
@@ -36,7 +37,7 @@ const EMPTY_LIST: &str = "No scheduled jobs. Add one in the app with `/scheduled
                           webhooks or notifications are set up in the config.";
 
 const USAGE: &str = "\
-cdmn scheduled - jobs that run an agent on a schedule
+cdmn scheduled - jobs that run an agent or a workflow on a schedule
 
 Usage:
   cdmn scheduled list        Show all jobs, of the app and of the config
@@ -47,8 +48,9 @@ Usage:
 When a job of the app and one of the config have the same id, name them
 app:<id> and config:<id>.
 
-`run` exits with 0 on success, 1 when the run failed or could not start, and 2
-when the id is missing, unknown or shared.
+`run` exits with 0 on success, 1 when the run failed or could not start, 2 when
+the id is missing, unknown or shared, and 3 when its workflow waits for an
+approval. It then prints the command that answers it.
 
 Add and change jobs in the app, with /scheduled. Jobs with webhooks or
 notifications are set up in the `scheduled` block of the config.
@@ -64,7 +66,8 @@ notifications are set up in the `scheduled` block of the config.
 ///
 /// Returns a [`CliExit`], after telling why on stderr: 2 for a malformed
 /// command and for a name that does not lead to one job, 1 for a run that did
-/// not succeed or could not start. Returns a storage error when the jobs or
+/// not succeed or could not start, 3 for a workflow that waits for an approval.
+/// Returns a storage error when the jobs or
 /// their runs cannot be read.
 pub async fn run_cli(
     args: &[String],
@@ -91,7 +94,7 @@ pub async fn run_cli(
         "run" => {
             // As the app and `cdmn serve` do, or research updates are refused.
             engine.register(Arc::new(ResearchUpdates::new(Arc::clone(&processor))));
-            let done = run(&engine, name, &working_dir).await;
+            let done = run(&engine, &processor, name, &working_dir).await;
             // The MCP servers of this process would outlive it.
             if tokio::time::timeout(MCP_SHUTDOWN_TIMEOUT, processor.shutdown_mcp())
                 .await
@@ -150,12 +153,25 @@ async fn log(engine: &Arc<JobEngine>, name: Option<&str>) -> Result<()> {
 }
 
 /// Runs the job `name` to its end and prints its reply, or on stderr why it did
-/// not succeed.
-async fn run(engine: &Arc<JobEngine>, name: &str, folder: &Path) -> Result<(), CliExit> {
+/// not succeed. When its workflow waits for an approval, prints how to answer.
+async fn run(
+    engine: &Arc<JobEngine>,
+    processor: &SessionProcessor,
+    name: &str,
+    folder: &Path,
+) -> Result<(), CliExit> {
     let finished = engine
         .run_by_name_to_end(name, folder)
         .await
         .map_err(|refused| tell("run", refused))?;
+    if finished.run.standing == Some(RunStanding::Waiting) {
+        let told = waiting(
+            &finished.run,
+            &waiting_steps(processor, &finished.run).await,
+        );
+        cliprint!("{}", sanitize_terminal(&told));
+        return Err(CliExit::waiting());
+    }
     match answer(finished, name) {
         Ok(text) => {
             cliprintln!("{}", sanitize_terminal(&text));
@@ -166,6 +182,47 @@ async fn run(engine: &Arc<JobEngine>, name: &str, folder: &Path) -> Result<(), C
             Err(CliExit::failure())
         }
     }
+}
+
+/// The steps of the workflow run of `run` that wait for an approval.
+async fn waiting_steps(processor: &SessionProcessor, run: &ScheduledRun) -> Vec<String> {
+    let approvals = processor
+        .storage_op(|storage| storage.waiting_job_approvals())
+        .await;
+    let approvals = approvals.unwrap_or_else(|e| {
+        // The run is what counts; its status names the steps too.
+        tracing::warn!(error = %e, "the waiting approvals could not be read");
+        Vec::new()
+    });
+    let of_run = approvals
+        .into_iter()
+        .filter(|approval| Some(&approval.workflow_run) == run.workflow_run_id.as_ref());
+    of_run.map(|approval| approval.step.step).collect()
+}
+
+/// What to print for `run`, in which the approvals `steps` wait. Without their
+/// texts, which can quote what an agent wrote.
+fn waiting(run: &ScheduledRun, steps: &[String]) -> String {
+    let id = short_prefix(run.workflow_run_id.as_deref().unwrap_or_default(), 8);
+    let mut text = format!(
+        "Job `{}`, workflow `{}`, run {id}: {}.\nTo approve, in {}:\n",
+        run.job_id,
+        run.workflow.as_deref().unwrap_or_default(),
+        run_state(run),
+        run.directory
+    );
+    let approve = format!("  cdmn workflow approve {id}");
+    match steps {
+        // Only several need to be told apart.
+        [] | [_] => text.push_str(&format!("{approve}\n")),
+        steps => {
+            for step in steps {
+                text.push_str(&format!("{approve} {step}\n"));
+            }
+        }
+    }
+    text.push_str("To reject, type `reject` in place of `approve`.\n");
+    text
 }
 
 /// What to print for a run of the job `name`: when it succeeded its reply, or

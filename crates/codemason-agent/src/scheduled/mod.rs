@@ -78,6 +78,7 @@ pub use job::{ConfigSource, Job, JobKind, Work, service_config};
 pub use listing::{
     JobDefinition, JobStart, ListedJob, NameError, WebhookSecret, find_job, run_state,
 };
+pub use workflow_run::load_job_workflow;
 
 /// A due time passes without a run once an engine that has the job switched off
 /// has seen it overdue in this many ticks, and for at least [`PAUSED_GRACE`].
@@ -121,6 +122,16 @@ impl Default for EngineTiming {
             workflow: workflow::Timing::default(),
         }
     }
+}
+
+/// Which config of a folder tells the backend of a job there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum FolderConfig {
+    /// What the agent of a job uses, which can depend on how the process was
+    /// launched.
+    OfProcess,
+    /// The folder's own, which a workflow uses.
+    Own,
 }
 
 /// Why a job was not started.
@@ -209,7 +220,7 @@ pub struct JobEngine {
     published: Mutex<HashSet<(String, String, u32)>>,
     /// The backends that [`Self::read_jobs`] looked up in the configs of
     /// folders, and when.
-    folder_backends: Mutex<HashMap<String, (Instant, String)>>,
+    folder_backends: Mutex<HashMap<(String, FolderConfig), (Instant, String)>>,
     /// The config for [`Self::view_config`].
     view_config: ViewConfig,
     /// The handlers, by the agent name of the jobs they run.
@@ -436,10 +447,12 @@ impl JobEngine {
                 .is_some_and(|agent| agent == RESEARCH_AGENT || self.handler_for(agent).is_some());
             let backend = if handled {
                 ExecutionBackendKind::Local.as_str().to_string()
+            } else if matches!(job.work, JobWork::Workflow(_)) {
+                self.workflow_backend(storage, &job.directory)?
             } else if let Some(setting) = app_run::project_setting(storage, &job)? {
                 setting
             } else {
-                self.folder_backend(&job.directory)
+                self.folder_backend(&job.directory, FolderConfig::OfProcess)
             };
             let source = JobSource::App;
             let last_run = storage.last_scheduled_start(source, &job.id)?;
@@ -460,29 +473,38 @@ impl JobEngine {
         Ok(listed)
     }
 
-    /// The label of the backend that the config of `folder` sets, as looked up
+    /// The label that a run of a workflow in `folder` would be recorded with
+    /// now, as `workflow_run::backend_label` finds it.
+    fn workflow_backend(&self, storage: &Storage, folder: &str) -> anyhow::Result<String> {
+        let setting = storage.new_session_backend(folder)?;
+        Ok(setting.unwrap_or_else(|| self.folder_backend(folder, FolderConfig::Own)))
+    }
+
+    /// The label of the backend that `config` of `folder` sets, as looked up
     /// in the last [`EngineTiming::folder_backend`]. A view may ask every
     /// second, and a config that cannot be read is read, and logged, each time.
-    fn folder_backend(&self, folder: &str) -> String {
+    fn folder_backend(&self, folder: &str, config: FolderConfig) -> String {
+        let key = (folder.to_string(), config);
         {
             let mut known = self.folder_backends.lock();
             known.retain(|_, (read_at, _)| read_at.elapsed() < self.timing.folder_backend);
-            if let Some((_, backend)) = known.get(folder) {
+            if let Some((_, backend)) = known.get(&key) {
                 return backend.clone();
             }
         }
         // Not locked meanwhile: this reads files.
         let directory = Path::new(folder);
-        let config = if SessionProcessor::has_launch_config(directory) {
-            self.read_launch_config()
-        } else {
-            self.processor.load_config_for(directory)
+        let backend = match config {
+            FolderConfig::Own => workflow_run::own_backend(directory),
+            FolderConfig::OfProcess if SessionProcessor::has_launch_config(directory) => {
+                app_run::general_backend(&self.read_launch_config())
+            }
+            FolderConfig::OfProcess => {
+                app_run::general_backend(&self.processor.load_config_for(directory))
+            }
         };
-        let backend = app_run::general_backend(&config);
         let entry = (Instant::now(), backend.clone());
-        self.folder_backends
-            .lock()
-            .insert(folder.to_string(), entry);
+        self.folder_backends.lock().insert(key, entry);
         backend
     }
 
@@ -525,6 +547,11 @@ impl JobEngine {
             } else {
                 storage.holding_run(job.source(), &job.id, &directory, owner)?
             };
+            let backend = if def.workflow.is_some() {
+                self.workflow_backend(storage, &directory)?
+            } else {
+                def.backend_label().to_string()
+            };
             listed.push(ListedJob {
                 directory,
                 next_due,
@@ -533,7 +560,7 @@ impl JobEngine {
                 running: hold.is_some(),
                 waiting: hold == Some(Hold::Waiting),
                 repeated,
-                backend: def.backend_label().to_string(),
+                backend,
                 webhook_secret: WebhookSecret::of(&def),
                 definition: JobDefinition::Config(def),
             });

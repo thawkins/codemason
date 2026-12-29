@@ -28,7 +28,9 @@ use futures::FutureExt;
 use super::run::{conclude, lost, until_stored, unusable_folder, wait_for_mcp};
 use super::{FinishedRun, JobEngine, StartedRun, Work, app_run};
 use crate::session::processor::SessionProcessor;
-use crate::workflow::{RunEnd, RunHandle, WorkflowError, WorkflowService, load_workflow};
+use crate::workflow::{
+    LoadedWorkflow, RunEnd, RunHandle, WorkflowError, WorkflowService, load_workflow,
+};
 
 /// Puts the `payload` of a webhook, marked as data, in place of `{{payload}}` in
 /// the input values of a config job. What was put in is never read again, here
@@ -53,11 +55,26 @@ pub(super) async fn backend_label(
     processor
         .storage_op(move |s| {
             let setting = s.new_session_backend(&folder.display().to_string())?;
-            Ok(setting.unwrap_or_else(|| {
-                app_run::general_backend(&Config::load_own(&folder).unwrap_or_default())
-            }))
+            Ok(setting.unwrap_or_else(|| own_backend(&folder)))
         })
         .await
+}
+
+/// The label of the backend that the folder's own config sets.
+pub(super) fn own_backend(folder: &Path) -> String {
+    app_run::general_backend(&Config::load_own(folder).unwrap_or_default())
+}
+
+/// Loads and checks the workflow `name` as a job in `folder` runs it: with the
+/// agents of the folder's own config. [`WorkflowService::load`] would look for
+/// them in the config of the process. Reads files, so async callers go through
+/// `spawn_blocking`.
+///
+/// # Errors
+///
+/// Returns why the config of `folder` or the workflow cannot be used.
+pub fn load_job_workflow(name: &str, folder: &Path) -> Result<LoadedWorkflow, WorkflowError> {
+    load_workflow(name, folder, &Config::load_own(folder)?)
 }
 
 /// How a recorded run got to its workflow run.
@@ -128,19 +145,18 @@ async fn begin(engine: &JobEngine, started: &StartedRun) -> Beginning {
         return Beginning::Lost;
     }
     // Read only now, and not when the run was recorded: the file as it is at the
-    // start counts. Not with `WorkflowService::load`, which looks for the agents
-    // in the config of the process.
+    // start counts.
     let (name, folder) = (workflow.name.clone(), job.directory.clone());
-    let loaded = tokio::task::spawn_blocking(move || {
-        let config = Config::load_own(&folder)?;
-        anyhow::Ok(load_workflow(&name, &folder, &config)?)
-    })
-    .await
-    .context("the workflow could not be loaded")
-    .and_then(|loaded| loaded);
+    let loaded = tokio::task::spawn_blocking(move || load_job_workflow(&name, &folder))
+        .await
+        .context("the workflow could not be loaded");
     let loaded = match loaded {
-        Ok(loaded) => loaded,
-        Err(e) => return Beginning::Failed(format!("{e:#}")),
+        Ok(Ok(loaded)) => loaded,
+        // The whole chain, which the text of this variant leaves out.
+        Ok(Err(WorkflowError::Internal(e))) | Err(e) => {
+            return Beginning::Failed(format!("{e:#}"));
+        }
+        Ok(Err(e)) => return Beginning::Failed(e.to_string()),
     };
     let service = WorkflowService::new(Arc::clone(&engine.processor), job.directory.clone())
         .with_timing(engine.timing.workflow);

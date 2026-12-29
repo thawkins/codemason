@@ -1125,7 +1125,7 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     },
     SlashCommandDef {
         trigger: "scheduled",
-        description: "Scheduled jobs: /scheduled [list] | add <name> <agent> <schedule> \"<prompt>\" | remove|enable|disable|detail|run <id> | log [id] | help",
+        description: "Scheduled jobs: /scheduled [list] | add <name> <agent> <schedule> \"<prompt>\" | add --workflow <workflow> <name> <schedule> [input=value ...] | remove|enable|disable|detail|run <id> | log [id] | help",
     },
     SlashCommandDef {
         trigger: "compact",
@@ -4394,6 +4394,8 @@ pub struct App {
     /// The workflow editor, kept current by the housekeeping pass. Boxed for
     /// the same reason.
     pub workflow_editor: Box<super::workflow_editor::WorkflowEditor>,
+    /// The workflows that a new scheduled job could run. Boxed for the same reason.
+    pub(super) workflow_choices: Box<super::scheduled_workflow::WorkflowChoices>,
     /// Which of the two the Workflow tab shows.
     pub workflow_side: crate::workflow_pane::WorkflowSide,
     /// The workflows that are not in the three fields above, and which one is.

@@ -8,8 +8,6 @@
 //! Depends on `codemason-agent` (the jobs as listed), `codemason-types` (runs)
 //! and [`crate::scheduled_panel`] (the words for times).
 
-use std::borrow::Cow;
-
 use chrono::{DateTime, FixedOffset, Utc};
 use codemason_agent::scheduled::{JobDefinition, ListedJob, run_state};
 use codemason_types::ScheduledRun;
@@ -42,7 +40,7 @@ pub fn job_cells(job: &ListedJob, now: DateTime<Utc>) -> [String; 8] {
     [
         job.id().to_string(),
         job.source().to_string(),
-        agent(job).to_string(),
+        work(job),
         job.starts_on(zone),
         job.state().to_string(),
         next_due(job, now, zone),
@@ -61,8 +59,19 @@ pub fn run_cells(run: &ScheduledRun) -> [String; 7] {
         run.trigger.as_str().to_string(),
         run_state(run).to_string(),
         run.backend.clone(),
-        run.detail.clone().unwrap_or_else(|| "-".to_string()),
+        run_reason(run),
     ]
+}
+
+/// Why `run` ended as it did, after the workflow it ran; `-` when neither is
+/// known.
+fn run_reason(run: &ScheduledRun) -> String {
+    let workflow = run.workflow.as_deref().map(of_workflow);
+    let parts: Vec<_> = workflow.into_iter().chain(run.detail.clone()).collect();
+    if parts.is_empty() {
+        return "-".to_string();
+    }
+    parts.join("; ")
 }
 
 /// What the `log` sub-command says when there is no run: of the job `name`, or
@@ -82,14 +91,19 @@ pub fn zone_of(job: &ListedJob, now: DateTime<Utc>) -> FixedOffset {
 /// The agent of `job`, or `default` when a job of the config names none; for a
 /// job that runs a workflow, `Workflow: <name>`.
 #[must_use]
-pub fn agent(job: &ListedJob) -> Cow<'_, str> {
+pub fn work(job: &ListedJob) -> String {
     if let Some(workflow) = job.definition.workflow() {
-        return Cow::Owned(format!("Workflow: {}", workflow.name));
+        return of_workflow(&workflow.name);
     }
-    Cow::Borrowed(match &job.definition {
+    let agent = match &job.definition {
         JobDefinition::App(job) => job.agent().unwrap_or_default(),
         JobDefinition::Config(job) => job.agent.as_deref().unwrap_or("default"),
-    })
+    };
+    agent.to_string()
+}
+
+fn of_workflow(name: &str) -> String {
+    format!("Workflow: {name}")
 }
 
 /// When `job` runs next, or `-` when no schedule will start it.
@@ -108,7 +122,9 @@ pub(crate) fn notes(job: &ListedJob) -> String {
     if !kinds.is_empty() {
         notes.push(format!("notifies {}", kinds.join(", ")));
     }
-    if job.running {
+    if job.waiting {
+        notes.push("waiting for approval".to_string());
+    } else if job.running {
         notes.push("running".to_string());
     }
     notes.extend(job.warnings());

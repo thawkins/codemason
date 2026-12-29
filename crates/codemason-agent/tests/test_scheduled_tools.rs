@@ -625,6 +625,88 @@ async fn scheduled_list_names_the_workflow_of_a_job() {
     );
 }
 
+/// Stores the job `id` that runs the workflow `nightly`, as a person does.
+fn add_workflow_job(storage: &Storage, id: &str) {
+    let folder = crate::test_temp_dir().expect("tempdir");
+    let new = codemason_agent::scheduled::NewAppWorkflow {
+        id,
+        schedule: "every 1h",
+        folder: folder.path(),
+        workflow: codemason_types::JobWorkflow {
+            name: "nightly".to_string(),
+            inputs: std::collections::BTreeMap::new(),
+        },
+    };
+    let added = codemason_agent::scheduled::add_app_workflow(storage, &new, Utc::now());
+    added.expect("add the job");
+}
+
+/// Only a person agrees to the commands of a workflow.
+#[tokio::test]
+async fn an_agent_cannot_make_or_enable_one() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
+    let given = [
+        json!({ "workflow": "nightly" }),
+        json!({ "workflow": "nightly", "inputs": { "issue": "7" } }),
+        json!({ "workflow_inputs": "{}" }),
+    ];
+    for extra in given {
+        let mut input = json!({
+            "id": "tides", "agent": "general", "schedule": "every 1h", "prompt": "p",
+        });
+        for (name, value) in extra.as_object().expect("fields") {
+            input[name] = value.clone();
+        }
+        let refused = ScheduledAddTool.execute(input, &ctx).await;
+        assert!(refused.is_err(), "{extra}");
+        assert_eq!(storage.list_app_jobs().expect("jobs"), []);
+    }
+    // The name that an older version reads for a workflow job is only an agent.
+    let input = json!({
+        "id": "faked", "agent": "workflow:nightly", "schedule": "every 1h", "prompt": "p",
+    });
+    ScheduledAddTool.execute(input, &ctx).await.expect("add");
+    let faked = storage.app_job("faked").expect("read").expect("the job");
+    assert_eq!(agent_and_prompt(&faked), ("workflow:nightly", "p"));
+
+    add_workflow_job(&storage, "tides");
+    let paused = storage.set_app_job_enabled("tides", false, None);
+    assert!(paused.expect("pause"));
+    for id in ["tides", " tides "] {
+        let refused = ScheduledEnableTool
+            .execute(json!({ "id": id }), &ctx)
+            .await
+            .expect_err("refused")
+            .to_string();
+        assert!(refused.contains("runs a workflow"), "{refused}");
+        assert!(refused.contains("/scheduled enable tides"), "{refused}");
+        let job = storage.app_job("tides").expect("read").expect("the job");
+        assert!(!job.enabled);
+    }
+}
+
+#[tokio::test]
+async fn an_agent_can_list_pause_and_remove_one() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
+    add_workflow_job(&storage, "tides");
+
+    let list = ScheduledListTool.execute(json!({}), &ctx).await;
+    let list = list.expect("list").content;
+    assert!(list.contains("`tides` | `Workflow: nightly`"), "{list}");
+
+    let id = json!({ "id": "tides" });
+    let paused = ScheduledDisableTool.execute(id.clone(), &ctx).await;
+    paused.expect("pause");
+    let job = storage.app_job("tides").expect("read").expect("the job");
+    assert!(!job.enabled);
+
+    let removed = ScheduledRemoveTool.execute(id, &ctx).await;
+    removed.expect("remove");
+    assert_eq!(storage.list_app_jobs().expect("jobs"), []);
+}
+
 /// The agent and prompt of the stored agent job `job`.
 fn agent_and_prompt(job: &codemason_types::AppJob) -> (&str, &str) {
     match &job.work {

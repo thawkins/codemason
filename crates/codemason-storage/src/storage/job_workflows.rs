@@ -382,15 +382,21 @@ impl Storage {
     /// Returns an error if the query fails.
     pub fn job_workflow_sessions_of_project(&self, project_id: &str) -> Result<Vec<String>> {
         let conn = lock_conn_read!(self)?;
-        let mut stmt = conn.prepare_cached(
-            "SELECT s.id FROM workflow_runs w JOIN sessions s ON s.id = w.run_session_id \
-             WHERE w.from_job = 1 AND s.project_id = ?1",
-        )?;
-        let sessions = stmt
-            .query_map(params![project_id], |row| row.get(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(sessions)
+        Ok(job_workflow_sessions_on(&conn, project_id)?)
     }
+}
+
+/// See [`Storage::job_workflow_sessions_of_project`].
+pub(super) fn job_workflow_sessions_on(
+    conn: &Connection,
+    project_id: &str,
+) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT s.id FROM workflow_runs w JOIN sessions s ON s.id = w.run_session_id \
+         WHERE w.from_job = 1 AND s.project_id = ?1",
+    )?;
+    stmt.query_map(params![project_id], |row| row.get(0))?
+        .collect()
 }
 
 /// The run `run` of a job as seen by `at`, if it is open and has a workflow run.

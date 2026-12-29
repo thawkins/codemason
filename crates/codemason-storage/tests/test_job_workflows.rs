@@ -766,6 +766,74 @@ fn a_project_with_a_waiting_run_is_busy() {
     }
 }
 
+/// Until its workflow run exists, only the folder tells which project the run of
+/// a config job works in.
+#[test]
+fn a_project_with_a_starting_workflow_is_busy() {
+    let storage = Storage::open_in_memory().unwrap();
+    let project = storage.ensure_project("/work").unwrap().id;
+    let other = storage.ensure_project("/other").unwrap().id;
+    let (id, agent) = ("tides".to_string(), "general".to_string());
+    let job = AppJob::new(id, agent, "p".into(), "/work".into(), SCHEDULE, at(0));
+    assert!(storage.insert_app_job(&job.unwrap()).unwrap());
+    let ids = ["tides".to_string()];
+    let start = |run| assert!(storage.start_scheduled_run(&run, seen("a", NOW)).unwrap());
+    let busy = |project: &str, now_ms| {
+        let running = storage.running_project_job(project, &ids, &[], seen("b", now_ms));
+        running.unwrap()
+    };
+
+    // The run of an agent is found by its session, as before.
+    start(ScheduledRun {
+        job_id: "sweep".into(),
+        ..agent_run("agent", JobSource::Config, RunTrigger::Schedule)
+    });
+    assert_eq!(busy(&project, NOW), None);
+
+    start(run("first", JobSource::Config, RunTrigger::Schedule));
+    let found = Some((JobSource::Config, "job".to_string(), Hold::Running));
+    assert_eq!(busy(&project, NOW), found);
+    assert_eq!(busy(&other, NOW), None);
+    assert_eq!(busy(&project, NOW + 2 * MINUTE), None, "its engine is gone");
+    let delete = || storage.delete_idle_project_jobs(&project, &ids, &[], seen("b", NOW));
+    assert_eq!(delete().unwrap(), found);
+    assert_eq!(storage.list_app_jobs().unwrap().len(), 1);
+
+    let ended = storage.finish_scheduled_run("first", "a", RunOutcome::Error, None, None);
+    assert!(ended.unwrap());
+    assert_eq!(delete().unwrap(), None);
+    assert_eq!(storage.list_app_jobs().unwrap().len(), 0);
+}
+
+/// The caller names no session: they are read together with the runs.
+#[test]
+fn a_project_is_told_that_a_run_waits() {
+    let storage = linked();
+    let project = storage.ensure_project("/work").unwrap().id;
+    let other = storage.ensure_project("/other").unwrap().id;
+    let none = SessionCheckout::default();
+    let made = storage.create_session_in_project("session-wf", &project, "/work", &none);
+    made.unwrap();
+    let busy = |project: &str| {
+        let at = seen("b", NOW);
+        let running = storage.running_project_job(project, &[], &[], at).unwrap();
+        let kept = storage.delete_idle_project_jobs(project, &[], &[], at);
+        assert_eq!(running, kept.unwrap());
+        running.map(|(source, id, hold)| (source, id == "job", hold))
+    };
+    assert_eq!(
+        busy(&project),
+        Some((JobSource::Config, true, Hold::Running))
+    );
+    ask(&storage, "accept");
+    park(&storage);
+    assert_eq!(
+        busy(&project),
+        Some((JobSource::Config, true, Hold::Waiting))
+    );
+    assert_eq!(busy(&other), None);
+}
+
 /// The reason of a workflow run can quote a command or what a server said.
 #[test]
 fn a_reason_is_stored_without_secrets() {

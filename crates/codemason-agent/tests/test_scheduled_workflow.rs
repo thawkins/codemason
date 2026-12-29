@@ -863,3 +863,39 @@ async fn the_backend_of_the_folder_is_recorded() {
     start_all(2).await;
     assert_eq!(backends(&world), ["local"]);
 }
+
+/// A list shows what the next run is recorded with.
+#[tokio::test]
+async fn a_list_shows_the_backend_of_the_folder() {
+    let world = World::new();
+    let user = world.user.dir.path().join("codemason");
+    std::fs::create_dir_all(&user).expect("folder");
+    let config = r#"{ "execution_backend": "podman" }"#;
+    std::fs::write(user.join("codemason.json"), config).expect("write");
+    let launch: Config =
+        serde_json::from_value(json!({ "execution_backend": "remote" })).expect("config");
+    let process = world.process_with(config_with(vec![world.hourly("nightly")]), launch);
+    world.add("tides", &[]);
+    let shown = || {
+        let jobs = process.engine.read_jobs(&world.storage).expect("list");
+        let shown = jobs.iter().map(|job| job.backend.clone());
+        shown.collect::<Vec<_>>()
+    };
+    assert_eq!(shown(), ["podman", "podman"]);
+
+    // The project's own setting counts before the config, as for a run.
+    let project = world
+        .storage
+        .ensure_project(&canonical(world.folder.path()))
+        .expect("project");
+    let set = world
+        .storage
+        .set_project_backend(&project.id, Some("local"));
+    set.expect("set the backend of the project");
+    assert_eq!(shown(), ["local", "local"]);
+}
+
+fn canonical(folder: &Path) -> String {
+    let folder = dunce::canonicalize(folder).expect("canonical");
+    folder.display().to_string()
+}

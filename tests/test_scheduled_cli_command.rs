@@ -9,7 +9,7 @@ use std::process::Output;
 
 use chrono::{DateTime, FixedOffset, Local, Utc};
 use codemason_agent::storage::{RunOwner, Storage};
-use codemason_types::{AppJob, JobSource, RunOutcome, RunTrigger, ScheduledRun};
+use codemason_types::{AppJob, JobSource, JobWorkflow, RunOutcome, RunTrigger, ScheduledRun};
 use serde_json::{Value, json};
 
 use crate::test_serve_job_mcp::spawn_backend;
@@ -56,6 +56,27 @@ impl Profile {
             self.project(),
             "from 2020-01-01T00:00:00Z every 1h",
             "2020-01-01T00:00:00Z".parse().expect("time"),
+        );
+        let stored = self.storage.insert_app_job(&job.expect("job"));
+        assert!(stored.expect("store the job"));
+    }
+
+    /// Stores the app job `id` that runs the workflow `steps`, saved under that
+    /// name in the folder of the app jobs.
+    fn add_workflow(&self, id: &str, steps: Value) {
+        let folder = Path::new(&self.project()).join(".codemason/workflows");
+        std::fs::create_dir_all(&folder).expect("folder");
+        let text = json!({ "version": 1, "name": id, "steps": steps, "links": [] });
+        std::fs::write(folder.join(format!("{id}.json")), text.to_string()).expect("workflow");
+        let job = AppJob::for_workflow(
+            id.to_string(),
+            JobWorkflow {
+                name: id.to_string(),
+                inputs: std::collections::BTreeMap::new(),
+            },
+            self.project(),
+            "every 1h",
+            Utc::now(),
         );
         let stored = self.storage.insert_app_job(&job.expect("job"));
         assert!(stored.expect("store the job"));
@@ -359,4 +380,103 @@ fn list_tells_of_a_damaged_job() {
         "{}",
         stderr(&out)
     );
+}
+
+/// A workflow of these approvals, which starts nothing.
+fn approvals(steps: &[&str]) -> Value {
+    let ask = |id: &&str| {
+        let step = json!({ "type": "approval", "message": "Is the s3cret plan fine?" });
+        ((*id).to_string(), step)
+    };
+    Value::Object(steps.iter().map(ask).collect())
+}
+
+/// The exit code of a workflow that runs `command`, and what was printed.
+fn run_command(profile: &Profile, id: &str, command: &str) -> (Option<i32>, String, String) {
+    profile.add_workflow(id, json!({ "it": { "type": "command", "run": command } }));
+    let out = profile.cdmn(&["scheduled", "run", id]);
+    (out.status.code(), stdout(&out), stderr(&out))
+}
+
+#[test]
+fn the_exit_code_is_three_when_it_waits() {
+    let profile = Profile::new("ollama/none", json!([]));
+    profile.add_workflow("one", approvals(&["accept"]));
+    profile.add_workflow("two", approvals(&["accept", "publish"]));
+
+    for (job, commands) in [
+        ("one", &["approve {run}"][..]),
+        ("two", &["approve {run} accept", "approve {run} publish"]),
+    ] {
+        let out = profile.cdmn(&["scheduled", "run", job]);
+
+        let (told, failed) = (stdout(&out), stderr(&out));
+        assert_eq!(out.status.code(), Some(3), "{told}{failed}");
+        assert!(!failed.contains("unfinished"), "{failed}");
+        let runs = profile.runs(JobSource::App, job);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].outcome, None);
+        let id = runs[0].workflow_run_id.as_deref().expect("a workflow run");
+        let short = &id[..8];
+        assert!(told.contains(&format!("run {short}")), "{told}");
+        assert!(told.contains("waiting for approval"), "{told}");
+        assert!(
+            told.contains(&profile.project()),
+            "where to type it: {told}"
+        );
+        let typed: Vec<_> = told
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("cdmn workflow "))
+            .collect();
+        let expected: Vec<_> = commands
+            .iter()
+            .map(|command| command.replace("{run}", short))
+            .collect();
+        assert_eq!(typed, expected, "{told}");
+        // The text of the approval can quote what an agent wrote.
+        assert!(!told.contains("s3cret") && !failed.contains("s3cret"));
+    }
+
+    let again = profile.cdmn(&["scheduled", "run", "one"]);
+    assert_eq!(again.status.code(), Some(1), "it is not started again");
+}
+
+/// The rules of permission allow `echo` and not `exit`.
+#[test]
+fn a_workflow_that_ends_has_the_exit_code_of_its_outcome() {
+    let profile = Profile::new("ollama/none", json!([]));
+
+    let (code, _, told) = run_command(&profile, "good", "echo fine");
+    assert_eq!(code, Some(0), "{told}");
+    let (code, printed, told) = run_command(&profile, "bad", "exit 1");
+    assert_eq!(code, Some(1), "{told}");
+    assert_eq!(printed, "");
+    assert!(told.contains("of `bad` ended as error: "), "{told}");
+}
+
+#[test]
+fn lists_and_log_show_the_workflow_and_waiting() {
+    let profile = Profile::new("ollama/none", json!([]));
+    profile.add_workflow("tides", approvals(&["accept"]));
+    let out = profile.cdmn(&["scheduled", "run", "tides"]);
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+
+    let list = stdout(&profile.cdmn(&["scheduled", "list"]));
+    let job = row(&list, "tides");
+    assert!(job.contains("  Workflow: tides  "), "{list}");
+    assert!(job.contains("waiting for approval"), "{list}");
+
+    let log = stdout(&profile.cdmn(&["scheduled", "log", "tides"]));
+    let run = log.lines().find(|line| line.contains("  tides  "));
+    let run = run.unwrap_or_else(|| panic!("the run is listed: {log}"));
+    assert!(run.contains("  waiting for approval  "), "{log}");
+    assert!(run.contains("Workflow: tides"), "{log}");
+}
+
+#[test]
+fn help_tells_the_exit_code_of_a_run_that_waits() {
+    let profile = Profile::new("ollama/none", json!([]));
+    let text = stdout(&profile.cdmn(&["scheduled", "help"]));
+    assert!(text.contains("3 when"), "{text}");
+    assert!(text.contains("workflow"), "{text}");
 }

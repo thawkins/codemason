@@ -16,7 +16,8 @@
 //! [`ToolContext::storage`] handle, by the rules of [`crate::scheduled`] that
 //! `/scheduled` and the Scheduled dialog follow too. A new job belongs to the
 //! folder of the session that adds it. Config jobs are neither listed nor
-//! changed.
+//! changed. A job that runs a workflow can be listed, disabled and removed here,
+//! but only a person can make or enable one.
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -352,13 +353,26 @@ impl Tool for ScheduledListTool {
 // -- scheduled_enable / scheduled_disable -------------------------------------------
 
 /// Switches job `id` on or off. Returns `false` when there is none.
+///
+/// Refuses to switch on a job that runs a workflow: letting one start is the
+/// consent for its agents to change files, which only a person gives.
 async fn switch(storage: Arc<Storage>, id: String, enabled: bool) -> Result<bool> {
     let switched = tokio::task::spawn_blocking(move || {
-        set_app_job_enabled(&storage, &id, enabled, Utc::now())
+        let id = id.trim();
+        if enabled
+            && let Some(job) = storage.app_job(id)?
+            && matches!(job.work, JobWork::Workflow(_))
+        {
+            anyhow::bail!(
+                "`{id}` runs a workflow, so only a person can enable it: with \
+                 `/scheduled enable {id}` or in the Scheduled dialog"
+            );
+        }
+        Ok(set_app_job_enabled(&storage, id, enabled, Utc::now()))
     });
     match switched
         .await
-        .context("scheduled job storage task join error")?
+        .context("scheduled job storage task join error")??
     {
         Ok(_) => Ok(true),
         Err(AppJobError::Unknown(_)) => Ok(false),
@@ -378,7 +392,8 @@ impl Tool for ScheduledEnableTool {
     fn description(&self) -> &'static str {
         "Enable a scheduled job so the scheduler will fire it. REQUIRED \
          parameter: 'id' (string). Returns success if the job was enabled, or a \
-         not-found message if no job with that id exists."
+         not-found message if no job with that id exists. A job that runs a workflow \
+         is refused: only a person can enable it."
     }
 
     fn parameters_schema(&self) -> Value {

@@ -597,6 +597,8 @@ mod test_scheduled_add_positional;
 mod test_scheduled_command;
 #[path = "test_scheduled_panel.rs"]
 mod test_scheduled_panel;
+#[path = "test_scheduled_workflow.rs"]
+mod test_scheduled_workflow;
 #[path = "test_scrolling.rs"]
 mod test_scrolling;
 #[path = "test_search_field_caret.rs"]

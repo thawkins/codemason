@@ -982,3 +982,86 @@ async fn a_waiting_workflow_of_a_job_refuses_the_deletion() {
         assert!(rig.has_session("flow"), "it stays, as before");
     }
 }
+
+/// A run that waits can wait for days, so the refusal says what ends it.
+#[tokio::test]
+async fn a_project_with_a_waiting_run_is_kept() {
+    for (source, id) in [(JobSource::App, "nightly"), (JobSource::Config, "sweep")] {
+        let mut rig = Rig::new();
+        let gone = rig.folder("gone");
+        rig.job("nightly", &gone, |_| {});
+        rig.ask().await;
+        let storage = Arc::clone(&rig.app.storage);
+        let made = storage.create_session_with("flow", &gone, None, SessionKind::Workflow);
+        made.expect("session");
+        rig.run_of(source, id, 0);
+        let run = NewWorkflowRun {
+            id: "wf".to_string(),
+            name: "release".to_string(),
+            source: "{}".to_string(),
+            inputs_json: "{}".to_string(),
+            working_dir: gone,
+            run_session_id: "flow".to_string(),
+            starter_session_id: None,
+        };
+        let job_run = format!("run-{id}");
+        let linked = storage.insert_job_workflow_run(&run, "w", &job_run, "cdmn serve", 0);
+        assert!(linked.expect("link"));
+        let waiting = WorkflowStepStatus::Waiting;
+        let asked = storage.start_workflow_step("wf", "w", "accept", waiting, false, 0);
+        assert_eq!(asked.expect("ask"), Some(1));
+        assert!(storage.park_workflow_run("wf", "w", 0).expect("park"));
+
+        // Refused when the question is answered, and before it is asked.
+        let refused =
+            format!("scheduled job `{id}` waits for an approval; answer it or cancel its run");
+        rig.agree().await;
+        assert!(rig.app.status.contains(&refused), "{}", rig.app.status);
+        rig.app.status.clear();
+        rig.ask().await;
+        assert!(rig.app.status.contains(&refused), "{}", rig.app.status);
+        assert!(!rig.app.row_action_confirm_open());
+        assert_eq!(rig.jobs(), ["nightly"]);
+        assert!(rig.is_listed(&rig.gone));
+    }
+}
+
+/// While its engine waits for MCP servers, a config job that runs a workflow has
+/// neither a session nor a workflow run by which the project could be known.
+#[tokio::test]
+async fn a_config_job_that_starts_its_workflow_refuses_the_deletion() {
+    let mut rig = Rig::new();
+    let start = |rig: &Rig, id: &str, folder: String| {
+        let mut run = ScheduledRun::start(
+            format!("run-{id}"),
+            JobSource::Config,
+            id.to_string(),
+            folder,
+            RunTrigger::Schedule,
+            "local".to_string(),
+        );
+        run.workflow = Some("release".to_string());
+        let owner = RunOwner {
+            token: "cdmn serve",
+            now_ms: Utc::now().timestamp_millis(),
+            stale_before_ms: 0,
+        };
+        let recorded = rig.app.storage.start_scheduled_run(&run, owner);
+        assert!(recorded.expect("record"));
+    };
+    rig.job("nightly", &rig.folder("gone"), |_| {});
+    start(&rig, "elsewhere", rig.folder("kept"));
+    rig.ask().await;
+    assert!(rig.app.row_action_confirm_open(), "{}", rig.app.status);
+    start(&rig, "sweep", rig.folder("gone"));
+
+    rig.agree().await;
+
+    let refused = "scheduled job `sweep` is running; wait until it ends";
+    assert!(rig.app.status.contains(refused), "{}", rig.app.status);
+    assert_eq!(rig.jobs(), ["nightly"]);
+    assert!(rig.is_listed(&rig.gone));
+    rig.app.status.clear();
+    rig.ask().await;
+    assert!(rig.app.status.contains(refused), "{}", rig.app.status);
+}

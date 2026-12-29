@@ -45,7 +45,7 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
 
 /// What to tell about `error`: its own text, after `failed` when it is one of
 /// the database.
-fn refusal(error: &AppJobError, failed: &str) -> String {
+pub(super) fn refusal(error: &AppJobError, failed: &str) -> String {
     match error {
         AppJobError::Storage(e) => format!("{failed}: {e}"),
         AppJobError::BadId(_)

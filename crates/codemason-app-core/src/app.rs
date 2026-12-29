@@ -81,6 +81,7 @@ pub use self::review::ReviewSettings;
 mod sandboxes;
 pub mod scheduled;
 mod scheduled_command;
+pub mod scheduled_workflow;
 pub use self::sandboxes::{
     SANDBOX_DELETE_WARNING, SANDBOX_OTHER_PROCESSES, SandboxAction, SandboxJobs, SandboxLoad,
     SandboxPanel, SandboxPanelRow,

@@ -10,18 +10,25 @@
 //! `cdmn scheduled`) and [`crate::scheduled_panel`] (the words for times and
 //! sessions).
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Utc};
-use codemason_agent::scheduled::{AppJobError, JobDefinition, ListedJob, WebhookSecret};
-use codemason_types::{AppJob, JobWork, ScheduledRun};
+use codemason_agent::scheduled::{
+    AppJobError, JobDefinition, ListedJob, WebhookSecret, load_job_workflow,
+};
+use codemason_agent::workflow::{InputError, WorkflowError, render, split_inputs};
+use codemason_types::{AppJob, JobWork, JobWorkflow, ScheduledRun};
+use codemason_workflow::{Workflow, resolve_inputs};
 
 use super::App;
 use super::mdtable::table;
+use super::scheduled_workflow::UNATTENDED;
 use crate::scheduled_panel::{
     card_zone, display_instant, local_zone, schedule_summary, session_summary,
 };
 use crate::scheduled_tables::{
-    JOB_COLUMNS, JOB_ID_COLUMN, LOG_SHOWN, RUN_COLUMNS, RUN_JOB_COLUMN, agent, empty_log,
-    job_cells, next_due, notes, run_cells, zone_of,
+    JOB_COLUMNS, JOB_ID_COLUMN, LOG_SHOWN, RUN_COLUMNS, RUN_JOB_COLUMN, empty_log, job_cells,
+    next_due, notes, run_cells, work, zone_of,
 };
 use crate::status_text;
 
@@ -32,14 +39,21 @@ use crate::status_text;
 /// the common case stays unspelled.
 const KEEP_SESSION_FLAG: &str = "--keep-session";
 
+/// The `/scheduled add` flag for a job that runs a workflow.
+const WORKFLOW_FLAG: &str = "--workflow";
+
+/// What follows `/scheduled add` for a job that runs a workflow.
+const WORKFLOW_FORM: &str = "--workflow <workflow> <name> <schedule> [input=value ...]";
+
 const EMPTY_LIST: &str = "No scheduled jobs. Add one with `/scheduled add`. Jobs with webhooks or \
                           notifications are set up in the config.";
 
-const HELP: &str = "## /scheduled - Jobs that run an agent on a schedule\n\n\
+const HELP: &str = "## /scheduled - Jobs that run an agent or a workflow on a schedule\n\n\
      | Sub-command | Usage | Description |\n\
      |---|---|---|\n\
      | `list` | `/scheduled` or `/scheduled list` | Show all jobs, of the app and of the config |\n\
      | `add` | `/scheduled add [--keep-session] <name> <agent> <schedule> \"<prompt>\"` | Create a job in the open project |\n\
+     | `add` | `/scheduled add --workflow <workflow> <name> <schedule> [input=value ...]` | Create a job that runs a workflow |\n\
      | `remove` | `/scheduled remove <id>` | Delete a job |\n\
      | `enable` | `/scheduled enable <id>` | Resume a paused job |\n\
      | `disable` | `/scheduled disable <id>` | Pause a job |\n\
@@ -65,6 +79,10 @@ const HELP: &str = "## /scheduled - Jobs that run an agent on a schedule\n\n\
      instead, so each run continues the conversation the one before it left. \
      The dialog's **Restart the session before each run** checkbox sets \
      the same option, and changes it on a stored job.\n\n\
+     **Workflow jobs:** nobody is asked again when the workflow runs, so \
+     the answer to `add` shows all that will run. Each run uses the workflow file \
+     as it is then. The schedule ends before the first `input=`, and a value may \
+     contain spaces. An approval in the workflow waits until a person answers it.\n\n\
      **Schedule forms:**\n\n\
      | Form | Example |\n\
      |---|---|\n\
@@ -130,6 +148,7 @@ impl App {
         let (sub, rest) = (sub.to_lowercase(), rest.trim());
         match sub.as_str() {
             "" | "list" => self.show_scheduled_list(),
+            "add" if names_workflow(rest) => self.scheduled_add_workflow_command(rest).await,
             "add" => self.scheduled_add_command(rest),
             "log" => self.show_scheduled_log(rest),
             "help" | "--help" | "-h" => {
@@ -251,7 +270,8 @@ impl App {
         const FORM: &str = "<name> <agent> <schedule> \"<prompt>\"";
         if typed.is_empty() {
             let text = format!(
-                "Usage: `/scheduled add {FORM}`\n\n{EXAMPLE}\n\n\
+                "Usage: `/scheduled add {FORM}`\n\
+                 or: `/scheduled add {WORKFLOW_FORM}`\n\n{EXAMPLE}\n\n\
                  Add `{KEEP_SESSION_FLAG}` before the prompt to keep the job's session \
                  history instead of restarting it each run."
             );
@@ -279,29 +299,165 @@ impl App {
                 format!("[ok] Scheduled job created.\n\n{}", added_table(&job)),
                 status_text::SCHEDULED_ADDED,
             ),
-            Err(AppJobError::BadSchedule { text, reason }) => (
-                format!("[err] Failed to parse schedule `{text}`:\n  {reason}"),
-                status_text::SCHEDULED_ADD_PARSE_ERROR,
-            ),
-            Err(AppJobError::Storage(e)) => (
-                format!("[err] Failed to store the job: {e}"),
-                status_text::SCHEDULED_ADD_STORE_ERROR,
-            ),
-            Err(
-                error @ (AppJobError::BadId(_)
-                | AppJobError::NoAgent
-                | AppJobError::NoPrompt
-                | AppJobError::NoWorkflow
-                | AppJobError::Taken { .. }
-                | AppJobError::Unknown(_)
-                | AppJobError::TimePassed(_)),
-            ) => (
-                format!("[err] {error}"),
-                status_text::SCHEDULED_ADD_STORE_ERROR,
-            ),
+            Err(error) => not_added(&error),
         };
         self.answer_scheduled("add", &text, status);
     }
+
+    /// Creates the job that `typed`, which has [`WORKFLOW_FLAG`], describes.
+    ///
+    /// The answer quotes a workflow file, so it is only shown and never becomes
+    /// part of a conversation with a model, as those of `/workflow`.
+    async fn scheduled_add_workflow_command(&mut self, typed: &str) {
+        let (text, status) = match self.add_typed_workflow(typed).await {
+            Ok(text) => (text, status_text::SCHEDULED_ADDED.to_string()),
+            Err(refused) => refused,
+        };
+        self.on_report_block(&format!("From: /scheduled add\n\n{text}"));
+        self.status = status;
+    }
+
+    /// Adds the job that `typed` describes and returns the answer, or else what
+    /// to tell and the status line.
+    async fn add_typed_workflow(&mut self, typed: &str) -> Result<String, (String, String)> {
+        let refused = |why: String| (why, status_text::scheduled_refused("add"));
+        let malformed = |why: &str| {
+            let why = format!("[warn] {why}\n\nFormat: `/scheduled add {WORKFLOW_FORM}`");
+            (why, status_text::scheduled_usage("add"))
+        };
+        let new = parse_new_workflow(typed).map_err(malformed)?;
+        let (name, folder) = (new.workflow.to_string(), self.folder_of_new_jobs());
+        let loaded = tokio::task::spawn_blocking(move || load_job_workflow(&name, &folder))
+            .await
+            .unwrap_or_else(|e| Err(WorkflowError::Internal(e.into())))
+            .map_err(|e| refused(format!("[warn] {}", render::error(&e))))?;
+        let workflow = &loaded.workflow;
+        let declared: Vec<&str> = workflow.inputs.keys().map(String::as_str).collect();
+        let (schedule, inputs) = split_schedule(new.rest, &declared);
+        if schedule.is_empty() {
+            return Err(malformed("Missing schedule expression."));
+        }
+        if schedule
+            .split_whitespace()
+            .any(|it| it == KEEP_SESSION_FLAG)
+        {
+            return Err(malformed(NO_SESSION_TO_KEEP));
+        }
+        let inputs = read_inputs(schedule, inputs, &declared, workflow)
+            .map_err(|e| refused(format!("[warn] {}", render::error(&e.into()))))?;
+        let job = self
+            .add_workflow_job(new.id, &loaded, inputs, schedule)
+            .map_err(|e| {
+                let (text, status) = not_added(&e);
+                (text, status.to_string())
+            })?;
+        Ok(format!(
+            "[ok] Scheduled job created.\n\n{}{}\nThis will run:\n\n{}{}{UNATTENDED}",
+            added_table(&job),
+            inputs_told(&job.work),
+            render::steps(workflow),
+            render::warnings(&loaded),
+        ))
+    }
+}
+
+/// What to tell when `error` kept a job from being added, and the status line.
+fn not_added(error: &AppJobError) -> (String, &'static str) {
+    match error {
+        AppJobError::BadSchedule { text, reason } => (
+            format!("[err] Failed to parse schedule `{text}`:\n  {reason}"),
+            status_text::SCHEDULED_ADD_PARSE_ERROR,
+        ),
+        AppJobError::Storage(e) => (
+            format!("[err] Failed to store the job: {e}"),
+            status_text::SCHEDULED_ADD_STORE_ERROR,
+        ),
+        AppJobError::BadId(_)
+        | AppJobError::NoAgent
+        | AppJobError::NoPrompt
+        | AppJobError::NoWorkflow
+        | AppJobError::Taken { .. }
+        | AppJobError::Unknown(_)
+        | AppJobError::TimePassed(_) => (
+            format!("[err] {error}"),
+            status_text::SCHEDULED_ADD_STORE_ERROR,
+        ),
+    }
+}
+
+/// Why [`KEEP_SESSION_FLAG`] is refused for a job that runs a workflow.
+const NO_SESSION_TO_KEEP: &str =
+    "`--keep-session` is for a job that runs an agent: each run of a workflow has its own session.";
+
+/// The words of `/scheduled add` for a job that runs a workflow.
+#[derive(Debug, PartialEq, Eq)]
+struct NewWorkflow<'a> {
+    workflow: &'a str,
+    id: &'a str,
+    /// The schedule and the inputs. Only the workflow tells them apart.
+    rest: &'a str,
+}
+
+/// Whether `typed` has [`WORKFLOW_FLAG`] among its words. One in a quoted prompt
+/// does not count.
+fn names_workflow(typed: &str) -> bool {
+    let (before, _) = typed.split_once('"').unwrap_or((typed, ""));
+    before.split_whitespace().any(|word| word == WORKFLOW_FLAG)
+}
+
+/// `text` split after its first word.
+fn first_word(text: &str) -> (&str, &str) {
+    let text = text.trim_start();
+    text.split_once(char::is_whitespace).unwrap_or((text, ""))
+}
+
+/// Reads `--workflow <workflow> <name> <rest>`, or tells what is wrong.
+fn parse_new_workflow(typed: &str) -> Result<NewWorkflow<'_>, &'static str> {
+    let (flag, rest) = first_word(typed);
+    let (workflow, rest) = first_word(rest);
+    let (id, rest) = first_word(rest);
+    if [flag, workflow, id].contains(&KEEP_SESSION_FLAG) {
+        return Err(NO_SESSION_TO_KEEP);
+    }
+    if flag != WORKFLOW_FLAG {
+        return Err("`--workflow` comes first.");
+    }
+    if id.is_empty() {
+        return Err("Missing workflow or job name.");
+    }
+    Ok(NewWorkflow {
+        workflow,
+        id,
+        rest: rest.trim(),
+    })
+}
+
+/// Splits `text` into the schedule, which ends before the first `input=` of an
+/// input in `declared`, and the text of the inputs.
+fn split_schedule<'a>(text: &'a str, declared: &[&str]) -> (&'a str, &'a str) {
+    match split_inputs(text, declared) {
+        Err(InputError::LeadingText(schedule)) => text.split_at(schedule.len()),
+        Ok(_) | Err(_) => ("", text),
+    }
+}
+
+/// Reads the inputs in `text`, which follow `schedule`, and checks them: a run
+/// does so too, but nobody may look at it then.
+fn read_inputs(
+    schedule: &str,
+    text: &str,
+    declared: &[&str],
+    workflow: &Workflow,
+) -> Result<BTreeMap<String, String>, InputError> {
+    // No schedule has a `=`, so a word with one is an input that is not declared.
+    let unknown = |word: &str| word.split_once('=').map(|(name, _)| name.to_string());
+    let unknown: Vec<_> = schedule.split_whitespace().filter_map(unknown).collect();
+    if !unknown.is_empty() {
+        return Err(InputError::Unknown(unknown));
+    }
+    let inputs = split_inputs(text, declared)?;
+    resolve_inputs(workflow, inputs.clone())?;
+    Ok(inputs)
 }
 
 /// Reads `[--keep-session] <name> <agent> <schedule> "<prompt>"`.
@@ -360,11 +516,34 @@ fn added_table(job: &AppJob) -> String {
             "Schedule",
             format!("{} ({})", code(&job.schedule), schedule_summary(job, zone)),
         ),
-        ("Session", session_summary(job).to_string()),
-        ("Next due", display_instant(job.next_due, zone)),
     ];
+    // Only an agent has a session that goes on from run to run.
+    if prompt.is_some() {
+        fields.push(("Session", session_summary(job).to_string()));
+    }
+    fields.push(("Next due", display_instant(job.next_due, zone)));
     fields.extend(prompt.map(|prompt| ("Prompt", format!("\"{prompt}\""))));
     field_table(fields)
+}
+
+/// The inputs that a job gives its workflow, after its table, or nothing.
+fn inputs_told(work: &JobWork) -> String {
+    match work {
+        JobWork::Workflow(workflow) => inputs_block(workflow),
+        JobWork::Agent { .. } => String::new(),
+    }
+}
+
+/// See [`inputs_told`].
+fn inputs_block(workflow: &JobWorkflow) -> String {
+    if workflow.inputs.is_empty() {
+        return String::new();
+    }
+    let inputs = workflow.inputs.iter();
+    let lines: Vec<_> = inputs
+        .map(|(name, value)| format!("{name} = {value}"))
+        .collect();
+    format!("\nInputs:\n\n{}", render::block(&lines.join("\n")))
 }
 
 /// The table of `/scheduled list`.
@@ -385,7 +564,7 @@ fn detail(job: &ListedJob, now: DateTime<Utc>) -> String {
         ("Source", job.source().to_string()),
         match job.definition.workflow() {
             Some(workflow) => ("Workflow", code(&workflow.name)),
-            None => ("Agent", code(&agent(job))),
+            None => ("Agent", code(&work(job))),
         },
         ("Starts", job.starts_on(zone)),
         ("State", job.state().to_string()),
@@ -397,8 +576,10 @@ fn detail(job: &ListedJob, now: DateTime<Utc>) -> String {
         JobDefinition::App(definition) => {
             let shown = |at| display_instant(at, local_zone(at));
             let last_run = job.last_run.map_or_else(|| "never".to_string(), shown);
+            if job.definition.workflow().is_none() {
+                fields.push(("Session", session_summary(definition).to_string()));
+            }
             fields.extend([
-                ("Session", session_summary(definition).to_string()),
                 ("Created", shown(definition.created_at)),
                 ("Last run", last_run),
             ]);
@@ -415,6 +596,9 @@ fn detail(job: &ListedJob, now: DateTime<Utc>) -> String {
         }
     }
     let told = format!("## Job `{}`\n\n{}", job.id(), field_table(fields));
+    if let Some(workflow) = job.definition.workflow() {
+        return told + &inputs_block(workflow);
+    }
     let Some(prompt) = job.definition.prompt() else {
         return told;
     };

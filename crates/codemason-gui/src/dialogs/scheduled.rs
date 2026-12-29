@@ -66,7 +66,7 @@ use codemason_app_core::scheduled_panel::{
     DurationUnit, MAX_ID_LEN, ScheduleDraft, ScheduleKind, last_run_summary, next_run_summary,
     prompt_summary, schedule_in_words, valid_job_id,
 };
-use codemason_app_core::scheduled_tables::{RUN_COLUMNS, agent, empty_log, run_cells, zone_of};
+use codemason_app_core::scheduled_tables::{RUN_COLUMNS, empty_log, run_cells, work, zone_of};
 use codemason_types::{JobSource, ScheduledRun};
 use egui::{Align, Id, Response, RichText};
 
@@ -933,7 +933,7 @@ fn card_ui(
             }
             source_badge(ui, palette, job.source().as_str());
             // A research schedule re-runs `/research update`, not an agent.
-            if agent(job) == RESEARCH_AGENT && job.source() == JobSource::App {
+            if work(job) == RESEARCH_AGENT && job.source() == JobSource::App {
                 badge(ui, palette, BadgeTone::Secondary, RESEARCH_BADGE);
             }
         });
@@ -943,10 +943,10 @@ fn card_ui(
         // reads at the wall clock it will start at.
         let zone = zone_of(job, now);
         schedule_line(ui, palette, job, zone);
-        // A workflow is named by `agent` with its own word in front.
+        // A workflow is named by `work` with its own word in front.
         let runs = match job.definition.workflow() {
-            Some(_) => agent(job).into_owned(),
-            None => format!("Agent: {}", agent(job)),
+            Some(_) => work(job),
+            None => format!("Agent: {}", work(job)),
         };
         small(ui, runs, quiet);
         if let Some(next) = next_run_summary(job, now, zone) {

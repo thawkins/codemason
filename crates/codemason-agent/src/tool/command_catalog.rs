@@ -113,7 +113,7 @@ const SANDBOXES_FLAGS: &[&str] = &["--yes"];
 const SCHEDULED_SUBS: &[&str] = &[
     "list", "add", "remove", "enable", "disable", "detail", "run", "log", "help",
 ];
-const SCHEDULED_FLAGS: &[&str] = &["--keep-session"];
+const SCHEDULED_FLAGS: &[&str] = &["--keep-session", "--workflow"];
 const I18N_SUBS: &[&str] = &["on", "off", "status", "list", "help"];
 const SECURITY_SUBS: &[&str] = &["on", "off", "status", "revert", "help"];
 const DRIFT_SUBS: &[&str] = &["on", "off", "label", "export", "help"];
@@ -320,7 +320,7 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
     },
     CommandCatalogEntry {
         trigger: "scheduled",
-        description: "Scheduled jobs: /scheduled [list] | add <name> <agent> <schedule> \"<prompt>\" | remove|enable|disable|detail|run <id> | log [id] | help",
+        description: "Scheduled jobs: /scheduled [list] | add <name> <agent> <schedule> \"<prompt>\" | add --workflow <workflow> <name> <schedule> [input=value ...] | remove|enable|disable|detail|run <id> | log [id] | help",
         subcommands: SCHEDULED_SUBS,
         flags: SCHEDULED_FLAGS,
     },

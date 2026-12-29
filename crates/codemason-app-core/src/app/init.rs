@@ -274,6 +274,7 @@ impl App {
             autofix_panel_read_at: None,
             workflow_pane: Box::default(),
             workflow_editor: Box::default(),
+            workflow_choices: Box::default(),
             workflow_side: Default::default(),
             workflow_windows: Default::default(),
             workflow_drafting: Default::default(),
