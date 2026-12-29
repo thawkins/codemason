@@ -37,7 +37,7 @@ const EXEMPT_TOOL_INLINE_LIMIT: usize = 32_000;
 /// payload is well under the limit.  For ASCII text (the common case for tool
 /// results) `len()` equals `chars().count()` exactly, so behaviour is identical.
 /// For multi-byte UTF-8 we may truncate slightly earlier - conservative and safe.
-const MAX_TOOL_RESULT_BYTES_FOR_LLM: usize = MAX_TOOL_RESULT_CHARS_FOR_LLM;
+pub(crate) const MAX_TOOL_RESULT_BYTES_FOR_LLM: usize = MAX_TOOL_RESULT_CHARS_FOR_LLM;
 
 /// Minimum raw-JSON size (in characters) a tool result must reach before the
 /// GCF encoding hook attempts to encode it (spec `gcf` FR-004). Smaller

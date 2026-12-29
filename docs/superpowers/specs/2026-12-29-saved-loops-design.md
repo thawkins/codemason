@@ -161,7 +161,7 @@ An ended loop that can be resumed has `Acknowledged` and `Resume` on its card.
 
 ## Data
 
-Schema 33 adds one table. A row is there while the loop runs or is paused.
+Schema 34 adds one table. A row is there while the loop runs or is paused.
 
 | Column | Meaning |
 | --- | --- |

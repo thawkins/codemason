@@ -2,23 +2,32 @@
 //!
 //! A [`Document`] holds the text of one workflow file and what follows from it:
 //! the parsed workflow, its drawing and its problems, together with undo, the
-//! selection, the fields that hold something unusable and the dry run. It is pure
-//! state: the `App` reads and saves the file, a frontend draws the document.
+//! selection, the fields that hold something unusable, the dry run and the changes
+//! that an agent proposes. It is pure state: the `App` reads and saves the file, a
+//! frontend draws the document.
 //!
-//! Dependencies: `codemason-workflow` (edits to the text, step positions),
-//! `codemason-agent` (the file's identity and the checks before a run).
+//! Dependencies: `codemason-workflow` (edits to the text, step positions,
+//! proposals), `codemason-agent` (the file's identity, the checks before a run, and
+//! the limits of a proposal).
 
 use std::collections::BTreeMap;
 
+use codemason_agent::workflow::desk::{DeskError, MAX_STEPS, MAX_TEXT, ProposalState};
 use codemason_agent::workflow::{WorkflowFile, WorkflowService, check};
-use codemason_workflow::{COLUMN, Edited, Link, ParseError, ROW, SpliceError, apply, new_text};
 pub use codemason_workflow::{
-    Edit, EditError, Input, Issue, Limits, Repeat, Role, Severity, Step, Workflow, free_id,
-    is_valid_id,
+    CARD, Change, Edit, EditError, Effect, Input, Issue, Item, Limits, Mark, Repeat, Role,
+    Severity, Step, Workflow, free_id, is_valid_id,
+};
+use codemason_workflow::{
+    COLUMN, Edited, Link, ParseError, Preview, Proposal, ROW, SpliceError, apply, layout, new_text,
+    preview,
 };
 
 use crate::workflow_dry_run::DryRunView;
 use crate::workflow_pane::Graph;
+
+/// Why nothing can be accepted.
+pub(crate) const NOTHING_PROPOSED: &str = "No changes are proposed";
 
 /// The most steps that can be undone.
 const UNDO_LIMIT: usize = 200;
@@ -218,9 +227,108 @@ pub(crate) struct Contents {
 #[derive(Debug)]
 struct Past {
     text: String,
-    /// What the step between it and the text after it renamed, under the old and
-    /// the new name.
-    renamed: Option<(Named, Named)>,
+    /// What the step between it and the text after it renamed, in order, each under
+    /// the old and the new name. Only accepted changes can rename several things.
+    renamed: Vec<(Named, Named)>,
+}
+
+/// Changes that an agent proposes and the person has not decided about.
+#[derive(Debug, Clone)]
+pub struct ProposalView {
+    /// Which proposal it is. No other one, and no draft, ever gets this number.
+    pub number: u64,
+    /// The title of the session that it comes from.
+    pub from: String,
+    /// The changes, with what each one does.
+    pub proposal: Proposal,
+    /// The workflow with the changes, and what was removed still in it.
+    pub preview: Preview,
+    /// How [`Self::preview`] is drawn.
+    pub graph: Graph,
+    /// Whether the person wants the canvas to show it instead of the present workflow.
+    /// See [`Self::shows_result`].
+    pub is_on_canvas: bool,
+    /// Why they could not be accepted, for a person. Until the text changes.
+    pub error: Option<String>,
+    /// Why [`Self::preview`] is not on the canvas although the person wants it there, for
+    /// them: it is the result for an older text, and the changes no longer fit.
+    pub outdated: Option<String>,
+}
+
+impl ProposalView {
+    /// Whether the canvas shows the result now, and not the present workflow.
+    #[must_use]
+    pub const fn shows_result(&self) -> bool {
+        self.is_on_canvas && self.outdated.is_none()
+    }
+}
+
+/// A proposal, checked against the text that it was made for.
+#[derive(Debug)]
+pub(crate) struct CheckedProposal {
+    pub(crate) view: ProposalView,
+    /// The id of the session that it comes from.
+    pub(crate) session: String,
+    /// The warnings of the result.
+    pub(crate) warnings: Vec<Issue>,
+}
+
+impl CheckedProposal {
+    /// Make `changes` in `text`, which is a workflow, and check the result as a run
+    /// would. That takes seconds for a long workflow, so not on the thread of a
+    /// frontend.
+    ///
+    /// # Arguments
+    ///
+    /// * `file`, `agents`, `issues` - those of the document with this `text`.
+    /// * `session`, `from` - see [`Self::session`] and [`ProposalView::from`].
+    ///
+    /// # Errors
+    ///
+    /// Why it is not to be shown: a change cannot be made, the result is too large, or
+    /// it has an error that `text` does not have.
+    pub(crate) fn new(
+        file: &WorkflowFile,
+        agents: &[String],
+        text: &str,
+        issues: &[Issue],
+        changes: Vec<Change>,
+        session: String,
+        from: String,
+    ) -> Result<Self, DeskError> {
+        // Else the first change would be blamed for it.
+        let before = Workflow::parse(text).map_err(|e| DeskError::Refused(e.to_string()))?;
+        let (proposal, _) = Proposal::new(text, changes)?;
+        // Again, for the positions that accepting stores.
+        let result = proposal.apply(text, place_of_new_step)?;
+        check_size(&before, text, &result)?;
+        let found = problems(&result.workflow, file, agents);
+        let (errors, warnings): (Vec<Issue>, Vec<Issue>) = found.into_iter().partition(is_error);
+        let new = new_errors(errors, issues, || {
+            let renamed = only_renamed(before.clone(), text, &proposal);
+            problems(&renamed, file, agents)
+        });
+        if !new.is_empty() {
+            return Err(DeskError::Invalid(new));
+        }
+        let preview = preview(&before, &result.workflow);
+        let graph = Graph::new(&preview.workflow);
+        Ok(Self {
+            view: ProposalView {
+                // The app gives it one when it takes the proposal.
+                number: 0,
+                from,
+                proposal,
+                preview,
+                graph,
+                is_on_canvas: false,
+                error: None,
+                outdated: None,
+            },
+            session,
+            warnings,
+        })
+    }
 }
 
 /// One workflow open in the editor.
@@ -254,6 +362,10 @@ pub struct Document {
     /// The values typed for dry runs, by input. Each input exists. They are kept
     /// for the next dry run, and are not part of the text.
     dry_run_inputs: BTreeMap<String, String>,
+    /// The changes that wait for the person.
+    proposal: Option<Box<CheckedProposal>>,
+    /// What became of the last changes of each session that wait no more.
+    settled: BTreeMap<String, ProposalState>,
 }
 
 impl Document {
@@ -298,6 +410,35 @@ impl Document {
         Self::new(file, agents, text, workflow, None)
     }
 
+    /// Start a workflow with what an agent drafted, unsaved until its first save. Its
+    /// steps are arranged: a `layout` is left out.
+    ///
+    /// Checks the workflow, which takes seconds for a long one, so not on the thread
+    /// of a frontend.
+    ///
+    /// # Arguments
+    ///
+    /// * `file` - the file to create, from `WorkflowService::new_file`.
+    /// * `workflow` - what was drafted.
+    /// * `agents` - the names from `WorkflowService::agent_names`.
+    ///
+    /// # Errors
+    ///
+    /// [`ParseError`] when the file format cannot hold `workflow`.
+    pub fn draft(
+        file: WorkflowFile,
+        workflow: &Workflow,
+        agents: Vec<String>,
+    ) -> Result<Self, ParseError> {
+        let arranged = Workflow {
+            layout: BTreeMap::new(),
+            ..workflow.clone()
+        };
+        let text = serde_json::to_string_pretty(&arranged)? + "\n";
+        let workflow = Workflow::parse(&text)?;
+        Ok(Self::new(file, agents, text, workflow, None))
+    }
+
     fn new(
         file: WorkflowFile,
         agents: Vec<String>,
@@ -324,6 +465,8 @@ impl Document {
             renames: Vec::new(),
             dry_run: None,
             dry_run_inputs: BTreeMap::new(),
+            proposal: None,
+            settled: BTreeMap::new(),
         }
     }
 
@@ -406,12 +549,12 @@ impl Document {
         }
         let renamed = Named::renamed_by(edit);
         if !same_field {
-            self.push_undo(None);
+            self.push_undo(Vec::new());
         }
         if let (Some((from, to)), Some(step)) = (&renamed, self.undo.last_mut()) {
             // Typing on in one field renames the same thing again.
-            let first = step.renamed.take().map_or_else(|| from.clone(), |it| it.0);
-            step.renamed = Some((first, to.clone()));
+            let first = step.renamed.pop().map_or_else(|| from.clone(), |it| it.0);
+            step.renamed = vec![(first, to.clone())];
         }
         self.redo.clear();
         self.typing = field.cloned();
@@ -617,12 +760,13 @@ impl Document {
         let Some((text, workflow)) = latest(&self.undo) else {
             return false;
         };
-        let renamed = self.undo.pop().and_then(|past| past.renamed);
+        let renamed = self.undo.pop().map(|past| past.renamed);
+        let renamed = renamed.unwrap_or_default();
         self.redo.push(Past {
             text: self.text.clone(),
             renamed: renamed.clone(),
         });
-        if let Some((from, to)) = renamed {
+        for (from, to) in renamed.into_iter().rev() {
             self.follow(to, from);
         }
         self.restore(text, workflow);
@@ -640,9 +784,10 @@ impl Document {
         let Some((text, workflow)) = latest(&self.redo) else {
             return false;
         };
-        let renamed = self.redo.pop().and_then(|past| past.renamed);
+        let renamed = self.redo.pop().map(|past| past.renamed);
+        let renamed = renamed.unwrap_or_default();
         self.push_undo(renamed.clone());
-        if let Some((from, to)) = renamed {
+        for (from, to) in renamed {
             self.follow(from, to);
         }
         self.restore(text, workflow);
@@ -699,11 +844,195 @@ impl Document {
         self.naming = None;
         self.dry_run = None;
         if text != self.text {
-            self.push_undo(None);
+            self.push_undo(Vec::new());
             self.redo.clear();
             self.show(text, workflow);
         }
         Ok(())
+    }
+
+    /// The changes that an agent proposes and the person has not decided about.
+    #[must_use]
+    pub fn proposal(&self) -> Option<&ProposalView> {
+        self.proposal.as_ref().map(|it| &it.view)
+    }
+
+    /// What the agent of `session` is to know of proposals: that one waits, its own or
+    /// not, or else what became of its last one. Of another session's it hears only that
+    /// one ended, not what the person decided.
+    pub(crate) fn proposal_state_for(&self, session: &str) -> Option<ProposalState> {
+        match &self.proposal {
+            Some(own) if own.session == session => Some(ProposalState::Waiting),
+            Some(_) => Some(ProposalState::OtherSessionWaits),
+            None => self.settled.get(session).copied().or_else(|| {
+                let mut others = self.settled.values();
+                let has_ended = others.any(|state| *state == ProposalState::Ended);
+                has_ended.then_some(ProposalState::OtherSessionEnded)
+            }),
+        }
+    }
+
+    /// Have `proposal`, which was made for the present text, wait for the person,
+    /// instead of one that waits.
+    pub(crate) fn propose(&mut self, proposal: Box<CheckedProposal>) {
+        self.proposal = Some(proposal);
+    }
+
+    /// Let go of the changes that wait. The text stays. `state` is what became of them.
+    pub(crate) fn settle_proposal(&mut self, state: ProposalState) {
+        if let Some(proposal) = self.proposal.take() {
+            self.settled.insert(proposal.session, state);
+        }
+    }
+
+    /// Have the canvas show the result of the changes that wait, or the present
+    /// workflow. The result has what was edited since the changes came. If they no longer
+    /// fit there is none, and [`ProposalView::outdated`] says so.
+    pub(crate) fn show_proposal_on_canvas(&mut self, on: bool) {
+        let Some(CheckedProposal { view, .. }) = self.proposal.as_deref_mut() else {
+            return;
+        };
+        view.is_on_canvas = on;
+        view.outdated = None;
+        if !on {
+            return;
+        }
+        match view.proposal.apply(&self.text, place_of_new_step) {
+            Ok(result) => {
+                view.preview = preview(&self.workflow, &result.workflow);
+                view.graph = Graph::new(&view.preview.workflow);
+            }
+            Err(misfit) => {
+                view.outdated = Some(format!(
+                    "The canvas shows the present workflow: {misfit}. Undo your edit, or refuse \
+                     the changes."
+                ));
+            }
+        }
+    }
+
+    /// Make the changes that wait, all of them, as one undo step. A name that is being
+    /// typed is used first, as a step of its own.
+    ///
+    /// The result is checked once, as after any edit, and the text as well when the
+    /// result seems to have a new error.
+    ///
+    /// # Errors
+    ///
+    /// Why not, for a person, which [`ProposalView::error`] says from then on. Nothing
+    /// else has changed then: the name is still being typed, too.
+    pub(crate) fn accept_proposal(&mut self) -> Result<(), String> {
+        let accepted = self.make_proposed_changes();
+        match &accepted {
+            Ok(()) => self.settle_proposal(ProposalState::Accepted),
+            Err(why) => {
+                if let Some(proposal) = &mut self.proposal {
+                    proposal.view.error = Some(why.clone());
+                }
+            }
+        }
+        accepted
+    }
+
+    fn make_proposed_changes(&mut self) -> Result<(), String> {
+        let Some(CheckedProposal { view, .. }) = self.proposal.as_deref() else {
+            return Err(NOTHING_PROPOSED.to_string());
+        };
+        let proposal = view.proposal.clone();
+        // On copies, until nothing can go wrong any more.
+        let named = self.naming.as_ref();
+        let named = named.map(|(named, to)| apply(&self.text, &named.rename(to)));
+        let named = named.transpose().map_err(|e| {
+            let why = self.explain(&e);
+            format!("Nothing was changed. The name that is being typed cannot be used: {why}")
+        })?;
+        let (text, workflow, known) = match &named {
+            Some(named) => (&named.text, &named.workflow, &[][..]),
+            None => (&self.text, &self.workflow, &self.issues[..]),
+        };
+        let result = proposal.apply(text, place_of_new_step).map_err(|misfit| {
+            format!("Nothing was changed: {misfit}. Undo your edit, or refuse the changes.")
+        })?;
+        check_size(workflow, text, &result).map_err(|e| {
+            let kib = MAX_TEXT / 1024;
+            if matches!(e, DeskError::AlreadyTooLarge) {
+                format!(
+                    "Nothing was changed: the workflow already has more than {MAX_STEPS} steps or \
+                     {kib} KiB of text, and would get larger."
+                )
+            } else {
+                format!(
+                    "Nothing was changed: the workflow would have more than {MAX_STEPS} steps or \
+                     {kib} KiB of text."
+                )
+            }
+        })?;
+        let issues = problems(&result.workflow, &self.file, &self.agents);
+        let errors = issues.iter().filter(|it| is_error(it)).cloned().collect();
+        let new = new_errors(errors, known, || {
+            let renamed = only_renamed(workflow.clone(), text, &proposal);
+            problems(&renamed, &self.file, &self.agents)
+        });
+        if let Some(Issue { step, message, .. }) = new.first() {
+            let place = step.as_ref().map(|id| format!("step `{id}`: "));
+            let place = place.unwrap_or_default();
+            return Err(format!(
+                "Nothing was changed, because there would be a new error: {place}{message}"
+            ));
+        }
+
+        self.finish_name().map_err(|e| self.explain(&e))?;
+        self.end_typing();
+        self.redo.clear();
+        let mut renamed = Vec::new();
+        for item in proposal.items() {
+            renamed.extend(self.follow_change(&item.change));
+        }
+        self.push_undo(renamed);
+        self.show_checked(result.text, result.workflow, issues);
+        Ok(())
+    }
+
+    /// Let the selection, and what is kept by name, stay on what it is about when
+    /// `change` is made. Another thing can get the name of a deleted one later in the
+    /// same list.
+    ///
+    /// # Returns
+    ///
+    /// What it renames, under the old and the new name.
+    fn follow_change(&mut self, change: &Change) -> Option<(Named, Named)> {
+        let renamed = match change {
+            Change::RenameStep { from, to } => (Named::Step(from.clone()), to),
+            Change::RenameInput { from, to } => (Named::Input(from.clone()), to),
+            Change::RenameRole { from, to } => (Named::Role(from.clone()), to),
+            Change::DeleteStep { id } => {
+                let is_gone = match &self.selection {
+                    Selection::Workflow => false,
+                    Selection::Step(selected) => selected == id,
+                    Selection::Link(link) => link.from == *id || link.to == *id,
+                };
+                if is_gone {
+                    self.selection = Selection::Workflow;
+                }
+                return None;
+            }
+            Change::DeleteInput { name } => {
+                self.dry_run_inputs.remove(name);
+                return None;
+            }
+            Change::AddStep { .. }
+            | Change::SetStep { .. }
+            | Change::AddLink { .. }
+            | Change::DeleteLink { .. }
+            | Change::SetDescription { .. }
+            | Change::SetLimits { .. }
+            | Change::SetInput { .. }
+            | Change::SetRole { .. }
+            | Change::DeleteRole { .. } => return None,
+        };
+        let (from, to) = (renamed.0.clone(), renamed.0.renamed(renamed.1));
+        self.follow(from.clone(), to.clone());
+        Some((from, to))
     }
 
     /// Add a step with a free id, and select it.
@@ -755,7 +1084,7 @@ impl Document {
             id: id.clone(),
             step,
             role: new_role,
-            at: (!self.workflow.layout.is_empty()).then(|| self.free_place()),
+            at: (!self.workflow.layout.is_empty()).then(|| free_place(&self.graph.positions)),
         };
         self.edit(&add, None)?;
         self.select(Selection::Step(id));
@@ -964,7 +1293,7 @@ impl Document {
 
     /// Make the present text the one that undo goes back to. `renamed` is what
     /// the step from it renames.
-    fn push_undo(&mut self, renamed: Option<(Named, Named)>) {
+    fn push_undo(&mut self, renamed: Vec<(Named, Named)>) {
         if self.undo.len() == UNDO_LIMIT {
             self.undo.remove(0);
         }
@@ -981,13 +1310,23 @@ impl Document {
 
     /// Make `text`, which holds `workflow`, the present text.
     fn show(&mut self, text: String, workflow: Workflow) {
+        let issues = problems(&workflow, &self.file, &self.agents);
+        self.show_checked(text, workflow, issues);
+    }
+
+    /// [`Self::show`] for a `workflow` that has these `issues`.
+    fn show_checked(&mut self, text: String, workflow: Workflow, issues: Vec<Issue>) {
         let before = std::mem::replace(&mut self.workflow, workflow);
         let now = &self.workflow;
         if before.steps != now.steps || before.links != now.links || before.layout != now.layout {
             self.graph = Graph::new(now);
         }
-        self.issues = problems(now, &self.file, &self.agents);
+        self.issues = issues;
         self.text = text;
+        if let Some(proposal) = &mut self.proposal {
+            // That was about the text of before.
+            proposal.view.error = None;
+        }
         self.drop_missing();
     }
 
@@ -1020,18 +1359,105 @@ impl Document {
             used.push(id);
         }
     }
+}
 
-    /// A place in the leftmost column that is clear of every card.
-    fn free_place(&self) -> [f64; 2] {
-        let cards = || self.graph.positions.values();
-        // Whole points, because that is what is stored.
-        let least = |axis: usize| cards().map(|at| at[axis].floor()).reduce(f64::min);
-        let (x, mut y) = (least(0).unwrap_or(0.0), least(1).unwrap_or(0.0));
-        while cards().any(|at| (at[0] - x).abs() < COLUMN && (at[1] - y).abs() < ROW) {
-            y += ROW;
-        }
-        [x, y]
+/// A place in the leftmost column that is clear of every card in `positions`.
+fn free_place(positions: &BTreeMap<String, [f64; 2]>) -> [f64; 2] {
+    let cards = || positions.values();
+    // Whole points, because that is what is stored.
+    let least = |axis: usize| cards().map(|at| at[axis].floor()).reduce(f64::min);
+    let (x, mut y) = (least(0).unwrap_or(0.0), least(1).unwrap_or(0.0));
+    while cards().any(|at| (at[0] - x).abs() < COLUMN && (at[1] - y).abs() < ROW) {
+        y += ROW;
     }
+    [x, y]
+}
+
+/// The position to store for a step that is added to `workflow`, as
+/// [`Document::add_step`] does it.
+fn place_of_new_step(workflow: &Workflow) -> Option<[f64; 2]> {
+    (!workflow.layout.is_empty()).then(|| free_place(&layout(workflow)))
+}
+
+/// Check the `result` of a proposal for `workflow`, whose text is `text`, against the
+/// limits. A person can have made a larger workflow, which changes may make smaller.
+///
+/// # Errors
+///
+/// [`DeskError::TooLarge`] when the result is over a limit and larger in that measure than
+/// it was, or [`DeskError::AlreadyTooLarge`] when it was over that limit before.
+fn check_size(workflow: &Workflow, text: &str, result: &Edited) -> Result<(), DeskError> {
+    let steps = (workflow.steps.len(), result.workflow.steps.len(), MAX_STEPS);
+    let bytes = (text.len(), result.text.len(), MAX_TEXT);
+    for (before, after, limit) in [steps, bytes] {
+        if after > limit && after > before {
+            return Err(if before > limit {
+                DeskError::AlreadyTooLarge
+            } else {
+                DeskError::TooLarge
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Whether `issue` stops a run.
+fn is_error(issue: &Issue) -> bool {
+    issue.severity == Severity::Error
+}
+
+/// The errors that the changes of a proposal bring.
+///
+/// # Arguments
+///
+/// * `errors` - all those of the result.
+/// * `known` - issues of the text before.
+/// * `renamed` - the issues of the text before with only the renames made
+///   ([`only_renamed`]), because an old error can name something that is renamed. That
+///   is another whole check, so it is only asked for when `known` does not do.
+fn new_errors(
+    mut errors: Vec<Issue>,
+    known: &[Issue],
+    renamed: impl FnOnce() -> Vec<Issue>,
+) -> Vec<Issue> {
+    errors.retain(|error| !known.contains(error));
+    if !errors.is_empty() {
+        let old = renamed();
+        errors.retain(|error| !old.contains(error));
+    }
+    errors
+}
+
+/// `workflow`, which `text` holds, with only the renames of `proposal`: its problems
+/// are the old ones under the new names.
+///
+/// A rename that cannot be made alone is left out, such as one to the name of a step
+/// that the list deletes first. An old error there counts as new, and the agent is
+/// told about it.
+fn only_renamed(mut workflow: Workflow, text: &str, proposal: &Proposal) -> Workflow {
+    let mut text = text.to_string();
+    for item in proposal.items() {
+        let edit = match item.change.clone() {
+            Change::RenameStep { from, to } => Edit::RenameStep { from, to },
+            Change::RenameInput { from, to } => Edit::RenameInput { from, to },
+            Change::RenameRole { from, to } => Edit::RenameRole { from, to },
+            Change::AddStep { .. }
+            | Change::DeleteStep { .. }
+            | Change::SetStep { .. }
+            | Change::AddLink { .. }
+            | Change::DeleteLink { .. }
+            | Change::SetDescription { .. }
+            | Change::SetLimits { .. }
+            | Change::SetInput { .. }
+            | Change::DeleteInput { .. }
+            | Change::SetRole { .. }
+            | Change::DeleteRole { .. } => continue,
+        };
+        if let Ok(renamed) = apply(&text, &edit) {
+            (text, workflow) = (renamed.text, renamed.workflow);
+        }
+    }
+    workflow
 }
 
 /// The last of `texts` and what it holds. Each was shown before, so it parses.

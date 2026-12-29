@@ -353,7 +353,7 @@ fn test_persist_review_settings_writes_switch_and_model_together() {
         provider_id: "anthropic".to_string(),
         model_id: "claude".to_string(),
     };
-    let written = persist_review_settings(true, Some(&model)).expect("persist settings");
+    let written = persist_review_settings(true, Some(&model), true).expect("persist settings");
     assert_eq!(written, env.global_file());
     assert_eq!(
         read_json(&env.global_file()),
@@ -370,7 +370,7 @@ fn test_persist_review_settings_writes_switch_and_model_together() {
         "both settings are stored in one edit and every sibling key is kept"
     );
 
-    persist_review_settings(false, None).expect("clear model and turn off");
+    persist_review_settings(false, None, true).expect("clear model and turn off");
     assert_eq!(
         read_json(&env.global_file()),
         serde_json::json!({
@@ -381,5 +381,35 @@ fn test_persist_review_settings_writes_switch_and_model_together() {
             }
         }),
         "returning to the main model removes `model` and keeps the siblings"
+    );
+}
+
+#[test]
+#[serial]
+fn test_persist_review_settings_stores_the_autofix_default_across_a_reload() {
+    let env = Isolated::new();
+    env.write_global(r#"{"vcs":{"autofix":{"poll_secs":45},"review":{"enabled":true}}}"#);
+    persist_review_settings(true, None, false).expect("turn the default off");
+    assert_eq!(
+        read_json(&env.global_file()),
+        serde_json::json!({
+            "vcs": {
+                "autofix": { "poll_secs": 45, "default_on": false },
+                "review": { "enabled": true }
+            }
+        }),
+        "only the Auto-fix default changes"
+    );
+    let project = env.project("app", "{}");
+    std::env::set_current_dir(&project).expect("enter the project");
+    Config::invalidate_load_cache();
+    let config = Config::load().expect("reload");
+    assert!(!config.vcs.autofix.default_on(), "the choice is persisted");
+    assert!(config.vcs.review.enabled(), "reviews stay on");
+
+    persist_review_settings(true, None, true).expect("turn the default on");
+    assert_eq!(
+        read_json(&env.global_file())["vcs"]["autofix"]["default_on"],
+        true
     );
 }

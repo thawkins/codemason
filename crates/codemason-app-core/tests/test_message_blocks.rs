@@ -7,6 +7,7 @@ use codemason_agent::message::{
     ImageData, Message, MessagePart, Role, ToolCallState, ToolCallStatus,
 };
 use codemason_app_core::activity::RESULT_PREVIEW_MAX_LINES;
+use codemason_app_core::app::{CardState, CardWorkflow, WorkflowCard};
 use codemason_app_core::message_blocks::{TranscriptBlock, message_to_blocks};
 use codemason_app_core::styled::StyledLine;
 use serde_json::json;
@@ -289,4 +290,25 @@ fn test_message_blocks_still_cap_an_ordinary_tool_result() {
     let lines = tool_lines(&msg);
     assert_eq!(lines.len(), 1 + RESULT_PREVIEW_MAX_LINES + 1, "{lines:?}");
     assert_eq!(lines.last().map(String::as_str), Some("  ... 5 more lines"));
+}
+
+#[test]
+fn test_message_blocks_workflow_card_says_what_became_of_it() {
+    let card = |state| WorkflowCard {
+        number: 7,
+        name: "re\u{1b}[31mlease".to_string(),
+        anchor: None,
+        state,
+    };
+    let block = TranscriptBlock::workflow(&card(CardState::DraftWaiting), CardWorkflow::Closed);
+    let text = "A draft of the workflow release is ready.";
+    assert_eq!(block.plain_text(), text);
+    let block = TranscriptBlock::workflow(&card(CardState::Ended), CardWorkflow::Saved);
+    let text = "The proposed changes to the workflow release ended without a decision.";
+    assert_eq!(block.plain_text(), text);
+    // The card itself writes out what is hidden, so it gets all of the name.
+    let TranscriptBlock::Workflow { card, .. } = block else {
+        panic!("the block of a workflow");
+    };
+    assert_eq!(card.name, "re\u{1b}[31mlease");
 }

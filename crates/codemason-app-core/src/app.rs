@@ -200,6 +200,10 @@ mod swarm_team_test;
 pub mod toolchain;
 pub mod undo;
 mod windows;
+mod workflow_drafting;
+pub use self::workflow_drafting::{
+    CardState, CardWorkflow, SETTLED_WORKFLOW_CARDS_MAX, WorkflowCard,
+};
 pub mod workflow_editor;
 mod workflow_pane;
 mod workflow_tab;

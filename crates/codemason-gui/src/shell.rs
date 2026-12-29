@@ -942,6 +942,9 @@ impl Shell {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.show(ui);
+        // The App cannot see the field, and a draft would take its place.
+        let is_name_typed = crate::panels::workflow_editor::is_name_typed(ui.ctx());
+        self.app.note_workflow_name_typed(is_name_typed);
         self.run_dialog_keys(ui.ctx());
         // The keys and the pointer are the dialog's from the next frame on.
         if dialogs::replaces_tab_menu(ui.ctx(), &self.app) {

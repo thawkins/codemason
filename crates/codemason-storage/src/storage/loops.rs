@@ -81,7 +81,7 @@ pub struct LoopCounts {
     pub goal_checks: u32,
 }
 
-/// Creates the table (schema version 33).
+/// Creates the table (schema version 34).
 pub(super) fn create_loops_table(tx: &Connection) -> Result<()> {
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS session_loops (

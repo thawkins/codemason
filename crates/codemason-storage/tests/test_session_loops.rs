@@ -229,17 +229,17 @@ fn test_loop_follows_its_session() {
     assert_eq!(rows, 0);
 }
 
-/// A version-32 database would never create the table, and then no session could
+/// A version-33 database would never create the table, and then no session could
 /// be deleted.
 #[test]
-fn test_a_version_32_database_gains_the_loops() {
+fn test_a_version_33_database_gains_the_loops() {
     let dir = crate::test_temp_dir().expect("temp dir");
     let path = dir.path().join("codemason.db");
     {
         let storage = Storage::open(&path).expect("open");
         storage.create_session("s", "/nonexistent/p").expect("s");
         let rewind = "DROP TABLE session_loops; \
-             UPDATE settings SET value = '32' WHERE key = 'schema_version';";
+             UPDATE settings SET value = '33' WHERE key = 'schema_version';";
         let guard = storage.conn_lock_for_test().expect("lock");
         guard.execute_batch(rewind).expect("rewind");
     }

@@ -4,6 +4,10 @@
 * Direct edits to Cargo.lock (cargo owns it) and to .env files (secrets).
 * `git checkout` used to rewind files (AGENTS.md, "GitHub Access"). Switching
   or creating branches is still allowed.
+* Costly or forbidden test and PR commands (AGENTS-LANGUAGE.md, "Test Commands";
+  AGENTS.md, "GitHub Access"): `cargo test` other than `--doc` or `--test all`,
+  a full `cargo nextest run` whose output is not saved to a file, and
+  `gh pr checks --watch`.
 
 Exit 2 blocks the call and shows stderr to Claude. This is a guard against
 mistakes, not a security boundary: a command it cannot parse is allowed.
@@ -22,6 +26,20 @@ BRANCH_OPTIONS = {"-b", "-B", "--orphan", "-t", "--track", "--detach", "-d"}
 # Resolving a merge conflict picks a side; it does not rewind work.
 CONFLICT_OPTIONS = {"--ours", "--theirs"}
 REWIND_OPTIONS = {"-f", "--force", "-p", "--patch"}
+# Programs that run the command given as their arguments.
+WRAPPERS = {"timeout", "time", "nice", "env", "command", "do", "then", "else", "!"}
+# `cargo nextest run` options that select tests, and those that take a value (so
+# that the value is not taken for a test-name filter).
+SELECT_OPTIONS = ("-p", "--package", "-E", "--filterset", "--filter-expr")
+NEXTEST_VALUE_OPTIONS = {
+    "-j", "--jobs", "--test-threads", "--build-jobs", "-P", "--profile", "-F", "--features",
+    "--cargo-profile", "--target", "--target-dir", "--manifest-path", "--config-file",
+    "--config", "--retries", "--failure-output", "--success-output", "--status-level",
+    "--final-status-level", "--partition", "--color", "--max-fail", "--run-ignored",
+    "--no-tests", "--message-format", "--exclude", "--test", "--bin", "--bench", "--example",
+}
+# Output sent to a file: `> file`, `2> file`, `&> file` or `| tee file`.
+SAVES_OUTPUT = re.compile(r">\s*(?!/dev/null)[^\s>&|]|\btee\s+\S")
 
 
 def block(message):
@@ -104,16 +122,72 @@ def rewinds_files(args, cwd):
     return bool(git_output(cwd, "ls-files", "--", names[0]))
 
 
-def check_command(command, cwd):
-    for words in map(drop_redirects, split_commands(command)):
-        while words and re.match(r"\w+=", words[0]):
+def unwrap(words):
+    """Drop leading variable assignments and wrappers such as `timeout 1500`."""
+    while words:
+        if re.match(r"\w+=", words[0]):
             words = words[1:]
+        elif words[0] in WRAPPERS:
+            words = words[1:]
+            while words and re.match(r"-|\d", words[0]):
+                words = words[1:]
+        else:
+            break
+    return words
+
+
+def runs_full_suite(args):
+    """Return True if `cargo nextest run <args>` selects no crate and no test."""
+    if "--no-run" in args:
+        return False
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg == "--":
+            return True  # what follows goes to the test binaries
+        elif arg.startswith(SELECT_OPTIONS) or not arg.startswith("-"):
+            return False
+        else:
+            skip = arg in NEXTEST_VALUE_OPTIONS
+    return True
+
+
+def check_cargo(args, command):
+    if args and args[0].startswith("+"):
+        args = args[1:]
+    if args[:1] in (["test"], ["t"]):
+        one_target = "--test=all" in args or ("--test", "all") in zip(args, args[1:])
+        if "--doc" not in args and not one_target:
+            block(
+                "Blocked: this workspace runs tests with `cargo nextest run`. Use "
+                "`cargo nextest run -p <crate> -E 'test(test_<file>::)'`. Only "
+                "`cargo test --doc` and `cargo test --test all` are allowed."
+            )
+    elif args[:1] == ["nextest"] and args[1:2] in (["run"], ["r"]):
+        if runs_full_suite(args[2:]) and not SAVES_OUTPUT.search(command):
+            block(
+                "Blocked: the full suite can take 40 minutes, so save its output: add "
+                "`> target/temp/<name>.log 2>&1`. To run less, use -p <crate> or -E."
+            )
+
+
+def check_command(command, cwd):
+    for words in map(unwrap, map(drop_redirects, split_commands(command))):
         if not words:
             continue
         if words[0] == "cd" and len(words) > 1:
             target = os.path.join(cwd, os.path.expanduser(words[1]))
             cwd = target if os.path.isdir(target) else cwd
-        if os.path.basename(words[0]) != "git":
+        program = os.path.basename(words[0])
+        if program == "cargo":
+            check_cargo(words[1:], command)
+        elif program == "gh" and words[1:3] == ["pr", "checks"] and "--watch" in words:
+            block(
+                "Blocked: AGENTS.md forbids polling a pull request. Enable Auto-fix on it "
+                "instead, or run `gh pr checks` once without --watch."
+            )
+        if program != "git":
             continue
         rest, git_cwd = words[1:], cwd
         while rest and rest[0].startswith("-"):

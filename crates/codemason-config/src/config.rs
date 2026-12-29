@@ -4554,7 +4554,7 @@ pub struct ReviewModelRef {
 /// `vcs.review` key holds a value that is not a JSON object.
 pub fn persist_review_enabled(enabled: bool) -> anyhow::Result<PathBuf> {
     Config::edit_global_config(|root| {
-        let review = review_section_mut(root)?;
+        let review = vcs_section_mut(root, "review")?;
         let value = serde_json::Value::Bool(enabled);
         if review.get("enabled") == Some(&value) {
             return Ok(false);
@@ -4587,7 +4587,7 @@ pub fn persist_review_model(model: Option<&ReviewModelRef>) -> anyhow::Result<Pa
     Config::edit_global_config(|root| match model {
         Some(model) => {
             let value = serde_json::to_value(model)?;
-            let review = review_section_mut(root)?;
+            let review = vcs_section_mut(root, "review")?;
             if review.get("model") == Some(&value) {
                 return Ok(false);
             }
@@ -4598,11 +4598,14 @@ pub fn persist_review_model(model: Option<&ReviewModelRef>) -> anyhow::Result<Pa
     })
 }
 
-/// Save the `vcs.review` switch and chosen model together in one edit of the
-/// user-global configuration file (FR-002, FR-007, FR-008, FR-009).
+/// Save the `vcs.review` switch and chosen model, and `vcs.autofix.default_on`,
+/// together in one edit of the user-global configuration file (FR-002, FR-007,
+/// FR-008, FR-009).
 ///
-/// The dialog that edits both settings writes them in one edit, so a failure
-/// leaves neither half written. Like [`persist_review_enabled`] and
+/// The dialog that edits these settings writes them in one edit, so a failure
+/// leaves none half written. `autofix_default` is written only when it differs
+/// from the value in effect (`true` when the key is absent), so saving the
+/// dialog does not pin the default. Like [`persist_review_enabled`] and
 /// [`persist_review_model`], the edit writes only the user-global file (or the
 /// `--config` file) through [`Config::edit_global_config`], leaves every other
 /// key alone, and writes nothing when the file already holds the requested
@@ -4618,10 +4621,23 @@ pub fn persist_review_model(model: Option<&ReviewModelRef>) -> anyhow::Result<Pa
 pub fn persist_review_settings(
     enabled: bool,
     model: Option<&ReviewModelRef>,
+    autofix_default: bool,
 ) -> anyhow::Result<PathBuf> {
     Config::edit_global_config(|root| {
-        let review = review_section_mut(root)?;
         let mut changed = false;
+        let stored_autofix = root
+            .get("vcs")
+            .and_then(|vcs| vcs.get("autofix"))
+            .and_then(|autofix| autofix.get("default_on"))
+            .and_then(serde_json::Value::as_bool);
+        if stored_autofix.unwrap_or(true) != autofix_default {
+            vcs_section_mut(root, "autofix")?.insert(
+                "default_on".to_string(),
+                serde_json::Value::Bool(autofix_default),
+            );
+            changed = true;
+        }
+        let review = vcs_section_mut(root, "review")?;
         let enabled_value = serde_json::Value::Bool(enabled);
         if review.get("enabled") != Some(&enabled_value) {
             review.insert("enabled".to_string(), enabled_value);
@@ -4643,16 +4659,17 @@ pub fn persist_review_settings(
     })
 }
 
-/// The `vcs.review` object of a raw config root, creating `vcs` and `review`
-/// when they are absent or `null`.
+/// The `vcs.<section>` object of a raw config root, creating `vcs` and the
+/// section when they are absent or `null`.
 ///
 /// # Errors
 ///
-/// Returns an error when `vcs` or `vcs.review` is present and is not a JSON
+/// Returns an error when `vcs` or `vcs.<section>` is present and is not a JSON
 /// object.
-fn review_section_mut(
-    root: &mut serde_json::Map<String, serde_json::Value>,
-) -> anyhow::Result<&mut serde_json::Map<String, serde_json::Value>> {
+fn vcs_section_mut<'a>(
+    root: &'a mut serde_json::Map<String, serde_json::Value>,
+    section: &str,
+) -> anyhow::Result<&'a mut serde_json::Map<String, serde_json::Value>> {
     let vcs = root
         .entry("vcs".to_string())
         .or_insert(serde_json::Value::Null);
@@ -4662,15 +4679,15 @@ fn review_section_mut(
     let vcs = vcs
         .as_object_mut()
         .ok_or_else(|| anyhow::anyhow!("config key 'vcs' is not an object"))?;
-    let review = vcs
-        .entry("review".to_string())
+    let value = vcs
+        .entry(section.to_string())
         .or_insert(serde_json::Value::Null);
-    if review.is_null() {
-        *review = serde_json::Value::Object(serde_json::Map::new());
+    if value.is_null() {
+        *value = serde_json::Value::Object(serde_json::Map::new());
     }
-    review
+    value
         .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("config key 'vcs.review' is not an object"))
+        .ok_or_else(|| anyhow::anyhow!("config key 'vcs.{section}' is not an object"))
 }
 
 /// The existing `vcs.review` object of a raw config root, or `None` when `vcs`

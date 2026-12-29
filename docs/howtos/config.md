@@ -2115,7 +2115,7 @@ reviews on or choose the provider that receives its code.
 | `vcs.autofix.poll_secs` | `u64` | `60` | Seconds between Auto-fix polls; never below 30. |
 | `vcs.autofix.max_attempts` | `u32` | `3` | Wake-ups per trigger kind per head commit before Auto-fix pauses; at least 1. |
 | `vcs.autofix.max_total_attempts` | `u32` | `10` | Wake-ups per request across all its commits and trigger kinds before Auto-fix pauses; at least 1. |
-| `vcs.autofix.default_on` | `bool` | `true` | Whether a newly bound request starts with Auto-fix on. |
+| `vcs.autofix.default_on` | `bool` | `true` | Whether a newly bound request starts with Auto-fix on (the Reviews dialog's **Enable Autofix for PRs**). It affects neither reviews nor `/autofix on`. |
 | `vcs.autofix.wake_on_green` | `bool` | `true` | Whether a request that goes green wakes its session as well as publishing the ready notice; it stands down on its own when Auto-merge is armed. |
 | `vcs.review.enabled` | `bool` | `false` | Whether pull requests are reviewed by an agent (`/review on` / `/review off`, and the Reviews dialog's **Auto-Review** switch). |
 | `vcs.review.model` | object | none | `provider_id` and `model_id` the reviewing agent runs on; unset runs reviews on the main model (`/review model <provider>/<model>`, `/review model default` clears it). |
@@ -2123,7 +2123,7 @@ reviews on or choose the provider that receives its code.
 Every `vcs` setting is written back to the user-global file (or the file named
 by `--config`) and takes effect without a restart: a save invalidates the
 processor's config cache, and turning Auto-Review on wakes the Auto-fix watcher
-so an already-watched pull request is reviewed at the next poll. See
+so an already-bound pull request is reviewed at the next poll. See
 [`slashcommands/review.md`](slashcommands/review.md) for the review feature and
 its settings, and [`docs/howtos/teams.md`](teams.md) / the Auto-fix section of
 [`QUICKSTART.md`](../../QUICKSTART.md) for Auto-fix.
