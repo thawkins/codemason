@@ -480,9 +480,17 @@ DeskDive's own safety gates left in place. Section 5.6 has the rules.
    it: any model in a chat can use it, not only a workflow step. It only looks; it does not
    click or type. It is off until a person turns it on, and a person decides which window
    is seen. Whether it is our own code or `desktop_observe` of DeskDive is for its design.
+   **The switch is a `DESK` chip** (asked for by the owner on 2026-12-29) beside `LAZY` and
+   `YOLO` in the status bar's Details (`Service` in `panels/status_bar.rs`), with a
+   `/desk on|off` command. One switch covers looking at windows and, later, operating them.
+   It is off by default, saved in the user's `codemason.json` with the same helper as `yolo`
+   (`RuntimeFlag::persist_to_global`), and a project file cannot turn it on. While it is off
+   no model is offered the desktop tools. It is a caution chip. It allows the tools to be
+   used; it does not replace the confirmation of a click or of typing. The chip ships
+   together with the first desktop tool, so that it never switches nothing.
 2. **Review DeskDive again** before building on it: its current release, tool names,
    licence and Windows signing. Section 2 describes v0.4.1 only. Pin the version.
-3. **Setup and consent:** desktop steps are off by default. Turning them on says that
+3. **Setup and consent:** desktop steps are off by default, behind the `DESK` switch. Turning them on says that
    screenshots go to the configured model.
 4. **Desktop step:** a goal, the application it concerns and a time limit, with exits
    `confirmed`, `contradicted` and `uncertain`. "Acted, but could not check" is
