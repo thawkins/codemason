@@ -228,6 +228,7 @@ fn act(ctx: &egui::Context, app: &mut App, action: MapAction, now: Instant) {
             let answering = app.answering_session(&session_id);
             app.request_reveal(&answering);
         }
+        MapAction::ResumeLoop(session_id) => app.request_loop_resume(&session_id),
         MapAction::RevealRun(run_id) => app.request_run_reveal(&run_id),
     }
 }

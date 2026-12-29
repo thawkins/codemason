@@ -8,13 +8,15 @@
 //!
 //! A workflow run is asked for as well ([`App::request_run_reveal`]). The window of a
 //! workflow that has it open comes to the front, else the main one with the run in the
-//! Workflow tab. Nothing is answered, approved, resumed or acknowledged.
+//! Workflow tab. Nothing is answered, approved or acknowledged. A loop goes on when the
+//! map asked for that ([`App::request_loop_resume`]), once its session is shown.
 //!
 //! Dependencies: `egui`, `codemason-app-core` for the sessions, [`crate::dialogs`]
 //! and [`crate::panel_windows`].
 //!
 //! [`App::request_reveal`]: codemason_app_core::app::App::request_reveal
 //! [`App::request_run_reveal`]: codemason_app_core::app::App::request_run_reveal
+//! [`App::request_loop_resume`]: codemason_app_core::app::App::request_loop_resume
 
 use std::time::Instant;
 
@@ -32,6 +34,14 @@ impl Shell {
         if let Some(id) = self.app.take_reveal_request() {
             self.reveal_session(ctx, &id);
         }
+        if let Some(id) = self.app.take_loop_resume_request()
+            && self.reveal_session(ctx, &id)
+        {
+            self.app.resume_shown_loop(&id);
+            // The card goes at once, also while the map is paused.
+            self.app.read_session_map(Instant::now());
+            ctx.request_repaint();
+        }
         if let Some(run) = self.app.take_run_reveal_request() {
             self.reveal_run(ctx, &run);
         }
@@ -43,18 +53,20 @@ impl Shell {
     ///
     /// The status line says so when the session does not exist any more, and the map
     /// reads the sessions again.
-    pub(super) fn reveal_session(&mut self, ctx: &egui::Context, id: &str) {
+    ///
+    /// Returns whether the session is shown.
+    pub(super) fn reveal_session(&mut self, ctx: &egui::Context, id: &str) -> bool {
         self.settle_dialog_home(ctx);
         if dialogs::blocks_panel_windows(ctx, &self.app) {
             self.raise_dialog_home(ctx);
-            return;
+            return false;
         }
         let window = WindowKey::Session(id.to_string());
         if self.is_there(&window) {
             self.windows.raise(ctx, &window);
-        } else {
-            self.reveal_in_main(ctx, id);
+            return true;
         }
+        self.reveal_in_main(ctx, id)
     }
 
     /// Bring the workflow window to the front that has the run `run` open, and show the
@@ -88,11 +100,15 @@ impl Shell {
     }
 
     /// Select the session `id` in the main window and bring that to the front.
-    fn reveal_in_main(&mut self, ctx: &egui::Context, id: &str) {
+    ///
+    /// Returns whether it is selected.
+    fn reveal_in_main(&mut self, ctx: &egui::Context, id: &str) -> bool {
         let before = self.app.session.session_id.clone();
-        if self.select_in_main(ctx, id) {
+        let is_selected = self.select_in_main(ctx, id);
+        if is_selected {
             self.show_main(ctx, before);
         }
+        is_selected
     }
 
     /// Select the session `id` in the main window, with its transcript in front. If that
