@@ -202,7 +202,7 @@ fn paint(
     let row = facts(width, 1).size().y;
     let fixed = title.size().y + LINE_GAP + bar;
     let above = button.map_or(rect.bottom(), |button| button.top() - BUTTON_ROOM);
-    let spare = above - rect.top() - TOP_ROOM - fixed - 2.0 * row;
+    let spare = row.mul_add(-2.0, above - rect.top() - TOP_ROOM - fixed);
     let (detail, facts, middle) = if card.actions.len() > 1 && spare >= 0.0 {
         // The detail wraps first, and the facts into what it leaves.
         let rows = 2 + (spare / row) as usize;
