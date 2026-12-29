@@ -18,6 +18,7 @@ use codemason_app_core::app::{
     QuestionRequest, QueuedInput,
 };
 use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, StepStatus};
+use codemason_app_core::status_text;
 use codemason_app_core::workflow_editor::Selection;
 use codemason_app_core::workflow_pane::WorkflowSide;
 use codemason_gui::Shell;
@@ -1020,7 +1021,10 @@ fn nothing_else_brings_the_transcript_to_the_front() {
         assert_eq!(rig.front(), PaneId::Workflow, "{command}");
     }
     let status = rig.app().status.clone();
-    assert!(status.contains("no session matches"), "{status}");
+    assert!(
+        status.contains(&status_text::session_unmatched("missing")),
+        "{status}"
+    );
     assert!(rig.is_shown(&status), "the error is seen");
 
     // To move through the sidebar opens nothing, and it keeps the keyboard when
@@ -1464,7 +1468,7 @@ fn the_research_chip_brings_the_transcript_to_the_front() {
         rig.harness.run_steps(10);
         assert_eq!(rig.front(), front, "the run of {session}");
         let status = rig.app().status.clone();
-        let is_error = status.contains("session not found");
+        let is_error = status.contains(&status_text::session_not_found("missing"));
         assert_eq!(is_error, session == "missing", "{status}");
         assert_eq!(rig.is_shown(card), front == PaneId::Messages);
         rig.app_mut().status.clear();

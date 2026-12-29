@@ -19,6 +19,7 @@ use codemason_app_core::app::{
     GithubLogin, LogLevel, MessageOrigin, PluginStoreInstallResult, ProviderSetupStep, QueuedInput,
     SessionView, StoreProbeReport, WebsearchReport,
 };
+use codemason_app_core::status_text;
 use codemason_plugins::StoreKind;
 use codemason_research::{PlanDecision, PlanGate, PlanProposal};
 use codemason_storage::SessionKind;
@@ -133,7 +134,11 @@ async fn new_reports_to_its_session() {
             *app.newproj_result.lock().expect("result") =
                 Some(Ok((REPORT.to_string(), String::new())));
             app.poll_newproj_result();
-            assert_eq!(app.status, "new: scaffolded", "the status line is final");
+            assert_eq!(
+                app.status,
+                status_text::NEW_SCAFFOLDED,
+                "the status line is final"
+            );
         },
     )
     .await;
@@ -162,7 +167,7 @@ async fn govcreate_reports_to_its_session() {
             });
             app.poll_govcreate_result();
             assert_eq!(logged(app, "[ .. ] guard"), 0, "progress is not logged");
-            assert_eq!(app.status, "spec govcreate: failed");
+            assert_eq!(app.status, status_text::spec_govcreate("failed"));
         },
     )
     .await;
@@ -184,7 +189,7 @@ async fn bench_reports_to_its_session() {
                     summaries: Vec::new(),
                 }));
             app.poll_pending_bench();
-            assert_eq!(app.status, "bench: done");
+            assert_eq!(app.status, status_text::BENCH_DONE);
         },
     )
     .await;
@@ -233,7 +238,7 @@ async fn websearch_reports_to_its_session() {
                     report: REPORT.to_string(),
                 });
             app.poll_websearch_test_result();
-            assert_eq!(app.status, "websearch: engine test complete");
+            assert_eq!(app.status, status_text::WEBSEARCH_TESTED);
         },
     )
     .await;
@@ -294,7 +299,7 @@ async fn detached_sub_agent_reports_to_its_session() {
         |app, _| app::seed_spawn_outcome_for_tests(app, Err(REPORT.to_string())),
         async |app, _| {
             app::poll_spawn_result_for_tests(app);
-            assert!(app.status.starts_with("[warn] spawn failed"));
+            assert!(app.status.starts_with(&status_text::spawn_failed("")));
         },
     )
     .await;
@@ -374,7 +379,7 @@ async fn store_check_reports_to_its_session() {
                     report: REPORT.to_string(),
                 });
             app.poll_plugin_store_probe_result();
-            assert_eq!(app.status, "plugins: store check complete");
+            assert_eq!(app.status, status_text::PLUGINS_CHECKED);
         },
     )
     .await;
@@ -657,11 +662,7 @@ async fn a_closed_sessions_editor_text_replaces_no_draft() {
     assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
     assert_eq!(app.session.input, "draft of B");
     assert!(!app.is_input_locked());
-    assert!(
-        app.status.contains("shown when it is opened again"),
-        "{}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::editor_session_closed(true));
     assert_eq!(logged(&app, REPORT), 1);
     app.switch_to_session(&a).expect("open A again");
     assert!(transcript(&app.session).contains(REPORT));
@@ -1033,7 +1034,10 @@ async fn the_outcome_of_a_check_is_shown_in_the_window() {
     app.session.is_processing = true;
     merged(&mut app, &a);
     let shown = window_status(&mut app, &a);
-    assert!(shown.contains("PR #12 merged at abcdef0"), "{shown}");
+    assert!(
+        shown.contains(&status_text::merge_it_done("PR #12", "abcdef0")),
+        "{shown}"
+    );
     assert_eq!(app.status, "main");
 }
 
@@ -1170,7 +1174,8 @@ async fn a_refused_branch_check_is_reported_in_its_session() {
 /// done is a fact, so it is told with its commit.
 #[tokio::test]
 async fn a_full_queue_is_reported_in_its_session() {
-    let said = ["queue is full", "PR #12 merged at abcdef0", "queue is full"];
+    let done = status_text::merge_it_done("PR #12", "abcdef0");
+    let said = ["queue is full", done.as_str(), "queue is full"];
     for ((prompt, deliver, _), said) in ACCEPTED.into_iter().zip(said) {
         let (mut app, a, _b, _dir) = a_parked_in_its_project().await;
         app.input_queue_capacity = 0;
@@ -1193,7 +1198,7 @@ async fn a_done_merge_is_reported_when_the_queue_is_full() {
     app.session.is_processing = true;
     merged(&mut app, &a);
     for shown in [app.status.clone(), transcript(&app.session)] {
-        let done = shown.find("PR #12 merged at abcdef0");
+        let done = shown.find(&status_text::merge_it_done("PR #12", "abcdef0"));
         let full = shown.find("queue is full");
         assert!(done.is_some() && done < full, "{shown}");
     }
@@ -1229,11 +1234,12 @@ async fn a_done_merge_is_reported_for_a_closed_session() {
     let before = transcript(&app.session);
     merged(&mut app, &a);
     assert_eq!(transcript(&app.session), before, "B is unchanged");
-    assert_eq!(app.status, "merge it: PR #12 merged at abcdef0");
+    assert_eq!(app.status, status_text::merge_it_done("PR #12", "abcdef0"));
     app.switch_to_session(&a).expect("open A again");
     let in_a = transcript(&app.session);
+    let done = status_text::merge_it_done("PR #12", "abcdef0");
     for part in [
-        "PR #12 merged at abcdef0",
+        done.as_str(),
         "https://example.invalid/pull/12",
         "The branch was kept.",
     ] {
@@ -1271,7 +1277,7 @@ async fn a_second_new_is_refused() {
 
     app.execute_slash_command(NEW).await;
 
-    assert_eq!(app.status, "[warn] /new is already running");
+    assert_eq!(app.status, status_text::NEW_RUNNING);
     assert_eq!(transcript(&app.session), before);
     assert_eq!(std::fs::read_dir(dir.path()).expect("dir").count(), 0);
 
@@ -1303,7 +1309,7 @@ async fn a_second_govcreate_is_refused() {
     app.execute_slash_command(&govcreate_command(dir.path()))
         .await;
 
-    assert_eq!(app.status, "[warn] /spec govcreate is already running");
+    assert_eq!(app.status, status_text::SPEC_GOVCREATE_RUNNING);
     assert_eq!(transcript(&app.session), before);
     assert!(!dir.path().join("out").exists(), "nothing is written");
 
@@ -1376,7 +1382,7 @@ async fn a_govcreate_that_panics_ends() {
         tokio::time::sleep(Duration::from_millis(10)).await;
         app.poll_govcreate_result();
     }
-    assert_eq!(app.status, "spec govcreate: failed");
+    assert_eq!(app.status, status_text::spec_govcreate("failed"));
     let shown = transcript(&app.session);
     assert!(shown.contains("ended without a result"), "{shown}");
 }
@@ -2006,7 +2012,7 @@ async fn a_compaction_that_panics_gives_the_waiting_prompt_back() {
     }
     assert_eq!(app.session.input, "the prompt");
     assert!(
-        app.status.contains("ended without a result"),
+        app.status.contains(status_text::COMPACTION_NO_RESULT),
         "{}",
         app.status
     );
@@ -2259,17 +2265,12 @@ async fn a_research_plan_command_answers_its_own_project() {
 async fn the_status_line_of_a_research_plan_names_another_project() {
     let (mut app, _a, _b) = app_in_a().await;
     let _other = waiting_plan(&mut app, "/work/p1", "runtimes", "tokio").await;
-    assert!(
-        app.status.contains("'runtimes' of project '/work/p1'"),
-        "{}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::research_plan_waits_elsewhere("runtimes", "/work/p1")
     );
     assert!(!app.status.contains("/research plan"), "{}", app.status);
     let here = app.cwd_path.display().to_string();
     let _own = waiting_plan(&mut app, &here, "runtimes", "smol").await;
-    assert!(
-        app.status.contains("/research plan approve runtimes"),
-        "{}",
-        app.status
-    );
+    assert_eq!(app.status, status_text::research_plan_waits("runtimes"));
 }

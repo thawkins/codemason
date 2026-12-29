@@ -3147,7 +3147,7 @@ impl App {
         {
             self.report_to_origin(origin_session.as_deref(), &report);
             self.show_job_status(origin_session.as_deref(), "plugins", |app| {
-                app.status = "plugins: store check complete".to_string();
+                app.status = crate::status_text::PLUGINS_CHECKED.to_string();
             });
         }
     }

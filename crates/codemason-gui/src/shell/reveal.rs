@@ -104,7 +104,7 @@ impl Shell {
         self.prompt.stop_composing_in_main(ctx, &mut self.app);
         ctx.request_repaint_of(ViewportId::ROOT);
         if let Err(err) = self.app.switch_to_session(id) {
-            self.app.status = format!("[warn] session: {err}");
+            self.app.status = codemason_app_core::status_text::session_refused(err);
             // The map shows a session that is gone.
             self.app.sidebar.dirty = true;
             self.app.read_session_map(Instant::now());

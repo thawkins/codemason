@@ -284,7 +284,7 @@ impl crate::app::App {
         if let ExtractEvent::Done(result) = &notice.event {
             self.status = match result {
                 Ok(_) => format!("research: extracted a table from '{}'", notice.name),
-                Err(_) => format!("research: could not extract a table from '{}'", notice.name),
+                Err(_) => crate::status_text::research_not_extracted(&notice.name),
             };
         }
         if self.research_extract.name != notice.name || self.research_extract.root != notice.root {

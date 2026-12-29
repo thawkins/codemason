@@ -8,6 +8,7 @@ mod support;
 
 use std::time::Duration;
 
+use codemason_app_core::status_text;
 use codemason_app_core::workflow_editor::Selection;
 use codemason_app_core::workflow_pane::WorkflowSide;
 use codemason_gui::dock::{PaneId, default_layout, load_dock};
@@ -89,7 +90,7 @@ fn a_diff_that_is_not_open_gets_no_window() {
     rig.steps(2);
     rig.run("window.diff");
     assert_eq!(rig.windows.open(), []);
-    assert_eq!(rig.app().status, "No diff is open");
+    assert_eq!(rig.app().status, status_text::NO_DIFF_OPEN);
 }
 
 #[test]

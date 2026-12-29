@@ -18,6 +18,7 @@ use codemason_agent::storage::RunOwner;
 use codemason_app_core::app::App;
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::scheduled_panel::{INTERVAL_REQUIRED, ScheduleKind};
+use codemason_app_core::status_text;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::scheduled::{
@@ -855,7 +856,7 @@ fn test_scheduled_dialog_research_card_opens_the_report() {
     assert!(!is_open(&ctx), "the dialog closes for the viewer");
     assert_eq!(
         harness.state().app().status,
-        "research: opening 'topic-a'..."
+        status_text::research_opening("topic-a")
     );
 }
 

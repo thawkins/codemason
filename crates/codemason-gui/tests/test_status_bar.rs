@@ -12,6 +12,7 @@ mod support;
 use codemason_app_core::app::{App, UiCommand};
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 use codemason_app_core::log_channel::tui_log_channel;
+use codemason_app_core::status_text;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::status_bar::{Service, status_bar_ui};
@@ -627,7 +628,7 @@ fn test_status_bar_yolo_toggle_switches_the_mode() {
             .state()
             .app()
             .status
-            .contains("YOLO mode enabled")
+            .contains(&status_text::yolo_mode(true))
     );
     assert_eq!(
         rig.harness.get_by_label(label).accesskit_node().toggled(),
@@ -645,7 +646,7 @@ fn test_status_bar_yolo_toggle_switches_the_mode() {
             .state()
             .app()
             .status
-            .contains("YOLO mode disabled")
+            .contains(&status_text::yolo_mode(false))
     );
 }
 

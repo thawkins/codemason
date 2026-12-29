@@ -16,6 +16,7 @@ use codemason_agent::event::Event;
 use codemason_app_core::app::{
     ConfiguredProvider, DeviceFlowKind, PROVIDER_LIST, ProviderSetupStep, ProviderSource,
 };
+use codemason_app_core::status_text;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -709,10 +710,8 @@ async fn test_reset_openai_account_removes_credential_and_disables_provider() {
             .expect("read selected model"),
         None
     );
-    assert!(
-        app.status
-            .contains("Provider OpenAI Account (ChatGPT) reset"),
-        "status: {}",
-        app.status
+    assert_eq!(
+        app.status,
+        status_text::provider_reset("OpenAI Account (ChatGPT)")
     );
 }

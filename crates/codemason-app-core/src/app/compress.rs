@@ -207,7 +207,7 @@ impl App {
                 Ok(result) => result
                     .map(|o: CompactionOutcome| o.new_messages)
                     .map_err(|e| e.to_string()),
-                Err(_) => Err("it ended without a result".to_string()),
+                Err(_) => Err(crate::status_text::COMPACTION_NO_RESULT.to_string()),
             };
             *recover_poisoned(compact_result.lock(), "compact_result") = Some(outcome);
         });

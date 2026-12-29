@@ -473,7 +473,7 @@ than assumed.
             let mut output = String::from("From: /team show\n");
             if teams.is_empty() {
                 output.push_str("No registered teams found.");
-                self.status = "team: show all (0)".to_string();
+                self.status = crate::status_text::TEAM_SHOW_NONE.to_string();
             } else {
                 output.push_str("## Registered teams\n\n");
                 // One Markdown table row per team, with the scope and path that

@@ -672,11 +672,10 @@ fn test_autofix_panel_check_now_sits_under_the_last_poll_and_scans_on_click() {
         app.autofix_wake.is_some(),
         "the press leaves a watcher to perform the scan"
     );
-    assert!(
-        app.status
-            .starts_with("autofix: checking the watched requests now"),
-        "the status names the scan, got {:?}",
-        app.status
+    assert_eq!(
+        app.status,
+        codemason_gui::panels::autofix::check_now_status(true),
+        "the status names the scan"
     );
 }
 
@@ -1039,11 +1038,10 @@ fn test_autofix_panel_check_now_is_reachable_from_the_keyboard() {
         app.autofix_wake.is_some(),
         "Enter starts the scan the button offers"
     );
-    assert!(
-        app.status
-            .starts_with("autofix: checking the watched requests now"),
-        "the status names the scan, got {:?}",
-        app.status
+    assert_eq!(
+        app.status,
+        codemason_gui::panels::autofix::check_now_status(true),
+        "the status names the scan"
     );
     assert!(
         app.session.messages.is_empty(),

@@ -85,7 +85,9 @@ where
 /// Current schema version - bump when migrating.
 ///
 /// v4 (PERF-073): added the `idx_symbols_name_nocase` collation index.
-const SCHEMA_VERSION: i32 = 4;
+/// v5 (SQLITE T-09): `init_schema` skips its statements when the version is
+/// current, so each change of them needs a new version. Nothing else changed.
+const SCHEMA_VERSION: i32 = 5;
 
 /// Maximum rows a single graph-derivation load materialises (ANTIPAT M6.4 /
 /// audit 4.1).
@@ -238,7 +240,18 @@ impl IndexStore {
             PRAGMA synchronous = NORMAL;
             PRAGMA temp_store = MEMORY;
             PRAGMA foreign_keys = ON;
-
+            ",
+        )?;
+        // SQLITE T-09: the version is written after the statements below, so it
+        // also says that they all ran. A new database has no such table yet.
+        if self
+            .schema_version()
+            .is_ok_and(|version| version == i64::from(SCHEMA_VERSION))
+        {
+            return Ok(());
+        }
+        self.conn.execute_batch(
+            "
             CREATE TABLE IF NOT EXISTS schema_version (
                 version INTEGER NOT NULL
             );

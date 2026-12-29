@@ -48,6 +48,7 @@ pub mod schedule;
 /// Scheduled jobs of the app and records of job runs.
 pub mod scheduled;
 pub mod startup;
+pub mod stored_output;
 pub mod strutil;
 pub mod thinking;
 /// The one decoder for accumulated tool-call argument text (spec

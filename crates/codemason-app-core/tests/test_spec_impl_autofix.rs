@@ -377,7 +377,10 @@ async fn waiting_wake_ups_keep_to_the_limit_of_the_queue() {
     wake(&mut run, "second").await;
     assert_eq!(queued(&run), ["first"]);
     let status = run.app.autofix_status.get("s").expect("status");
-    assert!(status.contains("input queue is full"), "{status}");
+    assert!(
+        status.contains(&status_text::autofix_not_delivered("")),
+        "{status}"
+    );
 }
 
 /// `Next` picks the first entry that may go out, and says when there is none.

@@ -276,7 +276,7 @@ impl App {
         };
 
         if self.govcreate_running {
-            self.status = "[warn] /spec govcreate is already running".to_string();
+            self.status = crate::status_text::SPEC_GOVCREATE_RUNNING.to_string();
             return;
         }
 

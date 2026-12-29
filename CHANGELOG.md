@@ -18,12 +18,22 @@
 
 - A message with several text parts goes to OpenAI-compatible servers as one string, no
   longer as a list of parts, which some of them refuse.
+- The database keeps at most 64 KB of each text in a tool result: the start and the end,
+  with a note of how much is missing. The model gets the same as before, and reports of
+  sub-agents stay whole. A longer result is cut in the transcript once its session is
+  read from the database again.
+- Opening a code index that is up to date no longer runs its 27 schema statements.
 
 ### Fixed
 
 - Transcript: entries whose message is gone, such as questions and plans, changed their order
   in each frame.
 - Transcript: at its end, it did not follow a new entry at once.
+
+### Tests
+
+- The foreign keys of the database are pinned by a test, and set by codemason itself
+  instead of only by the SQLite it is built with.
 
 ## [1.0.198] - 2026-12-28
 
@@ -293,6 +303,8 @@
 - The status texts that the slash-command suites compare now come from one place, so a
   wording change no longer edits the same string in nine test files. The `/spec reverse`
   test accepts a run on a machine without a GitHub token, as CI has.
+- The other status texts that tests compare, among them those of `/sandboxes`, research
+  plans, the deletion of a project and the workflow windows, come from the same place.
 - Session map: a workflow dry run is covered as neither a wait nor work, alone and beside
   a run that waits (`test_session_map_workflows`, `test_session_map_approvals`), and the
   timed scene of 100 sessions now includes sessions that wait for an approval.

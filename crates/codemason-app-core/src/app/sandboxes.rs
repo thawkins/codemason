@@ -573,13 +573,13 @@ impl App {
             Ok(Command::Open) => return self.open_sandbox_panel(),
             Ok(Command::Help) => {
                 self.append_assistant_text(&text::help());
-                self.status = "sandboxes: help".to_string();
+                self.status = crate::status_text::sandboxes("help");
                 return;
             }
             Ok(command) => command,
             Err(problem) => {
                 self.append_assistant_text(&format!("From: /sandboxes\n\n[warn] {problem}"));
-                self.status = "sandboxes: nothing done".to_string();
+                self.status = crate::status_text::sandboxes("nothing done");
                 return;
             }
         };
@@ -594,10 +594,10 @@ impl App {
                 "From: /sandboxes\n\n[warn] Another `/sandboxes` command is still running, so \
                  nothing was done. Try again when it has answered.",
             );
-            self.status = "sandboxes: nothing done".to_string();
+            self.status = crate::status_text::sandboxes("nothing done");
             return;
         };
-        self.status = "sandboxes: working...".to_string();
+        self.status = crate::status_text::sandboxes("working...");
         let origin = self.session.session_id.clone();
         let access = self.sandbox_access();
         let inbox = Arc::clone(&self.sandbox_jobs.inbox);
@@ -606,7 +606,7 @@ impl App {
             drop(previews);
             let (text, status) = run.unwrap_or_else(|reason| {
                 let text = format!("From: /sandboxes\n\n[err] {reason}");
-                (text, "sandboxes: failed".to_string())
+                (text, crate::status_text::sandboxes("failed"))
             });
             lock(&inbox).push(Message::Report {
                 origin,
@@ -673,7 +673,7 @@ impl App {
             if let Answer::Changed(action, outcome, _) = answer
                 && !outcome.problems(action).is_empty()
             {
-                let text = format!("sandboxes: {}", outcome.remaining(action));
+                let text = crate::status_text::sandboxes(outcome.remaining(action));
                 self.push_log_no_agent(LogLevel::Warn, text);
             }
             return;

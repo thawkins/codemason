@@ -227,15 +227,9 @@ impl App {
         }
         // The command answers a run of the current project only.
         self.status = if key == PlanKey::new(&self.cwd_path, &key.name) {
-            format!(
-                "research: '{}' is waiting for plan approval (/research plan approve {})",
-                key.name, key.name
-            )
+            crate::status_text::research_plan_waits(&key.name)
         } else {
-            format!(
-                "research: '{}' of project '{}' is waiting for plan approval",
-                key.name, key.project
-            )
+            crate::status_text::research_plan_waits_elsewhere(&key.name, &key.project)
         };
         self.research_plans_waiting.push_back(PendingPlan {
             project: key.project,

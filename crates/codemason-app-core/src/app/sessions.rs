@@ -1403,7 +1403,7 @@ impl App {
         }
         if let Some(index) = self.background.position(session_id) {
             let Some(view) = self.background.remove(index) else {
-                return Err(format!("session not found: {session_id}"));
+                return Err(crate::status_text::session_not_found(session_id));
             };
             let previous = std::mem::replace(&mut self.session, view);
             self.park_session(previous);
@@ -1413,7 +1413,7 @@ impl App {
         self.storage
             .get_session(session_id)
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("session not found: {session_id}"))?;
+            .ok_or_else(|| crate::status_text::session_not_found(session_id))?;
         let fresh = self.fresh_session_view();
         let previous = std::mem::replace(&mut self.session, fresh);
         let previous_cwd = (self.cwd_path.clone(), self.cwd.clone());
@@ -1782,7 +1782,7 @@ impl App {
     ) -> Result<(), String> {
         let dir = self
             .session_directory(id)
-            .ok_or_else(|| format!("session not found: {id}"))?;
+            .ok_or_else(|| crate::status_text::session_not_found(id))?;
         self.open_directory_in(&dir, target)
     }
 
@@ -1804,7 +1804,7 @@ impl App {
     pub(crate) fn open_session_terminal(&mut self, id: &str) -> Result<(), String> {
         let dir = self
             .session_directory(id)
-            .ok_or_else(|| format!("session not found: {id}"))?;
+            .ok_or_else(|| crate::status_text::session_not_found(id))?;
         if !dir.is_dir() {
             let branch = self
                 .sidebar
@@ -2239,7 +2239,7 @@ impl App {
             .map_err(|e| e.to_string())?
             .is_none()
         {
-            return Err(format!("session not found: {id}"));
+            return Err(crate::status_text::session_not_found(id));
         }
         let messages = self
             .storage
@@ -2432,7 +2432,7 @@ impl App {
             .map_err(|e| e.to_string())?;
         self.check_tree_idle(id, &tree)?;
         if tree.is_empty() {
-            return Err(format!("session not found: {id}"));
+            return Err(crate::status_text::session_not_found(id));
         }
         let title = match self.session_title(id) {
             t if t.is_empty() => format!("untitled {}", short_session_id(id)),
@@ -2485,7 +2485,7 @@ impl App {
                 .map_err(|e| e.to_string())?;
             self.check_tree_idle(id, &tree)?;
             if tree.is_empty() {
-                return Err(format!("session not found: {id}"));
+                return Err(crate::status_text::session_not_found(id));
             }
         }
         self.open_row_action(crate::app::RowAction::DeleteSessions {
@@ -3052,7 +3052,7 @@ fn match_session_query(query: &str, candidates: &[(String, String)]) -> Result<S
         })
         .collect();
     match matches.as_slice() {
-        [] => Err(format!("no session matches `{query}`")),
+        [] => Err(crate::status_text::session_unmatched(query)),
         [(id, _)] => Ok(id.clone()),
         many => Err(format!(
             "`{query}` matches {} sessions: {}",

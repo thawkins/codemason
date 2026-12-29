@@ -3,6 +3,7 @@
 mod support;
 
 use codemason_app_core::app::App;
+use codemason_app_core::status_text;
 
 fn joined_text(app: &App) -> String {
     app.session
@@ -35,10 +36,7 @@ async fn test_research_extract_app_without_a_model_reports_why() {
         "{:?}",
         app.research_extract
     );
-    assert_eq!(
-        app.status,
-        "research: could not extract a table from 'trial'"
-    );
+    assert_eq!(app.status, status_text::research_not_extracted("trial"));
 }
 
 #[tokio::test]
