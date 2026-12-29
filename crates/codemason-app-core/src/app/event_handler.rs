@@ -540,6 +540,9 @@ impl App {
             } if self.is_current_session(session_id) => {
                 self.on_loop_paused(reason, iterations);
             }
+            Event::LoopResumed { ref session_id, .. } if self.is_current_session(session_id) => {
+                self.on_loop_resumed();
+            }
             Event::LoopChangeSummary {
                 ref session_id,
                 ref status,
@@ -2446,6 +2449,8 @@ impl App {
         // Without a turn in flight this reports something else (`/update`), or
         // the same failure again.
         let of_an_old_turn = self.session.end_is_of_an_old_turn();
+        // Before the queue goes on below: an offer to roll back is open again.
+        let was_refused = self.undo_refused_resume();
         // A turn that has started and holds its flag goes on after this, and one
         // that has said that it failed still has its end to come.
         let goes_on = self.session.is_processing
@@ -2453,7 +2458,7 @@ impl App {
         if self.session.turn_in_flight() && !of_an_old_turn {
             let cancel = self.session.cancel_flag.as_ref();
             let stopped = cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
-            self.session.turn_failed = !stopped;
+            self.session.turn_failed = !stopped && !was_refused;
             // A `/spec impl` run is paused by either, so that the queue below
             // sends no wake-up of Auto-fix.
             self.session.agent_halted = stopped;

@@ -12,6 +12,7 @@
 use thiserror::Error;
 
 use crate::event::Event;
+use crate::goal::check_as_data;
 use crate::session::loop_capture::{LoopCapture, git_state};
 use crate::session::loop_state::{LoopSpec, LoopTracker, StopCondition};
 use crate::session::loop_store::{PAUSED_BY_CRASH, stale_before_ms};
@@ -76,8 +77,9 @@ pub fn resume_prompt(from: &LoopProgress) -> String {
         from.spec.goal
     );
     if let Some(reason) = &from.last_check {
-        prompt.push_str("\n\nThe last check found that the goal was not met: ");
-        prompt.push_str(reason);
+        let finding = format!("The last check found that the goal was not met: {reason}");
+        prompt.push_str("\n\n");
+        prompt.push_str(&check_as_data(&finding));
     }
     prompt
 }
@@ -276,14 +278,9 @@ impl SessionProcessor {
         let captures = self.active_loop_captures.read().await;
         let in_memory = captures.get(session_id).cloned();
         drop(captures);
-        let stored = self.loop_store.load_capture(session_id).await;
-        let has_files = |capture: &LoopCapture| capture.snapshot.is_some();
-        let found = match (stored, in_memory) {
-            (Some(stored), Some(in_memory)) if !has_files(&stored) => Some(in_memory),
-            (stored, in_memory) => stored.or(in_memory),
-        };
+        let found = self.loop_store.newest_capture(session_id, in_memory).await;
         let note = match &found {
-            Some(capture) if has_files(capture) => Some(NOTE_WHILE_PAUSED),
+            Some(capture) if capture.snapshot.is_some() => Some(NOTE_WHILE_PAUSED),
             // It has changed nothing yet, so there is nothing to tell.
             Some(_) => None,
             None => Some(NOTE_FROM_RESUME),

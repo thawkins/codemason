@@ -310,7 +310,9 @@ command and the agent answers without a tool call, one more model call judges:
    that cannot be read, an error or no answer within 120 seconds is tried once more,
    and then pauses the loop too.
 
-The tokens of the check count for `cost_limit`. `Esc` ends the loop also while the
+The tokens of the check count for `cost_limit` and are in the cost summary of the turn, at
+the price of the model that was asked. Of a check without an answer, those count that the
+provider had reported by then. `Esc` ends the loop also while the
 check runs. An answer of the agent that was cut off is not checked; it ends the loop
 with `error`. The check uses the model of the session unless `loop.judge_model` names
 another one; the provider of that model then gets the evidence.

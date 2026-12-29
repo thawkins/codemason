@@ -9,7 +9,8 @@
   check is one model call that reads what the agent did. If the goal is not met, the agent
   gets the reason and goes on; after 10 such checks the loop pauses. This costs one more
   model call each time the agent says that it is done. `loop.judge: false` turns it off,
-  `loop.judge_model` gives it a model of its own, and `loop.max_goal_checks` is the limit.
+  `loop.judge_model` gives it a model of its own, and `loop.max_goal_checks` is the limit. Its
+  tokens count for the cost limit and in the cost summary.
 - A `/loop` outlives the app. If codemason is closed or crashes while a loop runs, the loop
   is paused, with its goal, limits, steps and tokens, and its offer to roll back. Nothing
   goes on by itself. The first start updates the database to version 34.

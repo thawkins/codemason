@@ -12,11 +12,11 @@ use codemason_agent::event::Event;
 use codemason_agent::message::Message;
 use codemason_agent::session::loop_resume::{LoopProgress, ResumeRefused, resume_prompt};
 use codemason_agent::session::loop_state::LoopSpec;
-use codemason_agent::session::loop_store::PAUSED_BY_USER;
+use codemason_agent::session::loop_store::{PAUSED_BY_USER, TAKEN_OVER};
 use codemason_storage::{LoopRunState, SavedLoop};
 
 use crate::app::App;
-use crate::app::state::LogLevel;
+use crate::app::state::{LogLevel, RollbackOfferState};
 use crate::session_map::MapLoop;
 use crate::status_text;
 
@@ -53,6 +53,15 @@ impl LoopWord {
             Self::Resume => false,
         }
     }
+}
+
+/// What [`App::resume_loop`] changed before it knows that the loop goes on.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingResume {
+    /// The message that it showed.
+    message_id: Option<String>,
+    /// The offer to roll back that it withdrew.
+    rollback: Option<RollbackOfferState>,
 }
 
 /// How the loop of a turn begins.
@@ -206,12 +215,48 @@ impl App {
             }
         };
         // The next end offers the files from before the loop again.
-        self.session.pending_rollback = None;
+        let rollback = self.session.pending_rollback.take();
         self.session_map.forget_paused_loop(session_id);
         self.note_loop_start(session_id, &progress);
         let shown = format!("[loop resumed] {}", progress.spec.goal);
         let agent = self.loop_dispatch_agent(&progress.spec);
         self.run_loop_turn(session_id, agent, shown, start);
+        let message_id = self
+            .session
+            .messages
+            .last()
+            .map(|message| message.id.clone());
+        self.session.pending_resume = Some(PendingResume {
+            message_id,
+            rollback,
+        });
+    }
+
+    /// Takes back what [`Self::resume_loop`] showed, when the loop did not go on:
+    /// another process was faster, or it could not be read.
+    ///
+    /// # Returns
+    ///
+    /// Whether a loop was being resumed.
+    pub(super) fn undo_refused_resume(&mut self) -> bool {
+        let Some(pending) = self.session.pending_resume.take() else {
+            return false;
+        };
+        let shown = pending.message_id;
+        self.session
+            .messages
+            .retain(|message| Some(&message.id) != shown.as_ref());
+        self.session.pending_rollback = pending.rollback;
+        if let Some(id) = self.session.session_id.clone() {
+            self.forget_loop_start(&id);
+        }
+        true
+    }
+
+    /// The loop goes on: from now on its next end makes the offer to roll back.
+    pub(super) fn on_loop_resumed(&mut self) {
+        self.session.pending_resume = None;
+        self.session.pending_rollback = None;
     }
 
     /// Whether a loop can start or go on in the session in view; if not, the
@@ -340,9 +385,13 @@ impl App {
     /// Tells the session in view that its loop is paused.
     pub(super) fn on_loop_paused(&mut self, reason: &str, iterations: u64) {
         let count = crate::app::helpers::plural(iterations, "iteration");
+        let next = if reason == TAKEN_OVER {
+            "It can go on there."
+        } else {
+            "Go on with `/loop resume`, or end it with `/loop stop`."
+        };
         self.on_report_block(&format!(
-            "[..] Goal loop paused - {count}\nReason: {reason}\nGo on with `/loop resume`, or \
-             end it with `/loop stop`."
+            "[..] Goal loop paused - {count}\nReason: {reason}\n{next}"
         ));
         self.push_log_no_agent(LogLevel::Info, format!("loop paused * {count} * {reason}"));
         self.status = status_text::LOOP_IS_PAUSED.to_string();

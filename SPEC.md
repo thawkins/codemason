@@ -4066,11 +4066,14 @@ The code is `codemason-agent::session::{loop_store, loop_resume, loop_capture}`.
 - **Several processes.** A running loop belongs to the process that runs it, which reports
   every 10 seconds. One that was silent for 60 seconds is paused by any other process, as
   `codemason stopped unexpectedly`. Resuming claims the row in one transaction, so a loop
-  runs once. A process that lost its loop stops at its next step.
+  runs once. A process that lost its loop stops at its next step, and before that its first
+  write to a file is refused and the stored files of the loop stay as they are.
 - **Resuming.** A paused, stopped or failed loop goes on with its steps and tokens; one
   whose budget was used up gets the same budget once more, from 0. The count of goal checks
   starts again. The agent is told that the loop was interrupted, that files may have changed
-  and what the last check said. It needs a provider, a model and no running turn.
+  and what the last check said, which is marked as data. It needs a provider, a model and no
+  running turn. A resume that is refused leaves the transcript and the offer to roll back as
+  they were.
 - **Rolling back.** The files from before the loop are kept in one file for each loop in the
   data folder, readable by the user only, until the loop is over and the offer to roll back
   is answered. If that file is missing or cannot be read, the offer after a resume says that
@@ -9421,7 +9424,9 @@ publishes `Event::RunCostSummary` on the event bus. Consumers such as the GUI
 and the HTTP SSE stream use this event to surface per-run spend without having
 to accumulate per-request `TokenUsage` events themselves. The summary includes
 input tokens, output tokens, estimated USD cost, model identifier, and
-wall-clock duration.
+wall-clock duration. The goal checks of a loop are in its tokens and its cost, each at the
+price of the model that was asked; the model identifier is that of the turn. They publish no
+`TokenUsage`, which stands for the size of the context.
 
 ### 21.3 Dry-Run Readiness Report
 

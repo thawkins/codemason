@@ -1616,6 +1616,12 @@ impl SessionProcessor {
         if capture.snapshot.is_some() {
             return Ok(()); // Already captured before an earlier write action.
         }
+        // The files of the other process must not be replaced, nor its work be
+        // written over: it can take up to a heartbeat until this one stops.
+        let storage = self.session_manager.storage();
+        if self.loop_store.is_lost(storage, session_id).await {
+            anyhow::bail!("{}", self.loop_store.why_lost());
+        }
         let snapshot = crate::session::loop_capture::capture_pre_loop_snapshot(
             session_id,
             message_id,
@@ -3672,8 +3678,16 @@ impl SessionProcessor {
         use crate::session::AbortOnDrop;
         let _usage_guard = AbortOnDrop(usage_listener);
 
-        let publish_run_cost_summary =
-            self.run_cost_summary_publisher(session_id, &turn, usage_accum.clone());
+        // The checks of a loop's goal are requests too, but not of the agent, and
+        // can be of another model: as `Event::TokenUsage` they would count for the
+        // size of the context.
+        let check_usage = Arc::new(Mutex::new(Vec::new()));
+        let publish_run_cost_summary = self.run_cost_summary_publisher(
+            session_id,
+            &turn,
+            usage_accum.clone(),
+            Arc::clone(&check_usage),
+        );
 
         // 3-5. System prompt, chat history, and the agent-loop setup.
         let setup_msg_id = turn_user_msg_id.clone();
@@ -3687,6 +3701,7 @@ impl SessionProcessor {
                 run_id,
                 turn_user_msg_id,
                 publish_run_cost_summary: &publish_run_cost_summary,
+                check_usage: &check_usage,
             })
             .await
         {
@@ -3785,6 +3800,7 @@ impl SessionProcessor {
             run_id,
             turn_user_msg_id,
             publish_run_cost_summary,
+            check_usage,
         } = scope;
 
         // 3. Build system prompt
@@ -3891,6 +3907,7 @@ impl SessionProcessor {
             run_id,
             turn_user_msg_id,
             publish_run_cost_summary,
+            check_usage,
             system_prompt: std::sync::Arc::clone(&system_prompt),
             turn_prompt,
             context_window,
@@ -5254,18 +5271,25 @@ impl SessionProcessor {
         let mut verdict = Err(String::new());
         // A model that answers badly once can do better the second time.
         for _ in 0..2 {
-            let check = tokio::select! {
+            let mut tokens = (0, 0);
+            let checked = tokio::select! {
                 // The user goes before an answer that is there already.
                 biased;
-                // The gates of the next step end the loop.
-                () = env.interrupted() => return GoalGate::Exit(StepExit::Continue),
-                check = self.check_goal_once(env, &spec.goal, &evidence) => check,
+                () = env.interrupted() => None,
+                checked = self.check_goal_once(env, &spec.goal, &evidence, &mut tokens) => {
+                    Some(checked)
+                }
             };
+            env.record_check_usage(tokens);
             if let Some(tracker) = state.loop_tracker.as_mut() {
-                tracker.record_tokens(check.tokens.0, check.tokens.1);
+                tracker.record_tokens(tokens.0, tokens.1);
                 self.persist_loop_tracker(session_id, tracker, None).await;
             }
-            verdict = check.verdict;
+            // The gates of the next step end the loop.
+            let Some(checked) = checked else {
+                return GoalGate::Exit(StepExit::Continue);
+            };
+            verdict = checked;
             if verdict.is_ok() {
                 break;
             }
@@ -5311,8 +5335,11 @@ impl SessionProcessor {
         messages.push(ChatMessage {
             role: "user".to_string(),
             content: ChatContent::Text(format!(
-                "A check found that the goal is not met yet: {reason}\n\nThe goal: {}\n\n\
+                "{}\n\nThe goal: {}\n\n\
                  Go on until it is met, and show the proof, such as the output of the tests.",
+                crate::goal::check_as_data(&format!(
+                    "A check found that the goal is not met yet: {reason}"
+                )),
                 spec.goal
             )),
         });
@@ -5327,12 +5354,14 @@ impl SessionProcessor {
     /// * `env` - the turn's read-only context.
     /// * `goal` - the goal of the loop.
     /// * `evidence` - what the turn did.
+    /// * `tokens` - gets what the check used, also when it is given up.
     async fn check_goal_once(
         &self,
         env: &TurnEnv<'_>,
         goal: &str,
         evidence: &str,
-    ) -> crate::goal::GoalCheck {
+        tokens: &mut (u64, u64),
+    ) -> Result<crate::goal::GoalVerdict, String> {
         let config = &env.turn.session_config;
         let check = async {
             let (model, client) = match &config.r#loop.judge_model {
@@ -5350,16 +5379,11 @@ impl SessionProcessor {
                 }
             };
             let checker = crate::goal::GoalChecker::new(model, client);
-            Ok(checker.check(goal, evidence).await)
+            checker.check(goal, evidence, tokens).await
         };
         let check = tokio::time::timeout(GOAL_CHECK_TIMEOUT, check).await;
         let secs = GOAL_CHECK_TIMEOUT.as_secs();
-        check
-            .unwrap_or_else(|_| Err(format!("no answer within {secs} seconds")))
-            .unwrap_or_else(|e| crate::goal::GoalCheck {
-                verdict: Err(e),
-                tokens: (0, 0),
-            })
+        check.unwrap_or_else(|_| Err(format!("no answer within {secs} seconds")))
     }
 
     /// Pause a loop whose goal is not met, or not known to be, and that is not to
@@ -5723,6 +5747,7 @@ impl SessionProcessor {
         session_id: &str,
         turn: &crate::session::loop_steps::TurnClient,
         accum: Arc<Mutex<(u64, u64)>>,
+        check_usage: Arc<Mutex<Vec<UsageRecord>>>,
     ) -> impl Fn(u64) + use<> {
         let prices = merged_prices(&turn.session_config.prices);
         let bus = self.event_bus.clone();
@@ -5734,14 +5759,16 @@ impl SessionProcessor {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone();
-            let summary = compute_run_cost(
-                vec![UsageRecord {
-                    model_id: model_id.clone(),
-                    input_tokens,
-                    output_tokens,
-                }],
-                &prices,
-            );
+            let mut usage = check_usage
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            usage.push(UsageRecord {
+                model_id: model_id.clone(),
+                input_tokens,
+                output_tokens,
+            });
+            let summary = compute_run_cost(usage, &prices);
             // Persist the summary so it can be attached to an explicit
             // `--include-cost` session export (FR-018). Stored separately
             // from the transcript so the default export never leaks cost.
@@ -7135,6 +7162,8 @@ struct TurnScope<'a> {
     turn_user_msg_id: String,
     /// Publishes the turn's `Event::RunCostSummary` for a run duration.
     publish_run_cost_summary: &'a (dyn Fn(u64) + Sync),
+    /// What the goal checks of the turn used, for that summary.
+    check_usage: &'a Mutex<Vec<UsageRecord>>,
 }
 
 /// The read-only context every phase of the agent loop consults; built once
@@ -7159,6 +7188,8 @@ struct TurnEnv<'a> {
     turn_user_msg_id: String,
     /// Publishes the turn's `Event::RunCostSummary` for a run duration.
     publish_run_cost_summary: &'a (dyn Fn(u64) + Sync),
+    /// What the goal checks of the turn used, for that summary.
+    check_usage: &'a Mutex<Vec<UsageRecord>>,
     /// The turn's system prompt with every advertised tool (the surface each
     /// step's fit renders from).
     system_prompt: Arc<str>,
@@ -7183,6 +7214,23 @@ struct TurnEnv<'a> {
 }
 
 impl TurnEnv<'_> {
+    /// Counts the input and output `tokens` of a goal check for the cost summary,
+    /// at the price of the model that was asked.
+    fn record_check_usage(&self, tokens: (u64, u64)) {
+        let judge = self.turn.session_config.r#loop.judge_model.as_ref();
+        let turn_model = &self.turn.model_ref.model_id;
+        let usage = UsageRecord {
+            model_id: judge.map_or(turn_model, |model| &model.model_id).clone(),
+            input_tokens: tokens.0,
+            output_tokens: tokens.1,
+        };
+        let mut checks = self
+            .check_usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        checks.push(usage);
+    }
+
     /// Waits until the user has asked this turn to stop.
     async fn interrupted(&self) {
         while !self.interrupt_requested() {

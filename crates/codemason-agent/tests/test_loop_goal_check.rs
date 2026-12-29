@@ -192,6 +192,60 @@ async fn test_goal_check_with_an_unknown_provider() {
     assert!(reason.contains("'nowhere' is not registered"), "{reason}");
 }
 
+/// The input and output tokens in the cost summary of a turn.
+fn summary_tokens(rig: &mut Rig) -> Vec<(u64, u64)> {
+    let of_summary = |event: Event| match event {
+        Event::RunCostSummary {
+            input_tokens,
+            output_tokens,
+            ..
+        } => Some((input_tokens, output_tokens)),
+        _ => None,
+    };
+    rig.seen().into_iter().filter_map(of_summary).collect()
+}
+
+/// Two requests of the agent and two checks, 100 and 10 tokens each.
+#[tokio::test]
+async fn test_goal_check_is_in_the_cost_summary() {
+    let mut rig = Rig::new(&json!({}), &[], &[Some(NOT_MET)]);
+    rig.run(Some(spec())).await;
+    assert_eq!((rig.agent_requests(), rig.check_requests()), (2, 2));
+    assert_eq!(summary_tokens(&mut rig), [(400, 40)]);
+}
+
+/// The price of a check is that of its own model.
+#[tokio::test]
+async fn test_goal_check_costs_what_its_model_costs() {
+    let settings = json!({"judge_model": {"provider_id": "ollama", "model_id": "gpt-4o"}});
+    let mut rig = Rig::new(&settings, &[], &[]);
+    rig.run(Some(spec())).await;
+    let cost = rig.seen().into_iter().find_map(|event| match event {
+        Event::RunCostSummary { total_cost_usd, .. } => Some(total_cost_usd),
+        _ => None,
+    });
+    // 100 in at $2.50 and 10 out at $10 for a million; the agent's model is free.
+    let cost = cost.expect("a summary");
+    assert!((cost - 0.000_35).abs() < 1e-9, "{cost}");
+}
+
+/// What a check used is known before its answer, so it counts without one too.
+#[tokio::test]
+async fn test_goal_check_that_is_dropped_counts() {
+    let mut rig = Rig::new(&json!({}), &[], &[None]);
+    let processor = Arc::clone(&rig.processor);
+    let (id, script) = (rig.session_id.clone(), Arc::clone(&rig.script));
+    let press = async {
+        while script.check_requests.lock().expect("lock").is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        processor.request_loop_interrupt(&id);
+    };
+    Box::pin(async { tokio::join!(press, rig.run(Some(spec()))) }).await;
+    assert_eq!(summary_tokens(&mut rig), [(200, 20)]);
+}
+
 /// `Esc` does not wait for a check that never answers.
 #[tokio::test]
 async fn test_goal_check_interrupted() {

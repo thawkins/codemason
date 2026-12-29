@@ -217,6 +217,12 @@ impl App {
         past.insert(session_id.to_string(), run);
     }
 
+    /// Takes [`Self::note_loop_start`] back: the loop did not start.
+    pub(crate) fn forget_loop_start(&mut self, session_id: &str) {
+        drop(self.session_map.take_loop(session_id));
+        self.read_paused_loops();
+    }
+
     /// Records the end of the `/loop` of session `session_id`: an event, and a
     /// completion card made from the loop as last seen, because the processor
     /// has dropped it by now.

@@ -103,7 +103,11 @@ impl LlmClient for ScriptedClient {
             let answer = script.checks.lock().expect("lock").pop_front();
             match answer.unwrap_or(Some(MET)) {
                 Some(answer) => events.extend(text(answer, LlmFinishReason::Stop)),
-                None => return Ok(Box::pin(stream::pending())),
+                // It has read the request, and that is known, but it never answers.
+                None => {
+                    use futures::StreamExt;
+                    return Ok(Box::pin(stream::iter(events).chain(stream::pending())));
+                }
             }
         } else {
             script.agent_requests.lock().expect("lock").push(request);
