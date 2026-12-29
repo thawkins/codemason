@@ -4077,8 +4077,13 @@ The code is `codemason-agent::session::{loop_store, loop_resume, loop_capture}`.
   again.
 - **Rolling back.** The files from before the loop are kept in one file for each loop in the
   data folder, readable by the user only, until the loop is over and the offer to roll back
-  is answered. If that file is missing or cannot be read, the offer after a resume says that
-  it goes back to the resume only.
+  is answered. Each time a loop stops, codemason records the files as it leaves them, and
+  compares when it goes on or is stopped. If the loop's offer would undo a change from in
+  between, it lists those files and asks once more, with `Cancel` selected
+  (`changed_while_paused` in `loop_change_summary`). After a crash it is not known who
+  changed what, so every changed file counts. New files are never removed. If the stored file
+  is missing or cannot be read, the offer after a resume says that it goes back to the
+  resume only.
 - **One for each session.** A new loop is refused while the session has a paused one. While
   it is paused, messages are ordinary turns without the limits of the loop. A fork gets no
   loop, a session export does not contain it, and deleting the session removes it.

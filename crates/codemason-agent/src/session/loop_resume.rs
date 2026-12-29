@@ -15,13 +15,16 @@ use crate::event::Event;
 use crate::goal::check_as_data;
 use crate::session::loop_capture::{LoopCapture, git_state};
 use crate::session::loop_state::{LoopSpec, LoopTracker, StopCondition};
-use crate::session::loop_store::{PAUSED_BY_CRASH, stale_before_ms};
+use crate::session::loop_store::{LoopStore, PAUSED_BY_CRASH, stale_before_ms};
 use crate::session::processor::SessionProcessor;
-use crate::storage::{LoopRunState, SavedLoop};
+use crate::storage::{LoopRunState, SavedLoop, Storage};
 
 /// Said with the offer to roll back, when the files are those from before the
 /// loop.
 const NOTE_WHILE_PAUSED: &str = "Changes made while the loop was paused are rolled back too.";
+/// Said with the offer to roll back, when it is not known what those changes are.
+const NOTE_UNCERTAIN: &str = "It is not known which files changed while the loop was paused, \
+    because codemason stopped unexpectedly.";
 /// Said with the offer to roll back, when those files are gone.
 const NOTE_FROM_RESUME: &str =
     "This goes back to when the loop was resumed: the files from before it are not kept any more.";
@@ -199,6 +202,13 @@ impl SessionProcessor {
         let running: Vec<String> = self.active_loop_interrupts.read().keys().cloned().collect();
         let storage = self.session_manager.storage();
         for session_id in &running {
+            // Before the pause, so that nothing else runs the loop yet.
+            if let Ok(captures) = self.active_loop_captures.try_read()
+                && let Some(snapshot) = captures.get(session_id).and_then(|c| c.snapshot.as_ref())
+                && !self.loop_store.is_lost_now(storage, session_id)
+            {
+                LoopStore::leave_files(storage, session_id, snapshot);
+            }
             // The loop stops without an end where it finds the request.
             self.loop_store.pause_on_quit(storage, session_id);
             self.request_loop_pause(session_id, crate::session::loop_store::PAUSED_BY_QUIT);
@@ -284,7 +294,21 @@ impl SessionProcessor {
             .newest_capture(storage, session_id, in_memory)
             .await;
         let note = match &found {
-            Some(capture) if capture.snapshot.is_some() => Some(NOTE_WHILE_PAUSED),
+            Some(LoopCapture {
+                snapshot: Some(snapshot),
+                ..
+            }) => {
+                let (id, snapshot) = (session_id.to_string(), snapshot.clone());
+                let find =
+                    move |storage: &Storage| Ok(LoopStore::find_files(storage, &id, &snapshot));
+                let files = self.storage_op(find).await;
+                let is_known = files.is_ok_and(|files| !files.is_uncertain);
+                Some(if is_known {
+                    NOTE_WHILE_PAUSED
+                } else {
+                    NOTE_UNCERTAIN
+                })
+            }
             // It has changed nothing yet, so there is nothing to tell.
             Some(_) => None,
             None => Some(NOTE_FROM_RESUME),

@@ -17,9 +17,11 @@ use std::time::Duration;
 
 use anyhow::Result;
 use chrono::Utc;
+use codemason_storage::snapshot::Snapshot;
 
 use crate::session::AbortOnDrop;
 use crate::session::loop_capture::{self, LoopCapture};
+use crate::session::loop_files::LoopFiles;
 use crate::storage::{LoopCounts, RunOwner, SavedLoop, Storage};
 
 /// How often a running loop says that it is alive.
@@ -89,6 +91,27 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(move || f(&storage))
         .await
         .map_err(|e| anyhow::anyhow!("storage task panicked: {e}"))?
+}
+
+/// What is recorded of the files of the loop of `session_id`.
+fn read_files(storage: &Storage, session_id: &str) -> Option<LoopFiles> {
+    let record = storage.loop_files(session_id).and_then(|record| {
+        let record = record.map(|record| serde_json::from_str(&record));
+        Ok(record.transpose()?)
+    });
+    record.unwrap_or_else(|e| {
+        tracing::warn!(session_id, error = %e, "the record of the loop's files was not read");
+        None
+    })
+}
+
+/// Records `files` for the loop of `session_id`. When that fails, the older record
+/// stays.
+fn write_files(storage: &Storage, session_id: &str, files: &LoopFiles) {
+    let record = serde_json::to_string(files).map_err(anyhow::Error::from);
+    if let Err(e) = record.and_then(|record| storage.set_loop_files(session_id, &record)) {
+        tracing::warn!(session_id, error = %e, "the files of the loop were not recorded");
+    }
 }
 
 /// The owner `token`, now.
@@ -201,11 +224,49 @@ impl LoopStore {
         self.remove_capture(session_id).await;
     }
 
+    /// Records the files as the loop of `session_id` leaves them. It blocks.
+    ///
+    /// # Returns
+    ///
+    /// The record. An error is logged; the next one that needs it then does not
+    /// know who changed what.
+    pub(crate) fn leave_files(
+        storage: &Storage,
+        session_id: &str,
+        snapshot: &Snapshot,
+    ) -> LoopFiles {
+        let record = LoopFiles::left(snapshot, read_files(storage, session_id));
+        write_files(storage, session_id, &record);
+        record
+    }
+
+    /// Finds out which files others changed since [`Self::leave_files`], and
+    /// records that the loop runs. It blocks.
+    pub(crate) fn find_files(
+        storage: &Storage,
+        session_id: &str,
+        snapshot: &Snapshot,
+    ) -> LoopFiles {
+        let record = LoopFiles::found(snapshot, read_files(storage, session_id));
+        write_files(storage, session_id, &record);
+        record
+    }
+
     /// Whether the loop of `session_id` has another owner by now, although it is
     /// stored as one that runs here. When the database cannot say, it has not.
     pub(crate) async fn is_lost(&self, storage: &Arc<Storage>, session_id: &str) -> bool {
         let beat = |storage: &Storage, id: &str, token: &str| storage.beat_loop(id, owner(token));
         self.has(session_id) && !self.write(storage, session_id, beat).await
+    }
+
+    /// [`Self::is_lost`], blocking.
+    pub(crate) fn is_lost_now(&self, storage: &Storage, session_id: &str) -> bool {
+        // no-error-ok: when the database cannot say, it is not lost.
+        self.has(session_id)
+            && matches!(
+                storage.beat_loop(session_id, owner(self.token())),
+                Ok(false)
+            )
     }
 
     /// Sets what the offer to roll back says from now on.

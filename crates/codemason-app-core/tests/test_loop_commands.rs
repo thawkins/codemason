@@ -315,6 +315,7 @@ async fn test_resume_that_is_refused_leaves_no_trace() {
         iterations: 3,
         diffstat: "+1 -0".to_string(),
         files: vec!["a.txt".to_string()],
+        ..RollbackOfferState::default()
     });
     let mut rx = app.event_bus.subscribe();
     app.resume_loop(&id);
@@ -394,6 +395,7 @@ async fn test_resume_takes_the_ended_loop() {
             iterations: steps,
             diffstat: String::new(),
             files: Vec::new(),
+            ..RollbackOfferState::default()
         });
 
         let mut rx = app.event_bus.subscribe();

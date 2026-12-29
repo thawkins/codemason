@@ -1419,7 +1419,20 @@ impl App {
 
     /// Accept the pending post-loop rollback offer (`ConfirmRollback`) and
     /// restore the workspace in the background.
+    ///
+    /// When it would also undo changes from while the loop was paused, the first
+    /// `Enter` only asks once more, with `Cancel` selected; that goes back.
     fn confirm_pending_rollback(&mut self) {
+        if let Some(offer) = self.session.pending_rollback.as_mut()
+            && !offer.changed_while_paused.is_empty()
+            && offer.overwrite != Some(true)
+        {
+            offer.overwrite = match offer.overwrite {
+                None => Some(false),
+                Some(_) => None,
+            };
+            return;
+        }
         if let Some(offer) = self.session.pending_rollback.take() {
             // FR-020 / T-013: restore the workspace from the
             // pre-loop capture. The processor drops the capture
@@ -1470,7 +1483,14 @@ impl App {
 
     /// Decline the pending post-loop rollback offer (`CancelRollback`),
     /// keeping every change the loop made.
+    ///
+    /// In the second question it goes back to the first one.
     fn cancel_pending_rollback(&mut self) {
+        if let Some(offer) = self.session.pending_rollback.as_mut()
+            && offer.overwrite.take().is_some()
+        {
+            return;
+        }
         if let Some(offer) = self.session.pending_rollback.take() {
             // FR-020 / T-013: declining keeps every change the
             // loop made; the pending capture is dropped so no

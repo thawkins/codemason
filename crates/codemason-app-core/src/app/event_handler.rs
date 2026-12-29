@@ -553,6 +553,7 @@ impl App {
                 ref diffstat,
                 ref files,
                 ref note,
+                ref changed_while_paused,
             } if self.is_current_session(session_id) => {
                 self.on_loop_change_summary(
                     session_id,
@@ -564,6 +565,7 @@ impl App {
                     diffstat,
                     files,
                     note.as_deref(),
+                    changed_while_paused,
                 );
             }
             Event::RunCostSummary {
@@ -2624,6 +2626,7 @@ impl App {
         diffstat: &str,
         files: &[String],
         note: Option<&str>,
+        changed_while_paused: &[String],
     ) {
         // T-012 (FR-019): the change summary is surfaced as a log
         // line (diffstat + counts + affected files). T-025 renders
@@ -2654,6 +2657,10 @@ impl App {
             summary_line.push('\n');
             summary_line.push_str(note);
         }
+        if !changed_while_paused.is_empty() {
+            summary_line.push_str("\nChanged while the loop was paused: ");
+            summary_line.push_str(&changed_while_paused.join(", "));
+        }
         summary_line
             .push_str("\nRoll back to the pre-loop snapshot? Enter: roll back, Esc: keep changes");
         self.session.force_new_message = true;
@@ -2670,6 +2677,8 @@ impl App {
             iterations,
             diffstat: diffstat.to_string(),
             files: files.to_vec(),
+            changed_while_paused: changed_while_paused.to_vec(),
+            overwrite: None,
         });
         self.status = crate::status_text::LOOP_ROLLBACK_OFFER.to_string();
     }

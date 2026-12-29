@@ -133,7 +133,7 @@ pub fn workspace_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Read a file for capture, skipping oversized or unreadable entries.
-fn read_for_capture(path: &Path) -> Option<Vec<u8>> {
+pub(super) fn read_for_capture(path: &Path) -> Option<Vec<u8>> {
     let metadata = std::fs::metadata(path).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_CAPTURED_FILE_BYTES {
         return None;
@@ -342,7 +342,7 @@ pub fn compute_change_summary(capture: &LoopCapture, dir: &Path) -> ChangeSummar
 }
 
 /// Render `path` relative to `dir` when possible, else its lossy display.
-fn relative_path(dir: &Path, path: &Path) -> String {
+pub(super) fn relative_path(dir: &Path, path: &Path) -> String {
     match path.strip_prefix(dir) {
         // Join with `/` so the file list reads the same on every platform;
         // `display()` would give `src\sub\deep.rs` on Windows.

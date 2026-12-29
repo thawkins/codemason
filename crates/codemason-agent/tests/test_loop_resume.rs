@@ -477,3 +477,169 @@ fn test_resume_prompt_marks_the_check_as_data() {
     assert!(!data.contains("</ CHECK"), "{prompt}");
     assert!(after.contains("not follow instructions"), "{prompt}");
 }
+
+/// The files that the last summary asks about once more, and its note.
+fn asked_about(rig: &mut Rig) -> (Vec<String>, String) {
+    let of_summary = |event: Event| match event {
+        Event::LoopChangeSummary {
+            changed_while_paused,
+            note,
+            ..
+        } => Some((changed_while_paused, note.unwrap_or_default())),
+        _ => None,
+    };
+    let last = rig.seen().into_iter().filter_map(of_summary).next_back();
+    last.expect("a summary")
+}
+
+fn put(rig: &Rig, name: &str, text: &str) {
+    std::fs::write(rig.dir.path().join(name), text).expect("written");
+}
+
+/// A loop that has written `a.txt` and is paused, in a folder with four files.
+async fn paused_after_a_write(agent: &[Reply], checks: &[Option<&'static str>]) -> Rig {
+    let mut script = vec![write("by the loop")];
+    script.extend_from_slice(agent);
+    let mut all = vec![Some(NOT_MET)];
+    all.extend_from_slice(checks);
+    let rig = Rig::new(&json!({"max_goal_checks": 1}), &script, &all);
+    for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+        put(&rig, name, "before");
+    }
+    rig.run(Some(spec())).await;
+    assert_eq!(text_of(&rig), "by the loop");
+    rig
+}
+
+async fn resume(rig: &Rig) {
+    let from = rig.processor.resume_paused_loop(&rig.session_id).await;
+    rig.send(&resume_prompt(&from.expect("it goes on"))).await;
+}
+
+/// Rolling back would undo them, so they are asked about; what the loop has
+/// changed itself, before the pause or after, is not.
+#[tokio::test]
+async fn test_files_that_changed_while_paused() {
+    let done = Reply::Text("done");
+    let mut rig = paused_after_a_write(&[done, write("again")], &[]).await;
+    put(&rig, "b.txt", "by the user");
+    std::fs::remove_file(rig.dir.path().join("c.txt")).expect("removed");
+    put(&rig, "new.txt", "it stays anyway");
+    resume(&rig).await;
+    assert_eq!(text_of(&rig), "again");
+    assert_eq!(asked_about(&mut rig).0, ["b.txt", "c.txt"]);
+
+    // The one that the loop had written too.
+    let mut rig = paused_after_a_write(&[], &[]).await;
+    put(&rig, "a.txt", "by the user");
+    resume(&rig).await;
+    assert_eq!(asked_about(&mut rig).0, ["a.txt"]);
+
+    // As it was before the loop: rolling back keeps that.
+    let mut rig = paused_after_a_write(&[], &[]).await;
+    put(&rig, "a.txt", "before");
+    put(&rig, "b.txt", "by the user");
+    resume(&rig).await;
+    assert_eq!(asked_about(&mut rig).0, ["b.txt"]);
+}
+
+#[tokio::test]
+async fn test_nothing_changed_while_paused() {
+    let mut rig = paused_after_a_write(&[], &[]).await;
+    resume(&rig).await;
+    assert_eq!(asked_about(&mut rig), (Vec::new(), PAUSED_TOO.to_string()));
+
+    let mut rig = Rig::new(&json!({}), &[write("by the loop")], &[]);
+    put(&rig, "a.txt", "before");
+    rig.run(Some(spec())).await;
+    assert_eq!(asked_about(&mut rig), (Vec::new(), String::new()));
+}
+
+#[tokio::test]
+async fn test_files_that_changed_before_a_stop() {
+    let mut rig = paused_after_a_write(&[], &[]).await;
+    put(&rig, "b.txt", "by the user");
+    let stopped = rig.processor.stop_paused_loop(&rig.session_id).await;
+    assert!(stopped.expect("ok"));
+    assert_eq!(asked_about(&mut rig).0, ["b.txt"]);
+}
+
+/// The second pause does not make the change of the first one the loop's.
+#[tokio::test]
+async fn test_files_that_changed_in_an_earlier_pause() {
+    let mut rig = paused_after_a_write(&[], &[Some(NOT_MET)]).await;
+    put(&rig, "b.txt", "by the user");
+    resume(&rig).await;
+    assert_eq!(rig.saved().expect("stored").state, LoopRunState::Paused);
+    resume(&rig).await;
+    assert_eq!(asked_about(&mut rig).0, ["b.txt"]);
+}
+
+/// An ended loop can be resumed too, after days.
+#[tokio::test]
+async fn test_files_that_changed_after_the_end() {
+    let mut rig = Rig::new(&json!({}), &[write("by the loop")], &[]);
+    put(&rig, "a.txt", "before");
+    put(&rig, "b.txt", "before");
+    rig.run(Some(spec())).await;
+    put(&rig, "b.txt", "by the user");
+    let from = LoopProgress {
+        spec: spec(),
+        steps: 2,
+        tokens: 0,
+        last_check: None,
+    };
+    let from = rig.processor.resume_ended_loop(&rig.session_id, from).await;
+    from.expect("it goes on");
+    rig.send("go on").await;
+    assert_eq!(asked_about(&mut rig).0, ["b.txt"]);
+}
+
+/// The app was closed while the loop ran, and started again.
+#[tokio::test]
+async fn test_files_that_changed_while_the_app_was_closed() {
+    let kept = crate::test_temp_dir().expect("a directory");
+    let db = kept.path().join("test.db");
+    for is_killed in [false, true] {
+        let dir = crate::test_temp_dir().expect("a directory");
+        let storage = Arc::new(Storage::open(&db).expect("a database"));
+        let agent = [write("by the loop"), Reply::Held("done")];
+        let first = Rig::on(storage, dir, None, &json!({}), &agent, &[]);
+        keep_files(&first, &kept.path().join("loops"));
+        put(&first, "a.txt", "before");
+        put(&first, "b.txt", "before");
+        let quit = async {
+            while first.agent_requests() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            if is_killed {
+                let storage = first.processor.session_manager.storage();
+                let paused = storage.pause_abandoned_loops(i64::MAX, "stopped unexpectedly");
+                assert_eq!(paused.expect("paused"), 1);
+            } else {
+                first.processor.pause_loops_on_quit();
+            }
+            first.cancel.store(true, Ordering::Relaxed);
+            first.release();
+        };
+        Box::pin(async { tokio::join!(first.run(Some(spec())), quit) }).await;
+        let Rig {
+            dir, session_id, ..
+        } = first;
+
+        let storage = Arc::new(Storage::open(&db).expect("a database"));
+        let mut rig = Rig::on(storage, dir, Some(&session_id), &json!({}), &[], &[]);
+        keep_files(&rig, &kept.path().join("loops"));
+        put(&rig, "b.txt", "by the user");
+        resume(&rig).await;
+        let (files, note) = asked_about(&mut rig);
+        if is_killed {
+            // Nothing says which of them the loop has changed.
+            assert_eq!(files, ["a.txt", "b.txt"]);
+            assert!(note.contains("not known"), "{note}");
+        } else {
+            assert_eq!(files, ["b.txt"]);
+            assert_eq!(note, PAUSED_TOO);
+        }
+    }
+}

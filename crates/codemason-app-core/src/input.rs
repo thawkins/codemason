@@ -979,7 +979,7 @@ fn choice_confirm_key(app: &mut App, key: KeyInput) -> KeyResult {
 /// # Returns
 /// [`KeyResult::Done`] with the decision's action while one is pending (every
 /// other key is swallowed); [`KeyResult::Pass`] otherwise.
-fn pending_decision_key(app: &App, key: KeyInput) -> KeyResult {
+fn pending_decision_key(app: &mut App, key: KeyInput) -> KeyResult {
     // If a router save confirmation modal is active, intercept Enter/Esc
     if app.pending_router_save.is_some() {
         return KeyResult::Done(match key.key {
@@ -1006,9 +1006,14 @@ fn pending_decision_key(app: &App, key: KeyInput) -> KeyResult {
     // If a rollback offer is pending after a terminated loop, intercept
     // Enter/Esc (FR-020, T-013): Enter rolls the workspace back to the
     // pre-loop snapshot, Esc keeps the changes. All other keys are consumed
-    // so stray typing does not leak into the input box mid-decision.
-    if app.session.pending_rollback.is_some() {
+    // so stray typing does not leak into the input box mid-decision. The
+    // question whether to overwrite has two answers to move between.
+    if let Some(offer) = app.session.pending_rollback.as_mut() {
         return KeyResult::Done(match key.key {
+            Key::Left | Key::Right | Key::Tab | Key::BackTab => {
+                offer.overwrite = offer.overwrite.map(|selected| !selected);
+                None
+            }
             Key::Enter => Some(InputAction::ConfirmRollback),
             Key::Esc => Some(InputAction::CancelRollback),
             _ => None,

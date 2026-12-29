@@ -31,8 +31,8 @@ use codemason_gui::Shell;
 use codemason_gui::dialogs::banner::{BANNER_LABEL, DISMISS_BANNER};
 use codemason_gui::dialogs::confirm::{
     CANCEL as CONFIRM_CANCEL, COMPACT_DELETE, COMPACT_PRUNE_TITLE, FORCE_CLEANUP_TITLE,
-    KEEP_CHANGES, MERGE_IT_CONFIRM_ACTION, NOTICE_OK, PRUNE_DELETE, ROLLBACK_TITLE,
-    ROUTER_SAVE_TITLE, db_prune_title,
+    KEEP_CHANGES, MERGE_IT_CONFIRM_ACTION, NOTICE_OK, OVERWRITE, OVERWRITE_TITLE, PRUNE_DELETE,
+    ROLL_BACK, ROLLBACK_TITLE, ROUTER_SAVE_TITLE, db_prune_title,
 };
 use codemason_gui::dialogs::context_menu::{CONTEXT_MENU_LABEL, item_label};
 use codemason_gui::dialogs::loop_setup::{AGENTS_LABEL, CHECKPOINTS_LABEL, LOOP_TITLE, START};
@@ -525,6 +525,34 @@ fn test_question_free_text_answer_field_masks_a_secret_question() {
 }
 
 #[test]
+fn test_rollback_dialog_asks_again_before_it_overwrites() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        app.session.pending_rollback = Some(RollbackOfferState {
+            session_id: SESSION.to_string(),
+            files: vec!["src/lib.rs".to_string(), "src/main.rs".to_string()],
+            changed_while_paused: vec!["src/main.rs".to_string()],
+            ..RollbackOfferState::default()
+        });
+    });
+    harness.run();
+    harness.get_by_label(ROLL_BACK).click();
+    harness.run();
+    assert!(dialog_shown(&harness, OVERWRITE_TITLE));
+    assert!(harness.query_by_label("src/main.rs").is_some());
+    assert!(harness.query_by_label("src/lib.rs").is_none());
+
+    harness.get_by_label(CONFIRM_CANCEL).click();
+    harness.run();
+    assert!(dialog_shown(&harness, ROLLBACK_TITLE));
+
+    harness.get_by_label(ROLL_BACK).click();
+    harness.run();
+    harness.get_by_label(OVERWRITE).click();
+    harness.run();
+    assert!(harness.state().app().session.pending_rollback.is_none());
+}
+
+#[test]
 fn test_rollback_dialog_keep_changes_declines() {
     let (_rt, _events, mut harness) = rig(|app| {
         app.session.pending_rollback = Some(RollbackOfferState {
@@ -533,6 +561,7 @@ fn test_rollback_dialog_keep_changes_declines() {
             iterations: 7,
             diffstat: "2 files changed".to_string(),
             files: vec!["src/lib.rs".to_string()],
+            ..RollbackOfferState::default()
         });
     });
     harness.run();

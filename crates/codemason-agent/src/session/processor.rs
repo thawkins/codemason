@@ -11,7 +11,7 @@
 //! - [`crate::session::history`] - history<->chat conversion, token-overflow and
 //!   stream-error classification.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::LazyLock;
@@ -1535,15 +1535,46 @@ impl SessionProcessor {
             .await;
             return;
         }
+        let storage = self.session_manager.storage();
+        // Before the pause: then another process can go on with the loop.
+        if !self.loop_store.is_lost(storage, session_id).await {
+            self.leave_loop_files(session_id).await;
+        }
         let Some(tracker) = self.take_active_loop(session_id).await else {
             return;
         };
         self.loop_store.forget(session_id);
-        let storage = self.session_manager.storage();
         if self.loop_store.pause(storage, session_id, &reason).await {
             self.publish_loop_paused(session_id, reason, &tracker);
         } else {
             self.publish_loop_lost(session_id, &tracker);
+        }
+    }
+
+    /// Record the files as the loop of `session_id` leaves them.
+    ///
+    /// # Returns
+    ///
+    /// Those that something else changed while it was paused.
+    async fn leave_loop_files(&self, session_id: &str) -> BTreeSet<PathBuf> {
+        let captures = self.active_loop_captures.read().await;
+        let snapshot = captures.get(session_id).and_then(|c| c.snapshot.clone());
+        drop(captures);
+        let Some(snapshot) = snapshot else {
+            return BTreeSet::new();
+        };
+        let id = session_id.to_string();
+        let leave = move |storage: &crate::storage::Storage| {
+            Ok(crate::session::loop_store::LoopStore::leave_files(
+                storage, &id, &snapshot,
+            ))
+        };
+        match self.storage_op(leave).await {
+            Ok(files) => files.by_others,
+            Err(e) => {
+                tracing::warn!(session_id, error = %e, "the files of the loop were not recorded");
+                BTreeSet::new()
+            }
         }
     }
 
@@ -1742,6 +1773,12 @@ impl SessionProcessor {
             // Nothing to roll back.
             self.loop_store.remove_capture(session_id).await;
         }
+        let by_others = self.leave_loop_files(session_id).await;
+        let mut changed_while_paused: Vec<String> = by_others
+            .iter()
+            .map(|path| crate::session::loop_capture::relative_path(working_dir, path))
+            .collect();
+        changed_while_paused.retain(|path| summary.files.contains(path));
         tracing::info!(
             session_id = %session_id,
             status,
@@ -1761,6 +1798,7 @@ impl SessionProcessor {
             diffstat: summary.diffstat(),
             files: summary.files,
             note: self.loop_store.note(session_id).map(str::to_string),
+            changed_while_paused,
         });
     }
 

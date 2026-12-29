@@ -567,6 +567,7 @@ fn only_some_dialogs_leave_the_panel_windows_alone() {
             iterations: 1,
             diffstat: String::new(),
             files: Vec::new(),
+            ..RollbackOfferState::default()
         });
     }));
     // A question on top of one that leaves them alone.

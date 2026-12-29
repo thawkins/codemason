@@ -1814,7 +1814,7 @@ pub struct PendingMergeIt {
 /// (restores the snapshot), `Esc` declines (changes are kept).
 ///
 /// [`Event::LoopChangeSummary`]: codemason_types::event::Event::LoopChangeSummary
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct RollbackOfferState {
     /// Session whose loop terminated and whose capture is pending.
     pub session_id: String,
@@ -1826,6 +1826,11 @@ pub struct RollbackOfferState {
     pub diffstat: String,
     /// Affected workspace paths (sorted, relative to the workspace root).
     pub files: Vec<String>,
+    /// Those of `files` that something else than the loop has changed, or can
+    /// have. With any, accepting asks once more.
+    pub changed_while_paused: Vec<String>,
+    /// The second question, once it is asked: whether `Overwrite` is selected.
+    pub overwrite: Option<bool>,
 }
 
 /// State of the `/history` picker overlay.

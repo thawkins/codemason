@@ -1267,6 +1267,7 @@ fn keys_that_were_held_back_do_not_roll_back() {
             iterations: 1,
             diffstat: "1 file changed".to_string(),
             files: vec!["src/lib.rs".to_string()],
+            ..RollbackOfferState::default()
         });
         rig.harness.run_steps(8);
         if rig.app().session.pending_rollback.is_none() {

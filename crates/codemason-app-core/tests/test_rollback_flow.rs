@@ -54,6 +54,7 @@ fn change_summary(session_id: &str) -> Event {
         diffstat: "+6 -2 lines across 2 files".to_string(),
         files: vec!["existing.txt".to_string(), "created.txt".to_string()],
         note: None,
+        changed_while_paused: Vec::new(),
     }
 }
 
@@ -574,4 +575,55 @@ async fn test_deleting_a_session_removes_its_loop_files() {
     app.request_delete_session(&id).expect("it may be deleted");
     app.row_action_confirm_accept();
     assert!(load_capture(kept.path(), &id).expect("read").is_none());
+}
+
+/// Whether the second question is open, and on which answer.
+fn overwrite(app: &App) -> Option<bool> {
+    let offer = app.session.pending_rollback.as_ref();
+    offer.expect("the offer is open").overwrite
+}
+
+/// Changes that were made while the loop was paused are not lost by one `Enter`,
+/// nor by pressing it again and again.
+#[tokio::test]
+async fn test_rollback_asks_again_before_it_overwrites() {
+    let mut app = make_scripted_app();
+    let (_dir_guard, target) = arm_capture(&app).await;
+    app.session.session_id = Some("sess-rollback".to_string());
+    let mut event = change_summary("sess-rollback");
+    if let Event::LoopChangeSummary {
+        changed_while_paused,
+        ..
+    } = &mut event
+    {
+        changed_while_paused.push("existing.txt".to_string());
+    }
+    app.handle_event(event).await;
+    let shown = last_transcript(&app);
+    assert!(
+        shown.contains("Changed while the loop was paused: existing.txt"),
+        "{shown}"
+    );
+
+    for answer in [KeyCode::Enter, KeyCode::Enter, KeyCode::Enter, KeyCode::Esc] {
+        let is_open = overwrite(&app).is_some();
+        app.handle_key_event(key(answer)).await;
+        assert_eq!(overwrite(&app), (!is_open).then_some(false));
+    }
+    let text = std::fs::read_to_string(&target).expect("read");
+    assert_eq!(text, "mutated by the loop", "nothing is decided yet");
+
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    app.handle_key_event(key(KeyCode::Right)).await;
+    assert_eq!(overwrite(&app), Some(true));
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    assert!(app.session.pending_rollback.is_none());
+    let restored = async {
+        while std::fs::read_to_string(&target).expect("read") != "original" {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), restored)
+        .await
+        .expect("rolled back");
 }

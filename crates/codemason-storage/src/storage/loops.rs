@@ -14,6 +14,8 @@ use super::{RunOwner, Storage};
 
 /// Before the id of a session: the setting for [`Storage::answer_loop_offer`].
 pub(super) const ANSWERED_KEY: &str = "loop_offer_answered/";
+/// Before the id of a session: the setting for [`Storage::set_loop_files`].
+pub(super) const FILES_KEY: &str = "loop_files/";
 
 /// Column list for [`loop_from_row`].
 const LOOP_COLUMNS: &str = "l.session_id, l.spec, l.state, l.steps, l.tokens, l.goal_checks, \
@@ -321,6 +323,7 @@ impl Storage {
     ///
     /// Returns an error if the write fails.
     pub fn answer_loop_offer(&self, session_id: &str, snapshot_id: &str) -> Result<()> {
+        self.delete_setting(&format!("{FILES_KEY}{session_id}"))?;
         self.set_setting(&format!("{ANSWERED_KEY}{session_id}"), snapshot_id)
     }
 
@@ -331,6 +334,30 @@ impl Storage {
     /// Returns an error if the read fails.
     pub fn answered_loop_offer(&self, session_id: &str) -> Result<Option<String>> {
         self.get_setting(&format!("{ANSWERED_KEY}{session_id}"))
+    }
+
+    /// Stores what is known of the files of the loop of `session_id`, in place of
+    /// what was. It goes with the session.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session of the loop.
+    /// * `record` - it; what it means is up to the caller.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn set_loop_files(&self, session_id: &str, record: &str) -> Result<()> {
+        self.set_setting(&format!("{FILES_KEY}{session_id}"), record)
+    }
+
+    /// What [`Self::set_loop_files`] stored for `session_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the read fails.
+    pub fn loop_files(&self, session_id: &str) -> Result<Option<String>> {
+        self.get_setting(&format!("{FILES_KEY}{session_id}"))
     }
 
     /// Whether a running loop has an owner that is silent since before

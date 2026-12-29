@@ -577,6 +577,7 @@ fn open_rollback(app: &mut App) -> String {
         iterations: 7,
         diffstat: "2 files changed".to_string(),
         files: vec!["src/lib.rs".to_string()],
+        ..RollbackOfferState::default()
     });
     ROLLBACK_TITLE.to_string()
 }

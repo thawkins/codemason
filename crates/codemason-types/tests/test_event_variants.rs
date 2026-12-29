@@ -292,6 +292,7 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
                 diffstat: s("+12 -3 lines across 4 files"),
                 files: vec![s("src/main.rs")],
                 note: None,
+                changed_while_paused: Vec::new(),
             },
             "LoopChangeSummary",
             Some("s"),
