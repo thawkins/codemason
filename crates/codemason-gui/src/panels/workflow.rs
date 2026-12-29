@@ -30,7 +30,7 @@ use codemason_app_core::workflow_pane::{
 };
 use codemason_storage::WorkflowStepRow;
 use egui::{
-    EventFilter, Id, Key, Modifiers, Response, Role, ScrollArea, Sense, Vec2, ViewportId,
+    EventFilter, FontId, Id, Key, Modifiers, Response, Role, ScrollArea, Sense, Vec2, ViewportId,
     WidgetInfo,
 };
 
@@ -51,6 +51,7 @@ use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 use crate::panel_windows::pass_nr;
 use crate::workflow_slot::workflow_slot;
+use crate::written_out::written_out;
 
 /// The name under which the graph keeps its view.
 const CANVAS: &str = "run";
@@ -529,17 +530,28 @@ const fn status_icon(status: DisplayStatus) -> Icon {
     }
 }
 
-/// Why the run ended, and whose it is when it can only be looked at.
+/// Why the run ended, and where it works when a job started it or it can only be
+/// looked at. The folder of a job's run is shown for every one: a person who approves
+/// it from another project must see whose rules hold.
 fn run_notes(ui: &mut egui::Ui, palette: &Palette, run: &RunView) {
     if let Some(reason) = &run.report.run.reason {
         plain_text(ui, palette, "run_reason", "Reason", reason, false);
     }
-    if !run.own_folder {
-        let text = format!(
-            "This run belongs to {}. It can only be viewed here.",
-            run.report.run.working_dir
-        );
-        let supporting = rgb(palette.m3.on_surface_variant);
+    let is_viewed = !run.own_folder;
+    if !run.report.run.from_job && !is_viewed {
+        return;
+    }
+    let font = FontId::proportional(text_size::BODY);
+    // On one line: a name must not add a line that looks like one of the app.
+    let folder = written_out(ui.ctx(), &font, &run.report.run.working_dir).replace('\n', "\\u{a}");
+    let supporting = rgb(palette.m3.on_surface_variant);
+    if run.report.run.from_job {
+        let text =
+            format!("A job started this run. It works in {folder}, by the rules of that folder.");
+        paragraph(ui, &text, text_size::BODY, supporting);
+    }
+    if is_viewed {
+        let text = format!("This run belongs to {folder}. It can only be viewed here.");
         paragraph(ui, &text, text_size::BODY, supporting);
     }
 }

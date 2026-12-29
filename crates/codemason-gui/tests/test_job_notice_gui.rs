@@ -20,7 +20,7 @@ use codemason_gui::dialogs::research_alert::ALERT_LABEL;
 use codemason_gui::dock::PaneId;
 use codemason_gui::panel_windows::viewport_id;
 use codemason_gui::panels::prompt::prompt_id;
-use codemason_gui::panels::workflow::APPROVE;
+use codemason_gui::panels::workflow::{APPROVE, RUN_LABEL};
 use codemason_storage::{NewWorkflowRun, RunOwner, WorkflowRunStatus, WorkflowStepStatus};
 use codemason_types::{JobSource, RunTrigger, ScheduledRun};
 use craft_ui::docking::PanelState;
@@ -283,39 +283,61 @@ fn a_held_enter_does_one_thing() {
     assert_eq!(draft(&rig, &b), "drafted", "the prompt has the keyboard");
 }
 
-/// The other presses of a double or triple click were meant for the notice before.
-#[test]
-fn a_notice_that_has_just_come_up_takes_no_click() {
+/// What the notice is drawn from here: the App, and whether another snackbar is shown.
+type Alone = egui_kittest::Harness<'static, (App, bool)>;
+
+/// The notice without the window around it, of a run for each of the jobs `first` and
+/// `second`. Several of its frames fit into the time in which it takes no click.
+fn alone() -> (tokio::runtime::Runtime, support::ScratchGlobalConfig, Alone) {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
-    let _config = support::scratch_global_config("{}");
-    let _enter = runtime.enter();
-    let mut app = support::make_app();
-    for (job, since) in ["first", "second"].into_iter().zip(1..) {
-        let folder = Path::new("/projects/parcels");
-        store_waiting(&app, job, &format!("run-{job}"), folder, since);
-    }
-    app.read_session_map(Instant::now());
-    let processor = std::sync::Arc::clone(&app.session_processor);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !app.has_read_job_approvals() {
-        assert!(Instant::now() < deadline, "never read");
-        std::thread::sleep(Duration::from_millis(5));
-        runtime.block_on(app.housekeeping(&processor));
-    }
-    // Several frames fit into the time in which it takes no click.
-    let mut harness = egui_kittest::Harness::builder()
+    let config = support::scratch_global_config("{}");
+    let app = {
+        let _enter = runtime.enter();
+        let mut app = support::make_app();
+        for (job, since) in ["first", "second"].into_iter().zip(1..) {
+            let folder = Path::new("/projects/parcels");
+            store_waiting(&app, job, &format!("run-{job}"), folder, since);
+        }
+        app.read_session_map(Instant::now());
+        let processor = std::sync::Arc::clone(&app.session_processor);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !app.has_read_job_approvals() {
+            assert!(Instant::now() < deadline, "never read");
+            std::thread::sleep(Duration::from_millis(5));
+            runtime.block_on(app.housekeeping(&processor));
+        }
+        app
+    };
+    let harness = egui_kittest::Harness::builder()
         .with_size(vec2(800.0, 600.0))
         .with_step_dt(0.05)
         .build_ui_state(
-            |ui, app: &mut App| {
-                show(ui.ctx(), app, false);
+            |ui, (app, has_notice): &mut (App, bool)| {
+                show(ui.ctx(), app, *has_notice);
             },
-            app,
+            (app, false),
         );
+    (runtime, config, harness)
+}
+
+/// Whether the buttons of the notice can be pressed.
+fn takes_clicks(harness: &Alone) -> bool {
+    let enabled = [SHOW_RUN, DISMISS].map(|label| {
+        let button = harness.get_by_role_and_label(Role::Button, label);
+        !button.accesskit_node().is_disabled()
+    });
+    assert_eq!(enabled[0], enabled[1]);
+    enabled[0]
+}
+
+/// The other presses of a double or triple click were meant for the notice before.
+#[test]
+fn a_notice_that_has_just_come_up_takes_no_click() {
+    let (_runtime, _config, mut harness) = alone();
     harness.run_steps(15);
     let button = harness.get_by_role_and_label(Role::Button, DISMISS);
     let place = button.rect().center();
-    let mut click = |frames: usize| {
+    let click = |harness: &mut Alone, frames: usize| {
         let press = |pressed| Event::PointerButton {
             pos: place,
             button: egui::PointerButton::Primary,
@@ -326,16 +348,162 @@ fn a_notice_that_has_just_come_up_takes_no_click() {
         let events = [Event::PointerMoved(place), press(true), press(false)];
         harness.input_mut().events.extend(events);
         harness.run_steps(frames);
-        let app = harness.state();
+        let (app, _) = harness.state();
         let runs = app.storage.waiting_job_approvals().expect("read").len();
         assert_eq!(runs, 2, "nothing is answered");
         app.job_notice().map(|it| it.job.clone())
     };
     for _ in 0..6 {
-        assert_eq!(click(1).as_deref(), Some("second"));
+        assert_eq!(click(&mut harness, 1).as_deref(), Some("second"));
     }
-    assert_eq!(click(15).as_deref(), Some("second"));
-    assert_eq!(click(1), None);
+    assert!(!takes_clicks(&harness), "it shows that it takes none");
+    assert_eq!(click(&mut harness, 15).as_deref(), Some("second"));
+    assert!(takes_clicks(&harness));
+    assert_eq!(click(&mut harness, 1), None);
+}
+
+/// The person has seen it before, and nothing new is under the pointer.
+#[test]
+fn a_notice_that_comes_back_takes_clicks_at_once() {
+    let (_runtime, _config, mut harness) = alone();
+    // Past the frames in which it fades in, which come by themselves.
+    harness.run_steps(6);
+    assert!(!takes_clicks(&harness));
+    let output = &harness.output().viewport_output[&ViewportId::ROOT];
+    let wait = output.repaint_delay;
+    assert!(
+        wait <= Duration::from_millis(500),
+        "nothing wakes it: {wait:?}"
+    );
+    harness.run_steps(15);
+    assert!(takes_clicks(&harness));
+    harness.state_mut().1 = true;
+    harness.run_steps(3);
+    let hidden = harness.query_by_role_and_label(Role::Status, NOTICE_LABEL);
+    assert!(hidden.is_none());
+    harness.state_mut().1 = false;
+    harness.run_steps(2);
+    assert!(takes_clicks(&harness));
+
+    // Not one that came up in the meantime.
+    harness.state_mut().1 = true;
+    harness.run_steps(3);
+    harness.state_mut().0.dismiss_job_notice();
+    harness.state_mut().1 = false;
+    harness.run_steps(3);
+    assert!(!takes_clicks(&harness));
+}
+
+/// What the Workflow tab says about the run of a job in `folder`.
+fn job_line(folder: &str) -> String {
+    format!("A job started this run. It works in {folder}, by the rules of that folder.")
+}
+
+/// Its rules hold, and the notice that named it is gone by then.
+#[test]
+fn the_tab_names_the_folder_of_a_jobs_run() {
+    let (mut rig, _) = rig_with(["first", "second"]);
+    let other = rig.dir.path().join("another-project");
+    let line = job_line(&other.display().to_string());
+    click(&mut rig, SHOW_RUN);
+    assert_in_tab(&mut rig, "run-first");
+    rig.harness.get_by_label(&line);
+
+    // The run picker leads there without any notice.
+    let own = rig.app().cwd_path.clone();
+    store_waiting(&rig.app(), "own", "run-own", &own, 3);
+    rig.act(|app| app.refresh_workflow_pane());
+    rig.act(|app| app.go_to_workflow_run("run-own"));
+    rig.steps(3);
+    assert_in_tab(&mut rig, "run-own");
+    let own = job_line(&own.display().to_string());
+    rig.harness.get_by_label(&own);
+    assert!(rig.harness.query_by_label(&line).is_none());
+    let picker = rig.harness.get_by_role_and_label(Role::ComboBox, RUN_LABEL);
+    picker.click();
+    rig.steps(3);
+    let options = rig.harness.query_all_by_role(Role::MenuItem);
+    let option = options.last().expect("the runs");
+    option.click();
+    rig.steps(3);
+    let picked = rig.app().workflow_pane.selected_run.clone();
+    let picked = picked.expect("a run");
+    assert_ne!(picked, "run-own");
+    assert_in_tab(&mut rig, &picked);
+    rig.harness.get_by_label(&line);
+
+    let window = rig.tear_off_workflow();
+    assert!(rig.windows.has_label(viewport_id(&window), &line));
+}
+
+#[test]
+fn the_folder_can_be_read_to_its_end_in_a_narrow_window() {
+    for folder in ["a-long-folder/".repeat(12), "x".repeat(250)] {
+        let mut rig = rig();
+        open_sessions(&mut rig, ["a"]);
+        let folder = Path::new("/projects").join(format!("{folder}the-end"));
+        store_waiting(&rig.app(), "nightly", "run-nightly", &folder, 1);
+        rig.harness.set_size(vec2(640.0, 420.0));
+        look(&mut rig);
+        click(&mut rig, SHOW_RUN);
+        rig.step_until("the run is read", |app| app.workflow_pane.run.is_some());
+        let line = job_line(&folder.display().to_string());
+        let place = |rig: &Rig| rig.harness.get_by_label(&line).rect();
+        let picker = rect(&rig, Role::ComboBox, RUN_LABEL);
+        let first = place(&rig);
+        assert!(first.left() >= picker.left() - 1.0, "{first}");
+        assert!(first.right() <= 640.0, "{first} is cut off");
+        assert!(first.height() > 40.0, "{first} is not wrapped");
+        // Its last row can be scrolled into the pane.
+        rig.harness.get_by_label(&line).scroll_to_me();
+        rig.steps(5);
+        rig.harness.event(Event::PointerMoved(picker.center()));
+        for _ in 0..40 {
+            if place(&rig).bottom() <= 420.0 {
+                break;
+            }
+            rig.harness.event(Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -20.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            });
+            rig.steps(1);
+        }
+        assert!(place(&rig).bottom() <= 420.0, "{}", place(&rig));
+    }
+}
+
+/// A folder that looks like another one, or adds a line, must not pass for it.
+#[test]
+fn hidden_characters_of_the_folder_are_written_out_in_the_tab() {
+    let mut rig = rig();
+    open_sessions(&mut rig, ["a"]);
+    let folder = Path::new("/projects/a\u{202e}b\nc");
+    let shown = "/projects/a\\u{202e}b\\u{a}c";
+    store_waiting(&rig.app(), "nightly", "run-nightly", folder, 1);
+    let run = NewWorkflowRun {
+        id: "by-hand".to_string(),
+        name: "flow".to_string(),
+        source: "{}".to_string(),
+        inputs_json: "{}".to_string(),
+        working_dir: folder.display().to_string(),
+        run_session_id: "session-by-hand".to_string(),
+        starter_session_id: None,
+    };
+    let stored = rig.app().storage.insert_workflow_run(&run, "w", 1);
+    stored.expect("run");
+    let viewed = format!("This run belongs to {shown}. It can only be viewed here.");
+    for (run, line) in [("run-nightly", job_line(shown)), ("by-hand", viewed)] {
+        rig.act(|app| app.go_to_workflow_run(run));
+        rig.steps(3);
+        rig.step_until("the run is read", |app| {
+            let shown = app.workflow_pane.run.as_ref();
+            shown.is_some_and(|it| it.report.run.id == run)
+        });
+        rig.harness.get_by_label(&line);
+    }
 }
 
 #[test]

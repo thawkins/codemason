@@ -1,4 +1,5 @@
-//! Pictures of the notice that a job waits for an approval, for a person to review. See
+//! Pictures of the notice that a job waits for an approval, and of its run
+//! in the Workflow tab, for a person to review. See
 //! `screenshots.rs` for how they are made and where they go. The job and its folder are
 //! made up.
 
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::theme_tokens::ThemeSelection;
-use codemason_gui::dialogs::job_notice::NOTICE_LABEL;
+use codemason_gui::dialogs::job_notice::{NOTICE_LABEL, SHOW_RUN};
 use codemason_gui::{SharedShell, Shell};
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -28,9 +29,10 @@ fn test_picture_job_notice() {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let _enter = runtime.enter();
     for theme in Theme::ALL {
-        for (name, size, folder) in [
-            ("job-notice", NORMAL, SHORT),
-            ("job-notice-smallest", SMALLEST, LONG),
+        for (name, size, folder, is_opened) in [
+            ("job-notice", NORMAL, SHORT, false),
+            ("job-notice-smallest", SMALLEST, LONG, false),
+            ("job-run-in-tab", NORMAL, SHORT, true),
         ] {
             let scratch = support::Scratch::new();
             let mut app = support::make_app();
@@ -60,6 +62,16 @@ fn test_picture_job_notice() {
                     assert!(Instant::now() < deadline, "never shown");
                     std::thread::sleep(Duration::from_millis(5));
                     window.step();
+                }
+                if is_opened {
+                    window.run_steps(4);
+                    let button = window.get_by_role_and_label(Role::Button, SHOW_RUN);
+                    button.click();
+                    while window.query_by_label_contains("A job started").is_none() {
+                        assert!(Instant::now() < deadline, "never read");
+                        std::thread::sleep(Duration::from_millis(5));
+                        window.step();
+                    }
                 }
             });
         }

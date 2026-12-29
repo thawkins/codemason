@@ -156,8 +156,15 @@ fn test_material_feedback_snackbar_with_actions_wraps_and_says_which_was_pressed
         move |ui, pressed: &mut Vec<usize>| {
             let id = egui::Id::unique("test_snackbar");
             let actions = ["Open", "Dismiss"];
-            let bar =
-                snackbar_with_actions(ui.ctx(), &palette, id, "Saved", &shown, 200.0, &actions);
+            let bar = snackbar_with_actions(
+                ui.ctx(),
+                &palette,
+                id,
+                "Saved",
+                &shown,
+                200.0,
+                (&actions, true),
+            );
             pressed.extend(bar.iter().position(egui::Response::clicked));
         },
         Vec::new(),

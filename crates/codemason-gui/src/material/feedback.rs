@@ -1191,7 +1191,8 @@ pub fn snackbar(
 /// * `label` - the snackbar's accessible name, as for [`snackbar`].
 /// * `text` - the message.
 /// * `bottom` - where its lower edge is, for one that must not cover what is there.
-/// * `actions` - the label of each action, in the order of the Tab key.
+/// * `actions` - the label of each action, in the order of the Tab key, and whether
+///   they can be pressed.
 ///
 /// # Returns
 ///
@@ -1203,7 +1204,7 @@ pub fn snackbar_with_actions(
     label: &str,
     text: &str,
     bottom: f32,
-    actions: &[&str],
+    (actions, is_enabled): (&[&str], bool),
 ) -> Vec<Response> {
     let window = ctx.content_rect().shrink(SNACKBAR_MARGIN);
     let width = window.width().min(SNACKBAR_MAX_WIDTH) - SNACKBAR_PADDING.sum().x;
@@ -1211,6 +1212,7 @@ pub fn snackbar_with_actions(
     let mut inverse = *palette;
     inverse.m3.primary = palette.m3.inverse_primary;
     inverse.m3.secondary = palette.m3.inverse_primary;
+    inverse.m3.on_surface = palette.m3.inverse_on_surface;
     snackbar_surface(ctx, palette, id, label, bottom, |ui| {
         ui.set_width(width);
         let colour = rgb(palette.m3.inverse_on_surface);
@@ -1223,6 +1225,9 @@ pub fn snackbar_with_actions(
             let row: f32 = actions.iter().map(|it| super::button::width(ui, it)).sum();
             // At the end of the row, and still drawn from the first to the last.
             ui.add_space((width - row - gaps).max(0.0));
+            if !is_enabled {
+                ui.disable();
+            }
             let draw = |action: &&str| {
                 let button = super::button::button(ui, &inverse, ButtonKind::Text, None, action);
                 crate::panels::keyboard_owner::register(ui.ctx(), button.id);

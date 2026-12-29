@@ -11,6 +11,8 @@
 //!
 //! Dependencies: `codemason-app-core`, `egui`, and this crate's Material feedback.
 
+use std::time::Duration;
+
 use codemason_app_core::app::App;
 use egui::{FontId, Id, Key, Rect};
 
@@ -38,7 +40,7 @@ enum Action {
     Dismiss,
 }
 
-/// The notice on screen.
+/// The notice that was on screen last. It is kept while something else is in its place.
 #[derive(Clone, Copy)]
 struct Shown {
     /// Which one it is.
@@ -105,15 +107,9 @@ pub fn show(ctx: &egui::Context, app: &mut App, has_notice: bool) -> bool {
     ));
     let time = ctx.input(|i| i.time);
     let before = ctx.data(|data| data.get_temp::<Shown>(shown_id()));
-    if before.is_some_and(|shown| shown.id != id) {
-        // Another one took its place.
-        close(ctx, false);
-        if ctx
-            .data(|data| data.get_temp::<Shown>(shown_id()))
-            .is_some()
-        {
-            return false;
-        }
+    // Another one took its place.
+    if before.is_some_and(|shown| shown.id != id) && !close(ctx, false) {
+        return false;
     }
     let mut shown = before.filter(|shown| shown.id == id).unwrap_or(Shown {
         id,
@@ -129,12 +125,24 @@ pub fn show(ctx: &egui::Context, app: &mut App, has_notice: bool) -> bool {
         Action::ShowRun => SHOW_RUN,
         Action::Dismiss => DISMISS,
     });
-    let buttons = snackbar_with_actions(ctx, &palette, id, NOTICE_LABEL, &text, bottom, &labels);
+    // A click just after it came up was meant for what was there before. One that only
+    // comes back is known, so its time goes on while it is not drawn.
+    let wait = shown.since + GRACE_SECS - time;
+    if wait > 0.0 {
+        ctx.request_repaint_after(Duration::from_secs_f64(wait));
+    }
+    let actions_shown = (&labels[..], wait <= 0.0);
+    let buttons = snackbar_with_actions(
+        ctx,
+        &palette,
+        id,
+        NOTICE_LABEL,
+        &text,
+        bottom,
+        actions_shown,
+    );
     shown.has_focus = buttons.iter().any(egui::Response::has_focus);
-    // A click just after it came up was meant for what was there before.
-    if time - shown.since >= GRACE_SECS
-        && let Some(at) = buttons.iter().position(egui::Response::clicked)
-    {
+    if let Some(at) = buttons.iter().position(egui::Response::clicked) {
         shown.pressed = Some(actions[at]);
     }
     ctx.data_mut(|data| data.insert_temp(shown_id(), shown));
@@ -155,21 +163,26 @@ fn is_key_held(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.key_down(Key::Enter) || i.key_down(Key::Space))
 }
 
-/// Forget the notice on screen. If one of its buttons had the keyboard, the prompt gets
+/// Take the notice off the screen. If one of its buttons had the keyboard, the prompt gets
 /// it, or the Workflow tab, which takes it back itself; a dialog in front keeps it, and
 /// gives it back when it closes. Not while the key is held that pressed the button.
-fn close(ctx: &egui::Context, is_covered: bool) {
-    let Some(shown) = ctx.data(|data| data.get_temp::<Shown>(shown_id())) else {
-        return;
+///
+/// Returns whether that is done.
+fn close(ctx: &egui::Context, is_covered: bool) -> bool {
+    let Some(mut shown) = ctx.data(|data| data.get_temp::<Shown>(shown_id())) else {
+        return true;
     };
     if shown.has_focus && !is_covered {
         if is_key_held(ctx) {
-            return;
+            return false;
         }
         if !waits_for_keyboard(ctx) {
             let prompt = prompt_id(ctx);
             ctx.memory_mut(|m| m.request_focus(prompt));
         }
     }
-    ctx.data_mut(|data| data.remove::<Shown>(shown_id()));
+    shown.has_focus = false;
+    shown.pressed = None;
+    ctx.data_mut(|data| data.insert_temp(shown_id(), shown));
+    true
 }
