@@ -556,7 +556,7 @@ the restored values.
 
 | Agent        | Purpose                                    | Mode      |
 |--------------|--------------------------------------------|-----------|
-| `ask`        | Quick Q&A — answers without tools           | primary   |
+| `ask`        | Quick Q&A — told to answer without tools    | primary   |
 | `general`    | General-purpose coding assistant (default) | primary   |
 | `build`      | Build, test, and debug                     | subagent  |
 | `plan`       | Planning and architecture                  | subagent  |
@@ -1294,7 +1294,7 @@ Subagents are specialized agents that handle specific tasks. You can invoke them
 | `build` | Build, test, and fix compilation errors | Running tests, debugging failures |
 | `plan` | Analysis and architecture | Code review, design discussion |
 | `explore` | Fast codebase search and analysis | Finding code, understanding patterns |
-| `ask` | Quick Q&A without tools | Simple questions |
+| `ask` | Quick Q&A, told to answer without tools | Simple questions |
 
 ### Switching Agents
 

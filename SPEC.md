@@ -6291,8 +6291,9 @@ session (team-leader-agent design):
   that already runs a team is refused (`leader_has_team`). Teams never
   nest: a teammate always runs with the standard role, whatever its
   `agent_type`. A custom leader always runs as a sub-agent (a `primary` or
-  `all` mode is overridden with a warning) and always gets the leader tool
-  policy; its own `permissions` are appended after it.
+  `all` mode is overridden with a warning). The leader tool policy, with its
+  own `permissions` after it, is attached to it but not checked when a tool
+  runs.
 - `/team create <blueprint> [name] [context]` and `/swarm` launch a leader
   child session of the primary; the team is created with that session as
   lead and seeded before the leader's first step. A seed step the

@@ -214,8 +214,8 @@ Tool execution is gated by the multi-layered permission system:
 - Allow/Deny verdicts are honoured; an Allow that would auto-approve can still
   be forced into an interactive prompt when a `/loop` spec with
   `checkpoints: true` is active (destructive tools are checkpointed).
-- `--yes` / `--no-prompt` (CLI) or `/yolo` (GUI) auto-approve every prompt;
-  explicit Deny rules still take precedence over allow rules.
+- `--yes` / `--no-prompt` (CLI) or `/yolo` (GUI) auto-approve every prompt.
+  Of the rules, only deny rules under `agent.<name>.permission` still hold then.
 - A permission prompt times out to **deny** (safe default).
 
 A tool task that neither finishes nor panics is killed at the tool watchdog

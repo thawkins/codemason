@@ -804,7 +804,7 @@ The rules count wherever you use `explore`:
         { "permission": "gitlab:write", "pattern": "**", "action": "deny" },
         { "permission": "mcp", "pattern": "**", "action": "deny" },
         { "permission": "scheduled:write", "pattern": "**", "action": "deny" },
-        { "permission": "trigger:write", "pattern": "**", "action": "deny" },
+        { "permission": "skill:manage", "pattern": "**", "action": "deny" },
         { "permission": "shell:execute", "pattern": "**", "action": "deny" }
       ]
     }

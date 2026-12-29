@@ -255,8 +255,8 @@ file the rules are evaluated in order, and the last match wins
 ### Example — Read-Only Agent
 
 > **These rules do not stop a tool call**, see above. The same is true of the built-in agents
-> that are meant for reading, such as `explore`: they are offered every tool, and only their
-> instructions tell them to change nothing.
+> that are meant for reading, such as `explore`: they are offered the same tools as `general` in
+> the same kind of run, and only their instructions tell them to change nothing.
 
 ```json
 "permissions": [
@@ -525,8 +525,8 @@ in `crates/codemason-agent/src/agent/mod.rs` (`create_builtin_agents`).
 ### Primary agents (user-selectable)
 
 Primary agents appear in the `/agent` interactive picker and can be
-selected with `/agent <name>`. All are offered every tool; some are
-[meant only for reading](#permission-rules).
+selected with `/agent <name>`. All are offered the same tools as `general`
+in the same kind of run; some are [meant only for reading](#permission-rules).
 
 #### `ask` — Quick Q&A
 

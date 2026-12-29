@@ -1,8 +1,8 @@
 # Session summary: visual workflows
 
-Written on 2026-12-30, about 04:45 (+07), for an agent that takes over this work.
-It describes the state at that moment. **Trust git and the ledger over this page**, because
-work went on after it was written (see "Check the state first").
+Written on 2026-12-30 and updated the same day after the merge of `main`, for an agent that
+takes over this work. It describes the state at that moment. **Trust git and the ledger over
+this page**, because work went on after it was written (see "Check the state first").
 
 ## In short
 
@@ -11,15 +11,16 @@ work went on after it was written (see "Check the state first").
 - **Now:** phase 4a, *triggers*: jobs (schedule, webhook, by hand) that run a workflow. All
   nine build tasks are written, on the local branch `claude/workflow-triggers`. It is
   **not pushed** and has no pull request.
-- **Next steps:** finish the corrections of Task 9, bring in `main`, final review, one round
-  of fixes, full test run, the owner tries it, and a pull request only when the owner says so.
+- `main` is merged into the branch, and the documentation of Task 9 is corrected.
+- **Next steps:** final review, one round of fixes, full test run, the owner tries it, and a
+  pull request only when the owner says so.
 
 ## Where things are
 
 | What | Where |
 | --- | --- |
 | Worktree | `.claude/worktrees/tear-off-tabs` below the main checkout; run everything from its root |
-| Branch | `claude/workflow-triggers`, from `origin/main` at `3bcc8988` |
+| Branch | `claude/workflow-triggers`, with `main` merged at `89d515af` |
 | Design | [workflow-triggers-design](../superpowers/specs/2026-12-29-workflow-triggers-design.md) |
 | Build plan | [workflow-triggers plan](../superpowers/plans/2026-12-29-workflow-triggers.md), 9 tasks |
 | Ledger | `.superpowers/sdd/2026-12-29-workflow-triggers/progress.md` in the worktree: every task, ruling and open point |
@@ -32,10 +33,10 @@ computer, and `git clean -fdx` would destroy them.
 ## Check the state first
 
 1. Read `AGENTS.md` and `AGENTS-LANGUAGE.md`. They bind every change.
-2. In the worktree: `git status -sb`, `git log --oneline 3bcc8988..HEAD`, `git worktree list`.
+2. In the worktree: `git status -sb`, `git log --oneline 89d515af..HEAD`, `git worktree list`.
 3. Read the ledger to its end.
 4. Look whether the session that wrote this page is still working in the worktree. **Only one
-   writer at a time.** At the time of writing, an agent was correcting the documentation.
+   writer at a time.**
 
 ## What was delivered (merged into `main`)
 
@@ -71,34 +72,27 @@ What exists, by task:
 7. A notice for waiting approvals, answered from any open project (`4e818e73`, `0e1aa82b`).
 8. `New job` form, job cards, history with `Show run` (`07ee0874`, `32232044`, `9ad422de`,
    `d9f60b4d`; `crates/codemason-gui/src/dialogs/scheduled_workflow.rs`).
-9. Clippy warnings (`12c46186`) and documentation (`56144e81`).
+9. Clippy warnings (`12c46186`) and documentation (`56144e81`, corrected in three rounds).
 
-**Reviews:** tasks 1 to 8 were reviewed and are clean. The review of Task 9 found sentences
-that promise more protection than the code gives; fix round 1 of 5 was running.
+**Merge of `main`:** `c4eb7275`. Both sides had used database version 33, so the step of this
+branch is now `SCHEMA_VERSION` 35. Tests cover the four old databases: 32, 33 and 34 of
+`main`, and 33 of this branch (`8f831a25`). `872a6171` clears clippy warnings from `main`.
 
-**Tests, as reported by the agents that ran them:** 1968 of 1968 focused tests after Task 9,
+**Reviews:** tasks 1 to 8 are clean. The review of Task 9 found sentences that promised more
+protection than the code gives; the ledger says how its last round ended.
+
+**Tests, as reported by the agents that ran them:** 3701 of 3701 focused tests after the merge,
 and no known failing test. **Not run yet:** the complete suite, and anything on Windows.
 
 ## What to do next, in order
 
-1. **Task 9, fix round 1.** Check that it is committed, then have the fix diff re-reviewed.
-   The findings are in the ledger as D1 to D4, with small ones.
-2. **Merge `main` into the branch** (`git fetch origin refs/heads/main`, merge `FETCH_HEAD`;
-   no rebase, no force-push). Ruling R14: this comes before the final review.
-   - **Both sides used database version 33.** `main` was at 34 (33 and 34 are its own steps).
-     The step of this branch becomes `SCHEMA_VERSION` 35.
-   - Add tests that a database at 32, at 33 and 34 of `main`, and at 33 of this branch each
-     end with all tables and columns.
-   - A trial merge with `89d515af` had conflicts in `CHANGELOG.md`,
-     `crates/codemason-app-core/src/app/session_view.rs`, and `src/lib.rs` and
-     `src/storage.rs` of `codemason-storage`.
-   - Until this is done, nobody should run this branch on real data.
-3. **Final review of the whole branch** on the most capable model, and the
-   `material-reviewer` for the GUI. Then **one** round of fixes, with the list below.
-4. **Checks:** the `guards` skill, CI's dead-code lint and rustdoc check, then the complete
+1. **Final review of the whole branch** on the most capable model, and the
+   `material-reviewer` for the GUI. Then **one** round of fixes, with the list below. Look in
+   the ledger first: the review may be running or done.
+2. **Checks:** the `guards` skill, CI's dead-code lint and rustdoc check, then the complete
    suite once, with its output in a file.
-5. **The owner tries it** in a real window. A real model is used only if the owner says so.
-6. **Pull request** only when the owner asks. Offer Auto-fix afterwards; approval for
+3. **The owner tries it** in a real window. A real model is used only if the owner says so.
+4. **Pull request** only when the owner asks. Offer Auto-fix afterwards; approval for
    Auto-fix or merging counts for one pull request only.
 
 ### Small points for the round of fixes
@@ -125,24 +119,32 @@ and no known failing test. **Not run yet:** the complete suite, and anything on 
 - `test_event_variants.rs` checks a count of 86 and lacks the new event and some older ones.
   Changing the count changes an assertion.
 
-## After triggers, in the order the owner agreed
+## After triggers, in the order the owner decided on 2026-12-30
 
-1. **Deny-rule fixes**, a pull request of its own (agreed on 2026-12-30). Two older gaps:
+1. **Deny-rule fixes**, a pull request of its own. Older gaps:
    - The config of a project can cancel deny rules of the user: its `agent.<name>` entry
      replaces the user's whole entry (`base.agent.extend(agent)` in
      `crates/codemason-config/src/config.rs`). Also check an `ask` rule of the project after a
      `deny` of the user, and `default_agent`.
    - `permissions` in an agent's profile file (`.codemason/agents/`) are not checked when a
      tool runs. `agent_deny_checker` in `session/permissions.rs` reads only the config.
+   - The built-in `explore` is not limited to reading: it is offered the same tools as
+     `general` and, as a sub-agent, changes files without asking. Fixing it is agreed.
+   - For its design to propose: `plan`, `ask` and `security-auditor` have the same gap, the
+     tool policy of a team leader is not checked, and `/plan` in a chat does not ask.
    - Found by reading the code, not reproduced yet: begin with failing tests. The owner
      expects a short design first.
    - Related, offered to the owner and not answered: jobs that run an *agent* still take
      allow and deny rules from the folder in which the app was started.
-2. **Team and For each steps** (plan 4b): the largest; file format `"version": 2`, storage.
-3. **Save a swarm as a workflow** (4c): opens as an unsaved draft in the editor.
-4. **Desktop steps** (phase 5): images in MCP results, then a tool to look at windows with
-   the `DESK` switch, then a review of DeskDive, then the desktop step.
-5. **Phase 6:** seven functions compared with Copilot Studio (plan 6.7).
+2. **Images in tool results, then a tool to look at windows with the `DESK` switch** (first
+   part of phase 5, moved up). Nothing of it is built. Before the design of the window tool, a
+   small test program shows whether GNOME on Wayland lets the app capture another window
+   without asking each time.
+3. **Team and For each steps** (plan 4b): the largest; file format `"version": 2`, storage.
+4. **Save a swarm as a workflow** (4c): opens as an unsaved draft in the editor.
+5. **The rest of phase 5:** review of DeskDive, then the desktop step.
+
+Then phase 6: seven functions compared with Copilot Studio (plan 6.7).
 
 Each one goes: design, the owner's approval, build plan, approval, build, the owner tries it,
 pull request on their word.

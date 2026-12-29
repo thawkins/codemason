@@ -1398,8 +1398,9 @@ edit tools outside the build output:
 
 A session that reads and searches, with the edit tools, the web and most commands refused.
 Commands made up only of programs on the [safe list](#5-the-7-layer-bash-security-model) still
-run, `cp` and `mv` included, and other tools ask. A `bash` deny rule under
-`agent.<name>.permission` refuses the safe programs too:
+run, `cp` and `mv` included. A `bash` deny rule under `agent.<name>.permission` refuses
+them too. Many other tools ask, but some do not, such as `new_agent`; a sub-agent does not ask
+before it uses tools that no rule denies, such as `git_commit`:
 
 ```json
 {
