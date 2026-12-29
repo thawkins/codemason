@@ -268,7 +268,7 @@ and treat its published performance figures as unverified.
 | --- | --- | --- | --- |
 | 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built and merged 2026-12-22 |
 | 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Built and merged 2026-12-23; look in a real window still to be done |
-| 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Editor and dry run merged; drafting by an agent built 2026-12-29, not merged |
+| 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Merged: editor, dry run, and drafting by an agent (2026-12-29) |
 | 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Not started |
 | 5. Desktop | MCP image support, DeskDive step | A workflow checks a real application window and stops cleanly | Not started |
 
@@ -366,8 +366,8 @@ Design of drafting by an agent:
 User documentation: SPEC.md section 19H.8 and QUICKSTART.md.
 
 The first pull request has points 1 to 7 below and is merged. Point 8 (dry run) is merged
-too (thawkins/codemason#389). Point 9 (drafting by an agent) is built, not merged. It was
-not tried with a real model. Both problems under "Fix first" are fixed.
+too (thawkins/codemason#389). Point 9 (drafting by an agent) is merged as well
+(thawkins/codemason#399), and was tried by hand with a real model. Both problems under "Fix first" are fixed.
 
 The editor was driven in the window test harness, by mouse and by keyboard only, with
 real files and a real runner but without a model. That harness has no real window, so
