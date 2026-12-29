@@ -5,7 +5,7 @@ steps with links between them, and run it as often as you want. codemason starts
 step at the right time, repeats work that fails a check, and stops to ask you where you
 said it should.
 
-This manual explains how workflows work and how to set them up, then builds four of them
+This manual explains how workflows work and how to set them up, then builds five of them
 step by step:
 
 | Example | Shows | Needs a model |
@@ -14,6 +14,7 @@ step by step:
 | [2. build-and-review](#example-2-build-and-review) | A builder and a reviewer that repeat until the work is right | Yes |
 | [3. project-audit](#example-3-project-audit) | Three agents at the same time, and one that sums up | Yes |
 | [4. fix-until-green](#example-4-fix-until-green) | A loop around your tests, with two different endings | Yes |
+| [5. test-and-review](#example-5-ask-the-agent) | The agent draws the workflow for you, and changes it | Yes |
 
 **New to workflows?** Do [Setup](#setup) and then [Example 1](#example-1-release-check).
 Come back to [How workflows work](#how-workflows-work) when you want to build your own.
@@ -21,7 +22,9 @@ Come back to [How workflows work](#how-workflows-work) when you want to build yo
 - [How workflows work](#how-workflows-work)
 - [Setup](#setup)
 - Examples [1](#example-1-release-check), [2](#example-2-build-and-review),
-  [3](#example-3-project-audit) and [4](#example-4-fix-until-green)
+  [3](#example-3-project-audit), [4](#example-4-fix-until-green) and
+  [5](#example-5-ask-the-agent)
+- [Try a workflow before you run it](#try-a-workflow-before-you-run-it)
 - [Follow, stop and continue a run](#follow-stop-and-continue-a-run)
 - [Run workflows from a shell or a script](#run-workflows-from-a-shell-or-a-script)
 - [Permissions and safety](#permissions-and-safety)
@@ -134,7 +137,7 @@ the folder where the run was started.
 
 ### 1. Get codemason ready
 
-You need a project folder and, for examples 2 to 4, a provider with a model. If codemason
+You need a project folder and, for examples 2 to 5, a provider with a model. If codemason
 already answers your prompts, you have both. Otherwise start with
 [QUICKSTART.md](../../QUICKSTART.md).
 
@@ -193,8 +196,8 @@ If both have a workflow of the same name, the one in the project is used.
 - **In the app:** the editor in the `Workflow` tab. No JSON needed. [Example 1](#example-1-release-check)
   does it this way.
 - **By asking the agent:** describe the job in the chat of the desktop app. The agent hands
-  a draft to the editor, unsaved. Check it, then press `Save`. See "Ask the agent for a
-  workflow" in [QUICKSTART.md](../../QUICKSTART.md).
+  a draft to the editor, unsaved. Check it, then press `Save`.
+  [Example 5](#example-5-ask-the-agent) does it this way.
 - **By hand:** write the file in any text editor, as in examples 2 to 4. The app opens such
   a file too, and its editor changes only what you change.
 
@@ -548,6 +551,98 @@ rule, an agent can also make a test pass by changing the test.
 
 ---
 
+## Example 5: ask the agent
+
+```text
+test (command) --done--> review (check) --confirmed--> accept (approval)
+```
+
+You describe the job in the chat, and the agent draws the workflow. You look at it, save it,
+and ask for a change. The agent only hands things over: **you** press `Save` and `Accept`. This
+works in the desktop app only.
+
+**1. Ask for it.** Type this in the prompt:
+
+```text
+Draft a workflow named test-and-review: run sh test.sh, let an agent review the tests, then ask me.
+```
+
+The chat gets a line, `Drafted the workflow test-and-review.`, with the button `Show`.
+
+![The chat: the agent has drafted the workflow, and the line below it has the button Show](images/workflows/ask-the-agent-1-chat.png)
+
+**2. Look at it.** Press `Show`, or `Alt+2` (`Cmd+2`). The draft is open in the editor, unsaved.
+Click each card and read its command, prompt or message. An agent can misunderstand you, so
+check above all what the commands do.
+
+![The draft in the editor: test, review and accept, with unsaved changes](images/workflows/ask-the-agent-2-draft.png)
+
+**3. Save it.** Try it first if you want, with
+[`Dry run`](#try-a-workflow-before-you-run-it). Then press `Save`. Before that, no file exists.
+
+**4. Ask for a change.** Leave the workflow open, go back to the chat with `Alt+1` (`Cmd+1`), and
+type:
+
+```text
+Check the syntax of greet.sh first, and show me in the approval what the reviewer said.
+```
+
+**5. Read the changes.** Press `Show` in the chat. The changes are listed above the editor: `+` is
+new, `~` is changed and `-` is removed. A changed text is shown before and after.
+
+![The list The agent proposes 3 changes above the editor, with Accept and Refuse](images/workflows/ask-the-agent-3-changes.png)
+
+**6. See the result.** Turn on `Show on canvas`. Steps and links are marked `new`, `changed` or
+`removed`. Nothing has changed yet.
+
+![Show on canvas is on: the step syntax is marked new and accept is marked changed](images/workflows/ask-the-agent-4-canvas.png)
+
+**7. Decide.** `Accept` makes all the changes, and `Refuse` makes none. You cannot accept only
+some of them: refuse, and ask for less. `Ctrl+Z` (`Cmd+Z`) takes an accepted list back in one
+step. Press `Save` to keep it, and `Fit` to see all the cards again.
+
+![The workflow with the new step syntax before test, not saved yet](images/workflows/ask-the-agent-5-accepted.png)
+
+The agent hears what you decided with the next message you type.
+
+**Good to know:**
+
+- **If another workflow is open,** a new draft does not take its place. The chat offers `Open in a
+  window` and `Discard`.
+- **You can go on editing** while a list waits. If your edit no longer fits it, `Accept` changes
+  nothing and says why.
+- **Quitting loses** a draft that waits and a list that waits, without a question.
+
+---
+
+## Try a workflow before you run it
+
+Press `Dry run` in the editor. You say how each step ends, and codemason shows where a real run
+would go. Nothing is started: no agent, no command, no cost. It works with unsaved changes, but
+not with errors.
+
+**1. Go through it.** Read the selected step, then press one of its results, such as `done` or
+`contradicted`. The next open step is selected. This is
+[build-and-review](#example-2-build-and-review) after the reviewer was not satisfied once:
+
+![A dry run of build-and-review: review is on attempt 2 of 3, and the path so far is listed](images/workflows/dry-run-1-second-attempt.png)
+
+`(input goal)` and `(output of build)` stand for texts that only a real run has. You can type
+values for the inputs.
+
+**2. Go on to the end.** It says `The run would complete` or `The run would fail`.
+
+![The end of the dry run: The run would complete](images/workflows/dry-run-2-end.png)
+
+**3. Try the other ways.** `Back` takes the last result back and `Restart` begins again. Try the bad
+exits too, such as `failed` and `rejected`: that is where a link is most often missing. Then
+press `Close dry run`.
+
+A dry run cannot tell you whether a prompt is good, whether a command needs your permission, how
+long a run takes or what it costs.
+
+---
+
 ## Follow, stop and continue a run
 
 You can type these in the prompt. `<run>` is the id of the run or its first few characters.
@@ -638,6 +733,8 @@ your consent to what its agents do.
 - **`Start this workflow?` does not show the prompts** of the agents. Read them in the editor.
 - **Only you can approve.** No agent or script can press `Approve`, and an approval has no time
   limit.
+- **An agent that drafts** cannot save, run or accept anything with its workflow tools. An agent
+  that may write files can still write a workflow file with the file tools.
 
 To allow a command step for good, add a rule to `codemason.json` in your user config folder:
 
@@ -716,6 +813,8 @@ so, and the settings of the step explain it:
 | `Permission denied for one or more sub-commands` | You are in a shell: add `--yes` or a [rule](#permissions-and-safety) |
 | `the agent did not reply with a verdict` | The check is `uncertain`. Ask one clear question in its prompt, or use a stronger model |
 | `Save` or `Run` is grey | Read the reason below the buttons |
+| The agent says that it cannot draft a workflow | Ask in a chat of the desktop app. `cdmn run`, the server, sub-agents, and sessions on another machine or in a sandbox do not have the tools |
+| `Accept` is grey or changes nothing | Read the reason below it. Often your own edit no longer fits: undo it, or press `Refuse` |
 | The run belongs to another folder | Approve, reject or resume it in the folder where it started |
 
 ---

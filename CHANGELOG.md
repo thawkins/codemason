@@ -13,6 +13,8 @@
   sessions do not have them. A draft or proposal that waits is lost on quitting. Not tried
   with a real model, on Windows or with a screen reader. See SPEC.md section 19H.8 and
   QUICKSTART.md.
+- The manual for workflows, `docs/howtos/WORKFLOWS.md`, has a fifth example, in which the
+  agent drafts a workflow and changes it, and a section about `Dry run`, both with pictures.
 
 ### Changed
 
