@@ -281,7 +281,7 @@ the tracker becomes stopped, after which no further stage may run.
 |---|---|---|
 | Goal achieved | Model responds without tool calls, and the goal check finds the goal met | `completed` (with what the check said) |
 | Goal achieved, check off | Model responds without tool calls, and `loop.judge` is `false` | `completed` |
-| Goal not met | The goal check found the goal not met `max_goal_checks` times, or gave no usable answer twice in a row | `interrupted` (with the reason) |
+| Goal not met | The goal check found the goal not met `max_goal_checks` times, or gave no usable answer twice in a row | none: the loop pauses, with the reason (Section 7.2) |
 | Verification passed | Verify command exits 0 | `completed` (with the verification summary attached) |
 | Step budget reached | `max_steps` iterations consumed | `budget_exhausted` |
 | Token budget reached | accumulated input + output tokens >= `cost_limit` | `budget_exhausted` |
@@ -289,7 +289,7 @@ the tracker becomes stopped, after which no further stage may run.
 | Unrecoverable error | Provider/client failure during turn setup or the LLM stream | `error` |
 | Reply cut off | The model's last reply was cut off (its length, a full context window, a content filter) and no verify command passed | `error` (with the cause) |
 | Consecutive recoverable failures exceeded | more than 3 (retry allowance) consecutive recoverable failures | `error` |
-| User interrupt | `Esc` during a loop run | `interrupted` |
+| User interrupt | `Esc` or `/loop stop` during a loop run | `interrupted` |
 
 Note the naming: the success variant is called `GoalAchieved` internally, but
 the published status string is `completed` -- there is no `goal_achieved` status.
@@ -306,9 +306,9 @@ command and the agent answers without a tool call, one more model call judges:
 3. Met: the loop ends as `completed`, and the reason is shown.
 4. Not met: the agent gets the reason and goes on, and a notice says
    `Goal not met (check 1 of 10): <reason> Continuing.`
-5. After `loop.max_goal_checks` of these the loop stops as `interrupted`. An answer
+5. After `loop.max_goal_checks` of these the loop pauses. An answer
    that cannot be read, an error or no answer within 120 seconds is tried once more,
-   and then stops the loop too.
+   and then pauses the loop too.
 
 The tokens of the check count for `cost_limit`. `Esc` ends the loop also while the
 check runs. An answer of the agent that was cut off is not checked; it ends the loop
@@ -333,6 +333,37 @@ When present, the message window also appends `Verification: {outcome}` and
 The `Session map` tab shows a loop while it runs. When it ends, a card says how, and
 stays, also after a restart, until you press `Acknowledged` or start a new loop in the
 session.
+
+### 7.2 Pausing and resuming
+
+A loop is stored in the database from its start and after each step, so it outlives the
+app. It pauses, instead of ending, in these cases:
+
+| What happens | Reason on its card |
+|---|---|
+| `/loop pause` | `paused by you` |
+| The goal check gave up (Section 7.1) | what the check said |
+| codemason was closed | `codemason was closed` |
+| codemason crashed or was killed | `codemason stopped unexpectedly`, up to a minute later |
+
+A paused loop never goes on by itself. Type `/loop resume` in its session, or press
+`Resume` on its card in the `Session map` tab, which opens the session first. The agent is
+told that the loop was interrupted, that files may have changed, and what the last check
+said.
+
+| Card | `Resume` | Steps and tokens |
+|---|---|---|
+| `Loop paused` | yes | go on from where they were |
+| `Loop stopped`, `Loop failed` | yes | go on from where they were |
+| `Loop finished: budget used up` | yes | start at 0, with the same budget |
+| `Loop finished: goal reached` | no | |
+
+An ended loop can be resumed until you press `Acknowledged` on its card. The goal and the
+limits cannot be changed. The count of goal checks starts again.
+
+While a loop is paused, its session is a normal one: messages are ordinary turns, and the
+tool set, read-only paths and scope of the loop do not apply to them. A new loop is refused
+there until you resume or stop the paused one.
 
 ---
 
@@ -444,7 +475,12 @@ Supporting constants:
 
   The status bar shows
   `loop ended — Enter: roll back to pre-loop snapshot, Esc: keep changes`.
-  A no-write loop never publishes a change summary and never offers a rollback.
+  A loop that changed nothing makes the same offer, with zero files.
+- **After a restart.** The files from before the loop are also kept in codemason's data
+  folder, readable by you only, so a loop that was resumed can still be rolled back to its
+  start. If that copy is missing, the offer says that it goes back to the resume only. If
+  you answered the offer of an ended loop and then resume it, the next offer goes back to
+  the resume.
 
 ### Rollback decision keys
 
@@ -491,7 +527,7 @@ per-turn loop (see `docs/howtos/reactagent.md` for `agent_perf.*` / `stream.*`).
 | `loop.checkpoint_timeout_secs` | `u32` | `120` | Seconds a forced checkpoint prompt waits before timeout counts as denial |
 | `loop.judge` | `bool` | `true` | Run the goal check of loops without a verification command |
 | `loop.judge_model` | `Option<{provider_id, model_id}>` | `None` | The model of the goal check; `None` = the model of the session |
-| `loop.max_goal_checks` | `u32` | `10` | Checks that may find the goal not met before the loop stops; 0 counts as 1 |
+| `loop.max_goal_checks` | `u32` | `10` | Checks that may find the goal not met before the loop pauses; 0 counts as 1 |
 
 ### Precedence rules
 
@@ -521,10 +557,17 @@ its default value.
 |---|---|
 | `/loop` | Open the interactive loop setup dialog (restores a cancelled draft if any) |
 | `/loop <agent> <goal text...>` | Start the loop immediately with the documented one-shot defaults |
+| `/loop pause` | Pause the running loop after its current step |
+| `/loop resume` | Go on with the paused loop, or with an ended one that did not reach its goal |
+| `/loop stop` | End the running or the paused loop |
+| `/loop status` | Goal, state, steps, tokens and the last check |
 | `/cancel` | Cancel in-flight processing |
 | `/undo` | Snapshot rollback outside the loop flow |
 | `/cost` | Run-cost summary for the session |
 | `/autopilot on [--max-tokens N] [--max-time N]` | Autonomous continuation with its own budgets (separate feature) |
+
+`pause`, `stop` and `status` also work while the agent works. The four words are commands
+only when nothing follows them: `/loop status fix the header` starts the agent `status`.
 
 ### Keyboard
 
@@ -540,6 +583,10 @@ its default value.
 |---|---|
 | `SessionProcessor::start_loop(&self, session_id, spec)` | Register the spec + tracker, record git state, arm interrupt flag |
 | `request_loop_interrupt(session_id)` | Set the interrupt flag; returns whether a loop was active |
+| `request_loop_pause(session_id, reason)` | Pause at the next safe point; returns whether a loop was active |
+| `resume_paused_loop(session_id)` | Claim the stored loop and go on with it; a normal turn then drives it |
+| `resume_ended_loop(session_id, from)` | The same for a loop that has ended |
+| `stop_paused_loop(session_id)` | End a paused loop; returns whether there was one |
 | `rollback_loop(session_id)` | Restore the pre-loop capture; `Ok(false)` when nothing is pending |
 | `clear_loop(session_id)` | Remove tracker, spec, interrupt flag, and capture |
 | `clear_loop_captures()` | Clear all pending pre-loop captures (rollback decline) |
@@ -639,7 +686,7 @@ codemason run --agent coder --maxsteps 50 "audit specs/agentloop against its FRs
 
 ## 14. Events
 
-Two workspace events carry the loop lifecycle to every subscriber (GUI, SSE):
+Four workspace events carry the loop lifecycle to every subscriber (GUI, SSE):
 
 **`Event::LoopTerminated`** -- published exactly once when a stop condition
 fires. Fields:
@@ -652,6 +699,12 @@ fires. Fields:
 | `verification` | Verification-command output summary when one ran |
 | `reason` | Human-readable explanation for non-success terminations |
 
+**`Event::LoopPaused`** -- published when a loop pauses, with `session_id`, `reason` and
+`iterations`. No `LoopTerminated` comes with it.
+
+**`Event::LoopResumed`** -- published when a paused or an ended loop goes on, with
+`session_id` and `iterations`.
+
 **`Event::LoopChangeSummary`** -- published when a loop that changed the
 workspace terminates. Fields:
 
@@ -662,10 +715,11 @@ workspace terminates. Fields:
 | `files_modified`, `files_created`, `files_deleted` | Change counts |
 | `diffstat` | e.g. `"+12 -3 lines across 4 files"` |
 | `files` | Sorted paths, relative to the workspace root |
+| `note` | What rolling back goes to, when that is not the start of the loop; else absent |
 
 The loop's own telemetry counters went with the OpenTelemetry export, which was
 removed together with the `/telemetry` commands and the telemetry crate. What
-remains is the pair of events above plus the activity log: no loop run writes a
+remains are the four events above plus the activity log: no loop run writes a
 metric, and a `telemetry` block in an older config is ignored.
 
 ---
@@ -677,5 +731,5 @@ metric, and a `telemetry` block in an older config is ignored.
   compaction tuning.
 - `GUI-QUICKSTART.md` -- section "Goal-driven loops with `/loop`" for a
   quick-reference version of this guide.
-- `specs/agentloop/SPEC.md` -- the requirements specification (FR-001..FR-025)
+- `specs/agentloop/SPEC.md` -- the requirements specification (FR-001..FR-028)
   this feature implements.

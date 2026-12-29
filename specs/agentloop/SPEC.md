@@ -274,11 +274,27 @@ telemetry instruments, so loop depth and cost are observable after the run.
 
 ### FR-026 — HTTP loop endpoints (optional)
 
+Not built: there is no `POST /loop`. The events of a loop are in the session SSE stream.
+
 Where the HTTP server is running, the system **shall** accept
 `POST /loop` to start a loop (agent, goal, and the structured fields of
 FR-002) and return the session/run identifier, and **shall** expose the
 loop's termination status and change summary through the existing session
 SSE stream.
+
+### FR-027 — Loops that outlive the app (ubiquitous)
+
+The system **shall** store a loop from its start and after each iteration, and **shall**
+pause a running loop, with a reason, when the user asks for it, when the app is closed,
+when the goal check gives up, or when the process that ran it is gone.
+
+### FR-028 — Resuming a loop (event-driven)
+
+When the user resumes a paused loop, or one that ended without reaching its goal and is not
+acknowledged, the system **shall** go on with its goal, limits, iterations and tokens, and
+with a fresh budget only when that was used up. The system **shall not** resume a loop by
+itself, nor run one loop in two processes. Design:
+[saved loops](../../docs/superpowers/specs/2026-12-29-saved-loops-design.md).
 
 ---
 
@@ -333,7 +349,7 @@ checkpoint tunables shall be documented in `QUICKSTART.md` (or
 - `crates/codemason-storage/` — pre-loop snapshot capture and rollback.
 - `crates/codemason-telemetry/` — `agent_loop_duration` / `agent_loop_iterations`
   instruments (existing).
-- `crates/codemason-server/` — `POST /loop` endpoint (FR-026).
+- `crates/codemason-server/` — the events of a loop over SSE (FR-026).
 
 ## Glossary
 

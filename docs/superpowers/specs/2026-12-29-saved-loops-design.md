@@ -1,6 +1,6 @@
 # Saved loops with a goal check
 
-Status: approved 2026-12-29, not built. It replaces FR-011 of
+Status: approved 2026-12-29, built. It replaces FR-011 of
 [specs/piegap/SPEC.md](../../../specs/piegap/SPEC.md) (`/goal`) and extends
 [specs/agentloop/SPEC.md](../../../specs/agentloop/SPEC.md) (`/loop`) and the
 [session map](2026-12-26-session-map-design.md).

@@ -7,9 +7,18 @@
 - A `/loop` without a verify command completes only when a check finds its goal met. Until
   now it completed as soon as the agent answered without using a tool, done or not. The
   check is one model call that reads what the agent did. If the goal is not met, the agent
-  gets the reason and goes on; after 10 such checks the loop stops. This costs one more
+  gets the reason and goes on; after 10 such checks the loop pauses. This costs one more
   model call each time the agent says that it is done. `loop.judge: false` turns it off,
   `loop.judge_model` gives it a model of its own, and `loop.max_goal_checks` is the limit.
+- A `/loop` outlives the app. If codemason is closed or crashes while a loop runs, the loop
+  is paused, with its goal, limits, steps and tokens, and its offer to roll back. Nothing
+  goes on by itself. The first start updates the database to version 33.
+- `/loop pause`, `/loop resume`, `/loop stop` and `/loop status`. `resume` also goes on with
+  a loop that was stopped, failed or used up its budget. All but `resume` work while the
+  agent works.
+- Session map: a paused loop has a card with `Open session` and `Resume`, and `Resume` is
+  also on the card of a loop that ended without reaching its goal. The session is shown
+  whatever the filters, also when it is idle or closed.
 
 ### Removed
 
