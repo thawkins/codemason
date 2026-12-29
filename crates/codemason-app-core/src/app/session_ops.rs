@@ -5011,7 +5011,7 @@ impl App {
                 "[<number or URL>|on|off|model <provider>/<model>|model default|status|help]"
                     .to_string(),
             ),
-            "loop" => Some("[help | <agent> <goal text...>]".to_string()),
+            "loop" => Some("[pause|resume|stop|status|help | <agent> <goal text...>]".to_string()),
             "blueprints" => Some("[help|list|<name>]".to_string()),
             // The verbs come from the shared `VERBS` table, which slash
             // completion also offers, so the hint cannot leave one out.

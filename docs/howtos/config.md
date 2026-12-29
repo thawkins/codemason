@@ -1465,7 +1465,7 @@ omitted from serialized output when every field is at its default.
 | `checkpoint_timeout_secs` | `u32` | `120` | Seconds a forced checkpoint prompt waits for a reply before the timeout counts as denial. |
 | `judge` | `bool` | `true` | Without a verify command, a separate model call decides whether the goal is met each time the agent says that it is done. `false` takes the agent's word. Merge is monotonic, as for `checkpoints`. |
 | `judge_model` | `Option<{provider_id, model_id}>` | `None` | The model of that call; `None` is the model of the session. |
-| `max_goal_checks` | `u32` | `10` | Checks that may find the goal not met before the loop stops with status `interrupted`; 0 counts as 1. |
+| `max_goal_checks` | `u32` | `10` | Checks that may find the goal not met before the loop pauses; `/loop resume` goes on with it. 0 counts as 1. |
 
 Merge is sentinel-based: overlay fields equal to the compiled default keep the
 base (global) values; only fields the overlay configured away from the default

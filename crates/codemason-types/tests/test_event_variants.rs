@@ -265,6 +265,23 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
             Some("s"),
         ),
         variant(
+            Event::LoopPaused {
+                session_id: s("s"),
+                reason: s("paused by you"),
+                iterations: 3,
+            },
+            "LoopPaused",
+            Some("s"),
+        ),
+        variant(
+            Event::LoopResumed {
+                session_id: s("s"),
+                iterations: 3,
+            },
+            "LoopResumed",
+            Some("s"),
+        ),
+        variant(
             Event::LoopChangeSummary {
                 session_id: s("s"),
                 status: s("completed"),
@@ -274,6 +291,7 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
                 files_deleted: 0,
                 diffstat: s("+12 -3 lines across 4 files"),
                 files: vec![s("src/main.rs")],
+                note: None,
             },
             "LoopChangeSummary",
             Some("s"),
@@ -874,7 +892,7 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
 #[test]
 fn type_name_matches_every_variant() {
     let all = all_variants();
-    assert_eq!(all.len(), 86, "variant table drifted from the enum");
+    assert_eq!(all.len(), 88, "variant table drifted from the enum");
     // The enum declares the same number of labels in `type_name`.
     for (event, expected, _) in &all {
         assert_eq!(

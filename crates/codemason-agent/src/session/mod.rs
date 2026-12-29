@@ -19,8 +19,10 @@ pub mod compaction_ops;
 pub mod dispatch;
 pub mod history;
 pub mod loop_capture;
+pub mod loop_resume;
 pub mod loop_state;
 pub mod loop_steps;
+pub mod loop_store;
 /// The unresolved-approval tracker that blocks a tool result for a call whose
 /// permission verdict has not resolved (spec `uniformtools` FR-013).
 pub mod pending;

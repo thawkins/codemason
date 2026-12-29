@@ -93,6 +93,7 @@ fn make_app_with_storage(storage: Arc<Storage>) -> App {
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
+        loop_store: Default::default(),
     });
     let agent_info =
         agent::resolve_agent("general", &Default::default()).expect("resolve general agent");

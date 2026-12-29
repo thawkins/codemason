@@ -67,6 +67,36 @@ const EVENT_GAP: f32 = 8.0;
 /// Width of the outline around the cards of an event.
 const OUTLINE: f32 = 4.0;
 
+/// The buttons of the cards of runs.
+const COVERAGE: RunAction<'static> = RunAction {
+    label: CHECK_COVERAGE,
+    icon: None,
+    is_outlined: true,
+};
+const SEEN: RunAction<'static> = RunAction {
+    label: ACKNOWLEDGED,
+    icon: Some(Icon::Check),
+    is_outlined: false,
+};
+const OPEN: RunAction<'static> = RunAction {
+    label: OPEN_SESSION,
+    icon: Some(Icon::ChevronRight),
+    is_outlined: false,
+};
+const RESUME: RunAction<'static> = RunAction {
+    label: RESUME_LOOP,
+    icon: Some(Icon::Resume),
+    is_outlined: false,
+};
+
+/// `action` as the less important one beside another.
+const fn outlined(action: RunAction<'static>) -> RunAction<'static> {
+    RunAction {
+        is_outlined: true,
+        ..action
+    }
+}
+
 /// What a person did on the map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum MapAction {
@@ -78,6 +108,8 @@ pub(super) enum MapAction {
     Coverage { session_id: String, spec_id: String },
     /// Goes to this session, or for that of an agent to where it is answered.
     Reveal(String),
+    /// Goes to this session, where its loop goes on.
+    ResumeLoop(String),
     /// Goes to this workflow run, where it is shown.
     RevealRun(String),
 }
@@ -483,17 +515,38 @@ impl Content<'_> {
         if let Some(run) = &session.loop_run {
             let words = words::loop_words(run, session.work);
             let id = CardId::Loop(session.id.clone());
-            let pressed = self.run(ui, places, &id, &words, &[], false);
-            if pressed == Some(ACKNOWLEDGED) {
-                let id = session.id.clone();
-                self.action = Some(MapAction::Acknowledge(RunKind::Loop, id));
-            }
+            let actions: &[RunAction<'static>] = if run.paused.is_some() {
+                if run.can_resume() {
+                    &[outlined(OPEN), RESUME]
+                } else {
+                    &[OPEN]
+                }
+            } else if !words.has_ended {
+                &[]
+            } else if run.can_resume() {
+                &[outlined(SEEN), RESUME]
+            } else {
+                &[SEEN]
+            };
+            let session_id = session.id.clone();
+            self.action = match self.run(ui, places, &id, &words, &[], actions) {
+                Some(ACKNOWLEDGED) => Some(MapAction::Acknowledge(RunKind::Loop, session_id)),
+                Some(OPEN_SESSION) => Some(MapAction::Reveal(session_id)),
+                Some(_) => Some(MapAction::ResumeLoop(session_id)),
+                None => self.action.take(),
+            };
         }
         if let Some(run) = &session.spec_run {
             let words = words::spec_words(run, session.work);
             let id = CardId::Spec(session.id.clone());
-            let is_paused = run.state == SpecRunState::Paused;
-            let pressed = self.run(ui, places, &id, &words, &run.tasks, is_paused);
+            let actions: &[RunAction<'static>] = if run.state == SpecRunState::Paused {
+                &[OPEN]
+            } else if words.has_ended {
+                &[COVERAGE, SEEN]
+            } else {
+                &[]
+            };
+            let pressed = self.run(ui, places, &id, &words, &run.tasks, actions);
             let session_id = session.id.clone();
             self.action = match pressed {
                 Some(ACKNOWLEDGED) => Some(MapAction::Acknowledge(RunKind::Spec, session_id)),
@@ -510,8 +563,8 @@ impl Content<'_> {
         }
     }
 
-    /// Draw the card of a run, with the `tasks` of a spec in its tooltip. One that
-    /// `is_paused` waits for the person in its session.
+    /// Draw the card of a run with the buttons `actions`, and with the `tasks` of a spec
+    /// in its tooltip.
     /// Returns the label of the button that was pressed.
     fn run(
         &mut self,
@@ -520,35 +573,10 @@ impl Content<'_> {
         id: &CardId,
         run: &Run,
         tasks: &[SpecTaskRow],
-        is_paused: bool,
+        actions: &[RunAction<'static>],
     ) -> Option<&'static str> {
         let rect = self.at(id, *places.get(id)?);
         let pulse = self.pulse(ui, rect, run.tone, false);
-        let coverage = RunAction {
-            label: CHECK_COVERAGE,
-            icon: None,
-            is_outlined: true,
-        };
-        let acknowledged = RunAction {
-            label: ACKNOWLEDGED,
-            icon: Some(Icon::Check),
-            is_outlined: false,
-        };
-        let open = RunAction {
-            label: OPEN_SESSION,
-            icon: Some(Icon::ChevronRight),
-            is_outlined: false,
-        };
-        let actions: &[RunAction<'static>] = match id {
-            CardId::Spec(_) if is_paused => &[open],
-            CardId::Spec(_) if run.has_ended => &[coverage, acknowledged],
-            CardId::Loop(_) if run.has_ended => &[acknowledged],
-            CardId::Spec(_)
-            | CardId::Loop(_)
-            | CardId::Session(_)
-            | CardId::Agent(_)
-            | CardId::Request(_) => &[],
-        };
         let palette = self.palette;
         let (card, pressed) = self.card(ui, id, |ui| {
             let card = RunCard {
@@ -733,6 +761,9 @@ const OPEN_WORKFLOW: &str = "Open workflow";
 
 /// The label of the button that takes the card of an ended run away.
 const ACKNOWLEDGED: &str = "Acknowledged";
+
+/// Label of the button that goes on with a loop.
+const RESUME_LOOP: &str = "Resume";
 
 /// The label of the button that shows what an ended spec run covers.
 const CHECK_COVERAGE: &str = "Check coverage";

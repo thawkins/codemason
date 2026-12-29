@@ -911,6 +911,10 @@ turns the check off, and `loop.judge_model` gives it another model. A loop with 
 scope works inside its working directory only: its file tools cannot reach
 outside it and bash cannot write outside it. The `Session map` tab shows the
 progress of a loop, and keeps a card when it ends until you press `Acknowledged`.
+A loop outlives the app: close codemason, and the loop is paused and still there when you
+start it again. `/loop resume`, or `Resume` on the map, goes on with it, also with one that
+was stopped, failed or used up its budget. `/loop pause`, `/loop stop` and `/loop status`
+do what they say, also while the agent works.
 See [`docs/howtos/loopprogramming.md`](docs/howtos/loopprogramming.md).
 
 For a goal that takes days or weeks, ask the agent to create an **initiative**:

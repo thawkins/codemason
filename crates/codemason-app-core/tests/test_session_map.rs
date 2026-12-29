@@ -45,7 +45,7 @@ pub const ALL: Filters = Filters {
     idle: true,
 };
 /// Every group off.
-const NONE: Filters = Filters {
+pub const NONE: Filters = Filters {
     working: false,
     needs_you: false,
     waits_for_autofix: false,
@@ -83,7 +83,7 @@ pub fn session<'a>(map: &'a Snapshot, id: &str) -> &'a MapSession {
         .unwrap_or_else(|| panic!("{id} is shown: {map:?}"))
 }
 
-fn shown(map: &Snapshot) -> Vec<&str> {
+pub fn shown(map: &Snapshot) -> Vec<&str> {
     let mut ids: Vec<&str> = map
         .projects
         .iter()
@@ -1174,6 +1174,8 @@ fn a_loop_without_limits_has_no_progress() {
         steps: 12,
         tokens: Some(900),
         end: None,
+        paused: None,
+        last_check: None,
     };
     assert_eq!(run.progress(), None);
 }

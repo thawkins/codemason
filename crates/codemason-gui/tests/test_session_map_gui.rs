@@ -211,6 +211,8 @@ fn a_loop(end: Option<LoopEnd>) -> MapLoop {
         steps: 12,
         tokens: Some(1_200_000),
         end,
+        paused: None,
+        last_check: None,
     }
 }
 

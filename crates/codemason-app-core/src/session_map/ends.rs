@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use codemason_agent::session::loop_resume::LoopProgress;
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_specs::SpecManager;
 use codemason_specs::spec::SpecId;
@@ -118,6 +119,7 @@ impl RunEnds {
             Work::LoopEnded => RunKind::Loop,
             Work::SpecEnded => RunKind::Spec,
             Work::Working
+            | Work::LoopPaused
             | Work::NeedsPermission
             | Work::NeedsAnswer
             | Work::NeedsPlan
@@ -178,7 +180,7 @@ impl RunEnds {
 
 /// The moment `unix` seconds stand for, or now when the machine's clock does
 /// not go back that far.
-fn instant_of(unix: i64) -> Instant {
+pub(super) fn instant_of(unix: i64) -> Instant {
     let now = Instant::now();
     let ago = chrono::Utc::now().timestamp().saturating_sub(unix);
     let ago = Duration::from_secs(u64::try_from(ago).unwrap_or_default());
@@ -200,14 +202,16 @@ impl App {
     /// # Arguments
     ///
     /// * `session_id` - the session it starts in.
-    /// * `spec` - what it was started with.
-    pub(crate) fn note_loop_start(&mut self, session_id: &str, spec: &LoopSpec) {
-        let spec = self.session_processor.with_loop_defaults(spec.clone());
+    /// * `from` - what it was started with, and how far it had come if it goes on.
+    pub(crate) fn note_loop_start(&mut self, session_id: &str, from: &LoopProgress) {
+        let spec = self.session_processor.with_loop_defaults(from.spec.clone());
         let run = MapLoop {
             spec: Arc::new(spec),
-            steps: 0,
-            tokens: None,
+            steps: from.steps,
+            tokens: (from.tokens > 0).then_some(from.tokens),
             end: None,
+            paused: None,
+            last_check: from.last_check.clone(),
         };
         let past = &mut self.session_map.past_loops;
         past.insert(session_id.to_string(), run);
@@ -226,15 +230,19 @@ impl App {
         let text = loop_text(&end.status, steps, end.reason.as_deref());
         self.note_event(session_id, None, "loop", text, Outcome::Notice);
         let seen = self.session_map.take_loop(session_id);
-        let (spec, tokens) = seen.map_or_else(
-            || (Arc::new(LoopSpec::new("", "")), None),
-            |run| (run.spec, run.tokens),
+        // One that was paused can have been stopped without this app seeing it run.
+        let paused = self.session_map.paused_loops.take(session_id);
+        let (spec, tokens, last_check) = seen.or(paused).map_or_else(
+            || (Arc::new(LoopSpec::new("", "")), None, None),
+            |run| (run.spec, run.tokens, run.last_check),
         );
         let run = MapLoop {
             spec,
             steps: u32::try_from(steps).unwrap_or(u32::MAX),
             tokens,
             end: Some(end),
+            paused: None,
+            last_check,
         };
         self.keep_end(session_id, EndedRun::Loop(run));
     }

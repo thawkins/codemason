@@ -879,6 +879,7 @@ async fn event_loop_terminated_and_change_summary_render_banner() {
         files_deleted: 0,
         diffstat: "+12 -3 lines across 3 files".to_string(),
         files: vec!["src/a.rs".to_string(), "src/b.rs".to_string()],
+        note: None,
     })
     .await;
     assert!(app.session.pending_rollback.is_some());

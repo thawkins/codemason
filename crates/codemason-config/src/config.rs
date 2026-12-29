@@ -727,7 +727,7 @@ pub struct LoopConfig {
     /// loop runs on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge_model: Option<CompactionModelRef>,
-    /// How many goal checks may find the goal not met before the loop stops;
+    /// How many goal checks may find the goal not met before the loop pauses;
     /// 0 counts as 1. Default: 10.
     #[serde(default = "default_max_goal_checks")]
     pub max_goal_checks: u32,

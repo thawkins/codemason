@@ -26,7 +26,7 @@ Per-command reference documents for the codemason GUI slash commands. Each docum
 | `/help` | [help](help.md) | Show available slash commands |
 | `/history` | [history](history.md) | Browse and re-use previous inputs; /history [filter] restricts to matching entries (arrow keys to select, Enter to insert, c to copy to clipboard); /history help |
 | `/log` | [log](log.md) | Log panel: /log [clear subagents\|panics\|research\|editlog\|help] |
-| `/loop` | [loop](loop.md) | Goal-driven agent loop: /loop opens setup, /loop <agent> <goal> starts, /loop help shows usage |
+| `/loop` | [loop](loop.md) | Goal-driven agent loop: /loop opens setup, /loop <agent> <goal> starts, /loop pause\|resume\|stop\|status act on it, /loop help shows usage |
 | `/stats` | [stats](stats.md) | Usage and cost across sessions: /stats [--days N] [--project] [--json] \| /stats help |
 | `/llmstats` | [llmstats](llmstats.md) | Show average LLM response time and token throughput |
 | `/model` | [model](model.md) | Switch the active model, or show metadata with /model show (/model help for usage) |

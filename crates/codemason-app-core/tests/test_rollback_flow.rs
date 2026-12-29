@@ -53,6 +53,7 @@ fn change_summary(session_id: &str) -> Event {
         files_deleted: 0,
         diffstat: "+6 -2 lines across 2 files".to_string(),
         files: vec!["existing.txt".to_string(), "created.txt".to_string()],
+        note: None,
     }
 }
 
@@ -202,6 +203,7 @@ fn make_scripted_app() -> App {
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
+        loop_store: Default::default(),
     });
     let agent_info = codemason_agent::agent::resolve_agent("general", &Default::default())
         .expect("resolve agent");
@@ -523,4 +525,53 @@ fn type_guards() {
     let _ = AgentInfo::new("general", "General");
     let flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     assert!(!flag.load(std::sync::atomic::Ordering::Relaxed));
+}
+
+/// Declining answers the offer of one session; it dropped the files of all.
+#[tokio::test]
+async fn test_rollback_decline_keeps_the_files_of_other_sessions() {
+    let mut app = make_scripted_app();
+    let (_dir_guard, _target) = arm_capture(&app).await;
+    let captures = &app.session_processor.active_loop_captures;
+    let of_another = LoopCapture {
+        snapshot: None,
+        git: None,
+    };
+    let mut armed = captures.write().await;
+    armed.insert("another".to_string(), of_another);
+    drop(armed);
+    app.session.session_id = Some("sess-rollback".to_string());
+    app.handle_event(change_summary("sess-rollback")).await;
+    app.handle_key_event(key(KeyCode::Esc)).await;
+
+    let captures = &app.session_processor.active_loop_captures;
+    for _ in 0..200 {
+        if captures.read().await.len() < 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let left: Vec<String> = captures.read().await.keys().cloned().collect();
+    assert_eq!(left, ["another"]);
+}
+
+/// The stored files hold parts of the project, so they go with the session.
+#[tokio::test]
+async fn test_deleting_a_session_removes_its_loop_files() {
+    use codemason_agent::session::loop_capture::{load_capture, save_capture};
+    let mut app = make_scripted_app();
+    let kept = crate::test_temp_dir().expect("a directory");
+    let store = &app.session_processor.loop_store;
+    store.set_capture_dir(kept.path().to_path_buf());
+    let sessions = &app.session_processor.session_manager;
+    let session = sessions.create_session(kept.path().to_path_buf());
+    let id = session.expect("a session").id;
+    let capture = LoopCapture {
+        snapshot: None,
+        git: None,
+    };
+    save_capture(kept.path(), &id, &capture).expect("saved");
+    app.request_delete_session(&id).expect("it may be deleted");
+    app.row_action_confirm_accept();
+    assert!(load_capture(kept.path(), &id).expect("read").is_none());
 }

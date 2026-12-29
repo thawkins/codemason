@@ -1141,7 +1141,7 @@ impl App {
             "tools" => codemason_agent::tool::command_catalog::TOOLS_SUBS,
             "mouse" => &["on", "off", "help"],
             "websearch" => &["show", "test", "search", "help"],
-            "loop" => &["help", "--help", "-h"],
+            "loop" => &["pause", "resume", "stop", "status", "help", "--help", "-h"],
             "toolchain" => &["list", "help"],
             "prompt" => &["help", "primary", "subagent", "list"],
             "status" => &["clear"],
@@ -11418,6 +11418,8 @@ Cleared {cleared} file{} from `{}`.",
 ///
 /// Behaviour:
 /// - `/loop help` shows the usage help for every loop command and option.
+/// - `/loop pause|resume|stop|status`, with nothing after the word, act on the
+///   loop of the session.
 /// - `/loop` (no arguments) opens the interactive loop setup dialog
 ///   (FR-002), restoring any previously cancelled draft (FR-004).
 /// - `/loop <agent> <goal text...>` starts the loop immediately with the
@@ -11435,6 +11437,10 @@ Cleared {cleared} file{} from `{}`.",
 fn handle_loop_command(app: &mut App, args: &str) {
     if matches!(args.trim(), "help" | "--help" | "-h") {
         crate::app::loop_dialog::show_loop_help(app);
+        return;
+    }
+    if let Some(word) = super::loop_commands::LoopWord::parse(args) {
+        app.run_loop_word(word);
         return;
     }
     if args.is_empty() {

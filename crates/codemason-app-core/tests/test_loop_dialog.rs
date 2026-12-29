@@ -366,7 +366,7 @@ impl Provider for ScriptedProvider {
 
 /// App wired to a scripted provider so `process_message` never touches the
 /// network; the captured-request handle counts real conversation requests.
-fn make_scripted_app() -> (App, Arc<Mutex<Vec<ChatRequest>>>) {
+pub fn make_scripted_app() -> (App, Arc<Mutex<Vec<ChatRequest>>>) {
     let captured = Arc::new(Mutex::new(Vec::new()));
     let event_bus = Arc::new(EventBus::default());
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
@@ -438,6 +438,7 @@ fn make_scripted_app() -> (App, Arc<Mutex<Vec<ChatRequest>>>) {
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
+        loop_store: Default::default(),
     });
     let agent_info = codemason_agent::agent::resolve_agent("general", &Default::default())
         .expect("resolve agent");
@@ -561,11 +562,20 @@ async fn test_confirm_spec_fields_reach_the_processor() -> Result<()> {
     // The loop-termination event proves the loop engaged and stopped on the
     // scripted no-tool-call response (stop condition 1, FR-010).
     let mut terminated = 0;
-    while let Ok(event) = rx.try_recv() {
-        if matches!(event, Event::LoopTerminated { status, .. } if status == "completed") {
-            terminated += 1;
+    // The loop ends after its request, so its end is waited for; the end of the
+    // turn comes last.
+    let turn = async {
+        while let Ok(event) = rx.recv().await {
+            match event {
+                Event::LoopTerminated { status, .. } if status == "completed" => terminated += 1,
+                Event::MessageEnd { .. } => break,
+                _ => {}
+            }
         }
-    }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), turn)
+        .await
+        .expect("the turn ends");
     assert_eq!(terminated, 1, "loop completed exactly once");
     let _ = chosen_agent; // agent preset recorded in the spec (checked below via tracker map)
     Ok(())
@@ -1033,4 +1043,29 @@ async fn test_slash_loop_invalid_flag_value_does_not_start() -> Result<()> {
         "no loop may start with an invalid flag value"
     );
     Ok(())
+}
+
+/// Closing the app pauses the loop in view and those in the background.
+#[tokio::test]
+async fn test_quit_pauses_running_loops() {
+    let (mut app, _captured) = make_scripted_app();
+    let sessions = &app.session_processor.session_manager;
+    let cwd = app.cwd_path.clone();
+    let background = sessions.create_session(cwd).expect("a session").id;
+    let view = app.session.session_id.clone().expect("a session");
+    for id in [&view, &background] {
+        let spec = codemason_agent::session::loop_state::LoopSpec::new("general", "a goal");
+        app.session_processor.start_loop(id, spec).await;
+    }
+    app.save_on_quit();
+    let loops = app.storage.saved_loops().expect("loops");
+    let mut reasons: Vec<_> = loops
+        .into_iter()
+        .map(|run| (run.session_id, run.pause_reason.unwrap_or_default()))
+        .collect();
+    reasons.sort();
+    let closed = "codemason was closed".to_string();
+    let mut expected = [(view, closed.clone()), (background, closed)];
+    expected.sort();
+    assert_eq!(reasons, expected);
 }

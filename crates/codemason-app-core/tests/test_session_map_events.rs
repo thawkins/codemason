@@ -27,7 +27,7 @@ use crate::test_session_map::{
 mod support;
 
 /// Kind, text and outcome of every event, newest first.
-fn events(app: &App) -> Vec<(String, String, Outcome)> {
+pub fn events(app: &App) -> Vec<(String, String, Outcome)> {
     let events = app.session_map.events.iter();
     events
         .map(|e| (e.kind.clone(), e.text.clone(), e.outcome))
@@ -35,7 +35,7 @@ fn events(app: &App) -> Vec<(String, String, Outcome)> {
 }
 
 /// The texts of the events, newest first.
-fn texts(app: &App) -> Vec<String> {
+pub fn texts(app: &App) -> Vec<String> {
     events(app).into_iter().map(|(_, text, _)| text).collect()
 }
 
@@ -146,7 +146,7 @@ fn spec_wait(id: &str) -> Waiting {
 }
 
 /// A second app on the database of `app`, in directory `dir`.
-fn restarted(app: &App, dir: &Path) -> App {
+pub fn restarted(app: &App, dir: &Path) -> App {
     let mut next = support::make_app_with_storage(Arc::clone(&app.storage));
     next.cwd_path = dir.to_path_buf();
     next.cwd = dir.display().to_string();
@@ -155,7 +155,7 @@ fn restarted(app: &App, dir: &Path) -> App {
 }
 
 /// Runs `sql` on the app's database.
-fn sql(app: &App, sql: &str) {
+pub fn sql(app: &App, sql: &str) {
     let conn = app.storage.conn_lock_for_test().expect("connection");
     conn.execute_batch(sql).expect("sql");
 }
@@ -526,6 +526,8 @@ async fn a_broken_stored_end_is_skipped() {
         steps: 1,
         tokens: Some(0),
         end: None,
+        paused: None,
+        last_check: None,
     };
     for (id, kind, data) in [
         ("a", RunKind::Loop, "{".to_string()),

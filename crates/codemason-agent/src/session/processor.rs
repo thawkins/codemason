@@ -39,6 +39,7 @@ use crate::session::dispatch::{
     ToolDispatchContext, ToolDispatchPipeline, canonical_dispatch_name, resolve_tool_call,
 };
 use crate::session::history::PendingToolCall;
+use crate::session::loop_resume::{LoopProgress, NewLoop};
 use crate::session::loop_state::LoopSpec;
 use crate::session::permissions::{
     extract_command_name, extract_resource_from_input, split_bash_command,
@@ -829,8 +830,8 @@ pub struct SessionProcessor {
     pub skill_registry_cache: parking_lot::Mutex<Option<CachedSkillRegistry>>,
     /// Active goal-driven loop runs (spec `agentloop`), keyed by session id.
     ///
-    /// Set via [`SessionProcessor::start_loop`] when a loop is launched (TUI
-    /// `/loop` or HTTP `POST /loop`), and removed on termination. Plain chat
+    /// Set via [`SessionProcessor::start_loop`] when a loop is launched with
+    /// `/loop`, and removed when it ends or pauses. Plain chat
     /// turns have no entry and behave exactly as before; loop runs enforce
     /// the loop stop conditions (FR-010, FR-013, FR-014) in the agent loop.
     pub active_loops: tokio::sync::RwLock<HashMap<String, crate::session::loop_state::LoopTracker>>,
@@ -888,6 +889,9 @@ pub struct SessionProcessor {
     /// read rather than a property of one call's local flow; see
     /// [`crate::session::pending`].
     pub pending_verdicts: crate::session::pending::PendingVerdicts,
+    /// That the running loops are in the database, and the requests to pause
+    /// them.
+    pub loop_store: crate::session::loop_store::LoopStore,
 }
 
 /// C-001: a cached [`crate::skill::SkillRegistry`] plus the inputs used to
@@ -1260,38 +1264,35 @@ impl SessionProcessor {
         // loop writes anything. The capture itself is deferred to
         // `ensure_pre_loop_capture` (the first-write safe point). Resolved
         // before taking the loop-state lock so the git probe does not hold it.
-        let working_dir = self
-            .session_manager
-            .get_session(session_id)
-            .ok()
-            .flatten()
-            .map(|session| session.directory)
-            .unwrap_or_default();
+        let working_dir = self.loop_working_dir(session_id);
         let git = crate::session::loop_capture::git_state(&working_dir).await;
-        {
-            let _state = loop_state_guard().await;
-            self.active_loops
-                .write()
-                .await
-                .insert(session_id.to_string(), tracker);
-            // T-009: record the spec so the permission layer can enforce the
-            // loop's tool-set/scope/constraint restrictions on every tool call.
-            self.active_loop_specs
-                .write()
-                .await
-                .insert(session_id.to_string(), Arc::new(spec));
-            // T-011 (FR-016): arm a fresh human-interrupt flag for this run.
-            self.active_loop_interrupts
-                .write()
-                .insert(session_id.to_string(), Arc::new(AtomicBool::new(false)));
-            self.active_loop_captures.write().await.insert(
-                session_id.to_string(),
-                crate::session::loop_capture::LoopCapture {
-                    snapshot: None,
-                    git: git.clone(),
-                },
-            );
+        let progress = LoopProgress {
+            spec,
+            steps: 0,
+            tokens: 0,
+            last_check: None,
+        };
+        let is_stored = match self.store_new_loop(session_id, &progress).await {
+            NewLoop::Stored => true,
+            NewLoop::NotStored => false,
+            NewLoop::Refused => {
+                self.tell_loop_not_stored(session_id, "the session has another loop");
+                false
+            }
+        };
+        let capture = crate::session::loop_capture::LoopCapture {
+            snapshot: None,
+            git: git.clone(),
+        };
+        if is_stored {
+            // Also without files yet: a missing one means that they were lost.
+            self.loop_store
+                .save_capture(session_id, capture.clone())
+                .await;
         }
+        self.loop_store.set_note(session_id, None);
+        self.arm_loop(session_id, progress.spec, tracker, capture, is_stored)
+            .await;
         match &git {
             Some(state) => tracing::info!(
                 session_id = %session_id,
@@ -1315,19 +1316,129 @@ impl SessionProcessor {
         }
     }
 
+    /// Where the loop of `session_id` works.
+    pub(crate) fn loop_working_dir(&self, session_id: &str) -> std::path::PathBuf {
+        let session = self.session_manager.get_session(session_id);
+        session
+            .ok()
+            .flatten()
+            .map(|session| session.directory)
+            .unwrap_or_default()
+    }
+
+    /// Register a loop, so that the next turn of `session_id` runs it.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - its session; a loop that it has is replaced.
+    /// * `spec` - the loop, with the budgets that apply.
+    /// * `tracker` - its counts.
+    /// * `capture` - the files from before it.
+    /// * `is_stored` - whether it is in the database, as this process's.
+    pub(crate) async fn arm_loop(
+        &self,
+        session_id: &str,
+        spec: LoopSpec,
+        tracker: crate::session::loop_state::LoopTracker,
+        capture: crate::session::loop_capture::LoopCapture,
+        is_stored: bool,
+    ) {
+        let stop = Arc::new(AtomicBool::new(false));
+        {
+            let _state = loop_state_guard().await;
+            self.active_loops
+                .write()
+                .await
+                .insert(session_id.to_string(), tracker);
+            // T-009: record the spec so the permission layer can enforce the
+            // loop's tool-set/scope/constraint restrictions on every tool call.
+            self.active_loop_specs
+                .write()
+                .await
+                .insert(session_id.to_string(), Arc::new(spec));
+            // T-011 (FR-016): arm a fresh human-interrupt flag for this run.
+            self.active_loop_interrupts
+                .write()
+                .insert(session_id.to_string(), Arc::clone(&stop));
+            self.active_loop_captures
+                .write()
+                .await
+                .insert(session_id.to_string(), capture);
+        }
+        if is_stored {
+            let storage = self.session_manager.storage();
+            self.loop_store.beat(storage, session_id, stop);
+        }
+    }
+
+    /// Put a loop that starts into the database, so that it survives a restart.
+    /// It also runs when that fails, and the user is told what is missing.
+    ///
+    /// # Returns
+    ///
+    /// Whether it is stored. Of [`NewLoop::Refused`] the user is not told here.
+    pub(crate) async fn store_new_loop(&self, session_id: &str, from: &LoopProgress) -> NewLoop {
+        let storage = self.session_manager.storage();
+        let now = chrono::Utc::now().timestamp();
+        let stored = match serde_json::to_string(&from.spec) {
+            Ok(spec) => {
+                let run = crate::storage::SavedLoop {
+                    session_id: session_id.to_string(),
+                    spec,
+                    state: crate::storage::LoopRunState::Running,
+                    steps: from.steps,
+                    tokens: from.tokens,
+                    goal_checks: 0,
+                    pause_reason: None,
+                    last_check: from.last_check.clone(),
+                    started_at: now,
+                    changed_at: now,
+                };
+                self.loop_store.begin(storage, run).await
+            }
+            Err(e) => Err(e.into()),
+        };
+        let problem = match stored {
+            Ok(true) => return NewLoop::Stored,
+            Ok(false) => return NewLoop::Refused,
+            Err(e) => format!("{e:#}"),
+        };
+        self.tell_loop_not_stored(session_id, &problem);
+        NewLoop::NotStored
+    }
+
+    /// Tell the user that the loop of `session_id` runs without being stored.
+    fn tell_loop_not_stored(&self, session_id: &str, problem: &str) {
+        warn!(session_id = %session_id, problem, "the loop could not be stored");
+        self.event_bus.publish(Event::AgentNotice {
+            session_id: session_id.to_string(),
+            message: format!(
+                "loop: it could not be stored, so it will not survive a restart: {problem}"
+            ),
+        });
+    }
+
     /// Whether a goal-driven loop is active for `session_id`.
     pub async fn loop_active(&self, session_id: &str) -> bool {
         self.active_loops.read().await.contains_key(session_id)
     }
 
-    /// Drop every pending pre-loop capture (FR-020, T-013).
+    /// Why the last goal check of the running loop of `session_id` found the goal
+    /// not met, also one from before the loop was resumed.
+    pub fn loop_last_check(&self, session_id: &str) -> Option<String> {
+        self.loop_store.last_check(session_id)
+    }
+
+    /// Drop the pre-loop capture of `session_id` (FR-020, T-013), also the
+    /// stored one.
     ///
-    /// Called when the user declines a rollback offer: there is no pending
-    /// offer left to honour, so the captures are discarded and no later
-    /// rollback can resurrect them. A no-op when no captures are pending.
-    pub async fn clear_loop_captures(&self) {
-        let _state = loop_state_guard().await;
-        self.active_loop_captures.write().await.clear();
+    /// Called when the user declines a rollback offer: no later rollback can
+    /// resurrect it. A no-op without a capture. Those of other sessions stay.
+    pub async fn clear_loop_capture(&self, session_id: &str) {
+        let state = loop_state_guard().await;
+        self.active_loop_captures.write().await.remove(session_id);
+        drop(state);
+        self.loop_store.remove_capture(session_id).await;
     }
 
     /// Remove the active loop tracker for `session_id`, if any.
@@ -1335,13 +1446,20 @@ impl SessionProcessor {
     /// Called after termination so subsequent plain chat turns do not
     /// consult loop budgets (FR-017: no iteration after a stop condition).
     pub async fn clear_loop(&self, session_id: &str) {
-        let _state = loop_state_guard().await;
+        let state = loop_state_guard().await;
         self.active_loops.write().await.remove(session_id);
         self.active_loop_specs.write().await.remove(session_id);
         self.active_loop_interrupts.write().remove(session_id);
         // T-012: an explicit clear discards the pre-loop capture as well -
         // there is no pending rollback offer to honour.
         self.active_loop_captures.write().await.remove(session_id);
+        drop(state);
+        self.loop_store.remove_capture(session_id).await;
+        if self.loop_store.has(session_id) {
+            self.loop_store.forget(session_id);
+            let storage = self.session_manager.storage();
+            self.loop_store.end(storage, session_id).await;
+        }
     }
 
     /// Raise the human-interrupt flag for `session_id`'s active goal-driven
@@ -1359,11 +1477,113 @@ impl SessionProcessor {
         let flag = self.active_loop_interrupts.read().get(session_id).cloned();
         match flag {
             Some(flag) => {
+                // Stopping goes before pausing.
+                self.loop_store.take_pause(session_id);
                 flag.store(true, Ordering::Relaxed);
                 true
             }
             None => false,
         }
+    }
+
+    /// Ask the running loop of `session_id` to pause. It does so where an
+    /// interrupt would end it: at its next safe point.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session of the loop.
+    /// * `reason` - why, for the user.
+    ///
+    /// # Returns
+    ///
+    /// `false` when no loop runs there.
+    pub fn request_loop_pause(&self, session_id: &str, reason: &str) -> bool {
+        let flag = self.active_loop_interrupts.read().get(session_id).cloned();
+        let Some(flag) = flag else {
+            return false;
+        };
+        self.loop_store.request_pause(session_id, reason);
+        flag.store(true, Ordering::Relaxed);
+        true
+    }
+
+    /// Pause the running loop of `session_id` now: its session is a normal one
+    /// afterwards, and the loop waits in the database. One that is not stored
+    /// could not be resumed from there, so it ends as `interrupted` instead.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session of the loop.
+    /// * `reason` - why, for the user.
+    /// * `working_dir` - where the loop works, for its change summary.
+    async fn pause_active_loop(
+        &self,
+        session_id: &str,
+        reason: String,
+        working_dir: &std::path::Path,
+    ) {
+        if !self.loop_store.has(session_id) {
+            self.terminate_loop_inner(
+                session_id,
+                crate::session::loop_state::StopCondition::HumanIntervention,
+                None,
+                None,
+                Some(reason),
+                Some(working_dir),
+            )
+            .await;
+            return;
+        }
+        let Some(tracker) = self.take_active_loop(session_id).await else {
+            return;
+        };
+        self.loop_store.forget(session_id);
+        let storage = self.session_manager.storage();
+        if self.loop_store.pause(storage, session_id, &reason).await {
+            self.publish_loop_paused(session_id, reason, &tracker);
+        } else {
+            self.publish_loop_lost(session_id, &tracker);
+        }
+    }
+
+    /// Take the state of the running loop of `session_id` out of the maps, so
+    /// that no further stage runs; its capture stays.
+    async fn take_active_loop(
+        &self,
+        session_id: &str,
+    ) -> Option<crate::session::loop_state::LoopTracker> {
+        let _state = loop_state_guard().await;
+        let tracker = self.active_loops.write().await.remove(session_id)?;
+        self.active_loop_specs.write().await.remove(session_id);
+        // T-011 (FR-016): the run is over - drop its interrupt flag.
+        self.active_loop_interrupts.write().remove(session_id);
+        Some(tracker)
+    }
+
+    /// Announce that a loop is paused.
+    fn publish_loop_paused(
+        &self,
+        session_id: &str,
+        reason: String,
+        tracker: &crate::session::loop_state::LoopTracker,
+    ) {
+        tracing::info!(session_id = %session_id, reason, "goal-driven loop paused");
+        self.event_bus.publish(Event::LoopPaused {
+            session_id: session_id.to_string(),
+            reason,
+            iterations: u64::from(tracker.steps()),
+        });
+    }
+
+    /// Announce that a loop stopped here because it has another owner. It has
+    /// not ended, and how it goes on is known in the database only.
+    fn publish_loop_lost(
+        &self,
+        session_id: &str,
+        tracker: &crate::session::loop_state::LoopTracker,
+    ) {
+        let reason = self.loop_store.why_lost().to_string();
+        self.publish_loop_paused(session_id, reason, tracker);
     }
 
     /// Arm the pre-loop workspace capture for `session_id`'s loop run
@@ -1410,6 +1630,9 @@ impl SessionProcessor {
         // Only the snapshot slot is updated; the recorded git state stays.
         let mut updated = capture;
         updated.snapshot = snapshot;
+        self.loop_store
+            .save_capture(session_id, updated.clone())
+            .await;
         self.active_loop_captures
             .write()
             .await
@@ -1454,6 +1677,7 @@ impl SessionProcessor {
             );
             return Err(e);
         }
+        self.loop_store.remove_capture(session_id).await;
         self.active_loop_captures.write().await.remove(session_id);
         tracing::info!(
             session_id = %session_id,
@@ -1503,6 +1727,10 @@ impl SessionProcessor {
                 return;
             }
         };
+        if summary.files.is_empty() {
+            // Nothing to roll back.
+            self.loop_store.remove_capture(session_id).await;
+        }
         tracing::info!(
             session_id = %session_id,
             status,
@@ -1521,6 +1749,7 @@ impl SessionProcessor {
             files_deleted: summary.deleted,
             diffstat: summary.diffstat(),
             files: summary.files,
+            note: self.loop_store.note(session_id).map(str::to_string),
         });
     }
 
@@ -1553,7 +1782,7 @@ impl SessionProcessor {
     /// event with the modified/created/deleted counts and the diffstat. The
     /// capture survives termination so the rollback offer (T-013) can still
     /// restore it; `clear_loop` discards it.
-    async fn terminate_loop_inner(
+    pub(crate) async fn terminate_loop_inner(
         &self,
         session_id: &str,
         condition: crate::session::loop_state::StopCondition,
@@ -1562,14 +1791,14 @@ impl SessionProcessor {
         reason: Option<String>,
         working_dir: Option<&std::path::Path>,
     ) -> Option<crate::session::loop_state::StopCondition> {
-        let mut tracker = {
-            let _state = loop_state_guard().await;
-            let tracker = self.active_loops.write().await.remove(session_id)?;
-            self.active_loop_specs.write().await.remove(session_id);
-            // T-011 (FR-016): the run is over - drop its interrupt flag.
-            self.active_loop_interrupts.write().remove(session_id);
-            tracker
-        };
+        let mut tracker = self.take_active_loop(session_id).await?;
+        let is_stored = self.loop_store.has(session_id);
+        self.loop_store.forget(session_id);
+        let storage = self.session_manager.storage();
+        if is_stored && !self.loop_store.end(storage, session_id).await {
+            self.publish_loop_lost(session_id, &tracker);
+            return None;
+        }
         if let Some((input_tokens, output_tokens)) = final_tokens {
             tracker.record_tokens(input_tokens, output_tokens);
         }
@@ -1674,18 +1903,41 @@ impl SessionProcessor {
 
     /// Write a mutated loop tracker back to `active_loops` so budget gates
     /// and interrupt handling observe the latest tallies. Shared by the
-    /// post-LLM and stage-completion call sites.
+    /// post-LLM and stage-completion call sites. The counts also go to the
+    /// database, with `last_check` when a goal check has just run.
     async fn persist_loop_tracker(
         &self,
         session_id: &str,
         tracker: &crate::session::loop_state::LoopTracker,
+        last_check: Option<&str>,
     ) {
-        let _state = loop_state_guard().await;
+        if let Some(reason) = last_check {
+            self.loop_store.set_last_check(session_id, reason);
+        }
+        let state = loop_state_guard().await;
         // Update only a run that is still active: re-inserting a removed
         // tracker would resurrect a loop whose spec and interrupt flag are
         // already gone.
-        if let Some(slot) = self.active_loops.write().await.get_mut(session_id) {
-            *slot = tracker.clone();
+        match self.active_loops.write().await.get_mut(session_id) {
+            Some(slot) => *slot = tracker.clone(),
+            None => return,
+        }
+        drop(state);
+        if !self.loop_store.has(session_id) {
+            return;
+        }
+        let counts = crate::storage::LoopCounts {
+            steps: tracker.steps(),
+            tokens: tracker.tokens(),
+            goal_checks: tracker.goal_checks(),
+        };
+        let storage = self.session_manager.storage();
+        let store = &self.loop_store;
+        if !store.save(storage, session_id, counts, last_check).await
+            && let Some(stop) = self.active_loop_interrupts.read().get(session_id)
+        {
+            // It has another owner: the next safe point finds that out.
+            stop.store(true, Ordering::Relaxed);
         }
     }
 
@@ -3908,8 +4160,17 @@ impl SessionProcessor {
         state: &mut TurnState,
     ) -> std::ops::ControlFlow<StepExit> {
         if state.loop_tracker.is_some() && env.interrupt_requested() {
-            self.terminate_loop_on_interrupt(env.session_id, Some(&env.turn.working_dir))
-                .await;
+            let working_dir = &env.turn.working_dir;
+            match self.loop_store.take_pause(env.session_id) {
+                Some(reason) => {
+                    self.pause_active_loop(env.session_id, reason, working_dir)
+                        .await;
+                }
+                None => {
+                    self.terminate_loop_on_interrupt(env.session_id, Some(working_dir))
+                        .await;
+                }
+            }
             state.loop_interrupted = true;
             return std::ops::ControlFlow::Break(StepExit::Break);
         }
@@ -4600,7 +4861,7 @@ impl SessionProcessor {
         // cost (the gate fires BEFORE the next request).
         if let Some(tracker) = state.loop_tracker.as_mut() {
             tracker.record_tokens(llm_result.last_input_tokens, llm_result.last_output_tokens);
-            self.persist_loop_tracker(session_id, tracker).await;
+            self.persist_loop_tracker(session_id, tracker, None).await;
         }
         std::ops::ControlFlow::Continue(llm_result)
     }
@@ -4887,7 +5148,7 @@ impl SessionProcessor {
                 // accumulate against the retry allowance (FR-012).
                 if let Some(tracker) = state.loop_tracker.as_mut() {
                     tracker.record_success();
-                    self.persist_loop_tracker(session_id, &tracker).await;
+                    self.persist_loop_tracker(session_id, &tracker, None).await;
                 }
                 return StepExit::Continue;
             }
@@ -4994,13 +5255,15 @@ impl SessionProcessor {
         // A model that answers badly once can do better the second time.
         for _ in 0..2 {
             let check = tokio::select! {
-                check = self.check_goal_once(env, &spec.goal, &evidence) => check,
+                // The user goes before an answer that is there already.
+                biased;
                 // The gates of the next step end the loop.
                 () = env.interrupted() => return GoalGate::Exit(StepExit::Continue),
+                check = self.check_goal_once(env, &spec.goal, &evidence) => check,
             };
             if let Some(tracker) = state.loop_tracker.as_mut() {
                 tracker.record_tokens(check.tokens.0, check.tokens.1);
-                self.persist_loop_tracker(session_id, tracker).await;
+                self.persist_loop_tracker(session_id, tracker, None).await;
             }
             verdict = check.verdict;
             if verdict.is_ok() {
@@ -5024,7 +5287,8 @@ impl SessionProcessor {
         if let Some(tracker) = state.loop_tracker.as_mut() {
             checks = tracker.record_goal_check();
             has_budget = tracker.budget_breach().is_none();
-            self.persist_loop_tracker(session_id, tracker).await;
+            self.persist_loop_tracker(session_id, tracker, Some(&reason))
+                .await;
         }
         // Without a budget the gates of the next step end the loop for that.
         if checks >= limit && has_budget {
@@ -5098,7 +5362,7 @@ impl SessionProcessor {
             })
     }
 
-    /// End a loop whose goal is not met, or not known to be, and that is not to
+    /// Pause a loop whose goal is not met, or not known to be, and that is not to
     /// go on by itself.
     ///
     /// # Arguments
@@ -5106,15 +5370,8 @@ impl SessionProcessor {
     /// * `env` - the turn's read-only context.
     /// * `reason` - why it does not go on.
     async fn stop_unmet_loop(&self, env: &TurnEnv<'_>, reason: String) -> GoalGate {
-        self.terminate_loop_inner(
-            env.session_id,
-            crate::session::loop_state::StopCondition::HumanIntervention,
-            None,
-            None,
-            Some(reason),
-            Some(&env.turn.working_dir),
-        )
-        .await;
+        self.pause_active_loop(env.session_id, reason, &env.turn.working_dir)
+            .await;
         GoalGate::Exit(StepExit::Break)
     }
 
@@ -5411,7 +5668,7 @@ impl SessionProcessor {
         }
         // Persist the incremented step counter so the next iteration
         // (and any external termination) sees it.
-        self.persist_loop_tracker(session_id, &tracker).await;
+        self.persist_loop_tracker(session_id, &tracker, None).await;
         std::ops::ControlFlow::Continue(())
     }
 
@@ -6194,7 +6451,7 @@ impl SessionProcessor {
         }
         // Persist the updated failure counter so the next
         // iteration (and any external termination) sees it.
-        self.persist_loop_tracker(session_id, &tracker).await;
+        self.persist_loop_tracker(session_id, &tracker, None).await;
         std::ops::ControlFlow::Continue(())
     }
 

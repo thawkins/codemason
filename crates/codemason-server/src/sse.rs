@@ -181,6 +181,19 @@ struct LoopTerminatedP<'a> {
 }
 
 #[derive(Serialize)]
+struct LoopPausedP<'a> {
+    session_id: &'a str,
+    reason: &'a str,
+    iterations: u64,
+}
+
+#[derive(Serialize)]
+struct LoopResumedP<'a> {
+    session_id: &'a str,
+    iterations: u64,
+}
+
+#[derive(Serialize)]
 struct LoopChangeSummaryP<'a> {
     session_id: &'a str,
     status: &'a str,
@@ -190,6 +203,8 @@ struct LoopChangeSummaryP<'a> {
     files_deleted: u64,
     diffstat: &'a str,
     files: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -401,6 +416,8 @@ const fn event_type_name(event: &Event) -> &'static str {
         Event::TokenUsage { .. } => "token_usage",
         Event::RunCostSummary { .. } => "run_cost_summary",
         Event::LoopTerminated { .. } => "loop_terminated",
+        Event::LoopPaused { .. } => "loop_paused",
+        Event::LoopResumed { .. } => "loop_resumed",
         Event::LoopChangeSummary { .. } => "loop_change_summary",
         Event::RequestStarted { .. } => "request_started",
         Event::ToolsSent { .. } => "tools_sent",
@@ -720,6 +737,24 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             reason,
         }),
 
+        Event::LoopPaused {
+            session_id,
+            reason,
+            iterations,
+        } => to_data(&LoopPausedP {
+            session_id,
+            reason,
+            iterations: *iterations,
+        }),
+
+        Event::LoopResumed {
+            session_id,
+            iterations,
+        } => to_data(&LoopResumedP {
+            session_id,
+            iterations: *iterations,
+        }),
+
         Event::LoopChangeSummary {
             session_id,
             status,
@@ -729,6 +764,7 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             files_deleted,
             diffstat,
             files,
+            note,
         } => to_data(&LoopChangeSummaryP {
             session_id,
             status,
@@ -738,6 +774,7 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             files_deleted: *files_deleted,
             diffstat,
             files,
+            note: note.as_deref(),
         }),
 
         Event::RequestStarted {

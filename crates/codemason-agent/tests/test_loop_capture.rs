@@ -14,7 +14,7 @@
 //!   for T-013) restores the captured contents, including files the loop
 //!   deleted (task T-023);
 //! - declining the rollback offer (the TUI handler runs
-//!   `clear_loop_captures`) keeps every change the loop made and drops the
+//!   `clear_loop_capture`) keeps every change the loop made and drops the
 //!   pending capture so no later rollback can resurrect it (FR-020).
 
 #[path = "support/processor_fixture.rs"]
@@ -561,7 +561,7 @@ async fn test_change_summary_counts_deleted_files() -> Result<()> {
 }
 
 /// FR-020 (T-023, decline lane): declining the rollback offer - what the TUI
-/// handler does by running `clear_loop_captures` - keeps every change the
+/// handler does by running `clear_loop_capture` - keeps every change the
 /// loop made on disk and discards the pending capture so a later rollback
 /// cannot resurrect it.
 #[tokio::test]
@@ -598,7 +598,7 @@ async fn test_rollback_decline_keeps_loop_changes() -> Result<()> {
         .expect("turn completes");
 
     // Decline the offer exactly as the TUI handler does.
-    processor.clear_loop_captures().await;
+    processor.clear_loop_capture(&session.id).await;
 
     // FR-020: declining keeps the changes - the mutated content survives.
     assert_eq!(

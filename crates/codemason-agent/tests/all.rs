@@ -297,6 +297,8 @@ mod test_list_agents_tool;
 
 #[path = "test_loop_capture.rs"]
 mod test_loop_capture;
+#[path = "test_loop_capture_store.rs"]
+mod test_loop_capture_store;
 
 #[path = "test_loop_checkpoints.rs"]
 mod test_loop_checkpoints;
@@ -315,8 +317,12 @@ mod test_loop_goal_prompt;
 #[path = "test_loop_interrupt.rs"]
 mod test_loop_interrupt;
 
+#[path = "test_loop_pause.rs"]
+mod test_loop_pause;
 #[path = "test_loop_restrictions.rs"]
 mod test_loop_restrictions;
+#[path = "test_loop_resume.rs"]
+mod test_loop_resume;
 
 #[path = "test_loop_state.rs"]
 mod test_loop_state;

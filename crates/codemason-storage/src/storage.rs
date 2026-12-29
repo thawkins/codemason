@@ -175,7 +175,12 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// create it, and then no request could be bound.
 /// `tests/test_schema_version_fast_path.rs` holds a version-32 database to the
 /// repair.
-pub const SCHEMA_VERSION: u32 = 33;
+///
+/// Version 34 adds the `session_loops` table, the loops that are not over. A
+/// version-33 database takes the fast path and would never create it, and then no
+/// session could be deleted. `tests/test_session_loops.rs` holds a version-33
+/// database to the repair.
+pub const SCHEMA_VERSION: u32 = 34;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -821,8 +826,10 @@ macro_rules! lock_conn_read {
     };
 }
 
+mod loops;
 #[path = "project_store.rs"]
 mod project_store;
+pub use loops::{LoopCounts, LoopRunState, SavedLoop};
 mod scheduled;
 pub use scheduled::{ClaimOutcome, RunOwner, ScheduledTimer, TimerClaim};
 mod scheduled_jobs;
@@ -1598,6 +1605,7 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
              PRIMARY KEY (session_id, kind)
          );",
     )?;
+    loops::create_loops_table(tx)?;
     Ok(())
 }
 
@@ -2062,6 +2070,7 @@ fn delete_session_rows(tx: &Connection, ids: &[String]) -> Result<()> {
         "session_requests",
         "session_request_history",
         "session_run_ends",
+        "session_loops",
         "autofix_events",
         "run_cost_summaries",
         "background_tasks",

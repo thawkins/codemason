@@ -303,7 +303,7 @@ fn tree_links(session: &MapSession, links: &mut Vec<Link>) {
         session
             .loop_run
             .as_ref()
-            .map(|run| (CardId::Loop(session.id.clone()), run.end.is_none())),
+            .map(|run| (CardId::Loop(session.id.clone()), run.is_running())),
         session.spec_run.as_ref().map(|run| {
             let goes_on = run.state == SpecRunState::Running;
             (CardId::Spec(session.id.clone()), goes_on)

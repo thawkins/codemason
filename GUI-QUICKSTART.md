@@ -636,13 +636,17 @@ loop, each rendered as a status-aware end banner with the iteration count:
 | `completed` | Goal achieved: the model responded without tool calls, and the verification command exits successfully or, without one, the goal check finds the goal met |
 | `error` | An unrecoverable stage failure (provider transport, tool panic, context overflow, permission hard-deny); the failed stage is **not** retried |
 | `budget_exhausted` | The step limit or token-cost budget was consumed **before** the next LLM request |
-| `interrupted` | You pressed `Esc` mid-loop, or the goal was not met in `max_goal_checks` checks or could not be checked; the session stays resumable and a rollback offer may follow |
+| `interrupted` | You pressed `Esc` mid-loop, or stopped it with `/loop stop`; you can go on with it later, and a rollback offer may follow |
 
 ### Usage
 
 ```text
 /loop                              # open the interactive setup dialog
 /loop <agent> <goal text...>       # start immediately with documented defaults
+/loop pause                        # pause it after the current step
+/loop resume                       # go on with a paused loop, or one that missed its goal
+/loop stop                         # end it, running or paused
+/loop status                       # goal, state, steps, tokens and the last check
 ```
 
 The one-shot form activates the documented defaults: step limit **512**
@@ -712,7 +716,23 @@ entered values for the next `/loop` in the same session.
   `{"provider_id": "ollama", "model_id": "qwen3:latest"}`; `null` is the model of
   the session.
 - `max_goal_checks` — how many checks may find the goal not met before the loop
-  stops; at least 1.
+  pauses; at least 1.
+
+### Pause and resume
+
+A loop is stored while it runs, so it outlives the app. It is **paused**
+
+- when you type `/loop pause`,
+- when you close codemason, or it crashed (then it can take a minute to show),
+- when `max_goal_checks` checks found the goal not met, or it could not be checked.
+
+Nothing goes on by itself. Press `Resume` on the loop's card in the `Session map` tab, or
+type `/loop resume` in its session. The loop goes on with the steps and tokens it had. You
+can resume a loop that was stopped, failed or used up its budget in the same way, until you
+press `Acknowledged` on its card; one that used up its budget gets the same budget again.
+
+While a loop is paused, its session is a normal one, and what you write there is an ordinary
+message. To start another loop there, first resume or stop the paused one.
 
 ### Rollback flow
 
@@ -1850,7 +1870,12 @@ To go where you are needed:
   browser.
 
 A session with a window of its own comes to the front there; any other is selected in the
-main window. The map only goes there: it answers, approves and resumes nothing.
+main window. The map only goes there and answers and approves nothing. The one exception is
+`Resume` on the card of a loop: it opens the session and goes on with the loop.
+
+A session with a paused loop is always on the map, whatever you choose to show, also when
+the session is idle or closed. The same goes for a loop that stopped, failed or used up its
+budget, until you press `Acknowledged`. All of these cards have `Resume`.
 
 When a loop or a spec run ends, its card stays and counts as waiting until you press
 `Acknowledged` or start another one in that session. It is still there after a restart.

@@ -1471,13 +1471,13 @@ impl App {
     /// Decline the pending post-loop rollback offer (`CancelRollback`),
     /// keeping every change the loop made.
     fn cancel_pending_rollback(&mut self) {
-        if self.session.pending_rollback.take().is_some() {
+        if let Some(offer) = self.session.pending_rollback.take() {
             // FR-020 / T-013: declining keeps every change the
             // loop made; the pending capture is dropped so no
             // later rollback can resurrect it.
             let processor = self.session_processor.clone();
             tokio::spawn(async move {
-                processor.clear_loop_captures().await;
+                processor.clear_loop_capture(&offer.session_id).await;
             });
             self.append_assistant_text(
                 "Rollback declined - all changes made by the loop are kept.",

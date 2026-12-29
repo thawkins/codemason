@@ -45,8 +45,8 @@ use serde_json::Value;
 
 /// A goal-driven agentic loop specification.
 ///
-/// Captured when a loop is started (via the `/loop` command or HTTP
-/// `POST /loop`) and consulted at every iteration. The fields mirror the
+/// Captured when a loop is started with the `/loop` command, stored with it until it
+/// is over, and consulted at every iteration. The fields mirror the
 /// structured goal format of the specification: success state
 /// ([`LoopSpec::goal`] plus the optional [`LoopSpec::verify_cmd`]), scope
 /// boundaries ([`LoopSpec::scope`]), constraints
@@ -199,6 +199,16 @@ impl LoopTracker {
     /// Create a tracker for a run bounded by `spec`'s budgets.
     pub fn new(spec: &LoopSpec) -> Self {
         Self::with_budgets(spec.max_steps, spec.cost_limit)
+    }
+
+    /// Create a tracker for a loop that goes on after `steps` steps and `tokens`
+    /// tokens. Its count of goal checks starts again.
+    pub fn resumed(spec: &LoopSpec, steps: u32, tokens: u64) -> Self {
+        Self {
+            steps,
+            tokens,
+            ..Self::new(spec)
+        }
     }
 
     /// Create a tracker with explicit budgets (test helper).

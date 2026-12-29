@@ -1,280 +1,34 @@
 //! Tests of the goal check of a running loop: a loop without a check command
 //! completes only when a separate model call finds its goal met.
-//!
-//! The provider is a script with one list of answers for the agent and one for
-//! the check, which it knows by its system prompt.
 
-#[path = "support/processor_fixture.rs"]
-mod processor_fixture;
+#[path = "support/loop_rig.rs"]
+mod loop_rig;
 
-use std::collections::{HashMap, VecDeque};
-use std::pin::Pin;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::Result;
-use codemason_agent::agent::{AgentInfo, ModelRef};
-use codemason_agent::event::{Event, EventBus};
-use codemason_agent::llm::{ChatContent, ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
-use codemason_agent::permission::PermissionChecker;
-use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
-use codemason_agent::session::SessionManager;
+use codemason_agent::event::Event;
+use codemason_agent::llm::ChatRequest;
 use codemason_agent::session::loop_state::LoopSpec;
-use codemason_agent::session::processor::SessionProcessor;
-use codemason_agent::storage::Storage;
-use codemason_agent::tool;
-use codemason_config::{Capabilities, Config, Cost};
-use codemason_types::{ThinkingConfig, ThinkingLevel};
-use futures::stream;
-use serde_json::{Value, json};
-
-const MET: &str = r#"{"met": true, "reason": "42 passed"}"#;
-const NOT_MET: &str = r#"{"met": false, "reason": "3 tests still fail."}"#;
-
-/// An answer of the agent.
-#[derive(Clone)]
-enum Reply {
-    /// A text, which ends the turn.
-    Text(&'static str),
-    /// A text that was cut off.
-    CutOff,
-    /// A call of the `think` tool.
-    Tool,
-}
-
-/// What the provider answers, and what it was asked.
-#[derive(Default)]
-struct Script {
-    /// The agent's answers; `Text("done")` when there are no more.
-    agent: Mutex<VecDeque<Reply>>,
-    /// The checks' answers; `None` never comes. `MET` when there are no more.
-    checks: Mutex<VecDeque<Option<&'static str>>>,
-    /// The agent's requests.
-    agent_requests: Mutex<Vec<ChatRequest>>,
-    /// The checks' requests.
-    check_requests: Mutex<Vec<ChatRequest>>,
-}
-
-struct ScriptedProvider(Arc<Script>);
-struct ScriptedClient(Arc<Script>);
-
-/// The text of the message of `request` at `index`.
-fn text_at(request: &ChatRequest, index: usize) -> String {
-    match &request.messages[index].content {
-        ChatContent::Text(text) => text.clone(),
-        ChatContent::Parts(_) => String::new(),
-    }
-}
-
-#[async_trait::async_trait]
-impl LlmClient for ScriptedClient {
-    async fn chat(
-        &self,
-        request: ChatRequest,
-    ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
-        let script = &self.0;
-        let text = |text: &str, reason| {
-            vec![
-                StreamEvent::TextDelta {
-                    text: text.to_string(),
-                },
-                StreamEvent::Finish { reason },
-            ]
-        };
-        let system = request.system.as_deref().unwrap_or_default();
-        let is_check = system.starts_with("You check whether an agent");
-        let mut events = vec![StreamEvent::Usage {
-            input_tokens: 100,
-            output_tokens: 10,
-        }];
-        if is_check {
-            script.check_requests.lock().expect("lock").push(request);
-            let answer = script.checks.lock().expect("lock").pop_front();
-            match answer.unwrap_or(Some(MET)) {
-                Some(answer) => events.extend(text(answer, LlmFinishReason::Stop)),
-                None => return Ok(Box::pin(stream::pending())),
-            }
-        } else {
-            script.agent_requests.lock().expect("lock").push(request);
-            let reply = script.agent.lock().expect("lock").pop_front();
-            events.extend(match reply.unwrap_or(Reply::Text("done")) {
-                Reply::Text(reply) => text(reply, LlmFinishReason::Stop),
-                Reply::CutOff => text("I have", LlmFinishReason::Length),
-                Reply::Tool => vec![
-                    StreamEvent::ToolCallStart {
-                        id: "call-1".to_string(),
-                        name: "think".to_string(),
-                    },
-                    StreamEvent::ToolCallDelta {
-                        id: "call-1".to_string(),
-                        args_json: r#"{"thought":"a deep thought"}"#.to_string(),
-                    },
-                    StreamEvent::ToolCallEnd {
-                        id: "call-1".to_string(),
-                    },
-                    StreamEvent::Finish {
-                        reason: LlmFinishReason::ToolUse,
-                    },
-                ],
-            });
-        }
-        Ok(Box::pin(stream::iter(events)))
-    }
-}
-
-#[async_trait::async_trait]
-impl Provider for ScriptedProvider {
-    fn id(&self) -> &'static str {
-        "ollama"
-    }
-
-    fn name(&self) -> &'static str {
-        "Scripted Mock Ollama"
-    }
-
-    fn default_models(&self) -> Vec<ModelInfo> {
-        vec![ModelInfo {
-            id: "qwen3:latest".to_string(),
-            provider_id: "ollama".to_string(),
-            name: "Qwen3".to_string(),
-            cost: Cost {
-                input: 0.0,
-                output: 0.0,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: vec![ThinkingLevel::Auto, ThinkingLevel::Off],
-            },
-            context_window: 128_000,
-            max_output: Some(8_192),
-            request_multiplier: None,
-            thinking_config: Some(ThinkingConfig::new(ThinkingLevel::Auto)),
-            max_context_window: None,
-        }]
-    }
-
-    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
-        self
-    }
-
-    async fn create_client(
-        &self,
-        _api_key: &str,
-        _base_url: Option<&str>,
-        _options: &HashMap<String, Value>,
-    ) -> Result<Box<dyn LlmClient>> {
-        Ok(Box::new(ScriptedClient(Arc::clone(&self.0))))
-    }
-}
-
-/// A session whose agent and checks follow a script.
-struct Rig {
-    script: Arc<Script>,
-    processor: Arc<SessionProcessor>,
-    session_id: String,
-    events: tokio::sync::broadcast::Receiver<Event>,
-    _dir: tempfile::TempDir,
-}
-
-/// How a loop ended.
-#[derive(Debug, PartialEq, Eq)]
-struct Ended {
-    status: String,
-    verification: Option<String>,
-    reason: Option<String>,
-}
-
-impl Rig {
-    fn new(settings: &Value, agent: &[Reply], checks: &[Option<&'static str>]) -> Self {
-        let script = Arc::new(Script {
-            agent: Mutex::new(agent.iter().cloned().collect()),
-            checks: Mutex::new(checks.iter().copied().collect()),
-            ..Script::default()
-        });
-        let mut providers = ProviderRegistry::new();
-        providers.register(Box::new(ScriptedProvider(Arc::clone(&script))));
-        let bus = Arc::new(EventBus::new(256));
-        let events = bus.subscribe();
-        let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
-        let sessions = Arc::new(SessionManager::new(storage, Arc::clone(&bus)));
-        let config: Config =
-            serde_json::from_value(json!({ "loop": settings })).expect("a valid config");
-        let processor = processor_fixture::processor(
-            sessions,
-            Arc::new(providers),
-            Arc::new(tool::create_default_registry()),
-            Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
-            bus,
-            Some(config),
-        );
-        let dir = crate::test_temp_dir().expect("a directory");
-        let session = processor
-            .session_manager
-            .create_session(dir.path().to_path_buf())
-            .expect("a session");
-        Self {
-            script,
-            processor: Arc::new(processor),
-            session_id: session.id,
-            events,
-            _dir: dir,
-        }
-    }
-
-    /// Runs the turn, as a loop when there is a `spec`.
-    async fn run(&self, spec: Option<LoopSpec>) {
-        if let Some(spec) = spec {
-            self.processor.start_loop(&self.session_id, spec).await;
-        }
-        let mut agent = AgentInfo::new("general", "General");
-        agent.model = Some(ModelRef {
-            provider_id: "ollama".to_string(),
-            model_id: "qwen3:latest".to_string(),
-        });
-        let flag = Arc::new(AtomicBool::new(false));
-        self.processor
-            .process_message(&self.session_id, "make the tests pass", &agent, flag)
-            .await
-            .expect("the turn ends without an error");
-    }
-
-    /// The events since the last call: how loops ended, and the notices.
-    fn told(&mut self) -> (Vec<Ended>, Vec<String>) {
-        let (mut ended, mut notices) = (Vec::new(), Vec::new());
-        while let Ok(event) = self.events.try_recv() {
-            match event {
-                Event::LoopTerminated {
-                    status,
-                    verification,
-                    reason,
-                    ..
-                } => ended.push(Ended {
-                    status,
-                    verification,
-                    reason,
-                }),
-                Event::AgentNotice { message, .. } => notices.push(message),
-                _ => {}
-            }
-        }
-        (ended, notices)
-    }
-
-    fn agent_requests(&self) -> usize {
-        self.script.agent_requests.lock().expect("lock").len()
-    }
-
-    fn check_requests(&self) -> usize {
-        self.script.check_requests.lock().expect("lock").len()
-    }
-}
+use loop_rig::{Ended, MET, NOT_MET, Reply, Rig, text_at};
+use serde_json::json;
 
 fn spec() -> LoopSpec {
     LoopSpec::new("general", "all tests pass")
+}
+
+/// Why the loop is paused; it has not ended.
+fn pause_reason(rig: &mut Rig) -> String {
+    let mut reasons = Vec::new();
+    for event in rig.seen() {
+        match event {
+            Event::LoopPaused { reason, .. } => reasons.push(reason),
+            Event::LoopTerminated { status, .. } => panic!("it ended as {status}"),
+            _ => {}
+        }
+    }
+    assert_eq!(reasons.len(), 1);
+    reasons.remove(0)
 }
 
 #[tokio::test]
@@ -328,10 +82,7 @@ async fn test_goal_check_stops_at_the_limit() {
     rig.run(Some(spec())).await;
 
     assert_eq!((rig.agent_requests(), rig.check_requests()), (2, 2));
-    let (ended, _) = rig.told();
-    assert_eq!(ended.len(), 1);
-    assert_eq!(ended[0].status, "interrupted");
-    let reason = ended[0].reason.as_deref().unwrap_or_default();
+    let reason = pause_reason(&mut rig);
     assert_eq!(
         reason,
         "the goal was not met in 2 checks; the last one said: 3 tests still fail."
@@ -344,7 +95,7 @@ async fn test_goal_check_limit_of_zero_is_one() {
     let mut rig = Rig::new(&json!({"max_goal_checks": 0}), &[], &[Some(NOT_MET)]);
     rig.run(Some(spec())).await;
     assert_eq!(rig.check_requests(), 1);
-    assert_eq!(rig.told().0[0].status, "interrupted");
+    pause_reason(&mut rig);
 }
 
 #[tokio::test]
@@ -352,10 +103,7 @@ async fn test_goal_check_unusable_twice() {
     let mut rig = Rig::new(&json!({}), &[], &[Some("it is met"), Some("really")]);
     rig.run(Some(spec())).await;
     assert_eq!((rig.agent_requests(), rig.check_requests()), (1, 2));
-    let (ended, _) = rig.told();
-    assert_eq!(ended.len(), 1);
-    assert_eq!(ended[0].status, "interrupted");
-    let reason = ended[0].reason.as_deref().unwrap_or_default();
+    let reason = pause_reason(&mut rig);
     assert_eq!(
         reason,
         "the goal could not be checked: the answer has no JSON"
@@ -440,10 +188,7 @@ async fn test_goal_check_with_an_unknown_provider() {
     let settings = json!({"judge_model": {"provider_id": "nowhere", "model_id": "small"}});
     let mut rig = Rig::new(&settings, &[], &[]);
     rig.run(Some(spec())).await;
-    let (ended, _) = rig.told();
-    assert_eq!(ended.len(), 1);
-    assert_eq!(ended[0].status, "interrupted");
-    let reason = ended[0].reason.as_deref().unwrap_or_default();
+    let reason = pause_reason(&mut rig);
     assert!(reason.contains("'nowhere' is not registered"), "{reason}");
 }
 

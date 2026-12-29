@@ -1157,7 +1157,7 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     },
     SlashCommandDef {
         trigger: "loop",
-        description: "Goal-driven agent loop: /loop opens setup, /loop <agent> <goal> starts, /loop help shows usage",
+        description: "Goal-driven agent loop: /loop opens setup, /loop <agent> <goal> starts, /loop pause|resume|stop|status act on it, /loop help shows usage",
     },
     SlashCommandDef {
         trigger: "stats",

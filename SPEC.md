@@ -4007,7 +4007,17 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   (`Done when <command> passes`, `a check finds the goal met` or, with that check off, `the
   agent says so`), steps, tokens and limits. A
   `/spec impl` run has one with its present task, `N of M tasks done` and the next task; a
-  paused one says so and counts as waiting. The tooltip has the rest.
+  paused one says so and counts as waiting. The tooltip has the rest, with what the last
+  goal check of a loop said.
+- **Loops that can be resumed.** A paused `/loop` has a card with the reason, such as
+  `codemason was closed`, and its session says `needs you: loop paused`. A session with a
+  paused loop, or with one that ended without reaching its goal and is not acknowledged, is
+  always shown, whatever the filters, also when it is not open. The loops are read from
+  storage every 10 seconds, and at once when this process pauses or resumes one.
+  `Resume` is on the card of a paused loop, beside `Open session`, and on that of a stopped,
+  failed or out of budget one, beside `Acknowledged`. It shows the session as `Open session`
+  does and then goes on with the loop (`App::resume_shown_loop`). If the session cannot be
+  shown, or a dialog waits for an answer, nothing starts.
 - **Completion cards.** When a run ends, its card says how (`Loop finished: goal reached`,
   `Spec stopped: <name>`, ...) and counts as waiting until `Acknowledged` is pressed, or a
   new run of its kind starts in that session. It is stored (`session_run_ends`, schema 32),
@@ -4028,7 +4038,7 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   other is selected in the main window, with its transcript in front. For an agent it is
   the session in which its question can be answered. While a dialog waits for an answer,
   only its window comes to the front. A jump answers, approves, resumes and acknowledges
-  nothing.
+  nothing; only `Resume` on the card of a loop goes on with something.
 - **Going to a run** (`Shell::reveal_run`). A workflow window that has the run open comes to
   the front with its `Run` side. Without one, the main window shows the run in the
   `Workflow` tab, and selects the session of the run first, because the tab works in the
@@ -4041,6 +4051,37 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   cannot read that layout and starts with the default one.
 - **Not included.** What sessions and jobs of another codemason process do: these are shown
   as idle. Only a workflow run of it that waits for an approval is counted, as above.
+
+### 6.1h Loops that outlive the app
+
+A `/loop` is stored in `session_loops` (schema version 34) from its start, after each step
+and at each change of state, until it is over. Design:
+`docs/superpowers/specs/2026-12-29-saved-loops-design.md`; requirements: `specs/agentloop`.
+The code is `codemason-agent::session::{loop_store, loop_resume, loop_capture}`.
+
+- **Paused or over.** A loop pauses with `/loop pause`, when the app is closed, when
+  `loop.max_goal_checks` checks found its goal not met, and when the goal cannot be checked.
+  It is over when its goal is met, a budget is used up, it fails, or it is stopped with
+  `Esc` or `/loop stop`. Nothing resumes by itself.
+- **Several processes.** A running loop belongs to the process that runs it, which reports
+  every 10 seconds. One that was silent for 60 seconds is paused by any other process, as
+  `codemason stopped unexpectedly`. Resuming claims the row in one transaction, so a loop
+  runs once. A process that lost its loop stops at its next step.
+- **Resuming.** A paused, stopped or failed loop goes on with its steps and tokens; one
+  whose budget was used up gets the same budget once more, from 0. The count of goal checks
+  starts again. The agent is told that the loop was interrupted, that files may have changed
+  and what the last check said. It needs a provider, a model and no running turn.
+- **Rolling back.** The files from before the loop are kept in one file for each loop in the
+  data folder, readable by the user only, until the loop is over and the offer to roll back
+  is answered. If that file is missing or cannot be read, the offer after a resume says that
+  it goes back to the resume only.
+- **One for each session.** A new loop is refused while the session has a paused one. While
+  it is paused, messages are ordinary turns without the limits of the loop. A fork gets no
+  loop, a session export does not contain it, and deleting the session removes it.
+- **Failures of the storage** are logged and the loop goes on. One that cannot be stored at
+  its start says that it will not survive a restart.
+- **Events.** `Event::LoopPaused` (`loop_paused`: `reason`, `iterations`) and
+  `Event::LoopResumed` (`loop_resumed`: `iterations`), also over SSE.
 
 ### 6.2 Slash Commands
 

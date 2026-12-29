@@ -533,6 +533,13 @@ impl App {
             } if self.is_current_session(session_id) => {
                 self.on_loop_terminated(status, iterations, verification, reason);
             }
+            Event::LoopPaused {
+                ref session_id,
+                ref reason,
+                iterations,
+            } if self.is_current_session(session_id) => {
+                self.on_loop_paused(reason, iterations);
+            }
             Event::LoopChangeSummary {
                 ref session_id,
                 ref status,
@@ -542,6 +549,7 @@ impl App {
                 files_deleted,
                 ref diffstat,
                 ref files,
+                ref note,
             } if self.is_current_session(session_id) => {
                 self.on_loop_change_summary(
                     session_id,
@@ -552,6 +560,7 @@ impl App {
                     files_deleted,
                     diffstat,
                     files,
+                    note.as_deref(),
                 );
             }
             Event::RunCostSummary {
@@ -2609,6 +2618,7 @@ impl App {
         files_deleted: u64,
         diffstat: &str,
         files: &[String],
+        note: Option<&str>,
     ) {
         // T-012 (FR-019): the change summary is surfaced as a log
         // line (diffstat + counts + affected files). T-025 renders
@@ -2635,6 +2645,10 @@ impl App {
             deleted = files_deleted,
         );
         summary_line.push_str(&crate::app::helpers::files_preview(files, 8));
+        if let Some(note) = note {
+            summary_line.push('\n');
+            summary_line.push_str(note);
+        }
         summary_line
             .push_str("\nRoll back to the pre-loop snapshot? Enter: roll back, Esc: keep changes");
         self.session.force_new_message = true;
