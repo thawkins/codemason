@@ -2,7 +2,7 @@
 //! each would run, and storing the job.
 //!
 //! A person who makes such a job agrees to what its workflow runs: nobody is
-//! asked again when it runs ([`UNATTENDED`]). So both the dialog, by
+//! asked again when it runs ([`App::unattended`]). So both the dialog, by
 //! [`App::workflow_choices`], and `/scheduled add --workflow` show all of it.
 //! Text from a workflow file is untrusted: hidden characters are written out.
 //!
@@ -30,9 +30,19 @@ use super::scheduled::refusal;
 use super::{App, LogLevel};
 use crate::scheduled_panel::{display_instant, local_zone};
 
-/// What a person agrees to besides the steps.
-pub const UNATTENDED: &str = "Nobody is there to answer: a command that your permission rules do \
-                              not allow fails. Agents can change files without asking.";
+/// See [`App::unattended`].
+const RULES_CHECKED: &str = "Nobody is there to answer: a command that your permission rules do \
+                             not allow fails. Agents can change files without asking.";
+
+/// See [`App::unattended`].
+const YOLO_ON: &str = "Nobody is there to answer for a command that your permission rules do not \
+                       allow. YOLO is on: these rules are not checked. Agents can change files \
+                       without asking.";
+
+/// See [`App::unattended`].
+const STARTED_WITH_YES: &str = "Nobody is there to answer for a command that your permission \
+                                rules do not allow. The app was started with `--yes`: these rules \
+                                are not checked. Agents can change files without asking.";
 
 /// An input that a workflow declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +51,9 @@ pub struct InputField {
     pub name: String,
     /// Whether it needs a value.
     pub required: bool,
-    /// The value it has when none is given.
+    /// The value it has when none is given, as it is in the file, because the form
+    /// sends it back. Show it only through [`render::visible`]: it is untrusted and
+    /// may have hidden characters.
     pub default: Option<String>,
 }
 
@@ -96,6 +108,20 @@ impl App {
             return None;
         }
         choices.read.get().map(Vec::as_slice)
+    }
+
+    /// What a person who makes a workflow job agrees to besides its steps, as it is
+    /// now. While YOLO or `--yes` is on, the runs of jobs do not check the
+    /// permission rules either, those that deny included.
+    #[must_use]
+    pub fn unattended(&self) -> &'static str {
+        if codemason_config::yolo::is_enabled() {
+            YOLO_ON
+        } else if self.session_processor.auto_approve {
+            STARTED_WITH_YES
+        } else {
+            RULES_CHECKED
+        }
     }
 
     /// Creates a scheduled job of the open project that runs a workflow, as

@@ -17,12 +17,11 @@ use codemason_agent::scheduled::{
     AppJobError, JobDefinition, ListedJob, WebhookSecret, load_job_workflow,
 };
 use codemason_agent::workflow::{InputError, WorkflowError, render, split_inputs};
-use codemason_types::{AppJob, JobWork, JobWorkflow, ScheduledRun};
+use codemason_types::{AppJob, JobWork, ScheduledRun};
 use codemason_workflow::{Workflow, resolve_inputs};
 
 use super::App;
 use super::mdtable::table;
-use super::scheduled_workflow::UNATTENDED;
 use crate::scheduled_panel::{
     card_zone, display_instant, local_zone, schedule_summary, session_summary,
 };
@@ -81,8 +80,9 @@ const HELP: &str = "## /scheduled - Jobs that run an agent or a workflow on a sc
      the same option, and changes it on a stored job.\n\n\
      **Workflow jobs:** nobody is asked again when the workflow runs, so \
      the answer to `add` shows all that will run. Each run uses the workflow file \
-     as it is then. The schedule ends before the first `input=`, and a value may \
-     contain spaces. An approval in the workflow waits until a person answers it.\n\n\
+     as it is then. The schedule ends before the first `input=`. After it \
+     the rest of the line belongs to the value, up to the next input that the \
+     workflow has. An approval in the workflow waits until a person answers it.\n\n\
      **Schedule forms:**\n\n\
      | Form | Example |\n\
      |---|---|\n\
@@ -337,14 +337,9 @@ impl App {
         if schedule.is_empty() {
             return Err(malformed("Missing schedule expression."));
         }
-        if schedule
-            .split_whitespace()
-            .any(|it| it == KEEP_SESSION_FLAG)
-        {
-            return Err(malformed(NO_SESSION_TO_KEEP));
-        }
         let inputs = read_inputs(schedule, inputs, &declared, workflow)
             .map_err(|e| refused(format!("[warn] {}", render::error(&e.into()))))?;
+        let given = inputs_block(&inputs, Some(workflow));
         let job = self
             .add_workflow_job(new.id, &loaded, inputs, schedule)
             .map_err(|e| {
@@ -352,11 +347,12 @@ impl App {
                 (text, status.to_string())
             })?;
         Ok(format!(
-            "[ok] Scheduled job created.\n\n{}{}\nThis will run:\n\n{}{}{UNATTENDED}",
+            "[ok] Scheduled job created.\n\n{}{}\nThis will run:\n\n{}{}{}",
             added_table(&job),
-            inputs_told(&job.work),
+            given,
             render::steps(workflow),
             render::warnings(&loaded),
+            self.unattended(),
         ))
     }
 }
@@ -413,12 +409,13 @@ fn first_word(text: &str) -> (&str, &str) {
 
 /// Reads `--workflow <workflow> <name> <rest>`, or tells what is wrong.
 fn parse_new_workflow(typed: &str) -> Result<NewWorkflow<'_>, &'static str> {
+    // Anywhere, as after an input it would else become part of the value.
+    if typed.split_whitespace().any(|it| it == KEEP_SESSION_FLAG) {
+        return Err(NO_SESSION_TO_KEEP);
+    }
     let (flag, rest) = first_word(typed);
     let (workflow, rest) = first_word(rest);
     let (id, rest) = first_word(rest);
-    if [flag, workflow, id].contains(&KEEP_SESSION_FLAG) {
-        return Err(NO_SESSION_TO_KEEP);
-    }
     if flag != WORKFLOW_FLAG {
         return Err("`--workflow` comes first.");
     }
@@ -526,23 +523,23 @@ fn added_table(job: &AppJob) -> String {
     field_table(fields)
 }
 
-/// The inputs that a job gives its workflow, after its table, or nothing.
-fn inputs_told(work: &JobWork) -> String {
-    match work {
-        JobWork::Workflow(workflow) => inputs_block(workflow),
-        JobWork::Agent { .. } => String::new(),
-    }
-}
-
-/// See [`inputs_told`].
-fn inputs_block(workflow: &JobWorkflow) -> String {
-    if workflow.inputs.is_empty() {
-        return String::new();
-    }
-    let inputs = workflow.inputs.iter();
-    let lines: Vec<_> = inputs
+/// The inputs that a job gives its workflow, to follow its table, or nothing. With
+/// the workflow at hand also the defaults of those left out, as they are now.
+fn inputs_block(given: &BTreeMap<String, String>, workflow: Option<&Workflow>) -> String {
+    let mut lines: Vec<_> = given
+        .iter()
         .map(|(name, value)| format!("{name} = {value}"))
         .collect();
+    let declared = workflow.into_iter().flat_map(|workflow| &workflow.inputs);
+    lines.extend(
+        declared
+            .filter(|(name, _)| !given.contains_key(*name))
+            .filter_map(|(name, input)| Some((name, input.default.as_ref()?)))
+            .map(|(name, default)| format!("{name} (default) = {default}")),
+    );
+    if lines.is_empty() {
+        return String::new();
+    }
     format!("\nInputs:\n\n{}", render::block(&lines.join("\n")))
 }
 
@@ -597,7 +594,7 @@ fn detail(job: &ListedJob, now: DateTime<Utc>) -> String {
     }
     let told = format!("## Job `{}`\n\n{}", job.id(), field_table(fields));
     if let Some(workflow) = job.definition.workflow() {
-        return told + &inputs_block(workflow);
+        return told + &inputs_block(&workflow.inputs, None);
     }
     let Some(prompt) = job.definition.prompt() else {
         return told;

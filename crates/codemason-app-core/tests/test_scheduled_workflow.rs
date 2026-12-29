@@ -23,6 +23,7 @@ use codemason_types::{AppJob, JobSource, JobWork, JobWorkflow, RunTrigger, Sched
 use serde_json::{Value, json};
 
 use workflow_support::Fixture;
+use workflow_support::support::make_app_with_yes;
 
 /// The workflow `name` that has a step of each kind, the required input `issue`
 /// and the optional input `branch`.
@@ -176,6 +177,90 @@ async fn the_answer_shows_all_that_will_run() {
     }
 }
 
+/// Sets YOLO, which is a switch of the whole process, and puts it back. Made
+/// after a [`Fixture`], so that it is dropped while that holds the lock.
+struct Yolo(bool);
+
+impl Yolo {
+    fn set(on: bool) -> Self {
+        let before = codemason_config::yolo::is_enabled();
+        codemason_config::yolo::set_enabled(on);
+        Self(before)
+    }
+}
+
+impl Drop for Yolo {
+    fn drop(&mut self) {
+        codemason_config::yolo::set_enabled(self.0);
+    }
+}
+
+/// The rules of permission do not hold for a run while YOLO or `--yes` is on, so
+/// the answer must not promise that they do.
+#[tokio::test]
+async fn the_answer_says_whether_the_rules_are_checked() {
+    const FAILS: &str = "a command that your permission rules do not allow fails";
+    const UNCHECKED: &str = "these rules are not checked";
+    for (id, yolo, yes) in [
+        ("none", false, false),
+        ("yolo", true, false),
+        ("yes", false, true),
+        ("both", true, true),
+    ] {
+        let mut fixture = if yes {
+            Fixture::with_app(make_app_with_yes)
+        } else {
+            Fixture::new()
+        };
+        let _yolo = Yolo::set(yolo);
+        fixture.save(&command("tidy", "git gc"));
+
+        let told = fixture
+            .run(&format!("/scheduled add --workflow tidy {id} every 1d"))
+            .await;
+
+        let checked = !yolo && !yes;
+        assert_eq!(told.contains(FAILS), checked, "{id}: {told}");
+        assert_eq!(told.contains(UNCHECKED), !checked, "{id}: {told}");
+        assert_eq!(told.contains("YOLO is on"), yolo, "{id}: {told}");
+        assert_eq!(told.contains("`--yes`"), yes && !yolo, "{id}: {told}");
+        assert!(
+            told.contains("Agents can change files without asking."),
+            "{id}: {told}"
+        );
+    }
+}
+
+/// A default goes into the prompt of an agent as a typed value does.
+#[tokio::test]
+async fn the_answer_shows_the_defaults_of_inputs_left_out() {
+    let mut fixture = Fixture::new();
+    let mut workflow = triage("triage");
+    workflow["inputs"]["branch"]["default"] = json!("main\u{202e}\u{200b}");
+    workflow["inputs"]["note"] = json!({});
+    fixture.save(&workflow);
+
+    let add = "/scheduled add --workflow triage";
+    let told = fixture.run(&format!("{add} a every 1d issue=1")).await;
+    assert!(told.contains("issue = 1\n"), "{told}");
+    assert!(
+        told.contains("branch (default) = main\\u{202e}\\u{200b}\n"),
+        "{told}"
+    );
+    assert!(!told.contains("note"), "it has no default: {told}");
+    // What is stored stays what was typed.
+    assert_eq!(
+        workflow_of(&job(&fixture.app, "a")).inputs,
+        map(&[("issue", "1")])
+    );
+
+    let told = fixture
+        .run(&format!("{add} b every 1d issue=1 branch=x"))
+        .await;
+    assert!(told.contains("branch = x\n"), "{told}");
+    assert!(!told.contains("(default)"), "{told}");
+}
+
 #[tokio::test]
 async fn the_command_refuses() {
     let mut fixture = Fixture::new();
@@ -225,6 +310,15 @@ async fn the_command_refuses() {
         ),
         (
             "--workflow triage j every 1h --keep-session issue=1",
+            "--keep-session",
+        ),
+        // Else it would become part of the value.
+        (
+            "--workflow triage j every 1h issue=1 --keep-session",
+            "--keep-session",
+        ),
+        (
+            "--workflow triage j every 1h issue=1 --keep-session branch=x",
             "--keep-session",
         ),
         // Else the flag would be taken for the agent.
@@ -508,4 +602,7 @@ async fn help_tells_how_to_add_a_workflow_job() {
         let told = fixture.run(command).await;
         assert!(told.contains(form), "{command}: {told}");
     }
+    let told = fixture.run("/scheduled help").await;
+    let value = "the rest of the line belongs to the value";
+    assert!(told.contains(value), "{told}");
 }

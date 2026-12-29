@@ -66,7 +66,7 @@ pub fn make_app_with_registry(
     storage: Arc<Storage>,
     provider_registry: Arc<provider::ProviderRegistry>,
 ) -> App {
-    build_app(storage, provider_registry, PluginHosts::default())
+    build_app(storage, provider_registry, PluginHosts::default(), false)
 }
 
 /// Build an [`App`] like [`make_app`] whose session processor runs plugins in
@@ -79,6 +79,19 @@ pub fn make_app_with_plugin_hosts(plugin_hosts: PluginHosts) -> App {
         Arc::new(Storage::open_in_memory().expect("in-memory storage")),
         Arc::new(provider::create_default_registry()),
         plugin_hosts,
+        false,
+    )
+}
+
+/// Build an [`App`] like [`make_app`] that was started with `--yes`.
+#[allow(dead_code)]
+#[must_use]
+pub fn make_app_with_yes() -> App {
+    build_app(
+        Arc::new(Storage::open_in_memory().expect("in-memory storage")),
+        Arc::new(provider::create_default_registry()),
+        PluginHosts::default(),
+        true,
     )
 }
 
@@ -86,6 +99,7 @@ fn build_app(
     storage: Arc<Storage>,
     provider_registry: Arc<provider::ProviderRegistry>,
     plugin_hosts: PluginHosts,
+    auto_approve: bool,
 ) -> App {
     codemason_app_core::app::use_scratch_log_root_for_tests();
     let event_bus = Arc::new(EventBus::default());
@@ -125,7 +139,7 @@ fn build_app(
         tool_repeat_guard: std::sync::Arc::new(parking_lot::Mutex::new(
             std::collections::HashMap::new(),
         )),
-        auto_approve: false,
+        auto_approve,
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: std::sync::Arc::new(std::sync::RwLock::new(
             std::collections::HashMap::new(),
