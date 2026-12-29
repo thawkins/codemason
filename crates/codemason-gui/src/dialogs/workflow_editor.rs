@@ -664,6 +664,13 @@ pub(crate) fn what_it_does<'a>(
 /// * `palette` - the colours.
 /// * `text` - untrusted text.
 pub(crate) fn literal(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    literal_box(ui, palette, &written_out(ui.ctx(), &font, text));
+}
+
+/// Draw `written`, which is written out for the monospace font already, as [`literal`]
+/// does.
+pub(crate) fn literal_box(ui: &mut egui::Ui, palette: &Palette, written: &str) {
     let m3 = &palette.m3;
     egui::Frame::new()
         .fill(rgb(m3.surface_container_low))
@@ -672,7 +679,7 @@ pub(crate) fn literal(ui: &mut egui::Ui, palette: &Palette, text: &str) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let font = egui::TextStyle::Monospace.resolve(ui.style());
-            let text = RichText::new(written_out(ui.ctx(), &font, text)).font(font);
+            let text = RichText::new(written).font(font);
             ui.add(egui::Label::new(text.color(rgb(m3.on_surface))).wrap());
         });
 }

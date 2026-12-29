@@ -94,6 +94,7 @@ impl Shell {
     ) -> Vec<(WindowKey, ViewportBuilder)> {
         self.drop_gone_session_windows(ctx);
         self.drop_gone_workflow_windows(ctx);
+        self.open_new_workflow_windows(ctx);
         let mut windows = Vec::new();
         let removed = std::mem::take(&mut self.removed_windows);
         for key in self.windows.keys() {
@@ -208,6 +209,7 @@ impl Shell {
         self.follow_workflow_window_requests(ctx);
         let is_wanted = !self.window_actions.is_empty()
             || self.windows.has_waiting()
+            || !self.new_workflow_windows().is_empty()
             || self.app.is_transcript_wanted()
             || self.app.is_workflow_tab_wanted();
         if is_wanted {

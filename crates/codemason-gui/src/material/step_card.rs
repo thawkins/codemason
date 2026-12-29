@@ -9,8 +9,10 @@
 //! as an icon and as text; the tone's colours ([`tone_colours`]) only repeat
 //! it.
 //!
-//! Dependencies: `egui`, and this crate's palette, icons and metrics.
+//! Dependencies: `egui`, `codemason-app-core` for the size that the arrangement of a
+//! workflow expects, and this crate's palette, icons and metrics.
 
+use codemason_app_core::workflow_editor::CARD;
 use egui::{
     Color32, CornerRadius, Rect, Response, Role, Sense, Stroke, StrokeKind, Vec2, WidgetInfo,
 };
@@ -25,7 +27,7 @@ use crate::metrics::{radius, text_size};
 use crate::palette::{Palette, rgb};
 
 /// The size a step card is designed for, in points.
-pub const SIZE: Vec2 = egui::vec2(176.0, 72.0);
+pub const SIZE: Vec2 = egui::vec2(CARD[0] as f32, CARD[1] as f32);
 
 /// Padding inside the card, in points; less than a [`super::card`]'s, so
 /// three lines fit.

@@ -518,6 +518,11 @@ impl App {
     ///
     /// * `event` - the event received from the bus.
     pub async fn handle_event(&mut self, event: Event) {
+        // About no session in particular: every request that waits is answered.
+        if matches!(event, Event::WorkflowDeskCalled { .. }) {
+            self.answer_workflow_desk();
+            return;
+        }
         // Auto-fix wake-ups go to the bound session, opening it if needed.
         if let Event::AutofixTrigger {
             session_id,
@@ -1420,6 +1425,7 @@ impl App {
             self.session = previous;
             return Err(e.to_string());
         }
+        self.show_waiting_workflows_again();
         self.park_session(previous);
         self.bind_focused_subagent();
         self.after_focus_change();
@@ -1639,6 +1645,7 @@ impl App {
         wake_janitor();
         self.cancel_running_leaders_of(id);
         self.forget_session_step_state(id);
+        self.session_processor.adopted_sets().remove(id);
         self.drop_closed_windows();
         self.persist_open_sessions();
         self.release_unused_projects();
@@ -2314,8 +2321,8 @@ impl App {
     /// owner has already deleted from storage - a scheduled run restarts the
     /// session it runs in, and that happens on the scheduler's own thread, so
     /// the view would otherwise keep drawing the transcript the run no longer
-    /// has. A session with no open view needs nothing: opening it reads the
-    /// history as it now stands.
+    /// has. A session with no open view only loses what the person decided about
+    /// its workflows: opening it reads the history as it now stands.
     ///
     /// # Arguments
     ///
@@ -2335,6 +2342,7 @@ impl App {
             self.swap_with_background(index);
         }
         self.forget_session_step_state(id);
+        self.forget_workflow_decisions(id);
         self.sidebar.dirty = true;
     }
 
@@ -2357,6 +2365,7 @@ impl App {
         self.session.settled_plans.clear();
         self.session.spec_settled = None;
         self.session.spec_anchor = None;
+        self.session.drop_settled_workflow_cards();
         // A halted run keeps its driver so `/resume` can continue it, which is
         // why a reset is allowed to reach here at all - the turn is not
         // executing. Left in place it would draw its card into the transcript
@@ -2781,6 +2790,8 @@ impl App {
                 }
             }
             self.forget_session_step_state(gone);
+            self.drop_workflow_drafting_of(gone);
+            self.session_processor.adopted_sets().remove(gone);
         }
         self.drop_closed_windows();
         self.persist_open_sessions();
@@ -2878,6 +2889,7 @@ impl App {
         } else {
             self.close_focused_session()?;
         }
+        self.session_processor.adopted_sets().remove(&id);
         Ok(())
     }
 

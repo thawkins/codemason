@@ -9,7 +9,8 @@ worked examples.
 > tool count: the default build registers 156 tools at v1.0.190, and
 > `cdmn run --dry-run --json x` reports the live figure (the `total` item of its
 > `tools` section, followed by one item per permission category). `mf_screenshot`
-> adds one when a drivable headless browser engine is present. For GUI
+> adds one when a drivable headless browser engine is present. The desktop app adds
+> three: `workflow_read`, `workflow_draft`, `workflow_propose` (SPEC.md 19H.8). For GUI
 > workflow see `docs/howtos/tutorial.md`. For team coordination see
 > `docs/howtos/teams.md`.
 

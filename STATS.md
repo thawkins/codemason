@@ -11,15 +11,15 @@ per-version change summaries and the commits behind the figures below live in
 
 | Metric | Value |
 |---|---|
-| Total Rust lines | 1,267,687 (1,253,928 in `crates/` + 13,759 in root `src/`/`tests/`) |
-| Total Rust files | 2,978 (2,942 under `crates/` + 36 in root `src/`/`tests/`) |
-| Tests defined | 22,880 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
-| Test files | 1,658 consolidated `tests/test_*.rs` files (1,642 under the crate `tests/` trees + 16 in the root `tests/` tree), plus 124 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
+| Total Rust lines | 1,281,117 (1,267,358 in `crates/` + 13,759 in root `src/`/`tests/`) |
+| Total Rust files | 2,999 (2,963 under `crates/` + 36 in root `src/`/`tests/`) |
+| Tests defined | 23,058 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
+| Test files | 1,669 consolidated `tests/test_*.rs` files (1,653 under the crate `tests/` trees + 16 in the root `tests/` tree), plus 124 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
 | Test binaries | 20 consolidated `[[test]] name = "all"` integration targets (one per crate, plus the root `codemason` package) plus the crate lib targets and the root bin |
-| Tests executed | 21,998 run by `cargo nextest run --workspace` on 2026-12-27, all passed (29 more skipped, 10 of them the tests against a Kubernetes cluster) |
+| Tests executed | 22,941 run by `cargo nextest run --workspace` on 2026-12-29, all passed (31 more skipped, 10 of them the tests against a Kubernetes cluster) |
 | Line coverage | 87.32% (181,353 of 207,677 instrumented lines; measured 2026-12-13, not re-measured this pass) |
 | Benchmark files | 17 (+1 in `vendor/html2text`) |
-| Tools registered | 159 in 22 families (`mf_screenshot` engine-gated above the shown count); 152 at the `1.0.171` tree, +4 from the GitHub and GitLab review-thread pairs, +1 `trigger_add`, +2 the lazy-loading meta-tools `tool_search` and `load_tools` |
+| Tools registered | 159 in 22 families, and 3 more in the desktop app (`workflow_read`, `workflow_draft`, `workflow_propose`) (`mf_screenshot` engine-gated above the shown count); 152 at the `1.0.171` tree, +4 from the GitHub and GitLab review-thread pairs, +1 `trigger_add`, +2 the lazy-loading meta-tools `tool_search` and `load_tools` |
 | Supported languages (code index) | 15+ (Rust, Python, TypeScript/JavaScript, Go, C/C++, Java, OpenSCAD, Terraform, CMake, Gradle, Maven) |
 | Workspace crates | 19 crates in `crates/` plus the root `codemason` binary package (20 workspace members) |
 | Specs on disk | 69 directories in `specs/` |

@@ -7,6 +7,7 @@ use crate::context_items::{self, bytes_to_tokens};
 use crate::palette::PaletteScope;
 
 use codemason_agent::team::{Mailbox, MessageType, TeamStore};
+use codemason_agent::workflow::desk::drop_notes;
 use codemason_agent::{
     event::Event,
     mcp::discovery::DiscoveredMcpServer,
@@ -1283,6 +1284,10 @@ impl App {
     ///   added to the input history, leaves the file menu alone, and has no
     ///   `@` references expanded, because it quotes text written outside the
     ///   project.
+    ///
+    /// A [`MessageOrigin::User`] message to the session itself also takes along what
+    /// the person decided about the agent's workflows since the last one. That is a
+    /// part of its own of the stored message, which the transcript leaves out.
     pub(crate) fn dispatch_message(
         &mut self,
         text: String,
@@ -1335,6 +1340,7 @@ impl App {
                 format!("[attach] {model} does not declare vision; it may not be able to see the attached image(s) - switch model with /model"),
             );
         }
+        let decisions = typed.then(|| self.take_workflow_decisions(&sid)).flatten();
         let msg = Message::user_text(&sid, &display_text);
         self.session.messages.push(msg);
         self.session.last_prompt = text.clone();
@@ -1399,7 +1405,7 @@ impl App {
                 text.clone()
             };
 
-            if image_paths.is_empty() {
+            if image_paths.is_empty() && decisions.is_none() {
                 if let Err(e) = processor
                     .process_message(&sid, &final_text, &agent, flag)
                     .await
@@ -1407,7 +1413,9 @@ impl App {
                     tracing::error!(error = %e, "Failed to process message");
                 }
             } else {
-                let mut parts: Vec<codemason_agent::message::MessagePart> = image_paths
+                let decisions =
+                    decisions.map(|text| codemason_agent::message::MessagePart::Text { text });
+                let images = image_paths
                     .iter()
                     .filter(|p| {
                         // A staged image can be gone by send time (a temp file
@@ -1435,9 +1443,12 @@ impl App {
                                 path: p.clone(),
                             },
                         ))
-                    })
-                    .collect();
-                parts.push(codemason_agent::message::MessagePart::Text { text: final_text });
+                    });
+                let typed = codemason_agent::message::MessagePart::Text { text: final_text };
+                // The first text is what was typed: the model router reads that one, and
+                // `drop_notes` tells the decisions from it.
+                let parts: Vec<codemason_agent::message::MessagePart> =
+                    images.chain([typed]).chain(decisions).collect();
                 let user_msg = codemason_agent::message::Message::new(
                     &sid,
                     codemason_agent::message::Role::User,
@@ -1447,7 +1458,7 @@ impl App {
                     .process_user_message(&sid, user_msg, &agent, flag)
                     .await
                 {
-                    tracing::error!(error = %e, "Failed to process message with images");
+                    tracing::error!(error = %e, "Failed to process message with several parts");
                 }
             }
         });
@@ -4752,7 +4763,8 @@ impl App {
 
         match self.storage.delete_compaction_messages(&session_id, keep) {
             Ok(deleted) => {
-                if let Ok(messages) = self.storage.get_messages(&session_id) {
+                if let Ok(mut messages) = self.storage.get_messages(&session_id) {
+                    messages.iter_mut().for_each(drop_notes);
                     self.session.messages = messages;
                     // Structural change: the pruned list replaced the timeline,
                     // so the positional per-message render cache must be rebuilt.
@@ -6071,7 +6083,9 @@ impl App {
             .get_session(session_id)?
             .ok_or_else(|| anyhow::anyhow!("Session not found: {}", session_id))?;
 
-        let messages = self.storage.get_messages(session_id)?;
+        let mut messages = self.storage.get_messages(session_id)?;
+        // The transcript shows what the person typed.
+        messages.iter_mut().for_each(drop_notes);
         let msg_count = messages.len();
 
         self.session.session_id = Some(session_id.to_string());

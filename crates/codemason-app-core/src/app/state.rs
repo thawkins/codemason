@@ -4398,6 +4398,8 @@ pub struct App {
     pub workflow_side: crate::workflow_pane::WorkflowSide,
     /// The workflows that are not in the three fields above, and which one is.
     pub(super) workflow_windows: super::workflow_windows::WorkflowWindows,
+    /// The drafts of agents that wait, and the requests of their tools.
+    pub(super) workflow_drafting: super::workflow_drafting::WorkflowDrafting,
     /// How far a quit is that concerns more than the workflow of the main tab.
     pub(super) quitting: super::quit_workflows::Quitting,
     /// The approvals that runs followed here wait for: the session of the run

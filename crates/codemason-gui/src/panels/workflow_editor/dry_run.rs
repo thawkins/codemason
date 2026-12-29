@@ -21,15 +21,13 @@ use codemason_app_core::app::App;
 use codemason_app_core::workflow_dry_run::{DryEnd, DryRun, DryRunView, DryStep, Shown};
 use codemason_app_core::workflow_editor::{Document, Input, Step};
 use codemason_app_core::workflow_pane::{Exit, StepState};
-use egui::{
-    CornerRadius, Event, EventFilter, FocusDirection, FontId, Id, Key, Modifiers, Rect, Response,
-    Role, ScrollArea, Sense, Vec2, WidgetInfo,
-};
+use egui::{Event, FontId, Id, Key, Rect, Response, Role, ScrollArea, Vec2, WidgetInfo};
 
 use super::super::workflow::{StepList, look};
 use super::super::workflow_canvas::{Canvas, CanvasEvent, canvas};
 use super::super::workflow_tab::keyboard::{is_covered, is_entered, takes_keyboard};
 use super::keyboard::list_id;
+use super::scroll_box::{ScrollBox, keep_arrows, plain_keys};
 use super::settings::{COMMAND, MESSAGE, PROMPT};
 use super::{
     Command, FIT, GRAPH_ASPECT, GRAPH_HEIGHT, LIST_ROWS, LIST_WIDTH, MIN_HEIGHT, SETTINGS_WIDTH,
@@ -40,11 +38,10 @@ use crate::dialogs::workflow_editor::{literal, what_it_does};
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, HEIGHT};
 use crate::material::feedback::notice;
-use crate::material::paint_focus_ring;
 use crate::material::step_card::{ROW_HEIGHT, StepCard, StepTone};
 use crate::material::strip::{Weight, paragraph};
 use crate::material::text_field::{fits_in_field, outlined_text_area, outlined_text_field_with_id};
-use crate::metrics::{radius, space, text_size};
+use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 use crate::panel_windows::frame_nr;
 use crate::workflow_slot::workflow_slot;
@@ -91,12 +88,6 @@ const VERDICT: &str = "The agent is also told how to give its verdict.";
 
 /// The most height of a prompt, command or message; a longer one scrolls.
 const TEXT_HEIGHT: f32 = 240.0;
-
-/// How far an arrow key scrolls such a text.
-const SCROLL_LINE: f32 = 20.0;
-
-/// How much of what is in sight of it Page Up and Page Down scroll.
-const SCROLL_PAGE: f32 = 0.8;
 
 /// The height of a field for an input with several lines.
 const AREA_HEIGHT: f32 = 96.0;
@@ -198,13 +189,13 @@ const fn standing(state: DryStep) -> (&'static str, Icon, StepTone) {
 }
 
 /// `text` from the file, as the body text of the pane shows it.
-fn plain(ui: &egui::Ui, text: &str) -> String {
+pub(super) fn plain(ui: &egui::Ui, text: &str) -> String {
     written_out(ui.ctx(), &FontId::proportional(text_size::BODY), text)
 }
 
 /// Whether Enter or Space presses a button in this frame, and not the mouse: with
 /// `true` if it only repeats, because a person holds it.
-fn key_press(ctx: &egui::Context) -> Option<bool> {
+pub(in crate::panels) fn key_press(ctx: &egui::Context) -> Option<bool> {
     ctx.input(|i| {
         let presses = i.events.iter().filter_map(|event| match event {
             Event::Key {
@@ -220,37 +211,6 @@ fn key_press(ctx: &egui::Context) -> Option<bool> {
             .reduce(|all, repeat| all && repeat)
             .filter(|_| !i.pointer.primary_clicked())
     })
-}
-
-/// The keys without modifiers that were pressed in this frame, in their order.
-fn plain_keys(ui: &egui::Ui) -> Vec<Key> {
-    ui.input(|i| {
-        let keys = i.events.iter().filter_map(|event| match event {
-            Event::Key {
-                key,
-                pressed: true,
-                modifiers: Modifiers::NONE,
-                ..
-            } => Some(*key),
-            _ => None,
-        });
-        keys.collect()
-    })
-}
-
-/// Keep egui from moving the focus off `control`, which has it, at an arrow key.
-fn keep_arrows(ui: &egui::Ui, control: Id) {
-    let filter = EventFilter {
-        horizontal_arrows: true,
-        vertical_arrows: true,
-        ..EventFilter::default()
-    };
-    ui.memory_mut(|m| {
-        m.set_focus_lock_filter(control, filter);
-        // The filter counts only from the second frame with the focus on. A Tab has
-        // moved the focus by now, so only an arrow can be left.
-        m.move_focus(FocusDirection::None);
-    });
 }
 
 /// Move the keyboard along `buttons` with the plain arrow keys, and never off them:
@@ -636,51 +596,15 @@ impl Pane<'_> {
     fn text_box(&mut self, ui: &mut egui::Ui, label: &str, text: &str) {
         // In a very low pane no key would reach the end of a higher box.
         let in_sight = ui.clip_rect().shrink(space::SM).height();
-        let mut area = ScrollArea::vertical()
-            .id_salt("text")
-            .max_height(TEXT_HEIGHT.min(in_sight))
-            .auto_shrink([false, true]);
-        // Where the keys of the last frame led.
-        let id = ui.make_persistent_id("text box");
-        if let Some(offset) = ui.data_mut(|d| d.remove_temp(id)) {
-            area = area.vertical_scroll_offset(offset);
-        }
-        let area = area.show(ui, |ui| literal(ui, self.palette, text));
-        let page = area.inner_rect.height();
-        let end = area.content_size.y - page;
-        // Less than a point is only rounding.
-        if end < 1.0 {
-            return;
-        }
-        let place = ui.interact(area.inner_rect, id, Sense::focusable_noninteractive());
-        place.widget_info(|| WidgetInfo::labeled(Role::ScrollView, ui.is_enabled(), label));
-        takes_keyboard(ui, &place);
-        self.is_step_entered |= is_entered(&place);
-        paint_focus_ring(ui, &place, CornerRadius::same(radius::SM), self.palette);
-        if !place.has_focus() {
-            return;
-        }
-        keep_arrows(ui, id);
-        let keys = plain_keys(ui);
-        if keys.is_empty() {
-            return;
-        }
-        let by_page = page * SCROLL_PAGE;
-        let mut to = area.state.clamped_offset().y;
-        for key in keys {
-            to = match key {
-                Key::ArrowUp => to - SCROLL_LINE,
-                Key::ArrowDown => to + SCROLL_LINE,
-                Key::PageUp => to - by_page,
-                Key::PageDown => to + by_page,
-                Key::Home => 0.0,
-                Key::End => end,
-                _ => to,
-            }
-            .clamp(0.0, end);
-        }
-        ui.data_mut(|d| d.insert_temp(id, to));
-        ui.ctx().request_repaint();
+        let text_box = ScrollBox {
+            id: ui.make_persistent_id("text box"),
+            label,
+            max_height: TEXT_HEIGHT.min(in_sight),
+            is_always_stop: false,
+        };
+        let palette = self.palette;
+        let place = text_box.show(ui, palette, |ui| literal(ui, palette, text));
+        self.is_step_entered |= place.is_some_and(|place| is_entered(&place));
     }
 
     /// A button for each way in which `step` can end.

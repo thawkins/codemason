@@ -6,7 +6,8 @@
 //! list of steps, the graph ([`super::workflow_canvas`]) and the settings of what is
 //! selected. In a wide pane these four are side by side; else they are stacked
 //! and scroll. Without a document the pane is a start screen, and while a dry run is
-//! open that takes the place of the editor ([`dry_run`]).
+//! open that takes the place of the editor ([`dry_run`]). Changes that an agent proposes
+//! are above either of them ([`proposal`]).
 //!
 //! The pane draws `App::workflow_editor` and changes nothing while it draws:
 //! what a person asks for is collected as `Command`s and done afterwards. A
@@ -22,6 +23,8 @@
 
 pub mod dry_run;
 mod keyboard;
+pub mod proposal;
+mod scroll_box;
 pub mod settings;
 
 use codemason_agent::workflow::Scope;
@@ -36,6 +39,7 @@ use egui::{Id, Key, Rect, Response, ScrollArea, Sense, Vec2, ViewportId};
 use dry_run::dry_run_ui;
 pub(crate) use keyboard::{drop_waiting_input, has_waiting_input, take_pane_keys};
 use keyboard::{list_id, name_id};
+use proposal::proposal_ui;
 use settings::{Change, settings_ui};
 
 use super::item_card::empty_state;
@@ -214,6 +218,12 @@ enum Command {
     ShowStep(String),
     /// The value of an input of the dry run was typed.
     TypeInput(String, String),
+    /// Make the changes of the proposal with this number.
+    Accept(u64),
+    /// Let go of the changes of the proposal with this number.
+    Refuse(u64),
+    /// Have the graph show the result of the changes, or the present workflow.
+    ShowProposal(bool),
 }
 
 /// What the graph and the results of a dry run do once, in the next frame.
@@ -235,10 +245,13 @@ impl View {
     }
 }
 
-/// Which of the two the pane shows, the editor or a dry run, for [`takes_click`].
+/// What the pane shows, for [`takes_click`].
 #[derive(Debug, Clone, Copy)]
 struct Side {
+    /// Whether that is a dry run, or else the editor.
     is_dry_run: bool,
+    /// The proposal above it, which moves it down.
+    proposal: Option<u64>,
     /// Whether a click that began on this side has come since it is shown.
     has_own_click: bool,
 }
@@ -254,15 +267,18 @@ impl Side {
 ///
 /// The second click of a double click is not, when the first one made the switch:
 /// it was meant for the button that was there. It would save the file where
-/// [`dry_run::CLOSE_DRY_RUN`] was. Other double clicks are as everywhere.
-fn takes_click(ctx: &egui::Context, is_dry_run: bool) -> bool {
+/// [`dry_run::CLOSE_DRY_RUN`] or [`proposal::ACCEPT`] was. Other double clicks are as
+/// everywhere.
+fn takes_click(ctx: &egui::Context, is_dry_run: bool, proposal: Option<u64>) -> bool {
     let slot = Side::slot(ctx);
     let is_repeated = is_multiple_click(ctx);
     let is_own = ctx.input(|i| i.pointer.primary_clicked()) && !is_repeated;
     let last: Option<Side> = ctx.data(|d| d.get_temp(slot));
-    let had_own = last.is_none_or(|it| it.is_dry_run == is_dry_run && it.has_own_click);
+    let is_same = |it: &Side| it.is_dry_run == is_dry_run && it.proposal == proposal;
+    let had_own = last.is_none_or(|it| is_same(&it) && it.has_own_click);
     let side = Side {
         is_dry_run,
+        proposal,
         has_own_click: had_own || is_own,
     };
     ctx.data_mut(|d| d.insert_temp(slot, side));
@@ -284,6 +300,7 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
             settings::renamed(ui.ctx(), &from, &to);
         }
     }
+    proposal::follow_text(ui.ctx(), app);
     let home = keyboard::home(ui.ctx(), app);
     if home.control == pane_id() {
         // Nothing else can have the keyboard, and it must not go to the prompt.
@@ -298,10 +315,21 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     let mut commands = Vec::new();
     let document = app.workflow_editor.document.as_ref();
     let dry_run = document.and_then(|it| Some((it, it.dry_run()?)));
-    let takes_click = takes_click(ui.ctx(), dry_run.is_some());
-    if let Some((document, view)) = dry_run {
-        dry_run_ui(ui, app, document, view, palette, &mut commands);
-    } else {
+    let proposal = document.and_then(Document::proposal);
+    let number = proposal.map(|view| view.number);
+    let takes_click = takes_click(ui.ctx(), dry_run.is_some(), number);
+    let mut proposed = Vec::new();
+    if let Some(view) = proposal {
+        proposal_ui(ui, app, view, palette, &mut proposed);
+    }
+    // With an id that does not depend on what is above: whoever has the keyboard in it
+    // keeps it when a proposal comes or goes.
+    let below = egui::UiBuilder::new().scope_id(ui.scope_id().with("below the proposal"));
+    ui.scope_builder(below, |ui| {
+        if let Some((document, view)) = dry_run {
+            dry_run_ui(ui, app, document, view, palette, &mut commands);
+            return;
+        }
         let top = ui.cursor().top() + space::SM;
         ScrollArea::vertical()
             .id_salt("workflow_editor_pane")
@@ -314,7 +342,9 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                         pane_body(ui, app, palette, (top, middle), &mut commands);
                     });
             });
-    }
+    });
+    // After what was typed in the same frame.
+    commands.append(&mut proposed);
     keep(ui, app, home);
     if !takes_click {
         commands.clear();
@@ -332,7 +362,10 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     // A typed name is complete when the person does something else.
     let goes_on = done
         .iter()
-        .any(|it| !matches!(it, Command::TypeName(..) | Command::Undo | Command::Redo));
+        .any(|it| !matches!(it, Command::TypeName(..) | Command::Undo | Command::Redo))
+        // Accepting uses it by itself. Used after that, it would take away the reason
+        // why nothing was accepted.
+        && !done.iter().any(|it| matches!(it, Command::Accept(_)));
     // Each command names things as they were drawn. So a typed name is used only
     // after all of them: the press that ends the typing still finds its step.
     // Why one of them was refused stays, whatever comes after it.
@@ -366,6 +399,8 @@ pub(super) fn forget(ctx: &egui::Context) {
     settings::forget(ctx);
     workflow_canvas::forget(ctx, CANVAS);
     workflow_canvas::forget(ctx, dry_run::CANVAS);
+    workflow_canvas::forget(ctx, proposal::CANVAS);
+    proposal::forget(ctx);
     let (view, side) = (View::slot(ctx), Side::slot(ctx));
     ctx.data_mut(|d| {
         d.remove::<View>(view);
@@ -538,6 +573,13 @@ fn perform(ctx: &egui::Context, app: &mut App, command: Command, view: &mut View
         Command::ShowInPath(shown) => app.change_workflow_dry_run(|view| view.select(shown)),
         Command::ShowStep(id) => app.change_workflow_dry_run(|view| view.select_step(&id)),
         Command::TypeInput(name, value) => app.set_dry_run_input(&name, value),
+        Command::Accept(number) => {
+            app.accept_workflow_proposal(number);
+        }
+        Command::Refuse(number) => {
+            app.refuse_workflow_proposal(number);
+        }
+        Command::ShowProposal(on) => app.show_workflow_proposal_on_canvas(on),
     }
 }
 
@@ -643,6 +685,24 @@ fn pane_button(
 }
 
 // ------------------------------------------------------------ the start screen
+
+/// Whether the field for the name of a new workflow has text, for the workflow that is
+/// noted. What an input method is composing is part of it.
+///
+/// The keyboard alone does not count: going to the tab gives it to the field, and
+/// whoever only looks at the tab types nothing.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, once the pane is drawn.
+// reason: crate-internal by design; `pub` here trips the CI dead-code gate
+// (-D unreachable_pub), so keep pub(crate) and silence the opposing lint.
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn is_name_typed(ctx: &egui::Context) -> bool {
+    let id = name_id(ctx);
+    ctx.data(|d| d.get_temp::<String>(id))
+        .is_some_and(|it| !it.is_empty())
+}
 
 /// A new workflow, or one of those that were found.
 fn start_screen(ui: &mut egui::Ui, app: &App, palette: &Palette, commands: &mut Vec<Command>) {
@@ -963,7 +1023,8 @@ fn step_list(
     }
 }
 
-/// The graph in `place`, which can be changed with the mouse.
+/// The graph in `place`, which can be changed with the mouse, or the result of the
+/// changes that an agent proposes, if the person wants to see that.
 fn graph(
     ui: &mut egui::Ui,
     document: &Document,
@@ -972,6 +1033,10 @@ fn graph(
     place: Rect,
     commands: &mut Vec<Command>,
 ) {
+    if let Some(view) = document.proposal().filter(|view| view.shows_result()) {
+        proposal::graph(ui, document, view, palette, place);
+        return;
+    }
     let slot = View::slot(ui.ctx());
     let view: View = ui.data_mut(|d| d.remove_temp(slot)).unwrap_or_default();
     let steps = &document.workflow().steps;

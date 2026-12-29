@@ -2,8 +2,24 @@
 
 ## [Unreleased]
 
+### Added
+
+- Workflow drafting by an agent: ask in the chat of the desktop app for a new workflow, or
+  for changes to an open one. A draft opens unsaved, or waits until you open or discard it.
+  Changes are listed in words, and you `Accept` or `Refuse` all of them; `Show on canvas`
+  shows the result. The new tools `workflow_read`, `workflow_draft` and `workflow_propose`
+  cannot save, run or accept. Sub-agents, teammates, workflow steps, scheduled and triggered
+  runs, `cdmn run`, the server, the web API, sessions on another machine and sandbox
+  sessions do not have them. A draft or proposal that waits is lost on quitting. Not tried
+  with a real model, on Windows or with a screen reader. See SPEC.md section 19H.8 and
+  QUICKSTART.md.
+- The manual for workflows, `docs/howtos/WORKFLOWS.md`, has a fifth example, in which the
+  agent drafts a workflow and changes it, and a section about `Dry run`, both with pictures.
+
 ### Changed
 
+- A message with several text parts goes to OpenAI-compatible servers as one string, no
+  longer as a list of parts, which some of them refuse.
 - The database keeps at most 64 KB of each text in a tool result: the start and the end,
   with a note of how much is missing. The model gets the same as before, and reports of
   sub-agents stay whole. A longer result is cut in the transcript once its session is
@@ -12,6 +28,9 @@
 
 ### Fixed
 
+- Transcript: entries whose message is gone, such as questions and plans, changed their order
+  in each frame.
+- Transcript: at its end, it did not follow a new entry at once.
 - The Linux downloads (the program, `.deb` and `.rpm`) start on Ubuntu 24.04 and other
   systems with glibc 2.39 or newer. They were built on Ubuntu 26.04 and needed glibc 2.43,
   at least since 1.0.196.
