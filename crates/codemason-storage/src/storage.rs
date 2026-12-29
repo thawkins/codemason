@@ -2064,6 +2064,10 @@ fn delete_session_rows(tx: &Connection, ids: &[String]) -> Result<()> {
              WHERE session_id IN (SELECT value FROM json_each(?1)))",
         params![ids],
     )?;
+    tx.execute(
+        "DELETE FROM settings WHERE key IN (SELECT ?2 || value FROM json_each(?1))",
+        params![ids, loops::ANSWERED_KEY],
+    )?;
     for table in [
         "message_fts_keys",
         "messages",

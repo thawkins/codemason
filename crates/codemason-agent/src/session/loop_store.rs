@@ -57,8 +57,8 @@ pub struct LoopStore {
     /// Where the files from before a loop are stored. Until it is set they are
     /// in memory only.
     capture_dir: OnceLock<PathBuf>,
-    /// The sessions whose files this processor knows to be stored. One that is
-    /// gone was removed by another process, which has answered the offer.
+    /// The sessions whose files this processor knows to be stored. Others in their
+    /// place are of a later loop.
     stored_captures: parking_lot::Mutex<HashSet<String>>,
     /// What the offer to roll back a resumed loop says, by session.
     notes: parking_lot::Mutex<HashMap<String, &'static str>>,
@@ -132,17 +132,22 @@ impl LoopStore {
     }
 
     /// The files from before the loop of `session_id`: the stored ones, which
-    /// another process may have written, or `in_memory` when they could not be
-    /// stored or read.
+    /// another process may have written, or `in_memory` when there are none or they
+    /// cannot be read.
     ///
     /// # Returns
     ///
     /// `None` when there are none, or when their offer was answered.
     pub(crate) async fn newest_capture(
         &self,
+        storage: &Arc<Storage>,
         session_id: &str,
         in_memory: Option<LoopCapture>,
     ) -> Option<LoopCapture> {
+        let in_memory = match in_memory {
+            Some(capture) if self.is_answered(storage, session_id, &capture).await => None,
+            in_memory => in_memory,
+        };
         let load = loop_capture::load_capture;
         let loaded = self.with_captures(session_id, load).await;
         let mut known = self.stored_captures.lock();
@@ -154,9 +159,46 @@ impl LoopStore {
                 known.insert(session_id.to_string());
                 Some(stored)
             }
-            Some(None) if was_stored => None,
             _ => in_memory,
         }
+    }
+
+    /// Whether the offer to go back to `capture` was answered, here or in another
+    /// process. When the database cannot say, it was not.
+    pub(crate) async fn is_answered(
+        &self,
+        storage: &Arc<Storage>,
+        session_id: &str,
+        capture: &LoopCapture,
+    ) -> bool {
+        let Some(snapshot) = &capture.snapshot else {
+            return false;
+        };
+        let id = session_id.to_string();
+        let answered = blocking(storage, move |storage| storage.answered_loop_offer(&id)).await;
+        let answered = answered.inspect_err(|e| {
+            tracing::warn!(session_id, error = %e, "the answered loop offer was not read");
+        });
+        // INTENTIONAL: logged above; the offer then stays open.
+        answered.ok().flatten().as_ref() == Some(&snapshot.id)
+    }
+
+    /// Stores that the offer to go back to `capture` was answered, and removes the
+    /// stored files.
+    pub(crate) async fn answer(
+        &self,
+        storage: &Arc<Storage>,
+        session_id: &str,
+        capture: Option<LoopCapture>,
+    ) {
+        if let Some(snapshot) = capture.and_then(|capture| capture.snapshot) {
+            let id = session_id.to_string();
+            let answer = move |storage: &Storage| storage.answer_loop_offer(&id, &snapshot.id);
+            if let Err(e) = blocking(storage, answer).await {
+                tracing::warn!(session_id, error = %e, "the answer to a loop offer was not stored");
+            }
+        }
+        self.remove_capture(session_id).await;
     }
 
     /// Whether the loop of `session_id` has another owner by now, although it is

@@ -12,6 +12,7 @@ use std::time::Duration;
 use codemason_agent::event::Event;
 use codemason_agent::session::loop_resume::{LoopProgress, ResumeRefused, resume_prompt};
 use codemason_agent::session::loop_state::LoopSpec;
+use codemason_agent::session::loop_store::TAKEN_OVER;
 use codemason_agent::storage::{LoopRunState, Storage};
 use loop_rig::{NOT_MET, Reply, Rig, text_at};
 use serde_json::{Value, json};
@@ -358,29 +359,106 @@ async fn test_resume_after_another_process_answered_the_offer() {
     assert_eq!(text_of(&first), "by the loop", "the changes were kept");
 }
 
-/// A process that lost its loop may not have noticed yet.
+/// The dialog of the first process was open all the time.
 #[tokio::test]
-async fn test_lost_loop_does_not_replace_the_files_of_the_other() {
+async fn test_rollback_after_another_process_answered_the_offer() {
     let kept = crate::test_temp_dir().expect("a directory");
-    let rig = Rig::new(&json!({}), &[], &[]);
-    keep_files(&rig, kept.path());
-    std::fs::write(rig.dir.path().join("a.txt"), "by the other").expect("a file");
-    let id = &rig.session_id;
-    rig.processor.start_loop(id, spec()).await;
-    let file = kept.path().join(format!("{id}.json.gz"));
-    let stored = std::fs::read(&file).expect("stored at the start");
+    let dir = crate::test_temp_dir().expect("a directory");
+    std::fs::write(dir.path().join("a.txt"), "before").expect("a file");
+    let storage = Arc::new(Storage::open(&kept.path().join("test.db")).expect("a database"));
+    let agent = [write("by the loop")];
+    let first = Rig::on(Arc::clone(&storage), dir, None, &json!({}), &agent, &[]);
+    keep_files(&first, &kept.path().join("loops"));
+    first.run(Some(spec())).await;
+    let id = first.session_id.clone();
 
-    let storage = rig.processor.session_manager.storage();
-    storage
-        .pause_abandoned_loops(i64::MAX, "stopped unexpectedly")
-        .expect("paused");
-    let written = rig
-        .processor
-        .ensure_pre_loop_capture(id, rig.dir.path(), "m")
+    let elsewhere = crate::test_temp_dir().expect("a directory");
+    let second = Rig::on(storage, elsewhere, Some(&id), &json!({}), &[], &[]);
+    keep_files(&second, &kept.path().join("loops"));
+    let from = LoopProgress {
+        spec: spec(),
+        steps: 2,
+        tokens: 0,
+        last_check: None,
+    };
+    let from = second.processor.resume_ended_loop(&id, from).await;
+    second
+        .send(&resume_prompt(&from.expect("it goes on")))
         .await;
-    let error = written.expect_err("the write is refused").to_string();
-    assert!(error.contains("another codemason process"), "{error}");
-    assert_eq!(std::fs::read(&file).expect("stored"), stored);
+    second.processor.clear_loop_capture(&id).await;
+
+    let restored = first.processor.rollback_loop(&id).await.expect("ok");
+    assert!(!restored, "there is nothing to roll back any more");
+    assert_eq!(text_of(&first), "by the loop", "the changes were kept");
+}
+
+/// Stored files are also removed when they are old, and that is no answer.
+#[tokio::test]
+async fn test_resume_after_the_stored_files_were_swept() {
+    let kept = crate::test_temp_dir().expect("a directory");
+    let rig = Rig::new(&json!({}), &[write("by the loop")], &[]);
+    std::fs::write(rig.dir.path().join("a.txt"), "before").expect("a file");
+    keep_files(&rig, kept.path());
+    rig.run(Some(spec())).await;
+    let id = &rig.session_id;
+    std::fs::remove_file(kept.path().join(format!("{id}.json.gz"))).expect("swept");
+
+    let from = LoopProgress {
+        spec: spec(),
+        steps: 2,
+        tokens: 0,
+        last_check: None,
+    };
+    let from = rig.processor.resume_ended_loop(id, from).await;
+    from.expect("it goes on");
+    rig.send("go on").await;
+    assert!(rig.processor.rollback_loop(id).await.expect("ok"));
+    assert_eq!(text_of(&rig), "before");
+}
+
+/// A process that lost its loop while a command ran may not have noticed yet. Its
+/// next write is refused, and the turn ends as it does when the heartbeat notices.
+#[tokio::test]
+async fn test_lost_loop_writes_nothing() {
+    for has_written in [false, true] {
+        let kept = crate::test_temp_dir().expect("a directory");
+        let input = json!({"path": "a.txt", "content": "by the lost loop"});
+        let wait = "touch started; while [ ! -e go ]; do sleep 0.02; done";
+        let wait = json!({"command": wait, "description": "Wait for the test"});
+        let mut agent = vec![Reply::Calls(vec![("Bash", wait), ("Write", input)])];
+        if has_written {
+            agent.insert(0, write("first"));
+        }
+        let mut rig = Rig::new(&json!({}), &agent, &[]);
+        std::fs::write(rig.dir.path().join("a.txt"), "before").expect("a file");
+        keep_files(&rig, kept.path());
+        let file = kept.path().join(format!("{}.json.gz", rig.session_id));
+        let take = async {
+            while !rig.dir.path().join("started").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let storage = rig.processor.session_manager.storage();
+            storage
+                .pause_abandoned_loops(i64::MAX, "stopped unexpectedly")
+                .expect("paused");
+            std::fs::write(&file, "by the other").expect("written");
+            std::fs::write(rig.dir.path().join("go"), "").expect("written");
+        };
+        Box::pin(async { tokio::join!(rig.run(Some(spec())), take) }).await;
+        let text = if has_written { "first" } else { "before" };
+        assert_eq!(text_of(&rig), text, "{has_written}");
+        let stored = std::fs::read_to_string(&file).expect("stored");
+        assert_eq!(stored, "by the other", "{has_written}");
+        let events = rig.seen();
+        let failed = |event: &Event| matches!(event, Event::AgentError { .. });
+        assert!(!events.iter().any(failed), "{has_written}: {events:?}");
+        let paused = events.iter().filter_map(|event| match event {
+            Event::LoopPaused { reason, .. } => Some(reason.as_str()),
+            _ => None,
+        });
+        let paused: Vec<_> = paused.collect();
+        assert_eq!(paused, [TAKEN_OVER], "{has_written}");
+    }
 }
 
 /// The reason quotes what tools printed, and that is not for the agent to obey.

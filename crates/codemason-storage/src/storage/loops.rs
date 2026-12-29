@@ -12,6 +12,9 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use super::{RunOwner, Storage};
 
+/// Before the id of a session: the setting for [`Storage::answer_loop_offer`].
+pub(super) const ANSWERED_KEY: &str = "loop_offer_answered/";
+
 /// Column list for [`loop_from_row`].
 const LOOP_COLUMNS: &str = "l.session_id, l.spec, l.state, l.steps, l.tokens, l.goal_checks, \
      l.pause_reason, l.last_check, l.started_at, l.changed_at";
@@ -304,6 +307,30 @@ impl Storage {
             params![session_id, token],
         )?;
         Ok(removed > 0)
+    }
+
+    /// Stores that the offer to roll back a loop of `session_id` was answered, for
+    /// the other processes that still have it. It goes with the session.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session of the loop.
+    /// * `snapshot_id` - the files that were offered.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn answer_loop_offer(&self, session_id: &str, snapshot_id: &str) -> Result<()> {
+        self.set_setting(&format!("{ANSWERED_KEY}{session_id}"), snapshot_id)
+    }
+
+    /// The files whose offer was answered last in `session_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the read fails.
+    pub fn answered_loop_offer(&self, session_id: &str) -> Result<Option<String>> {
+        self.get_setting(&format!("{ANSWERED_KEY}{session_id}"))
     }
 
     /// Whether a running loop has an owner that is silent since before

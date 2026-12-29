@@ -340,6 +340,22 @@ async fn test_resume_that_is_refused_leaves_no_trace() {
     assert_eq!(failed, 0, "no turn has run");
 }
 
+/// Another error at that moment says nothing of the loop.
+#[tokio::test]
+async fn test_resume_is_not_undone_by_another_error() {
+    let (mut app, _) = make_scripted_app();
+    let id = view_id(&app);
+    store_paused(&app, &id, "a goal");
+    app.resume_loop(&id);
+    app.handle_event(Event::AgentError {
+        session_id: id,
+        error: "update: no network".to_string(),
+    })
+    .await;
+    let text = transcript(&app);
+    assert!(text.contains("[loop resumed]"), "{text}");
+}
+
 /// The count of steps that the loop goes on from, which is in its first event.
 async fn resumed_at(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> u64 {
     let wait = async {

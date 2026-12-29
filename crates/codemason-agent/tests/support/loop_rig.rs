@@ -49,6 +49,8 @@ pub enum Reply {
     Call(&'static str, Value),
     /// A text, once the test calls [`Rig::release`].
     Held(&'static str),
+    /// Calls of these tools with these inputs, in one step.
+    Calls(Vec<(&'static str, Value)>),
 }
 
 /// What the provider answers, and what it was asked.
@@ -134,10 +136,32 @@ impl LlmClient for ScriptedClient {
                     },
                 ]
             };
+            let calls = |calls: Vec<(&'static str, Value)>| {
+                let mut events = Vec::new();
+                for (index, (name, input)) in calls.into_iter().enumerate() {
+                    let id = format!("call-{index}");
+                    events.extend([
+                        StreamEvent::ToolCallStart {
+                            id: id.clone(),
+                            name: name.to_string(),
+                        },
+                        StreamEvent::ToolCallDelta {
+                            id: id.clone(),
+                            args_json: input.to_string(),
+                        },
+                        StreamEvent::ToolCallEnd { id },
+                    ]);
+                }
+                events.push(StreamEvent::Finish {
+                    reason: LlmFinishReason::ToolUse,
+                });
+                events
+            };
             events.extend(match reply {
                 Reply::Text(reply) => text(reply, LlmFinishReason::Stop),
                 Reply::CutOff => text("I have", LlmFinishReason::Length),
                 Reply::Held(reply) => text(reply, LlmFinishReason::Stop),
+                Reply::Calls(each) => calls(each),
                 Reply::Tool => call("think", r#"{"thought":"a deep thought"}"#.to_string()),
                 Reply::Call(name, input) => call(name, input.to_string()),
             });

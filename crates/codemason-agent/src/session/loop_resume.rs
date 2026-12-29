@@ -278,7 +278,11 @@ impl SessionProcessor {
         let captures = self.active_loop_captures.read().await;
         let in_memory = captures.get(session_id).cloned();
         drop(captures);
-        let found = self.loop_store.newest_capture(session_id, in_memory).await;
+        let storage = self.session_manager.storage();
+        let found = self
+            .loop_store
+            .newest_capture(storage, session_id, in_memory)
+            .await;
         let note = match &found {
             Some(capture) if capture.snapshot.is_some() => Some(NOTE_WHILE_PAUSED),
             // It has changed nothing yet, so there is nothing to tell.

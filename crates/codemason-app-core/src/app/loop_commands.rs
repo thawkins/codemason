@@ -5,7 +5,7 @@
 //! for the ones that are not over, and the session map for the ended ones.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_agent::agent::AgentInfo;
 use codemason_agent::event::Event;
@@ -62,6 +62,8 @@ pub(crate) struct PendingResume {
     message_id: Option<String>,
     /// The offer to roll back that it withdrew.
     rollback: Option<RollbackOfferState>,
+    /// Raised when the loop does not go on.
+    refused: Arc<AtomicBool>,
 }
 
 /// How the loop of a turn begins.
@@ -220,7 +222,7 @@ impl App {
         self.note_loop_start(session_id, &progress);
         let shown = format!("[loop resumed] {}", progress.spec.goal);
         let agent = self.loop_dispatch_agent(&progress.spec);
-        self.run_loop_turn(session_id, agent, shown, start);
+        let refused = self.run_loop_turn(session_id, agent, shown, start);
         let message_id = self
             .session
             .messages
@@ -229,6 +231,7 @@ impl App {
         self.session.pending_resume = Some(PendingResume {
             message_id,
             rollback,
+            refused,
         });
     }
 
@@ -237,15 +240,17 @@ impl App {
     ///
     /// # Returns
     ///
-    /// Whether a loop was being resumed.
+    /// Whether a resume was refused.
     pub(super) fn undo_refused_resume(&mut self) -> bool {
-        let Some(pending) = self.session.pending_resume.take() else {
+        let is_refused = |pending: &mut PendingResume| pending.refused.load(Ordering::Relaxed);
+        let Some(pending) = self.session.pending_resume.take_if(is_refused) else {
             return false;
         };
         let shown = pending.message_id;
         self.session
             .messages
             .retain(|message| Some(&message.id) != shown.as_ref());
+        self.reset_message_cache();
         self.session.pending_rollback = pending.rollback;
         if let Some(id) = self.session.session_id.clone() {
             self.forget_loop_start(&id);
@@ -306,13 +311,17 @@ impl App {
     /// * `agent` - what drives the loop.
     /// * `shown` - the message as the transcript shows it.
     /// * `start` - how the loop begins.
+    ///
+    /// # Returns
+    ///
+    /// A flag that is raised when it is refused, before the error is published.
     pub(super) fn run_loop_turn(
         &mut self,
         session_id: &str,
         agent: AgentInfo,
         shown: String,
         start: LoopStart,
-    ) {
+    ) -> Arc<AtomicBool> {
         let short = crate::app::helpers::truncate_to_char_boundary(&shown, 120).to_string();
         self.push_log_no_agent(LogLevel::Info, format!("loop started: {short}"));
         self.session
@@ -328,6 +337,8 @@ impl App {
         let processor = Arc::clone(&self.session_processor);
         let flag = Arc::new(AtomicBool::new(false));
         self.session.cancel_flag = Some(Arc::clone(&flag));
+        let was_refused = Arc::new(AtomicBool::new(false));
+        let refusal = Arc::clone(&was_refused);
         tokio::spawn(async move {
             let message = match start {
                 LoopStart::New(spec) => {
@@ -349,6 +360,7 @@ impl App {
                 Err(refused) => {
                     // The session is free again once this lets go of the turn.
                     drop(flag);
+                    refusal.store(true, Ordering::Relaxed);
                     processor.event_bus.publish(Event::AgentError {
                         session_id: id,
                         error: refused.to_string(),
@@ -363,6 +375,7 @@ impl App {
                 tracing::error!(error = %e, "Failed to process loop goal message");
             }
         });
+        was_refused
     }
 
     /// Writes what is known of the loop of session `id` to the transcript.
@@ -386,7 +399,7 @@ impl App {
     pub(super) fn on_loop_paused(&mut self, reason: &str, iterations: u64) {
         let count = crate::app::helpers::plural(iterations, "iteration");
         let next = if reason == TAKEN_OVER {
-            "It can go on there."
+            "`/loop status` says whether it runs there."
         } else {
             "Go on with `/loop resume`, or end it with `/loop stop`."
         };

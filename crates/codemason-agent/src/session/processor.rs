@@ -1436,9 +1436,10 @@ impl SessionProcessor {
     /// resurrect it. A no-op without a capture. Those of other sessions stay.
     pub async fn clear_loop_capture(&self, session_id: &str) {
         let state = loop_state_guard().await;
-        self.active_loop_captures.write().await.remove(session_id);
+        let capture = self.active_loop_captures.write().await.remove(session_id);
         drop(state);
-        self.loop_store.remove_capture(session_id).await;
+        let storage = self.session_manager.storage();
+        self.loop_store.answer(storage, session_id, capture).await;
     }
 
     /// Remove the active loop tracker for `session_id`, if any.
@@ -1452,12 +1453,12 @@ impl SessionProcessor {
         self.active_loop_interrupts.write().remove(session_id);
         // T-012: an explicit clear discards the pre-loop capture as well -
         // there is no pending rollback offer to honour.
-        self.active_loop_captures.write().await.remove(session_id);
+        let capture = self.active_loop_captures.write().await.remove(session_id);
         drop(state);
-        self.loop_store.remove_capture(session_id).await;
+        let storage = self.session_manager.storage();
+        self.loop_store.answer(storage, session_id, capture).await;
         if self.loop_store.has(session_id) {
             self.loop_store.forget(session_id);
-            let storage = self.session_manager.storage();
             self.loop_store.end(storage, session_id).await;
         }
     }
@@ -1616,12 +1617,6 @@ impl SessionProcessor {
         if capture.snapshot.is_some() {
             return Ok(()); // Already captured before an earlier write action.
         }
-        // The files of the other process must not be replaced, nor its work be
-        // written over: it can take up to a heartbeat until this one stops.
-        let storage = self.session_manager.storage();
-        if self.loop_store.is_lost(storage, session_id).await {
-            anyhow::bail!("{}", self.loop_store.why_lost());
-        }
         let snapshot = crate::session::loop_capture::capture_pre_loop_snapshot(
             session_id,
             message_id,
@@ -1650,7 +1645,8 @@ impl SessionProcessor {
     /// T-013) and drop the capture.
     ///
     /// Returns `true` when a capture existed and was restored; `false` when
-    /// no capture is pending (nothing was written, or rollback already ran).
+    /// no capture is pending (nothing was written, rollback already ran, or the
+    /// offer was answered in another process).
     ///
     /// The capture is removed only *after* the restore has fully completed:
     /// the TUI's spawned rollback task deposits its outcome into the
@@ -1675,6 +1671,15 @@ impl SessionProcessor {
         else {
             return Ok(false);
         };
+        let storage = self.session_manager.storage();
+        if self
+            .loop_store
+            .is_answered(storage, session_id, &capture)
+            .await
+        {
+            self.active_loop_captures.write().await.remove(session_id);
+            return Ok(false);
+        }
         if let Err(e) = crate::session::loop_capture::rollback_to_capture(capture).await {
             tracing::warn!(
                 session_id = %session_id,
@@ -1683,8 +1688,8 @@ impl SessionProcessor {
             );
             return Err(e);
         }
-        self.loop_store.remove_capture(session_id).await;
-        self.active_loop_captures.write().await.remove(session_id);
+        let capture = self.active_loop_captures.write().await.remove(session_id);
+        self.loop_store.answer(storage, session_id, capture).await;
         tracing::info!(
             session_id = %session_id,
             "workspace rolled back to the pre-loop snapshot (FR-020)"
@@ -8016,6 +8021,36 @@ mod tool_phase {
                                 "pre-turn workspace snapshot failed; /undo will not restore files"
                             );
                         }
+                    }
+                    // The work of the process that has the loop now must not be
+                    // written over, nor its stored files be replaced below. It
+                    // can take up to a heartbeat until this one notices. The call
+                    // is answered, and the next safe point ends the turn.
+                    if loop_tracker.is_some()
+                        && crate::session::loop_state::LOOP_WRITE_TOOLS.contains(&tc.name.as_str())
+                        && self.loop_store.is_lost(&storage_clone, session_id).await
+                    {
+                        self.request_loop_interrupt(session_id);
+                        let synthetic = ToolDispatchPipeline::synthesised(
+                            &tc,
+                            self.loop_store.why_lost(),
+                            0,
+                            &self.event_bus,
+                            session_id,
+                        );
+                        if parallel_tool_calls {
+                            futures.push(Err(Box::new((
+                                Ok(synthetic),
+                                None,
+                                None,
+                                dispatch_order,
+                            ))));
+                            continue;
+                        }
+                        if handle_tool_execution_result(Ok(synthetic)) {
+                            break;
+                        }
+                        continue;
                     }
                     // T-012 (FR-018): capture the workspace BEFORE the first
                     // write action executes. The check is cheap when already
