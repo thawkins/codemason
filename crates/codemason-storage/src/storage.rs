@@ -3246,6 +3246,15 @@ impl Storage {
             AutofixOnBind::Keep => false,
             AutofixOnBind::OnIfFirst => first_bind,
             AutofixOnBind::On => true,
+            AutofixOnBind::OffIfNew => {
+                if !keep_history {
+                    tx.execute(
+                        "UPDATE session_requests SET autofix = 0 WHERE session_id = ?1",
+                        params![request.session_id],
+                    )?;
+                }
+                false
+            }
         };
         if enable {
             // What `set_session_autofix(.., true)` writes.
@@ -3747,7 +3756,10 @@ impl Storage {
     /// sub-agent belongs to the session the user sees.
     ///
     /// A session that had no binding before gets Auto-fix turned on when
-    /// `autofix_default` is set (`vcs.autofix.default_on`, FR-16).
+    /// `autofix_default` is set (`vcs.autofix.default_on`, FR-16). When it is
+    /// not, a request the session was not bound to yet starts with Auto-fix
+    /// off, also when Auto-fix was on for the session's previous request; binding
+    /// the same request again keeps its setting.
     ///
     /// # Returns
     ///
@@ -3764,7 +3776,7 @@ impl Storage {
         let autofix = if autofix_default {
             AutofixOnBind::OnIfFirst
         } else {
-            AutofixOnBind::Keep
+            AutofixOnBind::OffIfNew
         };
         self.bind_root(request, autofix)
     }
@@ -4123,6 +4135,58 @@ impl Storage {
             .query_map([], session_request_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Open GitHub bindings with Auto-fix off whose session is not archived:
+    /// the watcher does not fix them, but an automatic review does not depend on
+    /// Auto-fix (spec `prreview` FR-012).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn review_only_list(&self) -> Result<Vec<SessionRequest>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT r.session_id, r.forge, r.host, r.repo, r.number, r.title, r.web_url, \
+             r.head_branch, r.state FROM session_requests r \
+             JOIN sessions s ON s.id = r.session_id \
+             WHERE r.autofix = 0 AND r.state = 'open' AND r.forge = 'github' \
+               AND s.archived_at IS NULL \
+             ORDER BY r.session_id",
+        )?;
+        let rows = stmt
+            .query_map([], session_request_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Records that `binding`'s request, whose Auto-fix is off, is no longer
+    /// open, so [`Storage::review_only_list`] stops listing it. Nothing is
+    /// written when the session was rebound or Auto-fix was turned on meanwhile.
+    ///
+    /// # Arguments
+    ///
+    /// * `binding` - the binding as it was listed.
+    /// * `state` - the state the forge reported.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn record_review_only_state(&self, binding: &SessionRequest, state: &str) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "UPDATE session_requests SET state = ?2 WHERE session_id = ?1 AND repo = ?3 \
+             AND number = ?4 AND forge = ?5 AND host = ?6 AND autofix = 0",
+            params![
+                binding.session_id,
+                state,
+                binding.repo,
+                i64::try_from(binding.number).unwrap_or(i64::MAX),
+                binding.forge,
+                binding.host
+            ],
+        )?;
+        Ok(())
     }
 
     /// Every binding with its Auto-fix state and whether its session is
@@ -10205,6 +10269,9 @@ enum AutofixOnBind {
     OnIfFirst,
     /// Turn it on (and clear a pause) whatever it was.
     On,
+    /// Turn it off when the request is not the one already bound
+    /// (`vcs.autofix.default_on = false`).
+    OffIfNew,
 }
 /// The pull request (GitHub) or merge request (GitLab) a session is bound
 /// to (spec SESSIONMENU FR-14).

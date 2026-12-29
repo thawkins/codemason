@@ -250,3 +250,32 @@ fn test_request_binding_rebind_keeps_autofix_off() {
         "a session bound again keeps the user's Auto-fix setting"
     );
 }
+
+#[test]
+fn test_request_binding_default_off_applies_to_every_created_request() {
+    // `vcs.autofix.default_on = false` covers each request a session creates,
+    // not only its first, and never stops the user turning Auto-fix on by hand.
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage.create_session("s", "/nonexistent").expect("s");
+    let mut off = codemason_config::Config::default();
+    off.vcs.autofix.default_on = Some(false);
+    let mut vcs_ctx = ctx("s", Some(Arc::clone(&storage)));
+    vcs_ctx.config = Some(Arc::new(off));
+    let enabled = || {
+        storage
+            .session_autofix("s")
+            .expect("read")
+            .expect("bound")
+            .enabled
+    };
+
+    let first = || created(7, "https://github.com/acme/app/pull/7");
+    bind_created(&vcs_ctx, first());
+    assert!(!enabled(), "the first request starts with Auto-fix off");
+    assert!(storage.set_session_autofix("s", true).expect("on"));
+    assert!(enabled(), "Auto-fix can be turned on by hand");
+    bind_created(&vcs_ctx, first());
+    assert!(enabled(), "binding the same request keeps the user's on");
+    bind_created(&vcs_ctx, created(8, "https://github.com/acme/app/pull/8"));
+    assert!(!enabled(), "the next created request starts off again");
+}

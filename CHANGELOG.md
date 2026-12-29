@@ -16,8 +16,15 @@
 - The manual for workflows, `docs/howtos/WORKFLOWS.md`, has a fifth example, in which the
   agent drafts a workflow and changes it, and a section about `Dry run`, both with pictures.
 
+- The `Reviews` setup dialog has an `Enable Autofix for PRs` checkbox, on by default and
+  saved as `vcs.autofix.default_on`. Cleared, each pull request a session creates starts
+  with Auto-fix off, also through `autofix_add` and `Wrap it`, which used to turn it on
+  always, and also when the session's previous request had it on. `/autofix on` still works.
+
 ### Changed
 
+- Auto-Review no longer depends on Auto-fix: an open pull request bound to a session is
+  reviewed once also when its Auto-fix is off. `Merge it` does not wait for that review.
 - A message with several text parts goes to OpenAI-compatible servers as one string, no
   longer as a list of parts, which some of them refuse.
 - The database keeps at most 64 KB of each text in a tool result: the start and the end,
