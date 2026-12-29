@@ -1134,13 +1134,17 @@ impl SessionProcessor {
             );
             return;
         }
-        let mut manager = crate::team::TeamManager::new(
+        // An error means that the team was replaced since it was loaded.
+        let Ok(mut manager) = crate::team::TeamManager::try_new(
             tc.team_name.clone(),
             store.config.lead_session_id.clone(),
             store.dir.clone(),
             Arc::clone(agent_manager.processor()),
             self.event_bus.clone(),
-        );
+            crate::team::manager::AdoptTeam::Refuse,
+        ) else {
+            return;
+        };
         manager.active_model = Some(model.clone());
         let manager = manager.into_arc();
         // `bind` refuses a live manager for the same team, so one another

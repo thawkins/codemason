@@ -18,7 +18,9 @@ use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::SessionManager;
 use codemason_agent::storage::Storage;
 use codemason_agent::task::{AgentManager, TaskStatus};
-use codemason_agent::team::{TeamManager, TeamStore};
+use codemason_agent::team::{
+    Mailbox, MailboxMessage, MemberStatus, MessageType, TeamManager, TeamMember, TeamStore,
+};
 use codemason_agent::tool::create_default_registry;
 use codemason_agent::tool::lazy_load::EpochReason;
 use codemason_agent::workflow::steps::PromptMode;
@@ -860,6 +862,170 @@ fn a_team_of_that_name_in_another_folder_is_not_its_team() {
                 let bound = w.processor.team_managers.get("review").unwrap();
                 assert_eq!(bound.lead_session_id, other.id, "it is left alone");
             }
+        }
+    });
+}
+
+/// A manager that `lead` has for the team in `dir`.
+fn manager_of(w: &World, lead: &str, dir: &Path) -> Arc<TeamManager> {
+    TeamManager::into_arc(TeamManager::new(
+        "review",
+        lead,
+        dir.to_path_buf(),
+        Arc::clone(&w.processor),
+        Arc::clone(&w.processor.event_bus),
+    ))
+}
+
+/// The model that the scripted provider answers for.
+fn scripted_model() -> codemason_agent::agent::ModelRef {
+    codemason_agent::agent::ModelRef {
+        provider_id: "ollama".into(),
+        model_id: "qwen3:latest".into(),
+    }
+}
+
+/// The session of a job's run that has ended, to lead a team.
+async fn lead_of_job(w: &World, folder: &Path) -> String {
+    let handle = start_job(w, folder, &one_step(Worker::Command, "true")).await;
+    let run = handle.run_id.clone();
+    handle.wait().await;
+    w.run(&run).run_session_id
+}
+
+#[test]
+fn a_team_that_is_created_again_has_a_runtime_of_its_own() {
+    let allow = rules(&[rule("team:manage", "allow")]);
+    let _user = User::new(&allow);
+    block_on(async {
+        let cleanup = json!({ "team_name": "review" });
+        let create = json!({ "blueprint": "none", "name": "review", "context": "it" });
+        let spawn = json!({
+            "team_name": "review",
+            "teammate_name": "al",
+            "agent_type": "general",
+            "prompt": "go",
+        });
+        let w = process(
+            &allow,
+            vec![
+                call("team_cleanup", &cleanup),
+                ScriptedReply::TextOnly("done"),
+                call("team_create", &create),
+                call("team_spawn", &spawn),
+                ScriptedReply::TextOnly("done"),
+            ],
+        );
+        refuse_prompts(&w);
+        let job = job_folder(&json!({}));
+        let sessions = &w.processor.session_manager;
+        let chat = sessions.create_session(job.path().to_path_buf()).unwrap();
+        let first = TeamStore::create("review", &chat.id, job.path(), true).unwrap();
+        let manager = manager_of(&w, &chat.id, &first.dir);
+        assert!(w.processor.team_managers.bind(manager).is_ok());
+
+        let turn = async |session: &str, agent: &str| {
+            let agents = codemason_agent::agent::builtin_agents();
+            let agent = agents.iter().find(|known| known.name == agent).unwrap();
+            let mut agent = codemason_agent::agent::AgentInfo::clone(agent);
+            agent.model = Some(scripted_model());
+            let turn = w
+                .processor
+                .process_message(session, "go", &agent, Arc::default());
+            turn.await.unwrap();
+        };
+        turn(&chat.id, "general").await;
+        assert!(!first.dir.exists(), "the chat has ended its team");
+
+        let lead = lead_of_job(&w, job.path()).await;
+        turn(&lead, "team-leader").await;
+        let second = TeamStore::load(&first.dir).unwrap();
+        assert_eq!(second.config.lead_session_id, lead);
+        let member = second.config.member_by_name("al").expect("a teammate");
+        let session = member.session_id.as_deref().expect("its session");
+        let session = sessions.get_session(session).unwrap().unwrap();
+        assert_eq!(session.parent_id.as_deref(), Some(lead.as_str()));
+    });
+}
+
+#[test]
+fn the_old_runtime_of_a_team_adds_nobody_to_the_new_one() {
+    let _user = User::new(&json!({}));
+    block_on(async {
+        let w = process(&json!({}), Vec::new());
+        let job = job_folder(&json!({}));
+        let sessions = &w.processor.session_manager;
+        let chat = sessions.create_session(job.path().to_path_buf()).unwrap();
+        let first = TeamStore::create("review", &chat.id, job.path(), true).unwrap();
+        let old = manager_of(&w, &chat.id, &first.dir);
+        std::fs::remove_dir_all(&first.dir).unwrap();
+        let lead = lead_of_job(&w, job.path()).await;
+        TeamStore::create("review", &lead, job.path(), true).unwrap();
+
+        let model = scripted_model();
+        let spawned = old
+            .spawn_teammate_internal("al", "general", "go", Some(&model), None, job.path())
+            .await;
+        let error = spawned.unwrap_err().to_string();
+        assert!(error.contains("another session"), "{error}");
+        let team = TeamStore::load(&first.dir).unwrap();
+        assert!(team.config.members.is_empty());
+    });
+}
+
+#[test]
+fn an_old_teammate_does_no_work_of_the_new_team() {
+    let _user = User::new(&json!({}));
+    block_on(async {
+        // The team is replaced while the teammate waits, or during its turn.
+        for in_turn in [false, true] {
+            let wait = "touch marker; while test ! -e go; do sleep 0.1; done";
+            let mut replies = vec![ScriptedReply::TextOnly("done")];
+            if in_turn {
+                replies.insert(0, call("bash", &json!({ "command": wait })));
+            }
+            let w = process(&json!({}), replies);
+            let job = job_folder(&json!({}));
+            let sessions = &w.processor.session_manager;
+            let chat = sessions.create_session(job.path().to_path_buf()).unwrap();
+            let first = TeamStore::create("review", &chat.id, job.path(), true).unwrap();
+            let dir = first.dir.clone();
+            let old = manager_of(&w, &chat.id, &dir);
+            let model = scripted_model();
+            let id = old
+                .spawn_teammate_internal("al", "general", "go", Some(&model), None, job.path())
+                .await
+                .unwrap();
+            let status = || {
+                let team = TeamStore::load(&dir).unwrap();
+                team.config.member_by_id(&id).unwrap().status
+            };
+            if in_turn {
+                let started = || job.path().join("marker").exists();
+                eventually("its turn runs", started).await;
+            } else {
+                eventually("the teammate waits", || status() == MemberStatus::Idle).await;
+            }
+
+            std::fs::remove_dir_all(&dir).unwrap();
+            let mut second = TeamStore::create("review", "lead-of-job", job.path(), true).unwrap();
+            let mut member = TeamMember::new("al", &id, "general");
+            member.status = MemberStatus::Working;
+            member.session_id = Some("of-job".into());
+            second.add_member(member).unwrap();
+            let before = w.request_count();
+            if in_turn {
+                std::fs::write(job.path().join("go"), "").unwrap();
+            } else {
+                let mail = MailboxMessage::new("lead", &id, MessageType::Message, "work")
+                    .with_sender_session("lead-of-job");
+                Mailbox::open(&dir, &id).unwrap().push(mail).unwrap();
+            }
+            eventually("it ends", || !old.has_live_agent_loop(&id)).await;
+            if !in_turn {
+                assert_eq!(w.request_count(), before);
+            }
+            assert_eq!(status(), MemberStatus::Working, "{in_turn}");
         }
     });
 }

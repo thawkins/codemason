@@ -1344,13 +1344,17 @@ impl App {
             .as_deref()
             .and_then(codemason_agent::agent::ModelRef::split_slash);
 
-        let mut manager = TeamManager::new(
+        // An error means that the team was replaced since its config was read.
+        let Ok(mut manager) = TeamManager::try_new(
             team_name.to_string(),
             lead_session_id,
             team_dir,
             self.session_processor.clone(),
             self.event_bus.clone(),
-        );
+            codemason_agent::team::manager::AdoptTeam::Refuse,
+        ) else {
+            return;
+        };
         manager.active_model = active_model;
         // FR-008: the spawn loop records member status through the manager
         // itself, so it needs the `Arc` this manager lives in.

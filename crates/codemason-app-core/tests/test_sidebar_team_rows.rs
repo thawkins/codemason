@@ -437,6 +437,32 @@ async fn test_sidebar_team_rows_prompt_to_teammate() {
     );
 }
 
+/// The managers go by team name, and the one that is bound can be of another
+/// team with that name.
+#[tokio::test]
+async fn test_sidebar_team_rows_prompt_goes_to_no_other_team() {
+    let (_scratch, ws) = workspace();
+    let (mut app, primary) = app_with_primary(&ws);
+    let own = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1"]);
+    let (_other_scratch, other_ws) = workspace();
+    let other = add_leader(&mut app, &other_ws, &primary, "alpha", &["rev-1"]);
+    let manager = bind_manager(&app, "alpha", &other);
+    let rows = fresh_rows(&mut app);
+    let open = |app: &mut App, row: usize| {
+        click_row(app, row, false);
+        app.session.session_id.as_deref() == Some(own.teammates[0].as_str())
+    };
+    let opened = (0..rows.len())
+        .any(|row| matches!(rows[row], SidebarRow::Teammate { .. }) && open(&mut app, row));
+    assert!(opened, "rows: {rows:?}");
+
+    submit(&mut app, "go").await;
+
+    let next = manager.next_teammate_turn("tm-001", &mut HashSet::new());
+    assert!(matches!(next, TeammateNextTurn::Wait), "{next:?}");
+    assert_eq!(app.session.input, "go", "the prompt is kept");
+}
+
 #[tokio::test]
 async fn test_sidebar_team_rows_prompt_to_exited_teammate_errors() {
     let (_scratch, ws) = workspace();

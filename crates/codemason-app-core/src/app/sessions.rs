@@ -71,6 +71,8 @@ enum TeamAgent {
     },
     /// A teammate of `team_name`.
     Teammate {
+        /// The session that leads the teammate's team.
+        lead: String,
         /// The teammate's team.
         team_name: String,
         /// The teammate's agent id within the team.
@@ -351,6 +353,7 @@ impl App {
                 .iter()
                 .find(|mate| mate.session_id.as_deref() == Some(session_id))
                 .map(|mate| TeamAgent::Teammate {
+                    lead: leader.session_id.clone(),
                     team_name: leader.team_name.clone(),
                     agent_id: mate.agent_id.clone(),
                     name: mate.name.clone(),
@@ -390,11 +393,18 @@ impl App {
         };
         match agent {
             TeamAgent::Teammate {
+                lead,
                 team_name,
                 agent_id,
                 name,
             } => {
-                let sent = match self.session_processor.team_managers.get(&team_name) {
+                // The manager bound for the name can be of another team, which
+                // has a member with this agent id too.
+                let managers = &self.session_processor.team_managers;
+                let manager = managers
+                    .get(&team_name)
+                    .filter(|manager| manager.lead_session_id == lead);
+                let sent = match manager {
                     Some(manager) => manager.send_user_turn(&agent_id, text),
                     None => Err(anyhow::anyhow!(
                         "team {team_name} is not running here; teammate {name} cannot be reached"
