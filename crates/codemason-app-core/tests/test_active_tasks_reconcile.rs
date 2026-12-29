@@ -238,6 +238,7 @@ async fn test_poll_end_to_end_with_registry_backed_manager() {
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
+        loop_store: Default::default(),
     });
 
     let manager = Arc::new(codemason_agent::task::AgentManager::new(

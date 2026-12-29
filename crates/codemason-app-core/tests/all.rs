@@ -351,6 +351,8 @@ mod test_late_results;
 mod test_layout_extra;
 #[path = "test_log_filter.rs"]
 mod test_log_filter;
+#[path = "test_loop_commands.rs"]
+mod test_loop_commands;
 #[path = "test_loop_dialog.rs"]
 mod test_loop_dialog;
 #[path = "test_markdown.rs"]
@@ -906,6 +908,8 @@ mod test_session_map;
 mod test_session_map_events;
 #[path = "test_session_map_jump.rs"]
 mod test_session_map_jump;
+#[path = "test_session_map_loops.rs"]
+mod test_session_map_loops;
 #[path = "test_session_map_waits.rs"]
 mod test_session_map_waits;
 #[path = "test_session_map_workflows.rs"]

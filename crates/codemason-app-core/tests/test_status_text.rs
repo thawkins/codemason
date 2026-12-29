@@ -416,9 +416,6 @@ fn test_status_text_sessions_and_help() {
     assert_eq!(BLUEPRINTS_LIST, "blueprints: list");
     assert_eq!(TEMPLATE_HELP, "template: help");
     assert_eq!(TEMPLATE_LISTED, "template: listed");
-    assert_eq!(GOAL_CLEARED, "goal: cleared");
-    assert_eq!(GOAL_NONE, "goal: none");
-    assert_eq!(GOAL_TEST_NONE, "goal: test (none)");
     assert_eq!(RESUME_HELP, "resume: help");
     assert_eq!(
         NOTHING_TO_RESUME,
@@ -468,8 +465,6 @@ fn test_status_text_builders_of_the_info_commands() {
     );
     assert_eq!(blueprint_not_found("a"), "Blueprint 'a' not found");
     assert_eq!(template_not_found("a"), "template: 'a' not found");
-    assert_eq!(goal_set("a b"), "goal: set 'a b'");
-    assert_eq!(goal_unknown("a"), "goal: unknown 'a'");
     assert_eq!(spawn_unknown_agent("a"), "spawn: unknown agent 'a'");
 }
 

@@ -366,7 +366,7 @@ impl Provider for ScriptedProvider {
 
 /// App wired to a scripted provider so `process_message` never touches the
 /// network; the captured-request handle counts real conversation requests.
-fn make_scripted_app() -> (App, Arc<Mutex<Vec<ChatRequest>>>) {
+pub fn make_scripted_app() -> (App, Arc<Mutex<Vec<ChatRequest>>>) {
     let captured = Arc::new(Mutex::new(Vec::new()));
     let event_bus = Arc::new(EventBus::default());
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
@@ -405,7 +405,16 @@ fn make_scripted_app() -> (App, Arc<Mutex<Vec<ChatRequest>>>) {
         cached_tool_names: parking_lot::RwLock::new(None),
         cached_tool_definition_bytes: parking_lot::RwLock::new(None),
         llm_client_cache: parking_lot::RwLock::new(std::collections::HashMap::new()),
-        cached_config: parking_lot::Mutex::new(None),
+        // These loops end on the agent's word: the goal check has its own tests in
+        // `test_loop_goal_check.rs` of the agent crate.
+        cached_config: parking_lot::Mutex::new(Some(CachedConfig {
+            config: Arc::new(
+                serde_json::from_str(r#"{"loop":{"judge":false}}"#).expect("valid config JSON"),
+            ),
+            file_mtimes: Vec::new(),
+            env_overrides_present: false,
+            load_error: None,
+        })),
         team_context_cache: std::sync::Arc::new(parking_lot::RwLock::new(
             std::collections::HashMap::new(),
         )),
@@ -429,6 +438,7 @@ fn make_scripted_app() -> (App, Arc<Mutex<Vec<ChatRequest>>>) {
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
         pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
+        loop_store: Default::default(),
     });
     let agent_info = codemason_agent::agent::resolve_agent("general", &Default::default())
         .expect("resolve agent");
@@ -552,11 +562,20 @@ async fn test_confirm_spec_fields_reach_the_processor() -> Result<()> {
     // The loop-termination event proves the loop engaged and stopped on the
     // scripted no-tool-call response (stop condition 1, FR-010).
     let mut terminated = 0;
-    while let Ok(event) = rx.try_recv() {
-        if matches!(event, Event::LoopTerminated { status, .. } if status == "completed") {
-            terminated += 1;
+    // The loop ends after its request, so its end is waited for; the end of the
+    // turn comes last.
+    let turn = async {
+        while let Ok(event) = rx.recv().await {
+            match event {
+                Event::LoopTerminated { status, .. } if status == "completed" => terminated += 1,
+                Event::MessageEnd { .. } => break,
+                _ => {}
+            }
         }
-    }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), turn)
+        .await
+        .expect("the turn ends");
     assert_eq!(terminated, 1, "loop completed exactly once");
     let _ = chosen_agent; // agent preset recorded in the spec (checked below via tracker map)
     Ok(())
@@ -711,7 +730,8 @@ async fn test_slash_loop_one_shot_starts_with_documented_defaults() -> Result<()
     // Deterministic budgets: preload the processor's config cache with the
     // documented loop defaults so `start_loop` resolves against this entry.
     let config: CodemasonConfig =
-        serde_json::from_str(r#"{"loop":{"max_steps":25}}"#).expect("valid config JSON");
+        serde_json::from_str(r#"{"loop":{"max_steps":25,"judge":false}}"#)
+            .expect("valid config JSON");
     *app.session_processor.cached_config.lock() = Some(CachedConfig {
         config: std::sync::Arc::new(config),
         file_mtimes: Vec::new(),
@@ -1023,4 +1043,29 @@ async fn test_slash_loop_invalid_flag_value_does_not_start() -> Result<()> {
         "no loop may start with an invalid flag value"
     );
     Ok(())
+}
+
+/// Closing the app pauses the loop in view and those in the background.
+#[tokio::test]
+async fn test_quit_pauses_running_loops() {
+    let (mut app, _captured) = make_scripted_app();
+    let sessions = &app.session_processor.session_manager;
+    let cwd = app.cwd_path.clone();
+    let background = sessions.create_session(cwd).expect("a session").id;
+    let view = app.session.session_id.clone().expect("a session");
+    for id in [&view, &background] {
+        let spec = codemason_agent::session::loop_state::LoopSpec::new("general", "a goal");
+        app.session_processor.start_loop(id, spec).await;
+    }
+    app.save_on_quit();
+    let loops = app.storage.saved_loops().expect("loops");
+    let mut reasons: Vec<_> = loops
+        .into_iter()
+        .map(|run| (run.session_id, run.pause_reason.unwrap_or_default()))
+        .collect();
+    reasons.sort();
+    let closed = "codemason was closed".to_string();
+    let mut expected = [(view, closed.clone()), (background, closed)];
+    expected.sort();
+    assert_eq!(reasons, expected);
 }

@@ -3,8 +3,8 @@
 //!
 //! The map only asks. The frontend goes there once the map is drawn
 //! ([`App::take_reveal_request`], [`App::take_run_reveal_request`]), as it alone knows
-//! which window shows what. Nothing here answers, approves, resumes or acknowledges
-//! anything.
+//! which window shows what. Nothing here answers, approves or acknowledges anything; only
+//! [`App::request_loop_resume`] asks for more than to be shown something.
 //!
 //! Dependencies: the parent module for the map's state, and the App's open sessions.
 
@@ -67,7 +67,7 @@ impl App {
         let reveal = &mut self.session_map.reveal;
         match reveal.take_if(|it| matches!(it, Reveal::Session(_)))? {
             Reveal::Session(id) => Some(id),
-            Reveal::WorkflowRun(_) => None,
+            Reveal::Loop(_) | Reveal::WorkflowRun(_) => None,
         }
     }
 
@@ -80,7 +80,30 @@ impl App {
         let reveal = &mut self.session_map.reveal;
         match reveal.take_if(|it| matches!(it, Reveal::WorkflowRun(_)))? {
             Reveal::WorkflowRun(id) => Some(id),
-            Reveal::Session(_) => None,
+            Reveal::Loop(_) | Reveal::Session(_) => None,
+        }
+    }
+
+    /// Asks the frontend to show session `session_id` and then to go on with its loop,
+    /// which is for [`Self::resume_shown_loop`]. The last one asked for counts.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the full id of the session, open or stored.
+    pub fn request_loop_resume(&mut self, session_id: &str) {
+        self.session_map.reveal = Some(Reveal::Loop(session_id.to_string()));
+    }
+
+    /// Takes the session that was asked for with [`Self::request_loop_resume`].
+    ///
+    /// # Returns
+    ///
+    /// Its full id, once.
+    pub fn take_loop_resume_request(&mut self) -> Option<String> {
+        let reveal = &mut self.session_map.reveal;
+        match reveal.take_if(|it| matches!(it, Reveal::Loop(_)))? {
+            Reveal::Loop(id) => Some(id),
+            Reveal::Session(_) | Reveal::WorkflowRun(_) => None,
         }
     }
 
@@ -137,6 +160,7 @@ impl App {
             Waiting::Session { .. }
             | Waiting::SpecRun { .. }
             | Waiting::LoopEnd { .. }
+            | Waiting::LoopPaused { .. }
             | Waiting::Request { .. } => {
                 let session = self.answering_session(wait.session_id());
                 self.request_reveal(&session);

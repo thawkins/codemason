@@ -139,6 +139,8 @@ fn a_loop(goal: &str, steps: u32, end: Option<LoopEnd>) -> MapLoop {
         steps,
         tokens: Some(1_200_000),
         end,
+        paused: None,
+        last_check: None,
     }
 }
 
@@ -486,6 +488,31 @@ async fn session_map_details() {
         );
         keep(&path);
     }
+}
+
+/// A loop that waits to go on, and one that was stopped.
+#[tokio::test]
+async fn session_map_paused_loop() {
+    let mut paused = session("s1", "Fix the tests", "fix/tests", Work::LoopPaused, 12);
+    let mut run = a_loop("all tests pass", 41, None);
+    run.paused = Some("codemason was closed".to_string());
+    run.last_check = Some("3 tests still fail".to_string());
+    paused.loop_run = Some(run);
+    let mut stopped = session("s2", "Shrink the images", "docs/images", Work::LoopEnded, 3);
+    let end = LoopEnd {
+        status: "interrupted".to_string(),
+        verification: None,
+        reason: Some("stopped by you".to_string()),
+    };
+    stopped.loop_run = Some(a_loop("Every image is below 200 KB", 18, Some(end)));
+    let sessions = vec![paused, stopped];
+    let map = Snapshot {
+        projects: vec![project("app", "github.com/acme/app", sessions, Vec::new())],
+        counts: Counts::default(),
+        waiting: Vec::new(),
+    };
+    let size = vec2(900.0, 560.0);
+    shot("session-map-paused-loop", Theme::Dark, app_with(map), size);
 }
 
 #[tokio::test]

@@ -15,6 +15,10 @@
 //! an aggregate diffstat that the processor publishes as
 //! [`Event::LoopChangeSummary`](codemason_types::event::Event::LoopChangeSummary).
 //!
+//! The files from before a loop are also on disk, one file per session, so that
+//! a loop that is resumed after a restart can still be rolled back
+//! ([`save_capture`]).
+//!
 //! Dependencies: `codemason-storage` (snapshot capture/restore), `walkdir`
 //! (workspace walk), `similar` (diffstat), `tokio` (async git probe).
 //! **Rollback flow** - after termination `Event::LoopChangeSummary` renders
@@ -23,9 +27,15 @@
 //! [`rollback_to_capture`].
 
 use anyhow::{Context, Result};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use codemason_storage::snapshot::{Snapshot, restore_snapshot, take_snapshot};
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::hash::BuildHasher;
+use std::io::{BufReader, BufWriter, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 use walkdir::WalkDir;
 
 /// Maximum number of workspace files captured or re-walked for the summary.
@@ -35,6 +45,11 @@ const MAX_WORKSPACE_FILES: usize = 4096;
 const MAX_CAPTURED_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// Git probe timeout: a wedged git hook must not stall loop start.
 const GIT_PROBE_TIMEOUT_SECS: u64 = 10;
+/// What the name of a stored capture ends with, after the id of its session.
+const CAPTURE_SUFFIX: &str = ".json.gz";
+/// How long a stored capture without a loop is left alone: the offer to roll
+/// back can still be open, also in another process.
+const CAPTURE_KEPT: Duration = Duration::from_hours(24);
 
 /// Directories never captured or diffed (build outputs, VCS internals,
 /// session artefacts, dependency caches).
@@ -51,7 +66,7 @@ const SKIP_DIRS: &[&str] = &[
 ];
 
 /// The recorded git state of a workspace captured at loop start (FR-018).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitState {
     /// Current branch name (e.g. `main`).
     pub branch: String,
@@ -118,7 +133,7 @@ pub fn workspace_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Read a file for capture, skipping oversized or unreadable entries.
-fn read_for_capture(path: &Path) -> Option<Vec<u8>> {
+pub(super) fn read_for_capture(path: &Path) -> Option<Vec<u8>> {
     let metadata = std::fs::metadata(path).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_CAPTURED_FILE_BYTES {
         return None;
@@ -327,7 +342,7 @@ pub fn compute_change_summary(capture: &LoopCapture, dir: &Path) -> ChangeSummar
 }
 
 /// Render `path` relative to `dir` when possible, else its lossy display.
-fn relative_path(dir: &Path, path: &Path) -> String {
+pub(super) fn relative_path(dir: &Path, path: &Path) -> String {
     match path.strip_prefix(dir) {
         // Join with `/` so the file list reads the same on every platform;
         // `display()` would give `src\sub\deep.rs` on Windows.
@@ -381,6 +396,179 @@ pub async fn rollback_to_capture(capture: LoopCapture) -> Result<()> {
         .context("pre-loop restore task panicked")??;
     }
     Ok(())
+}
+
+/// A [`LoopCapture`] as it is stored.
+#[derive(Serialize, Deserialize)]
+struct StoredCapture {
+    git: Option<GitState>,
+    snapshot: Option<StoredSnapshot>,
+}
+
+/// A [`Snapshot`] as it is stored; the contents of the files are in base64.
+#[derive(Serialize, Deserialize)]
+struct StoredSnapshot {
+    id: String,
+    message_id: String,
+    created_at: chrono::DateTime<chrono::Utc>,
+    files: Vec<(PathBuf, String)>,
+}
+
+/// The file in `dir` for the capture of `session_id`.
+///
+/// # Errors
+///
+/// Returns an error for an id that is no plain file name.
+fn capture_file(dir: &Path, session_id: &str) -> Result<PathBuf> {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    anyhow::ensure!(
+        !session_id.is_empty() && session_id.chars().all(is_plain),
+        "not a session id: {session_id:?}"
+    );
+    Ok(dir.join(format!("{session_id}{CAPTURE_SUFFIX}")))
+}
+
+/// Store `capture` for `session_id` in `dir`, in place of an earlier one. Only
+/// the user can read the file: it holds the files of the project.
+///
+/// # Arguments
+///
+/// * `dir` - the directory of the captures, created when it is missing.
+/// * `session_id` - the session of the loop.
+/// * `capture` - what to store.
+///
+/// # Errors
+///
+/// Returns an error when it cannot be written; an earlier one is then still
+/// there.
+pub fn save_capture(dir: &Path, session_id: &str, capture: &LoopCapture) -> Result<()> {
+    let path = capture_file(dir, session_id)?;
+    let stored = StoredCapture {
+        git: capture.git.clone(),
+        snapshot: capture.snapshot.as_ref().map(|snapshot| StoredSnapshot {
+            id: snapshot.id.clone(),
+            message_id: snapshot.message_id.clone(),
+            created_at: snapshot.created_at,
+            files: snapshot
+                .files
+                .iter()
+                .map(|(path, bytes)| (path.clone(), BASE64.encode(bytes)))
+                .collect(),
+        }),
+    };
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    // A temporary file has owner-only rights from the start.
+    let mut file = tempfile::NamedTempFile::new_in(dir)
+        .with_context(|| format!("creating a file in {}", dir.display()))?;
+    let level = flate2::Compression::fast();
+    let mut writer = flate2::write::GzEncoder::new(BufWriter::new(&mut file), level);
+    serde_json::to_writer(&mut writer, &stored)?;
+    writer.finish()?.flush()?;
+    file.as_file().sync_all()?;
+    file.persist(&path)
+        .with_context(|| format!("writing {}", path.display()))?;
+    Ok(())
+}
+
+/// Read the capture that [`save_capture`] stored for `session_id` in `dir`.
+///
+/// # Returns
+///
+/// `None` when there is none.
+///
+/// # Errors
+///
+/// Returns an error when it cannot be read or is damaged.
+pub fn load_capture(dir: &Path, session_id: &str) -> Result<Option<LoopCapture>> {
+    let path = capture_file(dir, session_id)?;
+    let file = match std::fs::File::open(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("opening {}", path.display())),
+    };
+    let reader = BufReader::new(flate2::read::GzDecoder::new(BufReader::new(file)));
+    let stored: StoredCapture = serde_json::from_reader(reader)
+        .with_context(|| format!("{} is damaged", path.display()))?;
+    let snapshot = stored.snapshot.map(|stored| -> Result<Snapshot> {
+        let decode = |(path, text): (PathBuf, String)| Ok((path, BASE64.decode(text)?));
+        let files = stored.files.into_iter().map(decode);
+        Ok(Snapshot {
+            id: stored.id,
+            session_id: session_id.to_string(),
+            message_id: stored.message_id,
+            files: files.collect::<Result<_>>()?,
+            created_at: stored.created_at,
+        })
+    });
+    Ok(Some(LoopCapture {
+        snapshot: snapshot.transpose()?,
+        git: stored.git,
+    }))
+}
+
+/// Remove the stored capture of `session_id` from `dir`, if there is one.
+///
+/// # Errors
+///
+/// Returns an error when it is there and cannot be removed.
+pub fn remove_capture(dir: &Path, session_id: &str) -> Result<()> {
+    let path = capture_file(dir, session_id)?;
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("removing {}", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Remove the stored captures that no loop needs, and what a write that was cut
+/// off has left.
+///
+/// # Arguments
+///
+/// * `dir` - the directory of the captures.
+/// * `keep` - the sessions with a loop that is not over.
+/// * `now` - the time; younger files than a day stay.
+///
+/// # Returns
+///
+/// How many files were removed.
+///
+/// # Errors
+///
+/// Returns an error when `dir` cannot be read. A file that cannot be removed is
+/// logged and stays.
+pub fn sweep_captures<S: BuildHasher>(
+    dir: &Path,
+    keep: &HashSet<String, S>,
+    now: SystemTime,
+) -> Result<usize> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", dir.display())),
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_unneeded = name.strip_suffix(CAPTURE_SUFFIX).map_or_else(
+            || name.starts_with(".tmp"),
+            |session_id| !keep.contains(session_id),
+        );
+        let written = entry.metadata().and_then(|file| file.modified());
+        let is_old = written.is_ok_and(|written| {
+            now.duration_since(written)
+                .is_ok_and(|age| age > CAPTURE_KEPT)
+        });
+        if !(is_unneeded && is_old) {
+            continue;
+        }
+        match std::fs::remove_file(entry.path()) {
+            Ok(()) => removed += 1,
+            Err(e) => tracing::warn!(file = %name, error = %e, "old loop files not removed"),
+        }
+    }
+    Ok(removed)
 }
 
 #[cfg(test)]

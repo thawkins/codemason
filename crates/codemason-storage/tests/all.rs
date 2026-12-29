@@ -126,6 +126,8 @@ mod test_schema_version_fast_path;
 mod test_session_delete_fork;
 #[path = "test_session_grouping.rs"]
 mod test_session_grouping;
+#[path = "test_session_loops.rs"]
+mod test_session_loops;
 #[path = "test_session_notices.rs"]
 mod test_session_notices;
 #[path = "test_session_request_history.rs"]

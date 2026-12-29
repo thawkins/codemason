@@ -169,13 +169,25 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// `tests/test_schema_version_fast_path.rs` holds a version-31 database to the
 /// repair, and a version-30 one to both.
 ///
-/// Version 33 adds what a job that runs a workflow needs: the columns
+/// Version 33 adds `session_requests.autofix_default_off`, which tells Auto-fix
+/// turned off by `vcs.autofix.default_on = false` from the user's own
+/// `/autofix off`. A version-32 database takes the fast path and would never
+/// create it, and then no request could be bound.
+/// `tests/test_schema_version_fast_path.rs` holds a version-32 database to the
+/// repair.
+///
+/// Version 34 adds the `session_loops` table, the loops that are not over. A
+/// version-33 database takes the fast path and would never create it, and then no
+/// session could be deleted. `tests/test_session_loops.rs` holds a version-33
+/// database to the repair.
+///
+/// Version 35 adds what a job that runs a workflow needs: the columns
 /// `scheduled_jobs.workflow` and `workflow_inputs`, `scheduled_runs.workflow`,
 /// `workflow_run_id` and `announced`, `workflow_runs.from_job`, and an index on
-/// `workflow_runs.run_session_id`. A version-32 database takes the fast path and
+/// `workflow_runs.run_session_id`. A version-34 database takes the fast path and
 /// would never get them, and then no job could be read.
 /// `tests/test_scheduled_migration.rs` holds a version-32 database to the repair.
-pub const SCHEMA_VERSION: u32 = 33;
+pub const SCHEMA_VERSION: u32 = 35;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -822,9 +834,11 @@ macro_rules! lock_conn_read {
 }
 
 mod job_workflows;
+mod loops;
 #[path = "project_store.rs"]
 mod project_store;
 pub use job_workflows::{JobApproval, SettleRule, Settled, WaitingStep};
+pub use loops::{LoopCounts, LoopRunState, SavedLoop};
 mod scheduled;
 pub use scheduled::{ClaimOutcome, Hold, RunOwner, ScheduledTimer, TimerClaim};
 mod scheduled_jobs;
@@ -1428,6 +1442,9 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
         // What the last poll read from the forge (merge state, checks, open
         // threads), as JSON, for the Auto-fix panel's card.
         ("forge_status", "TEXT"),
+        // Auto-fix is off because `vcs.autofix.default_on` was `false` when the
+        // request was bound, not because the user turned it off.
+        ("autofix_default_off", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let has_col: bool = tx
             .prepare_cached(&format!(
@@ -1603,11 +1620,12 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
              PRIMARY KEY (session_id, kind)
          );",
     )?;
+    loops::create_loops_table(tx)?;
     Ok(())
 }
 
 /// Adds the columns of jobs that run a workflow, and the index of their runs
-/// (version 33).
+/// (version 35).
 fn add_workflow_job_columns(tx: &Connection) -> Result<()> {
     for (table, col, ty) in [
         ("scheduled_jobs", "workflow", "TEXT"),
@@ -2089,12 +2107,19 @@ fn delete_session_rows(tx: &Connection, ids: &[String]) -> Result<()> {
              WHERE session_id IN (SELECT value FROM json_each(?1)))",
         params![ids],
     )?;
+    for key in [loops::ANSWERED_KEY, loops::FILES_KEY] {
+        tx.execute(
+            "DELETE FROM settings WHERE key IN (SELECT ?2 || value FROM json_each(?1))",
+            params![ids, key],
+        )?;
+    }
     for table in [
         "message_fts_keys",
         "messages",
         "session_requests",
         "session_request_history",
         "session_run_ends",
+        "session_loops",
         "autofix_events",
         "run_cost_summaries",
         "background_tasks",
@@ -3288,13 +3313,36 @@ impl Storage {
         )?;
         let enable = match autofix {
             AutofixOnBind::Keep => false,
-            AutofixOnBind::OnIfFirst => first_bind,
+            AutofixOnBind::OnIfFirst => {
+                first_bind
+                    || (!keep_history
+                        && tx.query_row(
+                            "SELECT autofix_default_off FROM session_requests \
+                             WHERE session_id = ?1",
+                            params![request.session_id],
+                            |r| r.get::<_, bool>(0),
+                        )?)
+            }
             AutofixOnBind::On => true,
+            AutofixOnBind::OffIfNew => {
+                if !keep_history {
+                    // An `/autofix off` of the user's own is left unmarked, so it
+                    // stays in force when the setting is turned on again.
+                    tx.execute(
+                        "UPDATE session_requests SET autofix = 0, autofix_default_off = \
+                         CASE WHEN ?2 OR autofix = 1 THEN 1 ELSE autofix_default_off END \
+                         WHERE session_id = ?1",
+                        params![request.session_id, first_bind],
+                    )?;
+                }
+                false
+            }
         };
         if enable {
             // What `set_session_autofix(.., true)` writes.
             tx.execute(
-                "UPDATE session_requests SET autofix = 1, autofix_paused = 0, \
+                "UPDATE session_requests SET autofix = 1, autofix_default_off = 0, \
+                 autofix_paused = 0, \
                  autofix_resumed_at = ?2, autofix_wakeups = 0 WHERE session_id = ?1",
                 params![request.session_id, Utc::now().to_rfc3339()],
             )?;
@@ -3791,7 +3839,12 @@ impl Storage {
     /// sub-agent belongs to the session the user sees.
     ///
     /// A session that had no binding before gets Auto-fix turned on when
-    /// `autofix_default` is set (`vcs.autofix.default_on`, FR-16).
+    /// `autofix_default` is set (`vcs.autofix.default_on`, FR-16), and so does
+    /// one bound to another request whose Auto-fix only that setting had kept
+    /// off; the user's own `/autofix off` stays in force. When it is
+    /// not, a request the session was not bound to yet starts with Auto-fix
+    /// off, also when Auto-fix was on for the session's previous request; binding
+    /// the same request again keeps its setting.
     ///
     /// # Returns
     ///
@@ -3808,7 +3861,7 @@ impl Storage {
         let autofix = if autofix_default {
             AutofixOnBind::OnIfFirst
         } else {
-            AutofixOnBind::Keep
+            AutofixOnBind::OffIfNew
         };
         self.bind_root(request, autofix)
     }
@@ -4019,7 +4072,8 @@ impl Storage {
     pub fn set_session_autofix(&self, session_id: &str, enabled: bool) -> Result<bool> {
         let conn = lock_conn!(self)?;
         let changed = conn.execute(
-            "UPDATE session_requests SET autofix = ?2, autofix_paused = 0, \
+            "UPDATE session_requests SET autofix = ?2, autofix_default_off = 0, \
+             autofix_paused = 0, \
              autofix_resumed_at = CASE WHEN ?2 = 1 THEN ?3 ELSE autofix_resumed_at END, \
              autofix_wakeups = CASE WHEN ?2 = 1 THEN 0 ELSE autofix_wakeups END \
              WHERE session_id = ?1",
@@ -4047,7 +4101,8 @@ impl Storage {
         let conn = lock_conn!(self)?;
         let changed = if on {
             conn.execute(
-                "UPDATE session_requests SET automerge = 1, autofix = 1, autofix_paused = 0, \
+                "UPDATE session_requests SET automerge = 1, autofix = 1, \
+                 autofix_default_off = 0, autofix_paused = 0, \
                  autofix_resumed_at = CASE WHEN autofix = 1 AND autofix_paused = 0 \
                      THEN autofix_resumed_at ELSE ?2 END, \
                  autofix_wakeups = CASE WHEN autofix = 1 AND autofix_paused = 0 \
@@ -4167,6 +4222,58 @@ impl Storage {
             .query_map([], session_request_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Open GitHub bindings with Auto-fix off whose session is not archived:
+    /// the watcher does not fix them, but an automatic review does not depend on
+    /// Auto-fix (spec `prreview` FR-012).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn review_only_list(&self) -> Result<Vec<SessionRequest>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT r.session_id, r.forge, r.host, r.repo, r.number, r.title, r.web_url, \
+             r.head_branch, r.state FROM session_requests r \
+             JOIN sessions s ON s.id = r.session_id \
+             WHERE r.autofix = 0 AND r.state = 'open' AND r.forge = 'github' \
+               AND s.archived_at IS NULL \
+             ORDER BY r.session_id",
+        )?;
+        let rows = stmt
+            .query_map([], session_request_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Records that `binding`'s request, whose Auto-fix is off, is no longer
+    /// open, so [`Storage::review_only_list`] stops listing it. Nothing is
+    /// written when the session was rebound or Auto-fix was turned on meanwhile.
+    ///
+    /// # Arguments
+    ///
+    /// * `binding` - the binding as it was listed.
+    /// * `state` - the state the forge reported.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn record_review_only_state(&self, binding: &SessionRequest, state: &str) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "UPDATE session_requests SET state = ?2 WHERE session_id = ?1 AND repo = ?3 \
+             AND number = ?4 AND forge = ?5 AND host = ?6 AND autofix = 0",
+            params![
+                binding.session_id,
+                state,
+                binding.repo,
+                i64::try_from(binding.number).unwrap_or(i64::MAX),
+                binding.forge,
+                binding.host
+            ],
+        )?;
+        Ok(())
     }
 
     /// Every binding with its Auto-fix state and whether its session is
@@ -10244,11 +10351,15 @@ fn rekey_sidebar_sections(
 enum AutofixOnBind {
     /// Leave it as it is.
     Keep,
-    /// Turn it on when the session had no binding before
+    /// Turn it on when the session had no binding before, or when the request is
+    /// another one and only the setting had kept Auto-fix off
     /// (`vcs.autofix.default_on`, FR-16).
     OnIfFirst,
     /// Turn it on (and clear a pause) whatever it was.
     On,
+    /// Turn it off when the request is not the one already bound
+    /// (`vcs.autofix.default_on = false`).
+    OffIfNew,
 }
 /// The pull request (GitHub) or merge request (GitLab) a session is bound
 /// to (spec SESSIONMENU FR-14).

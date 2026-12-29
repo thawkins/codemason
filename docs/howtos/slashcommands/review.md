@@ -24,8 +24,8 @@ by `--config`), never in a project's `.codemason/codemason.json`: a cloned
 repository cannot turn reviews on or choose the provider that receives its
 code.
 
-With the feature on, the Auto-fix watcher also reviews each watched GitHub pull
-request once, by itself, the first time it sees it. See *Automatic reviews*
+With the feature on, the Auto-fix watcher also reviews each GitHub pull request
+bound to a session once, by itself, the first time it sees it. See *Automatic reviews*
 below.
 
 In the desktop GUI, the **Agent > Run** group's **Review it** asks for
@@ -37,7 +37,9 @@ review; a typed `/review` request while reviews are off still answers with the
 sets the same `vcs.review` settings: the reviewing provider/model
 (**Choose model...** opens the provider and model pickers without touching the
 session's own model; **Use main model** clears the choice) and the
-**Auto-Review** switch.
+**Auto-Review** switch. Its **Enable Autofix for PRs** checkbox
+(`vcs.autofix.default_on`) only decides whether new pull requests start with
+Auto-fix on; it does not affect reviews.
 
 ## Syntax
 
@@ -127,9 +129,9 @@ UI thread.
 ## Automatic reviews
 
 With `vcs.review.enabled` true, the Auto-fix watcher starts one review of a
-watched GitHub pull request that is open, comes from a branch of the same
+GitHub pull request bound to a session, with Auto-fix on or off, that is open, comes from a branch of the same
 repository and has no recorded review. It runs at most one review at a time, so
-turning the feature on reviews the already-watched pull requests one after
+turning the feature on reviews the already-bound pull requests one after
 another.
 
 - A pull request from a fork is reviewed only when you ask with `/review`,

@@ -133,6 +133,7 @@ impl Rig {
     /// Runs one turn of a loop, and returns the status and the reason of its end.
     async fn looped(&mut self, verify: Option<&str>) -> (String, Option<String>) {
         let mut spec = LoopSpec::new("general", "make it work");
+        spec.judge = Some(false);
         spec.verify_cmd = verify.map(String::from);
         self.processor.start_loop(&self.session, spec).await;
         self.turn().await;

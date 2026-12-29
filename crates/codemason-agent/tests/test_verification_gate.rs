@@ -176,7 +176,11 @@ fn make_processor(
     let session_manager = Arc::new(SessionManager::new(storage, event_bus.clone()));
     // `specified_default_agent` is private, so the loop config is injected
     // through its serde representation instead of struct-update syntax.
-    let loop_json = serde_json::to_string(&LoopConfig::default()).expect("serialisable");
+    let loop_json = serde_json::to_string(&LoopConfig {
+        judge: false,
+        ..LoopConfig::default()
+    })
+    .expect("serialisable");
     let config: CodemasonConfig =
         serde_json::from_str(&format!(r#"{{"loop":{loop_json}}}"#)).expect("valid config JSON");
     let processor = processor_fixture::processor(

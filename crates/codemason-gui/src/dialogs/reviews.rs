@@ -1,8 +1,12 @@
-//! The `Agent > Setup > Reviews` dialog: the provider/model reviews run on and
-//! the Auto-Review switch (spec `prreview` FR-001, FR-008, FR-012, FR-019).
+//! The `Agent > Setup > Reviews` dialog: whether new pull requests start with
+//! Auto-fix on, the provider/model reviews run on and the Auto-Review switch
+//! (spec `prreview` FR-001, FR-008, FR-012, FR-019).
 //!
-//! One Material card holds both settings:
+//! One Material card holds the settings:
 //!
+//! - an **Enable Autofix for PRs** checkbox (`vcs.autofix.default_on`, on by
+//!   default): whether a pull request a session creates starts with Auto-fix on.
+//!   It changes neither reviews nor what `/autofix on` does;
 //! - the **Review model** the dialog's picker chose, shown as `provider/model`
 //!   or "Same as main model (`<main model>`)" when left undefined (FR-019), with
 //!   a **Choose model...** button that opens the provider setup flow's provider
@@ -57,6 +61,13 @@ pub const CANCEL: &str = "Cancel";
 
 /// The accessible name (and hover text) of the dialog's close ("X") button.
 pub const CLOSE: &str = "Close";
+
+/// The label of the checkbox that turns Auto-fix on for new pull requests.
+pub const AUTOFIX: &str = "Enable Autofix for PRs";
+
+/// The supporting line under the Auto-fix checkbox: what the switch does.
+pub const AUTOFIX_SUPPORT: &str = "Turn Auto-fix on for each pull request a session creates. \
+     /autofix on and off still work for each session";
 
 /// The accessible label of the review-model section.
 pub const MODEL_LABEL: &str = "Review model";
@@ -146,6 +157,7 @@ pub fn open_for_app(ctx: &egui::Context, app: &App) {
         Err(reason) => {
             let empty = ReviewSettings {
                 enabled: false,
+                autofix_default: true,
                 model: None,
                 models: Vec::new(),
                 main_model: None,
@@ -247,6 +259,12 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) -> bool {
             card_frame(CardKind::Outlined, palette).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.add_enabled_ui(*editable, |ui| {
+                    if checkbox_row(ui, palette, draft.autofix_default, AUTOFIX, AUTOFIX_SUPPORT)
+                        .clicked()
+                    {
+                        draft.autofix_default = !draft.autofix_default;
+                    }
+                    ui.add_space(space::MD);
                     ui.label(
                         egui::RichText::new(MODEL_LABEL)
                             .size(text_size::BODY)

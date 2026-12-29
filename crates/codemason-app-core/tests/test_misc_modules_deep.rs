@@ -1664,6 +1664,8 @@ async fn loop_change_summary_previews_the_affected_files() {
         files_deleted: 0,
         diffstat: "+120 -3 lines across 12 files".to_string(),
         files,
+        note: None,
+        changed_while_paused: Vec::new(),
     })
     .await;
     let summary = app
@@ -1696,6 +1698,8 @@ async fn loop_change_summary_without_extra_files_omits_the_more_suffix() {
         files_deleted: 0,
         diffstat: "+1 -0 lines across 1 file".to_string(),
         files: vec!["src/only.rs".to_string()],
+        note: None,
+        changed_while_paused: Vec::new(),
     })
     .await;
     let summary = app

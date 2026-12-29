@@ -49,6 +49,8 @@ autonomously toward it:
   decides whether the goal is actually achieved. This is the strongest stop
   condition: a text-only "I'm done" response does not count until the command
   exits 0.
+- **Goal check** -- without a verification command, a separate model call reads
+  what the agent did and decides whether the goal is met (Section 7.1).
 - **Tool set** (optional) -- restricts which tools the loop may use.
 - **Read-only constraints** (optional) -- glob patterns for paths the loop must
   not write.
@@ -69,6 +71,7 @@ loop remains interruptible and observable like any other turn.
 | State + enforcement | `crates/codemason-agent/src/session/loop_state.rs` | `LoopSpec`, `LoopTracker`, `StopCondition`, `LOOP_WRITE_TOOLS`, `LOOP_ALWAYS_ALLOWED_TOOLS`, the `deny_reason` predicate |
 | Runtime wiring | `crates/codemason-agent/src/session/processor.rs` | `SessionProcessor::start_loop`, `terminate_loop_inner`, `request_loop_interrupt`, `ensure_pre_loop_capture`, `rollback_loop`, `clear_loop`, `clear_loop_captures` |
 | Verification | `crates/codemason-agent/src/session/verification.rs` | `run_verification_command`, `VerificationOutcome`, `verification_failure_observation` |
+| Goal check | `crates/codemason-agent/src/goal/mod.rs` | `goal_evidence`, `GoalChecker`, `GoalVerdict` |
 | Capture / rollback | `crates/codemason-agent/src/session/loop_capture.rs` | Pre-loop snapshot, git state, change summary, `compute_change_summary` |
 | Prompt injection | `crates/codemason-agent/src/session/prompt_builders.rs` | `build_goal_loop_section` renders the `## Goal Loop` block into the turn system prompt |
 | One-shot parsing | `crates/codemason-app-core/src/app/slash.rs` | `handle_loop_command` (`/loop <agent> <goal...>`) |
@@ -105,7 +108,7 @@ One-shot defaults (documented in the handler doc comment):
 - Cost limit: the `loop.cost_limit` value from `codemason.json` (default: none).
 - Checkpoints: **on**.
 - No verification command, no scope, no read-only constraints, no tool-set
-  restriction.
+  restriction. The goal check decides when the goal is met.
 
 Three one-shot flags override the run's budgets (any position, `--flag value`
 or `--flag=value`; `--cost_limit` and `--cost-limit` are both accepted):
@@ -226,7 +229,8 @@ Guidelines:
 
 1. **State the end condition, not the journey.** The loop decides its own steps.
 2. **Prefer a machine-checkable verify command.** Its exit status is what ends
-   the loop; without one, the first tool-free answer ends it.
+   the loop; without one, the goal check of a model does, which costs a call and
+   can be wrong.
 3. **Bound the blast radius.** Use `scope` to keep work inside a directory
    subtree and `read-only` to forbid writes to specific paths.
 4. **Give a budget.** Unbounded loops burn tokens; set `max steps` (dialog or
@@ -237,8 +241,8 @@ Guidelines:
 ## 6. The LoopSpec fields
 
 `LoopSpec` (`loop_state.rs`) is the serialisable specification. `agent` and
-`goal` are required. `verify_cmd`, `scope`, `read_only`, `tool_set`, and
-`checkpoint_timeout_secs` are omitted from JSON when unset; `max_steps` and
+`goal` are required. `verify_cmd`, `scope`, `read_only`, `tool_set`,
+`checkpoint_timeout_secs` and `judge` are omitted from JSON when unset; `max_steps` and
 `cost_limit` serialise as `null` when unset (both may also be omitted on
 input); `checkpoints` is always present (bool) and must be supplied when
 deserialising a spec.
@@ -247,7 +251,7 @@ deserialising a spec.
 |---|---|---|---|
 | `agent` | `String` | `"general"` | Agent preset driving the loop |
 | `goal` | `String` | (empty) | The success state; required to start |
-| `verify_cmd` | `Option<String>` | `None` | Verification command gating achievement; `None` means a no-tool-call response completes the loop directly |
+| `verify_cmd` | `Option<String>` | `None` | Verification command gating achievement; `None` leaves it to the goal check, or with `judge` off to the first no-tool-call response |
 | `scope` | `Vec<String>` | empty | Scope-boundary globs; empty means the working directory: file tools may not touch, and bash may not write, a path outside it |
 | `read_only` | `Vec<String>` | (empty) | Read-only globs; writes to matching paths are denied and become observations |
 | `tool_set` | `Vec<String>` | (empty) | Restricted tool surface; empty means all tools |
@@ -255,6 +259,7 @@ deserialising a spec.
 | `cost_limit` | `Option<u64>` | `None` | Token-cost gate (accumulated input + output); `None` resolves to the config value, which defaults to no gate |
 | `checkpoints` | `bool` | `true` | Force destructive-action checkpoints even when an allow rule would auto-approve |
 | `checkpoint_timeout_secs` | `Option<u32>` | `None` | Per-run checkpoint-prompt timeout override (seconds); `None` resolves to the `loop.checkpoint_timeout_secs` config default (120). Set by the one-shot `--timeout` flag. |
+| `judge` | `Option<bool>` | `None` | Whether the goal check runs when there is no `verify_cmd`; `None` resolves to the `loop.judge` config value (on) |
 
 Enforcement predicates on the spec:
 
@@ -274,7 +279,9 @@ the tracker becomes stopped, after which no further stage may run.
 
 | Condition | Trigger | Published status |
 |---|---|---|
-| Goal achieved | Model responds without tool calls (plain goal loop) | `completed` |
+| Goal achieved | Model responds without tool calls, and the goal check finds the goal met | `completed` (with what the check said) |
+| Goal achieved, check off | Model responds without tool calls, and `loop.judge` is `false` | `completed` |
+| Goal not met | The goal check found the goal not met `max_goal_checks` times, or gave no usable answer twice in a row | none: the loop pauses, with the reason (Section 7.2) |
 | Verification passed | Verify command exits 0 | `completed` (with the verification summary attached) |
 | Step budget reached | `max_steps` iterations consumed | `budget_exhausted` |
 | Token budget reached | accumulated input + output tokens >= `cost_limit` | `budget_exhausted` |
@@ -282,10 +289,33 @@ the tracker becomes stopped, after which no further stage may run.
 | Unrecoverable error | Provider/client failure during turn setup or the LLM stream | `error` |
 | Reply cut off | The model's last reply was cut off (its length, a full context window, a content filter) and no verify command passed | `error` (with the cause) |
 | Consecutive recoverable failures exceeded | more than 3 (retry allowance) consecutive recoverable failures | `error` |
-| User interrupt | `Esc` during a loop run | `interrupted` |
+| User interrupt | `Esc` or `/loop stop` during a loop run | `interrupted` |
 
 Note the naming: the success variant is called `GoalAchieved` internally, but
 the published status string is `completed` -- there is no `goal_achieved` status.
+
+### 7.1 The goal check
+
+An agent that says it is done can be wrong. So when a loop has no verification
+command and the agent answers without a tool call, one more model call judges:
+
+1. It gets the goal and up to 32 KB of what the agent did in this run: its texts,
+   and the names, inputs and the end of the outputs of its tools. It does not run
+   anything itself.
+2. It answers met or not met, with a reason. Missing proof means not met.
+3. Met: the loop ends as `completed`, and the reason is shown.
+4. Not met: the agent gets the reason and goes on, and a notice says
+   `Goal not met (check 1 of 10): <reason> Continuing.`
+5. After `loop.max_goal_checks` of these the loop pauses. An answer
+   that cannot be read, an error or no answer within 120 seconds is tried once more,
+   and then pauses the loop too.
+
+The tokens of the check count for `cost_limit` and are in the cost summary of the turn, at
+the price of the model that was asked. Of a check without an answer, those count that the
+provider had reported by then. `Esc` ends the loop also while the
+check runs. An answer of the agent that was cut off is not checked; it ends the loop
+with `error`. The check uses the model of the session unless `loop.judge_model` names
+another one; the provider of that model then gets the evidence.
 
 The GUI renders a status-aware banner from
 `loop_termination_banner(status, iterations)`:
@@ -305,6 +335,37 @@ When present, the message window also appends `Verification: {outcome}` and
 The `Session map` tab shows a loop while it runs. When it ends, a card says how, and
 stays, also after a restart, until you press `Acknowledged` or start a new loop in the
 session.
+
+### 7.2 Pausing and resuming
+
+A loop is stored in the database from its start and after each step, so it outlives the
+app. It pauses, instead of ending, in these cases:
+
+| What happens | Reason on its card |
+|---|---|
+| `/loop pause` | `paused by you` |
+| The goal check gave up (Section 7.1) | what the check said |
+| codemason was closed | `codemason was closed` |
+| codemason crashed or was killed | `codemason stopped unexpectedly`, up to a minute later |
+
+A paused loop never goes on by itself. Type `/loop resume` in its session, or press
+`Resume` on its card in the `Session map` tab, which opens the session first. The agent is
+told that the loop was interrupted, that files may have changed, and what the last check
+said.
+
+| Card | `Resume` | Steps and tokens |
+|---|---|---|
+| `Loop paused` | yes | go on from where they were |
+| `Loop stopped`, `Loop failed` | yes | go on from where they were |
+| `Loop finished: budget used up` | yes | start at 0, with the same budget |
+| `Loop finished: goal reached` | no | |
+
+An ended loop can be resumed until you press `Acknowledged` on its card. The goal and the
+limits cannot be changed. The count of goal checks starts again.
+
+While a loop is paused, its session is a normal one: messages are ordinary turns, and the
+tool set, read-only paths and scope of the loop do not apply to them. A new loop is refused
+there until you resume or stop the paused one.
 
 ---
 
@@ -416,7 +477,15 @@ Supporting constants:
 
   The status bar shows
   `loop ended — Enter: roll back to pre-loop snapshot, Esc: keep changes`.
-  A no-write loop never publishes a change summary and never offers a rollback.
+  A loop that changed nothing makes the same offer, with zero files.
+- **After a restart.** The files from before the loop are also kept in codemason's data
+  folder, readable by you only, so a loop that was resumed can still be rolled back to its
+  start. If files changed while it was paused, or since it ended, rolling back undoes that
+  too, so `Enter` first lists them and asks again: `Overwrite` rolls back, `Cancel` goes back to the first
+  question. After a crash it is not known what changed them, so all changed files are
+  listed. If that copy is missing, the offer says that it goes back to the resume only. If
+  you answered the offer of an ended loop and then resume it, the next offer goes back to
+  the resume.
 
 ### Rollback decision keys
 
@@ -446,7 +515,10 @@ per-turn loop (see `docs/howtos/reactagent.md` for `agent_perf.*` / `stream.*`).
     "cost_limit": 200000,
     "error_retry_allowance": 3,
     "checkpoints": true,
-    "checkpoint_timeout_secs": 120
+    "checkpoint_timeout_secs": 120,
+    "judge": true,
+    "judge_model": { "provider_id": "ollama", "model_id": "qwen3:latest" },
+    "max_goal_checks": 10
   }
 }
 ```
@@ -458,6 +530,9 @@ per-turn loop (see `docs/howtos/reactagent.md` for `agent_perf.*` / `stream.*`).
 | `loop.error_retry_allowance` | `u32` | `3` | Consecutive recoverable-failure tolerance; the loop stops with status `error` once consecutive failures exceed this count |
 | `loop.checkpoints` | `bool` | `true` | Force destructive-action checkpoints even when allow rules would auto-approve |
 | `loop.checkpoint_timeout_secs` | `u32` | `120` | Seconds a forced checkpoint prompt waits before timeout counts as denial |
+| `loop.judge` | `bool` | `true` | Run the goal check of loops without a verification command |
+| `loop.judge_model` | `Option<{provider_id, model_id}>` | `None` | The model of the goal check; `None` = the model of the session |
+| `loop.max_goal_checks` | `u32` | `10` | Checks that may find the goal not met before the loop pauses; 0 counts as 1 |
 
 ### Precedence rules
 
@@ -471,8 +546,8 @@ The same precedence applies to the cost limit (spec value > config value, with
 ### Merge semantics
 
 Config layers are deep-merged; overlay fields that differ from the compiled
-defaults win. `checkpoints` is monotonic during merge: once it is `false`, it
-stays `false`.
+defaults win. `checkpoints` and `judge` are monotonic during merge: once one is
+`false`, it stays `false`.
 
 The serialized config omits the `loop` section entirely when every field is at
 its default value.
@@ -487,10 +562,17 @@ its default value.
 |---|---|
 | `/loop` | Open the interactive loop setup dialog (restores a cancelled draft if any) |
 | `/loop <agent> <goal text...>` | Start the loop immediately with the documented one-shot defaults |
+| `/loop pause` | Pause the running loop after its current step |
+| `/loop resume` | Go on with the paused loop, or with an ended one that did not reach its goal |
+| `/loop stop` | End the running or the paused loop |
+| `/loop status` | Goal, state, steps, tokens and the last check |
 | `/cancel` | Cancel in-flight processing |
 | `/undo` | Snapshot rollback outside the loop flow |
 | `/cost` | Run-cost summary for the session |
 | `/autopilot on [--max-tokens N] [--max-time N]` | Autonomous continuation with its own budgets (separate feature) |
+
+`pause`, `stop` and `status` also work while the agent works. The four words are commands
+only when nothing follows them: `/loop status fix the header` starts the agent `status`.
 
 ### Keyboard
 
@@ -506,6 +588,10 @@ its default value.
 |---|---|
 | `SessionProcessor::start_loop(&self, session_id, spec)` | Register the spec + tracker, record git state, arm interrupt flag |
 | `request_loop_interrupt(session_id)` | Set the interrupt flag; returns whether a loop was active |
+| `request_loop_pause(session_id, reason)` | Pause at the next safe point; returns whether a loop was active |
+| `resume_paused_loop(session_id)` | Claim the stored loop and go on with it; a normal turn then drives it |
+| `resume_ended_loop(session_id, from)` | The same for a loop that has ended |
+| `stop_paused_loop(session_id)` | End a paused loop; returns whether there was one |
 | `rollback_loop(session_id)` | Restore the pre-loop capture; `Ok(false)` when nothing is pending |
 | `clear_loop(session_id)` | Remove tracker, spec, interrupt flag, and capture |
 | `clear_loop_captures()` | Clear all pending pre-loop captures (rollback decline) |
@@ -605,7 +691,7 @@ codemason run --agent coder --maxsteps 50 "audit specs/agentloop against its FRs
 
 ## 14. Events
 
-Two workspace events carry the loop lifecycle to every subscriber (GUI, SSE):
+Four workspace events carry the loop lifecycle to every subscriber (GUI, SSE):
 
 **`Event::LoopTerminated`** -- published exactly once when a stop condition
 fires. Fields:
@@ -618,6 +704,12 @@ fires. Fields:
 | `verification` | Verification-command output summary when one ran |
 | `reason` | Human-readable explanation for non-success terminations |
 
+**`Event::LoopPaused`** -- published when a loop pauses, with `session_id`, `reason` and
+`iterations`. No `LoopTerminated` comes with it.
+
+**`Event::LoopResumed`** -- published when a paused or an ended loop goes on, with
+`session_id` and `iterations`.
+
 **`Event::LoopChangeSummary`** -- published when a loop that changed the
 workspace terminates. Fields:
 
@@ -628,10 +720,11 @@ workspace terminates. Fields:
 | `files_modified`, `files_created`, `files_deleted` | Change counts |
 | `diffstat` | e.g. `"+12 -3 lines across 4 files"` |
 | `files` | Sorted paths, relative to the workspace root |
+| `note` | What rolling back goes to, when that is not the start of the loop; else absent |
 
 The loop's own telemetry counters went with the OpenTelemetry export, which was
 removed together with the `/telemetry` commands and the telemetry crate. What
-remains is the pair of events above plus the activity log: no loop run writes a
+remains are the four events above plus the activity log: no loop run writes a
 metric, and a `telemetry` block in an older config is ignored.
 
 ---
@@ -643,5 +736,5 @@ metric, and a `telemetry` block in an older config is ignored.
   compaction tuning.
 - `GUI-QUICKSTART.md` -- section "Goal-driven loops with `/loop`" for a
   quick-reference version of this guide.
-- `specs/agentloop/SPEC.md` -- the requirements specification (FR-001..FR-025)
+- `specs/agentloop/SPEC.md` -- the requirements specification (FR-001..FR-028)
   this feature implements.

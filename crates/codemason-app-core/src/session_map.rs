@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use codemason_agent::session::loop_resume::LoopProgress;
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_agent::task::TaskStatus;
 use codemason_agent::team::MemberStatus;
@@ -37,6 +38,7 @@ mod approvals;
 mod ends;
 mod events;
 mod jump;
+mod paused_loops;
 mod requests;
 mod updates;
 
@@ -45,8 +47,9 @@ use approvals::{
 };
 use ends::RunEnds;
 pub(crate) use ends::read_coverage;
-pub(crate) use events::autofix_text;
 pub use events::{MapEvent, MapEvents, Outcome};
+pub(crate) use events::{autofix_text, loop_text};
+use paused_loops::PausedLoops;
 use requests::{OpenRequests, key_of, open_requests};
 pub use updates::UPDATE_RATES;
 
@@ -71,6 +74,8 @@ pub enum Work {
     SpecEnded,
     /// The session does nothing and its `/loop` has ended.
     LoopEnded,
+    /// The session does nothing and its `/loop` is paused.
+    LoopPaused,
     /// The session does nothing itself while Auto-fix watches its request.
     WaitsForAutofix,
     /// It finished and the user has not looked since.
@@ -184,8 +189,14 @@ pub struct MapLoop {
     pub steps: u32,
     /// Tokens used; `None` for a loop that ended before they were read.
     pub tokens: Option<u64>,
-    /// How it ended; `None` while it runs.
+    /// How it ended; `None` while it runs or is paused.
     pub end: Option<LoopEnd>,
+    /// Why it is paused, if it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<String>,
+    /// Why the last goal check found the goal not met.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_check: Option<String>,
 }
 
 /// How a loop ended.
@@ -200,6 +211,46 @@ pub struct LoopEnd {
 }
 
 impl MapLoop {
+    /// How far a loop that has ended without reaching its goal had come, to go
+    /// on from there. One that used up its budget gets the same budget again.
+    ///
+    /// # Returns
+    ///
+    /// `None` for a loop that has not ended, that reached its goal or whose goal
+    /// is not known.
+    #[must_use]
+    pub fn resumes_from(&self) -> Option<LoopProgress> {
+        let end = self.end.as_ref()?;
+        if end.status == "completed" || self.spec.goal.is_empty() {
+            return None;
+        }
+        let (steps, tokens) = if end.status == "budget_exhausted" {
+            (0, 0)
+        } else {
+            (self.steps, self.tokens.unwrap_or_default())
+        };
+        Some(LoopProgress {
+            spec: (*self.spec).clone(),
+            steps,
+            tokens,
+            last_check: self.last_check.clone(),
+        })
+    }
+
+    /// Whether its steps go on: it is neither paused nor over.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        self.end.is_none() && self.paused.is_none()
+    }
+
+    /// Whether the user can go on with it: it is paused, or it has ended without
+    /// reaching its goal.
+    #[must_use]
+    pub fn can_resume(&self) -> bool {
+        let is_paused = self.paused.is_some() && !self.spec.goal.is_empty();
+        is_paused || self.resumes_from().is_some()
+    }
+
     /// How far the loop has used up its budgets.
     ///
     /// # Returns
@@ -329,6 +380,11 @@ pub enum Waiting {
         /// The session it ran in.
         session_id: String,
     },
+    /// A `/loop` that is paused.
+    LoopPaused {
+        /// The session it belongs to.
+        session_id: String,
+    },
     /// A request whose Auto-fix is paused.
     Request {
         /// The request.
@@ -354,6 +410,7 @@ impl Waiting {
             Self::Session { id } => id,
             Self::SpecRun { session_id }
             | Self::LoopEnd { session_id }
+            | Self::LoopPaused { session_id }
             | Self::Request { session_id, .. }
             | Self::WorkflowRun { session_id, .. } => session_id,
         }
@@ -398,6 +455,8 @@ enum ClockKey {
     SpecRun(String),
     /// The wait of an ended loop, by its session.
     LoopEnd(String),
+    /// The wait of a paused loop, by its session.
+    LoopPaused(String),
     /// The wait of a request.
     Request(RequestKey),
     /// The wait of a workflow run, by its id.
@@ -410,6 +469,7 @@ impl From<&Waiting> for ClockKey {
             Waiting::Session { id } => Self::Session(id.clone()),
             Waiting::SpecRun { session_id } => Self::SpecRun(session_id.clone()),
             Waiting::LoopEnd { session_id } => Self::LoopEnd(session_id.clone()),
+            Waiting::LoopPaused { session_id } => Self::LoopPaused(session_id.clone()),
             Waiting::Request { key, .. } => Self::Request(key.clone()),
             Waiting::WorkflowRun { run_id, .. } => Self::WorkflowRun(run_id.clone()),
         }
@@ -421,6 +481,9 @@ impl From<&Waiting> for ClockKey {
 enum Reveal {
     /// The session with this id, until [`App::take_reveal_request`].
     Session(String),
+    /// The session with this id, whose loop then goes on, until
+    /// [`App::take_loop_resume_request`].
+    Loop(String),
     /// The workflow run with this id, until [`App::take_run_reveal_request`].
     WorkflowRun(String),
 }
@@ -450,6 +513,8 @@ pub struct SessionMapState {
     /// Loops that were not seen running yet, and loops that no longer run and
     /// whose end was not reported yet.
     past_loops: HashMap<String, MapLoop>,
+    /// The paused loops, as last read.
+    paused_loops: PausedLoops,
     /// The ended runs that wait to be acknowledged.
     run_ends: RunEnds,
     /// The workflow runs that wait for an approval, the longest wait first.
@@ -557,6 +622,10 @@ impl App {
             });
             present.push((ClockKey::Session(id.clone()), session_work(self, id)));
         }
+        for id in self.session_map.paused_loops.sessions() {
+            present.push((ClockKey::LoopPaused(id.clone()), Work::LoopPaused));
+            present.push((ClockKey::Session(id.clone()), session_work(self, id)));
+        }
         for id in sessions_with_runs(self) {
             present.push((ClockKey::Session(id.to_string()), session_work(self, id)));
         }
@@ -570,6 +639,7 @@ impl App {
         let now = Instant::now();
         let before = std::mem::take(&mut self.session_map.clock);
         let ends = &self.session_map.run_ends;
+        let paused = &self.session_map.paused_loops;
         self.session_map.clock = present
             .into_iter()
             .map(|(key, work)| {
@@ -579,6 +649,8 @@ impl App {
                         approvals_of(self, id).first().map(|it| it.since)
                     }
                     ClockKey::WorkflowRun(id) => waits_since(self, id),
+                    ClockKey::Session(id) if work == Work::LoopPaused => paused.since(id),
+                    ClockKey::LoopPaused(id) => paused.since(id),
                     ClockKey::Session(id) | ClockKey::SpecRun(id) | ClockKey::LoopEnd(id) => {
                         ends.since(id, work)
                     }
@@ -636,7 +708,8 @@ fn build(app: &App, filters: Filters) -> Snapshot {
             counts.waits_for_autofix += usize::from(groups.waits_for_autofix);
             counts.idle += usize::from(groups.idle);
             add_waits(app, &mut waiting, waits);
-            if session.turn_failed || groups.any_of(filters) {
+            let can_resume = session.loop_run.as_ref().is_some_and(MapLoop::can_resume);
+            if session.turn_failed || can_resume || groups.any_of(filters) {
                 sessions.push(session);
             }
         }
@@ -763,6 +836,12 @@ fn wait_sources(app: &App) -> Option<u64> {
         (id, kind).hash(&mut hasher);
         has_any = true;
     }
+    for id in app.session_map.paused_loops.sessions() {
+        // A running one hides it.
+        let is_hidden = app.session_map.loops.contains_key(id);
+        ("paused loop", id, is_hidden).hash(&mut hasher);
+        has_any = true;
+    }
     for run in &app.session_map.waiting_runs {
         run.id().hash(&mut hasher);
         has_any = true;
@@ -879,6 +958,8 @@ fn session_work(app: &App, id: &str) -> Work {
         Work::Working
     } else if !approvals_of(app, id).is_empty() {
         Work::NeedsApproval
+    } else if loop_run(app, id).is_some_and(|run| run.paused.is_some()) {
+        Work::LoopPaused
     } else if app.session_map.run_ends.spec_run(id).is_some() {
         Work::SpecEnded
     } else if app.session_map.run_ends.loop_run(id).is_some() {
@@ -924,10 +1005,13 @@ const fn needs(kind: PendingKind) -> Work {
     }
 }
 
-/// The loop of session `id`: the running one, else the ended one.
-fn loop_run<'a>(app: &'a App, id: &str) -> Option<&'a MapLoop> {
+/// The loop of session `id`: the running one, else the paused one, else the ended
+/// one.
+pub(crate) fn loop_run<'a>(app: &'a App, id: &str) -> Option<&'a MapLoop> {
     let running = app.session_map.loops.get(id);
-    running.or_else(|| app.session_map.run_ends.loop_run(id))
+    let paused = || app.session_map.paused_loops.get(id);
+    let ended = || app.session_map.run_ends.loop_run(id);
+    running.or_else(paused).or_else(ended)
 }
 
 /// The `/spec impl` run of session `id`: the live one, else the ended one.
@@ -977,6 +1061,8 @@ fn update_loops(app: &mut App) {
                 steps: tracker.steps(),
                 tokens: Some(tracker.tokens()),
                 end: None,
+                paused: None,
+                last_check: processor.loop_last_check(id),
             };
             Some((id.clone(), run))
         })
@@ -1104,6 +1190,7 @@ pub const fn needs_answer(work: Work) -> bool {
         | Work::NeedsApproval
         | Work::SpecEnded
         | Work::LoopEnded
+        | Work::LoopPaused
         | Work::WaitsForAutofix
         | Work::Unread
         | Work::Failed
@@ -1141,7 +1228,14 @@ fn waits_of(app: &App, id: &str, agents: &[MapAgent]) -> Vec<Waiting> {
             session_id: session_id(),
         });
     }
-    if loop_run(app, id).is_some_and(|l| l.end.is_some()) {
+    let run = loop_run(app, id);
+    // As for a spec run: a question of the session comes first.
+    if run.is_some_and(|run| run.paused.is_some()) && pending_kind(app, id).is_none() {
+        waits.push(Waiting::LoopPaused {
+            session_id: session_id(),
+        });
+    }
+    if run.is_some_and(|run| run.end.is_some()) {
         waits.push(Waiting::LoopEnd {
             session_id: session_id(),
         });
@@ -1173,6 +1267,7 @@ fn prefer_paused(app: &App, first: &mut Waiting, other: Waiting) {
         Waiting::Session { .. }
         | Waiting::SpecRun { .. }
         | Waiting::LoopEnd { .. }
+        | Waiting::LoopPaused { .. }
         | Waiting::WorkflowRun { .. } => false,
     };
     if !paused(first) && paused(&other) {

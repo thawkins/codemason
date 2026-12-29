@@ -65,6 +65,8 @@ fn a_loop() -> MapLoop {
         steps: 1,
         tokens: Some(1),
         end: None,
+        paused: None,
+        last_check: None,
     }
 }
 

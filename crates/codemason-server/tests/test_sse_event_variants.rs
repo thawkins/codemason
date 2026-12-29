@@ -145,6 +145,26 @@ fn test_loop_terminated_with_optional_fields() {
 }
 
 #[test]
+fn test_loop_paused_and_resumed() {
+    let (name, v) = parts(&Event::LoopPaused {
+        session_id: "s1".into(),
+        reason: "paused by you".into(),
+        iterations: 3,
+    });
+    assert_eq!(name, "loop_paused");
+    assert_eq!(
+        v,
+        serde_json::json!({"session_id": "s1", "reason": "paused by you", "iterations": 3})
+    );
+    let (name, v) = parts(&Event::LoopResumed {
+        session_id: "s1".into(),
+        iterations: 3,
+    });
+    assert_eq!(name, "loop_resumed");
+    assert_eq!(v, serde_json::json!({"session_id": "s1", "iterations": 3}));
+}
+
+#[test]
 fn test_loop_terminated_without_optional_fields() {
     let (name, v) = parts(&Event::LoopTerminated {
         session_id: "s1".into(),
@@ -169,10 +189,13 @@ fn test_loop_change_summary() {
         files_deleted: 0,
         diffstat: "3 files changed".into(),
         files: vec!["a.rs".into(), "b.rs".into()],
+        note: None,
+        changed_while_paused: Vec::new(),
     });
     assert_eq!(name, "loop_change_summary");
     assert_eq!(v["files_modified"], 2);
     assert_eq!(v["files"][1], "b.rs");
+    assert!(v.get("note").is_none());
 }
 
 #[test]
@@ -579,4 +602,21 @@ fn test_redacted_event_debug_hides_credentials() {
         !rendered.contains("gho_supersecrettokenvalue"),
         "credential leaked in debug: {rendered}"
     );
+}
+
+#[test]
+fn test_loop_change_summary_after_a_pause() {
+    let (_, v) = parts(&Event::LoopChangeSummary {
+        session_id: "s1".into(),
+        status: "done".into(),
+        iterations: 3,
+        files_modified: 1,
+        files_created: 0,
+        files_deleted: 0,
+        diffstat: "1 file changed".into(),
+        files: vec!["a.rs".into()],
+        note: None,
+        changed_while_paused: vec!["a.rs".into()],
+    });
+    assert_eq!(v["changed_while_paused"][0], "a.rs");
 }

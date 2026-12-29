@@ -1419,8 +1419,21 @@ impl App {
 
     /// Accept the pending post-loop rollback offer (`ConfirmRollback`) and
     /// restore the workspace in the background.
+    ///
+    /// When it would also undo changes from while the loop was paused, the first
+    /// `Enter` only asks once more, with `Cancel` selected; that goes back.
     fn confirm_pending_rollback(&mut self) {
-        if let Some(offer) = self.session.pending_rollback.take() {
+        if let Some(offer) = self.session.pending_rollback.as_mut()
+            && !offer.changed_while_paused.is_empty()
+            && offer.overwrite != Some(true)
+        {
+            offer.overwrite = match offer.overwrite {
+                None => Some(false),
+                Some(_) => None,
+            };
+            return;
+        }
+        if let Some(mut offer) = self.session.pending_rollback.take() {
             // FR-020 / T-013: restore the workspace from the
             // pre-loop capture. The processor drops the capture
             // on success and keeps it on restore failure so a
@@ -1428,6 +1441,7 @@ impl App {
             let sid = offer.session_id.clone();
             let processor = self.session_processor.clone();
             let results = self.session.rollback_result.clone();
+            let asks = self.session.rollback_asks.clone();
             self.status = "rolling back to pre-loop snapshot...".to_string();
             self.push_log_no_agent(
                 LogLevel::Info,
@@ -1437,6 +1451,28 @@ impl App {
                 ),
             );
             tokio::spawn(async move {
+                // The offer can have been open for days: ask about what has
+                // changed since then, and was not in the question.
+                match processor.changed_since_loop_end(&sid).await {
+                    Ok(changed) => {
+                        let is_new = |path| !offer.changed_while_paused.contains(path);
+                        if changed.iter().any(is_new) {
+                            offer.changed_while_paused = changed;
+                            offer.overwrite = Some(false);
+                            if let Ok(mut guard) = asks.lock() {
+                                *guard = Some(offer);
+                            }
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        tracing::error!(session_id = %sid, error = %e, "nothing was rolled back");
+                        if let Ok(mut guard) = results.lock() {
+                            *guard = Some(Err(e.to_string()));
+                        }
+                        return;
+                    }
+                }
                 // The task only logs; the outcome is deposited in
                 // `rollback_result` for `poll_rollback_result` so
                 // the UI status cannot stay stuck at "rolling
@@ -1470,14 +1506,21 @@ impl App {
 
     /// Decline the pending post-loop rollback offer (`CancelRollback`),
     /// keeping every change the loop made.
+    ///
+    /// In the second question it goes back to the first one.
     fn cancel_pending_rollback(&mut self) {
-        if self.session.pending_rollback.take().is_some() {
+        if let Some(offer) = self.session.pending_rollback.as_mut()
+            && offer.overwrite.take().is_some()
+        {
+            return;
+        }
+        if let Some(offer) = self.session.pending_rollback.take() {
             // FR-020 / T-013: declining keeps every change the
             // loop made; the pending capture is dropped so no
             // later rollback can resurrect it.
             let processor = self.session_processor.clone();
             tokio::spawn(async move {
-                processor.clear_loop_captures().await;
+                processor.clear_loop_capture(&offer.session_id).await;
             });
             self.append_assistant_text(
                 "Rollback declined - all changes made by the loop are kept.",

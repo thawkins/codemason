@@ -903,10 +903,17 @@ it runs a `LoopSpec` (agent, goal, verify command, scope, tool set, budget) to
 a stop condition, with checkpoint capture and an optional post-loop rollback.
 The one-shot form `/loop <agent> [flags] <goal>` accepts `--max-steps N`,
 `--cost_limit N`, and `--timeout N` overrides in any position; the default
-step budget is 512 (`loop.max_steps` in `codemason.json`). A loop with no
+step budget is 512 (`loop.max_steps` in `codemason.json`). Without a verify
+command, one more model call checks the goal each time the agent says that it is
+done; if it is not met, the loop goes on with what is missing. `loop.judge: false`
+turns the check off, and `loop.judge_model` gives it another model. A loop with no
 scope works inside its working directory only: its file tools cannot reach
 outside it and bash cannot write outside it. The `Session map` tab shows the
 progress of a loop, and keeps a card when it ends until you press `Acknowledged`.
+A loop outlives the app: close codemason, and the loop is paused and still there when you
+start it again. `/loop resume`, or `Resume` on the map, goes on with it, also with one that
+was stopped, failed or used up its budget. `/loop pause`, `/loop stop` and `/loop status`
+do what they say, also while the agent works.
 See [`docs/howtos/loopprogramming.md`](docs/howtos/loopprogramming.md).
 
 For a goal that takes days or weeks, ask the agent to create an **initiative**:
@@ -1519,11 +1526,12 @@ with `gh pr create` / `glab mr create` in a shell command, is bound
 automatically **and watched from the start**: Auto-fix is on for the
 session's first binding, so CI failures and review comments come back to
 it without your asking. `/autofix off` turns it off and a later bind keeps
-it off; `vcs.autofix.default_on: false` makes every new binding start
-unwatched. To do it all in one step, ask the agent to use
+it off. To have new requests start with Auto-fix off, clear **Enable Autofix
+for PRs** in the **Agent > Setup > Reviews** dialog (it is saved as
+`vcs.autofix.default_on: false`); `/autofix on` still turns it on for a session. To do it all in one step, ask the agent to use
 `autofix_add`: it pushes the current branch, opens a PR/MR into the branch it
 was created from (or reuses the branch's open one), binds it and turns
-Auto-fix on. Only committed work reaches the request, so it says so when your
+Auto-fix on (unless you cleared that checkbox). Only committed work reaches the request, so it says so when your
 working tree has uncommitted changes, and it refuses to run on the remote's
 default branch - create a branch for the change first. The sidebar row's
 pull-request count turns green when bound (its
@@ -1623,7 +1631,8 @@ cannot turn reviews on or choose the model that reads its code.
 ```
 
 In the GUI, the Agent tab's **Setup** group carries **Reviews**: its dialog
-sets the provider/model reviews run on - **Choose model...** opens the
+holds **Enable Autofix for PRs** (whether new pull requests start with Auto-fix
+on; it does not affect reviews), and sets the provider/model reviews run on - **Choose model...** opens the
 provider and model pickers, and **Use main model** (or leaving it undefined)
 makes reviews use the main agent's model - and the **Auto-Review** switch, the
 same `vcs.review.enabled` setting `/review on` and `/review off` write.
@@ -1637,7 +1646,8 @@ directory (`reviews/<project>-<id>/pr-<n>-<commit>`), so it never sits in a
 session's worktree; a leftover one is listed by the Cleanup dialog as an orphan,
 and the one a live review still holds is left alone.
 
-With reviews on, a pull request Auto-fix watches is reviewed once, by itself,
+With reviews on, a pull request bound to a session is reviewed once, by itself,
+whether its Auto-fix is on or off,
 the first time the watcher sees it - open, from a branch of the same repository
 and with no review recorded yet. A pull request from a fork is reviewed only
 when you ask with `/review`, because the reviewing agent can run commands. A

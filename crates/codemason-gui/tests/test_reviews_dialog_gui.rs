@@ -12,7 +12,8 @@ use codemason_config::ReviewModelRef;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::model_picker::SELECT as SELECT_MODEL;
 use codemason_gui::dialogs::reviews::{
-    AUTO_REVIEW, CANCEL, CHOOSE_MODEL, MODEL_LABEL, SAVE, TITLE, USE_MAIN_MODEL, is_open, open,
+    AUTO_REVIEW, AUTOFIX, CANCEL, CHOOSE_MODEL, MODEL_LABEL, SAVE, TITLE, USE_MAIN_MODEL, is_open,
+    open,
 };
 use codemason_gui::keys::default_keymap;
 use codemason_gui::platform::menu::MenuAction;
@@ -26,6 +27,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 fn settings(enabled: bool, model: Option<(&str, &str)>) -> ReviewSettings {
     ReviewSettings {
         enabled,
+        autofix_default: true,
         model: model.map(|(provider_id, model_id)| ReviewModelRef {
             provider_id: provider_id.to_string(),
             model_id: model_id.to_string(),
@@ -546,4 +548,45 @@ fn test_the_dialog_names_the_file_it_saves_to() {
     harness.run();
     let saved = "saved in the user-global codemason.json.";
     assert!(harness.query_by_label_contains(saved).is_some());
+}
+
+#[test]
+fn test_the_autofix_checkbox_is_on_above_the_model_and_saves_alone() {
+    let config = support::scratch_config_target();
+    std::fs::write(config.path(), r#"{"vcs":{"review":{"enabled":true}}}"#)
+        .expect("seed the config file");
+    let (_runtime, mut harness) = rig_open(settings(true, None));
+
+    assert_eq!(AUTOFIX, "Enable Autofix for PRs");
+    let toggled = |harness: &Harness<'static, Shell>, label: &str| {
+        harness.get_by_label(label).accesskit_node().toggled()
+            == Some(egui::accesskit::Toggled::True)
+    };
+    assert!(toggled(&harness, AUTOFIX), "the checkbox starts set");
+    assert!(
+        harness.get_by_label(AUTOFIX).rect().bottom()
+            <= harness.get_by_label(MODEL_LABEL).rect().top(),
+        "the checkbox is above the review model"
+    );
+
+    harness.get_by_label(AUTOFIX).click();
+    harness.run();
+    assert!(!toggled(&harness, AUTOFIX), "a click clears it");
+    assert!(toggled(&harness, AUTO_REVIEW), "Auto-Review is untouched");
+    harness.get_by_label(SAVE).click();
+    harness.run();
+    assert!(!is_open(&harness.ctx), "Save closes the dialog");
+
+    let written: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(config.path()).expect("read the saved config"),
+    )
+    .expect("parse the saved config");
+    assert_eq!(
+        written["vcs"]["autofix"]["default_on"], false,
+        "the choice is stored: {written}"
+    );
+    assert_eq!(
+        written["vcs"]["review"]["enabled"], true,
+        "Auto-Review stays on: {written}"
+    );
 }

@@ -542,7 +542,7 @@ fn read(path: &Path) -> String {
 
 /// Runs the current task of a run whose turns have `fault`; it has to pause.
 async fn fails(fault: Fault, parallel: bool, in_background: bool) -> Run {
-    let mut run = Run::new(fault, parallel).await;
+    let mut run = Box::pin(Run::new(fault, parallel)).await;
     let plan = run.plan();
     run.dispatch();
     if in_background {

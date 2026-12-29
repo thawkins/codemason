@@ -727,6 +727,7 @@ fn refresh_storage_if_dirty(app: &mut App) {
         Err(e) => tracing::warn!(error = %e, "session sidebar: fork sources not read"),
     }
     app.read_run_ends();
+    app.read_paused_loops();
     app.read_waiting_runs();
     let config = match codemason_agent::Config::load_for(&app.cwd_path) {
         Ok(config) => {

@@ -57,9 +57,9 @@ pub(super) enum TurnError {
     /// comes before the next `MessageStart` is of that turn and not of one that
     /// was sent since.
     Ended,
-    /// The error has ended a turn that this session holds no flag of: a client of
-    /// the web API started it. Its events may still be on their way, so before
-    /// the next `MessageStart` a `MessageEnd` that says it failed is of that turn.
+    /// The error has ended a turn that this session holds no flag of, and that has
+    /// not reported its start. So before the next `MessageStart` only a
+    /// `MessageEnd` that says it failed is known to be of that turn.
     EndedWithoutFlag,
 }
 
@@ -272,6 +272,8 @@ pub struct SessionView {
     pub pending_plan_restore: Option<String>,
     /// Pending rollback offer after a terminated loop (FR-020, T-013).
     pub pending_rollback: Option<RollbackOfferState>,
+    /// What to put back when the loop that is being resumed does not go on.
+    pub(crate) pending_resume: Option<crate::app::loop_commands::PendingResume>,
     /// Pending result from the async loop-rollback task (FR-020/T-013):
     /// `Ok(true)` restored the pre-loop snapshot, `Ok(false)` there was no
     /// pending capture, `Err(reason)` the restore failed (capture kept for
@@ -279,6 +281,9 @@ pub struct SessionView {
     /// spawned task only logs, so this slot is what keeps the UI status from
     /// being stuck at "rolling back..." forever.
     pub rollback_result: Arc<std::sync::Mutex<Option<Result<bool, String>>>>,
+    /// The offer again, from that task: files have changed that it did not name,
+    /// so it has to be answered once more. Drained with `rollback_result`.
+    pub(crate) rollback_asks: Arc<std::sync::Mutex<Option<RollbackOfferState>>>,
     /// The second turn of a `/spec add` whose first one runs, consumed by the
     /// `MessageEnd` of that one.
     pub(super) pending_spec_add_update: Option<SpecAddUpdate>,
@@ -498,6 +503,9 @@ pub struct SessionView {
     pub(crate) failed_message: Option<String>,
     /// What an `AgentError` meant for the turn it came in.
     pub(super) turn_error: TurnError,
+    /// The `MessageStart` of the turn in flight was handled, so its `MessageEnd`
+    /// can come after the error that has ended it.
+    pub(crate) turn_has_started: bool,
     /// The `cancel_flag` of the turn that the queue has waited one pass for, because
     /// its task was over and nothing had been heard of it. A flag and not a `bool`,
     /// so that it says nothing about any other turn, and weak, as a turn runs while
@@ -663,7 +671,9 @@ impl SessionView {
             pending_plan_task: None,
             pending_plan_restore: None,
             pending_rollback: None,
+            pending_resume: None,
             rollback_result: Arc::new(std::sync::Mutex::new(None)),
+            rollback_asks: Arc::new(std::sync::Mutex::new(None)),
             pending_spec_add_update: None,
             pending_reverse_create: None,
             pending_reverse_create_folder: None,
@@ -724,6 +734,7 @@ impl SessionView {
             turn_failed: false,
             failed_message: None,
             turn_error: TurnError::None,
+            turn_has_started: false,
             unheard_turn: Weak::new(),
             cut_off_message: None,
             cut_off: false,
@@ -783,10 +794,14 @@ impl SessionView {
     }
 
     /// Whether the task of the turn that this session waits for is over: nothing
-    /// but this session holds its `cancel_flag`.
+    /// but this session holds its `cancel_flag`. There is no such flag for a turn
+    /// of a client of the web API, so the processor says whether that one works.
     pub(crate) fn turn_task_is_over(&self) -> bool {
-        let flag = self.cancel_flag.as_ref();
-        flag.is_none_or(|flag| Arc::strong_count(flag) == 1)
+        match (&self.cancel_flag, &self.session_id) {
+            (Some(flag), _) => Arc::strong_count(flag) == 1,
+            (None, Some(id)) => !codemason_agent::session::working::is_working(id),
+            (None, None) => true,
+        }
     }
 
     /// Whether an event that ends a turn is of the one before the turn that was

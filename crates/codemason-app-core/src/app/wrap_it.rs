@@ -59,8 +59,9 @@ Wrap this session up.
    files it left untracked stay uncommitted - and say what you left out.
 2. Push the branch.
 3. Open the pull request (or merge request) that merges this branch into the
-   branch it was derived from, and turn Auto-fix on for it: the `autofix_add`
-   tool does the push, the request and the Auto-fix binding in one step.
+   branch it was derived from: the `autofix_add` tool does the push, the request
+   and the Auto-fix binding in one step, with Auto-fix on or off as the settings
+   ask.
 4. Report the request's number, title and URL.";
 
 /// The instruction for a request that merges into `target`.

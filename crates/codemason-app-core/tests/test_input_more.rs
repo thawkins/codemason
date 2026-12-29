@@ -141,6 +141,7 @@ async fn rollback_offer_modal_enter_and_esc() {
         iterations: 1,
         diffstat: "+1 -0".to_string(),
         files: vec!["a.rs".to_string()],
+        ..RollbackOfferState::default()
     });
     let action = handle_key(&mut app, key(KeyCode::Enter)).await;
     assert!(matches!(action, Some(InputAction::ConfirmRollback)));

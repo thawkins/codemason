@@ -562,6 +562,15 @@ impl App {
             };
             self.end_loop(session_id, *iterations, end);
         }
+        if let Event::LoopPaused {
+            session_id, reason, ..
+        } = &event
+        {
+            self.note_loop_change(session_id, format!("Loop paused: {reason}"));
+        }
+        if let Event::LoopResumed { session_id, .. } = &event {
+            self.note_loop_change(session_id, "Loop resumed".to_string());
+        }
         // Team and sub-agent lifecycle changes the Sessions pane's team rows.
         if matches!(
             event,
@@ -821,6 +830,21 @@ impl App {
                 self.notify_attention(id, kind);
             }
         }
+        self.swap_out(swapped, Selection::Follow);
+    }
+
+    /// Goes on with the loop of the open session `session_id`, also when that has a
+    /// window of its own; see [`Self::resume_loop`]. What is said about it is said
+    /// where the session is shown.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - full session id.
+    pub fn resume_shown_loop(&mut self, session_id: &str) {
+        let Some(swapped) = self.swap_in(session_id) else {
+            return;
+        };
+        self.resume_loop(session_id);
         self.swap_out(swapped, Selection::Follow);
     }
 
@@ -2800,6 +2824,7 @@ impl App {
                 }
             }
             self.forget_session_step_state(gone);
+            self.session_processor.loop_store.forget_session(gone);
             self.drop_workflow_drafting_of(gone);
             self.session_processor.adopted_sets().remove(gone);
         }

@@ -1,6 +1,6 @@
 # /loop
 
-> Goal-driven agent loop: /loop opens setup, /loop <agent> <goal> starts, /loop help shows usage
+> Goal-driven agent loop: /loop opens setup, /loop <agent> <goal> starts, /loop pause|resume|stop|status act on it, /loop help shows usage
 
 ## Overview
 
@@ -21,6 +21,10 @@ both `--flag value` and `--flag=value` spellings.
 /loop help
 /loop <agent> <goal>
 /loop <agent> [--max-steps N] [--cost_limit N] [--timeout N] <goal>
+/loop pause
+/loop resume
+/loop stop
+/loop status
 ```
 
 Flag rules:
@@ -36,11 +40,19 @@ Flag rules:
 |------|-------------|
 | `/loop` (bare) | Opens the interactive setup dialog; no run is started. |
 | `help` | Prints the usage help. |
+| `pause` | Pauses the running loop after its current step. |
+| `resume` | Goes on with the paused loop, or with an ended one that did not reach its goal. |
+| `stop` | Ends the running or the paused loop. |
+| `status` | Shows the goal, the state, the steps, the tokens and the last check. |
 | `<agent>` | Agent preset that runs the loop (e.g. `coder`, `general`). |
 | `<goal>` | The goal text the loop works toward. Required. |
 | `--max-steps N` | Step budget override for this run (non-negative integer). |
 | `--cost_limit N` | Cost budget override (alias `--cost-limit`). |
 | `--timeout N` | Run timeout in seconds (non-negative integer). |
+
+`pause`, `resume`, `stop` and `status` are commands only when nothing follows them:
+`/loop status fix the header` starts the agent `status`. `pause`, `stop` and `status` also
+work while the agent works; only stopping a paused loop waits for the end of the turn.
 
 Defaults when flags are omitted:
 
@@ -58,7 +70,7 @@ Bare `/loop` opens the setup dialog with these fields:
 |-------|---------|
 | Agent | Agent preset used for the run |
 | Goal | The goal text the loop works toward |
-| Verify cmd | Optional verification command run by the verification gate |
+| Verify cmd | Optional verification command run by the verification gate; without one, a model checks the goal |
 | Scope | Scope globs restricting where the loop may operate |
 | Read-only | Read-only globs the loop may read but not modify |
 | Tool set | Restricts the tool set available to the loop |
@@ -77,6 +89,18 @@ Dialog keys:
 
 If the goal is missing when a run is requested, the loop reports an error and
 re-opens the dialog with the agent pre-selected.
+
+## Pause and resume
+
+A loop is stored while it runs. It pauses with `/loop pause`, when codemason is closed or
+crashes, and when its goal was not met in `loop.max_goal_checks` checks or could not be
+checked. It never goes on by itself: type `/loop resume`, or press `Resume` on its card in
+the `Session map` tab.
+
+- A paused, stopped or failed loop goes on with the steps and tokens it had.
+- One that used up its budget gets the same budget again.
+- One that reached its goal cannot be resumed.
+- A session has one loop: start another one after you have resumed or stopped the paused one.
 
 ## Examples
 
@@ -114,6 +138,8 @@ Opens the setup dialog.
 - With checkpoints enabled, a pre-loop snapshot is captured before the first
   step; after the loop the rollback flow offers restoring it (Enter restores
   the pre-loop snapshot, Esc keeps the changes).
+- Without a verify command, a separate model call checks the goal each time the
+  agent says that it is done. Not met: the agent gets the reason and goes on.
 - With a verify command configured, the verification gate runs after the loop
   and its result participates in the stop decision.
 
@@ -124,11 +150,13 @@ Opens the setup dialog.
 | `loop.max_steps` | 512 | Default step budget when no `--max-steps` flag is given |
 | `loop.cost_limit` | none | Default cost budget when no `--cost_limit` flag is given |
 | `loop.checkpoint_timeout_secs` | 120 | Checkpoint timeout in seconds |
+| `loop.judge` | true | Check the goal with a model call when there is no verify command |
+| `loop.judge_model` | none | The model of that check; none is the model of the session |
+| `loop.max_goal_checks` | 10 | Checks that may find the goal not met before the loop pauses |
 
 ## Related
 
 - `/autopilot` -- autonomous operation with auto-approved permissions
-- `/goal` -- set a goal condition evaluated after each turn
 - `/resume` -- continue a halted agent run
 - `/undo` -- snapshot rollback for file edits
 - `codemason.json` `loop` section -- loop defaults and checkpoint timeout

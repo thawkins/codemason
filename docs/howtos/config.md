@@ -1446,7 +1446,10 @@ omitted from serialized output when every field is at its default.
     "cost_limit": null,
     "error_retry_allowance": 3,
     "checkpoints": true,
-    "checkpoint_timeout_secs": 120
+    "checkpoint_timeout_secs": 120,
+    "judge": true,
+    "judge_model": null,
+    "max_goal_checks": 10
   }
 }
 ```
@@ -1460,6 +1463,9 @@ omitted from serialized output when every field is at its default.
 | `error_retry_allowance` | `u32` | `3` | Consecutive recoverable-failure tolerance before the loop stops with status `error`. |
 | `checkpoints` | `bool` | `true` | Force destructive-action checkpoints before destructive tool calls even when an allow rule would auto-approve. Merge is monotonic: once disabled it stays disabled. |
 | `checkpoint_timeout_secs` | `u32` | `120` | Seconds a forced checkpoint prompt waits for a reply before the timeout counts as denial. |
+| `judge` | `bool` | `true` | Without a verify command, a separate model call decides whether the goal is met each time the agent says that it is done. `false` takes the agent's word. Merge is monotonic, as for `checkpoints`. |
+| `judge_model` | `Option<{provider_id, model_id}>` | `None` | The model of that call; `None` is the model of the session. |
+| `max_goal_checks` | `u32` | `10` | Checks that may find the goal not met before the loop pauses; `/loop resume` goes on with it. 0 counts as 1. |
 
 Merge is sentinel-based: overlay fields equal to the compiled default keep the
 base (global) values; only fields the overlay configured away from the default
@@ -2121,7 +2127,7 @@ reviews on or choose the provider that receives its code.
 | `vcs.autofix.poll_secs` | `u64` | `60` | Seconds between Auto-fix polls; never below 30. |
 | `vcs.autofix.max_attempts` | `u32` | `3` | Wake-ups per trigger kind per head commit before Auto-fix pauses; at least 1. |
 | `vcs.autofix.max_total_attempts` | `u32` | `10` | Wake-ups per request across all its commits and trigger kinds before Auto-fix pauses; at least 1. |
-| `vcs.autofix.default_on` | `bool` | `true` | Whether a newly bound request starts with Auto-fix on. |
+| `vcs.autofix.default_on` | `bool` | `true` | Whether a newly bound request starts with Auto-fix on (the Reviews dialog's **Enable Autofix for PRs**). It affects neither reviews nor `/autofix on`. |
 | `vcs.autofix.wake_on_green` | `bool` | `true` | Whether a request that goes green wakes its session as well as publishing the ready notice; it stands down on its own when Auto-merge is armed. |
 | `vcs.review.enabled` | `bool` | `false` | Whether pull requests are reviewed by an agent (`/review on` / `/review off`, and the Reviews dialog's **Auto-Review** switch). |
 | `vcs.review.model` | object | none | `provider_id` and `model_id` the reviewing agent runs on; unset runs reviews on the main model (`/review model <provider>/<model>`, `/review model default` clears it). |
@@ -2129,7 +2135,7 @@ reviews on or choose the provider that receives its code.
 Every `vcs` setting is written back to the user-global file (or the file named
 by `--config`) and takes effect without a restart: a save invalidates the
 processor's config cache, and turning Auto-Review on wakes the Auto-fix watcher
-so an already-watched pull request is reviewed at the next poll. See
+so an already-bound pull request is reviewed at the next poll. See
 [`slashcommands/review.md`](slashcommands/review.md) for the review feature and
 its settings, and [`docs/howtos/teams.md`](teams.md) / the Auto-fix section of
 [`QUICKSTART.md`](../../QUICKSTART.md) for Auto-fix.
@@ -2349,7 +2355,10 @@ need all of these — every section has defaults, so an empty `{}` is valid.
     "cost_limit": null,
     "error_retry_allowance": 3,
     "checkpoints": true,
-    "checkpoint_timeout_secs": 120
+    "checkpoint_timeout_secs": 120,
+    "judge": true,
+    "judge_model": null,
+    "max_goal_checks": 10
   },
 
   "activity_log": true,

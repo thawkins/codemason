@@ -325,8 +325,8 @@ Progress:
     `McpNotificationAdapter` now receives server notifications through the
     MCP client's `NotificationForwarder` and delivers them to the focused
     session (SPEC.md section 16C).
-  - Unwired subsystems: `goal::GoalEvaluator` / `GoalCondition::record_evaluation` (blocked on
-    goal persistence, per the `/goal test` note).
+  - Unwired subsystems: the goal evaluator: resolved, wired. It is now
+    `goal::GoalChecker`, the goal check of `/loop`; `/goal` is removed.
     `file_ops::ConcurrentFileReader`: deleted (owner decision 2026-12-26).
   - Hooks: resolved, wired. `fire_turn_start_hooks` and
     `fire_turn_end_hooks` now run for every agent-loop step, and

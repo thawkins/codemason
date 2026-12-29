@@ -56,6 +56,12 @@ use crate::palette::Palette;
 /// Title of the rollback offer.
 pub const ROLLBACK_TITLE: &str = "Roll back the loop's changes?";
 
+/// Title of the second question, before a rollback undoes the changes of others.
+pub const OVERWRITE_TITLE: &str = "Overwrite other changes?";
+
+/// The button that rolls back although that undoes them.
+pub const OVERWRITE: &str = "Overwrite";
+
 /// The room the memory view's metadata lines, buttons and hint take, in
 /// points, beside its scrolling content.
 const MEMORY_VIEW_CHROME: f32 = 300.0;
@@ -148,6 +154,10 @@ pub fn show_rollback(ctx: &egui::Context, app: &mut App) -> bool {
         return false;
     };
     let palette = crate::palette::palette_for(app, ctx);
+    if let Some(is_selected) = offer.overwrite {
+        show_overwrite(ctx, &palette, &offer.changed_while_paused, is_selected);
+        return true;
+    }
     material_modal(
         ctx,
         &palette,
@@ -186,6 +196,49 @@ pub fn show_rollback(ctx: &egui::Context, app: &mut App) -> bool {
         },
     );
     true
+}
+
+/// Draw the second question of the rollback offer.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `palette` - the colours.
+/// * `files` - what changed while the loop did not run.
+/// * `is_selected` - whether the App's cursor is on [`OVERWRITE`].
+fn show_overwrite(ctx: &egui::Context, palette: &Palette, files: &[String], is_selected: bool) {
+    material_modal(
+        ctx,
+        palette,
+        "codemason_overwrite_dialog",
+        OVERWRITE_TITLE,
+        WIDTH,
+        |ui| {
+            dialog_body(
+                ui,
+                palette,
+                "These files changed, or may have changed, while the loop did not run. Rolling \
+                 back puts their contents from before the loop back. What you have not \
+                 committed in them is lost.",
+            );
+            egui::ScrollArea::vertical()
+                .id_salt("overwrite_files")
+                .max_height(super::body_height(ctx, 0.4, super::DIALOG_CHROME))
+                .show(ui, |ui| {
+                    for file in files {
+                        ui.monospace(file.as_str());
+                    }
+                });
+            ui.add_space(space::LG);
+            yes_no_actions(ui, palette, OVERWRITE, is_selected);
+            ui.add_space(space::LG);
+            material_hint(
+                ui,
+                palette,
+                &format!("Left/Right move  Enter on {OVERWRITE} rolls back  Esc goes back"),
+            );
+        },
+    );
 }
 
 /// Draw the team force-cleanup confirmation

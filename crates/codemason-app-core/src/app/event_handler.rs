@@ -535,6 +535,16 @@ impl App {
             } if self.is_current_session(session_id) => {
                 self.on_loop_terminated(status, iterations, verification, reason);
             }
+            Event::LoopPaused {
+                ref session_id,
+                ref reason,
+                iterations,
+            } if self.is_current_session(session_id) => {
+                self.on_loop_paused(reason, iterations);
+            }
+            Event::LoopResumed { ref session_id, .. } if self.is_current_session(session_id) => {
+                self.on_loop_resumed();
+            }
             Event::LoopChangeSummary {
                 ref session_id,
                 ref status,
@@ -544,6 +554,8 @@ impl App {
                 files_deleted,
                 ref diffstat,
                 ref files,
+                ref note,
+                ref changed_while_paused,
             } if self.is_current_session(session_id) => {
                 self.on_loop_change_summary(
                     session_id,
@@ -554,6 +566,8 @@ impl App {
                     files_deleted,
                     diffstat,
                     files,
+                    note.as_deref(),
+                    changed_while_paused,
                 );
             }
             Event::RunCostSummary {
@@ -1656,6 +1670,7 @@ impl App {
         // Every turn reports its start here, whoever sent it.
         self.session.turn_failed = false;
         self.session.turn_error = TurnError::None;
+        self.session.turn_has_started = true;
         // Of an older turn: this one says that it failed after its start.
         self.session.failed_message = None;
         self.session.spec_pause_line = None;
@@ -1734,6 +1749,7 @@ impl App {
         let mut stopped = *reason == FinishReason::Cancelled;
         if !next_in_flight {
             self.session.is_processing = false;
+            self.session.turn_has_started = false;
             let flag = self.session.cancel_flag.take();
             // The Stop can come when the reply is done: the reason is then that
             // of a normal end, but nothing may start after it all the same.
@@ -2437,6 +2453,8 @@ impl App {
         // Without a turn in flight this reports something else (`/update`), or
         // the same failure again.
         let of_an_old_turn = self.session.end_is_of_an_old_turn();
+        // Before the queue goes on below: an offer to roll back is open again.
+        let was_refused = self.undo_refused_resume();
         // A turn that has started and holds its flag goes on after this, and one
         // that has said that it failed still has its end to come.
         let goes_on = self.session.is_processing
@@ -2444,7 +2462,7 @@ impl App {
         if self.session.turn_in_flight() && !of_an_old_turn {
             let cancel = self.session.cancel_flag.as_ref();
             let stopped = cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
-            self.session.turn_failed = !stopped;
+            self.session.turn_failed = !stopped && !was_refused;
             // A `/spec impl` run is paused by either, so that the queue below
             // sends no wake-up of Auto-fix.
             self.session.agent_halted = stopped;
@@ -2505,8 +2523,15 @@ impl App {
             use crate::status_text::SPEC_RUN_TURN_FAILED;
             self.report_paused_spec_impl(SPEC_RUN_TURN_FAILED).await;
         }
+        let has_started = std::mem::take(&mut self.session.turn_has_started);
         if self.session.cancel_flag.is_none() && self.session.is_processing {
-            self.session.turn_error = TurnError::EndedWithoutFlag;
+            // Nothing works for the session by now, so all events of a turn that
+            // has reported its start are out.
+            self.session.turn_error = if has_started {
+                TurnError::Ended
+            } else {
+                TurnError::EndedWithoutFlag
+            };
         } else if let Some(flag) = self.session.cancel_flag.as_ref()
             && self.session.turn_task_is_over()
         {
@@ -2602,6 +2627,8 @@ impl App {
         files_deleted: u64,
         diffstat: &str,
         files: &[String],
+        note: Option<&str>,
+        changed_while_paused: &[String],
     ) {
         // T-012 (FR-019): the change summary is surfaced as a log
         // line (diffstat + counts + affected files). T-025 renders
@@ -2628,6 +2655,14 @@ impl App {
             deleted = files_deleted,
         );
         summary_line.push_str(&crate::app::helpers::files_preview(files, 8));
+        if let Some(note) = note {
+            summary_line.push('\n');
+            summary_line.push_str(note);
+        }
+        if !changed_while_paused.is_empty() {
+            summary_line.push_str("\nChanged while the loop was paused: ");
+            summary_line.push_str(&changed_while_paused.join(", "));
+        }
         summary_line
             .push_str("\nRoll back to the pre-loop snapshot? Enter: roll back, Esc: keep changes");
         self.session.force_new_message = true;
@@ -2644,6 +2679,8 @@ impl App {
             iterations,
             diffstat: diffstat.to_string(),
             files: files.to_vec(),
+            changed_while_paused: changed_while_paused.to_vec(),
+            overwrite: None,
         });
         self.status = crate::status_text::LOOP_ROLLBACK_OFFER.to_string();
     }

@@ -651,6 +651,7 @@ fn rollback_offer_state_is_publicly_constructible() {
         iterations: 2,
         diffstat: "+1 -1".to_string(),
         files: vec!["a.rs".to_string()],
+        ..RollbackOfferState::default()
     };
     assert_eq!(offer.iterations, 2);
 }

@@ -206,7 +206,14 @@ fn make_processor(
     event_bus: Arc<EventBus>,
     replies: Vec<ScriptedReply>,
 ) -> Result<MakeProcessorResult> {
-    make_processor_with_config(event_bus, replies, LoopConfig::default())
+    make_processor_with_config(
+        event_bus,
+        replies,
+        LoopConfig {
+            judge: false,
+            ..LoopConfig::default()
+        },
+    )
 }
 
 /// T-003: build a processor with a specific loop config injected into the

@@ -45,8 +45,8 @@ use serde_json::Value;
 
 /// A goal-driven agentic loop specification.
 ///
-/// Captured when a loop is started (via the `/loop` command or HTTP
-/// `POST /loop`) and consulted at every iteration. The fields mirror the
+/// Captured when a loop is started with the `/loop` command, stored with it until it
+/// is over, and consulted at every iteration. The fields mirror the
 /// structured goal format of the specification: success state
 /// ([`LoopSpec::goal`] plus the optional [`LoopSpec::verify_cmd`]), scope
 /// boundaries ([`LoopSpec::scope`]), constraints
@@ -89,6 +89,11 @@ pub struct LoopSpec {
     /// the `loop.checkpoint_timeout_secs` config default applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint_timeout_secs: Option<u32>,
+    /// Whether a goal check decides that the goal is met, for a loop without a
+    /// verification command. `None` means the `loop.judge` config default
+    /// applies, or that the loop is older than the check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge: Option<bool>,
 }
 
 impl LoopSpec {
@@ -106,6 +111,7 @@ impl LoopSpec {
             cost_limit: None,
             checkpoints: true,
             checkpoint_timeout_secs: None,
+            judge: None,
         }
     }
 
@@ -180,6 +186,8 @@ pub struct LoopTracker {
     /// Consecutive recoverable-failure counter (FR-012 of the spec's error
     /// model); reset on every successful observation.
     consecutive_failures: u32,
+    /// Goal checks that found the goal not met.
+    goal_checks: u32,
     /// Set when a stop condition fired; no stage may run afterwards.
     stopped: Option<StopCondition>,
     /// The budget limits this tracker enforces.
@@ -193,12 +201,23 @@ impl LoopTracker {
         Self::with_budgets(spec.max_steps, spec.cost_limit)
     }
 
+    /// Create a tracker for a loop that goes on after `steps` steps and `tokens`
+    /// tokens. Its count of goal checks starts again.
+    pub fn resumed(spec: &LoopSpec, steps: u32, tokens: u64) -> Self {
+        Self {
+            steps,
+            tokens,
+            ..Self::new(spec)
+        }
+    }
+
     /// Create a tracker with explicit budgets (test helper).
     pub fn with_budgets(max_steps: Option<u32>, cost_limit: Option<u64>) -> Self {
         Self {
             steps: 0,
             tokens: 0,
             consecutive_failures: 0,
+            goal_checks: 0,
             stopped: None,
             max_steps,
             cost_limit,
@@ -295,6 +314,21 @@ impl LoopTracker {
     pub fn record_failure(&mut self) -> bool {
         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
         self.consecutive_failures > 3
+    }
+
+    /// How many goal checks found the goal not met.
+    pub fn goal_checks(&self) -> u32 {
+        self.goal_checks
+    }
+
+    /// Record a goal check that found the goal not met.
+    ///
+    /// # Returns
+    ///
+    /// How many there are now.
+    pub fn record_goal_check(&mut self) -> u32 {
+        self.goal_checks = self.goal_checks.saturating_add(1);
+        self.goal_checks
     }
 
     /// Stop the loop with `condition`. Idempotent: the first condition wins;

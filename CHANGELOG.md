@@ -21,8 +21,86 @@
 - **Restart every running codemason after this update**, `cdmn serve` too. An older one that is
   still open closes a job's waiting run as `error` (the approval itself stays). It ends a
   workflow job of the app as `error`, and runs one of the config as the default agent with an
-  empty prompt.
+  empty prompt. The first start updates the database to version 35.
 - A project cannot be deleted while the workflow of one of its jobs waits for an approval.
+
+## [1.0.201] - 2026-12-29
+
+### Changed
+
+- Rolling back a `/loop` would also undo what you changed while it was paused or since it
+  ended. If there are such changes, codemason now lists the files and asks again before it
+  overwrites them.
+- The check whether the goal of a `/loop` is met counts for the loop's cost limit and in the
+  cost summary.
+
+### Fixed
+
+- `/loop` with two codemasons open: a loop that another one has taken over makes no more tool
+  calls, its stored files are not replaced, and an offer to roll back that was answered in one
+  of them is not made again in the other.
+- Closing codemason waits at most a second for the files of its running loops to be read.
+
+## [1.0.200] - 2026-12-29
+
+### Added
+
+- A `/loop` without a verify command completes only when a check finds its goal met. Until
+  now it completed as soon as the agent answered without using a tool, done or not. The
+  check is one model call that reads what the agent did. If the goal is not met, the agent
+  gets the reason and goes on; after 10 such checks the loop pauses. This costs one more
+  model call each time the agent says that it is done. `loop.judge: false` turns it off,
+  `loop.judge_model` gives it a model of its own, and `loop.max_goal_checks` is the limit.
+- A `/loop` outlives the app. If codemason is closed or crashes while a loop runs, the loop
+  is paused, with its goal, limits, steps and tokens, and its offer to roll back. Nothing
+  goes on by itself. The first start updates the database to version 34.
+- `/loop pause`, `/loop resume`, `/loop stop` and `/loop status`. `resume` also goes on with
+  a loop that was stopped, failed or used up its budget. All but `resume` work while the
+  agent works.
+- Session map: a paused loop has a card with `Open session` and `Resume`, and `Resume` is
+  also on the card of a loop that ended without reaching its goal. The session is shown
+  whatever the filters, also when it is idle or closed.
+- The `Reviews` setup dialog has an `Enable Autofix for PRs` checkbox, on by default and
+  saved as `vcs.autofix.default_on`. Cleared, each pull request a session creates starts
+  with Auto-fix off, also through `autofix_add` and `Wrap it`, which used to turn it on
+  always, and also when the session's previous request had it on. `/autofix on` still works.
+
+### Removed
+
+- `/goal`. It said that it set a goal, but stored nothing and stopped nothing. Use
+  `/loop <agent> <goal>`.
+
+### Changed
+
+- The `/spec` page, `docs/howtos/slashcommands/spec.md`, and its two PDFs no longer say
+  that a write into the folder of a spec can complete a task.
+- Auto-Review no longer depends on Auto-fix: an open pull request bound to a session is
+  reviewed once also when its Auto-fix is off. `Merge it` does not wait for that review.
+
+### Fixed
+
+- Queue: after an error in a turn that a client of the web API runs in an open session, for
+  example at the step limit or from an older remote server, the next queued message went out
+  while that turn still worked, and the late end of it could send one more. The queue now
+  waits for the end of that turn, and one message goes out.
+- `/spec impl`: that late end could also write a "Paused at" line beside the next turn after
+  `Next` in the queue menu.
+- `docs/howtos/pdf/spec.pdf` and `spec.md.pdf` match the page again: they still said that a
+  write into the folder of a spec completes its task.
+
+### Tests
+
+- A new guard, `scripts/check-test-registration.sh`, fails if a test file is missing from
+  its crate's `tests/all.rs`. Such a file is never compiled, so its tests never run. It runs
+  in CI and in `pre-flight.sh`.
+
+### Development
+
+- The `guards` skill also runs the dead-code lint and rustdoc of CI on the changed crates.
+- The Claude Code hook blocks `cargo test` other than `--doc` and `--test all`, a full
+  `cargo nextest run` whose output is not saved, and `gh pr checks --watch`.
+- A new Claude Code agent, `material-reviewer`, checks GUI changes against the Material
+  components in `codemason_gui::material`.
 
 ## [1.0.199] - 2026-12-29
 
@@ -44,9 +122,9 @@
 - A message with several text parts goes to OpenAI-compatible servers as one string, no
   longer as a list of parts, which some of them refuse.
 - The database keeps at most 64 KB of each text in a tool result: the start and the end,
-  with a note of how much is missing. The model gets the same as before, and reports of
-  sub-agents stay whole. A longer result is cut in the transcript once its session is
-  read from the database again.
+  with a note of how much is missing. The model gets the same as before, and results
+  of `wait_agents` and `list_agents` stay whole. A longer result is cut in the transcript
+  once its session is read from the database again.
 - Opening a code index that is up to date no longer runs its 27 schema statements.
 
 ### Fixed

@@ -99,6 +99,11 @@ print_step "Inline test guard..."
 bash "$(dirname "$0")/scripts/check-inline-tests.sh" || print_failure "Inline test guard failed"
 bash "$(dirname "$0")/scripts/check-inline-tests.sh" --self-test || print_failure "Inline test guard self-test failed"
 
+# Test files missing from tests/all.rs never run
+print_step "Test registration guard..."
+bash "$(dirname "$0")/scripts/check-test-registration.sh" || print_failure "Test registration guard failed"
+bash "$(dirname "$0")/scripts/check-test-registration.sh" --self-test || print_failure "Test registration guard self-test failed"
+
 # Markdown link and anchor check
 print_step "Doc link check..."
 python3 "$(dirname "$0")/scripts/check-doc-links.py" --self-test || print_failure "Doc link check self-test failed"

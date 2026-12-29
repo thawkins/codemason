@@ -66,6 +66,10 @@ fn test_review_settings_reads_and_saves_both_settings_in_the_user_global_file() 
     let initial = app.review_settings().expect("settings read");
     assert!(!initial.enabled, "Auto-Review defaults to off");
     assert!(
+        initial.autofix_default,
+        "Auto-fix for new requests defaults to on"
+    );
+    assert!(
         initial.model.is_none(),
         "no review model is chosen by default"
     );
@@ -86,10 +90,15 @@ fn test_review_settings_reads_and_saves_both_settings_in_the_user_global_file() 
     };
     let mut draft = initial;
     draft.enabled = true;
+    draft.autofix_default = false;
     draft.model = Some(chosen.clone());
     app.save_review_settings(&draft).expect("settings saved");
 
     let effective = app.session_processor.load_config_cached();
+    assert!(
+        !effective.vcs.autofix.default_on(),
+        "the cache sees the Auto-fix default"
+    );
     assert!(
         effective.vcs.review.enabled(),
         "the cache sees the new switch"
@@ -127,6 +136,7 @@ fn test_review_settings_reads_and_saves_both_settings_in_the_user_global_file() 
 
     let saved = app.review_settings().expect("settings re-read");
     assert!(saved.enabled);
+    assert!(!saved.autofix_default, "the Auto-fix default is re-read");
     assert_eq!(saved.model, Some(chosen));
 
     draft.enabled = false;

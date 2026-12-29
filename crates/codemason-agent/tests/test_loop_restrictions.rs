@@ -535,7 +535,7 @@ fn make_processor(
         Arc::new(tool::create_default_registry()),
         Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
         event_bus,
-        None,
+        Some(serde_json::from_str(r#"{"loop":{"judge":false}}"#).expect("valid config JSON")),
     );
     let tmp = crate::test_temp_dir().expect("tempdir");
     Ok((processor, tmp.path().to_path_buf(), captured))

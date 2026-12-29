@@ -216,6 +216,10 @@ impl<F: FnMut(&mut egui::Ui, &PaneId)> DockContent<PaneId> for TabTitles<'_, F> 
     }
 
     /// Drawn above craft-ui's own entries, and like them.
+    ///
+    /// A deliberate exception to the Material-first rule (AGENTS.md): craft-ui draws
+    /// the other entries of this menu as plain egui buttons, and a
+    /// `material::menu::menu_item` among them would be taller and look out of place.
     fn panel_menu(&mut self, ui: &mut egui::Ui, panel: &PaneId) {
         let Some((asked, _)) = self.tear_off.filter(|_| panel.can_ask_for_window()) else {
             return;

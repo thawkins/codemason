@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use codemason_agent::event::{Event, RequestIdentity};
+use codemason_agent::session::working::Working;
 use codemason_app_core::app::{ConfiguredProvider, MessageOrigin, ProviderSource, QueuedInput};
 use codemason_app_core::status_text;
 use codemason_types::Role;
@@ -1307,6 +1308,9 @@ async fn a_turn_of_a_web_client_ends_once_for_the_queue() {
         Fault::Client,
         Fault::Remote,
         Fault::RemoteFails,
+        Fault::Steps,
+        Fault::RemoteSteps,
+        Fault::Refused,
         Fault::Length,
         Fault::None,
     ] {
@@ -1315,6 +1319,7 @@ async fn a_turn_of_a_web_client_ends_once_for_the_queue() {
             let processor = run.app.session_processor.clone();
             let mut agent = run.app.session.agent_info.clone();
             agent.model = codemason_agent::agent::ModelRef::split_slash("ollama/scripted");
+            agent.max_steps = Some(2);
             let turn = tokio::spawn(async move {
                 let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let turn = processor.process_message("s", "from a client", &agent, flag);
@@ -1374,6 +1379,109 @@ async fn the_queue_waits_for_the_end_of_a_failed_turn_without_a_flag() {
         run.view().cancel_flag.is_some(),
         "Stop reaches the next one"
     );
+}
+
+/// Not every error of a turn of a web client says what it is: a turn at its step
+/// limit, or one on an older remote server, publishes only the error. The queue
+/// waits while that turn works, and goes on once, at its end or when it breaks
+/// off without one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_queue_waits_while_a_turn_without_a_flag_works() {
+    for ends in [true, false] {
+        let mut run = watched(Fault::AcpHangs).await;
+        run.app.session.spec_impl_state = None;
+        drop(turn_with_two_prompts(&mut run));
+        run.app.session.cancel_flag = None;
+        let working = Working::begin("s");
+        report(&mut run, "Reached maximum steps (2)").await;
+        poll(&mut run).await;
+        assert_eq!(queued(&run), ["go on", "later"], "ends: {ends}: it works");
+        if ends {
+            end_well(&mut run).await;
+        }
+        drop(working);
+        assert!(ends || run.app.has_pending_work(), "a pass has to look");
+        poll(&mut run).await;
+        assert_eq!(queued(&run), ["later"], "ends: {ends}");
+        assert!(run.view().cancel_flag.is_some(), "ends: {ends}: Stop");
+    }
+}
+
+/// The app can come to the error of a web client's turn when that is over. The
+/// error lets the queue go on then, and the end that follows starts nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_end_without_a_flag_starts_nothing_beside_the_next_turn() {
+    let mut run = watched(Fault::AcpHangs).await;
+    run.app.session.spec_impl_state = None;
+    let start = Event::MessageStart {
+        session_id: "s".to_string(),
+        message_id: "prompt".to_string(),
+    };
+    run.app.handle_event(start).await;
+    drop(turn_with_two_prompts(&mut run));
+    run.app.session.cancel_flag = None;
+    report(&mut run, "Reached maximum steps (2)").await;
+    assert_eq!(queued(&run), ["later"]);
+    end_well(&mut run).await;
+    poll(&mut run).await;
+    assert_eq!(queued(&run), ["later"], "one turn at a time");
+    assert!(run.view().cancel_flag.is_some(), "Stop reaches it");
+}
+
+/// `Next` is pressed in a turn of a `/spec impl` run, with a flag or of a web
+/// client, and an error comes well before its end. The line about the pause is
+/// written once, before the next prompt, and not at all after a stop: never beside
+/// the next turn, which nothing of the old one ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_end_after_next_writes_no_line_beside_the_next_turn() {
+    for has_flag in [true, false] {
+        let case = format!("has a flag: {has_flag}");
+        let mut run = watched(Fault::AcpHangs).await;
+        let working = Working::begin("s");
+        let flag = turn_with_two_prompts(&mut run);
+        if !has_flag {
+            run.app.session.cancel_flag = None;
+        }
+        run.app.queue_menu_select_next().await;
+        report(&mut run, "Reached maximum steps (2)").await;
+        poll(&mut run).await;
+        // Whatever was sent by now has started when the old end comes.
+        if run.view().last_prompt == "go on" {
+            run.app
+                .handle_event(Event::MessageStart {
+                    session_id: "s".to_string(),
+                    message_id: "next".to_string(),
+                })
+                .await;
+        }
+        let cut_off = Event::TurnCutOff {
+            session_id: "s".to_string(),
+            message_id: "old".to_string(),
+            cause: codemason_agent::event::CutOff::StepLimit,
+        };
+        run.app.handle_event(cut_off).await;
+        end_well(&mut run).await;
+        drop((flag, working));
+        poll(&mut run).await;
+        assert_eq!(run.view().last_prompt, "go on", "{case}");
+        assert_eq!(queued(&run), ["later"], "{case}: one turn at a time");
+        assert!(run.view().cancel_flag.is_some(), "{case}: Stop reaches it");
+        let texts: Vec<String> = run
+            .view()
+            .messages
+            .iter()
+            .map(|m| m.text_content())
+            .collect();
+        let next = texts
+            .iter()
+            .rposition(|t| t == "go on")
+            .expect("it is sent");
+        let lines: Vec<usize> = (0..texts.len())
+            .filter(|at| texts[*at].contains("Paused at"))
+            .collect();
+        assert_eq!(lines.len(), usize::from(!has_flag), "{case}: {texts:#?}");
+        assert!(lines.iter().all(|at| *at < next), "{case}: {texts:#?}");
+    }
 }
 
 /// A compaction that fails, and a failed turn whose end never comes, say nothing

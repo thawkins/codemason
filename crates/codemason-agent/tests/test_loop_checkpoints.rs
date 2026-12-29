@@ -79,9 +79,10 @@ fn make_processor(
         pattern: Some("**".to_string()),
         action: PermissionAction::Allow,
     }]);
-    let config: CodemasonConfig =
-        serde_json::from_str(r#"{"loop":{"max_steps":25,"checkpoint_timeout_secs":100}}"#)
-            .expect("valid config JSON");
+    let config: CodemasonConfig = serde_json::from_str(
+        r#"{"loop":{"max_steps":25,"checkpoint_timeout_secs":100,"judge":false}}"#,
+    )
+    .expect("valid config JSON");
     let processor = Arc::new({
         let mut processor = processor_fixture::processor(
             session_manager,

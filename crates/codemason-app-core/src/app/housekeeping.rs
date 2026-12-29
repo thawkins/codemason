@@ -197,6 +197,9 @@ impl App {
             // Focus sessions whose branch worktrees finished being created.
             self.poll_pending_project_sessions();
 
+            // A loop is paused by what other processes do, or fail to do.
+            self.poll_paused_loops();
+
             // Note since when sessions work and wait, map open or not.
             self.update_work_clock();
 

@@ -113,7 +113,6 @@ pub const PLACED_COMMANDS: &[PlacedCommand] = {
         whole("gcf", App),
         whole("github", App),
         whole("gitlab", App),
-        whole("goal", Session),
         whole("help", App),
         whole("history", Session),
         whole("i18n", App),

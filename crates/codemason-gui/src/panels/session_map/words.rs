@@ -70,7 +70,7 @@ pub fn age(age: Duration) -> Option<String> {
 pub fn session_state(session: &MapSession, now: Instant) -> State {
     let mut state = match session.work {
         Work::Working => {
-            let runs_loop = session.loop_run.as_ref().is_some_and(|l| l.end.is_none());
+            let runs_loop = session.loop_run.as_ref().is_some_and(MapLoop::is_running);
             let spec = session.spec_run.as_ref().map(|spec| &spec.state);
             let words = if runs_loop {
                 "working in a loop"
@@ -86,6 +86,7 @@ pub fn session_state(session: &MapSession, now: Instant) -> State {
         | Work::NeedsAnswer
         | Work::NeedsPlan
         | Work::LoopEnded
+        | Work::LoopPaused
         | Work::SpecEnded => needs_you(need(session).unwrap_or_default()),
         Work::WaitsForAutofix => {
             let words = match session.requests.first() {
@@ -160,6 +161,7 @@ pub fn short_state(session: &MapSession) -> Option<String> {
         | Work::NeedsPlan
         | Work::NeedsApproval
         | Work::LoopEnded
+        | Work::LoopPaused
         | Work::SpecEnded
         | Work::WaitsForAutofix
         | Work::Unread
@@ -179,6 +181,7 @@ fn need(session: &MapSession) -> Option<&'static str> {
         Work::NeedsAnswer => Some("question"),
         Work::NeedsPlan => Some("plan"),
         Work::LoopEnded => Some("loop finished"),
+        Work::LoopPaused => Some("loop paused"),
         Work::SpecEnded => {
             let spec = session.spec_run.as_ref();
             Some(if spec.is_some_and(|spec| stop_reason(spec).is_some()) {
@@ -235,7 +238,7 @@ pub fn agent_state(agent: &MapAgent) -> State {
         Work::Paused => resting("paused"),
         Work::Blocked if agent.waits_for.is_empty() => resting("waits"),
         Work::Blocked => resting(&format!("waits for {}", agent.waits_for.join(", "))),
-        Work::Unread | Work::Done | Work::SpecEnded | Work::LoopEnded => {
+        Work::Unread | Work::Done | Work::SpecEnded | Work::LoopEnded | Work::LoopPaused => {
             State::new("done", Icon::Check, MapTone::Done)
         }
     }
@@ -359,13 +362,18 @@ pub fn loop_words(run: &MapLoop, work: Work) -> Run {
         Some(limit) => format!("{} of {} tokens", short_tokens(tokens), short_tokens(limit)),
         None => format!("{} tokens", short_tokens(tokens)),
     });
+    let judge = if spec.judge == Some(true) {
+        "a check finds the goal met"
+    } else {
+        "the agent says so"
+    };
     let criteria = match &spec.verify_cmd {
         Some(command) => vec![
             Part::Text("Done when ".to_string()),
             Part::Code(command.clone()),
             Part::Text(" passes".to_string()),
         ],
-        None => vec![Part::Text("Done when the agent says so".to_string())],
+        None => vec![Part::Text(format!("Done when {judge}"))],
     };
     let mut fields = vec![
         field("Agent", spec.agent.clone()),
@@ -373,7 +381,7 @@ pub fn loop_words(run: &MapLoop, work: Work) -> Run {
             "Done when",
             match &spec.verify_cmd {
                 Some(command) => format!("{command} passes"),
-                None => "the agent says so".to_string(),
+                None => judge.to_string(),
             },
         ),
         field("Steps", steps.clone()),
@@ -390,12 +398,27 @@ pub fn loop_words(run: &MapLoop, work: Work) -> Run {
     }
     let checkpoints = if spec.checkpoints { "on" } else { "off" };
     fields.push(field("Checkpoints", checkpoints.to_string()));
+    fields.extend(run.last_check.clone().map(|said| field("Last check", said)));
     let goal = if spec.goal.is_empty() {
         "Loop".to_string()
     } else {
         spec.goal.clone()
     };
 
+    if let Some(reason) = &run.paused {
+        let mut facts = vec![steps];
+        facts.extend(tokens);
+        fields.push(field("Paused", reason.clone()));
+        return Run {
+            title: format!("Loop paused: {goal}"),
+            detail: vec![Part::Text(reason.clone())],
+            progress: run.progress(),
+            facts: facts.join(" - "),
+            tone: MapTone::Waiting,
+            has_ended: false,
+            tip: tip(goal, "paused", MapTone::Waiting, fields),
+        };
+    }
     let Some(end) = &run.end else {
         let mut facts = vec![steps];
         facts.extend(tokens);

@@ -36,7 +36,7 @@ pub const WRAP_IT_TITLE: &str = "Wrap this session up?";
 
 /// What the command is about to do, in the dialog's own words.
 pub const WRAP_IT_BODY: &str = "This asks the focused session to commit the changes it made, push \
-     the branch, open the pull request and turn Auto-fix on. Only work this session did should end \
+     the branch and open the pull request. Only work this session did should end \
      up in the commit.";
 
 /// The button that runs the command. It is not "Wrap it": that is the ribbon
