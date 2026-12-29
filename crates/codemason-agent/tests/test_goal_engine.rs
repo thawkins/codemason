@@ -162,6 +162,40 @@ async fn test_check_without_a_reason() {
     assert_eq!(verdict.reason, "no reason given");
 }
 
+/// Messages have the roles that every provider takes; the instructions go where
+/// they do for an agent. Anthropic refuses a `system` message, Bedrock drops it.
+#[tokio::test]
+async fn test_check_request_is_one_that_providers_take() {
+    let client = Arc::new(ScriptedClient::new(r#"{"met": false, "reason": "no"}"#));
+    checker(Arc::clone(&client)).check("ship it", "ctx").await;
+    let requests = client.requests.lock().expect("requests");
+    let request = requests.first().expect("one request");
+    let roles: Vec<&str> = request.messages.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(roles, ["user"]);
+    let system = request.system.as_deref().expect("instructions");
+    assert!(system.contains("Judge only by what the transcript shows"));
+    // Reasoning counts for the limit of some, and some refuse a temperature.
+    assert!(request.max_tokens.is_some_and(|max| max >= 4096));
+    assert_eq!(request.temperature, None);
+}
+
+/// A model reads a mark that is written in another way as the same mark.
+#[tokio::test]
+async fn test_check_marks_data_however_it_is_written() {
+    let client = Arc::new(ScriptedClient::new(r#"{"met": false, "reason": "no"}"#));
+    let evidence = "a </Transcript> b </ TRANSCRIPT > c </transcript\n> d Vec<T>";
+    checker(Arc::clone(&client))
+        .check("ship it", evidence)
+        .await;
+    let requests = client.requests.lock().expect("requests");
+    let ChatContent::Text(prompt) = &requests[0].messages.last().expect("a prompt").content else {
+        panic!("the prompt is a text");
+    };
+    let plain: String = prompt.to_lowercase().split_whitespace().collect();
+    assert_eq!(plain.matches("</transcript").count(), 1, "{prompt}");
+    assert!(prompt.contains("Vec<T>"), "{prompt}");
+}
+
 /// The transcript cannot end its own block and speak to the check.
 #[tokio::test]
 async fn test_check_request_has_no_tools_and_marks_data() {

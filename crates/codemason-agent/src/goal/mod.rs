@@ -26,8 +26,9 @@ pub const MAX_EVIDENCE_BYTES: usize = 32 * 1024;
 const MAX_INPUT_BYTES: usize = 300;
 /// The most bytes of the output of a tool call in it, taken from its end.
 const MAX_OUTPUT_BYTES: usize = 4 * 1024;
-/// The most tokens of an answer.
-const MAX_ANSWER_TOKENS: u32 = 500;
+/// The most tokens of an answer. The answer is short, but the reasoning of some
+/// models counts too.
+const MAX_ANSWER_TOKENS: u32 = 8192;
 
 /// What the check is told to do.
 const SYSTEM_PROMPT: &str = "\
@@ -116,20 +117,17 @@ impl GoalChecker {
             "Goal: {goal}\n\n<transcript>\n{}\n</transcript>\n\nIs the goal met?",
             as_data(evidence)
         );
-        let message = |role: &str, text: String| ChatMessage {
-            role: role.to_string(),
-            content: ChatContent::Text(text),
-        };
         let request = ChatRequest {
             model: self.model_ref.model_id.clone(),
-            messages: Arc::new(vec![
-                message("system", SYSTEM_PROMPT.to_string()),
-                message("user", prompt),
-            ]),
-            temperature: Some(0.1),
+            messages: Arc::new(vec![ChatMessage {
+                role: "user".to_string(),
+                content: ChatContent::Text(prompt),
+            }]),
+            // Some models refuse one.
+            temperature: None,
             top_p: None,
             max_tokens: Some(MAX_ANSWER_TOKENS),
-            system: Some(Arc::from("")),
+            system: Some(Arc::from(SYSTEM_PROMPT)),
             options: HashMap::new(),
             session_id: None,
             request_id: None,
@@ -168,11 +166,19 @@ impl GoalChecker {
 }
 
 /// Makes the marks of the transcript's block harmless inside it, so that nothing
-/// in it can end the block.
+/// in it can end the block. A model also takes `</ Transcript >` for one.
 fn as_data(evidence: &str) -> String {
-    evidence
-        .replace("</transcript>", "<\\/transcript>")
-        .replace("<transcript>", "<\\transcript>")
+    const NAME: &str = "transcript";
+    let mut pieces = evidence.split('<');
+    let mut data = pieces.next().unwrap_or_default().to_string();
+    for piece in pieces {
+        let name = piece.trim_start_matches(|c: char| c == '/' || c.is_whitespace());
+        let name = name.get(..NAME.len()).unwrap_or_default();
+        let is_mark = name.eq_ignore_ascii_case(NAME);
+        data.push_str(if is_mark { "<\\" } else { "<" });
+        data.push_str(piece);
+    }
+    data
 }
 
 /// Reads the verdict in `answer`, which may have text around it.

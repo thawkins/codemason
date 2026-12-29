@@ -82,7 +82,8 @@ impl LlmClient for ScriptedClient {
                 StreamEvent::Finish { reason },
             ]
         };
-        let is_check = text_at(&request, 0).starts_with("You check whether an agent");
+        let system = request.system.as_deref().unwrap_or_default();
+        let is_check = system.starts_with("You check whether an agent");
         let mut events = vec![StreamEvent::Usage {
             input_tokens: 100,
             output_tokens: 10,
@@ -293,7 +294,7 @@ async fn test_goal_check_met_completes() {
 
     // The check saw the goal, the tool call and the last words.
     let requests = rig.script.check_requests.lock().expect("lock");
-    let prompt = text_at(&requests[0], 1);
+    let prompt = text_at(&requests[0], 0);
     for seen in ["all tests pass", "a deep thought", "All good."] {
         assert!(prompt.contains(seen), "{seen}: {prompt}");
     }
@@ -463,7 +464,7 @@ async fn test_goal_check_interrupted() {
         rig.run(Some(spec())).await;
         tokio::time::Instant::now()
     };
-    let both = async { tokio::join!(press, run) };
+    let both = Box::pin(async { tokio::join!(press, run) });
     let (pressed, ended) = tokio::time::timeout(Duration::from_secs(30), both)
         .await
         .expect("the loop ends");
