@@ -187,6 +187,9 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// `workflow_runs.run_session_id`. A version-34 database takes the fast path and
 /// would never get them, and then no job could be read.
 /// `tests/test_scheduled_migration.rs` holds a version-32 database to the repair.
+/// Before the merge into `main` this step was version 33 on its branch, so such a
+/// database lacks steps 33 and 34 above; `tests/test_schema_version_35.rs` holds it,
+/// and those of versions 32, 33 and 34, to getting all of them.
 pub const SCHEMA_VERSION: u32 = 35;
 
 /// The most notices kept for one session; older ones are dropped first, so a

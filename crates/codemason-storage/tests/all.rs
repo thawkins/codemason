@@ -120,6 +120,8 @@ mod test_scheduled_app_jobs;
 mod test_scheduled_jobs;
 #[path = "test_scheduled_migration.rs"]
 mod test_scheduled_migration;
+#[path = "test_schema_version_35.rs"]
+mod test_schema_version_35;
 #[path = "test_schema_version_fast_path.rs"]
 mod test_schema_version_fast_path;
 #[path = "test_session_delete_fork.rs"]
