@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- A how-to for loops, `docs/howtos/loops.md`: how to use and configure `/loop`, with three
+  examples to run and a picture of each step.
+
 ### Fixed
 
 - **Loops:** when two codemasons start a loop in one session at almost the same moment, only
