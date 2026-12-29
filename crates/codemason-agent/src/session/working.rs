@@ -2,7 +2,8 @@
 //!
 //! Something works for a session while a [`Working`] guard with its id is alive:
 //! a turn of any kind, a single tool call, or a workflow run. A sandbox must not
-//! be taken away under it, so the Sandboxes panel asks here first. Turns in
+//! be taken away under it, so the Sandboxes panel asks here first. An open session
+//! asks too, about the turn that a client of the web API runs in it. Turns in
 //! another codemason process are not seen. Depends on the session database only
 //! to find the session that a sub-agent belongs to.
 
@@ -41,6 +42,12 @@ impl Drop for Working {
             }
         }
     }
+}
+
+/// Whether something works for `session_id` now, as in [`working_sessions`].
+#[must_use]
+pub fn is_working(session_id: &str) -> bool {
+    WORKING.lock().contains_key(session_id)
 }
 
 /// The ids of the sessions that work now, in order.

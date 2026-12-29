@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Queue: after an error in a turn that a client of the web API runs in an open session, for
+  example at the step limit or from an older remote server, the next queued message went out
+  while that turn still worked, and the late end of it could send one more. The queue now
+  waits for the end of that turn, and one message goes out.
+- `/spec impl`: that late end could also write a "Paused at" line beside the next turn after
+  `Next` in the queue menu.
+- `docs/howtos/pdf/spec.pdf` and `spec.md.pdf` match the page again: they still said that a
+  write into the folder of a spec completes its task.
+
 ## [1.0.199] - 2026-12-29
 
 ### Added
