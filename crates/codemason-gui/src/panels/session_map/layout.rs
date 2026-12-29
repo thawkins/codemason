@@ -23,6 +23,8 @@ use egui::{Pos2, Rect, Vec2, pos2, vec2};
 pub const SESSION_CARD: Vec2 = vec2(250.0, 74.0);
 /// Size of a loop or spec card.
 pub const RUN_CARD: Vec2 = vec2(400.0, 74.0);
+/// Size of one with two buttons, which would leave its last line little room.
+pub const HIGH_RUN_CARD: Vec2 = vec2(400.0, 108.0);
 /// Size of an agent's card.
 pub const AGENT_CARD: Vec2 = vec2(222.0, 32.0);
 /// What the button of an agent that asks takes right of its card, with the gap.
@@ -202,6 +204,14 @@ pub(super) const fn has_answer(agent: &MapAgent) -> bool {
     agent.session_id.is_some() && needs_answer(agent.work)
 }
 
+/// Whether a spec run is over, so that its card has the buttons for that.
+pub(super) const fn has_ended(state: &SpecRunState) -> bool {
+    match state {
+        SpecRunState::Running | SpecRunState::Paused => false,
+        SpecRunState::Stopped(_) | SpecRunState::Finished(_) => true,
+    }
+}
+
 /// Puts the cards of `project`, box number `lane`, into `placed` and `order`.
 /// `known` are the requests of all boxes.
 fn place_cards(
@@ -250,20 +260,20 @@ fn place_cards(
             session
                 .loop_run
                 .as_ref()
-                .map(|_| CardId::Loop(session.id.clone())),
+                .map(|run| (CardId::Loop(session.id.clone()), run.can_resume())),
             session
                 .spec_run
                 .as_ref()
-                .map(|_| CardId::Spec(session.id.clone())),
+                .map(|run| (CardId::Spec(session.id.clone()), has_ended(&run.state))),
         ];
-        for id in runs.into_iter().flatten() {
-            put(
-                id,
-                Rect::from_min_size(pos2(INDENT, y), RUN_CARD),
-                row,
-                block,
-            );
-            y += RUN_CARD.y + STACK_GAP;
+        for (id, has_two_buttons) in runs.into_iter().flatten() {
+            let size = if has_two_buttons {
+                HIGH_RUN_CARD
+            } else {
+                RUN_CARD
+            };
+            put(id, Rect::from_min_size(pos2(INDENT, y), size), row, block);
+            y += size.y + STACK_GAP;
         }
         let runs_bottom = y - STACK_GAP;
         for agent in &session.agents {

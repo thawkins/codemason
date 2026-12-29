@@ -564,7 +564,7 @@ pub fn spec_words(run: &MapSpec, work: Work) -> Run {
             }
         }
     };
-    let has_ended = !matches!(run.state, SpecRunState::Running | SpecRunState::Paused);
+    let has_ended = super::layout::has_ended(&run.state);
     let mut facts = format!("{done} of {total} tasks done");
     if !has_ended && let Some(next) = in_state(SpecTaskState::Pending).next() {
         facts = format!("{facts} - next: {} {}", next.id, next.title);
