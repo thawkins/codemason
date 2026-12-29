@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- The Linux downloads (the program, `.deb` and `.rpm`) start on Ubuntu 24.04 and other
+  systems with glibc 2.39 or newer. They were built on Ubuntu 26.04 and needed glibc 2.43,
+  at least since 1.0.196.
+
 ## [1.0.198] - 2026-12-28
 
 ### Added
