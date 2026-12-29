@@ -18,6 +18,7 @@
 //! - [`grid`]: a grid of cells to choose from, whose names stay in view;
 //! - [`tabs`]: primary tabs;
 //! - [`list`]: dense one- and two-line list items;
+//! - [`literal`]: untrusted text, whole and as it is, in a box of its own;
 //! - [`menu`]: the menu surface and its items;
 //! - [`card`]: elevated, filled and outlined cards;
 //! - [`text_field`]: the outlined text field;
@@ -53,6 +54,7 @@ pub mod feedback;
 pub mod grid;
 pub mod icon_button;
 pub mod list;
+pub mod literal;
 pub mod map_card;
 pub mod menu;
 pub mod radio;

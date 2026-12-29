@@ -222,6 +222,8 @@ mod test_material_grid;
 mod test_material_icon_button;
 #[path = "test_material_list.rs"]
 mod test_material_list;
+#[path = "test_material_literal.rs"]
+mod test_material_literal;
 #[path = "test_material_map_card.rs"]
 mod test_material_map_card;
 #[path = "test_material_menu.rs"]

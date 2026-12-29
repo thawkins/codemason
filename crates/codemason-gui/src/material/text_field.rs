@@ -2105,11 +2105,9 @@ fn decorate(
         };
         ui.horizontal(|ui| {
             ui.add_space(PADDING);
-            ui.label(
-                egui::RichText::new(supporting)
-                    .size(text_size::SMALL)
-                    .color(colour),
-            );
+            let text = egui::RichText::new(supporting).size(text_size::SMALL);
+            // A row does not wrap by itself.
+            ui.add(egui::Label::new(text.color(colour)).wrap());
         });
     }
 }

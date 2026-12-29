@@ -17,11 +17,11 @@ use std::time::Duration;
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::scheduled_workflow::{InputField, WorkflowChoice, WorkflowJobCheck};
-use egui::{FontId, Frame, Id, Margin, Response, RichText};
+use egui::{FontId, Id, Response, RichText};
 
-use crate::dialogs::workflow_editor::literal;
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::dialog_error;
+use crate::material::literal::literal;
 use crate::material::radio::radio_group;
 use crate::material::select::select;
 use crate::material::text_field::outlined_text_field_with_id;
@@ -68,9 +68,6 @@ pub const HAS_ERRORS: &str = "This workflow has errors and cannot run.";
 
 /// How often the form looks whether what is read in the background is there.
 const POLL: Duration = Duration::from_millis(100);
-
-/// Room beside the text under a field, in points, as the field has it.
-const FIELD_PADDING: i8 = 16;
 
 /// What the form holds for a job that runs a workflow.
 #[derive(Debug, Clone, Default)]
@@ -268,19 +265,13 @@ fn input_field(
     } else {
         input.name.clone()
     };
-    let field = outlined_text_field_with_id(ui, palette, id, &label, typed, None, false);
-    let under = match &input.default {
+    let supporting = match &input.default {
         _ if input.required => Some("Required".to_string()),
         Some(default) => Some(format!("Default: {}", shown(ui, default))),
         None => None,
     };
-    if let Some(under) = under {
-        // Not as the field's supporting text, which stays on one line.
-        Frame::new()
-            .inner_margin(Margin::symmetric(FIELD_PADDING, 0))
-            .show(ui, |ui| quiet(ui, palette, RichText::new(under)));
-    }
-    field
+    let supporting = supporting.as_deref();
+    outlined_text_field_with_id(ui, palette, id, &label, typed, supporting, false)
 }
 
 /// The name of `choice` in the list, with what is special about it.

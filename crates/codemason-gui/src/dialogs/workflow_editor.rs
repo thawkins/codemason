@@ -33,7 +33,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::{Answer, Asked, Next, Question};
 use codemason_app_core::diff_view::FileDiff;
 use codemason_app_core::workflow_editor::{Document, Input, Role, Step, Workflow};
-use egui::{FontId, Id, Key, RichText, ScrollArea};
+use egui::{FontId, Id, Key, ScrollArea};
 
 use super::{
     ActiveDialog, Headline, answer_guard, has_own_keyboard, material_hint, material_modal_framed,
@@ -43,9 +43,10 @@ use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::dialog_actions_wrapped;
 use crate::material::feedback::error_banner;
+use crate::material::literal::literal;
 use crate::material::strip::{Weight, line, paragraph};
 use crate::material::text_field::{fits_in_field, outlined_text_area, outlined_text_field_with_id};
-use crate::metrics::{radius, space, text_size};
+use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 use crate::panels::diff::full_diff_ui;
 use crate::workflow_slot::workflow_slot;
@@ -653,35 +654,6 @@ pub(crate) fn what_it_does<'a>(
             (Icon::Tasks, what, Some(message))
         }
     }
-}
-
-/// Draw text from a workflow file, with all its lines and its hidden characters
-/// written out, in a box of its own.
-///
-/// # Arguments
-///
-/// * `ui` - the ui to draw in; the box fills its width.
-/// * `palette` - the colours.
-/// * `text` - untrusted text.
-pub(crate) fn literal(ui: &mut egui::Ui, palette: &Palette, text: &str) {
-    let font = egui::TextStyle::Monospace.resolve(ui.style());
-    literal_box(ui, palette, &written_out(ui.ctx(), &font, text));
-}
-
-/// Draw `written`, which is written out for the monospace font already, as [`literal`]
-/// does.
-pub(crate) fn literal_box(ui: &mut egui::Ui, palette: &Palette, written: &str) {
-    let m3 = &palette.m3;
-    egui::Frame::new()
-        .fill(rgb(m3.surface_container_low))
-        .corner_radius(radius::SM)
-        .inner_margin(space::SM)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let font = egui::TextStyle::Monospace.resolve(ui.style());
-            let text = RichText::new(written).font(font);
-            ui.add(egui::Label::new(text.color(rgb(m3.on_surface))).wrap());
-        });
 }
 
 /// Scroll the area around `ui` with Page Up and Page Down, and sideways with
