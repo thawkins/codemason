@@ -7,14 +7,19 @@
 //! Text from a workflow file is untrusted: hidden characters are written out.
 //!
 //! A workflow is read and checked as a run of the job does it, with
-//! [`load_job_workflow`] in the folder of the open project.
+//! [`load_job_workflow`] in the folder of the open project. For the dialog that is
+//! done in the background, so that no file holds up a frame: the list with
+//! [`App::read_workflow_choices`], and the file once more before a job is stored
+//! with [`App::check_workflow_job`] and [`App::finish_workflow_job`].
 //!
 //! Depends on `codemason-agent` (the workflow files and the rules for jobs) and
 //! `codemason-workflow` (the steps and inputs).
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use std::thread::JoinHandle;
 
 use chrono::Utc;
 use codemason_agent::scheduled::job::canonical;
@@ -75,27 +80,135 @@ pub struct WorkflowChoice {
     pub runs: Vec<String>,
 }
 
+/// Why [`App::finish_workflow_job`] made no job, as plain text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkflowJobRefusal {
+    /// The workflow cannot be used, does not fit the inputs, or is not what was
+    /// shown.
+    Workflow(String),
+    /// Something else about the job, such as its name, or the database failed.
+    Job(String),
+}
+
+impl fmt::Display for WorkflowJobRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Workflow(why) | Self::Job(why) => f.write_str(why),
+        }
+    }
+}
+
+/// What a test does before each read of a workflow file in the background.
+type BeforeRead = Arc<dyn Fn() + Send + Sync>;
+
+/// Something that a thread reads.
+#[derive(Debug)]
+struct Background<T> {
+    result: Arc<OnceLock<T>>,
+    /// `None` when there is nothing to wait for: no thread could be started, or
+    /// the result was there from the start.
+    thread: Option<JoinHandle<()>>,
+}
+
+impl<T: Send + Sync + 'static> Background<T> {
+    fn start(before: Option<&BeforeRead>, read: impl FnOnce() -> T + Send + 'static) -> Self {
+        let result = Arc::new(OnceLock::new());
+        let (cell, before) = (Arc::clone(&result), before.cloned());
+        let thread = std::thread::Builder::new().spawn(move || {
+            if let Some(before) = before {
+                before();
+            }
+            cell.get_or_init(read);
+        });
+        let thread = thread
+            .inspect_err(|e| tracing::warn!(error = %e, "no thread to read workflows"))
+            .ok();
+        Self { result, thread }
+    }
+
+    /// Whether nothing more will come. The result is missing then if the read
+    /// failed, so ask this first.
+    fn is_over(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+}
+
+impl<T> Background<T> {
+    fn done(result: OnceLock<T>) -> Self {
+        Self {
+            result: Arc::new(result),
+            thread: None,
+        }
+    }
+}
+
 /// The workflows last asked for, and the folder they were read for.
 ///
 /// Each read has a cell of its own. One that ends after the next was asked for
 /// fills a cell that nobody looks at any more.
-#[derive(Debug, Default)]
 pub(super) struct WorkflowChoices {
     folder: PathBuf,
-    read: Arc<OnceLock<Vec<WorkflowChoice>>>,
+    read: Background<Vec<WorkflowChoice>>,
+    before_read: Option<BeforeRead>,
+}
+
+impl Default for WorkflowChoices {
+    fn default() -> Self {
+        Self {
+            folder: PathBuf::new(),
+            read: Background::done(OnceLock::new()),
+            before_read: None,
+        }
+    }
+}
+
+/// The values of a new job, whose workflow is read and checked in the background
+/// ([`App::check_workflow_job`]). A clone is the same check.
+#[derive(Debug, Clone)]
+pub struct WorkflowJobCheck(Arc<Checked>);
+
+#[derive(Debug)]
+struct Checked {
+    folder: PathBuf,
+    id: String,
+    workflow: String,
+    inputs: BTreeMap<String, String>,
+    schedule: String,
+    loaded: Background<Result<LoadedWorkflow, WorkflowError>>,
+}
+
+impl WorkflowJobCheck {
+    /// Whether [`App::finish_workflow_job`] can be called.
+    #[must_use]
+    pub fn is_over(&self) -> bool {
+        self.0.loaded.is_over()
+    }
 }
 
 impl App {
     /// Reads and checks the workflows of the open project and of the user, in the
     /// background. [`Self::workflow_choices`] has them afterwards.
     pub fn read_workflow_choices(&mut self) {
-        let read = Arc::new(OnceLock::new());
-        *self.workflow_choices = WorkflowChoices {
-            folder: self.cwd_path.clone(),
-            read: Arc::clone(&read),
-        };
         let folder = self.folder_of_new_jobs();
-        std::thread::spawn(move || read.get_or_init(|| choices_in(&folder)).len());
+        let choices = &mut self.workflow_choices;
+        choices.folder.clone_from(&self.cwd_path);
+        choices.read = Background::start(choices.before_read.as_ref(), move || choices_in(&folder));
+    }
+
+    /// Runs `before` in the background before each read that is started from now
+    /// on. It may wait, or panic for a read that ends without a result.
+    #[doc(hidden)]
+    pub fn before_workflow_reads_for_tests(&mut self, before: impl Fn() + Send + Sync + 'static) {
+        self.workflow_choices.before_read = Some(Arc::new(before));
+    }
+
+    /// Whether there are no [`Self::workflow_choices`] and none will come: the read
+    /// failed, or none was asked for in the open project.
+    #[must_use]
+    pub fn workflow_choices_failed(&self) -> bool {
+        let choices = &self.workflow_choices;
+        let will_come = choices.folder == self.cwd_path && !choices.read.is_over();
+        !will_come && self.workflow_choices().is_none()
     }
 
     /// The workflows that [`Self::read_workflow_choices`] was asked for, by name.
@@ -109,7 +222,7 @@ impl App {
         if choices.folder != self.cwd_path {
             return None;
         }
-        choices.read.get().map(Vec::as_slice)
+        choices.read.result.get().map(Vec::as_slice)
     }
 
     /// What a person who makes a workflow job agrees to besides its steps, as it is
@@ -131,9 +244,8 @@ impl App {
         }
     }
 
-    /// Creates a scheduled job of the open project that runs a workflow, as
-    /// `/scheduled add --workflow` does. The file is read and checked now,
-    /// whatever [`Self::workflow_choices`] has of it.
+    /// Starts to read and check the workflow of a new job of the open project, in
+    /// the background. Nothing is stored before [`Self::finish_workflow_job`].
     ///
     /// # Arguments
     ///
@@ -142,36 +254,100 @@ impl App {
     /// * `inputs` - the values of its inputs; one that is left out has its
     ///   default at each run.
     /// * `schedule` - the schedule expression.
-    ///
-    /// # Returns
-    ///
-    /// A line naming what was created and when it first runs.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the workflow cannot run, which input is missing or unknown,
-    /// the first rule of [`add_app_workflow`] the request breaks, or the
-    /// database's message.
-    pub fn scheduled_add_workflow(
-        &mut self,
+    #[must_use]
+    pub fn check_workflow_job(
+        &self,
         id: &str,
         workflow: &str,
         inputs: BTreeMap<String, String>,
         schedule: &str,
-    ) -> Result<String, String> {
-        let loaded = load_job_workflow(workflow.trim(), &self.folder_of_new_jobs())
-            .map_err(|e| problem(&e))?;
-        resolve_inputs(&loaded.workflow, inputs.clone())
-            .map_err(|e| render::visible(&e.to_string()))?;
+    ) -> WorkflowJobCheck {
+        let (name, folder) = (workflow.to_string(), self.folder_of_new_jobs());
+        let before = self.workflow_choices.before_read.as_ref();
+        WorkflowJobCheck(Arc::new(Checked {
+            folder: self.cwd_path.clone(),
+            id: id.to_string(),
+            workflow: workflow.to_string(),
+            inputs,
+            schedule: schedule.to_string(),
+            loaded: Background::start(before, move || load_job_workflow(&name, &folder)),
+        }))
+    }
+
+    /// Creates the job of `check`, which is over, as `/scheduled add --workflow`
+    /// does.
+    ///
+    /// The person agreed to what [`Self::workflow_choices`] has of the workflow. If
+    /// the file is something else now, no job is made, and the choices have what it
+    /// is.
+    ///
+    /// # Returns
+    ///
+    /// A line naming what was created and when it first runs. `None` when another
+    /// project was opened since; no job is made then.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the workflow cannot run, that it changed, which input is missing
+    /// or unknown, the first rule of [`add_app_workflow`] the job breaks, or the
+    /// database's message.
+    pub fn finish_workflow_job(
+        &mut self,
+        check: &WorkflowJobCheck,
+    ) -> Option<Result<String, WorkflowJobRefusal>> {
+        let check = &check.0;
+        (check.folder == self.cwd_path).then(|| self.add_checked(check))
+    }
+
+    fn add_checked(&mut self, check: &Checked) -> Result<String, WorkflowJobRefusal> {
+        let name = &check.workflow;
+        let refused = WorkflowJobRefusal::Workflow;
+        let Some(loaded) = check.loaded.result.get() else {
+            return Err(refused(format!(
+                "The workflow `{name}` could not be checked. Try again."
+            )));
+        };
+        let is_as_shown = self.show_as_read(name, loaded);
+        let loaded = loaded.as_ref().map_err(|e| refused(problem(e)))?;
+        if !is_as_shown {
+            return Err(refused(format!(
+                "The workflow `{name}` has changed. Look at what it runs now, then create the job \
+                 again."
+            )));
+        }
+        resolve_inputs(&loaded.workflow, check.inputs.clone())
+            .map_err(|e| refused(render::visible(&e.to_string())))?;
         let job = self
-            .add_workflow_job(id, &loaded, inputs, schedule)
-            .map_err(|e| refusal(&e, "failed to store the scheduled job"))?;
+            .add_workflow_job(&check.id, loaded, check.inputs.clone(), &check.schedule)
+            .map_err(|e| {
+                WorkflowJobRefusal::Job(refusal(&e, "failed to store the scheduled job"))
+            })?;
         Ok(format!(
-            "Scheduled job `{}` created; first due {}; it runs the workflow `{}`.",
+            "Scheduled job `{}` created; first due {}; it runs the workflow `{name}`.",
             job.id,
             display_instant(job.next_due, local_zone(job.next_due)),
-            loaded.workflow.name,
         ))
+    }
+
+    /// Puts what was just `loaded` of the workflow `name` in its place among the
+    /// choices.
+    ///
+    /// Returns whether that is what they had.
+    fn show_as_read(&mut self, name: &str, loaded: &Result<LoadedWorkflow, WorkflowError>) -> bool {
+        let Some(choices) = self.workflow_choices() else {
+            return false;
+        };
+        let at = choices.iter().position(|choice| choice.name == name);
+        let of_user = at.is_some_and(|at| choices[at].of_user);
+        let now = choice(name.to_string(), of_user, loaded);
+        let mut choices = choices.to_vec();
+        match at.and_then(|at| choices.get_mut(at)) {
+            Some(shown) if *shown == now => return true,
+            Some(shown) => *shown = now,
+            None => choices.push(now),
+        }
+        self.workflow_choices.read = Background::done(OnceLock::from(choices));
+        false
     }
 
     /// Stores a new job of the open project that runs `loaded`, whose inputs were
@@ -219,7 +395,7 @@ fn choices_in(folder: &Path) -> Vec<WorkflowChoice> {
         .into_iter()
         .map(|info| {
             let loaded = load_job_workflow(&info.name, folder);
-            choice(info.name, info.scope == Scope::User, loaded)
+            choice(info.name, info.scope == Scope::User, &loaded)
         })
         .collect();
     choices.extend(unreadable.iter().map(|line| unreadable_choice(line)));
@@ -230,9 +406,9 @@ fn choices_in(folder: &Path) -> Vec<WorkflowChoice> {
 fn choice(
     name: String,
     of_user: bool,
-    loaded: Result<LoadedWorkflow, WorkflowError>,
+    loaded: &Result<LoadedWorkflow, WorkflowError>,
 ) -> WorkflowChoice {
-    let (problem, inputs, runs) = match &loaded {
+    let (problem, inputs, runs) = match loaded {
         Ok(LoadedWorkflow { workflow, .. }) => (None, inputs_of(workflow), runs_of(workflow)),
         Err(e) => (Some(problem(e)), Vec::new(), Vec::new()),
     };

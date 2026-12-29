@@ -81,6 +81,7 @@ pub mod reviews;
 pub mod router;
 pub mod sandboxes;
 pub mod scheduled;
+pub mod scheduled_workflow;
 pub mod session_menu;
 pub mod shortcuts;
 pub mod spec_coverage;

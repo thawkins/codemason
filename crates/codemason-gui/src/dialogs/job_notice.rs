@@ -159,7 +159,7 @@ pub fn show(ctx: &egui::Context, app: &mut App, has_notice: bool) -> bool {
 }
 
 /// Whether a key is held that presses a button.
-fn is_key_held(ctx: &egui::Context) -> bool {
+pub(super) fn is_key_held(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.key_down(Key::Enter) || i.key_down(Key::Space))
 }
 

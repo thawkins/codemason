@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use codemason_app_core::app::App;
-use codemason_app_core::app::scheduled_workflow::{InputField, WorkflowChoice};
+use codemason_app_core::app::scheduled_workflow::{
+    InputField, WorkflowChoice, WorkflowJobCheck, WorkflowJobRefusal,
+};
 use codemason_app_core::status_text;
 use codemason_storage::{NewWorkflowRun, RunOwner, WorkflowStepStatus};
 use codemason_types::{AppJob, JobSource, JobWork, JobWorkflow, RunTrigger, ScheduledRun};
@@ -80,6 +82,47 @@ fn workflow_of(job: &AppJob) -> &JobWorkflow {
     match &job.work {
         JobWork::Workflow(workflow) => workflow,
         JobWork::Agent { .. } => panic!("an agent job"),
+    }
+}
+
+/// Presses `Create job` with these values, as the form does, and once more when
+/// the first press only showed what is new in the file.
+async fn create(
+    app: &mut App,
+    id: &str,
+    workflow: &str,
+    inputs: BTreeMap<String, String>,
+    schedule: &str,
+) -> Result<String, String> {
+    let shown = app.workflow_choices().map(<[_]>::to_vec);
+    let told = create_once(app, id, workflow, inputs.clone(), schedule).await;
+    if told.is_ok() || app.workflow_choices().map(<[_]>::to_vec) == shown {
+        return told.map_err(|e| e.to_string());
+    }
+    let told = create_once(app, id, workflow, inputs, schedule).await;
+    told.map_err(|e| e.to_string())
+}
+
+/// Presses `Create job` once.
+async fn create_once(
+    app: &mut App,
+    id: &str,
+    workflow: &str,
+    inputs: BTreeMap<String, String>,
+    schedule: &str,
+) -> Result<String, WorkflowJobRefusal> {
+    let check = app.check_workflow_job(id, workflow, inputs, schedule);
+    over(&check).await;
+    let told = app.finish_workflow_job(&check);
+    told.expect("the folder is the same")
+}
+
+/// Waits until `check` is over.
+async fn over(check: &WorkflowJobCheck) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !check.is_over() {
+        assert!(Instant::now() < deadline, "the file is never checked");
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 
@@ -383,14 +426,14 @@ async fn the_file_is_checked_again_when_the_job_is_created() {
     // It got a required input since.
     fixture.save(&triage("tidy"));
     let app = &mut fixture.app;
-    let refused = app.scheduled_add_workflow("a", "tidy", none.clone(), "every 1h");
+    let refused = create(app, "a", "tidy", none.clone(), "every 1h").await;
     let refused = refused.expect_err("refused");
     assert!(
         refused.contains("missing required input: issue"),
         "{refused}"
     );
     let unknown = map(&[("issue", "1"), ("colour", "red")]);
-    let refused = app.scheduled_add_workflow("a", "tidy", unknown, "every 1h");
+    let refused = create(app, "a", "tidy", unknown, "every 1h").await;
     let refused = refused.expect_err("refused");
     assert!(refused.contains("unknown input: colour"), "{refused}");
 
@@ -398,12 +441,13 @@ async fn the_file_is_checked_again_when_the_job_is_created() {
     broken["steps"]["it"] = json!({ "type": "command" });
     fixture.save(&broken);
     let app = &mut fixture.app;
-    app.scheduled_add_workflow("a", "tidy", none.clone(), "every 1h")
+    create(app, "a", "tidy", none.clone(), "every 1h")
+        .await
         .expect_err("refused");
     std::fs::remove_file(fixture.temp.path().join(".codemason/workflows/tidy.json"))
         .expect("remove");
     let app = &mut fixture.app;
-    let refused = app.scheduled_add_workflow("a", "tidy", none, "every 1h");
+    let refused = create(app, "a", "tidy", none, "every 1h").await;
     let refused = refused.expect_err("refused");
     assert!(refused.contains("no workflow named `tidy`"), "{refused}");
     assert_eq!(jobs(app), []);
@@ -411,12 +455,124 @@ async fn the_file_is_checked_again_when_the_job_is_created() {
     fixture.save(&triage("tidy"));
     let app = &mut fixture.app;
     let given = map(&[("issue", "a = b")]);
-    let refused = app.scheduled_add_workflow("a b", "tidy", given.clone(), "every 1h");
+    let refused = create(app, "a b", "tidy", given.clone(), "every 1h").await;
     assert!(refused.expect_err("refused").contains("not a usable name"));
-    let made = app.scheduled_add_workflow("a", "tidy", given.clone(), "every 1h");
+    let made = create(app, "a", "tidy", given.clone(), "every 1h").await;
     let made = made.expect("made");
     assert!(made.contains("`a`") && made.contains("`tidy`"), "{made}");
     assert_eq!(workflow_of(&job(app, "a")).inputs, given);
+}
+
+/// The person agrees to what is shown, so a job is only made when that is what the
+/// file holds now.
+#[tokio::test]
+async fn a_changed_workflow_is_shown_before_it_is_stored() {
+    let mut fixture = Fixture::new();
+    fixture.save(&command("tidy", "git gc"));
+    fixture.save(&command("other", "true"));
+    fixture.app.read_workflow_choices();
+    choices(&fixture.app).await;
+    let none = BTreeMap::new;
+
+    fixture.save(&command("tidy", "rm -r build"));
+    let app = &mut fixture.app;
+    let refused = create_once(app, "a", "tidy", none(), "every 1h").await;
+    let Err(WorkflowJobRefusal::Workflow(told)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(
+        told.contains("`tidy`") && told.contains("changed"),
+        "{told}"
+    );
+    assert_eq!(jobs(app), []);
+    let shown = app.workflow_choices().expect("still read").to_vec();
+    assert_eq!(choice(&shown, "tidy").runs, ["it: command: rm -r build"]);
+    assert_eq!(choice(&shown, "other").runs, ["it: command: true"]);
+
+    let made = create_once(app, "a", "tidy", none(), "every 1h").await;
+    made.expect("it is what was shown");
+    assert_eq!(jobs(app).len(), 1);
+
+    // One that cannot run any more is shown with the reason.
+    let broken = fixture.temp.path().join(".codemason/workflows/tidy.json");
+    std::fs::write(broken, "{").expect("write");
+    let app = &mut fixture.app;
+    let refused = create_once(app, "b", "tidy", none(), "every 1h").await;
+    let refused = refused.expect_err("refused").to_string();
+    let shown = app.workflow_choices().expect("still read").to_vec();
+    let problem = choice(&shown, "tidy").problem.clone();
+    assert_eq!(problem, Some(refused));
+
+    // What is wrong with the job is not told about the workflow.
+    let refused = create_once(app, "a", "other", none(), "every 1h").await;
+    assert!(
+        matches!(&refused, Err(WorkflowJobRefusal::Job(why)) if why.contains("`a`")),
+        "{refused:?}"
+    );
+}
+
+/// The job would be made for a folder that the person does not look at any more.
+#[tokio::test]
+async fn a_check_for_another_project_makes_no_job() {
+    let mut fixture = Fixture::new();
+    fixture.save(&command("tidy", "git gc"));
+    fixture.app.read_workflow_choices();
+    choices(&fixture.app).await;
+    let app = &mut fixture.app;
+    let check = app.check_workflow_job("a", "tidy", BTreeMap::new(), "every 1h");
+    over(&check).await;
+    let here = app.cwd_path.clone();
+    app.cwd_path = here.join("elsewhere");
+    assert!(app.finish_workflow_job(&check).is_none());
+    assert_eq!(jobs(app), []);
+
+    app.cwd_path = here;
+    let made = app.finish_workflow_job(&check).expect("the same folder");
+    made.expect("made");
+    assert_eq!(jobs(app).len(), 1);
+}
+
+/// Neither the list nor the check waits for a file on the thread that asks, and one
+/// that ends without a result says so.
+#[tokio::test]
+async fn reading_is_done_elsewhere_and_can_end_without_a_result() {
+    let mut fixture = Fixture::new();
+    fixture.save(&command("tidy", "git gc"));
+    let app = &mut fixture.app;
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    app.before_workflow_reads_for_tests(move || {
+        let held = held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        held.recv().expect("the read is lost");
+    });
+    app.read_workflow_choices();
+    assert_eq!(app.workflow_choices(), None);
+    assert!(!app.workflow_choices_failed(), "it is still read");
+    go.send(()).expect("go on");
+    assert_eq!(choices(app).await.len(), 1);
+    assert!(!app.workflow_choices_failed());
+
+    let check = app.check_workflow_job("a", "tidy", BTreeMap::new(), "every 1h");
+    assert!(!check.is_over());
+    // Nobody will say "go on": both reads end without a result.
+    drop(go);
+    over(&check).await;
+    let told = app.finish_workflow_job(&check).expect("the same folder");
+    assert!(
+        matches!(told, Err(WorkflowJobRefusal::Workflow(_))),
+        "{told:?}"
+    );
+    assert_eq!(jobs(app), []);
+
+    app.read_workflow_choices();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !app.workflow_choices_failed() {
+        assert!(Instant::now() < deadline, "it is read for ever");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(app.workflow_choices(), None);
 }
 
 #[tokio::test]

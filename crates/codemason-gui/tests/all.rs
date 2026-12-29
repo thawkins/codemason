@@ -284,6 +284,8 @@ mod test_provider_credentials_gui;
 mod test_provider_dialog_masking_gui;
 #[path = "test_scheduled_dialog_gui.rs"]
 mod test_scheduled_dialog_gui;
+#[path = "test_scheduled_workflow_gui.rs"]
+mod test_scheduled_workflow_gui;
 
 #[path = "test_provider_dialog_reveal_gui.rs"]
 mod test_provider_dialog_reveal_gui;
