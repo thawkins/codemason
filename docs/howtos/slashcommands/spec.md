@@ -229,8 +229,8 @@ Reads the local Markdown design document and creates the draft spec plus an axum
   table, or `No issues found` when the files agree. `/spec impl` prints a
   `[warn]` line naming the critical-finding count before it starts.
 - Spec file writes are atomic (temp file plus rename). Writing an empty
-  REVIEW.md or FEEDBACK.md clears it. Task-completion heuristics only fire for
-  writes inside the active spec directory.
+  REVIEW.md or FEEDBACK.md clears it. Files that the agent writes into the
+  spec's folder do not change the status of any task.
 
 ## Related
 
