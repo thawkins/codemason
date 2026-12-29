@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- A how-to for loops, `docs/howtos/loops.md`: how to use and configure `/loop`, with three
+  examples to run and a picture of each step.
+
+### Fixed
+
+- **Loops:** when two codemasons start a loop in one session at almost the same moment, only
+  one runs. The other says that the session has another loop. Before, it ran without being
+  stored, and could replace the files that a rollback goes back to.
+- **Loops:** after the computer has slept, a codemason no longer pauses a loop that still runs
+  in another one.
+- **Loops:** the notice of a goal check that found the goal not met says `Continuing.` only
+  when the loop goes on, not when its budget is used up.
+- **Session map:** the card of a loop or spec run with two buttons is higher, so that its
+  last line is no longer cut off at the buttons and long lines wrap.
+
 ## [1.0.201] - 2026-12-29
 
 ### Changed

@@ -915,7 +915,9 @@ A loop outlives the app: close codemason, and the loop is paused and still there
 start it again. `/loop resume`, or `Resume` on the map, goes on with it, also with one that
 was stopped, failed or used up its budget. `/loop pause`, `/loop stop` and `/loop status`
 do what they say, also while the agent works.
-See [`docs/howtos/loopprogramming.md`](docs/howtos/loopprogramming.md).
+For three examples to run, step by step with pictures, see
+[`docs/howtos/loops.md`](docs/howtos/loops.md); the reference is
+[`docs/howtos/loopprogramming.md`](docs/howtos/loopprogramming.md).
 
 For a goal that takes days or weeks, ask the agent to create an **initiative**:
 a goal with milestones and a progress figure that every later session in the

@@ -14,6 +14,11 @@ injects stop conditions, a verification gate, workspace capture/rollback, and a
 
 ---
 
+New to loops? Start with the [Loops How-To](loops.md): three examples to run, step by step
+with pictures. This document is the reference.
+
+---
+
 ## Contents
 
 1. [What `/loop` adds](#1-what-loop-adds)
@@ -98,7 +103,7 @@ Everything up to the first whitespace is the agent preset; the remainder is the
 goal. Examples:
 
 ```
-/loop coder make all unit tests pass
+/loop general make all unit tests pass
 /loop general summarise every README under docs/ into one index
 ```
 
@@ -114,8 +119,8 @@ Three one-shot flags override the run's budgets (any position, `--flag value`
 or `--flag=value`; `--cost_limit` and `--cost-limit` are both accepted):
 
 ```
-/loop coder --max-steps 10 make all unit tests pass
-/loop coder "refactor the auth module" --max-steps=40 --cost_limit 200000
+/loop general --max-steps 10 make all unit tests pass
+/loop general "refactor the auth module" --max-steps=40 --cost_limit 2000000
 /loop general --timeout 30 ship the release notes
 ```
 
@@ -168,8 +173,7 @@ becomes `loop running`, and one spawned task runs
 `processor.process_message(&sid, &goal_text, &agent, flag)`.
 
 The **driver resolution** rule: the spec's agent preset wins; an unknown preset
-name falls back to the currently selected agent, so a typo never silently
-changes the driver.
+name runs an empty agent of that name, without the instructions of a preset.
 
 ---
 
@@ -305,7 +309,8 @@ command and the agent answers without a tool call, one more model call judges:
 2. It answers met or not met, with a reason. Missing proof means not met.
 3. Met: the loop ends as `completed`, and the reason is shown.
 4. Not met: the agent gets the reason and goes on, and a notice says
-   `Goal not met (check 1 of 10): <reason> Continuing.`
+   `Goal not met (check 1 of 10): <reason> Continuing.` Without `Continuing.`, the
+   budget is used up and the loop ends.
 5. After `loop.max_goal_checks` of these the loop pauses. An answer
    that cannot be read, an error or no answer within 120 seconds is tried once more,
    and then pauses the loop too.
@@ -346,7 +351,7 @@ app. It pauses, instead of ending, in these cases:
 | `/loop pause` | `paused by you` |
 | The goal check gave up (Section 7.1) | what the check said |
 | codemason was closed | `codemason was closed` |
-| codemason crashed or was killed | `codemason stopped unexpectedly`, up to a minute later |
+| codemason crashed or was killed | `codemason stopped unexpectedly`, a minute or two later |
 
 A paused loop never goes on by itself. Type `/loop resume` in its session, or press
 `Resume` on its card in the `Session map` tab, which opens the session first. The agent is
@@ -512,7 +517,7 @@ per-turn loop (see `docs/howtos/reactagent.md` for `agent_perf.*` / `stream.*`).
 {
   "loop": {
     "max_steps": 512,
-    "cost_limit": 200000,
+    "cost_limit": 2000000,
     "error_retry_allowance": 3,
     "checkpoints": true,
     "checkpoint_timeout_secs": 120,
@@ -609,7 +614,7 @@ HTTP/GUI autonomous-continuation feature.)
 Interactive dialog:
 
 1. `/loop`
-2. `agent`: `coder`
+2. `agent`: `general`
 3. `goal`: `cargo test -p codemason-app-core passes with zero failures`
 4. `verify cmd`: `cargo test -p codemason-app-core`
 5. `max steps`: `40`
@@ -618,18 +623,17 @@ Interactive dialog:
 The loop edits code, runs the tool, receives failures as observations, and
 iterates until the verify command exits 0 or the budget is spent.
 
-One-shot equivalent (no verify command, so the first tool-free answer ends the
-loop):
+One-shot equivalent (no verify command, so the goal check decides):
 
 ```
-/loop coder make cargo test -p codemason-app-core pass with zero failures
+/loop general make cargo test -p codemason-app-core pass with zero failures
 ```
 
 ### 13.2 Scoped refactor with protected paths
 
 Dialog values:
 
-- `agent`: `coder`
+- `agent`: `general`
 - `goal`: `rename crate codemason-server to codemason-http across the workspace`
 - `scope`: `crates/**, Cargo.toml`
 - `read-only`: `specs/**, docs/**`
@@ -671,7 +675,7 @@ curl -s -X POST http://127.0.0.1:3000/sessions/<id>/messages \
 Then, in the GUI against the same session, program the fix loop:
 
 ```
-/loop coder add doc comments to every function in the missing-docs list
+/loop general add doc comments to every function in the missing-docs list
 ```
 
 ### 13.5 CLI one-shot, then inspect the outcome
@@ -731,6 +735,7 @@ metric, and a `telemetry` block in an older config is ignored.
 
 ## 15. Related documentation
 
+- [`docs/howtos/loops.md`](loops.md) -- the step-by-step guide with three examples.
 - `docs/howtos/reactagent.md` -- the core per-turn ReACT agent loop (what runs
   underneath every `/loop` iteration), including `agent_perf.*`, `stream.*`, and
   compaction tuning.
