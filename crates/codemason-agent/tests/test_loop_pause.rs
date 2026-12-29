@@ -43,10 +43,10 @@ fn has_message_end(events: &[Event]) -> bool {
 }
 
 /// Runs a loop and does `act` once `is_time` holds.
-async fn run_and<A: Future<Output = ()>>(
+async fn run_and<A: Future<Output = ()> + Send>(
     rig: &Rig,
     spec: LoopSpec,
-    is_time: impl Fn() -> bool,
+    is_time: impl Fn() -> bool + Send + Sync,
     act: A,
 ) {
     let act = async {
@@ -175,7 +175,7 @@ async fn test_pause_then_interrupt_ends() {
     .await;
     let events = rig.seen();
     assert_eq!(ended(&events), ["interrupted"]);
-    assert!(paused(&events).is_empty());
+    assert_eq!(paused(&events), []);
     assert_eq!(rig.saved(), None);
 }
 
@@ -229,7 +229,7 @@ async fn test_lost_loop_stops_without_writing() {
         &[Reply::Held("not done"), Reply::Tool],
         &[Some(NOT_MET)],
     );
-    let row = std::cell::RefCell::new(None::<SavedLoop>);
+    let row = std::sync::OnceLock::<SavedLoop>::new();
     run_and(&rig, spec(), || rig.agent_requests() == 1, async {
         let storage = Arc::clone(rig.processor.session_manager.storage());
         let owner = |now_ms| codemason_agent::storage::RunOwner {
@@ -240,7 +240,8 @@ async fn test_lost_loop_stops_without_writing() {
         let gone = storage.pause_abandoned_loops(i64::MAX, "stopped unexpectedly");
         assert_eq!(gone.expect("pause"), 1);
         let claimed = storage.claim_paused_loop(&rig.session_id, owner(i64::MAX));
-        *row.borrow_mut() = claimed.expect("claim");
+        let claimed = claimed.expect("claim").expect("a paused loop");
+        row.set(claimed).expect("once");
         rig.release();
     })
     .await;
@@ -251,8 +252,8 @@ async fn test_lost_loop_stops_without_writing() {
     assert!(paused(&events)[0].0.contains("another codemason process"));
     assert!(has_message_end(&events));
     assert!(!rig.processor.loop_active(&rig.session_id).await);
-    assert!(row.borrow().is_some());
-    assert_eq!(rig.saved(), row.into_inner(), "the row is the other's");
+    let row = row.into_inner().expect("it was claimed");
+    assert_eq!(rig.saved(), Some(row), "the row is the other's");
 }
 
 #[tokio::test]
@@ -261,9 +262,10 @@ async fn test_loop_runs_when_it_cannot_be_stored() {
     let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON session_loops \
                   BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;";
     let storage = Arc::clone(rig.processor.session_manager.storage());
-    let conn = storage.conn_lock_for_test().expect("lock");
-    conn.execute_batch(refuse).expect("a trigger");
-    drop(conn);
+    {
+        let conn = storage.conn_lock_for_test().expect("lock");
+        conn.execute_batch(refuse).expect("a trigger");
+    }
     rig.run(Some(spec())).await;
     assert_eq!(rig.agent_requests(), 2);
     let events = rig.seen();
@@ -280,10 +282,11 @@ async fn test_loop_runs_when_it_cannot_be_stored() {
 async fn test_pause_of_a_loop_that_is_not_stored_ends_it() {
     let mut rig = Rig::new(&json!({}), &[Reply::Held("done")], &[]);
     let storage = Arc::clone(rig.processor.session_manager.storage());
-    let conn = storage.conn_lock_for_test().expect("lock");
-    conn.execute_batch("DROP TABLE session_loops")
-        .expect("no table");
-    drop(conn);
+    {
+        let conn = storage.conn_lock_for_test().expect("lock");
+        conn.execute_batch("DROP TABLE session_loops")
+            .expect("no table");
+    }
     run_and(&rig, spec(), || rig.agent_requests() == 1, async {
         assert!(
             rig.processor
@@ -294,5 +297,5 @@ async fn test_pause_of_a_loop_that_is_not_stored_ends_it() {
     .await;
     let events = rig.seen();
     assert_eq!(ended(&events), ["interrupted"]);
-    assert!(paused(&events).is_empty());
+    assert_eq!(paused(&events), []);
 }

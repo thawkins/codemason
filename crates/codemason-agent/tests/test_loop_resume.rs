@@ -203,7 +203,7 @@ async fn test_resume_twice() {
         processor.resume_paused_loop(id),
         processor.resume_paused_loop(id)
     );
-    let refused: Vec<_> = [one, two].into_iter().filter_map(Result::err).collect();
+    let refused: Vec<_> = one.err().into_iter().chain(two.err()).collect();
     assert_eq!(refused, [ResumeRefused::Runs]);
     processor.clear_loop(id).await;
     let none = processor.resume_paused_loop(id).await;
@@ -214,10 +214,11 @@ async fn test_resume_twice() {
 async fn test_resume_of_a_loop_that_cannot_be_read() {
     let rig = paused(json!({}), &[]).await;
     let storage = rig.processor.session_manager.storage();
-    let conn = storage.conn_lock_for_test().expect("lock");
-    conn.execute("UPDATE session_loops SET spec = '{'", [])
-        .expect("damaged");
-    drop(conn);
+    {
+        let conn = storage.conn_lock_for_test().expect("lock");
+        conn.execute("UPDATE session_loops SET spec = '{'", [])
+            .expect("damaged");
+    }
     let id = &rig.session_id;
     let refused = rig.processor.resume_paused_loop(id).await;
     assert!(matches!(refused, Err(ResumeRefused::Storage(_))));

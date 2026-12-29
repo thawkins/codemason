@@ -107,7 +107,7 @@ async fn test_paused_loop_of_a_closed_session_is_shown() {
     let shown = session(&map, "s");
     assert_eq!(shown.work, Work::LoopPaused);
     let since = shown.since.expect("since when").elapsed();
-    let ten_minutes = Duration::from_secs(595)..Duration::from_secs(660);
+    let ten_minutes = Duration::from_secs(595)..Duration::from_mins(11);
     assert!(ten_minutes.contains(&since), "{since:?}");
     let run = card(&map, "s");
     assert_eq!(run.spec.goal, "all tests pass");

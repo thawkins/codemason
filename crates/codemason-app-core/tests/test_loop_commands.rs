@@ -285,7 +285,7 @@ async fn test_resume_that_comes_too_late_frees_the_session() {
     assert!(app.status.contains("running already"), "{}", app.status);
     assert!(!app.session.is_processing);
     assert!(app.session.cancel_flag.is_none(), "the next message can go");
-    assert!(asked(&captured).is_empty());
+    assert_eq!(asked(&captured), [""; 0]);
 }
 
 /// The count of steps that the loop goes on from, which is in its first event.

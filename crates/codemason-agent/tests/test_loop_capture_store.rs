@@ -83,7 +83,7 @@ fn test_capture_round_trip() {
     assert!(load_capture(&dir, "s2").expect("no error").is_none());
     remove_capture(&dir, "s1").expect("removed");
     remove_capture(&dir, "s1").expect("nothing to remove");
-    assert!(names(&dir).is_empty());
+    assert_eq!(names(&dir), [""; 0]);
 }
 
 #[test]
@@ -191,19 +191,19 @@ async fn test_capture_goes_with_its_loop() {
     assert_eq!(names(kept.path()).len(), 1, "the offer is open");
     let id = &accepted.session_id;
     assert!(accepted.processor.rollback_loop(id).await.expect("ok"));
-    assert!(names(kept.path()).is_empty());
+    assert_eq!(names(kept.path()), [""; 0]);
 
     // Declined.
     let (declined, kept) = rig(&[write("after")], &[]);
     declined.run(Some(spec())).await;
     let id = &declined.session_id;
     declined.processor.clear_loop_capture(id).await;
-    assert!(names(kept.path()).is_empty());
+    assert_eq!(names(kept.path()), [""; 0]);
 
     // Nothing was changed.
     let (idle, kept) = rig(&[], &[]);
     idle.run(Some(spec())).await;
-    assert!(names(kept.path()).is_empty());
+    assert_eq!(names(kept.path()), [""; 0]);
 
     // Paused.
     let (paused, kept) = rig(&[write("after")], &[Some(NOT_MET)]);
@@ -214,7 +214,7 @@ async fn test_capture_goes_with_its_loop() {
         .processor
         .loop_store
         .forget_session(&paused.session_id);
-    assert!(names(kept.path()).is_empty());
+    assert_eq!(names(kept.path()), [""; 0]);
 }
 
 /// Declining dropped the files of every session.
@@ -238,7 +238,7 @@ async fn test_sweep_keeps_the_files_of_an_archived_session() {
     let storage = rig.processor.session_manager.storage();
     storage.archive_session(&rig.session_id).expect("archived");
     let file = kept.path().join(format!("{}.json.gz", rig.session_id));
-    let old = SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+    let old = SystemTime::now() - Duration::from_hours(48);
     let opened = std::fs::File::options().write(true).open(&file);
     opened.expect("open").set_modified(old).expect("aged");
     let store = &rig.processor.loop_store;

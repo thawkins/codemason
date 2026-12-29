@@ -32,6 +32,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use codemason_storage::snapshot::{Snapshot, restore_snapshot, take_snapshot};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::hash::BuildHasher;
 use std::io::{BufReader, BufWriter, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -48,7 +49,7 @@ const GIT_PROBE_TIMEOUT_SECS: u64 = 10;
 const CAPTURE_SUFFIX: &str = ".json.gz";
 /// How long a stored capture without a loop is left alone: the offer to roll
 /// back can still be open, also in another process.
-const CAPTURE_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
+const CAPTURE_KEPT: Duration = Duration::from_hours(24);
 
 /// Directories never captured or diffed (build outputs, VCS internals,
 /// session artefacts, dependency caches).
@@ -537,7 +538,11 @@ pub fn remove_capture(dir: &Path, session_id: &str) -> Result<()> {
 ///
 /// Returns an error when `dir` cannot be read. A file that cannot be removed is
 /// logged and stays.
-pub fn sweep_captures(dir: &Path, keep: &HashSet<String>, now: SystemTime) -> Result<usize> {
+pub fn sweep_captures<S: BuildHasher>(
+    dir: &Path,
+    keep: &HashSet<String, S>,
+    now: SystemTime,
+) -> Result<usize> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),

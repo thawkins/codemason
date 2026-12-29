@@ -829,8 +829,8 @@ pub struct SessionProcessor {
     pub skill_registry_cache: parking_lot::Mutex<Option<CachedSkillRegistry>>,
     /// Active goal-driven loop runs (spec `agentloop`), keyed by session id.
     ///
-    /// Set via [`SessionProcessor::start_loop`] when a loop is launched (TUI
-    /// `/loop` or HTTP `POST /loop`), and removed on termination. Plain chat
+    /// Set via [`SessionProcessor::start_loop`] when a loop is launched with
+    /// `/loop`, and removed when it ends or pauses. Plain chat
     /// turns have no entry and behave exactly as before; loop runs enforce
     /// the loop stop conditions (FR-010, FR-013, FR-014) in the agent loop.
     pub active_loops: tokio::sync::RwLock<HashMap<String, crate::session::loop_state::LoopTracker>>,

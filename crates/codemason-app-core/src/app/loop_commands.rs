@@ -89,15 +89,13 @@ impl App {
     }
 
     /// [`Self::stored_loop`]; when it cannot be read, the status line says so.
-    fn stored_loop_or_say(&mut self, id: &str) -> Option<Option<SavedLoop>> {
-        match self.stored_loop(id) {
-            Ok(run) => Some(run),
-            Err(e) => {
-                tracing::warn!(error = %e, session_id = id, "loop not read");
-                self.status = format!("loop: it could not be read: {e}");
-                None
-            }
+    fn stored_loop_or_say(&mut self, id: &str) -> anyhow::Result<Option<SavedLoop>> {
+        let stored = self.stored_loop(id);
+        if let Err(e) = &stored {
+            tracing::warn!(error = %e, session_id = id, "loop not read");
+            self.status = format!("loop: it could not be read: {e}");
         }
+        stored
     }
 
     /// Asks the running loop of session `id` to pause.
@@ -109,7 +107,7 @@ impl App {
             self.status = status_text::LOOP_PAUSING.to_string();
             return;
         }
-        let Some(run) = self.stored_loop_or_say(id) else {
+        let Ok(run) = self.stored_loop_or_say(id) else {
             return;
         };
         self.status = match run.map(|run| run.state) {
@@ -127,7 +125,7 @@ impl App {
             self.status = status_text::LOOP_STOPPING.to_string();
             return;
         }
-        let Some(run) = self.stored_loop_or_say(id) else {
+        let Ok(run) = self.stored_loop_or_say(id) else {
             return;
         };
         // Its card is made from this when it has ended.
@@ -177,7 +175,7 @@ impl App {
             self.status = status_text::LOOP_NEEDS_END_OF_TURN.to_string();
             return;
         }
-        let Some(stored) = self.stored_loop_or_say(session_id) else {
+        let Ok(stored) = self.stored_loop_or_say(session_id) else {
             return;
         };
         let (progress, start) = match stored {
@@ -318,7 +316,7 @@ impl App {
 
     /// Writes what is known of the loop of session `id` to the transcript.
     fn show_loop_status(&mut self, id: &str) {
-        let Some(stored) = self.stored_loop_or_say(id) else {
+        let Ok(stored) = self.stored_loop_or_say(id) else {
             return;
         };
         let report = match stored {

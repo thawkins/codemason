@@ -116,7 +116,7 @@ fn test_claim_paused_loop_once() {
     assert_eq!(again, None, "it runs");
     assert!(second.beat_loop("s", owner("b", NOW)).expect("beat"));
     assert!(second.end_loop("s", "b").expect("end"));
-    assert!(second.saved_loops().expect("loops").is_empty());
+    assert_eq!(second.saved_loops().expect("loops"), []);
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn test_loop_follows_its_session() {
     storage.fork_session("s", "copy", "copy").expect("fork");
     assert_eq!(only(&storage).session_id, "s", "a fork has none");
     storage.archive_session("s").expect("archive");
-    assert!(storage.saved_loops().expect("loops").is_empty());
+    assert_eq!(storage.saved_loops().expect("loops"), []);
     storage.unarchive_session("s").expect("unarchive");
     assert_eq!(only(&storage).session_id, "s");
 
