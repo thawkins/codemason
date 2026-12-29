@@ -4338,8 +4338,8 @@ cdmn serve --addr 127.0.0.1:3000   # --addr defaults to 127.0.0.1:3000
 | GET | `/v1/models` | OpenAI-compatible model list (spec `openhands` FR-003) |
 | POST | `/v1/chat/completions` | OpenAI-compatible chat completion; `stream:false` returns JSON, `stream:true` returns `chat.completion.chunk` SSE (spec `openhands` FR-003, FR-011, FR-012) |
 | POST | `/scheduled/{id}/webhook` | Public webhook of a scheduled job: start a run with the request body as context (spec `openhands` FR-013); `409` while the last run of its workflow is unfinished |
-| GET | `/scheduled` | List the scheduled jobs of the config (bearer) |
-| GET | `/scheduled/runs/{id}` | List the newest runs of a config job (bearer) |
+| GET | `/scheduled` | List the scheduled jobs of the config: the backend of the next run, whether a run is `running` and whether it is `waiting` for an approval (bearer) |
+| GET | `/scheduled/runs/{id}` | List the newest runs of a config job; `standing` is how the workflow run of each stands now: `running`, `waiting`, `interrupted` or `{"ended": <outcome>}` (bearer) |
 | POST | `/scheduled/{id}/run` | Start a manual run now; `409` while one is live in the same folder, or waits for an approval (bearer) |
 | GET | `/research` | List research items; `?all` (also `?all=true` or `?all=1`) includes archived items, `?q=` keeps those whose name, title, topic or status contains the text |
 | POST | `/research` | Create + run a research session of `type` `report` (default), `compare` or `track` (returns `202 Accepted` with `Location` header; `503` when a comparison or tracker has no model) |

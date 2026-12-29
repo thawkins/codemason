@@ -899,7 +899,9 @@ fn operation_object(op: &Operation) -> Value {
         );
     }
     let conflict = match op.path {
-        "/scheduled/{id}/run" => Some("A run of this job is still going in the same folder"),
+        "/scheduled/{id}/run" => {
+            Some("A run of this job is still going in the same folder, or waits for an approval")
+        }
         "/scheduled/{id}/webhook" => Some("The last run of the job's workflow is unfinished"),
         _ => None,
     };
@@ -1259,7 +1261,11 @@ fn schemas() -> Value {
                 "backend": { "type": "string" },
                 "enabled": { "type": "boolean" },
                 "next_due": { "type": ["string", "null"] },
-                "running": { "type": "boolean" }
+                "running": { "type": "boolean" },
+                "waiting": {
+                    "type": "boolean",
+                    "description": "Whether its workflow waits for a person to answer an approval"
+                }
             },
             "required": ["id", "trigger", "backend", "enabled"]
         },
@@ -1282,7 +1288,23 @@ fn schemas() -> Value {
                 "output_ref": { "type": ["string", "null"] },
                 "session_id": { "type": ["string", "null"] },
                 "detail": { "type": ["string", "null"] },
-                "suspended": { "type": "boolean" }
+                "suspended": { "type": "boolean" },
+                "workflow": { "type": ["string", "null"] },
+                "workflow_run_id": { "type": ["string", "null"] },
+                "standing": {
+                    "description": "How its workflow run stands now; null without one",
+                    "oneOf": [
+                        { "type": "null" },
+                        { "type": "string", "enum": ["running", "waiting", "interrupted"] },
+                        {
+                            "type": "object",
+                            "properties": {
+                                "ended": { "type": "string", "enum": ["success", "error", "cancelled", "skipped"] }
+                            },
+                            "required": ["ended"]
+                        }
+                    ]
+                }
             },
             "required": [
                 "id", "source", "job_id", "directory", "trigger", "started_at", "backend",

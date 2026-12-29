@@ -973,3 +973,71 @@ async fn an_empty_webhook_puts_nothing_into_a_workflow() {
     let (_, inputs) = wait_for_approval(&state).await;
     assert_eq!(inputs, r#"{"issue":""}"#);
 }
+
+/// Asserts that the OpenAPI schema `name` has every field of `sent`.
+fn assert_fields_documented(name: &str, sent: &serde_json::Value) {
+    let document = codemason_server::routes::openapi::document();
+    let documented = document["components"]["schemas"][name]["properties"].clone();
+    for field in sent.as_object().expect("an object").keys() {
+        assert!(documented[field].is_object(), "{name}.{field}");
+    }
+}
+
+/// `GET /scheduled` tells where the next run works and that a person must act,
+/// and the history how each run stands now.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_lists_say_how_a_workflow_stands_and_where_it_runs() {
+    let env = WorkflowEnv::new();
+    let user = env.folder.join("user").join("codemason");
+    std::fs::create_dir_all(&user).expect("folder");
+    let config = r#"{ "execution_backend": "podman" }"#;
+    std::fs::write(user.join("codemason.json"), config).expect("write");
+    let state = env.state();
+    let app = router(state.clone());
+    let standing = async || {
+        let runs = body_json(send(&app, "GET", "/scheduled/runs/triage").await).await;
+        let runs = runs.as_array().expect("array").clone();
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_fields_documented("ScheduledRun", &runs[0]);
+        runs[0]["standing"].clone()
+    };
+
+    let job = listed(&app, "triage").await;
+    assert_fields_documented("ScheduledJob", &job);
+    assert_eq!(job["backend"], "podman");
+    assert_eq!(
+        (&job["running"], &job["waiting"]),
+        (&false.into(), &false.into())
+    );
+
+    let accepted = post_triage(&app, WEBHOOK_BODY).await;
+    assert_eq!(body_json(accepted).await["backend"], job["backend"]);
+    let (workflow_run, _) = wait_for_approval(&state).await;
+    let job = listed(&app, "triage").await;
+    assert_eq!(
+        (&job["running"], &job["waiting"]),
+        (&true.into(), &true.into())
+    );
+    assert_eq!(standing().await, "waiting");
+
+    // Someone answered elsewhere, and a runner goes on with it.
+    let now_ms = Utc::now().timestamp_millis();
+    let storage = &state.storage;
+    let taken = storage.claim_workflow_run(&workflow_run, "runner", now_ms, i64::MAX);
+    assert!(taken.expect("claim").is_some());
+    let job = listed(&app, "triage").await;
+    assert_eq!(
+        (&job["running"], &job["waiting"]),
+        (&true.into(), &false.into())
+    );
+    assert_eq!(standing().await, "running");
+}
+
+#[test]
+fn the_document_names_a_waiting_run_as_a_reason_not_to_start() {
+    let document = codemason_server::routes::openapi::document();
+    let refused = &document["paths"]["/scheduled/{id}/run"]["post"]["responses"]["409"];
+    let text = refused["description"].as_str().expect("a description");
+    assert!(text.contains("waits for an approval"), "{text}");
+}

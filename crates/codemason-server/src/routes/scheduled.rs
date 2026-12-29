@@ -7,11 +7,13 @@
 //!   plain text) payload from an external system, starts a run of the named job
 //!   with the payload supplied as prompt context, and returns `200 OK` with the
 //!   new run id, or `409` while the last run of a workflow is unfinished. The
-//!   route is **public** (like `/health`) because an external system such as a GitHub webhook has no bearer token; the run itself
-//!   executes through the same permission-checked agent loop as any other turn,
-//!   in the job's configured backend (FR-033).
-//! - **Jobs and runs** (FR-018): `GET /scheduled` lists the jobs and their
-//!   next-due times; `GET /scheduled/runs/{id}` lists a job's runs;
+//!   route is **public** (like `/health`) because an external system such as a
+//!   GitHub webhook has no bearer token. An agent runs through the same
+//!   permission-checked loop as in any other turn, in the backend that the job
+//!   names (FR-033); a workflow runs in the backend of the job's folder.
+//! - **Jobs and runs** (FR-018): `GET /scheduled` lists the jobs, their
+//!   next-due times and whether they run or wait for an approval;
+//!   `GET /scheduled/runs/{id}` lists a job's runs and how each stands now;
 //!   `POST /scheduled/{id}/run` starts a manual run. These are authenticated
 //!   like the rest of the REST API.
 //!
@@ -275,10 +277,11 @@ async fn list_jobs(State(state): State<AppState>) -> Response {
                 "name": def.display_name(),
                 "trigger": def.trigger.label(),
                 "schedule": def.trigger.schedule(),
-                "backend": def.backend_label(),
+                "backend": job.backend,
                 "enabled": def.enabled,
                 "next_due": job.upcoming().map(|due| due.to_rfc3339()),
                 "running": job.running,
+                "waiting": job.waiting,
             })
         })
         .collect();

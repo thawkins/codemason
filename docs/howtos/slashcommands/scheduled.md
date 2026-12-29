@@ -395,8 +395,8 @@ The routes know the jobs of the config only. Times are in UTC.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| `GET` | `/scheduled` | bearer | List the jobs and their next times |
-| `GET` | `/scheduled/runs/<id>` | bearer | List the job's 100 newest runs |
+| `GET` | `/scheduled` | bearer | List the jobs, their next times and whether they are `running` and `waiting` for an approval |
+| `GET` | `/scheduled/runs/<id>` | bearer | List the job's 100 newest runs. `outcome` is what was stored when a run ended; `standing` is how its workflow stands now, for example after you resumed it |
 | `POST` | `/scheduled/<id>/run` | bearer | Start a run. `409` while a scheduled or manual run of the job is going in that folder or waits for an approval, `404` for an unknown job or one that is off, `503` when the whole block is off |
 | `POST` | `/scheduled/<id>/webhook` | the job's secret | Start a run with the body as payload. `401` for a wrong secret, an unknown job or one that is off, also when the whole block is off; `403` for a job without a secret; `409` while the last run of its workflow is unfinished |
 

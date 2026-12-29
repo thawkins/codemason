@@ -816,15 +816,19 @@ impl JobEngine {
     }
 
     /// The `limit` newest runs of the config job `id`, in any ASCII letter
-    /// case, newest first.
+    /// case, newest first. Each says how its workflow run stands now, if it has one.
     ///
     /// # Errors
     ///
     /// Returns an error if the query fails.
     pub async fn list_runs(&self, id: &str, limit: usize) -> anyhow::Result<Vec<ScheduledRun>> {
-        let id = id.to_string();
+        let (id, token, stale) = (id.to_string(), self.token.clone(), self.timing.stale);
         self.processor
-            .storage_op(move |s| s.list_config_runs_any_case(&id, limit))
+            .storage_op(move |s| {
+                let owner = run_owner(&token, stale);
+                let runs = s.list_config_runs_any_case(&id, limit)?.into_iter();
+                runs.map(|run| with_standing(s, run, owner)).collect()
+            })
             .await
     }
 
