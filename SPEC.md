@@ -4066,7 +4066,8 @@ The code is `codemason-agent::session::{loop_store, loop_resume, loop_capture}`.
 - **Several processes.** A running loop belongs to the process that runs it, which reports
   every 10 seconds. One that was silent for 60 seconds is paused by any other process, as
   `codemason stopped unexpectedly`. A process that did not look for silent loops for 30
-  seconds, as when the computer slept, first gives the others 20 seconds to report again.
+  seconds, as when the computer slept or its window was idle, first gives the others 20
+  seconds to report again.
   Resuming claims the row in one transaction, so a loop runs once. A process that lost its
   loop stops at its next step, and until then its calls of tools that write are refused. An
   offer to roll back that was answered in one process is closed in the others too.

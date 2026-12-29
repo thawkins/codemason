@@ -380,9 +380,14 @@ fn store_of_another(rig: &Rig, now_ms: i64) -> SavedLoop {
 async fn test_new_loop_is_refused_beside_one_of_another_process() {
     let rig = Rig::new(&json!({}), &[], &[]);
     let row = store_of_another(&rig, chrono::Utc::now().timestamp_millis());
+    let storage = rig.processor.session_manager.storage();
+    let files = storage.set_loop_files(&rig.session_id, "its files");
+    files.expect("recorded");
     assert!(!rig.processor.start_loop(&rig.session_id, spec()).await);
     assert!(!rig.processor.loop_active(&rig.session_id).await);
     assert_eq!(rig.saved(), Some(row));
+    let files = storage.loop_files(&rig.session_id).expect("read");
+    assert_eq!(files.as_deref(), Some("its files"));
 }
 
 const SECOND: i64 = 1000;
@@ -428,4 +433,31 @@ async fn test_first_look_pauses_a_silent_loop() {
     store_of_another(&rig, start);
     let paused = rig.processor.pause_abandoned_loops_at(start + HOUR);
     assert_eq!(paused.expect("a look"), 1);
+}
+
+/// An idle window looks rarely, which must not hide a crash for good.
+#[tokio::test]
+async fn test_rare_looks_pause_a_silent_loop() {
+    let rig = Rig::new(&json!({}), &[], &[]);
+    let start = chrono::Utc::now().timestamp_millis();
+    store_of_another(&rig, start);
+    let look = |at| rig.processor.pause_abandoned_loops_at(start + at);
+    let paused = [0, HOUR, 2 * HOUR].map(|at| look(at).expect("a look"));
+    assert_eq!(paused, [0, 0, 1]);
+}
+
+/// Each time the other process reports once before the computer sleeps again.
+#[tokio::test]
+async fn test_short_wakes_pause_no_loop_that_runs_elsewhere() {
+    let rig = Rig::new(&json!({}), &[], &[]);
+    let start = chrono::Utc::now().timestamp_millis();
+    store_of_another(&rig, start);
+    let storage = rig.processor.session_manager.storage();
+    for wake in 0..4 {
+        let at = start + wake * HOUR;
+        let look = rig.processor.pause_abandoned_loops_at(at);
+        assert_eq!(look.expect("a look"), 0, "wake {wake}");
+        let beat = storage.beat_loop(&rig.session_id, another(at + 9 * SECOND));
+        assert!(beat.expect("a beat"));
+    }
 }

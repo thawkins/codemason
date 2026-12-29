@@ -716,3 +716,15 @@ async fn test_rollback_does_not_ask_over_a_running_turn() {
     app.session.is_processing = false;
     assert!(!comes_back(&mut app, 60).await, "the loop went on");
 }
+
+/// A loop whose turn failed before it said that it started is not about to run.
+#[tokio::test]
+async fn test_rollback_asks_after_a_loop_that_failed_to_start() {
+    let (mut app, _dir, _target) = Box::pin(edited_after_the_end()).await;
+    let shown = app.session.session_id.replace("another".to_string());
+    app.execute_slash_command("/loop general a goal").await;
+    assert!(app.session.cancel_flag.take().is_some(), "it was sent");
+    app.session.session_id = shown;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    assert!(comes_back(&mut app, 1000).await);
+}

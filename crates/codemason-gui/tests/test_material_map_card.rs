@@ -399,6 +399,35 @@ fn high_card(
     (texts(&harness), button)
 }
 
+/// Its last line ends at the button, whether or not it would fit above.
+#[test]
+fn test_material_run_card_with_one_button_stays_as_it_was() {
+    let palette = support_material::palette();
+    let harness = support_material::builder().build_ui(move |ui| {
+        let action = RunAction {
+            label: "Open session",
+            icon: Some(Icon::ChevronRight),
+            is_outlined: false,
+        };
+        let card = RunCard {
+            title: "Loop paused",
+            detail: &[Part::Text("why".to_string())],
+            progress: None,
+            facts: VERY_LONG,
+            tone: MapTone::Waiting,
+            actions: &[action],
+        };
+        run_card(ui, &palette, place(RUN), &card, 0.0);
+    });
+    let button = harness.get_by_label("Open session Loop paused").rect();
+    let texts = texts(&harness);
+    let facts = texts
+        .iter()
+        .find(|(text, ..)| text.starts_with("a finding"));
+    let (.., at) = facts.expect("the facts");
+    assert!(at.right() <= button.left(), "{at:?} reaches {button:?}");
+}
+
 /// Whether one of `texts` is all of `text`, whatever its line breaks.
 fn is_whole(texts: &[(String, Color32, Rect)], text: &str) -> bool {
     let words = |text: &str| text.split_whitespace().collect::<String>();
@@ -427,7 +456,8 @@ fn test_material_run_card_with_two_buttons_keeps_its_text_clear() {
     for progress in [None, Some(0.4)] {
         for (detail, facts) in [(VERY_LONG, VERY_LONG), ("short", "short"), ("", "short")] {
             let (texts, button) = high_card(detail, facts, progress);
-            let own = |at: &Rect| at.center().y < button.top();
+            // Of the buttons: their labels and icons.
+            let own = |at: &Rect| at.top() < button.top() || at.left() < button.left();
             let lines: Vec<Rect> = texts.iter().map(|(.., at)| *at).filter(own).collect();
             assert!(lines.len() >= 3, "the icon, the title and the facts");
             for at in &lines {

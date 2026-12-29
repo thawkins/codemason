@@ -30,9 +30,9 @@ const BEAT: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(2);
 /// A running loop that was silent for longer has lost its process.
 const STALE_MS: i64 = 60_000;
-/// Looks for silent loops come every 10 seconds. After a longer break, this process
-/// did not run for a while, as when the computer slept: then the others were silent
-/// for that reason too.
+/// After a longer break between two looks for silent loops, this process may not have
+/// run for a while, as when the computer slept: then the others were silent for that
+/// reason too. An idle window also looks rarely.
 const LOOK_GAP_MS: i64 = 30_000;
 /// How long the others then have to report again: more than one [`BEAT`].
 const WAKE_GRACE_MS: i64 = 20_000;
@@ -63,8 +63,17 @@ pub(crate) const fn stale_before(now_ms: i64) -> i64 {
 struct Looks {
     /// When the last one was, in epoch milliseconds.
     last_ms: i64,
-    /// From when on a silent loop has lost its process.
-    trusted_from_ms: i64,
+    /// The last break between two looks, while it still counts.
+    gap: Option<Gap>,
+}
+
+/// A break between two looks.
+#[derive(Debug, Clone, Copy)]
+struct Gap {
+    /// When it ended, in epoch milliseconds.
+    end_ms: i64,
+    /// The heartbeats before this were too old already when it began.
+    stale_before_ms: i64,
 }
 
 /// The running loops of one processor that are in the database.
@@ -548,24 +557,31 @@ impl LoopStore {
 
     /// Notes a look for silent loops at `now_ms`, in epoch milliseconds.
     ///
+    /// After a break in the looks, and for [`WAKE_GRACE_MS`] from then on, only the
+    /// loops count that were silent for too long before it. So a loop that really has
+    /// lost its process is found by the second look, however rare they are.
+    ///
     /// # Returns
     ///
-    /// Whether a loop that is silent has lost its process. Not shortly after a break
-    /// in the looks, or after the clock was set back.
-    pub(crate) fn trusts_silence(&self, now_ms: i64) -> bool {
+    /// The loops with a heartbeat before this have lost their process.
+    pub(crate) fn note_look(&self, now_ms: i64) -> i64 {
         let mut looks = self.looks.lock();
-        let trusted_from_ms = match *looks {
-            None => now_ms,
-            Some(before) if (0..=LOOK_GAP_MS).contains(&(now_ms - before.last_ms)) => {
-                before.trusted_from_ms
+        let gap = looks.and_then(|before| {
+            if now_ms - before.last_ms > LOOK_GAP_MS {
+                Some(Gap {
+                    end_ms: now_ms,
+                    stale_before_ms: stale_before(before.last_ms),
+                })
+            } else {
+                let counts = |gap: &Gap| (0..WAKE_GRACE_MS).contains(&(now_ms - gap.end_ms));
+                before.gap.filter(counts)
             }
-            Some(_) => now_ms + WAKE_GRACE_MS,
-        };
+        });
         *looks = Some(Looks {
             last_ms: now_ms,
-            trusted_from_ms,
+            gap,
         });
-        now_ms >= trusted_from_ms
+        gap.map_or_else(|| stale_before(now_ms), |gap| gap.stale_before_ms)
     }
 
     /// Stops the heartbeat; the loop is over here, or paused.

@@ -95,9 +95,9 @@ pub struct RunCardResponse {
 ///
 /// * `ui` - the ui to draw in.
 /// * `palette` - the colours.
-/// * `rect` - where the card goes. Its buttons hang over the bottom edge. When all
-///   lines have room above them, the card is high: the last line then does not end
-///   at the buttons, and long lines wrap into the room that is left.
+/// * `rect` - where the card goes. Its buttons hang over the bottom edge. With two of
+///   them and room for all lines above, the card is high: the last line then does not
+///   end at the buttons, and long lines wrap into the room that is left.
 /// * `card` - what it shows.
 /// * `pulse` - how far the icon of [`MapTone::Working`] has turned, 0 to 1; 0
 ///   without motion.
@@ -203,7 +203,7 @@ fn paint(
     let fixed = title.size().y + LINE_GAP + bar;
     let above = button.map_or(rect.bottom(), |button| button.top() - BUTTON_ROOM);
     let spare = above - rect.top() - TOP_ROOM - fixed - 2.0 * row;
-    let (detail, facts, middle) = if button.is_some() && spare >= 0.0 {
+    let (detail, facts, middle) = if card.actions.len() > 1 && spare >= 0.0 {
         // The detail wraps first, and the facts into what it leaves.
         let rows = 2 + (spare / row) as usize;
         let detail = detail(rows - 1);
