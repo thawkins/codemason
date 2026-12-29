@@ -13,10 +13,10 @@ use std::path::Path;
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
-use codemason_agent::goal::build_evaluation_context;
+use codemason_agent::goal::goal_evidence;
 use codemason_agent::skill::args::substitute_args;
 use codemason_agent::task::TaskEntry;
-use codemason_types::message::{Message, MessagePart, Role};
+use codemason_types::message::MessagePart;
 
 // -- TaskEntry clone (T-012, FR-006/FR-016) --------------------------------
 
@@ -77,30 +77,17 @@ fn bench_substitute_args(c: &mut Criterion) {
     });
 }
 
-// -- Goal evaluation context builder (T-018, FR-012) ----------------------
+// -- Evidence of a goal check (T-018, FR-012) ------------------------------
 
-fn bench_build_evaluation_context(c: &mut Criterion) {
-    let mut messages = Vec::new();
-    for i in 0..200 {
-        let role = if i % 2 == 0 {
-            Role::User
-        } else {
-            Role::Assistant
-        };
-        messages.push(Message::new(
-            "sess-bench",
-            role,
-            vec![MessagePart::Text {
-                text: format!("Message {i}: doing some work on the codebase."),
-            }],
-        ));
-    }
+fn bench_goal_evidence(c: &mut Criterion) {
+    let parts: Vec<MessagePart> = (0..200)
+        .map(|i| MessagePart::Text {
+            text: format!("Message {i}: doing some work on the codebase."),
+        })
+        .collect();
 
-    c.bench_function("build_evaluation_context", |b| {
-        b.iter(|| {
-            let ctx = build_evaluation_context(black_box(&messages), 10_000);
-            black_box(ctx);
-        });
+    c.bench_function("goal_evidence", |b| {
+        b.iter(|| black_box(goal_evidence(black_box(&parts), 10_000)));
     });
 }
 
@@ -155,7 +142,7 @@ criterion_group!(
     benches,
     bench_task_entry_clone,
     bench_substitute_args,
-    bench_build_evaluation_context,
+    bench_goal_evidence,
     bench_canonical_path_cache,
 );
 criterion_main!(benches);

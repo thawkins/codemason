@@ -11384,8 +11384,6 @@ fn handle_template_command(app: &mut App, args: &str) {
 /// - `/goal show` - show the current goal status
 /// - `/goal test` - manually test if the current goal is satisfied
 fn handle_goal_command(app: &mut App, args: &str) {
-    use codemason_agent::goal::GoalCondition;
-
     if args.is_empty() {
         let output = r"## Goal-Based Autonomous Stop
 
@@ -11423,10 +11421,9 @@ autonomous execution and halt when the goal is satisfied.";
             // the confirmation is shown; `/goal show`/`test` therefore always
             // report "no goal set" until the storage round-trip lands (tracked
             // by the piegap FR-011 goal-hook follow-up).
-            let goal = GoalCondition::new(rest);
             let output = format!(
                 "## Goal Set\n\n**Goal:** {}\n\nThe agent will evaluate this goal after each turn\nand halt autonomous execution when it is satisfied.\n\nUse `/goal show` to check status or `/goal clear` to remove.",
-                goal.description
+                rest
             );
             app.append_assistant_text(&output);
             app.status = crate::status_text::goal_set(rest);
