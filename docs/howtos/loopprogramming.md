@@ -120,7 +120,7 @@ or `--flag=value`; `--cost_limit` and `--cost-limit` are both accepted):
 
 ```
 /loop general --max-steps 10 make all unit tests pass
-/loop general "refactor the auth module" --max-steps=40 --cost_limit 200000
+/loop general "refactor the auth module" --max-steps=40 --cost_limit 2000000
 /loop general --timeout 30 ship the release notes
 ```
 
@@ -173,8 +173,7 @@ becomes `loop running`, and one spawned task runs
 `processor.process_message(&sid, &goal_text, &agent, flag)`.
 
 The **driver resolution** rule: the spec's agent preset wins; an unknown preset
-name falls back to the currently selected agent, so a typo never silently
-changes the driver.
+name runs an empty agent of that name, without the instructions of a preset.
 
 ---
 
@@ -518,7 +517,7 @@ per-turn loop (see `docs/howtos/reactagent.md` for `agent_perf.*` / `stream.*`).
 {
   "loop": {
     "max_steps": 512,
-    "cost_limit": 200000,
+    "cost_limit": 2000000,
     "error_retry_allowance": 3,
     "checkpoints": true,
     "checkpoint_timeout_secs": 120,

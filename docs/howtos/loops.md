@@ -51,12 +51,13 @@ goal --> the agent works --> it says it is done --> is the goal met? --yes--> co
 | Its steps or tokens are used up | ended: `budget_exhausted` |
 | You press `Esc` or type `/loop stop` | ended: `interrupted` |
 | Something fails that cannot be repaired | ended: `error` |
+| You press `Deny` for an edit or a command, or do not answer for 2 minutes | ended: `error` |
 | You type `/loop pause`, or close codemason | paused |
-| The goal check says "not met" too often | paused |
+| The goal check says "not met" too often, or does not work | paused |
 
 One **step** is one answer of the model, mostly with a tool call in it. A loop is not a way
 around your permissions: the agent asks before it edits files or runs commands, as in any
-other session.
+other session. Simple commands, such as `ls`, `cp` and `mv`, run without a question.
 
 ---
 
@@ -150,7 +151,8 @@ tests, because the easiest way to a passing test is to change the test.
 | `read-only` | `test.sh` | The agent may read the tests, but not change them |
 | `max steps` | `20` | Enough for this, and a limit if it gets stuck |
 
-`Tab` goes to the next field. Leave the others as they are.
+`Tab` goes to the next field. `max steps` already holds a number, usually 512: select it with
+`Ctrl+A`, then type yours. Leave the other fields as they are.
 
 ![The /loop setup dialog with the goal, the verify command sh test.sh, test.sh as read-only and 20 as max steps](images/loops/tests-1-setup.png)
 
@@ -208,7 +210,8 @@ the agent goes on.
 
 ![The chat with the notice: Goal not met, check 1 of 10, the examples were not run. Continuing.](images/loops/readme-2-not-met.png)
 
-**3. Pause it.** Type `/loop pause`. The loop pauses after its current step. You can now close
+**3. Pause it.** Type `/loop pause`. The loop pauses after its current step. The status line then
+says `/resume to continue`, but that command goes on without the loop: use `/loop resume`. You can now close
 codemason, or use the session for something else, and come back tomorrow. Open the
 `Session map` tab: the card says `Loop paused` and why, and has a `Resume` button.
 
@@ -237,10 +240,12 @@ so you also see it when the loop ended while you were away.
 This loop deletes files, so it gets tight limits: three tools, three steps, and a question
 before each deletion. The folder `old/` has three scripts. `report.sh` still needs one of them.
 
-**1. Set the limits.** Type `/loop` and fill in:
+**1. Set the limits.** Type `/loop` and fill in. Replace the number in `max steps` with
+`Ctrl+A` again:
 
 | Field | Type this | Why |
 | --- | --- | --- |
+| The list of agents | `general` | It can delete files |
 | `goal` | `Every script in old/ is called by another script` | The unused ones have to go |
 | `read-only` | `price.sh, test.sh, report.sh` | Only `old/` is up for change |
 | `tools` | `Read, Grep, rm` | It can read, search and delete a file, but not edit one or run a command |
@@ -252,14 +257,14 @@ Leave `checkpoints` on.
 ![The /loop setup dialog with the goal, three read-only files, three tools, 3 steps, a cost limit and checkpoints on](images/loops/tidy-1-setup.png)
 
 **2. Decide on each deletion.** The agent searches for who calls what, and wants to delete
-`old/price-v1.sh`. With `checkpoints` on, a loop always asks before it deletes something, also
+`old/price-v1.sh`. With `checkpoints` on, a loop always asks before it uses the `rm` tool, also
 if you have a rule that allows it. No answer within 120 seconds counts as "no". Press
 `Allow once`, and again for `old/price-v2.sh`.
 
 ![The question Permission required before old/price-v1.sh is deleted](images/loops/tidy-2-checkpoint.png)
 
 **3. See the budget run out.** Three steps are used up before the agent could say that it is
-done. The loop ends and offers to roll back. Both files are listed.
+done. (An agent that deletes both files in one step can finish in time.) The loop ends and offers to roll back. Both files are listed.
 
 ![The question Roll back the loop's changes? after budget_exhausted, with the two deleted files](images/loops/tidy-3-budget.png)
 
@@ -274,7 +279,8 @@ done. The loop ends and offers to roll back. Both files are listed.
 > ([#414](https://github.com/thawkins/codemason/issues/414)).
 
 **5. Or go on instead.** If you like what the loop has done, press `Keep changes` in step 3, and
-then `Resume` on its card. A loop that used up its budget gets the same budget again.
+then `Resume` on its card. A loop that used up its budget gets the same budget again. A later
+rollback then goes back to this point only, not to the start.
 
 ![The Session map with the card Loop finished: budget used up, with the buttons Resume and Acknowledged](images/loops/tidy-5-resume.png)
 
@@ -300,8 +306,8 @@ A goal says what is true at the end, not what to do.
 5. **Give it a budget.** Start with 20 to 50 steps. You can resume it if that was too few.
 
 `scope` and `read-only` take patterns with commas between them, such as `src/**, docs/*.md`.
-A loop without a `scope` stays in the folder of its session. With one, its file tools cannot
-even read a file outside it, so use `read-only` if the agent should see the rest.
+A loop without a `scope` stays in the folder of its session. With one, its file tools
+also refuse to read a path outside it, so use `read-only` if the agent should see the rest.
 
 ---
 
@@ -338,7 +344,7 @@ project the section is ignored, so that a project you downloaded cannot raise yo
 {
   "loop": {
     "max_steps": 100,
-    "cost_limit": 500000,
+    "cost_limit": 5000000,
     "checkpoint_timeout_secs": 300,
     "judge": true,
     "judge_model": { "provider_id": "anthropic", "model_id": "claude-haiku-5-5" },
@@ -356,13 +362,17 @@ project the section is ignored, so that a project you downloaded cannot raise yo
 | `judge_model` | the model of the session | The model of the goal check. A small one is cheaper. Its provider gets to read what the agent did |
 | `max_goal_checks` | 10 | How often the check may say "not met" before the loop pauses and waits for you |
 
+**Choose `cost_limit` with care.** Each step sends the whole conversation and the descriptions
+of all tools again. With the built-in tools that is 50,000 tokens or more for each step, so
+100,000 tokens end a loop after about two steps. Fewer `tools` make a step smaller.
+
 A value for one loop wins over the config:
 
 | Setting | In the dialog | As a flag |
 | --- | --- | --- |
 | Steps | `max steps` | `--max-steps 40` |
-| Tokens | `cost limit` | `--cost-limit 200000` |
-| Time for an answer | - | `--timeout 300` |
+| Tokens | `cost limit` | `--cost-limit 2000000` |
+| Time for an answer before a deletion | - | `--timeout 300` |
 | Questions before deletions | `checkpoints` | - |
 
 `checkpoints` and `error_retry_allowance` can stand in the config too, but this version does not
@@ -376,10 +386,11 @@ than 3 steps in a row have a failed tool call
 **Careful.** For a loop that you watch:
 
 ```json
-{ "loop": { "max_steps": 20, "cost_limit": 200000, "max_goal_checks": 3 } }
+{ "loop": { "max_steps": 20, "cost_limit": 1500000, "max_goal_checks": 3 } }
 ```
 
-**Long.** For a big task in a branch of its own. The questions wait 30 minutes:
+**Long.** For a big task in a branch of its own. Questions before
+deletions wait 30 minutes, all others still 2:
 
 ```json
 { "loop": { "max_steps": 300, "checkpoint_timeout_secs": 1800 } }
@@ -388,15 +399,26 @@ than 3 steps in a row have a failed tool call
 **Frugal.** Without goal checks. Always give a verify command with this one:
 
 ```json
-{ "loop": { "max_steps": 40, "cost_limit": 100000, "judge": false } }
+{ "loop": { "max_steps": 15, "cost_limit": 1000000, "judge": false } }
 ```
 
 ### Let it run without you
 
-A loop waits at each permission question. To let it work alone, allow in advance what it needs:
-press `Always allow` when it asks, or write rules as in [Permissions](permissions.md). With
-`checkpoints` on, it still asks before it deletes files, throws Git work away or installs
-packages.
+A question about an edit or a command waits 2 minutes. No answer counts as `Deny`, and a
+`Deny` there ends the loop with `error`. `Resume` goes on with it.
+
+To let a loop work alone, allow in advance what it needs: press `Always allow` when it asks, or
+write rules as in [Permissions](permissions.md).
+
+With `checkpoints` on, some actions still ask, whatever you allowed:
+
+- `rm`, `rmdir` and `shred`
+- `git reset --hard`, `git push --force` and some other Git commands that lose work
+- each commit, merge and clone with the Git tools of codemason
+- `npm install`, `cargo install`, `yarn add` and `pnpm add`
+
+The list does not know every such command. If you have allowed `git` or `pip`, then
+`git clean` or `pip install` runs without a question.
 
 ---
 
@@ -407,9 +429,10 @@ packages.
 | `missing field: goal` | The goal is empty | Type one. The dialog keeps the rest |
 | `loop: no model selected` or `no provider configured` | codemason has no model yet | `/provider`, then `/model` |
 | `this session has a paused loop` | One loop per session | `/loop resume` or `/loop stop` first |
-| It uses another agent than you typed | There is no agent of that name, so the selected one is used | Look at the list in the `/loop` dialog |
-| `constraint violation` in the chat | The agent wanted to write to a `read-only` file | Nothing: it was refused, and the agent was told |
-| `scope violation` in the chat | A file outside the `scope`, or a tool that is not in `tools` | If the agent needs it, stop the loop and start one with wider limits |
+| The agent works without its usual role | There is no agent of that name, so codemason makes an empty one, without instructions | Stop it, and take a name from the list in the `/loop` dialog |
+| `1 failed` in the chat, and `constraint violation` when you open it | The agent wanted to write to a `read-only` file | Nothing: it was refused, and the agent was told |
+| The loop ended with `error` and `permission denied` | You pressed `Deny`, or a question about an edit or a command had no answer for 2 minutes | `Resume`, and allow it this time |
+| `1 failed`, and `scope violation` when you open it | A file outside the `scope`, or a tool that is not in `tools` | If the agent needs it, stop the loop and start one with wider limits |
 | The verify command fails, but works in your terminal | It runs in the folder of the session, without your shell aliases | Write the full command, such as `cd app && npm test` |
 | It stops after a few steps with `budget_exhausted` | Too few steps or tokens. `--cost-limit 5` means 5 tokens | `Resume`, or start again with more |
 | The check says "not met" again and again | The goal asks for something that cannot be seen in the work | Stop it, and name the proof in the goal |

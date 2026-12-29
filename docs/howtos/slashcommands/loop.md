@@ -44,7 +44,7 @@ Flag rules:
 | `resume` | Goes on with the paused loop, or with an ended one that did not reach its goal. |
 | `stop` | Ends the running or the paused loop. |
 | `status` | Shows the goal, the state, the steps, the tokens and the last check. |
-| `<agent>` | Agent preset that runs the loop (e.g. `general`, `rust-coder`). An unknown name runs the selected agent. |
+| `<agent>` | Agent preset that runs the loop (e.g. `general`, `rust-coder`). An unknown name runs an empty agent without instructions. |
 | `<goal>` | The goal text the loop works toward. Required. |
 | `--max-steps N` | Step budget override for this run (non-negative integer). |
 | `--cost_limit N` | Token budget override, input and output together (alias `--cost-limit`). |
@@ -119,11 +119,11 @@ Opens the setup dialog.
 ```
 
 ```
-/loop rust-coder --max-steps=100 --cost_limit=500000 --timeout=1800 Make cargo test green
+/loop rust-coder --max-steps=100 --cost_limit=5000000 --timeout=1800 Make cargo test green
 ```
 
 ```
-/loop general --cost-limit 200000 Diagnose the intermittent GUI scroll panic
+/loop general --cost-limit 2000000 Diagnose the intermittent GUI scroll panic
 ```
 
 ```
