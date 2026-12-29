@@ -593,6 +593,22 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// A goal-driven loop was paused: it has not ended and can be resumed.
+    LoopPaused {
+        /// Session of the loop.
+        session_id: String,
+        /// Why, for the user.
+        reason: String,
+        /// Number of completed iterations.
+        iterations: u64,
+    },
+    /// A paused or ended goal-driven loop runs again.
+    LoopResumed {
+        /// Session of the loop.
+        session_id: String,
+        /// Number of iterations it goes on from.
+        iterations: u64,
+    },
     /// A goal-driven loop terminated and its workspace change summary is
     /// available (spec `agentloop`, FR-019).
     ///
@@ -1612,6 +1628,8 @@ impl Event {
             Self::TokenUsage { .. } => "TokenUsage",
             Self::RunCostSummary { .. } => "RunCostSummary",
             Self::LoopTerminated { .. } => "LoopTerminated",
+            Self::LoopPaused { .. } => "LoopPaused",
+            Self::LoopResumed { .. } => "LoopResumed",
             Self::LoopChangeSummary { .. } => "LoopChangeSummary",
             Self::RequestStarted { .. } => "RequestStarted",
             Self::ToolsSent { .. } => "ToolsSent",
@@ -1710,6 +1728,8 @@ impl Event {
             | Self::TokenUsage { session_id, .. }
             | Self::RunCostSummary { session_id, .. }
             | Self::LoopTerminated { session_id, .. }
+            | Self::LoopPaused { session_id, .. }
+            | Self::LoopResumed { session_id, .. }
             | Self::LoopChangeSummary { session_id, .. }
             | Self::RequestStarted { session_id, .. }
             | Self::ToolsSent { session_id, .. }

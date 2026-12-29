@@ -1,0 +1,206 @@
+//! What a processor keeps about its running `/loop`s beside their state: that
+//! they are stored, the requests to pause them, and their heartbeat.
+//!
+//! A loop is in the database (`session_loops`) from its start until its end, so
+//! that it survives a restart. The database is shared by several codemason
+//! processes; the token here says which of them runs a loop. One that finds its
+//! loop with another owner, for example after the machine slept, stops it
+//! without writing.
+//!
+//! Dependencies: [`Storage`] for the rows, `tokio` for the heartbeat.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use anyhow::Result;
+use chrono::Utc;
+
+use crate::session::AbortOnDrop;
+use crate::storage::{LoopCounts, RunOwner, SavedLoop, Storage};
+
+/// How often a running loop says that it is alive.
+const BEAT: Duration = Duration::from_secs(10);
+/// A running loop that was silent for longer has lost its process.
+const STALE_MS: i64 = 60_000;
+
+/// Why a loop is paused: the user asked for it.
+pub const PAUSED_BY_USER: &str = "paused by you";
+/// Why a loop is paused: its process is gone.
+pub const PAUSED_BY_CRASH: &str = "codemason stopped unexpectedly";
+/// Why a loop stops here: it has another owner.
+pub(crate) const TAKEN_OVER: &str = "another codemason process has taken it over";
+
+/// The heartbeats before this, in epoch milliseconds, are too old: their loops
+/// have lost their process.
+#[must_use]
+pub fn stale_before_ms() -> i64 {
+    Utc::now().timestamp_millis() - STALE_MS
+}
+
+/// The running loops of one processor that are in the database.
+#[derive(Default)]
+pub struct LoopStore {
+    /// Names this processor as the owner of its loops.
+    token: OnceLock<String>,
+    /// The requests to pause a loop, with the reason, by session.
+    pauses: parking_lot::Mutex<HashMap<String, String>>,
+    /// The stored loops by session, each with its heartbeat.
+    beats: parking_lot::Mutex<HashMap<String, AbortOnDrop>>,
+}
+
+impl std::fmt::Debug for LoopStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoopStore")
+            .field("token", &self.token())
+            .field("pauses", &self.pauses)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Runs blocking storage work off the async runtime.
+async fn blocking<T: Send + 'static>(
+    storage: &Arc<Storage>,
+    f: impl FnOnce(&Storage) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let storage = Arc::clone(storage);
+    tokio::task::spawn_blocking(move || f(&storage))
+        .await
+        .map_err(|e| anyhow::anyhow!("storage task panicked: {e}"))?
+}
+
+/// The owner `token`, now.
+fn owner(token: &str) -> RunOwner<'_> {
+    RunOwner {
+        token,
+        now_ms: Utc::now().timestamp_millis(),
+        stale_before_ms: stale_before_ms(),
+    }
+}
+
+impl LoopStore {
+    /// The name of this processor as an owner.
+    fn token(&self) -> &str {
+        self.token
+            .get_or_init(|| uuid::Uuid::new_v4().to_string())
+            .as_str()
+    }
+
+    /// Whether the loop of `session_id` runs here and is in the database.
+    pub(crate) fn has(&self, session_id: &str) -> bool {
+        self.beats.lock().contains_key(session_id)
+    }
+
+    /// Asks for a pause; the loop takes the request at its next safe point.
+    pub(crate) fn request_pause(&self, session_id: &str, reason: &str) {
+        let mut pauses = self.pauses.lock();
+        pauses.insert(session_id.to_string(), reason.to_string());
+    }
+
+    /// Takes the request to pause the loop of `session_id` back, if there is one.
+    ///
+    /// # Returns
+    ///
+    /// Its reason.
+    pub(crate) fn take_pause(&self, session_id: &str) -> Option<String> {
+        self.pauses.lock().remove(session_id)
+    }
+
+    /// Stores a loop that starts, in place of one that this processor ran in the
+    /// session.
+    ///
+    /// # Returns
+    ///
+    /// `false` when the session has another one.
+    pub(crate) async fn begin(&self, storage: &Arc<Storage>, run: SavedLoop) -> Result<bool> {
+        self.forget(&run.session_id);
+        let token = self.token().to_string();
+        blocking(storage, move |storage| {
+            storage.end_loop(&run.session_id, &token)?;
+            storage.begin_loop(&run, owner(&token))
+        })
+        .await
+    }
+
+    /// Reports from now on that the loop is alive, until [`Self::forget`].
+    ///
+    /// # Arguments
+    ///
+    /// * `storage` - the database.
+    /// * `session_id` - the session of the loop, which is stored.
+    /// * `stop` - raised when the loop has another owner.
+    pub(crate) fn beat(&self, storage: &Arc<Storage>, session_id: &str, stop: Arc<AtomicBool>) {
+        let (storage, id) = (Arc::clone(storage), session_id.to_string());
+        let token = self.token().to_string();
+        let task = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(BEAT).await;
+                let (session, token) = (id.clone(), token.clone());
+                let beat = move |storage: &Storage| storage.beat_loop(&session, owner(&token));
+                match blocking(&storage, beat).await {
+                    Ok(true) => {}
+                    Ok(false) => return stop.store(true, Ordering::Relaxed),
+                    Err(e) => tracing::warn!(session_id = %id, error = %e, "loop heartbeat failed"),
+                }
+            }
+        });
+        let mut beats = self.beats.lock();
+        beats.insert(session_id.to_string(), AbortOnDrop(task));
+    }
+
+    /// Stops the heartbeat; the loop is over here, or paused.
+    pub(crate) fn forget(&self, session_id: &str) {
+        self.beats.lock().remove(session_id);
+        self.pauses.lock().remove(session_id);
+    }
+
+    /// Stores how far a loop has come. A write that fails is logged: the work
+    /// matters more than the record.
+    ///
+    /// # Returns
+    ///
+    /// `false` when the loop has another owner.
+    pub(crate) async fn save(
+        &self,
+        storage: &Arc<Storage>,
+        session_id: &str,
+        counts: LoopCounts,
+        last_check: Option<&str>,
+    ) -> bool {
+        let last_check = last_check.map(str::to_string);
+        self.write(storage, session_id, move |storage, id, token| {
+            storage.save_loop_counts(id, token, counts, last_check.as_deref())
+        })
+        .await
+    }
+
+    /// Stores that a loop is paused; see [`Self::save`].
+    pub(crate) async fn pause(&self, storage: &Arc<Storage>, id: &str, reason: &str) -> bool {
+        let reason = reason.to_string();
+        self.write(storage, id, move |storage, id, token| {
+            storage.pause_loop(id, token, &reason)
+        })
+        .await
+    }
+
+    /// Removes a loop that has ended; see [`Self::save`].
+    pub(crate) async fn end(&self, storage: &Arc<Storage>, session_id: &str) -> bool {
+        self.write(storage, session_id, Storage::end_loop).await
+    }
+
+    /// Runs one write as the owner; one that fails counts as done.
+    async fn write(
+        &self,
+        storage: &Arc<Storage>,
+        session_id: &str,
+        f: impl FnOnce(&Storage, &str, &str) -> Result<bool> + Send + 'static,
+    ) -> bool {
+        let (id, token) = (session_id.to_string(), self.token().to_string());
+        let written = blocking(storage, move |storage| f(storage, &id, &token)).await;
+        written.unwrap_or_else(|e| {
+            tracing::warn!(session_id = %session_id, error = %e, "the loop could not be stored");
+            true
+        })
+    }
+}

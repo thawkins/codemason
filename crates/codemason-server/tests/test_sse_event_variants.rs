@@ -145,6 +145,26 @@ fn test_loop_terminated_with_optional_fields() {
 }
 
 #[test]
+fn test_loop_paused_and_resumed() {
+    let (name, v) = parts(&Event::LoopPaused {
+        session_id: "s1".into(),
+        reason: "paused by you".into(),
+        iterations: 3,
+    });
+    assert_eq!(name, "loop_paused");
+    assert_eq!(
+        v,
+        serde_json::json!({"session_id": "s1", "reason": "paused by you", "iterations": 3})
+    );
+    let (name, v) = parts(&Event::LoopResumed {
+        session_id: "s1".into(),
+        iterations: 3,
+    });
+    assert_eq!(name, "loop_resumed");
+    assert_eq!(v, serde_json::json!({"session_id": "s1", "iterations": 3}));
+}
+
+#[test]
 fn test_loop_terminated_without_optional_fields() {
     let (name, v) = parts(&Event::LoopTerminated {
         session_id: "s1".into(),
