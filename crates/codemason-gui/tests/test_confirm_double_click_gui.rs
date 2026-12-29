@@ -241,6 +241,7 @@ fn a_double_click_does_not_roll_back() {
                 iterations: 7,
                 diffstat: "2 files changed".to_string(),
                 files: vec!["src/lib.rs".to_string()],
+                ..RollbackOfferState::default()
             });
         },
         |app| app.session.pending_rollback = None,

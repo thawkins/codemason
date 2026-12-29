@@ -638,6 +638,9 @@ pub enum Event {
         files: Vec<String>,
         /// What rolling back does after the loop was resumed, for the user.
         note: Option<String>,
+        /// Those of `files` that something else changed, or can have changed,
+        /// while the loop was paused: rolling back undoes that too.
+        changed_while_paused: Vec<String>,
     },
 
     // -- Model download progress (e.g. local providers) -----------------

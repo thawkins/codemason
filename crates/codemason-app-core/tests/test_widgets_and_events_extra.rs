@@ -880,6 +880,7 @@ async fn event_loop_terminated_and_change_summary_render_banner() {
         diffstat: "+12 -3 lines across 3 files".to_string(),
         files: vec!["src/a.rs".to_string(), "src/b.rs".to_string()],
         note: None,
+        changed_while_paused: Vec::new(),
     })
     .await;
     assert!(app.session.pending_rollback.is_some());

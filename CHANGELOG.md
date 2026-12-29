@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Rolling back a `/loop` would also undo what you changed while it was paused or since it
+  ended. If there are such changes, codemason now lists the files and asks again before it
+  overwrites them.
+- The check whether the goal of a `/loop` is met counts for the loop's cost limit and in the
+  cost summary.
+
+### Fixed
+
+- `/loop` with two codemasons open: a loop that another one has taken over makes no more tool
+  calls, its stored files are not replaced, and an offer to roll back that was answered in one
+  of them is not made again in the other.
+- Closing codemason waits at most a second for the files of its running loops to be read.
+
 ## [1.0.200] - 2026-12-29
 
 ### Added

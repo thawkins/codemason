@@ -9,18 +9,26 @@
 //! Dependencies: [`SessionProcessor`] for the state of the running loops,
 //! [`crate::session::loop_store`] for the row and the files.
 
+use std::time::{Duration, Instant};
+
 use thiserror::Error;
 
 use crate::event::Event;
+use crate::goal::check_as_data;
 use crate::session::loop_capture::{LoopCapture, git_state};
 use crate::session::loop_state::{LoopSpec, LoopTracker, StopCondition};
-use crate::session::loop_store::{PAUSED_BY_CRASH, stale_before_ms};
+use crate::session::loop_store::{LoopStore, PAUSED_BY_CRASH, stale_before_ms};
 use crate::session::processor::SessionProcessor;
-use crate::storage::{LoopRunState, SavedLoop};
+use crate::storage::{LoopRunState, SavedLoop, Storage};
 
 /// Said with the offer to roll back, when the files are those from before the
 /// loop.
 const NOTE_WHILE_PAUSED: &str = "Changes made while the loop was paused are rolled back too.";
+/// How long closing the app waits for the files of its loops to be read.
+const READ_ON_QUIT: Duration = Duration::from_secs(1);
+/// Said with the offer to roll back, when it is not known what those changes are.
+const NOTE_UNCERTAIN: &str = "It is not known which files the loop changed and which were \
+    changed while it did not run, for example because codemason stopped unexpectedly.";
 /// Said with the offer to roll back, when those files are gone.
 const NOTE_FROM_RESUME: &str =
     "This goes back to when the loop was resumed: the files from before it are not kept any more.";
@@ -76,8 +84,9 @@ pub fn resume_prompt(from: &LoopProgress) -> String {
         from.spec.goal
     );
     if let Some(reason) = &from.last_check {
-        prompt.push_str("\n\nThe last check found that the goal was not met: ");
-        prompt.push_str(reason);
+        let finding = format!("The last check found that the goal was not met: {reason}");
+        prompt.push_str("\n\n");
+        prompt.push_str(&check_as_data(&finding));
     }
     prompt
 }
@@ -196,7 +205,18 @@ impl SessionProcessor {
     pub fn pause_loops_on_quit(&self) {
         let running: Vec<String> = self.active_loop_interrupts.read().keys().cloned().collect();
         let storage = self.session_manager.storage();
+        // For all of them: the window waits for this.
+        let deadline = Instant::now() + READ_ON_QUIT;
         for session_id in &running {
+            // Before the pause, so that nothing else runs the loop yet.
+            if let Ok(captures) = self.active_loop_captures.try_read()
+                && let Some(snapshot) = captures.get(session_id).and_then(|c| c.snapshot.as_ref())
+                && !self.loop_store.is_lost_now(storage, session_id)
+            {
+                let limit = deadline.saturating_duration_since(Instant::now());
+                self.loop_store
+                    .leave_files_on_quit(storage, session_id, snapshot.clone(), limit);
+            }
             // The loop stops without an end where it finds the request.
             self.loop_store.pause_on_quit(storage, session_id);
             self.request_loop_pause(session_id, crate::session::loop_store::PAUSED_BY_QUIT);
@@ -276,14 +296,31 @@ impl SessionProcessor {
         let captures = self.active_loop_captures.read().await;
         let in_memory = captures.get(session_id).cloned();
         drop(captures);
-        let stored = self.loop_store.load_capture(session_id).await;
-        let has_files = |capture: &LoopCapture| capture.snapshot.is_some();
-        let found = match (stored, in_memory) {
-            (Some(stored), Some(in_memory)) if !has_files(&stored) => Some(in_memory),
-            (stored, in_memory) => stored.or(in_memory),
-        };
+        let storage = self.session_manager.storage();
+        let found = self
+            .loop_store
+            .newest_capture(storage, session_id, in_memory)
+            .await;
         let note = match &found {
-            Some(capture) if has_files(capture) => Some(NOTE_WHILE_PAUSED),
+            Some(LoopCapture {
+                snapshot: Some(snapshot),
+                ..
+            }) => {
+                let (id, snapshot) = (session_id.to_string(), snapshot.clone());
+                let find =
+                    move |storage: &Storage| Ok(LoopStore::find_files(storage, &id, &snapshot));
+                let files = self.storage_op(find).await;
+                let is_known = files.is_ok_and(|files| {
+                    let is_known = !files.is_uncertain;
+                    self.loop_store.keep_files(session_id, files);
+                    is_known
+                });
+                Some(if is_known {
+                    NOTE_WHILE_PAUSED
+                } else {
+                    NOTE_UNCERTAIN
+                })
+            }
             // It has changed nothing yet, so there is nothing to tell.
             Some(_) => None,
             None => Some(NOTE_FROM_RESUME),

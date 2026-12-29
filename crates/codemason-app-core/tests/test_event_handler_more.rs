@@ -1108,6 +1108,7 @@ async fn loop_change_summary_rejects_rollback_when_no_files() {
         diffstat: "+0 -0".to_string(),
         files: Vec::new(),
         note: None,
+        changed_while_paused: Vec::new(),
     })
     .await;
     assert!(app.session.pending_rollback.is_some());

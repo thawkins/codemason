@@ -9,7 +9,7 @@
 //!
 //! Dependencies: [`Storage`] for the rows, `tokio` for the heartbeat.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -17,9 +17,11 @@ use std::time::Duration;
 
 use anyhow::Result;
 use chrono::Utc;
+use codemason_storage::snapshot::Snapshot;
 
 use crate::session::AbortOnDrop;
 use crate::session::loop_capture::{self, LoopCapture};
+use crate::session::loop_files::{LoopFiles, within};
 use crate::storage::{LoopCounts, RunOwner, SavedLoop, Storage};
 
 /// How often a running loop says that it is alive.
@@ -36,7 +38,7 @@ pub const PAUSED_BY_CRASH: &str = "codemason stopped unexpectedly";
 /// Why a loop is paused: the app was closed.
 pub const PAUSED_BY_QUIT: &str = "codemason was closed";
 /// Why a loop stops here: it has another owner.
-const TAKEN_OVER: &str = "another codemason process has taken it over";
+pub const TAKEN_OVER: &str = "another codemason process has taken it over";
 
 /// The heartbeats before this, in epoch milliseconds, are too old: their loops
 /// have lost their process.
@@ -57,8 +59,13 @@ pub struct LoopStore {
     /// Where the files from before a loop are stored. Until it is set they are
     /// in memory only.
     capture_dir: OnceLock<PathBuf>,
+    /// The sessions whose files this processor knows to be stored. Others in their
+    /// place are of a later loop.
+    stored_captures: parking_lot::Mutex<HashSet<String>>,
     /// What the offer to roll back a resumed loop says, by session.
     notes: parking_lot::Mutex<HashMap<String, &'static str>>,
+    /// What is known of the files of a loop, by session.
+    files: parking_lot::Mutex<HashMap<String, LoopFiles>>,
     /// Why the last goal check of a running loop said no, by session.
     last_checks: parking_lot::Mutex<HashMap<String, String>>,
     /// The ended loops whose row could not be removed yet, by session.
@@ -88,6 +95,31 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| anyhow::anyhow!("storage task panicked: {e}"))?
 }
 
+/// What is recorded of the files of the loop of `session_id`.
+fn read_files(storage: &Storage, session_id: &str) -> Option<LoopFiles> {
+    let record = storage.loop_files(session_id).and_then(|record| {
+        let record = record.map(|record| serde_json::from_str(&record));
+        Ok(record.transpose()?)
+    });
+    record.unwrap_or_else(|e| {
+        tracing::warn!(session_id, error = %e, "the record of the loop's files was not read");
+        None
+    })
+}
+
+/// `files` as they are stored.
+fn to_json(files: &LoopFiles) -> Result<String> {
+    Ok(serde_json::to_string(files)?)
+}
+
+/// Records `files` for the loop of `session_id`. When that fails, the older record
+/// stays.
+fn write_files(storage: &Storage, session_id: &str, files: &LoopFiles) {
+    if let Err(e) = to_json(files).and_then(|record| storage.set_loop_files(session_id, &record)) {
+        tracing::warn!(session_id, error = %e, "the files of the loop were not recorded");
+    }
+}
+
 /// The owner `token`, now.
 fn owner(token: &str) -> RunOwner<'_> {
     RunOwner {
@@ -114,19 +146,198 @@ impl LoopStore {
     /// Stores the files from before the loop of `session_id`. When that fails,
     /// none are stored: older ones would not be those of this loop.
     pub(crate) async fn save_capture(&self, session_id: &str, capture: LoopCapture) {
-        self.with_captures(session_id, move |dir, id| {
-            loop_capture::save_capture(dir, id, &capture)
-                .inspect_err(|_| drop(loop_capture::remove_capture(dir, id)))
-        })
-        .await;
+        let saved = self
+            .with_captures(session_id, move |dir, id| {
+                loop_capture::save_capture(dir, id, &capture)
+                    .inspect_err(|_| drop(loop_capture::remove_capture(dir, id)))
+            })
+            .await;
+        let mut stored = self.stored_captures.lock();
+        if saved.is_some() {
+            stored.insert(session_id.to_string());
+        } else {
+            stored.remove(session_id);
+        }
     }
 
-    /// The stored files from before the loop of `session_id`. `None` also when
-    /// they cannot be read.
-    pub(crate) async fn load_capture(&self, session_id: &str) -> Option<LoopCapture> {
-        self.with_captures(session_id, loop_capture::load_capture)
-            .await
-            .flatten()
+    /// The files from before the loop of `session_id`: the stored ones, which
+    /// another process may have written, or `in_memory` when there are none or they
+    /// cannot be read.
+    ///
+    /// # Returns
+    ///
+    /// `None` when there are none, or when their offer was answered.
+    pub(crate) async fn newest_capture(
+        &self,
+        storage: &Arc<Storage>,
+        session_id: &str,
+        in_memory: Option<LoopCapture>,
+    ) -> Option<LoopCapture> {
+        let in_memory = match in_memory {
+            Some(capture) if self.is_answered(storage, session_id, &capture).await => None,
+            in_memory => in_memory,
+        };
+        let load = loop_capture::load_capture;
+        let loaded = self.with_captures(session_id, load).await;
+        let mut known = self.stored_captures.lock();
+        let was_stored = known.contains(session_id);
+        match loaded {
+            Some(Some(stored))
+                if was_stored || stored.snapshot.is_some() || in_memory.is_none() =>
+            {
+                known.insert(session_id.to_string());
+                Some(stored)
+            }
+            _ => in_memory,
+        }
+    }
+
+    /// Whether the offer to go back to `capture` was answered, here or in another
+    /// process. When the database cannot say, it was not.
+    pub(crate) async fn is_answered(
+        &self,
+        storage: &Arc<Storage>,
+        session_id: &str,
+        capture: &LoopCapture,
+    ) -> bool {
+        let Some(snapshot) = &capture.snapshot else {
+            return false;
+        };
+        let id = session_id.to_string();
+        let answered = blocking(storage, move |storage| storage.answered_loop_offer(&id)).await;
+        let answered = answered.inspect_err(|e| {
+            tracing::warn!(session_id, error = %e, "the answered loop offer was not read");
+        });
+        // INTENTIONAL: logged above; the offer then stays open.
+        answered.ok().flatten().as_ref() == Some(&snapshot.id)
+    }
+
+    /// Stores that the offer to go back to `capture` was answered, and removes the
+    /// stored files.
+    pub(crate) async fn answer(
+        &self,
+        storage: &Arc<Storage>,
+        session_id: &str,
+        capture: Option<LoopCapture>,
+    ) {
+        if let Some(snapshot) = capture.and_then(|capture| capture.snapshot) {
+            let id = session_id.to_string();
+            let answer = move |storage: &Storage| storage.answer_loop_offer(&id, &snapshot.id);
+            if let Err(e) = blocking(storage, answer).await {
+                tracing::warn!(session_id, error = %e, "the answer to a loop offer was not stored");
+            }
+        }
+        self.files.lock().remove(session_id);
+        self.remove_capture(session_id).await;
+    }
+
+    /// Records the files as the loop of `session_id` leaves them. It blocks.
+    ///
+    /// # Returns
+    ///
+    /// The record. An error is logged; the next one that needs it then does not
+    /// know who changed what.
+    ///
+    /// # Arguments
+    ///
+    /// * `known` - from [`Self::known_files`].
+    pub(crate) fn leave_files(
+        storage: &Storage,
+        session_id: &str,
+        snapshot: &Snapshot,
+        known: Option<LoopFiles>,
+    ) -> LoopFiles {
+        let record = LoopFiles::left(snapshot, known);
+        write_files(storage, session_id, &record);
+        record
+    }
+
+    /// Finds out which files others changed since [`Self::leave_files`], and
+    /// records that the loop runs. It blocks.
+    pub(crate) fn find_files(
+        storage: &Storage,
+        session_id: &str,
+        snapshot: &Snapshot,
+    ) -> LoopFiles {
+        let record = LoopFiles::found(snapshot, read_files(storage, session_id));
+        write_files(storage, session_id, &record);
+        record
+    }
+
+    /// [`Self::leave_files`] when the app closes. It does not wait longer than
+    /// `limit` for slow files: then there is no record, and it is not known who
+    /// changed what.
+    pub(crate) fn leave_files_on_quit(
+        &self,
+        storage: &Storage,
+        session_id: &str,
+        snapshot: Snapshot,
+        limit: Duration,
+    ) {
+        let known = self.known_files(storage, session_id);
+        let Some(record) = within(limit, move || LoopFiles::left(&snapshot, known)) else {
+            tracing::warn!(session_id, "the files of the loop were not read in time");
+            return;
+        };
+        write_files(storage, session_id, &record);
+        self.keep_files(session_id, record);
+    }
+
+    /// What is known of the files: kept here, or else in the database.
+    pub(crate) fn known_files(&self, storage: &Storage, session_id: &str) -> Option<LoopFiles> {
+        let kept = self.files.lock().get(session_id).cloned();
+        kept.or_else(|| read_files(storage, session_id))
+    }
+
+    /// Whether the app closes, and [`Self::leave_files_on_quit`] has recorded the
+    /// files of the loop of `session_id`.
+    pub(crate) fn has_left_on_quit(&self, session_id: &str) -> bool {
+        let files = self.files.lock();
+        self.is_closing.load(Ordering::Relaxed)
+            && files.get(session_id).is_some_and(LoopFiles::is_left)
+    }
+
+    /// Records the files once more, with what the loop wrote after
+    /// [`Self::leave_files_on_quit`]. A record that another process has stored
+    /// since then stays: the loop goes on there. It blocks.
+    pub(crate) fn leave_files_again(&self, storage: &Storage, id: &str, snapshot: &Snapshot) {
+        let Some(earlier) = self.files.lock().get(id).cloned() else {
+            return;
+        };
+        let record = LoopFiles::left(snapshot, Some(earlier.clone()));
+        let replace = || {
+            let (earlier, record) = (to_json(&earlier)?, to_json(&record)?);
+            storage.replace_loop_files(id, &earlier, &record)
+        };
+        match replace() {
+            Ok(true) => self.keep_files(id, record),
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(session_id = id, error = %e, "the files of the loop were not recorded");
+            }
+        }
+    }
+
+    /// Keeps what is known of the files, for when the database fails.
+    pub(crate) fn keep_files(&self, session_id: &str, files: LoopFiles) {
+        self.files.lock().insert(session_id.to_string(), files);
+    }
+
+    /// Whether the loop of `session_id` has another owner by now, although it is
+    /// stored as one that runs here. When the database cannot say, it has not.
+    pub(crate) async fn is_lost(&self, storage: &Arc<Storage>, session_id: &str) -> bool {
+        let beat = |storage: &Storage, id: &str, token: &str| storage.beat_loop(id, owner(token));
+        self.has(session_id) && !self.write(storage, session_id, beat).await
+    }
+
+    /// [`Self::is_lost`], blocking.
+    pub(crate) fn is_lost_now(&self, storage: &Storage, session_id: &str) -> bool {
+        // no-error-ok: when the database cannot say, it is not lost.
+        self.has(session_id)
+            && matches!(
+                storage.beat_loop(session_id, owner(self.token())),
+                Ok(false)
+            )
     }
 
     /// Sets what the offer to roll back says from now on.
@@ -145,6 +356,7 @@ impl LoopStore {
 
     /// Removes the stored files from before the loop of `session_id`.
     pub(crate) async fn remove_capture(&self, session_id: &str) {
+        self.stored_captures.lock().remove(session_id);
         self.with_captures(session_id, loop_capture::remove_capture)
             .await;
     }
@@ -177,6 +389,8 @@ impl LoopStore {
     pub fn forget_session(&self, session_id: &str) {
         self.forget(session_id);
         self.set_note(session_id, None);
+        self.files.lock().remove(session_id);
+        self.stored_captures.lock().remove(session_id);
         let removed = self
             .capture_dir
             .get()

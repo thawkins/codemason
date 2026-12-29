@@ -190,6 +190,7 @@ fn test_loop_change_summary() {
         diffstat: "3 files changed".into(),
         files: vec!["a.rs".into(), "b.rs".into()],
         note: None,
+        changed_while_paused: Vec::new(),
     });
     assert_eq!(name, "loop_change_summary");
     assert_eq!(v["files_modified"], 2);
@@ -601,4 +602,21 @@ fn test_redacted_event_debug_hides_credentials() {
         !rendered.contains("gho_supersecrettokenvalue"),
         "credential leaked in debug: {rendered}"
     );
+}
+
+#[test]
+fn test_loop_change_summary_after_a_pause() {
+    let (_, v) = parts(&Event::LoopChangeSummary {
+        session_id: "s1".into(),
+        status: "done".into(),
+        iterations: 3,
+        files_modified: 1,
+        files_created: 0,
+        files_deleted: 0,
+        diffstat: "1 file changed".into(),
+        files: vec!["a.rs".into()],
+        note: None,
+        changed_while_paused: vec!["a.rs".into()],
+    });
+    assert_eq!(v["changed_while_paused"][0], "a.rs");
 }

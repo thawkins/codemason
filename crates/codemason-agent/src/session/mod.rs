@@ -19,6 +19,7 @@ pub mod compaction_ops;
 pub mod dispatch;
 pub mod history;
 pub mod loop_capture;
+mod loop_files;
 pub mod loop_resume;
 pub mod loop_state;
 pub mod loop_steps;

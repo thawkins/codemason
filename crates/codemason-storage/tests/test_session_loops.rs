@@ -229,6 +229,41 @@ fn test_loop_follows_its_session() {
     assert_eq!(rows, 0);
 }
 
+/// Every process sees the answer, and it goes with its session only.
+#[test]
+fn test_answered_loop_offer() {
+    let (_dir, storage, other) = two();
+    storage
+        .fork_session("s", "copy", "copy")
+        .expect("another session");
+    assert_eq!(storage.answered_loop_offer("s").expect("read"), None);
+    storage.set_loop_files("s", "record").expect("stored");
+    storage.set_loop_files("copy", "record").expect("stored");
+    let record = other.loop_files("s").expect("read");
+    assert_eq!(record.as_deref(), Some("record"));
+    let replace = |earlier| storage.replace_loop_files("s", earlier, "newer");
+    assert!(
+        !replace("another").expect("ok"),
+        "another process was faster"
+    );
+    assert!(replace("record").expect("ok"));
+    let record = other.loop_files("s").expect("read");
+    assert_eq!(record.as_deref(), Some("newer"));
+    storage.answer_loop_offer("s", "files-1").expect("stored");
+    assert_eq!(other.loop_files("s").expect("read"), None);
+    storage.answer_loop_offer("s", "files-2").expect("stored");
+    storage
+        .answer_loop_offer("copy", "files-3")
+        .expect("stored");
+    let of = |id: &str| other.answered_loop_offer(id).expect("read");
+    assert_eq!(of("s").as_deref(), Some("files-2"));
+    storage.set_loop_files("s", "record").expect("stored");
+    storage.delete_session("s").expect("delete");
+    assert_eq!(of("s"), None);
+    assert_eq!(other.loop_files("s").expect("read"), None);
+    assert_eq!(of("copy").as_deref(), Some("files-3"));
+}
+
 /// A version-33 database would never create the table, and then no session could
 /// be deleted.
 #[test]

@@ -310,7 +310,9 @@ command and the agent answers without a tool call, one more model call judges:
    that cannot be read, an error or no answer within 120 seconds is tried once more,
    and then pauses the loop too.
 
-The tokens of the check count for `cost_limit`. `Esc` ends the loop also while the
+The tokens of the check count for `cost_limit` and are in the cost summary of the turn, at
+the price of the model that was asked. Of a check without an answer, those count that the
+provider had reported by then. `Esc` ends the loop also while the
 check runs. An answer of the agent that was cut off is not checked; it ends the loop
 with `error`. The check uses the model of the session unless `loop.judge_model` names
 another one; the provider of that model then gets the evidence.
@@ -478,7 +480,10 @@ Supporting constants:
   A loop that changed nothing makes the same offer, with zero files.
 - **After a restart.** The files from before the loop are also kept in codemason's data
   folder, readable by you only, so a loop that was resumed can still be rolled back to its
-  start. If that copy is missing, the offer says that it goes back to the resume only. If
+  start. If files changed while it was paused, or since it ended, rolling back undoes that
+  too, so `Enter` first lists them and asks again: `Overwrite` rolls back, `Cancel` goes back to the first
+  question. After a crash it is not known what changed them, so all changed files are
+  listed. If that copy is missing, the offer says that it goes back to the resume only. If
   you answered the offer of an ended loop and then resume it, the next offer goes back to
   the resume.
 

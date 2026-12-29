@@ -155,6 +155,7 @@ fn rollback(id: &str) -> RollbackOfferState {
         iterations: 1,
         diffstat: String::new(),
         files: Vec::new(),
+        ..RollbackOfferState::default()
     }
 }
 

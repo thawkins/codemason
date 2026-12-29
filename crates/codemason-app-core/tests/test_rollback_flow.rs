@@ -54,6 +54,7 @@ fn change_summary(session_id: &str) -> Event {
         diffstat: "+6 -2 lines across 2 files".to_string(),
         files: vec!["existing.txt".to_string(), "created.txt".to_string()],
         note: None,
+        changed_while_paused: Vec::new(),
     }
 }
 
@@ -574,4 +575,144 @@ async fn test_deleting_a_session_removes_its_loop_files() {
     app.request_delete_session(&id).expect("it may be deleted");
     app.row_action_confirm_accept();
     assert!(load_capture(kept.path(), &id).expect("read").is_none());
+}
+
+/// Whether the second question is open, and on which answer.
+fn overwrite(app: &App) -> Option<bool> {
+    let offer = app.session.pending_rollback.as_ref();
+    offer.expect("the offer is open").overwrite
+}
+
+/// Changes that were made while the loop was paused are not lost by one `Enter`,
+/// nor by pressing it again and again.
+#[tokio::test]
+async fn test_rollback_asks_again_before_it_overwrites() {
+    let mut app = make_scripted_app();
+    let (_dir_guard, target) = arm_capture(&app).await;
+    app.session.session_id = Some("sess-rollback".to_string());
+    let mut event = change_summary("sess-rollback");
+    if let Event::LoopChangeSummary {
+        changed_while_paused,
+        ..
+    } = &mut event
+    {
+        changed_while_paused.push("existing.txt".to_string());
+    }
+    app.handle_event(event).await;
+    let shown = last_transcript(&app);
+    assert!(
+        shown.contains("Changed while the loop was paused: existing.txt"),
+        "{shown}"
+    );
+
+    for answer in [KeyCode::Enter, KeyCode::Enter, KeyCode::Enter, KeyCode::Esc] {
+        let is_open = overwrite(&app).is_some();
+        app.handle_key_event(key(answer)).await;
+        assert_eq!(overwrite(&app), (!is_open).then_some(false));
+    }
+    let text = std::fs::read_to_string(&target).expect("read");
+    assert_eq!(text, "mutated by the loop", "nothing is decided yet");
+
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    app.handle_key_event(key(KeyCode::Right)).await;
+    assert_eq!(overwrite(&app), Some(true));
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    assert!(app.session.pending_rollback.is_none());
+    let restored = async {
+        while std::fs::read_to_string(&target).expect("read") != "original" {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), restored)
+        .await
+        .expect("rolled back");
+}
+
+/// An app with the offer to roll back `existing.txt`, which was edited after the
+/// loop had ended.
+async fn edited_after_the_end() -> (App, tempfile::TempDir, std::path::PathBuf) {
+    let mut app = make_scripted_app();
+    let (dir, target) = arm_capture(&app).await;
+    let captures = app.session_processor.active_loop_captures.read().await;
+    let snapshot = captures["sess-rollback"].snapshot.as_ref();
+    let id = snapshot.expect("a snapshot").id.clone();
+    drop(captures);
+    // The loop has left the file as it was before.
+    let record = serde_json::json!({
+        "snapshot_id": id, "left": {}, "by_others": [], "is_uncertain": false,
+    });
+    app.storage
+        .set_loop_files("sess-rollback", &record.to_string())
+        .expect("recorded");
+    app.session.session_id = Some("sess-rollback".to_string());
+    app.handle_event(change_summary("sess-rollback")).await;
+    (app, dir, target)
+}
+
+/// The offer was open while the user went on working.
+#[tokio::test]
+async fn test_rollback_asks_when_files_changed_since_the_end() {
+    let (mut app, _dir, target) = Box::pin(edited_after_the_end()).await;
+
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    for _ in 0..1000 {
+        app.poll_rollback_result();
+        if app.session.pending_rollback.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(overwrite(&app), Some(false));
+    let offer = app.session.pending_rollback.as_ref().expect("asked");
+    let [file] = &offer.changed_while_paused[..] else {
+        panic!("one file: {offer:?}");
+    };
+    assert!(file.ends_with("existing.txt"), "{file}");
+    let text = std::fs::read_to_string(&target).expect("read");
+    assert_eq!(text, "mutated by the loop");
+
+    app.handle_key_event(key(KeyCode::Right)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    let restored = async {
+        while std::fs::read_to_string(&target).expect("read") != "original" {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), restored)
+        .await
+        .expect("rolled back");
+}
+
+/// Whether the offer comes back within `tries` times 5 ms.
+async fn comes_back(app: &mut App, tries: usize) -> bool {
+    for _ in 0..tries {
+        app.poll_rollback_result();
+        if app.session.pending_rollback.is_some() {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    false
+}
+
+/// The user goes on before the files are compared.
+#[tokio::test]
+async fn test_rollback_does_not_ask_over_a_running_turn() {
+    let (mut app, _dir, _target) = Box::pin(edited_after_the_end()).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    app.session.is_processing = true;
+    assert!(!comes_back(&mut app, 60).await, "a turn runs");
+    app.session.is_processing = false;
+    assert!(comes_back(&mut app, 1000).await, "it is over");
+
+    // The loop went on: its next end makes the offer.
+    let (mut app, _dir, _target) = Box::pin(edited_after_the_end()).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    app.handle_event(Event::LoopResumed {
+        session_id: "sess-rollback".to_string(),
+        iterations: 1,
+    })
+    .await;
+    app.session.is_processing = false;
+    assert!(!comes_back(&mut app, 60).await, "the loop went on");
 }

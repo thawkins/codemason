@@ -9,10 +9,12 @@ use codemason_agent::llm::ChatRequest;
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_agent::storage::{LoopRunState, RunOwner, SavedLoop};
 use codemason_app_core::app::{App, RollbackOfferState, slash_runs_mid_turn};
+use codemason_app_core::session_map::Work;
 use codemason_app_core::status_text;
 
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers, handle_key};
 use crate::test_loop_dialog::make_scripted_app;
+use crate::test_session_map::{ALL, fresh};
 use crate::test_session_map_events::{loop_event, tick};
 
 const OTHER: &str = "another-process";
@@ -301,6 +303,60 @@ async fn test_resume_that_comes_too_late_frees_the_session() {
     assert_eq!(asked(&captured), [""; 0]);
 }
 
+/// Nothing went on, so nothing in the session says that it did.
+#[tokio::test]
+async fn test_resume_that_is_refused_leaves_no_trace() {
+    let (mut app, _) = make_scripted_app();
+    let id = view_id(&app);
+    store_paused(&app, &id, "a goal");
+    app.session.pending_rollback = Some(RollbackOfferState {
+        session_id: id.clone(),
+        status: "completed".to_string(),
+        iterations: 3,
+        diffstat: "+1 -0".to_string(),
+        files: vec!["a.txt".to_string()],
+        ..RollbackOfferState::default()
+    });
+    let mut rx = app.event_bus.subscribe();
+    app.resume_loop(&id);
+    assert!(
+        app.session.pending_rollback.is_none(),
+        "not while it starts"
+    );
+    let owner = RunOwner {
+        token: OTHER,
+        now_ms: chrono::Utc::now().timestamp_millis(),
+        stale_before_ms: 0,
+    };
+    let taken = app.storage.claim_paused_loop(&id, owner).expect("claimed");
+    assert!(taken.is_some());
+    events_until(&mut app, &mut rx, "AgentError").await;
+    let offer = app.session.pending_rollback.as_ref();
+    assert_eq!(offer.expect("the offer is back").iterations, 3);
+    let text = transcript(&app);
+    assert!(!text.contains("[loop resumed]"), "{text}");
+    let map = fresh(&mut app, ALL);
+    let shown = map.projects.iter().flat_map(|project| &project.sessions);
+    let failed = shown.filter(|session| session.work == Work::Failed).count();
+    assert_eq!(failed, 0, "no turn has run");
+}
+
+/// Another error at that moment says nothing of the loop.
+#[tokio::test]
+async fn test_resume_is_not_undone_by_another_error() {
+    let (mut app, _) = make_scripted_app();
+    let id = view_id(&app);
+    store_paused(&app, &id, "a goal");
+    app.resume_loop(&id);
+    app.handle_event(Event::AgentError {
+        session_id: id,
+        error: "update: no network".to_string(),
+    })
+    .await;
+    let text = transcript(&app);
+    assert!(text.contains("[loop resumed]"), "{text}");
+}
+
 /// The count of steps that the loop goes on from, which is in its first event.
 async fn resumed_at(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> u64 {
     let wait = async {
@@ -339,6 +395,7 @@ async fn test_resume_takes_the_ended_loop() {
             iterations: steps,
             diffstat: String::new(),
             files: Vec::new(),
+            ..RollbackOfferState::default()
         });
 
         let mut rx = app.event_bus.subscribe();
@@ -397,6 +454,22 @@ async fn test_loop_status() {
     assert!(text.contains("fix the header"), "{text}");
     assert!(text.contains("41 of 512"), "{text}");
     assert!(text.contains("/loop resume"), "{text}");
+}
+
+/// It runs elsewhere, so `/loop resume` would be refused here.
+#[tokio::test]
+async fn test_loop_that_was_taken_over_offers_no_resume() {
+    let (mut app, _) = make_scripted_app();
+    let session_id = view_id(&app);
+    app.handle_event(Event::LoopPaused {
+        session_id,
+        reason: codemason_agent::session::loop_store::TAKEN_OVER.to_string(),
+        iterations: 3,
+    })
+    .await;
+    let text = transcript(&app);
+    assert!(text.contains("another codemason process"), "{text}");
+    assert!(!text.contains("/loop resume"), "{text}");
 }
 
 #[tokio::test]

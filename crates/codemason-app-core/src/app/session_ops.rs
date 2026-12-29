@@ -5658,7 +5658,27 @@ impl App {
     /// rollback task and surface it in the status line and message window.
     /// Without this poll the status stays at "rolling back to pre-loop
     /// snapshot..." forever and a failed restore is invisible to the user.
+    ///
+    /// When the task found changes that the user was not asked about, the offer
+    /// comes back with its second question, but not over a turn that has started
+    /// since: rolling back would take the files from under it.
     pub fn poll_rollback_result(&mut self) {
+        let is_busy = self.session.is_processing || self.session.pending_resume.is_some();
+        let asks = if is_busy {
+            None
+        } else {
+            let slot = self.session.rollback_asks.lock();
+            slot.unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+        };
+        if let Some(offer) = asks {
+            self.append_assistant_text(&format!(
+                "Changed while the loop did not run: {}",
+                offer.changed_while_paused.join(", ")
+            ));
+            self.session.pending_rollback = Some(offer);
+            self.status = crate::status_text::LOOP_ROLLBACK_OFFER.to_string();
+        }
         let outcome = {
             let mut guard = match self.session.rollback_result.lock() {
                 Ok(g) => g,

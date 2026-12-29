@@ -49,6 +49,8 @@ pub enum Reply {
     Call(&'static str, Value),
     /// A text, once the test calls [`Rig::release`].
     Held(&'static str),
+    /// Calls of these tools with these inputs, in one step.
+    Calls(Vec<(&'static str, Value)>),
 }
 
 /// What the provider answers, and what it was asked.
@@ -103,7 +105,11 @@ impl LlmClient for ScriptedClient {
             let answer = script.checks.lock().expect("lock").pop_front();
             match answer.unwrap_or(Some(MET)) {
                 Some(answer) => events.extend(text(answer, LlmFinishReason::Stop)),
-                None => return Ok(Box::pin(stream::pending())),
+                // It has read the request, and that is known, but it never answers.
+                None => {
+                    use futures::StreamExt;
+                    return Ok(Box::pin(stream::iter(events).chain(stream::pending())));
+                }
             }
         } else {
             script.agent_requests.lock().expect("lock").push(request);
@@ -130,10 +136,32 @@ impl LlmClient for ScriptedClient {
                     },
                 ]
             };
+            let calls = |calls: Vec<(&'static str, Value)>| {
+                let mut events = Vec::new();
+                for (index, (name, input)) in calls.into_iter().enumerate() {
+                    let id = format!("call-{index}");
+                    events.extend([
+                        StreamEvent::ToolCallStart {
+                            id: id.clone(),
+                            name: name.to_string(),
+                        },
+                        StreamEvent::ToolCallDelta {
+                            id: id.clone(),
+                            args_json: input.to_string(),
+                        },
+                        StreamEvent::ToolCallEnd { id },
+                    ]);
+                }
+                events.push(StreamEvent::Finish {
+                    reason: LlmFinishReason::ToolUse,
+                });
+                events
+            };
             events.extend(match reply {
                 Reply::Text(reply) => text(reply, LlmFinishReason::Stop),
                 Reply::CutOff => text("I have", LlmFinishReason::Length),
                 Reply::Held(reply) => text(reply, LlmFinishReason::Stop),
+                Reply::Calls(each) => calls(each),
                 Reply::Tool => call("think", r#"{"thought":"a deep thought"}"#.to_string()),
                 Reply::Call(name, input) => call(name, input.to_string()),
             });

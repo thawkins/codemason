@@ -272,6 +272,8 @@ pub struct SessionView {
     pub pending_plan_restore: Option<String>,
     /// Pending rollback offer after a terminated loop (FR-020, T-013).
     pub pending_rollback: Option<RollbackOfferState>,
+    /// What to put back when the loop that is being resumed does not go on.
+    pub(crate) pending_resume: Option<crate::app::loop_commands::PendingResume>,
     /// Pending result from the async loop-rollback task (FR-020/T-013):
     /// `Ok(true)` restored the pre-loop snapshot, `Ok(false)` there was no
     /// pending capture, `Err(reason)` the restore failed (capture kept for
@@ -279,6 +281,9 @@ pub struct SessionView {
     /// spawned task only logs, so this slot is what keeps the UI status from
     /// being stuck at "rolling back..." forever.
     pub rollback_result: Arc<std::sync::Mutex<Option<Result<bool, String>>>>,
+    /// The offer again, from that task: files have changed that it did not name,
+    /// so it has to be answered once more. Drained with `rollback_result`.
+    pub(crate) rollback_asks: Arc<std::sync::Mutex<Option<RollbackOfferState>>>,
     /// The second turn of a `/spec add` whose first one runs, consumed by the
     /// `MessageEnd` of that one.
     pub(crate) pending_spec_add_update: Option<SpecAddUpdate>,
@@ -666,7 +671,9 @@ impl SessionView {
             pending_plan_task: None,
             pending_plan_restore: None,
             pending_rollback: None,
+            pending_resume: None,
             rollback_result: Arc::new(std::sync::Mutex::new(None)),
+            rollback_asks: Arc::new(std::sync::Mutex::new(None)),
             pending_spec_add_update: None,
             pending_reverse_create: None,
             pending_reverse_create_folder: None,
