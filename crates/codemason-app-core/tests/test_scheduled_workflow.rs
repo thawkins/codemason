@@ -203,7 +203,10 @@ async fn the_answer_shows_all_that_will_run() {
         .replace('\u{200b}', "\\u{200b}");
     assert!(told.contains(&shown), "{told}");
     assert!(told.contains("`tidy`"), "{told}");
-    assert!(told.contains("change files without asking"), "{told}");
+    assert!(
+        told.contains("change files and run commands without asking"),
+        "{told}"
+    );
     assert!(!told.contains("session"), "it keeps none: {told}");
 
     fixture.save(&triage("triage"));
