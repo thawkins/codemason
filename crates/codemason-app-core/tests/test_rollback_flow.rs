@@ -53,6 +53,7 @@ fn change_summary(session_id: &str) -> Event {
         files_deleted: 0,
         diffstat: "+6 -2 lines across 2 files".to_string(),
         files: vec!["existing.txt".to_string(), "created.txt".to_string()],
+        note: None,
     }
 }
 

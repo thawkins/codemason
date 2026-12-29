@@ -1044,3 +1044,28 @@ async fn test_slash_loop_invalid_flag_value_does_not_start() -> Result<()> {
     );
     Ok(())
 }
+
+/// Closing the app pauses the loop in view and those in the background.
+#[tokio::test]
+async fn test_quit_pauses_running_loops() {
+    let (mut app, _captured) = make_scripted_app();
+    let sessions = &app.session_processor.session_manager;
+    let cwd = app.cwd_path.clone();
+    let background = sessions.create_session(cwd).expect("a session").id;
+    let view = app.session.session_id.clone().expect("a session");
+    for id in [&view, &background] {
+        let spec = codemason_agent::session::loop_state::LoopSpec::new("general", "a goal");
+        app.session_processor.start_loop(id, spec).await;
+    }
+    app.save_on_quit();
+    let loops = app.storage.saved_loops().expect("loops");
+    let mut reasons: Vec<_> = loops
+        .into_iter()
+        .map(|run| (run.session_id, run.pause_reason.unwrap_or_default()))
+        .collect();
+    reasons.sort();
+    let closed = "codemason was closed".to_string();
+    let mut expected = [(view, closed.clone()), (background, closed)];
+    expected.sort();
+    assert_eq!(reasons, expected);
+}

@@ -189,10 +189,12 @@ fn test_loop_change_summary() {
         files_deleted: 0,
         diffstat: "3 files changed".into(),
         files: vec!["a.rs".into(), "b.rs".into()],
+        note: None,
     });
     assert_eq!(name, "loop_change_summary");
     assert_eq!(v["files_modified"], 2);
     assert_eq!(v["files"][1], "b.rs");
+    assert!(v.get("note").is_none());
 }
 
 #[test]

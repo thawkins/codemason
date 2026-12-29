@@ -321,6 +321,8 @@ mod test_loop_interrupt;
 mod test_loop_pause;
 #[path = "test_loop_restrictions.rs"]
 mod test_loop_restrictions;
+#[path = "test_loop_resume.rs"]
+mod test_loop_resume;
 
 #[path = "test_loop_state.rs"]
 mod test_loop_state;

@@ -1263,15 +1263,15 @@ impl SessionProcessor {
         // loop writes anything. The capture itself is deferred to
         // `ensure_pre_loop_capture` (the first-write safe point). Resolved
         // before taking the loop-state lock so the git probe does not hold it.
-        let working_dir = self
-            .session_manager
-            .get_session(session_id)
-            .ok()
-            .flatten()
-            .map(|session| session.directory)
-            .unwrap_or_default();
+        let working_dir = self.loop_working_dir(session_id);
         let git = crate::session::loop_capture::git_state(&working_dir).await;
-        let is_stored = self.store_new_loop(session_id, &spec).await;
+        let progress = crate::session::loop_resume::LoopProgress {
+            spec,
+            steps: 0,
+            tokens: 0,
+            last_check: None,
+        };
+        let is_stored = self.store_new_loop(session_id, &progress).await;
         let capture = crate::session::loop_capture::LoopCapture {
             snapshot: None,
             git: git.clone(),
@@ -1282,6 +1282,59 @@ impl SessionProcessor {
                 .save_capture(session_id, capture.clone())
                 .await;
         }
+        self.loop_store.set_note(session_id, None);
+        self.arm_loop(session_id, progress.spec, tracker, capture, is_stored)
+            .await;
+        match &git {
+            Some(state) => tracing::info!(
+                session_id = %session_id,
+                git = %state.describe(),
+                "loop workspace git state recorded (FR-018)"
+            ),
+            None => {
+                tracing::warn!(
+                    session_id = %session_id,
+                    "loop workspace is not inside a git repository (FR-018); \
+                     rollback will be snapshot-only"
+                );
+                self.event_bus.publish(Event::AgentNotice {
+                    session_id: session_id.to_string(),
+                    message: "loop: workspace is not inside a git repository \
+                              - rollback will be snapshot-only. Confirm to \
+                              continue."
+                        .to_string(),
+                });
+            }
+        }
+    }
+
+    /// Where the loop of `session_id` works.
+    pub(crate) fn loop_working_dir(&self, session_id: &str) -> std::path::PathBuf {
+        let session = self.session_manager.get_session(session_id);
+        session
+            .ok()
+            .flatten()
+            .map(|session| session.directory)
+            .unwrap_or_default()
+    }
+
+    /// Register a loop, so that the next turn of `session_id` runs it.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - its session; a loop that it has is replaced.
+    /// * `spec` - the loop, with the budgets that apply.
+    /// * `tracker` - its counts.
+    /// * `capture` - the files from before it.
+    /// * `is_stored` - whether it is in the database, as this process's.
+    pub(crate) async fn arm_loop(
+        &self,
+        session_id: &str,
+        spec: LoopSpec,
+        tracker: crate::session::loop_state::LoopTracker,
+        capture: crate::session::loop_capture::LoopCapture,
+        is_stored: bool,
+    ) {
         let stop = Arc::new(AtomicBool::new(false));
         {
             let _state = loop_state_guard().await;
@@ -1308,27 +1361,6 @@ impl SessionProcessor {
             let storage = self.session_manager.storage();
             self.loop_store.beat(storage, session_id, stop);
         }
-        match &git {
-            Some(state) => tracing::info!(
-                session_id = %session_id,
-                git = %state.describe(),
-                "loop workspace git state recorded (FR-018)"
-            ),
-            None => {
-                tracing::warn!(
-                    session_id = %session_id,
-                    "loop workspace is not inside a git repository (FR-018); \
-                     rollback will be snapshot-only"
-                );
-                self.event_bus.publish(Event::AgentNotice {
-                    session_id: session_id.to_string(),
-                    message: "loop: workspace is not inside a git repository \
-                              - rollback will be snapshot-only. Confirm to \
-                              continue."
-                        .to_string(),
-                });
-            }
-        }
     }
 
     /// Put a loop that starts into the database, so that it survives a restart.
@@ -1337,20 +1369,24 @@ impl SessionProcessor {
     /// # Returns
     ///
     /// Whether it is stored.
-    async fn store_new_loop(&self, session_id: &str, spec: &LoopSpec) -> bool {
+    pub(crate) async fn store_new_loop(
+        &self,
+        session_id: &str,
+        from: &crate::session::loop_resume::LoopProgress,
+    ) -> bool {
         let storage = self.session_manager.storage();
         let now = chrono::Utc::now().timestamp();
-        let stored = match serde_json::to_string(spec) {
+        let stored = match serde_json::to_string(&from.spec) {
             Ok(spec) => {
                 let run = crate::storage::SavedLoop {
                     session_id: session_id.to_string(),
                     spec,
                     state: crate::storage::LoopRunState::Running,
-                    steps: 0,
-                    tokens: 0,
+                    steps: from.steps,
+                    tokens: from.tokens,
                     goal_checks: 0,
                     pause_reason: None,
-                    last_check: None,
+                    last_check: from.last_check.clone(),
                     started_at: now,
                     changed_at: now,
                 };
@@ -1531,7 +1567,7 @@ impl SessionProcessor {
         session_id: &str,
         tracker: &crate::session::loop_state::LoopTracker,
     ) {
-        let reason = crate::session::loop_store::TAKEN_OVER.to_string();
+        let reason = self.loop_store.why_lost().to_string();
         self.publish_loop_paused(session_id, reason, tracker);
     }
 
@@ -1698,6 +1734,7 @@ impl SessionProcessor {
             files_deleted: summary.deleted,
             diffstat: summary.diffstat(),
             files: summary.files,
+            note: self.loop_store.note(session_id).map(str::to_string),
         });
     }
 
@@ -1730,7 +1767,7 @@ impl SessionProcessor {
     /// event with the modified/created/deleted counts and the diffstat. The
     /// capture survives termination so the rollback offer (T-013) can still
     /// restore it; `clear_loop` discards it.
-    async fn terminate_loop_inner(
+    pub(crate) async fn terminate_loop_inner(
         &self,
         session_id: &str,
         condition: crate::session::loop_state::StopCondition,

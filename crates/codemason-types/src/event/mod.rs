@@ -636,6 +636,8 @@ pub enum Event {
         diffstat: String,
         /// Affected workspace paths (sorted, relative to the workspace root).
         files: Vec<String>,
+        /// What rolling back does after the loop was resumed, for the user.
+        note: Option<String>,
     },
 
     // -- Model download progress (e.g. local providers) -----------------

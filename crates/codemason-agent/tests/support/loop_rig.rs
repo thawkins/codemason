@@ -198,6 +198,8 @@ pub struct Rig {
     pub events: tokio::sync::broadcast::Receiver<Event>,
     /// The folder that the session works in.
     pub dir: tempfile::TempDir,
+    /// Raised to cancel the turn.
+    pub cancel: Arc<AtomicBool>,
 }
 
 /// How a loop ended.
@@ -260,6 +262,7 @@ impl Rig {
             session_id,
             events,
             dir,
+            cancel: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -278,7 +281,7 @@ impl Rig {
             provider_id: "ollama".to_string(),
             model_id: "qwen3:latest".to_string(),
         });
-        let flag = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&self.cancel);
         self.processor
             .process_message(&self.session_id, text, &agent, flag)
             .await

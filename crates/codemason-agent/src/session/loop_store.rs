@@ -31,8 +31,10 @@ const STALE_MS: i64 = 60_000;
 pub const PAUSED_BY_USER: &str = "paused by you";
 /// Why a loop is paused: its process is gone.
 pub const PAUSED_BY_CRASH: &str = "codemason stopped unexpectedly";
+/// Why a loop is paused: the app was closed.
+pub const PAUSED_BY_QUIT: &str = "codemason was closed";
 /// Why a loop stops here: it has another owner.
-pub(crate) const TAKEN_OVER: &str = "another codemason process has taken it over";
+const TAKEN_OVER: &str = "another codemason process has taken it over";
 
 /// The heartbeats before this, in epoch milliseconds, are too old: their loops
 /// have lost their process.
@@ -53,6 +55,10 @@ pub struct LoopStore {
     /// Where the files from before a loop are stored. Until it is set they are
     /// in memory only.
     capture_dir: OnceLock<PathBuf>,
+    /// What the offer to roll back a resumed loop says, by session.
+    notes: parking_lot::Mutex<HashMap<String, &'static str>>,
+    /// Set when the app closes: what stops from now on was paused by that.
+    is_closing: AtomicBool,
 }
 
 impl std::fmt::Debug for LoopStore {
@@ -109,6 +115,28 @@ impl LoopStore {
         .await;
     }
 
+    /// The stored files from before the loop of `session_id`. `None` also when
+    /// they cannot be read.
+    pub(crate) async fn load_capture(&self, session_id: &str) -> Option<LoopCapture> {
+        self.with_captures(session_id, loop_capture::load_capture)
+            .await
+            .flatten()
+    }
+
+    /// Sets what the offer to roll back says from now on.
+    pub(crate) fn set_note(&self, session_id: &str, note: Option<&'static str>) {
+        let mut notes = self.notes.lock();
+        match note {
+            Some(note) => notes.insert(session_id.to_string(), note),
+            None => notes.remove(session_id),
+        };
+    }
+
+    /// What the offer to roll back says.
+    pub(crate) fn note(&self, session_id: &str) -> Option<&'static str> {
+        self.notes.lock().get(session_id).copied()
+    }
+
     /// Removes the stored files from before the loop of `session_id`.
     pub(crate) async fn remove_capture(&self, session_id: &str) {
         self.with_captures(session_id, loop_capture::remove_capture)
@@ -142,6 +170,7 @@ impl LoopStore {
     /// Forgets a session that was deleted, with its files. Its row went with it.
     pub fn forget_session(&self, session_id: &str) {
         self.forget(session_id);
+        self.set_note(session_id, None);
         let removed = self
             .capture_dir
             .get()
@@ -202,6 +231,40 @@ impl LoopStore {
             storage.begin_loop(&run, owner(&token))
         })
         .await
+    }
+
+    /// Takes the paused loop of a session for this processor.
+    ///
+    /// # Returns
+    ///
+    /// `None` when there is none.
+    pub(crate) async fn claim(
+        &self,
+        storage: &Arc<Storage>,
+        session_id: &str,
+    ) -> Result<Option<SavedLoop>> {
+        let (id, token) = (session_id.to_string(), self.token().to_string());
+        blocking(storage, move |storage| {
+            storage.claim_paused_loop(&id, owner(&token))
+        })
+        .await
+    }
+
+    /// Stores that a loop is paused because the app closes. It blocks.
+    pub(crate) fn pause_on_quit(&self, storage: &Storage, session_id: &str) {
+        self.is_closing.store(true, Ordering::Relaxed);
+        if let Err(e) = storage.pause_loop(session_id, self.token(), PAUSED_BY_QUIT) {
+            tracing::warn!(session_id, error = %e, "the loop could not be paused");
+        }
+    }
+
+    /// Why a loop is not this processor's any more.
+    pub(crate) fn why_lost(&self) -> &'static str {
+        if self.is_closing.load(Ordering::Relaxed) {
+            PAUSED_BY_QUIT
+        } else {
+            TAKEN_OVER
+        }
     }
 
     /// Reports from now on that the loop is alive, until [`Self::forget`].

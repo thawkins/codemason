@@ -201,6 +201,16 @@ impl LoopTracker {
         Self::with_budgets(spec.max_steps, spec.cost_limit)
     }
 
+    /// Create a tracker for a loop that goes on after `steps` steps and `tokens`
+    /// tokens. Its count of goal checks starts again.
+    pub fn resumed(spec: &LoopSpec, steps: u32, tokens: u64) -> Self {
+        Self {
+            steps,
+            tokens,
+            ..Self::new(spec)
+        }
+    }
+
     /// Create a tracker with explicit budgets (test helper).
     pub fn with_budgets(max_steps: Option<u32>, cost_limit: Option<u64>) -> Self {
         Self {

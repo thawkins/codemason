@@ -246,8 +246,10 @@ impl App {
     /// `inputqueue` NFR-005), save the input history if it changed since the
     /// last flush (a debounced flush may still be pending), and set the
     /// focused turn's cancel flag so its LLM stream stops. A research run
-    /// that waits for its list to be checked is stopped too.
+    /// that waits for its list to be checked is stopped too. Running loops are
+    /// paused first: the cancel flag alone would end that of the focused session.
     pub fn save_on_quit(&mut self) {
+        self.session_processor.pause_loops_on_quit();
         self.clear_input_queue();
         self.stop_research_reviews();
         if self.history_dirty

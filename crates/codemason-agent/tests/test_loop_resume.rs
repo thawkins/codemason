@@ -1,0 +1,300 @@
+//! Tests of going on with a `/loop` that is paused or has ended, of stopping a
+//! paused one, and of closing the app while one runs.
+
+#[path = "support/loop_rig.rs"]
+mod loop_rig;
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use codemason_agent::event::Event;
+use codemason_agent::session::loop_resume::{LoopProgress, ResumeRefused, resume_prompt};
+use codemason_agent::session::loop_state::LoopSpec;
+use codemason_agent::storage::{LoopRunState, Storage};
+use loop_rig::{NOT_MET, Reply, Rig, text_at};
+use serde_json::{Value, json};
+
+fn spec() -> LoopSpec {
+    let mut spec = LoopSpec::new("general", "all tests pass");
+    spec.checkpoints = false;
+    spec
+}
+
+fn write(content: &str) -> Reply {
+    Reply::Call("Write", json!({"path": "a.txt", "content": content}))
+}
+
+/// What the events say of loops, in short.
+fn told(rig: &mut Rig) -> Vec<String> {
+    let of_loops = |event: Event| match event {
+        Event::LoopTerminated {
+            status, iterations, ..
+        } => Some(format!("{status} at {iterations}")),
+        Event::LoopPaused {
+            reason, iterations, ..
+        } => Some(format!("paused at {iterations}: {reason}")),
+        Event::LoopResumed { iterations, .. } => Some(format!("resumed at {iterations}")),
+        Event::LoopChangeSummary { files, note, .. } => {
+            Some(format!("{} {}", files.join(" "), note.unwrap_or_default()))
+        }
+        _ => None,
+    };
+    rig.seen().into_iter().filter_map(of_loops).collect()
+}
+
+const PAUSED_TOO: &str = "Changes made while the loop was paused are rolled back too.";
+
+/// Runs a loop until its one check pauses it.
+async fn paused(settings: Value, agent: &[Reply]) -> Rig {
+    let mut settings = settings;
+    settings["max_goal_checks"] = json!(1);
+    let rig = Rig::new(&settings, agent, &[Some(NOT_MET)]);
+    rig.run(Some(spec())).await;
+    let run = rig.saved().expect("stored");
+    assert_eq!(run.state, LoopRunState::Paused);
+    rig
+}
+
+#[tokio::test]
+async fn test_resume_goes_on_with_the_counts() {
+    let agent = [
+        Reply::Tool,
+        Reply::Tool,
+        Reply::Text("done"),
+        Reply::Tool,
+        Reply::Tool,
+        Reply::Tool,
+    ];
+    let mut rig = paused(json!({"max_steps": 5}), &agent).await;
+    told(&mut rig);
+    let id = rig.session_id.clone();
+    let from = rig.processor.resume_paused_loop(&id).await.expect("ok");
+    assert_eq!((from.steps, from.tokens), (3, 440));
+    assert_eq!(from.last_check.as_deref(), Some("3 tests still fail."));
+    let run = rig.saved().expect("stored");
+    assert_eq!((run.state, run.goal_checks), (LoopRunState::Running, 0));
+    rig.send(&resume_prompt(&from)).await;
+    assert_eq!(rig.agent_requests(), 5);
+    assert_eq!(
+        told(&mut rig)[..2],
+        ["resumed at 3", "budget_exhausted at 5"]
+    );
+    assert_eq!(rig.saved(), None);
+}
+
+/// Stores the files from before the loops of `rig` in `dir`.
+fn keep_files(rig: &Rig, dir: &Path) {
+    let store = &rig.processor.loop_store;
+    store.set_capture_dir(dir.to_path_buf());
+}
+
+fn text_of(rig: &Rig) -> String {
+    std::fs::read_to_string(rig.dir.path().join("a.txt")).expect("a file")
+}
+
+/// A loop that was paused in a process that is gone, in one that starts later.
+async fn restarted(kept: &Path, agent: &[Reply]) -> Rig {
+    let db = kept.join("test.db");
+    let dir = crate::test_temp_dir().expect("a directory");
+    std::fs::write(dir.path().join("a.txt"), "before").expect("a file");
+    let storage = Arc::new(Storage::open(&db).expect("a database"));
+    let settings = json!({"max_goal_checks": 1});
+    let first = [write("by the loop")];
+    let rig = Rig::on(storage, dir, None, &settings, &first, &[Some(NOT_MET)]);
+    keep_files(&rig, &kept.join("loops"));
+    rig.run(Some(spec())).await;
+    assert_eq!(text_of(&rig), "by the loop");
+    let Rig {
+        dir, session_id, ..
+    } = rig;
+    std::fs::write(dir.path().join("a.txt"), "by the user").expect("a file");
+
+    let storage = Arc::new(Storage::open(&db).expect("a database"));
+    let rig = Rig::on(storage, dir, Some(&session_id), &settings, agent, &[]);
+    keep_files(&rig, &kept.join("loops"));
+    rig
+}
+
+#[tokio::test]
+async fn test_resume_after_a_restart() {
+    let kept = crate::test_temp_dir().expect("a directory");
+    let mut rig = restarted(kept.path(), &[write("again")]).await;
+    let id = rig.session_id.clone();
+    let from = rig.processor.resume_paused_loop(&id).await.expect("ok");
+    assert_eq!((from.steps, from.spec.goal.as_str()), (2, "all tests pass"));
+    rig.send(&resume_prompt(&from)).await;
+    let summary = format!("a.txt {PAUSED_TOO}");
+    assert_eq!(told(&mut rig), ["resumed at 2", "completed at 4", &summary]);
+    assert_eq!(text_of(&rig), "again");
+    assert!(rig.processor.rollback_loop(&id).await.expect("ok"));
+    assert_eq!(text_of(&rig), "before");
+}
+
+#[tokio::test]
+async fn test_resume_without_its_files() {
+    let kept = crate::test_temp_dir().expect("a directory");
+    let mut rig = restarted(kept.path(), &[write("again")]).await;
+    std::fs::remove_dir_all(kept.path().join("loops")).expect("removed");
+    let id = rig.session_id.clone();
+    let from = rig.processor.resume_paused_loop(&id).await.expect("ok");
+    rig.send(&resume_prompt(&from)).await;
+    let summary = told(&mut rig).pop().expect("a summary");
+    assert!(
+        summary.contains("This goes back to when the loop was resumed"),
+        "{summary}"
+    );
+    assert!(rig.processor.rollback_loop(&id).await.expect("ok"));
+    assert_eq!(text_of(&rig), "by the user");
+}
+
+/// One without a change has nothing to say about them.
+#[tokio::test]
+async fn test_resume_of_a_loop_that_changed_nothing() {
+    let mut rig = paused(json!({}), &[Reply::Text("done"), write("new")]).await;
+    let id = rig.session_id.clone();
+    let from = rig.processor.resume_paused_loop(&id).await.expect("ok");
+    rig.send(&resume_prompt(&from)).await;
+    let last = told(&mut rig).pop().expect("a summary");
+    assert!(!last.contains("rolled back too"), "{last}");
+    assert!(!last.contains("This goes back"), "{last}");
+}
+
+#[test]
+fn test_resume_prompt() {
+    let mut from = LoopProgress {
+        spec: spec(),
+        steps: 3,
+        tokens: 0,
+        last_check: Some("3 tests still fail.".to_string()),
+    };
+    let prompt = resume_prompt(&from);
+    for part in [
+        "all tests pass",
+        "interrupted",
+        "Files may have changed",
+        "The last check found that the goal was not met: 3 tests still fail.",
+    ] {
+        assert!(prompt.contains(part), "{part}: {prompt}");
+    }
+    from.last_check = None;
+    assert!(!resume_prompt(&from).contains("last check"));
+}
+
+#[tokio::test]
+async fn test_resume_prompt_reaches_the_loop() {
+    let rig = paused(json!({}), &[]).await;
+    let id = &rig.session_id;
+    let from = rig.processor.resume_paused_loop(id).await.expect("ok");
+    rig.send(&resume_prompt(&from)).await;
+    let requests = rig.script.agent_requests.lock().expect("lock");
+    let request = requests.last().expect("a request");
+    let system = request.system.as_deref().unwrap_or_default().to_string();
+    let first = text_at(request, 0);
+    assert!((system + &first).contains("## Goal Loop"));
+}
+
+#[tokio::test]
+async fn test_resume_twice() {
+    let rig = paused(json!({}), &[]).await;
+    let (id, processor) = (&rig.session_id, &rig.processor);
+    let (one, two) = tokio::join!(
+        processor.resume_paused_loop(id),
+        processor.resume_paused_loop(id)
+    );
+    let refused: Vec<_> = [one, two].into_iter().filter_map(Result::err).collect();
+    assert_eq!(refused, [ResumeRefused::Runs]);
+    processor.clear_loop(id).await;
+    let none = processor.resume_paused_loop(id).await;
+    assert_eq!(none.expect_err("none"), ResumeRefused::NothingToResume);
+}
+
+#[tokio::test]
+async fn test_resume_of_a_loop_that_cannot_be_read() {
+    let rig = paused(json!({}), &[]).await;
+    let storage = rig.processor.session_manager.storage();
+    let conn = storage.conn_lock_for_test().expect("lock");
+    conn.execute("UPDATE session_loops SET spec = '{'", [])
+        .expect("damaged");
+    drop(conn);
+    let id = &rig.session_id;
+    let refused = rig.processor.resume_paused_loop(id).await;
+    assert!(matches!(refused, Err(ResumeRefused::Storage(_))));
+    assert!(!rig.processor.loop_active(id).await);
+    assert_eq!(rig.saved().expect("stored").state, LoopRunState::Paused);
+    // It must not block the session for ever.
+    assert!(rig.processor.stop_paused_loop(id).await.expect("ok"));
+    assert_eq!(rig.saved(), None);
+}
+
+#[tokio::test]
+async fn test_resume_ended_loop() {
+    let mut rig = Rig::new(&json!({"max_steps": 9}), &[], &[]);
+    let from = LoopProgress {
+        spec: spec(),
+        steps: 7,
+        tokens: 500,
+        last_check: None,
+    };
+    let id = rig.session_id.clone();
+    let resumed = rig.processor.resume_ended_loop(&id, from.clone()).await;
+    assert_eq!(resumed.expect("ok").spec.max_steps, Some(9));
+    let run = rig.saved().expect("stored");
+    assert_eq!((run.steps, run.tokens), (7, 500));
+    let refused = rig.processor.resume_ended_loop(&id, from).await;
+    assert_eq!(refused.expect_err("it runs"), ResumeRefused::Runs);
+    rig.send("go on").await;
+    assert_eq!(told(&mut rig)[..2], ["resumed at 7", "completed at 8"]);
+    assert_eq!(rig.saved(), None);
+}
+
+/// A paused loop is not replaced by the one that ended before it.
+#[tokio::test]
+async fn test_ended_loop_does_not_replace_a_paused_one() {
+    let rig = paused(json!({}), &[]).await;
+    let from = LoopProgress {
+        spec: LoopSpec::new("general", "another goal"),
+        steps: 0,
+        tokens: 0,
+        last_check: None,
+    };
+    let refused = rig.processor.resume_ended_loop(&rig.session_id, from).await;
+    assert_eq!(refused.expect_err("paused"), ResumeRefused::Runs);
+    assert!(rig.saved().expect("stored").spec.contains("all tests pass"));
+}
+
+#[tokio::test]
+async fn test_stop_paused_loop() {
+    let kept = crate::test_temp_dir().expect("a directory");
+    let mut rig = restarted(kept.path(), &[]).await;
+    let id = rig.session_id.clone();
+    assert!(rig.processor.stop_paused_loop(&id).await.expect("ok"));
+    let summary = format!("a.txt {PAUSED_TOO}");
+    assert_eq!(told(&mut rig), ["interrupted at 2", &summary]);
+    assert_eq!(rig.saved(), None);
+    assert!(!rig.processor.loop_active(&id).await);
+    assert!(rig.processor.rollback_loop(&id).await.expect("ok"));
+    assert_eq!(text_of(&rig), "before");
+    assert!(!rig.processor.stop_paused_loop(&id).await.expect("ok"));
+}
+
+#[tokio::test]
+async fn test_quit_pauses_a_loop_whose_turn_runs() {
+    let mut rig = Rig::new(&json!({}), &[Reply::Held("done")], &[]);
+    let quit = async {
+        while rig.agent_requests() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        rig.processor.pause_loops_on_quit();
+        let run = rig.saved().expect("stored at once");
+        assert_eq!(run.state, LoopRunState::Paused);
+        rig.cancel.store(true, Ordering::Relaxed);
+        rig.release();
+    };
+    Box::pin(async { tokio::join!(rig.run(Some(spec())), quit) }).await;
+    let run = rig.saved().expect("stored");
+    assert_eq!(run.state, LoopRunState::Paused);
+    assert_eq!(run.pause_reason.as_deref(), Some("codemason was closed"));
+    assert_eq!(told(&mut rig), ["paused at 1: codemason was closed"]);
+}

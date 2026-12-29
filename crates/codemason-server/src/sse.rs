@@ -203,6 +203,8 @@ struct LoopChangeSummaryP<'a> {
     files_deleted: u64,
     diffstat: &'a str,
     files: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -759,6 +761,7 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             files_deleted,
             diffstat,
             files,
+            note,
         } => to_data(&LoopChangeSummaryP {
             session_id,
             status,
@@ -768,6 +771,7 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             files_deleted: *files_deleted,
             diffstat,
             files,
+            note: note.as_deref(),
         }),
 
         Event::RequestStarted {
