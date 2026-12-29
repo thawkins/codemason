@@ -63,9 +63,11 @@ say why. Other jobs in the file are not affected.
    build   agent "general"
    test    command: cargo nextest run
    accept  asks you
- Nobody is there to answer: a command that your permission
- rules do not allow fails. Agents can change files without asking.
- (with YOLO on:) YOLO is on: these rules are not checked.
+ Nobody is there to answer: a command step that your permission
+ rules do not allow fails. Agents can change files and run commands
+ without asking, unless a rule denies it.
+ (with YOLO on:) YOLO is on: these rules are not checked, so such a
+ command runs.
  Schedule    (o) Repeat   ( ) Once   ...
                                  [Back]  [Create job]
 ```
@@ -119,7 +121,9 @@ say why. Other jobs in the file are not affected.
    run, it is unfinished again and holds back the next start until it ends.
 4. **Commands never ask.** A run that a job started uses `PromptMode::Never` to its end, also
    after an approval or a resume in the app. It has no session where a question would be
-   seen. The workflow run therefore records that a job started it.
+   seen. The workflow run therefore records that a job started it. This is about command
+   steps. What an agent of a step runs follows the rules for every sub-agent, as in jobs
+   that run an agent: a shell command that no rule denies runs without a question.
 5. **The rules of the job's folder apply.** Today the agents of a workflow already take the
    config of their folder, but its commands and the lookup of agents take that of the folder
    the process was started in, and the allow and deny rules of all steps come from one
