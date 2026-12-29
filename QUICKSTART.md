@@ -3498,7 +3498,7 @@ runs the tests and has it reviewed." The agent draws it. You decide.
 - **Quitting loses** a draft that waits and a list that waits, without a question.
 - **Without these tools:** sub-agents, teammates, workflow steps, scheduled and triggered
   runs, `cdmn run`, the server, the web API, and sessions on another machine or in a sandbox.
-- Not tried with a real model, so it is not known how good the drafts are.
+- How good a draft is depends on your model, so check it before you save it.
 
 **Read this before you start a real run:**
 

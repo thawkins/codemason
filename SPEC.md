@@ -9296,8 +9296,8 @@ side.
 - With these tools an agent cannot change a workflow that is not open in the editor, the
   name of a workflow, or the positions of its steps. A proposal is accepted or refused as a
   whole. There is no request box in the editor, and no drafting from a picture.
-- Drafting was not tried with a real model, so it is not known how good the drafts are. It
-  was not tried on Windows or with a screen reader.
+- Drafting was tried by hand with a real model, but how good the drafts are was not measured.
+  It was not tried on Windows or with a screen reader.
 
 ---
 

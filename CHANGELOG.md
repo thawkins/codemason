@@ -11,8 +11,7 @@
   cannot save, run or accept. Sub-agents, teammates, workflow steps, scheduled and triggered
   runs, `cdmn run`, the server, the web API, sessions on another machine and sandbox
   sessions do not have them. A draft or proposal that waits is lost on quitting. Not tried
-  with a real model, on Windows or with a screen reader. See SPEC.md section 19H.8 and
-  QUICKSTART.md.
+  on Windows or with a screen reader. See SPEC.md section 19H.8 and QUICKSTART.md.
 - The manual for workflows, `docs/howtos/WORKFLOWS.md`, has a fifth example, in which the
   agent drafts a workflow and changes it, and a section about `Dry run`, both with pictures.
 
