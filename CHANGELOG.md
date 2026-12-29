@@ -28,9 +28,9 @@
 ### Changed
 
 - The database keeps at most 64 KB of each text in a tool result: the start and the end,
-  with a note of how much is missing. The model gets the same as before, and reports of
-  sub-agents stay whole. A longer result is cut in the transcript once its session is
-  read from the database again.
+  with a note of how much is missing. The model gets the same as before, and results
+  of `wait_agents` and `list_agents` stay whole. A longer result is cut in the transcript
+  once its session is read from the database again.
 - Opening a code index that is up to date no longer runs its 27 schema statements.
 
 ### Tests
