@@ -5660,9 +5660,13 @@ impl App {
     /// snapshot..." forever and a failed restore is invisible to the user.
     ///
     /// When the task found changes that the user was not asked about, the offer
-    /// comes back with its second question.
+    /// comes back with its second question, but not over a turn that has started
+    /// since: rolling back would take the files from under it.
     pub fn poll_rollback_result(&mut self) {
-        let asks = {
+        let is_busy = self.session.is_processing || self.session.pending_resume.is_some();
+        let asks = if is_busy {
+            None
+        } else {
             let slot = self.session.rollback_asks.lock();
             slot.unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take()

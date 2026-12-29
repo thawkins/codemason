@@ -628,9 +628,9 @@ async fn test_rollback_asks_again_before_it_overwrites() {
         .expect("rolled back");
 }
 
-/// The offer was open while the user went on working.
-#[tokio::test]
-async fn test_rollback_asks_when_files_changed_since_the_end() {
+/// An app with the offer to roll back `existing.txt`, which was edited after the
+/// loop had ended.
+async fn edited_after_the_end() -> (App, tempfile::TempDir, std::path::PathBuf) {
     let mut app = make_scripted_app();
     let (_dir_guard, target) = arm_capture(&app).await;
     let captures = app.session_processor.active_loop_captures.read().await;
@@ -646,6 +646,13 @@ async fn test_rollback_asks_when_files_changed_since_the_end() {
         .expect("recorded");
     app.session.session_id = Some("sess-rollback".to_string());
     app.handle_event(change_summary("sess-rollback")).await;
+    (app, _dir_guard, target)
+}
+
+/// The offer was open while the user went on working.
+#[tokio::test]
+async fn test_rollback_asks_when_files_changed_since_the_end() {
+    let (mut app, _dir, target) = edited_after_the_end().await;
 
     app.handle_key_event(key(KeyCode::Enter)).await;
     for _ in 0..1000 {
@@ -674,4 +681,38 @@ async fn test_rollback_asks_when_files_changed_since_the_end() {
     tokio::time::timeout(std::time::Duration::from_secs(10), restored)
         .await
         .expect("rolled back");
+}
+
+/// Whether the offer comes back within `tries` times 5 ms.
+async fn comes_back(app: &mut App, tries: usize) -> bool {
+    for _ in 0..tries {
+        app.poll_rollback_result();
+        if app.session.pending_rollback.is_some() {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    false
+}
+
+/// The user goes on before the files are compared.
+#[tokio::test]
+async fn test_rollback_does_not_ask_over_a_running_turn() {
+    let (mut app, _dir, _target) = edited_after_the_end().await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    app.session.is_processing = true;
+    assert!(!comes_back(&mut app, 60).await, "a turn runs");
+    app.session.is_processing = false;
+    assert!(comes_back(&mut app, 1000).await, "it is over");
+
+    // The loop went on: its next end makes the offer.
+    let (mut app, _dir, _target) = edited_after_the_end().await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    app.handle_event(Event::LoopResumed {
+        session_id: "sess-rollback".to_string(),
+        iterations: 1,
+    })
+    .await;
+    app.session.is_processing = false;
+    assert!(!comes_back(&mut app, 60).await, "the loop went on");
 }

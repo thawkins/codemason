@@ -22,7 +22,7 @@ use codemason_storage::snapshot::Snapshot;
 use crate::session::AbortOnDrop;
 use crate::session::loop_capture::{self, LoopCapture};
 use crate::session::loop_files::{LoopFiles, within};
-use crate::storage::{LoopCounts, LoopRunState, RunOwner, SavedLoop, Storage};
+use crate::storage::{LoopCounts, RunOwner, SavedLoop, Storage};
 
 /// How often a running loop says that it is alive.
 const BEAT: Duration = Duration::from_secs(10);
@@ -107,11 +107,15 @@ fn read_files(storage: &Storage, session_id: &str) -> Option<LoopFiles> {
     })
 }
 
+/// `files` as they are stored.
+fn to_json(files: &LoopFiles) -> Result<String> {
+    Ok(serde_json::to_string(files)?)
+}
+
 /// Records `files` for the loop of `session_id`. When that fails, the older record
 /// stays.
 fn write_files(storage: &Storage, session_id: &str, files: &LoopFiles) {
-    let record = serde_json::to_string(files).map_err(anyhow::Error::from);
-    if let Err(e) = record.and_then(|record| storage.set_loop_files(session_id, &record)) {
+    if let Err(e) = to_json(files).and_then(|record| storage.set_loop_files(session_id, &record)) {
         tracing::warn!(session_id, error = %e, "the files of the loop were not recorded");
     }
 }
@@ -223,6 +227,7 @@ impl LoopStore {
                 tracing::warn!(session_id, error = %e, "the answer to a loop offer was not stored");
             }
         }
+        self.files.lock().remove(session_id);
         self.remove_capture(session_id).await;
     }
 
@@ -284,20 +289,33 @@ impl LoopStore {
         kept.or_else(|| read_files(storage, session_id))
     }
 
-    /// Whether the loop of `session_id` is still paused as [`Self::pause_on_quit`]
-    /// left it, and what it wrote since then can be recorded.
-    pub(crate) async fn is_closed_here(&self, storage: &Arc<Storage>, session_id: &str) -> bool {
-        if !self.is_closing.load(Ordering::Relaxed) {
-            return false;
-        }
-        let id = session_id.to_string();
-        let is_paused = move |storage: &Storage| {
-            let loops = storage.saved_loops()?;
-            let mut paused = loops.iter().filter(|run| run.state == LoopRunState::Paused);
-            Ok(paused.any(|run| run.session_id == id))
+    /// Whether the app closes, and [`Self::leave_files_on_quit`] has recorded the
+    /// files of the loop of `session_id`.
+    pub(crate) fn has_left_on_quit(&self, session_id: &str) -> bool {
+        let files = self.files.lock();
+        self.is_closing.load(Ordering::Relaxed)
+            && files.get(session_id).is_some_and(LoopFiles::is_left)
+    }
+
+    /// Records the files once more, with what the loop wrote after
+    /// [`Self::leave_files_on_quit`]. A record that another process has stored
+    /// since then stays: the loop goes on there. It blocks.
+    pub(crate) fn leave_files_again(&self, storage: &Storage, id: &str, snapshot: &Snapshot) {
+        let Some(earlier) = self.files.lock().get(id).cloned() else {
+            return;
         };
-        // Without an answer the record of the quit stays.
-        blocking(storage, is_paused).await.unwrap_or(false)
+        let record = LoopFiles::left(snapshot, Some(earlier.clone()));
+        let replace = || {
+            let (earlier, record) = (to_json(&earlier)?, to_json(&record)?);
+            storage.replace_loop_files(id, &earlier, &record)
+        };
+        match replace() {
+            Ok(true) => self.keep_files(id, record),
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(session_id = id, error = %e, "the files of the loop were not recorded");
+            }
+        }
     }
 
     /// Keeps what is known of the files, for when the database fails.

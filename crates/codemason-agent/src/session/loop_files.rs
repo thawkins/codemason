@@ -53,6 +53,11 @@ impl LoopFiles {
         }
     }
 
+    /// Whether it says how the loop has left the files.
+    pub(crate) fn is_left(&self) -> bool {
+        self.left.is_some()
+    }
+
     /// The record of a loop that goes on now. It reads all files of `snapshot`.
     ///
     /// # Arguments

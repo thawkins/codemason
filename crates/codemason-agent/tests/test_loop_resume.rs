@@ -690,18 +690,26 @@ async fn test_files_that_changed_while_the_offer_was_open() {
     assert_eq!(changed().await, [""; 0]);
 }
 
-/// The command of the loop goes on for a moment after the app was told to close.
-#[tokio::test]
-async fn test_files_that_the_loop_wrote_while_the_app_closed() {
-    let kept = crate::test_temp_dir().expect("a directory");
-    let db = kept.path().join("test.db");
+/// A loop whose command still writes `b.txt` after the app was told to close, as
+/// one of `calls`. `meanwhile` runs before that.
+async fn closed_while_it_wrote(
+    kept: &std::path::Path,
+    calls: usize,
+    meanwhile: impl Fn(&Rig),
+) -> Rig {
+    let db = kept.join("test.db");
     let storage = Arc::new(Storage::open(&db).expect("a database"));
     let dir = crate::test_temp_dir().expect("a directory");
     let command = "touch started; while [ ! -e go ]; do sleep 0.02; done; echo late > b.txt";
-    let command = json!({"command": command, "description": "Write late"});
-    let agent = [write("by the loop"), Reply::Call("Bash", command)];
+    let mut commands = vec![command, "true"];
+    commands.truncate(calls);
+    let call = |command| ("Bash", json!({"command": command, "description": "Go on"}));
+    let agent = [
+        write("by the loop"),
+        Reply::Calls(commands.into_iter().map(call).collect()),
+    ];
     let first = Rig::on(storage, dir, None, &json!({}), &agent, &[]);
-    keep_files(&first, &kept.path().join("loops"));
+    keep_files(&first, &kept.join("loops"));
     put(&first, "a.txt", "before");
     put(&first, "b.txt", "before");
     let quit = async {
@@ -709,18 +717,44 @@ async fn test_files_that_the_loop_wrote_while_the_app_closed() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         first.processor.pause_loops_on_quit();
+        meanwhile(&first);
         put(&first, "go", "");
     };
     Box::pin(async { tokio::join!(first.run(Some(spec())), quit) }).await;
-    let Rig {
-        dir, session_id, ..
-    } = first;
-    let written = std::fs::read_to_string(dir.path().join("b.txt")).expect("read");
+    let written = std::fs::read_to_string(first.dir.path().join("b.txt")).expect("read");
     assert_eq!(written, "late\n");
+    first
+}
 
-    let storage = Arc::new(Storage::open(&db).expect("a database"));
-    let mut rig = Rig::on(storage, dir, Some(&session_id), &json!({}), &[], &[]);
-    keep_files(&rig, &kept.path().join("loops"));
-    resume(&rig).await;
-    assert_eq!(asked_about(&mut rig).0, [""; 0]);
+/// The command of the loop goes on for a moment after the app was told to close.
+#[tokio::test]
+async fn test_files_that_the_loop_wrote_while_the_app_closed() {
+    for calls in [1, 2] {
+        let kept = crate::test_temp_dir().expect("a directory");
+        let first = closed_while_it_wrote(kept.path(), calls, |_| {}).await;
+        let Rig {
+            dir, session_id, ..
+        } = first;
+        let storage = Arc::new(Storage::open(&kept.path().join("test.db")).expect("a database"));
+        let mut rig = Rig::on(storage, dir, Some(&session_id), &json!({}), &[], &[]);
+        keep_files(&rig, &kept.path().join("loops"));
+        resume(&rig).await;
+        assert_eq!(asked_about(&mut rig).0, [""; 0], "{calls} calls");
+    }
+}
+
+/// Another process has gone on with the loop by then: what it knows stays.
+#[tokio::test]
+async fn test_files_of_a_loop_that_goes_on_elsewhere_while_the_app_closes() {
+    let kept = crate::test_temp_dir().expect("a directory");
+    let elsewhere = "the record of the other process";
+    let rig = closed_while_it_wrote(kept.path(), 1, |rig| {
+        let storage = rig.processor.session_manager.storage();
+        let stored = storage.set_loop_files(&rig.session_id, elsewhere);
+        stored.expect("stored");
+    })
+    .await;
+    let storage = rig.processor.session_manager.storage();
+    let record = storage.loop_files(&rig.session_id).expect("read");
+    assert_eq!(record.as_deref(), Some(elsewhere));
 }

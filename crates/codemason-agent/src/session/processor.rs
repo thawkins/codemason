@@ -1536,12 +1536,12 @@ impl SessionProcessor {
             return;
         }
         let storage = self.session_manager.storage();
-        // Before the pause: then another process can go on with the loop.
-        // When the app closes, the loop was paused at once, and the command that
-        // ran then has written since.
-        if !self.loop_store.is_lost(storage, session_id).await
-            || self.loop_store.is_closed_here(storage, session_id).await
-        {
+        if self.loop_store.has_left_on_quit(session_id) {
+            // The loop was paused at once, and the command that ran then has
+            // written since.
+            self.leave_loop_files_again(session_id).await;
+        } else if !self.loop_store.is_lost(storage, session_id).await {
+            // Before the pause: then another process can go on with the loop.
             self.leave_loop_files(session_id).await;
         }
         let Some(tracker) = self.take_active_loop(session_id).await else {
@@ -1552,6 +1552,25 @@ impl SessionProcessor {
             self.publish_loop_paused(session_id, reason, &tracker);
         } else {
             self.publish_loop_lost(session_id, &tracker);
+        }
+    }
+
+    /// Record the files once more, for a loop that wrote while the app closed.
+    async fn leave_loop_files_again(&self, session_id: &str) {
+        let captures = self.active_loop_captures.read().await;
+        let snapshot = captures.get(session_id).and_then(|c| c.snapshot.clone());
+        drop(captures);
+        let Some(snapshot) = snapshot else {
+            return;
+        };
+        let id = session_id.to_string();
+        let store = Arc::clone(&self.loop_store);
+        let leave = move |storage: &crate::storage::Storage| {
+            store.leave_files_again(storage, &id, &snapshot);
+            Ok(())
+        };
+        if let Err(e) = self.storage_op(leave).await {
+            tracing::warn!(session_id, error = %e, "the files of the loop were not recorded");
         }
     }
 

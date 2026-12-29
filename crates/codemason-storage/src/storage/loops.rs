@@ -351,6 +351,31 @@ impl Storage {
         self.set_setting(&format!("{FILES_KEY}{session_id}"), record)
     }
 
+    /// Stores `record` as [`Self::set_loop_files`] does, but only in place of
+    /// `earlier`: nothing changes when another process has stored one since.
+    ///
+    /// # Returns
+    ///
+    /// Whether it is stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn replace_loop_files(
+        &self,
+        session_id: &str,
+        earlier: &str,
+        record: &str,
+    ) -> Result<bool> {
+        let conn = lock_conn!(self)?;
+        let key = format!("{FILES_KEY}{session_id}");
+        let replaced = conn.execute(
+            "UPDATE settings SET value = ?3 WHERE key = ?1 AND value = ?2",
+            params![key, earlier, record],
+        )?;
+        Ok(replaced > 0)
+    }
+
     /// What [`Self::set_loop_files`] stored for `session_id`.
     ///
     /// # Errors

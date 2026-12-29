@@ -265,6 +265,13 @@ impl App {
     pub(super) fn on_loop_resumed(&mut self) {
         self.session.pending_resume = None;
         self.session.pending_rollback = None;
+        self.forget_rollback_asks();
+    }
+
+    /// Lets an answered offer not come back any more, also when its files are
+    /// still being compared: a loop has started since.
+    pub(super) fn forget_rollback_asks(&mut self) {
+        self.session.rollback_asks = Arc::default();
     }
 
     /// Whether a loop can start or go on in the session in view; if not, the
@@ -335,6 +342,10 @@ impl App {
         self.session.stream_in_bytes = 0;
         self.session.stream_out_bytes = 0;
         self.trim_messages_if_needed();
+
+        if matches!(start, LoopStart::New(_)) {
+            self.forget_rollback_asks();
+        }
 
         let id = session_id.to_string();
         let processor = Arc::clone(&self.session_processor);

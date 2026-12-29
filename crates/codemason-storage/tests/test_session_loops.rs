@@ -241,6 +241,14 @@ fn test_answered_loop_offer() {
     storage.set_loop_files("copy", "record").expect("stored");
     let record = other.loop_files("s").expect("read");
     assert_eq!(record.as_deref(), Some("record"));
+    let replace = |earlier| storage.replace_loop_files("s", earlier, "newer");
+    assert!(
+        !replace("another").expect("ok"),
+        "another process was faster"
+    );
+    assert!(replace("record").expect("ok"));
+    let record = other.loop_files("s").expect("read");
+    assert_eq!(record.as_deref(), Some("newer"));
     storage.answer_loop_offer("s", "files-1").expect("stored");
     assert_eq!(other.loop_files("s").expect("read"), None);
     storage.answer_loop_offer("s", "files-2").expect("stored");
