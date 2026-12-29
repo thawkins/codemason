@@ -863,13 +863,18 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
             "WorkflowRunUpdated",
             Some("s"),
         ),
+        variant(
+            Event::WorkflowDeskCalled { session_id: s("s") },
+            "WorkflowDeskCalled",
+            Some("s"),
+        ),
     ]
 }
 
 #[test]
 fn type_name_matches_every_variant() {
     let all = all_variants();
-    assert_eq!(all.len(), 85, "variant table drifted from the enum");
+    assert_eq!(all.len(), 86, "variant table drifted from the enum");
     // The enum declares the same number of labels in `type_name`.
     for (event, expected, _) in &all {
         assert_eq!(
@@ -890,6 +895,14 @@ fn session_id_matches_every_variant() {
             event.type_name()
         );
     }
+}
+
+/// It is only for the app: a session of its own names whose agent has called.
+#[test]
+fn workflow_desk_called_names_its_session() {
+    let event = Event::WorkflowDeskCalled { session_id: s("s") };
+    assert_eq!(event.type_name(), "WorkflowDeskCalled");
+    assert_eq!(event.session_id(), Some("s"));
 }
 
 /// Every variant must render a non-empty `Debug` that starts with its own

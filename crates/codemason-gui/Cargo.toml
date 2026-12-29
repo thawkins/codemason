@@ -77,7 +77,7 @@ codemason-specs = { workspace = true }
 # The lifecycle parity test checks the List against the research crate's
 # action table (R-55).
 codemason-research = { path = "../codemason-research" }
-# The scripted model of the workflow pictures answers with a stream.
+# The scripted models of the workflow tests answer with a stream.
 futures = { workspace = true }
 # The Sandboxes dialog is tested over a sandbox host of its own.
 async-trait = { workspace = true }

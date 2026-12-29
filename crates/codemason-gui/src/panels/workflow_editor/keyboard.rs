@@ -16,7 +16,7 @@ use super::super::keyboard_owner;
 use super::super::workflow::StepList;
 use super::super::workflow_canvas::{self, CardFocus};
 use super::super::workflow_tab::keyboard::{Home, in_sidebar, is_covered, is_input, pane_id};
-use super::{CANVAS, Command, dry_run};
+use super::{CANVAS, Command, dry_run, proposal};
 use crate::workflow_slot::workflow_slot;
 
 /// How far a key moves the selected card, in the points of the graph.
@@ -152,7 +152,16 @@ pub(crate) fn take_pane_keys(ctx: &egui::Context, app: &App) {
     };
     let document = app.workflow_editor.document.as_ref();
     let is_dry_run = document.is_some_and(|it| it.dry_run().is_some());
-    let canvas = if is_dry_run { dry_run::CANVAS } else { CANVAS };
+    let proposal = document.and_then(|it| it.proposal());
+    // Its cards are only looked at, and the selected step is another one.
+    let is_result = !is_dry_run && proposal.is_some_and(|view| view.shows_result());
+    let canvas = if is_dry_run {
+        dry_run::CANVAS
+    } else if is_result {
+        proposal::CANVAS
+    } else {
+        CANVAS
+    };
     let card = workflow_canvas::card_focus(ctx, canvas, focused);
     let on_card = card != CardFocus::NoCard;
     let on_step = on_card || focused == list_id(ctx);
@@ -172,7 +181,7 @@ pub(crate) fn take_pane_keys(ctx: &egui::Context, app: &App) {
         document_key(*key, *modifiers)
             .filter(|_| has_document)
             .or_else(|| {
-                on_step
+                (on_step && !(on_card && is_result))
                     .then(|| step_key(*key, *modifiers, *repeat))
                     .flatten()
             })

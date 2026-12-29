@@ -326,8 +326,11 @@ async fn storage_op<T: Send + 'static>(
 }
 
 /// What the user typed. A stored message can hold more than that: the contents
-/// of `@file` references, or the output of a `!command`. Both are left out.
+/// of `@file` references, the output of a `!command`, or notes of the workflow
+/// editor. All are left out.
 fn typed_text(message: &Message) -> String {
+    let mut message = message.clone();
+    crate::workflow::desk::drop_notes(&mut message);
     let text = message.text_content();
     bang_command_in(&text).map_or_else(
         || without_referenced_files(&text).to_string(),

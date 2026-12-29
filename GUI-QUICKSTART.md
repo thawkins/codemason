@@ -1751,6 +1751,11 @@ closing the window closes the workflow.
 **The title** is `codemason - <workflow>`, with `*` after the name for unsaved changes. When
 the workflow asks you something, or the window shows a run that waits for your approval,
 `(answer needed)` follows. You see that in the task bar too, when the window is minimized.
+Otherwise, while changes that an agent proposed wait for you, `(proposal waiting)` follows.
+
+**Drafts by the agent:** ask for a workflow in the chat. The chat gets a line with `Show`,
+or with `Open in a window` and `Discard`. Proposed changes are listed above the editor,
+with `Accept` and `Refuse` (see "Workflows" in [QUICKSTART.md](QUICKSTART.md)).
 
 **Close the window** to have the workflow in the `Workflow` tab again, if nothing is open
 there. If something is, the workflow is closed; with unsaved changes you are asked first. A

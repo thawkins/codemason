@@ -139,6 +139,8 @@ impl ActivitySummary {
             // on, so it is never folded into a run.
             | TranscriptBlock::Plan { .. }
             | TranscriptBlock::PlanSettled { .. }
+            // Neither is a draft or a proposal, which waits for the user, too.
+            | TranscriptBlock::Workflow { .. }
             // A spec run's progress card is the run's own report: folding it
             // into an activity row would hide the progress it exists to show.
             | TranscriptBlock::Spec { .. }

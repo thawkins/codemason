@@ -155,6 +155,10 @@ impl App {
             Some("approval waiting")
         } else if editor.error.is_some() && !editor.shown {
             Some("error")
+        } else if editor.proposal_number().is_some() && !editor.shown {
+            Some("proposal waiting")
+        } else if editor.has_unseen_draft {
+            Some("draft ready")
         } else {
             None
         }

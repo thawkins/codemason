@@ -12,6 +12,9 @@ pub const COLUMN: f64 = 240.0;
 /// Vertical distance between rows, in points.
 pub const ROW: f64 = 120.0;
 
+/// Width and height of a step's card, in points. Closer cards cover each other.
+pub const CARD: [f64; 2] = [176.0, 72.0];
+
 /// Largest saved coordinate, either way, that is still honoured.
 const SAVED_LIMIT: f64 = 1_000_000.0;
 

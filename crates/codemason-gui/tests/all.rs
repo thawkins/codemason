@@ -508,6 +508,8 @@ mod test_websearch_dialog_gui;
 mod test_websearch_test_dialog_gui;
 #[path = "test_workflow_canvas.rs"]
 mod test_workflow_canvas;
+#[path = "test_workflow_drafting_story_gui.rs"]
+mod test_workflow_drafting_story_gui;
 #[path = "test_workflow_dry_run_gui.rs"]
 mod test_workflow_dry_run_gui;
 #[path = "test_workflow_editor_dialogs_gui.rs"]
@@ -516,12 +518,16 @@ mod test_workflow_editor_dialogs_gui;
 mod test_workflow_editor_gui;
 #[path = "test_workflow_panel_gui.rs"]
 mod test_workflow_panel_gui;
+#[path = "test_workflow_proposal_gui.rs"]
+mod test_workflow_proposal_gui;
 #[path = "test_workflow_settings_gui.rs"]
 mod test_workflow_settings_gui;
 #[path = "test_workflow_story_gui.rs"]
 mod test_workflow_story_gui;
 #[path = "test_workflow_tabs_gui.rs"]
 mod test_workflow_tabs_gui;
+#[path = "test_workflow_widget_gui.rs"]
+mod test_workflow_widget_gui;
 #[path = "test_workflow_windows_gui.rs"]
 mod test_workflow_windows_gui;
 #[path = "test_workflow_windows_questions.rs"]

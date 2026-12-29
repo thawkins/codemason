@@ -36,11 +36,15 @@ use codemason_gui::dialogs::permission::ALLOW_ONCE;
 use codemason_gui::dialogs::workflow_cancel::KEEP_RUN;
 use codemason_gui::dialogs::workflow_editor::START;
 use codemason_gui::keys::default_keymap;
+use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::workflow::{APPROVE, CANCEL_RUN, NOTE_LABEL, OPEN_SESSION};
+use codemason_gui::panels::workflow_editor::dry_run::{RESULT, WOULD_COMPLETE};
+use codemason_gui::panels::workflow_editor::proposal::{ACCEPT, SHOW_ON_CANVAS};
 use codemason_gui::panels::workflow_editor::settings::{COMMAND, MESSAGE};
 use codemason_gui::panels::workflow_editor::{
-    ADD_APPROVAL, ADD_COMMAND, CREATE, NAME_LABEL, RUN, SAVE,
+    ADD_APPROVAL, ADD_COMMAND, CREATE, DRY_RUN, NAME_LABEL, RUN, SAVE,
 };
+use codemason_gui::panels::workflow_widget::SHOW;
 use craft_keymap::Platform;
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, Pos2};
@@ -80,8 +84,15 @@ fn block(mark: &str) -> String {
 
 // ------------------------------------------------------------------ the model
 
-/// One answer of the made-up model: a call of this tool.
+/// One answer of the made-up model: a call of this tool, or with [`SAY`] a text that
+/// ends the turn.
 struct Answer(&'static str, Value);
+
+/// The "tool" of an answer that is a text.
+const SAY: &str = "";
+
+/// In the input of a tool: the revision that `workflow_read` gave last.
+const REVISION: &str = "<revision>";
 
 /// The answers of the made-up model: those to a prompt that has the first text in
 /// it, in order.
@@ -97,6 +108,19 @@ struct Model {
     gate: Arc<Semaphore>,
 }
 
+/// The events of an answer that is only `text`.
+fn say(text: &str) -> Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>> {
+    let events = vec![
+        StreamEvent::TextDelta {
+            text: text.to_string(),
+        },
+        StreamEvent::Finish {
+            reason: LlmFinishReason::Stop,
+        },
+    ];
+    Box::pin(futures::stream::iter(events))
+}
+
 #[async_trait::async_trait]
 impl LlmClient for Model {
     async fn chat(
@@ -105,6 +129,10 @@ impl LlmClient for Model {
     ) -> anyhow::Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
         self.gate.acquire().await?.forget();
         let asked = serde_json::to_string(&request.messages)?;
+        if request.tools.is_empty() {
+            // It is asked for a title.
+            return Ok(say("Greeter"));
+        }
         let answer = {
             let mut answers = self.answers.lock().expect("answers");
             let mut scripts = answers.iter_mut();
@@ -114,6 +142,13 @@ impl LlmClient for Model {
         let Some(Answer(name, input)) = answer else {
             anyhow::bail!("the script has no answer to {asked}");
         };
+        if name == SAY {
+            return Ok(say(input.as_str().expect("a text")));
+        }
+        let revision = asked.rsplit("Revision: ").next().unwrap_or_default();
+        let end = revision.find(|it: char| !it.is_ascii_alphanumeric());
+        let revision = &revision[..end.unwrap_or(revision.len())];
+        let input = input.to_string().replace(REVISION, revision);
         let id = format!("call_{}", asked.len());
         let events = vec![
             StreamEvent::ToolCallStart {
@@ -122,7 +157,7 @@ impl LlmClient for Model {
             },
             StreamEvent::ToolCallDelta {
                 id: id.clone(),
-                args_json: input.to_string(),
+                args_json: input,
             },
             StreamEvent::ToolCallEnd { id },
             StreamEvent::Finish {
@@ -224,6 +259,7 @@ fn window(workflows: &[&str], script: Script) -> Window {
         gate: Arc::clone(&gate),
     }));
     let mut app = support::make_app_with(providers);
+    app.offer_workflow_drafting();
     let processor = &app.session_processor;
     let manager = AgentManager::new(
         Arc::clone(&processor.event_bus),
@@ -361,6 +397,41 @@ impl Window {
         let app = self.harness.state_mut().app_mut();
         self.runtime.block_on(app.execute_slash_command(command));
         self.harness.run_steps(5);
+    }
+
+    /// Clicks the last control with exactly this label.
+    fn click_last(&mut self, role: Role, label: &str) {
+        let nodes = self.harness.query_all_by_role_and_label(role, label);
+        let last = nodes.last();
+        let at = last.unwrap_or_else(|| panic!("{label} is not there"));
+        let at = at.rect().center();
+        self.press_at(at);
+        self.harness.run_steps(20);
+    }
+
+    /// Sends `message` in the chat and waits for the end of the turn.
+    fn say(&mut self, message: &str) {
+        self.harness
+            .get_by_role_and_label(Role::MultilineTextInput, PROMPT_LABEL)
+            .focus();
+        self.harness.run_steps(2);
+        if self.app().session.run_cost_banner.is_some() {
+            // The first key closes the summary of the turn before.
+            self.harness.key_press(Key::Escape);
+            self.harness.run_steps(2);
+        }
+        let before = self.app().session.workflow_cards.len();
+        self.harness.event(Event::Text(message.into()));
+        self.harness.run_steps(3);
+        self.harness.key_press(Key::Enter);
+        self.step_until("the agent hands it over", |app| {
+            app.session.workflow_cards.len() > before && !app.session.is_processing
+        });
+        if self.app().session.run_cost_banner.is_some() {
+            // The picture is of the chat, not of what the turn cost.
+            self.harness.key_press(Key::Escape);
+            self.harness.run_steps(20);
+        }
     }
 
     /// Opens a workflow in the editor.
@@ -750,4 +821,134 @@ fn test_picture_workflows_commands_and_problems() {
     me.edit("build-and-review");
     me.card("review");
     me.picture("problems-1-role");
+}
+
+/// Example 5: the agent drafts a workflow in the chat, and then proposes changes.
+#[test]
+fn test_picture_workflows_ask_the_agent() {
+    let draft = json!({
+        "version": 1,
+        "name": "test-and-review",
+        "description": "Run the tests, have them reviewed, then ask me.",
+        "roles": { "reviewer": { "agent": "explore" } },
+        "steps": {
+            "test": { "type": "command", "run": "sh test.sh" },
+            "review": {
+                "type": "check",
+                "role": "reviewer",
+                "prompt": "Read greet.sh and test.sh. Does test.sh test enough?\n\
+                           The tests printed:\n{{steps.test.output}}",
+            },
+            "accept": { "type": "approval", "message": "Release it?" },
+        },
+        "links": [
+            { "from": "test", "on": "done", "to": "review" },
+            { "from": "review", "on": "confirmed", "to": "accept" },
+        ],
+    });
+    let changes = json!([
+        { "op": "add_step", "id": "syntax", "step": {
+            "type": "command", "run": "sh -n greet.sh",
+        } },
+        { "op": "add_link", "from": "syntax", "on": "done", "to": "test" },
+        { "op": "set_step", "id": "accept", "step": {
+            "type": "approval",
+            "message": "Release it? The reviewer said:\n{{steps.review.output}}",
+        } },
+    ]);
+    let script = vec![(
+        "Draft a workflow named test-and-review",
+        vec![
+            Answer("workflow_read", json!({ "format": true })),
+            Answer(
+                "workflow_draft",
+                json!({ "name": "test-and-review", "workflow": draft }),
+            ),
+            Answer(
+                SAY,
+                json!("I drafted it: the tests run, a reviewer judges them, and then you decide."),
+            ),
+            Answer("workflow_read", json!({ "name": "test-and-review" })),
+            Answer(
+                "workflow_propose",
+                json!({ "name": "test-and-review", "revision": REVISION, "changes": changes }),
+            ),
+            Answer(
+                SAY,
+                json!("I proposed three changes. They wait for you above the editor."),
+            ),
+        ],
+    )];
+    let mut me = window(&[], script);
+    // The one provider that is registered here.
+    let app = me.harness.state_mut().app_mut();
+    app.session.selected_model = Some("ollama/claude-sonnet-5-6".to_string());
+    if let Some(provider) = &mut app.configured_provider {
+        provider.id = "ollama".to_string();
+    }
+    let text = |me: &Window| {
+        let open = me.app().workflow_editor.document.as_ref();
+        open.expect("an open workflow").text().to_string()
+    };
+
+    // The manual says it in these words.
+    let asked = block("Draft a workflow named test-and-review");
+    me.say(asked.trim_end());
+    me.picture("ask-the-agent-1-chat");
+    me.click_last(Role::Button, SHOW);
+    me.settle();
+    me.picture("ask-the-agent-2-draft");
+    let file = me.project.join(".codemason/workflows/test-and-review.json");
+    assert!(!file.exists(), "only the person saves");
+    me.button(SAVE);
+    me.settle();
+    assert!(file.exists());
+
+    me.harness.key_press_modifiers(Modifiers::ALT, Key::Num1);
+    me.harness.run_steps(20);
+    let drafted = text(&me);
+    me.say(block("Check the syntax of greet.sh first").trim_end());
+    me.click_last(Role::Button, SHOW);
+    me.settle();
+    assert!(
+        me.harness
+            .query_by_label_contains("The agent proposes 3 changes")
+            .is_some()
+    );
+    me.picture("ask-the-agent-3-changes");
+    me.click_last(Role::CheckBox, SHOW_ON_CANVAS);
+    me.settle();
+    me.picture("ask-the-agent-4-canvas");
+    assert_eq!(text(&me), drafted, "nothing changes before Accept");
+    me.button(ACCEPT);
+    me.settle();
+    assert!(text(&me).contains("sh -n greet.sh"));
+    me.picture("ask-the-agent-5-accepted");
+}
+
+/// A dry run of example 2, with one round of its loop.
+#[test]
+fn test_picture_workflows_dry_run() {
+    let mut me = window(&["build-and-review"], Vec::new());
+    me.edit("build-and-review");
+    me.button(DRY_RUN);
+    me.settle();
+    for result in ["done", "done", "contradicted", "done", "done"] {
+        me.click_last(Role::Button, result);
+    }
+    assert!(me.harness.query_by_label_contains(RESULT).is_some());
+    assert!(
+        me.harness
+            .query_by_label_contains("attempt 2 of 3")
+            .is_some()
+    );
+    me.picture("dry-run-1-second-attempt");
+    me.click_last(Role::Button, "confirmed");
+    me.click_last(Role::Button, "approved");
+    let mut ends = me.harness.query_all_by_label_contains(WOULD_COMPLETE);
+    assert!(ends.next().is_some());
+    drop(ends);
+    me.picture("dry-run-2-end");
+    let runs = me.app().storage.workflow_runs(10).expect("runs");
+    assert!(runs.is_empty(), "nothing was started");
 }

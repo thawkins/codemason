@@ -21,7 +21,7 @@ pub struct SessionOrigin {
 
 impl SessionOrigin {
     /// The session of `view`.
-    fn of(view: &SessionView) -> Self {
+    pub(super) fn of(view: &SessionView) -> Self {
         Self {
             id: view.session_id.clone(),
             serial: view.serial,

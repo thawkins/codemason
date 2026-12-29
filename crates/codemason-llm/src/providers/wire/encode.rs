@@ -666,9 +666,9 @@ fn mark_error(profile: ToolWireProfile, content: &str, is_error: bool) -> (Strin
 
 /// The `content` field of an ordinary OpenAI-family message.
 ///
-/// A single text part collapses to a bare string, which is what every
-/// OpenAI-compatible endpoint accepts most readily. The collapse is deliberately
-/// narrow: only a *text* part becomes a string, because collapsing anything else
+/// Text parts alone collapse to a bare string, joined as [`joined_text`] does,
+/// because some OpenAI-compatible endpoints accept nothing else. The collapse is
+/// deliberately narrow: only *text* parts become a string, because collapsing anything else
 /// would write `"content": null` and lose the part (the two provider copies this
 /// replaced disagreed on exactly that case, one of them producing the null).
 fn openai_content(parts: &[ContentPart]) -> serde_json::Value {
@@ -690,7 +690,7 @@ fn openai_content(parts: &[ContentPart]) -> serde_json::Value {
         .collect();
     match rendered.as_slice() {
         [] => serde_json::json!([]),
-        [only] if only["type"] == "text" => only["text"].clone(),
+        texts if texts.iter().all(|part| part["type"] == "text") => joined_text(parts),
         _ => serde_json::json!(rendered),
     }
 }

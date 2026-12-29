@@ -74,6 +74,37 @@ async fn test_events_stream_filters_by_session() {
     );
 }
 
+/// A call for the workflow editor of the desktop app is not for clients: they have
+/// no such editor.
+#[tokio::test]
+async fn test_events_stream_keeps_workflow_desk_calls_from_sse_clients() {
+    let state = crate::support::test_state("tok");
+    let bus = state.event_bus.clone();
+    let app = router(state);
+    let req = Request::builder()
+        .uri("/events?session=wanted")
+        .header("Authorization", "Bearer tok")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+
+    bus.publish(Event::WorkflowDeskCalled {
+        session_id: "wanted".into(),
+    });
+    bus.publish(Event::SessionCreated {
+        session_id: "wanted".into(),
+    });
+
+    let mut body = resp.into_body().into_data_stream();
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(5), body.next())
+        .await
+        .expect("an SSE frame within the timeout")
+        .expect("at least one frame")
+        .expect("frame decodes");
+    let text = String::from_utf8_lossy(&frame);
+    assert!(text.contains("session_created"), "{text}");
+}
+
 /// A cross-origin request from a non-allowlisted origin gets no CORS grant (F-M8).
 #[tokio::test]
 async fn test_cors_rejects_unknown_origin() {

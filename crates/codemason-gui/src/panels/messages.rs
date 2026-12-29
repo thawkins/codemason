@@ -55,6 +55,22 @@
 //! the end of the transcript into view. Nothing here may scroll to a question
 //! on its own: that would move a reader who is deliberately reading further up.
 //!
+//! # Workflow cards
+//!
+//! What the session's agent handed to the workflow editor, a draft or a proposal, leaves
+//! a card in `SessionView::workflow_cards`, drawn by
+//! [`crate::panels::workflow_widget::workflow_card_ui`]. It is anchored as a question
+//! is: directly after the message that was last when it arrived, in order of arrival,
+//! above the questions and plans there, and at the top once that message is gone. It is
+//! not a message either, but the welcome of an empty session gives way to it.
+//!
+//! Unlike a question, a card keeps its entry when it settles: the same card says what
+//! became of the draft or the proposal, and has other buttons or none. So it keeps its
+//! measured height until it is drawn again, which corrects it. app-core drops the
+//! oldest settled cards of a long session. A press is only noted while the transcript is
+//! drawn, and done in [`MessagesView::apply_actions`]. A card that
+//! arrives never scrolls the view; only a button that the keyboard enters does.
+//!
 //! # Virtualisation
 //!
 //! Messages have different heights, so the view cannot use
@@ -84,7 +100,7 @@
 //! blocks), [`crate::palette`], [`crate::metrics`] and
 //! [`crate::styled_text`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -93,8 +109,8 @@ use codemason_app_core::activity::{ActivityGroup, group_activity};
 use codemason_app_core::app::App;
 use codemason_app_core::app::research_review::PendingReview;
 use codemason_app_core::app::{
-    PendingQuestion, PlanDecision, QuestionRequest, SettledPlan, SettledQuestion, SettledSpec,
-    SpecImplState,
+    CardWorkflow, PendingQuestion, PlanDecision, QuestionRequest, SettledPlan, SettledQuestion,
+    SettledSpec, SpecImplState, WorkflowCard,
 };
 use codemason_app_core::markdown::{
     MarkdownPiece, autolink_bare_urls, has_table, split_standalone_images,
@@ -124,6 +140,7 @@ use crate::panels::plan_widget;
 use crate::panels::question_widget::{self, QuestionAction, QuestionBlock, QuestionChoice};
 use crate::panels::research_widget;
 use crate::panels::spec_widget;
+use crate::panels::workflow_widget::{self, CardAction as WorkflowAction};
 use crate::styled_text::{Bold, FONT_SIZE, styled_to_layout_job};
 use crate::window_slot::window_slot;
 
@@ -182,6 +199,9 @@ enum BlockAction {
     },
     /// The reader decided the pending plan `decision` this frame.
     Plan(PlanDecision),
+    /// The reader pressed a button on the card with this number, of a workflow that an
+    /// agent handed over.
+    Workflow(u64, WorkflowAction),
     /// The reader pressed a button on a research run's card: Stop (R-20) or
     /// one of the next steps of a stopped run (R-31).
     Research(ResearchCardClick),
@@ -246,6 +266,12 @@ fn settled_plan_entry_id(index: usize) -> String {
     format!("plan-settled::{index}")
 }
 
+/// The cached `Entry` id of the card of a workflow, the same in every state: its last
+/// height holds until the new one is measured, so nothing jumps.
+fn workflow_entry_id(number: u64) -> String {
+    format!("workflow-card::{number}")
+}
+
 /// The cached `Entry` id of a spec run's progress card.
 ///
 /// One run at a time drives a session, so a constant id is enough: the card
@@ -297,6 +323,9 @@ enum EntryKind {
     /// and it is not part of the model's context: it reports the run that the
     /// session's own messages already carry.
     Spec,
+    /// A draft or a proposal of a workflow that an agent handed over, drawn as a card
+    /// of its own, too. It stays when it is decided.
+    Workflow,
 }
 
 /// One message's (or one pending question's) cached rendering.
@@ -461,6 +490,27 @@ impl Entry {
         entry
     }
 
+    /// The entry for a workflow that an agent handed over.
+    ///
+    /// # Arguments
+    ///
+    /// * `card` - the line that the session kept.
+    /// * `workflow` - how what it is about is open.
+    /// * `rows` - the row heights to estimate the entry's height from.
+    fn workflow(card: &WorkflowCard, workflow: CardWorkflow, rows: RowHeights) -> Self {
+        let mut entry = Self {
+            id: workflow_entry_id(card.number),
+            edit_seq: 0,
+            kind: EntryKind::Workflow,
+            blocks: vec![TranscriptBlock::workflow(card, workflow)],
+            answerable: false,
+            source: String::new(),
+            height: 0.0,
+        };
+        entry.height = entry.estimate(rows);
+        entry
+    }
+
     /// The entry for a `/spec impl` run in progress, from the core's block for
     /// it.
     ///
@@ -543,6 +593,9 @@ impl Entry {
                     } => question_card_height(question, options, expire_at_ms.is_some(), rows),
                     TranscriptBlock::Plan { text } => plan_card_height(text, rows),
                     TranscriptBlock::PlanSettled { .. } => settled_plan_card_height(rows),
+                    TranscriptBlock::Workflow { card, workflow } => {
+                        workflow_widget::card_height(card.state, *workflow, rows.label)
+                    }
                     TranscriptBlock::Spec {
                         spec_id,
                         tasks,
@@ -586,9 +639,9 @@ impl Entry {
                 rows.chip + space::XS + CARD_PADDING + CARD_STROKE
             }
             EntryKind::Message(MessageRole::Assistant) => 0.0,
-            // A question, a plan or a spec card is drawn as its own card,
-            // whose padding its estimate already carries.
-            EntryKind::Question | EntryKind::Plan | EntryKind::Spec => 0.0,
+            // A question, a plan, a spec or a workflow card is drawn as its own
+            // card, whose padding its estimate already carries.
+            EntryKind::Question | EntryKind::Plan | EntryKind::Spec | EntryKind::Workflow => 0.0,
         };
         text.max(rows.label) + gaps + card + space::MD
     }
@@ -825,6 +878,8 @@ pub struct MessagesView {
     /// [`MessagesView::apply_actions`] to publish through app-core's single
     /// resolution path.
     pending_plan: Option<PlanDecision>,
+    /// The button pressed this frame on the card of a workflow with this number.
+    pending_workflow: Option<(u64, WorkflowAction)>,
     /// The research card button pressed this frame (R-20, R-31).
     pending_research: Option<ResearchCardClick>,
 }
@@ -900,6 +955,9 @@ pub struct MessageSource<'a> {
     /// [`Self::spec`] set while nothing runs: without this flag the card would
     /// label the task it stopped at `running` indefinitely.
     pub halted: bool,
+    /// The drafts and proposals of workflows that the session's agent handed over,
+    /// oldest first.
+    pub workflows: &'a [WorkflowCard],
     /// One flag per entry of `questions`, in the same order: whether that
     /// question's answer delay has passed, so its widget may answer it
     /// (spec `userquestion` FR-018).
@@ -968,6 +1026,7 @@ impl Default for MessagesView {
             pending_diff: None,
             pending_question: None,
             pending_plan: None,
+            pending_workflow: None,
             pending_research: None,
         }
     }
@@ -1062,6 +1121,7 @@ impl MessagesView {
             spec_anchor: app.session.spec_anchor.as_deref(),
             spec_settled: app.session.spec_settled.as_ref(),
             halted: app.session.agent_halted,
+            workflows: &app.session.workflow_cards,
             answerable,
         };
         // The transcript's node is made before its contents, so egui can
@@ -1109,7 +1169,13 @@ impl MessagesView {
         self.laid_out = 0;
         let rows = RowHeights::of(ui);
         let now = self.clock.unwrap_or_else(Instant::now);
+        let count = self.entries.len();
         let outcome = self.sync(app, source, rows, now);
+        if self.entries.len() != count {
+            // A transcript at its end follows in the next frame. Nothing else may ask
+            // for one: what is new is below the view, so its height is not measured.
+            ui.ctx().request_repaint();
+        }
         if let Some(delay) = outcome.retry_in {
             // A streamed edit is waiting out the throttle; draw it then.
             ui.ctx().request_repaint_after(delay);
@@ -1259,6 +1325,20 @@ impl MessagesView {
             if app.resolve_plan_pending(decision) {
                 ctx.request_repaint();
             }
+        }
+        if let Some((number, action)) = self.pending_workflow.take() {
+            // Only here, for a person's press, is a draft opened or discarded.
+            match action {
+                WorkflowAction::Show => app.show_workflow_card(number),
+                // When it fails, the App's status says why, and the draft still waits.
+                WorkflowAction::OpenInWindow => {
+                    app.open_workflow_draft(number);
+                }
+                WorkflowAction::Discard => {
+                    app.discard_workflow_draft(number);
+                }
+            }
+            ctx.request_repaint();
         }
     }
 
@@ -1583,6 +1663,8 @@ impl MessagesView {
         // The spec run's card and its settled record are placed the same way,
         // anchored to the message that was last when the run was asked for.
         self.sync_spec(source, rows, &anchored_heights);
+        // So are the workflows that the agent handed over.
+        self.sync_workflows(app, source.workflows, rows, &anchored_heights);
         if rendered_edit {
             self.last_stream_render = Some(now);
         }
@@ -1627,7 +1709,7 @@ impl MessagesView {
         for entry in entries {
             if matches!(
                 entry.kind,
-                EntryKind::Question | EntryKind::Plan | EntryKind::Spec
+                EntryKind::Question | EntryKind::Plan | EntryKind::Spec | EntryKind::Workflow
             ) {
                 heights.insert(entry.id, entry.height);
             } else {
@@ -1793,6 +1875,37 @@ impl MessagesView {
         self.place_anchored(placed);
     }
 
+    /// Place the cards of workflows among the message entries, each after the message
+    /// that was last when the agent handed it over.
+    ///
+    /// # Arguments
+    ///
+    /// * `app` - knows how what a card is about is open.
+    /// * `cards` - the session's cards, oldest first.
+    /// * `rows` - the row heights to estimate each entry's height from.
+    /// * `previous` - each card's last measured height, by entry id, from
+    ///   [`Self::take_anchored_entries`].
+    fn sync_workflows(
+        &mut self,
+        app: &App,
+        cards: &[WorkflowCard],
+        rows: RowHeights,
+        previous: &HashMap<String, f32>,
+    ) {
+        if cards.is_empty() {
+            return;
+        }
+        let entries = cards.iter().map(|card| {
+            let workflow = app.card_workflow(card.number);
+            let mut entry = Entry::workflow(card, workflow, rows);
+            if let Some(height) = previous.get(&entry.id) {
+                entry.height = *height;
+            }
+            (card.anchor.clone(), entry)
+        });
+        self.place_anchored(entries.collect());
+    }
+
     /// Place `placed` entries among [`Self::entries`], each after the message
     /// it is anchored to.
     ///
@@ -1811,11 +1924,13 @@ impl MessagesView {
     ///   to place it at the top.
     fn place_anchored(&mut self, placed: Vec<(Option<String>, Entry)>) {
         // Bucket each entry under its anchor, keeping list order within one
-        // anchor.
+        // anchor. Those without one in this transcript keep it, too: a map of the
+        // anchors that are gone would give them another order in each frame.
+        let known: HashSet<&str> = self.entries.iter().map(|it| it.id.as_str()).collect();
         let mut by_anchor: HashMap<String, Vec<Entry>> = HashMap::new();
         let mut orphans: Vec<Entry> = Vec::new();
         for (anchor, entry) in placed {
-            match anchor {
+            match anchor.filter(|id| known.contains(id.as_str())) {
                 Some(id) => by_anchor.entry(id).or_default().push(entry),
                 None => orphans.push(entry),
             }
@@ -1833,7 +1948,6 @@ impl MessagesView {
                 out.append(&mut here);
             }
         }
-        orphans.extend(by_anchor.into_values().flatten());
         orphans.append(&mut out);
         self.entries = orphans;
         self.has_anchored = true;
@@ -2049,6 +2163,9 @@ impl MessagesView {
                         });
                     }
                     BlockAction::Plan(decision) => self.pending_plan = Some(decision),
+                    BlockAction::Workflow(number, action) => {
+                        self.pending_workflow = Some((number, action));
+                    }
                     BlockAction::Research(click) => self.pending_research = Some(click),
                 }
             }
@@ -2112,10 +2229,10 @@ fn draw_message(
     let palette = style.palette;
     let role = match &entry.kind {
         EntryKind::Message(role) => role,
-        // A question, a plan or a spec run's card is drawn as its own card,
+        // A question, a plan, a spec run's or a workflow's card is drawn as its own card,
         // with no turn framing: none of them is a message (spec `userquestion`
         // FR-001).
-        EntryKind::Question | EntryKind::Plan | EntryKind::Spec => {
+        EntryKind::Question | EntryKind::Plan | EntryKind::Spec | EntryKind::Workflow => {
             ui.set_width(ui.available_width());
             draw_blocks(ui, entry, style, markdown, actions);
             return;
@@ -2287,6 +2404,14 @@ fn draw_blocks(
             // never as a widget, so it can never be decided twice.
             TranscriptBlock::PlanSettled { decision } => {
                 plan_widget::settled_ui(ui, palette, *decision);
+            }
+            // What an agent handed to the workflow editor. The caller does what is
+            // chosen, once the transcript is drawn.
+            TranscriptBlock::Workflow { card, workflow } => {
+                let action = workflow_widget::workflow_card_ui(ui, palette, card, *workflow);
+                if let Some(action) = action {
+                    actions.push(BlockAction::Workflow(card.number, action));
+                }
             }
             // A spec run in progress is drawn as its own card, whose bar and
             // rows carry its progress. It holds no control: the card reports
@@ -2502,6 +2627,7 @@ fn hides_as_thinking(block: &TranscriptBlock) -> bool {
         | TranscriptBlock::QuestionSettled { .. }
         | TranscriptBlock::Plan { .. }
         | TranscriptBlock::PlanSettled { .. }
+        | TranscriptBlock::Workflow { .. }
         | TranscriptBlock::Spec { .. }
         | TranscriptBlock::SpecSettled { .. }
         // A run's card is its own surface: it is never thinking, never folded
@@ -3582,6 +3708,7 @@ fn activity_ui(
                     | TranscriptBlock::QuestionSettled { .. }
                     | TranscriptBlock::Plan { .. }
                     | TranscriptBlock::PlanSettled { .. }
+                    | TranscriptBlock::Workflow { .. }
                     | TranscriptBlock::Spec { .. }
                     | TranscriptBlock::SpecSettled { .. }
                     | TranscriptBlock::ResearchRun { .. } => {}
@@ -3616,6 +3743,7 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
                     | TranscriptBlock::QuestionSettled { .. }
                     | TranscriptBlock::Plan { .. }
                     | TranscriptBlock::PlanSettled { .. }
+                    | TranscriptBlock::Workflow { .. }
                     | TranscriptBlock::Spec { .. }
                     | TranscriptBlock::SpecSettled { .. }
                     | TranscriptBlock::ResearchRun { .. } => None,
@@ -3634,6 +3762,7 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
             | TranscriptBlock::QuestionSettled { .. }
             | TranscriptBlock::Plan { .. }
             | TranscriptBlock::PlanSettled { .. }
+            | TranscriptBlock::Workflow { .. }
             | TranscriptBlock::Spec { .. }
             | TranscriptBlock::SpecSettled { .. }
             | TranscriptBlock::ResearchRun { .. } => {}
@@ -3693,6 +3822,7 @@ fn thinking_only(group: &ActivityGroup) -> Option<Vec<&[StyledLine]>> {
             | TranscriptBlock::QuestionSettled { .. }
             | TranscriptBlock::Plan { .. }
             | TranscriptBlock::PlanSettled { .. }
+            | TranscriptBlock::Workflow { .. }
             | TranscriptBlock::Spec { .. }
             | TranscriptBlock::SpecSettled { .. }
             | TranscriptBlock::ResearchRun { .. } => None,

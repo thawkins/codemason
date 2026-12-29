@@ -93,7 +93,7 @@ pub enum WorkflowError {
 }
 
 /// One line per issue, naming its step when it has one.
-fn format_issues(issues: &[Issue]) -> String {
+pub(crate) fn format_issues(issues: &[Issue]) -> String {
     issues
         .iter()
         .map(|i| match &i.step {
