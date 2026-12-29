@@ -475,6 +475,11 @@ DeskDive's own safety gates left in place. Section 5.6 has the rules.
    `McpToolWrapper` still turns the whole result into JSON text
    (`tool/mcp_tool.rs:147`). Image content must reach models that accept images as an
    image, and be described in text to those that do not, with a size limit.
+   No tool result can carry an image today, so this is new for every tool, not only MCP.
+   **A tool to look at a window** (asked for by the owner on 2026-12-29) comes right after
+   it: any model in a chat can use it, not only a workflow step. It only looks; it does not
+   click or type. It is off until a person turns it on, and a person decides which window
+   is seen. Whether it is our own code or `desktop_observe` of DeskDive is for its design.
 2. **Review DeskDive again** before building on it: its current release, tool names,
    licence and Windows signing. Section 2 describes v0.4.1 only. Pin the version.
 3. **Setup and consent:** desktop steps are off by default. Turning them on says that
