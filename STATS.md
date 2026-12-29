@@ -1,6 +1,6 @@
 # Project Statistics
 
-**Version:** 1.0.198
+**Version:** 1.0.199
 
 **Change history:** this file records project statistics only. Release notes,
 per-version change summaries and the commits behind the figures below live in
@@ -11,10 +11,10 @@ per-version change summaries and the commits behind the figures below live in
 
 | Metric | Value |
 |---|---|
-| Total Rust lines | 1,267,687 (1,253,928 in `crates/` + 13,759 in root `src/`/`tests/`) |
-| Total Rust files | 2,978 (2,942 under `crates/` + 36 in root `src/`/`tests/`) |
-| Tests defined | 22,880 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
-| Test files | 1,658 consolidated `tests/test_*.rs` files (1,642 under the crate `tests/` trees + 16 in the root `tests/` tree), plus 124 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
+| Total Rust lines | 1,268,338 (1,254,579 in `crates/` + 13,759 in root `src/`/`tests/`) |
+| Total Rust files | 2,983 (2,947 under `crates/` + 36 in root `src/`/`tests/`) |
+| Tests defined | 22,891 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
+| Test files | 1,662 consolidated `tests/test_*.rs` files (1,646 under the crate `tests/` trees + 16 in the root `tests/` tree), plus 124 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
 | Test binaries | 20 consolidated `[[test]] name = "all"` integration targets (one per crate, plus the root `codemason` package) plus the crate lib targets and the root bin |
 | Tests executed | 21,998 run by `cargo nextest run --workspace` on 2026-12-27, all passed (29 more skipped, 10 of them the tests against a Kubernetes cluster) |
 | Line coverage | 87.32% (181,353 of 207,677 instrumented lines; measured 2026-12-13, not re-measured this pass) |
@@ -26,7 +26,7 @@ per-version change summaries and the commits behind the figures below live in
 | Research output formats | 6 (`report`, `executive-summary`, `comparison-table`, `source-bibliography`, `imrad`, `newsletter`) |
 | Documentation | 27 top-level how-tos (+ 50 generated PDFs), 23 files in `docs/howtos/tools/` (22 per-category tool how-tos + `INDEX.md`, + 46 generated PDFs), 84 files in `docs/howtos/slashcommands/` (command pages + `INDEX.md`, + 176 generated PDFs) |
 | Authors | 1 |
-| Version | 1.0.198 |
+| Version | 1.0.199 |
 
 The registry stands at **156 tools across 21 families** at `1.0.191`: the GitHub
 and GitLab review follow-through added four tools (`github_reply_review_thread`
@@ -99,33 +99,35 @@ shows the file count, line count, and test-file count for each crate (including
 
 | Crate | Rust files | Rust lines | Test files |
 |---|---|---|---|
-| `codemason-agent` | 622 | 275,825 | 355 |
-| `codemason-app-core` | 542 | 277,296 | 375 |
+| `codemason-agent` | 622 | 275,855 | 355 |
+| `codemason-app-core` | 542 | 277,509 | 375 |
 | `codemason-bench` | 39 | 11,385 | 11 |
-| `codemason-codeindex` | 86 | 26,038 | 53 |
+| `codemason-codeindex` | 87 | 26,100 | 54 |
 | `codemason-config` | 97 | 24,023 | 66 |
 | `codemason-connectors` | 46 | 20,609 | 21 |
-| `codemason-gui` | 388 | 186,205 | 194 |
+| `codemason-gui` | 388 | 186,220 | 194 |
 | `codemason-llm` | 112 | 48,059 | 50 |
 | `codemason-plugins` | 69 | 25,099 | 39 |
 | `codemason-research` | 300 | 134,508 | 125 |
 | `codemason-server` | 31 | 17,649 | 16 |
 | `codemason-specs` | 55 | 24,657 | 31 |
-| `codemason-storage` | 88 | 35,627 | 75 |
+| `codemason-storage` | 90 | 35,726 | 77 |
 | `codemason-surface` | 23 | 2,970 | 9 |
 | `codemason-tools-core` | 78 | 23,410 | 37 |
 | `codemason-tools-extended` | 176 | 72,414 | 87 |
 | `codemason-tools-vcs` | 87 | 23,769 | 40 |
-| `codemason-types` | 85 | 17,648 | 50 |
+| `codemason-types` | 87 | 17,880 | 51 |
 | `codemason-workflow` | 18 | 6,737 | 8 |
-| **Total** | **2,942** | **1,253,928** | **1,642** |
+| **Total** | **2,947** | **1,254,579** | **1,646** |
 
 The root package adds 36 files and 13,759 lines in `src/` and `tests/`, for
-2,978 files and 1,267,687 lines workspace-wide. These figures are counted from
+2,983 files and 1,268,338 lines workspace-wide. These figures are counted from
 the tracked tree (`git ls-files`, `*.rs` only, so `target/` and anything
 untracked is excluded by construction - note that
 `crates/codemason-tools-core/target/` exists and would otherwise make that
-crate read as far larger). The 1.0.197 -> 1.0.198
+crate read as far larger). The 1.0.198 -> 1.0.199
+pass was +5 crate files and +651 crate lines, most of it `codemason-types`
+(+232 lines), `codemason-app-core` (+213) and `codemason-storage` (+99). The 1.0.197 -> 1.0.198
 pass was +80 crate files and +52,631 crate lines, most of it `codemason-app-core`
 (+32 files, +21,783 lines), `codemason-gui` (+36, +21,250) and `codemason-agent`
 (+8, +6,176). The 1.0.196 -> 1.0.197
@@ -167,22 +169,22 @@ the root binary package.
 ## Crate Size Distribution
 
 ```
-codemason-app-core         ########## 277,296 lines (22.1%)
-codemason-agent            ########## 275,825 lines (22.0%)
-codemason-gui              ####### 186,205 lines (14.8%)
+codemason-app-core         ########## 277,509 lines (22.1%)
+codemason-agent            ########## 275,855 lines (22.0%)
+codemason-gui              ####### 186,220 lines (14.8%)
 codemason-research         ##### 134,508 lines (10.7%)
 codemason-tools-extended   ### 72,414 lines (5.8%)
 codemason-llm              ## 48,059 lines (3.8%)
-codemason-storage          # 35,627 lines (2.8%)
-codemason-codeindex        # 26,038 lines (2.1%)
+codemason-storage          # 35,726 lines (2.8%)
+codemason-codeindex        # 26,100 lines (2.1%)
 codemason-plugins          # 25,099 lines (2.0%)
 codemason-specs            # 24,657 lines (2.0%)
 codemason-config           # 24,023 lines (1.9%)
 codemason-tools-vcs        # 23,769 lines (1.9%)
 codemason-tools-core       # 23,410 lines (1.9%)
 codemason-connectors       # 20,609 lines (1.6%)
+codemason-types            # 17,880 lines (1.4%)
 codemason-server           # 17,649 lines (1.4%)
-codemason-types            # 17,648 lines (1.4%)
 codemason-bench             11,385 lines (0.9%)
 codemason-workflow          6,737 lines (0.5%)
 codemason-surface           2,970 lines (0.2%)
@@ -194,33 +196,33 @@ codemason-surface           2,970 lines (0.2%)
 
 | Crate | Test Files | Approx. Tests |
 |-------|-----------:|--------------:|
-| `codemason-app-core` | 375 | 5,213 |
-| `codemason-agent` | 355 | 4,247 |
+| `codemason-app-core` | 375 | 5,215 |
+| `codemason-agent` | 355 | 4,248 |
 | `codemason-gui` | 194 | 2,617 |
 | `codemason-research` | 125 | 2,351 |
 | `codemason-tools-extended` | 87 | 2,031 |
 | `codemason-specs` | 31 | 792 |
 | `codemason-llm` | 50 | 780 |
 | `codemason-tools-vcs` | 40 | 588 |
-| `codemason-storage` | 75 | 546 |
+| `codemason-storage` | 77 | 548 |
 | `codemason-config` | 66 | 538 |
 | `codemason-plugins` | 39 | 526 |
-| `codemason-codeindex` | 53 | 473 |
-| `codemason-types` | 50 | 471 |
+| `codemason-codeindex` | 54 | 475 |
+| `codemason-types` | 51 | 475 |
 | `codemason-tools-core` | 37 | 465 |
 | `codemason-connectors` | 21 | 389 |
 | `codemason-server` | 16 | 311 |
 | `codemason-bench` | 11 | 157 |
 | `codemason-workflow` | 8 | 147 |
 | `codemason-surface` | 9 | 74 |
-| **Total** | **1,642** | **22,716** |
+| **Total** | **1,646** | **22,727** |
 
 The per-crate test attributes above are counted directly from the tree
 (`#[test]` / `#[tokio::test]` attributes, including `flavor = ...` variants; the
 tree has no `#[rstest]`) and include both the external `tests/` suites
 (included as child modules of each crate's single `tests/all.rs` target) and the
-inline `#[cfg(test)]` modules in library sources (`crates/` totals 22,716, the root
-`src/`+`tests/` tree adds 164, for 22,880 workspace-wide).
+inline `#[cfg(test)]` modules in library sources (`crates/` totals 22,727, the root
+`src/`+`tests/` tree adds 164, for 22,891 workspace-wide).
 
 The runner and the static count differ by what a host compiles: `cargo nextest
 list --workspace` enumerates **18,931** tests on 2026-12-22, the 2026-12-13
@@ -404,8 +406,8 @@ export when the test command it wraps exits non-zero, so add
 
 ## Key Architecture Ratios
 
-- Test-to-code ratio: ~1 test per 55 lines (22,880 tests / 1,253,928 crate lines)
-- Largest crate: `codemason-app-core` (277,296 lines, 22.1%)
+- Test-to-code ratio: ~1 test per 55 lines (22,891 tests / 1,254,579 crate lines)
+- Largest crate: `codemason-app-core` (277,509 lines, 22.1%)
 - Smallest crate: `codemason-surface` (2,970 lines, 0.2%)
 - Median crate size: 24,657 lines (`codemason-specs`)
 - Crates over 10k lines: 17 of 19
@@ -443,9 +445,9 @@ ratios are kept as history rather than re-derived.
 
 ---
 
-_Generated 2026-12-28 (`v1.0.198`): the tables above are re-measured on this
-tree - 2,978 tracked Rust files (2,942 in `crates/` plus 36 in the root `src/` and
-`tests/`), 1,267,687 lines and 22,880 test attributes. The coverage figure
+_Generated 2026-12-29 (`v1.0.199`): the tables above are re-measured on this
+tree - 2,983 tracked Rust files (2,947 in `crates/` plus 36 in the root `src/` and
+`tests/`), 1,268,338 lines and 22,891 test attributes. The coverage figure
 (87.32%) is the 2026-12-13 measurement recorded in
 [`docs/BUILDSTATS.md`](docs/BUILDSTATS.md) and was not re-run for this pass.
 `codemason-telemetry` is deleted, so `crates/` holds 19 packages plus the root
