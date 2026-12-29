@@ -128,6 +128,12 @@ impl App {
         let Ok(run) = self.stored_loop_or_say(id) else {
             return;
         };
+        // Its end offers to roll files back, and the turn may be writing them.
+        let is_paused = |run: &SavedLoop| run.state == LoopRunState::Paused;
+        if run.as_ref().is_some_and(is_paused) && self.session.turn_in_flight() {
+            self.status = status_text::LOOP_STOP_NEEDS_END_OF_TURN.to_string();
+            return;
+        }
         // Its card is made from this when it has ended.
         if let Some(Ok(progress)) = run.as_ref().map(progress_of) {
             self.note_loop_start(id, &progress);

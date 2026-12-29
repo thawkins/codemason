@@ -52,7 +52,7 @@ Flag rules:
 
 `pause`, `resume`, `stop` and `status` are commands only when nothing follows them:
 `/loop status fix the header` starts the agent `status`. `pause`, `stop` and `status` also
-work while the agent works.
+work while the agent works; only stopping a paused loop waits for the end of the turn.
 
 Defaults when flags are omitted:
 

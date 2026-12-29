@@ -299,3 +299,50 @@ async fn test_pause_of_a_loop_that_is_not_stored_ends_it() {
     assert_eq!(ended(&events), ["interrupted"]);
     assert_eq!(paused(&events), []);
 }
+
+/// Makes every `what` of a stored loop fail.
+fn refuse(rig: &Rig, what: &str) {
+    let storage = rig.processor.session_manager.storage();
+    let conn = storage.conn_lock_for_test().expect("lock");
+    conn.execute_batch(&format!(
+        "CREATE TRIGGER refuse BEFORE {what} ON session_loops \
+         BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;"
+    ))
+    .expect("a trigger");
+}
+
+/// A loop that reached its goal must not come back as a paused one.
+#[tokio::test]
+async fn test_end_that_cannot_be_stored_is_tried_again() {
+    let mut rig = Rig::new(&json!({}), &[Reply::Tool], &[]);
+    refuse(&rig, "DELETE");
+    rig.run(Some(spec())).await;
+    assert_eq!(ended(&rig.seen()), ["completed"]);
+    assert!(rig.saved().is_some(), "it could not be removed");
+    {
+        let storage = rig.processor.session_manager.storage();
+        let conn = storage.conn_lock_for_test().expect("lock");
+        conn.execute_batch("DROP TRIGGER refuse").expect("dropped");
+    }
+    let gone = async {
+        while rig.saved().is_some() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let gone = tokio::time::timeout(Duration::from_secs(20), gone).await;
+    gone.expect("it is removed later");
+}
+
+/// The window looks for abandoned loops every 10 seconds. That may not write, and so
+/// wait for another writer, while there is none.
+#[tokio::test]
+async fn test_looking_for_abandoned_loops_does_not_write() {
+    let rig = Rig::new(&json!({}), &[Reply::Held("done")], &[]);
+    run_and(&rig, spec(), || rig.agent_requests() == 1, async {
+        refuse(&rig, "UPDATE");
+        let paused = rig.processor.pause_abandoned_loops();
+        assert_eq!(paused.expect("nothing is written"), 0);
+        rig.release();
+    })
+    .await;
+}

@@ -24,6 +24,8 @@ use crate::storage::{LoopCounts, RunOwner, SavedLoop, Storage};
 
 /// How often a running loop says that it is alive.
 const BEAT: Duration = Duration::from_secs(10);
+/// How long to wait before the row of an ended loop is removed again.
+const RETRY: Duration = Duration::from_secs(2);
 /// A running loop that was silent for longer has lost its process.
 const STALE_MS: i64 = 60_000;
 
@@ -59,6 +61,8 @@ pub struct LoopStore {
     notes: parking_lot::Mutex<HashMap<String, &'static str>>,
     /// Why the last goal check of a running loop said no, by session.
     last_checks: parking_lot::Mutex<HashMap<String, String>>,
+    /// The ended loops whose row could not be removed yet, by session.
+    ending: parking_lot::Mutex<HashMap<String, AbortOnDrop>>,
     /// Set when the app closes: what stops from now on was paused by that.
     is_closing: AtomicBool,
 }
@@ -227,6 +231,7 @@ impl LoopStore {
     /// `false` when the session has another one.
     pub(crate) async fn begin(&self, storage: &Arc<Storage>, run: SavedLoop) -> Result<bool> {
         self.forget(&run.session_id);
+        self.ending.lock().remove(&run.session_id);
         let token = self.token().to_string();
         blocking(storage, move |storage| {
             storage.end_loop(&run.session_id, &token)?;
@@ -352,9 +357,28 @@ impl LoopStore {
         .await
     }
 
-    /// Removes a loop that has ended; see [`Self::save`].
+    /// Removes a loop that has ended; see [`Self::save`]. When that fails it is
+    /// tried again until it succeeds: a row that stays would come back as a paused
+    /// loop.
     pub(crate) async fn end(&self, storage: &Arc<Storage>, session_id: &str) -> bool {
-        self.write(storage, session_id, Storage::end_loop).await
+        let (id, token) = (session_id.to_string(), self.token().to_string());
+        let end = move |storage: &Storage| storage.end_loop(&id, &token);
+        match blocking(storage, end.clone()).await {
+            Ok(was_here) => return was_here,
+            Err(e) => tracing::warn!(session_id, error = %e, "the ended loop is still stored"),
+        }
+        let storage = Arc::clone(storage);
+        let task = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(RETRY).await;
+                if blocking(&storage, end.clone()).await.is_ok() {
+                    return;
+                }
+            }
+        });
+        let mut ending = self.ending.lock();
+        ending.insert(session_id.to_string(), AbortOnDrop(task));
+        true
     }
 
     /// Runs one write as the owner; one that fails counts as done.

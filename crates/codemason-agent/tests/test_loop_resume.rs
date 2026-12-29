@@ -299,3 +299,30 @@ async fn test_quit_pauses_a_loop_whose_turn_runs() {
     assert_eq!(run.pause_reason.as_deref(), Some("codemason was closed"));
     assert_eq!(told(&mut rig), ["paused at 1: codemason was closed"]);
 }
+
+/// Both processes offer the ended loop, and `Resume` is pressed in both.
+#[tokio::test]
+async fn test_resume_ended_loop_in_two_processes() {
+    let first = Rig::new(&json!({}), &[], &[]);
+    let storage = Arc::clone(first.processor.session_manager.storage());
+    let id = first.session_id.clone();
+    let dir = crate::test_temp_dir().expect("a directory");
+    let second = Rig::on(storage, dir, Some(&id), &json!({}), &[], &[]);
+    let from = LoopProgress {
+        spec: spec(),
+        steps: 7,
+        tokens: 500,
+        last_check: None,
+    };
+    for round in 0..20 {
+        let (one, two) = tokio::join!(
+            first.processor.resume_ended_loop(&id, from.clone()),
+            second.processor.resume_ended_loop(&id, from.clone())
+        );
+        let refused: Vec<_> = one.err().into_iter().chain(two.err()).collect();
+        assert_eq!(refused, [ResumeRefused::Runs], "round {round}");
+        first.processor.clear_loop(&id).await;
+        second.processor.clear_loop(&id).await;
+        assert_eq!(first.saved(), None);
+    }
+}

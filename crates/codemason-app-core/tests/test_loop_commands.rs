@@ -174,6 +174,19 @@ async fn test_stop_ends_a_paused_loop() {
     assert!(text.contains("interrupted - 41 iterations"), "{text}");
 }
 
+/// Its end offers to roll files back, and the turn may be writing them.
+#[tokio::test]
+async fn test_stop_of_a_paused_loop_waits_for_the_turn() {
+    let (mut app, _) = make_scripted_app();
+    let id = view_id(&app);
+    store_paused(&app, &id, "a goal");
+    app.session.is_processing = true;
+    app.execute_slash_command("/loop stop").await;
+    assert_eq!(app.status, "loop: a turn runs - stop it afterwards");
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(state_of(&app, &id), Some(LoopRunState::Paused));
+}
+
 /// Another process runs it, so neither word can reach it.
 #[tokio::test]
 async fn test_a_loop_of_another_process_is_left_alone() {

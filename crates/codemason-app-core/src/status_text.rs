@@ -974,6 +974,9 @@ pub const LOOP_NOTHING_TO_RESUME: &str = "loop: nothing to resume in this sessio
 /// `/loop resume` has to wait for the turn.
 pub const LOOP_NEEDS_END_OF_TURN: &str = "loop: a turn runs - resume it afterwards";
 
+/// `/loop stop` of a paused loop has to wait for the turn.
+pub const LOOP_STOP_NEEDS_END_OF_TURN: &str = "loop: a turn runs - stop it afterwards";
+
 /// The session has a loop already.
 pub const LOOP_NOT_STARTED: &str = "loop: not started - this session has one already";
 

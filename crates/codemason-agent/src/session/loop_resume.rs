@@ -38,6 +38,17 @@ pub struct LoopProgress {
     pub last_check: Option<String>,
 }
 
+/// What became of the row of a loop that starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NewLoop {
+    /// It is in the database, as this process's.
+    Stored,
+    /// Storage failed. The loop runs all the same, but not across a restart.
+    NotStored,
+    /// The session has a loop already, which can be another process's.
+    Refused,
+}
+
 /// Why a loop does not go on.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ResumeRefused {
@@ -128,15 +139,19 @@ impl SessionProcessor {
         session_id: &str,
         from: LoopProgress,
     ) -> Result<LoopProgress, ResumeRefused> {
-        let has_row = |run: Option<SavedLoop>| run.is_some();
-        if self.loop_active(session_id).await || has_row(self.saved_loop(session_id).await?) {
+        if self.loop_active(session_id).await {
             return Err(ResumeRefused::Runs);
         }
         let progress = LoopProgress {
             spec: self.with_loop_defaults(from.spec),
             ..from
         };
-        let is_stored = self.store_new_loop(session_id, &progress).await;
+        // Another process can resume the same loop now: the insert decides.
+        let is_stored = match self.store_new_loop(session_id, &progress).await {
+            NewLoop::Stored => true,
+            NewLoop::NotStored => false,
+            NewLoop::Refused => return Err(ResumeRefused::Runs),
+        };
         self.go_on(session_id, &progress, is_stored).await;
         Ok(progress)
     }
@@ -200,6 +215,11 @@ impl SessionProcessor {
     /// Returns an error when the database cannot be read or written.
     pub fn pause_abandoned_loops(&self) -> anyhow::Result<usize> {
         let storage = self.session_manager.storage();
+        // The window calls this every few seconds, and a write can wait for another
+        // process.
+        if !storage.has_abandoned_loops(stale_before_ms())? {
+            return Ok(0);
+        }
         self.loop_store.beat_all(storage)?;
         storage.pause_abandoned_loops(stale_before_ms(), PAUSED_BY_CRASH)
     }

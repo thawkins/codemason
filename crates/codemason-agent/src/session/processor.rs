@@ -39,6 +39,7 @@ use crate::session::dispatch::{
     ToolDispatchContext, ToolDispatchPipeline, canonical_dispatch_name, resolve_tool_call,
 };
 use crate::session::history::PendingToolCall;
+use crate::session::loop_resume::{LoopProgress, NewLoop};
 use crate::session::loop_state::LoopSpec;
 use crate::session::permissions::{
     extract_command_name, extract_resource_from_input, split_bash_command,
@@ -1265,13 +1266,20 @@ impl SessionProcessor {
         // before taking the loop-state lock so the git probe does not hold it.
         let working_dir = self.loop_working_dir(session_id);
         let git = crate::session::loop_capture::git_state(&working_dir).await;
-        let progress = crate::session::loop_resume::LoopProgress {
+        let progress = LoopProgress {
             spec,
             steps: 0,
             tokens: 0,
             last_check: None,
         };
-        let is_stored = self.store_new_loop(session_id, &progress).await;
+        let is_stored = match self.store_new_loop(session_id, &progress).await {
+            NewLoop::Stored => true,
+            NewLoop::NotStored => false,
+            NewLoop::Refused => {
+                self.tell_loop_not_stored(session_id, "the session has another loop");
+                false
+            }
+        };
         let capture = crate::session::loop_capture::LoopCapture {
             snapshot: None,
             git: git.clone(),
@@ -1368,12 +1376,8 @@ impl SessionProcessor {
     ///
     /// # Returns
     ///
-    /// Whether it is stored.
-    pub(crate) async fn store_new_loop(
-        &self,
-        session_id: &str,
-        from: &crate::session::loop_resume::LoopProgress,
-    ) -> bool {
+    /// Whether it is stored. Of [`NewLoop::Refused`] the user is not told here.
+    pub(crate) async fn store_new_loop(&self, session_id: &str, from: &LoopProgress) -> NewLoop {
         let storage = self.session_manager.storage();
         let now = chrono::Utc::now().timestamp();
         let stored = match serde_json::to_string(&from.spec) {
@@ -1395,10 +1399,16 @@ impl SessionProcessor {
             Err(e) => Err(e.into()),
         };
         let problem = match stored {
-            Ok(true) => return true,
-            Ok(false) => "the session has another loop".to_string(),
+            Ok(true) => return NewLoop::Stored,
+            Ok(false) => return NewLoop::Refused,
             Err(e) => format!("{e:#}"),
         };
+        self.tell_loop_not_stored(session_id, &problem);
+        NewLoop::NotStored
+    }
+
+    /// Tell the user that the loop of `session_id` runs without being stored.
+    fn tell_loop_not_stored(&self, session_id: &str, problem: &str) {
         warn!(session_id = %session_id, problem, "the loop could not be stored");
         self.event_bus.publish(Event::AgentNotice {
             session_id: session_id.to_string(),
@@ -1406,7 +1416,6 @@ impl SessionProcessor {
                 "loop: it could not be stored, so it will not survive a restart: {problem}"
             ),
         });
-        false
     }
 
     /// Whether a goal-driven loop is active for `session_id`.

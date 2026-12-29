@@ -16,6 +16,9 @@ use super::{RunOwner, Storage};
 const LOOP_COLUMNS: &str = "l.session_id, l.spec, l.state, l.steps, l.tokens, l.goal_checks, \
      l.pause_reason, l.last_check, l.started_at, l.changed_at";
 
+/// The condition for a running loop whose owner is silent since before `?1`.
+const IS_ABANDONED: &str = "state = 'running' AND heartbeat_ms < ?1";
+
 /// Whether a stored loop runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoopRunState {
@@ -303,9 +306,24 @@ impl Storage {
         Ok(removed > 0)
     }
 
+    /// Whether a running loop has an owner that is silent since before
+    /// `stale_before_ms`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn has_abandoned_loops(&self, stale_before_ms: i64) -> Result<bool> {
+        let conn = lock_conn_read!(self)?;
+        let any = conn.query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM session_loops WHERE {IS_ABANDONED})"),
+            params![stale_before_ms],
+            |row| row.get(0),
+        )?;
+        Ok(any)
+    }
+
     /// Pauses the loops whose owner is silent since before `stale_before_ms`,
-    /// each as of when it was last alive. It is called often, so it writes only
-    /// when there is one.
+    /// each as of when it was last alive.
     ///
     /// # Returns
     ///
@@ -315,19 +333,10 @@ impl Storage {
     ///
     /// Returns an error if a query fails.
     pub fn pause_abandoned_loops(&self, stale_before_ms: i64, reason: &str) -> Result<usize> {
-        let is_abandoned = "state = 'running' AND heartbeat_ms < ?1";
-        let any: bool = lock_conn_read!(self)?.query_row(
-            &format!("SELECT EXISTS (SELECT 1 FROM session_loops WHERE {is_abandoned})"),
-            params![stale_before_ms],
-            |row| row.get(0),
-        )?;
-        if !any {
-            return Ok(0);
-        }
         let paused = lock_conn!(self)?.execute(
             &format!(
                 "UPDATE session_loops SET state = 'paused', owner = NULL, pause_reason = ?2, \
-                 changed_at = heartbeat_ms / 1000 WHERE {is_abandoned}"
+                 changed_at = heartbeat_ms / 1000 WHERE {IS_ABANDONED}"
             ),
             params![stale_before_ms, reason],
         )?;
