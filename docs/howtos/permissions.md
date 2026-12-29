@@ -736,12 +736,16 @@ per-turn function of the run's own offered tool surface:
   queued request.
 
 - **Workflow agent steps** are sub-agent runs, so they follow this rule: they
-  can edit files and run commands without asking, deny rules still apply, and
+  can edit files and run commands without asking, deny rules still apply (in
+  `permission`, and in `agent.<name>.permission` for the agent of the step), and
   `cdmn workflow run` lists the agents and commands before it starts. A
   workflow *command* step is not a sub-agent: it is judged as a `Bash` call of
   the default agent, asks in the app, and in a shell fails at once unless a rule
-  or `--yes` allows it. `--yes` and YOLO skip the general deny rules, but the
-  default agent's own deny rules still hold. See SPEC.md section 19H.5.
+  or `--yes` allows it. `--yes` and YOLO skip the general deny rules, but those
+  under `agent.<name>.permission` in `codemason.json` still hold: for a command step
+  those of the default agent, for an agent step those of its agent. The `permissions`
+  of an agent's profile file are not checked when a tool runs, so do not rely on
+  them here. See SPEC.md section 19H.5.
 
 ### 7.4 Persistence
 
@@ -787,7 +791,50 @@ pub fn sync_from_config() {
 }
 ```
 
-### 7.5 Status Bar Indicator
+### 7.5 Jobs That Run a Workflow
+
+A [scheduled job](slashcommands/scheduled.md) that runs a workflow has nobody to ask. These
+rules count for its steps, sub-agents and teammates, in every process and also after you
+answered an approval:
+
+| Rule | Counts |
+| ---- | ------ |
+| Your user config | Yes |
+| `.codemason/codemason.json` of the job's folder | Yes, but as in every project it can only deny or ask, not allow |
+| `agent.<name>.permission` with `deny` | Yes, also with YOLO or `--yes` |
+| Other deny rules | Yes, but not with YOLO or `--yes` |
+| `permissions` in the profile file of an agent | No |
+| "Always" answers that you gave in the app | No |
+| The project that the app was opened in, and a `--config` file | No |
+
+What happens without a rule:
+
+| Step | Without a rule |
+| ---- | -------------- |
+| Command | Fails, unless all its programs are on the [safe list](#5-the-7-layer-bash-security-model) (`ls`, `cat`, but also `cp`, `mv`, `mkdir`) |
+| Agent that changes files or runs commands | Goes ahead |
+| Agent that reads outside the job's folder | Asks, and is refused after 120 seconds because nobody answers |
+
+To keep an agent of such a job from running a program, deny it in your user config:
+
+```json
+{
+  "agent": {
+    "general": {
+      "permission": [{ "permission": "bash", "pattern": "git", "action": "deny" }]
+    }
+  }
+}
+```
+
+**MCP servers.** Such a job can use only servers from your user config that run as they are
+defined there, and none of plugins or connectors.
+
+**This is not a sandbox.** An agent that may write outside the project can change your config
+and the database of codemason, and with them these rules. Use a
+[sandbox backend](sandbox-backends.md) for the project if that matters.
+
+### 7.6 Status Bar Indicator
 
 The status bar shows the YOLO state as `YOLO` with a green (enabled) or
 red (disabled) indicator:
@@ -797,7 +844,7 @@ YOLO:●  (enabled — safety checks bypassed)
 YOLO:○  (disabled — normal safety checks)
 ```
 
-### 7.6 YOLO vs. Autopilot
+### 7.7 YOLO vs. Autopilot
 
 | Feature             | YOLO Mode          | Autopilot           |
 |---------------------|--------------------|--------------------|

@@ -8,8 +8,9 @@ documented in SPEC.md section 19H.7. Phase 3: the editor was merged (pull reques
 and the dry run was merged (thawkins/codemason#389). Drafting by an agent is built, not
 merged. All three are documented in SPEC.md section 19H.8. The dry run was
 tried in a real window on 2026-12-28; a noted look at the rest of phases 2 and 3 there
-is still to be done. Phases 4 and 5 are planned in
-section 6.
+is still to be done. Phase 4a (triggers) is built on branch `claude/workflow-triggers`, not
+merged, and documented in SPEC.md sections 16A and 19F.7. The rest of phase 4 and phase 5
+are planned in section 6.
 Reviewed: [DeskDive](https://github.com/lymvista/DeskDive) v0.4.1 on 2026-12-21
 (README, architecture and CLI docs, `SKILL.md`, and parts of `src/control`,
 `src/daemon`, `src/models` and `src/mcp.rs`). It was read, not installed or run.
@@ -269,7 +270,7 @@ and treat its published performance figures as unverified.
 | 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built and merged 2026-12-22 |
 | 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Built and merged 2026-12-23; look in a real window still to be done |
 | 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Merged: editor, dry run, and drafting by an agent (2026-12-29) |
-| 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Not started |
+| 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Triggers (4a) built 2026-12-30, not merged; the rest not started |
 | 5. Desktop | MCP image support, DeskDive step | A workflow checks a real application window and stops cleanly | Not started |
 | 6. Richer steps | The major functions of Copilot Studio flows that CodeMason lacks (6.7) | Each function is usable in the editor, in a run and in a job, by mouse and by keyboard | Not started |
 
@@ -420,7 +421,10 @@ person at the keyboard.
 
 This is three separate pieces. Design and ship them one at a time, in this order.
 
-**4a. Triggers**
+**4a. Triggers** (built, not merged; design:
+`docs/superpowers/specs/2026-12-29-workflow-triggers-design.md`). Jobs made in the app can run
+a workflow too. For point 5: a job starts no new run while its last one is unfinished. A
+schedule and a webhook record a skipped run, and the sender of the webhook gets `409`.
 
 1. `ConfigJob` gains an optional `workflow` with `inputs`, as an
    alternative to `agent` and `prompt`; setting both is an error.

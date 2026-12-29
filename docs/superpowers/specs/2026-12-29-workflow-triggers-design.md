@@ -1,6 +1,7 @@
 # Workflow triggers (visual workflows, phase 4, first part)
 
-Status: approved 2026-12-29, not built. Scope from "Triggers" in section 6.4 of
+Status: approved 2026-12-29; built 2026-12-30 on branch `claude/workflow-triggers`, not merged.
+SPEC.md sections 16A and 19F.7 describe what was built, and count where this text differs. Scope from "Triggers" in section 6.4 of
 [VISUALWORKFLOW.md](../../plans/VISUALWORKFLOW.md), widened by the owner on 2026-12-29 to
 jobs created in the app.
 

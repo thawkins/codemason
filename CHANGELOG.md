@@ -1,5 +1,29 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Scheduled jobs can run a workflow, on a schedule, by hand or for a webhook. Make one in the
+  **Scheduled** dialog (`A workflow` at `Runs`), with `/scheduled add --workflow`, or with
+  `workflow` in a job of the config, where `{{payload}}` can fill an input. Its agents change
+  files and run commands without asking, unless a rule denies it; a command step that no rule
+  allows fails. The rules are those of your config and of the job's folder. See SPEC.md section
+  19F.7, QUICKSTART.md and `docs/howtos/WORKFLOWS.md`.
+- When the workflow of a job waits for an approval, the app says so in its main window,
+  whichever project is open, and `Show run` leads to the answer. The `dispatch` targets of a
+  job in the config are told as well. The approval waits until you answer it, also after a
+  restart.
+- `cdmn scheduled run` exits with 3 when the workflow of the job waits for an approval.
+
+### Changed
+
+- **Restart every running codemason after this update**, `cdmn serve` too. An older one that is
+  still open closes a job's waiting run as `error` (the approval itself stays). It ends a
+  workflow job of the app as `error`, and runs one of the config as the default agent with an
+  empty prompt.
+- A project cannot be deleted while the workflow of one of its jobs waits for an approval.
+
 ## [1.0.199] - 2026-12-29
 
 ### Added

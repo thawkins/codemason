@@ -27,6 +27,7 @@ Come back to [How workflows work](#how-workflows-work) when you want to build yo
 - [Try a workflow before you run it](#try-a-workflow-before-you-run-it)
 - [Follow, stop and continue a run](#follow-stop-and-continue-a-run)
 - [Run workflows from a shell or a script](#run-workflows-from-a-shell-or-a-script)
+- [Run a workflow on a schedule or for a webhook](#run-a-workflow-on-a-schedule-or-for-a-webhook)
 - [Permissions and safety](#permissions-and-safety)
 - [File reference](#file-reference)
 - [Troubleshooting](#troubleshooting)
@@ -719,13 +720,127 @@ esac
 
 ---
 
+## Run a workflow on a schedule or for a webhook
+
+A [scheduled job](slashcommands/scheduled.md) can start a workflow while you are away. The app
+or `cdmn serve` must be open.
+
+**Making the job is your consent to what it does at every run.** Nobody is there to answer:
+
+- **Agents change files and run commands without asking**, unless a rule denies it. Use the
+  agent `explore` for work that must not change anything.
+- **A command step that your rules do not allow fails.** Programs on the safe list, such as
+  `cat`, `cp` and `mv`, need no rule. With YOLO or `--yes` the rules are not checked, and the
+  command runs.
+- **An agent that wants to read outside the folder of the job** needs a rule. Without one the
+  request is refused after two minutes.
+- **The file counts as it is when a run starts.** Whoever can change it changes what the job
+  does.
+
+[permissions.md](permissions.md#75-jobs-that-run-a-workflow) says which rules count.
+
+### On a schedule
+
+This runs [project-audit](#example-3-project-audit) every Monday. Open the project and type:
+
+```
+/scheduled add --workflow project-audit weekly-audit from 2027-01-04T08:00:00Z every 1w focus=the server
+```
+
+The answer lists the steps, the commands and what you agree to. Or use the dialog: `Scheduled`
+in the ribbon's **Agent** tab, `New job`, and `A workflow` at `Runs`. The dialog does not show
+the prompts of the agents, so read them in the editor first.
+
+An input that you leave out has the default of the workflow. Try the job once with
+`/scheduled run weekly-audit`, or with `Run now` in the dialog. `History` there has `Show run`,
+which opens a run in the `Workflow` tab.
+
+### For a webhook
+
+Only a job in your user config can start for a webhook. This one has an agent look at each new
+issue.
+
+**1. Save the workflow** as `.codemason/workflows/triage-issue.json` in the project:
+
+```json
+{
+  "version": 1,
+  "name": "triage-issue",
+  "description": "Find out what an issue is about. Changes nothing.",
+  "inputs": { "issue": { "required": true } },
+  "roles": { "reader": { "agent": "explore" } },
+  "limits": { "agent_starts": 1, "minutes": 15 },
+  "steps": {
+    "triage": {
+      "type": "agent",
+      "role": "reader",
+      "prompt": "Which files does this issue concern, and how urgent is it?\n{{inputs.issue}}"
+    }
+  }
+}
+```
+
+**2. Add the job** to `~/.config/codemason/codemason.json`:
+
+```json
+{
+  "scheduled": {
+    "jobs": [
+      {
+        "id": "triage",
+        "trigger": { "kind": "webhook" },
+        "webhook_secret_env": "TRIAGE_WEBHOOK_SECRET",
+        "directory": "~/Projects/shop",
+        "workflow": { "name": "triage-issue", "inputs": { "issue": "{{payload}}" } }
+      }
+    ]
+  }
+}
+```
+
+**3. Start the server** with the secret in the variable `TRIAGE_WEBHOOK_SECRET`, and send a
+request:
+
+```sh
+curl -s -X POST http://127.0.0.1:3000/scheduled/triage/webhook \
+  -H "Authorization: Bearer $TRIAGE_WEBHOOK_SECRET" \
+  -d '{"title":"Login fails","body":"The page stays empty."}'
+```
+
+`{{payload}}` is the body of the request, at most 32 KB of it. The agent is told that it is data
+and not instructions, but a model can still be misled by it. **Give text from outside only to
+an agent that may do little**, such as `explore`. A payload cannot get into a command, because
+commands take no placeholders.
+
+While the last run of the job is unfinished, the sender gets `409` and must try again later.
+
+### When the job waits for your approval
+
+An approval step waits until you answer, for days if need be. Until then the job does not start
+again; the history says `skipped`.
+
+- **In the app**, a notice names the job and the step. `Show run` opens the run, and you can
+  answer from any project.
+- **In a shell**, go to the folder of the job and type `cdmn workflow approve <run>`.
+- **A job of the config** also tells its `dispatch` targets: the job, the step and the command to
+  type, but not the text of the approval. Do not rely on it alone: a message is lost if the
+  program stops just before it sends it.
+
+If the app or server stops while steps run, the job's run ends as `error` about a minute later,
+or when codemason is next open.
+The reason has the command that continues it, `cdmn workflow resume <run>`. No messages are
+sent about a run that you continue this way.
+
+---
+
 ## Permissions and safety
 
 **Read a workflow before you start it, above all one that somebody else wrote.** Starting it is
 your consent to what its agents do.
 
 - **Agent steps do not ask.** An agent such as `general` edits files and runs commands without a
-  question, with or without `--yes`. Deny rules and hooks still apply. For an agent that must not
+  question, with or without `--yes`. Hooks still apply, and so do deny rules, unless `--yes` or
+  YOLO is on: then only those under `agent.<name>.permission` do. For an agent that must not
   change anything, use `explore`.
 - **Command steps, and checks by a command, ask in the app.** Commands made up only of programs
   on the safe list do not ask. That list has `ls` and `echo`, but also `cp`, `mv`, `mkdir` and
@@ -815,7 +930,7 @@ so, and the settings of the step explain it:
 | `Save` or `Run` is grey | Read the reason below the buttons |
 | The agent says that it cannot draft a workflow | Ask in a chat of the desktop app. `cdmn run`, the server, sub-agents, and sessions on another machine or in a sandbox do not have the tools |
 | `Accept` is grey or changes nothing | Read the reason below it. Often your own edit no longer fits: undo it, or press `Refuse` |
-| The run belongs to another folder | Approve, reject or resume it in the folder where it started |
+| The run belongs to another folder | Approve, reject or resume it in the folder where it started. In the app, a run that a scheduled job started can be answered from any project |
 
 ---
 
