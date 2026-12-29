@@ -271,6 +271,7 @@ and treat its published performance figures as unverified.
 | 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Merged: editor, dry run, and drafting by an agent (2026-12-29) |
 | 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Not started |
 | 5. Desktop | MCP image support, DeskDive step | A workflow checks a real application window and stops cleanly | Not started |
+| 6. Richer steps | The major functions of Copilot Studio flows that CodeMason lacks (6.7) | Each function is usable in the editor, in a run and in a job, by mouse and by keyboard | Not started |
 
 Phase 1 comes before the canvas because the canvas is only as useful as what it
 can run. Phase 2 comes before editing because it tests the drawing approach
@@ -526,6 +527,46 @@ section 5.6. Step 1 keeps its value either way.
   what runs next.
 - Existing version 1 files keep working.
 - SPEC.md, QUICKSTART.md and CHANGELOG.md are updated in the same pull request.
+
+### 6.7 Phase 6: richer steps, compared with Copilot Studio
+
+Asked for by the owner on 2026-12-29. Source: the
+[flows overview](https://learn.microsoft.com/en-us/microsoft-copilot-studio/flows-overview)
+and seven pages around it, read that day. They name conditions, loops, error handling and
+requests to a person without describing how they behave, so the design of each function
+below starts by reading its own page.
+
+**Already there or planned:** the canvas, checking while editing, drafting by an agent,
+approvals, a path for a failed step, stopping and resuming (built); schedules and webhooks
+(4a); loops over a list (4b).
+
+**To add,** one design and one pull request each, in this order. All need a newer file
+`version`, as in 4b:
+
+1. **Condition step.** Chooses a path by comparing an input or a step's output with text or
+   a number, or a field of a JSON output. No model is used, so the same values always take
+   the same path. A value that cannot be compared is an exit of its own, never a pass.
+2. **Ask for information step.** Stops and shows a person a small form: text, number,
+   choice, yes or no. Later steps read the answers. Only a person can answer, under the same
+   rules as an approval, and a triggered run waits and notifies as in 4a.
+3. **Outputs and workflows inside workflows.** A workflow names its results. A step runs
+   another workflow, waits for it and reads them. Its agents count towards the limits of the
+   outer run, its approvals still go to a person, and a workflow cannot contain itself.
+4. **Tool step.** Calls one tool of a connected MCP server without an agent; this takes the
+   place of connectors. The permission rules apply, and in a triggered run a tool without a
+   rule fails at once. Inputs and outputs reach it only as argument values.
+5. **An agent can start a workflow** as a tool and read its outputs. Starting one is consent
+   for its agents to change files, so a person agrees to each start after seeing its steps.
+   YOLO and `--yes` do not replace that, and an unattended agent cannot start one.
+6. **Run again and figures.** Start an ended run again with the same inputs, as a new run.
+   For each workflow: runs, share that succeeded, duration, tokens and cost.
+7. **Versions.** Keep earlier saved versions, compare them and restore one as an unsaved
+   change. A run already keeps its own copy.
+
+**Left out:** billing by action, the hosted packaging and publishing, conversion of Power
+Automate flows and the time-limited express mode belong to Microsoft's service. AI actions
+are covered by the agent step, and data operations and the Python code node by the command
+step.
 
 ## 7. Decisions
 
