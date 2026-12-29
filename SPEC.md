@@ -1285,7 +1285,7 @@ the picture is silently lost.
   is the one definition of a reply that was cut off: `length`, `truncation`,
   `context_window` and `content_filter`. Such a reply is kept and shown, and is
   never a finished one: a `/loop` ends with `error` unless its verification
-  command passes, a teammate fails, a pull request review is not posted, the
+  command passes (no goal check is run for it), a teammate fails, a pull request review is not posted, the
   report of a sub-agent (foreground and background) and of a forked skill is
   marked as incomplete, `/spec add` and `/spec reverse --create` do not start
   their second step, `cdmn run` prints the text and exits with 1, and the
@@ -3979,7 +3979,8 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   the reading and the motion until `Resume`; `Fit` shows the whole map. An update never
   moves the view. Drawing reads no file and no database; only an update does.
 - **Loops and spec runs.** A running `/loop` has a card with its goal, what ends it
-  (`Done when <command> passes`, or the agent says so), steps, tokens and limits. A
+  (`Done when <command> passes`, `a check finds the goal met` or, with that check off, `the
+  agent says so`), steps, tokens and limits. A
   `/spec impl` run has one with its present task, `N of M tasks done` and the next task; a
   paused one says so and counts as waiting. The tooltip has the rest.
 - **Completion cards.** When a run ends, its card says how (`Loop finished: goal reached`,

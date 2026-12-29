@@ -139,8 +139,11 @@ When the model answers **without** tool calls, three sub-paths run (in order):
   continues (a success record resets the consecutive-failure counter so
   unrelated recoverable failures do not burn the retry allowance); **fail with
   budget breached** -> ends as `budget_exhausted`.
-- **Plain stop** — a no-tool-call response with no verification command means
-  the goal was reached -> run ends as `GoalAchieved`.
+- **Goal check** — with no verification command and `loop.judge` on, a separate
+  model call decides whether the goal is met: **met** -> `GoalAchieved` with its
+  reason; **not met** -> the reason becomes the next user message and the loop
+  continues, at most `loop.max_goal_checks` times. With `loop.judge` off the
+  no-tool-call response itself ends the run as `GoalAchieved`.
 
 When tool calls are **non-empty**, one more interrupt safe point runs, then the
 **tool dispatch phase** (later in the same `loop {` body): text is moved (not cloned) into
@@ -355,7 +358,8 @@ the live set.
 
 The `loop` section (`loop.max_steps`, `loop.cost_limit`,
 `loop.error_retry_allowance`, `loop.checkpoints`,
-`loop.checkpoint_timeout_secs`) configures the **goal-driven `/loop`
+`loop.checkpoint_timeout_secs`, `loop.judge`, `loop.judge_model`,
+`loop.max_goal_checks`) configures the **goal-driven `/loop`
 feature**, which injects stop conditions and a verification gate into the core
 loop at its safe points. It does not change how a plain per-turn turn runs.
 

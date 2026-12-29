@@ -1446,7 +1446,10 @@ omitted from serialized output when every field is at its default.
     "cost_limit": null,
     "error_retry_allowance": 3,
     "checkpoints": true,
-    "checkpoint_timeout_secs": 120
+    "checkpoint_timeout_secs": 120,
+    "judge": true,
+    "judge_model": null,
+    "max_goal_checks": 10
   }
 }
 ```
@@ -1460,6 +1463,9 @@ omitted from serialized output when every field is at its default.
 | `error_retry_allowance` | `u32` | `3` | Consecutive recoverable-failure tolerance before the loop stops with status `error`. |
 | `checkpoints` | `bool` | `true` | Force destructive-action checkpoints before destructive tool calls even when an allow rule would auto-approve. Merge is monotonic: once disabled it stays disabled. |
 | `checkpoint_timeout_secs` | `u32` | `120` | Seconds a forced checkpoint prompt waits for a reply before the timeout counts as denial. |
+| `judge` | `bool` | `true` | Without a verify command, a separate model call decides whether the goal is met each time the agent says that it is done. `false` takes the agent's word. Merge is monotonic, as for `checkpoints`. |
+| `judge_model` | `Option<{provider_id, model_id}>` | `None` | The model of that call; `None` is the model of the session. |
+| `max_goal_checks` | `u32` | `10` | Checks that may find the goal not met before the loop stops with status `interrupted`; 0 counts as 1. |
 
 Merge is sentinel-based: overlay fields equal to the compiled default keep the
 base (global) values; only fields the overlay configured away from the default
@@ -2337,7 +2343,10 @@ need all of these — every section has defaults, so an empty `{}` is valid.
     "cost_limit": null,
     "error_retry_allowance": 3,
     "checkpoints": true,
-    "checkpoint_timeout_secs": 120
+    "checkpoint_timeout_secs": 120,
+    "judge": true,
+    "judge_model": null,
+    "max_goal_checks": 10
   },
 
   "activity_log": true,

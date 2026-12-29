@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- A `/loop` without a verify command completes only when a check finds its goal met. Until
+  now it completed as soon as the agent answered without using a tool, done or not. The
+  check is one model call that reads what the agent did. If the goal is not met, the agent
+  gets the reason and goes on; after 10 such checks the loop stops. This costs one more
+  model call each time the agent says that it is done. `loop.judge: false` turns it off,
+  `loop.judge_model` gives it a model of its own, and `loop.max_goal_checks` is the limit.
+
+### Removed
+
+- `/goal`. It said that it set a goal, but stored nothing and stopped nothing. Use
+  `/loop <agent> <goal>`.
+
 ### Changed
 
 - The database keeps at most 64 KB of each text in a tool result: the start and the end,

@@ -463,15 +463,6 @@ pub const TEMPLATE_HELP: &str = "template: help";
 /// `/template` listed the templates.
 pub const TEMPLATE_LISTED: &str = "template: listed";
 
-/// `/goal clear` ran.
-pub const GOAL_CLEARED: &str = "goal: cleared";
-
-/// `/goal show` found no goal.
-pub const GOAL_NONE: &str = "goal: none";
-
-/// `/goal test` found no goal.
-pub const GOAL_TEST_NONE: &str = "goal: test (none)";
-
 /// `/resume help` ran.
 pub const RESUME_HELP: &str = "resume: help";
 
@@ -1755,18 +1746,6 @@ pub fn blueprint_not_found(name: &str) -> String {
 #[must_use]
 pub fn template_not_found(name: &str) -> String {
     format!("template: '{name}' not found")
-}
-
-/// `/goal set` set `goal`.
-#[must_use]
-pub fn goal_set(goal: &str) -> String {
-    format!("goal: set '{goal}'")
-}
-
-/// `/goal` has no sub-command `command`.
-#[must_use]
-pub fn goal_unknown(command: &str) -> String {
-    format!("goal: unknown '{command}'")
 }
 
 /// `/spawn` was given an `agent` that does not exist.

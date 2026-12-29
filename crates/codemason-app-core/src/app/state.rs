@@ -1228,10 +1228,6 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
         description: "List and apply reusable prompt templates: /template [name] [args]",
     },
     SlashCommandDef {
-        trigger: "goal",
-        description: "Goal-based autonomous stop: /goal set|clear|show|test",
-    },
-    SlashCommandDef {
         trigger: "skills",
         description: "List all registered skills and their descriptions (/skills help)",
     },

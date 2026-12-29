@@ -24,7 +24,7 @@ per-version change summaries and the commits behind the figures below live in
 | Workspace crates | 19 crates in `crates/` plus the root `codemason` binary package (20 workspace members) |
 | Specs on disk | 69 directories in `specs/` |
 | Research output formats | 6 (`report`, `executive-summary`, `comparison-table`, `source-bibliography`, `imrad`, `newsletter`) |
-| Documentation | 27 top-level how-tos (+ 50 generated PDFs), 23 files in `docs/howtos/tools/` (22 per-category tool how-tos + `INDEX.md`, + 46 generated PDFs), 84 files in `docs/howtos/slashcommands/` (command pages + `INDEX.md`, + 176 generated PDFs) |
+| Documentation | 27 top-level how-tos (+ 50 generated PDFs), 23 files in `docs/howtos/tools/` (22 per-category tool how-tos + `INDEX.md`, + 46 generated PDFs), 83 files in `docs/howtos/slashcommands/` (command pages + `INDEX.md`, + 174 generated PDFs) |
 | Authors | 1 |
 | Version | 1.0.198 |
 

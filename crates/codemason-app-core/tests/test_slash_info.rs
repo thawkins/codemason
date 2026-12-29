@@ -357,28 +357,23 @@ async fn template_help_list_and_not_found() {
     );
 }
 
+/// `/goal` said that it set a goal and stored nothing; `/loop` has goals.
 #[tokio::test]
-async fn goal_help_set_clear_show_test_and_unknown() {
+async fn test_goal_command_is_unknown() {
     let mut app = app();
-    // `/goal help` is not a recognised subcommand; the unknown arm reports it.
-    app.execute_slash_command("/goal help").await;
-    assert_eq!(app.status, status_text::goal_unknown("help"));
-
     app.execute_slash_command("/goal set finish the release")
         .await;
-    assert_eq!(app.status, status_text::goal_set("finish the release"));
+    assert_eq!(app.status, status_text::unknown_command("goal"));
 
-    app.execute_slash_command("/goal show").await;
-    assert_eq!(app.status, status_text::GOAL_NONE);
-
-    app.execute_slash_command("/goal test").await;
-    assert_eq!(app.status, status_text::GOAL_TEST_NONE);
-
-    app.execute_slash_command("/goal clear").await;
-    assert_eq!(app.status, status_text::GOAL_CLEARED);
-
-    app.execute_slash_command("/goal nonsense").await;
-    assert_eq!(app.status, status_text::goal_unknown("nonsense"));
+    let mut listed = codemason_app_core::app::SLASH_COMMANDS
+        .iter()
+        .map(|command| command.trigger)
+        .chain(
+            codemason_agent::tool::command_catalog::COMMAND_CATALOG
+                .iter()
+                .map(|command| command.trigger),
+        );
+    assert!(!listed.any(|trigger| trigger == "goal"));
 }
 
 // ---------------------------------------------------------------------------

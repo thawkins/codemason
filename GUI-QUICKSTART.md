@@ -633,10 +633,10 @@ loop, each rendered as a status-aware end banner with the iteration count:
 
 | Termination status | Stop condition |
 | ------------------ | -------------- |
-| `completed` | Goal achieved (model responded without tool calls; when a verification command is configured it must exit successfully) |
+| `completed` | Goal achieved: the model responded without tool calls, and the verification command exits successfully or, without one, the goal check finds the goal met |
 | `error` | An unrecoverable stage failure (provider transport, tool panic, context overflow, permission hard-deny); the failed stage is **not** retried |
 | `budget_exhausted` | The step limit or token-cost budget was consumed **before** the next LLM request |
-| `interrupted` | You pressed `Esc` mid-loop; the session stays resumable and a rollback offer may follow |
+| `interrupted` | You pressed `Esc` mid-loop, or the goal was not met in `max_goal_checks` checks or could not be checked; the session stays resumable and a rollback offer may follow |
 
 ### Usage
 
@@ -686,7 +686,10 @@ entered values for the next `/loop` in the same session.
     "cost_limit": 200000,
     "error_retry_allowance": 3,
     "checkpoints": true,
-    "checkpoint_timeout_secs": 120
+    "checkpoint_timeout_secs": 120,
+    "judge": true,
+    "judge_model": null,
+    "max_goal_checks": 10
   }
 }
 ```
@@ -703,6 +706,13 @@ entered values for the next `/loop` in the same session.
   prompt timeout is treated as denial.
 - `checkpoint_timeout_secs` — seconds a checkpoint prompt waits before the
   safe-choice denial applies.
+- `judge` — without a verification command, let a separate model call decide
+  whether the goal is met. It costs one call each time the agent says it is done.
+- `judge_model` — the model of that call, such as
+  `{"provider_id": "ollama", "model_id": "qwen3:latest"}`; `null` is the model of
+  the session.
+- `max_goal_checks` — how many checks may find the goal not met before the loop
+  stops; at least 1.
 
 ### Rollback flow
 

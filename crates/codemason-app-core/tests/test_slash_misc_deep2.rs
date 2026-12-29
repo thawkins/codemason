@@ -4,7 +4,7 @@
 //! that those files leave unvisited: `/alog config`, `/editlog` on/off paths,
 //! `/osinfo`, `/gcf`, `/security`, `/i18n`, `/prompt`,
 //! `/toolchain` unknown, `/skill`, `/skills`, `/blueprints`, `/template`,
-//! `/goal`, `/mcp` connect/disconnect usage, `/tools`,
+//! `/mcp` connect/disconnect usage, `/tools`,
 //! `/system`, `/cost`, `/clip`, `/name`, `/undo`, `/yolo`, `/compact`,
 //! `/compress`, `/startup`, `/llmstats`, `/resume`, `/reload`
 //! and `/help`.
@@ -241,7 +241,7 @@ async fn blueprints_lists_with_no_installed_blueprints() {
 }
 
 // ---------------------------------------------------------------------------
-// /template, /goal
+// /template
 // ---------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -254,18 +254,6 @@ async fn template_family() {
     app.execute_slash_command("/template").await;
     assert_eq!(app.status, status_text::TEMPLATE_LISTED);
     assert!(last_message(&app).contains("Available Templates"));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn goal_family() {
-    let (_g, _e, _t, mut app) = isolated_app();
-
-    // `/goal help` is not a subcommand: the unknown arm names it.
-    app.execute_slash_command("/goal help").await;
-    assert_eq!(app.status, status_text::goal_unknown("help"));
-
-    app.execute_slash_command("/goal show").await;
-    assert_eq!(app.status, status_text::GOAL_NONE);
 }
 
 // ---------------------------------------------------------------------------
