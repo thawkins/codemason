@@ -5,7 +5,7 @@
 //! `CODEMASON_CONFIG_CONTENT` env. Provider, agent, MCP server, and permission
 //! settings are all configured here.
 
-use crate::compaction::CompactionConfig;
+use crate::compaction::{CompactionConfig, CompactionModelRef};
 use crate::drift_watch::DriftWatchConfig;
 use crate::formatter::FormatterConfig;
 use crate::gcf::GcfConfig;
@@ -718,6 +718,26 @@ pub struct LoopConfig {
     /// intervention defaults to the safe choice). Default: 120.
     #[serde(default = "default_checkpoint_timeout_secs")]
     pub checkpoint_timeout_secs: u32,
+    /// Whether a separate model call checks the goal of a loop without a
+    /// check command before the loop may complete. Without it the agent's
+    /// word is enough. Default: `true`.
+    #[serde(default = "default_true")]
+    pub judge: bool,
+    /// The model of the goal check. `None` (default) means the model that the
+    /// loop runs on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge_model: Option<CompactionModelRef>,
+    /// How many goal checks may find the goal not met before the loop stops;
+    /// 0 counts as 1. Default: 10.
+    #[serde(default = "default_max_goal_checks")]
+    pub max_goal_checks: u32,
+}
+
+/// Default of [`LoopConfig::max_goal_checks`].
+pub const DEFAULT_MAX_GOAL_CHECKS: u32 = 10;
+
+const fn default_max_goal_checks() -> u32 {
+    DEFAULT_MAX_GOAL_CHECKS
 }
 
 /// Loop checkpoint-prompt default: 120 seconds before a timeout counts as
@@ -751,6 +771,9 @@ impl Default for LoopConfig {
             error_retry_allowance: DEFAULT_ERROR_RETRY_ALLOWANCE,
             checkpoints: true,
             checkpoint_timeout_secs: DEFAULT_CHECKPOINT_TIMEOUT_SECS,
+            judge: true,
+            judge_model: None,
+            max_goal_checks: DEFAULT_MAX_GOAL_CHECKS,
         }
     }
 }
@@ -781,6 +804,15 @@ impl LoopConfig {
         }
         if other.checkpoint_timeout_secs != DEFAULT_CHECKPOINT_TIMEOUT_SECS {
             self.checkpoint_timeout_secs = other.checkpoint_timeout_secs;
+        }
+        if !other.judge {
+            self.judge = false;
+        }
+        if other.judge_model.is_some() {
+            self.judge_model.clone_from(&other.judge_model);
+        }
+        if other.max_goal_checks != DEFAULT_MAX_GOAL_CHECKS {
+            self.max_goal_checks = other.max_goal_checks;
         }
     }
 }

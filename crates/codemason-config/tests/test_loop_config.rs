@@ -1,7 +1,10 @@
 //! Integration tests for the loop-defaults config block (`agentloop`
 //! T-002 / FR-013, FR-014, FR-015).
 
-use codemason_config::{Config, DEFAULT_ERROR_RETRY_ALLOWANCE, DEFAULT_LOOP_MAX_STEPS, LoopConfig};
+use codemason_config::{
+    CompactionModelRef, Config, DEFAULT_ERROR_RETRY_ALLOWANCE, DEFAULT_LOOP_MAX_STEPS,
+    DEFAULT_MAX_GOAL_CHECKS, LoopConfig,
+};
 
 #[test]
 fn test_loop_config_defaults_match_spec() {
@@ -121,6 +124,7 @@ fn test_loop_merge_overlay_explicit_fields_win() {
         error_retry_allowance: 5,
         checkpoints: false,
         checkpoint_timeout_secs: 60,
+        ..LoopConfig::default()
     };
 
     // Overlay leaves max_steps and error_retry_allowance at defaults: base
@@ -131,6 +135,7 @@ fn test_loop_merge_overlay_explicit_fields_win() {
         error_retry_allowance: 3, // == default, so base 5 must survive
         checkpoints: false,
         checkpoint_timeout_secs: 120, // == default, so base 60 must survive
+        ..LoopConfig::default()
     };
     base.merge(&overlay);
     assert_eq!(base.max_steps, 40);
@@ -157,8 +162,43 @@ fn test_loop_config_serialise_round_trip() {
         error_retry_allowance: 1,
         checkpoints: false,
         checkpoint_timeout_secs: 45,
+        ..LoopConfig::default()
     };
     let json = serde_json::to_string(&cfg).expect("serialize");
     let back: LoopConfig = serde_json::from_str(&json).expect("deserialize");
     assert_eq!(back, cfg);
+}
+
+/// The goal check is on, runs on the session's model and may fail ten times.
+#[test]
+fn test_loop_judge_defaults() {
+    let cfg: LoopConfig = serde_json::from_str("{}").expect("an empty block");
+    assert!(cfg.judge);
+    assert_eq!(cfg.judge_model, None);
+    assert_eq!(cfg.max_goal_checks, 10);
+    assert_eq!(cfg.max_goal_checks, DEFAULT_MAX_GOAL_CHECKS);
+    assert!(cfg.is_default());
+}
+
+/// A project's settings of the goal check win; those it leaves alone do not.
+#[test]
+fn test_loop_judge_merge() {
+    let model = CompactionModelRef {
+        provider_id: "ollama".to_string(),
+        model_id: "small".to_string(),
+    };
+    let set = LoopConfig {
+        judge: false,
+        judge_model: Some(model),
+        max_goal_checks: 3,
+        ..LoopConfig::default()
+    };
+    assert!(!set.is_default());
+
+    let mut base = LoopConfig::default();
+    base.merge(&set);
+    assert_eq!(base, set, "the overlay wins");
+
+    base.merge(&LoopConfig::default());
+    assert_eq!(base, set, "an untouched overlay keeps the base");
 }

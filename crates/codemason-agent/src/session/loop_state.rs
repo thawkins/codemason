@@ -89,6 +89,11 @@ pub struct LoopSpec {
     /// the `loop.checkpoint_timeout_secs` config default applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint_timeout_secs: Option<u32>,
+    /// Whether a goal check decides that the goal is met, for a loop without a
+    /// verification command. `None` means the `loop.judge` config default
+    /// applies, or that the loop is older than the check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge: Option<bool>,
 }
 
 impl LoopSpec {
@@ -106,6 +111,7 @@ impl LoopSpec {
             cost_limit: None,
             checkpoints: true,
             checkpoint_timeout_secs: None,
+            judge: None,
         }
     }
 

@@ -293,3 +293,14 @@ fn test_loop_tracker_is_copy() {
     assert_eq!(snapshot.tokens(), 30);
     assert_eq!(tracker.tokens(), 32);
 }
+
+/// The card of a loop that ended before there was a goal check has no word of it.
+#[test]
+fn test_loop_spec_without_judge_still_reads() {
+    let stored = r#"{"agent":"general","goal":"tidy up","max_steps":5,
+                     "cost_limit":null,"checkpoints":true}"#;
+    let spec: LoopSpec = serde_json::from_str(stored).expect("a stored spec");
+    assert_eq!(spec.judge, None);
+    let written = serde_json::to_string(&spec).expect("serialisable");
+    assert!(!written.contains("judge"), "{written}");
+}

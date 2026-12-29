@@ -1227,6 +1227,9 @@ impl SessionProcessor {
         if spec.checkpoint_timeout_secs.is_none() {
             spec.checkpoint_timeout_secs = Some(loop_defaults.checkpoint_timeout_secs);
         }
+        if spec.judge.is_none() {
+            spec.judge = Some(loop_defaults.judge);
+        }
         spec
     }
 
