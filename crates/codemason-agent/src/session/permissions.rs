@@ -1146,11 +1146,18 @@ pub async fn check_permission_with_prompt(
     {
         use codemason_config::dir_lists::{get_compiled_allowlist, get_compiled_denylist};
 
-        let denylist = get_compiled_denylist();
-        let allowlist = get_compiled_allowlist();
+        // The lists of the process, unless the checker brings its own.
+        let own = checker.read().own_lists();
+        let (denied, allowed) = match &own {
+            Some(own) => (own.dirs.is_denied(resource), own.dirs.is_allowed(resource)),
+            None => (
+                get_compiled_denylist().is_match(resource),
+                get_compiled_allowlist().is_match(resource),
+            ),
+        };
 
         // Denylist takes precedence - immediately reject
-        if denylist.is_match(resource) {
+        if denied {
             log_decision(
                 tool_name,
                 permission,
@@ -1161,7 +1168,7 @@ pub async fn check_permission_with_prompt(
         }
 
         // Allowlist - immediately approve
-        if allowlist.is_match(resource) {
+        if allowed {
             return Ok(PermissionAction::Allow);
         }
     }

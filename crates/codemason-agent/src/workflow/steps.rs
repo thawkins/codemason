@@ -166,12 +166,10 @@ async fn run_to_end(
     let Some(manager) = env.processor.agent_manager.get() else {
         return failed(String::new(), NO_AGENTS.to_string());
     };
-    let max_steps = agent_max_steps(
-        &env.processor,
-        &env.processor.load_config_cached(),
-        &role.agent,
-        &env.working_dir,
-    );
+    // An error counts after the run, whose session the runner waits for.
+    let config = env.processor.agent_config(&env.run_session_id).await;
+    let max_steps = config
+        .map(|config| agent_max_steps(&env.processor, &config, &role.agent, &env.working_dir));
     let ended = manager
         .spawn_sync_with_allowed_tools(
             &env.run_session_id,
@@ -188,12 +186,15 @@ async fn run_to_end(
     // finished tasks. This can remove a sibling's entry as well; that is safe
     // because every step uses only the copy its own spawn returned.
     manager.drain_completed(&env.run_session_id).await;
-    match ended {
-        Ok(result) => match incomplete_reply(&env.processor, &result.entry, max_steps) {
-            Some(reason) => failed(result.response, reason),
-            None => Ok(result),
-        },
-        Err(e) => failed(String::new(), format!("{e:#}")),
+    match (ended, max_steps) {
+        (Ok(result), Ok(max_steps)) => {
+            match incomplete_reply(&env.processor, &result.entry, max_steps) {
+                Some(reason) => failed(result.response, reason),
+                None => Ok(result),
+            }
+        }
+        (Ok(result), Err(e)) => failed(result.response, format!("{e:#}")),
+        (Err(e), _) => failed(String::new(), format!("{e:#}")),
     }
 }
 
@@ -335,9 +336,11 @@ async fn dispatch_command(
     let bash = tool_registry
         .get("Bash")
         .ok_or_else(|| anyhow::anyhow!("the Bash tool is not available"))?;
+    let rules = processor.job_rules(session_id).await?;
+    let checker = processor.checker_under(rules.as_ref());
     // Applies the container backend of the session's project, if it has one.
     let config = processor
-        .session_config_for(&processor.load_config_cached(), session_id)
+        .session_config_for(&processor.config_under(rules.as_ref()), session_id)
         .await?;
     let input = json!({
         "command": command.as_str(),
@@ -394,7 +397,7 @@ async fn dispatch_command(
         cached_team_dir: Arc::default(),
         agent_role: crate::agent::AgentRole::Standard,
         user_input_pending: None,
-        permission_checker: Some(processor.permission_checker.clone()),
+        permission_checker: Some(Arc::clone(&checker)),
         read_timestamps: processor.read_timestamps.clone(),
         canonical_cache: Arc::new(codemason_tools_core::CanonicalPathCache::new()),
         tool_registry,
@@ -408,7 +411,7 @@ async fn dispatch_command(
         input.clone(),
         &call,
         &tool_ctx,
-        &processor.permission_checker,
+        &checker,
         &processor.event_bus,
         session_id,
         Some(processor.auto_approve),
@@ -560,7 +563,7 @@ async fn analyze(
                     &config.default_agent,
                     None,
                     &env.working_dir,
-                    &processor.load_config_cached(),
+                    config,
                     "command",
                 )
             })
@@ -571,7 +574,8 @@ async fn analyze(
     };
     // `None` when its provider is missing; an agent's call goes on without
     // the analyzer then too.
-    let Some((client, model, timeout)) = processor.security_analyzer_client(&model).await else {
+    let Some((client, model, timeout)) = processor.security_analyzer_client(config, &model).await
+    else {
         return Ok(());
     };
     let verdict =

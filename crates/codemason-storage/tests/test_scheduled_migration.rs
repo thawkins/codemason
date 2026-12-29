@@ -384,3 +384,22 @@ fn a_version_32_database_gets_the_columns_and_keeps_its_jobs() {
         );
     }
 }
+
+#[test]
+fn a_version_32_database_finds_the_run_of_a_session_by_index() {
+    let dir = crate::test_temp_dir().unwrap();
+    let path = dir.path().join("codemason.db");
+    drop(Storage::open(&path).unwrap());
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch(
+        "DROP INDEX idx_workflow_runs_session;
+         UPDATE settings SET value = '32' WHERE key = 'schema_version';",
+    )
+    .unwrap();
+    drop(old);
+
+    let storage = Storage::open(&path).unwrap();
+
+    let indexes = "SELECT name FROM sqlite_master WHERE type = 'index'";
+    assert!(column(&storage, indexes).contains("idx_workflow_runs_session"));
+}

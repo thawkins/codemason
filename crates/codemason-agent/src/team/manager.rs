@@ -2519,6 +2519,17 @@ impl TeamManager {
                 self.team_name
             );
         }
+        // Before anything is recorded: without the rules of the job that the team
+        // works for, if any, there is no teammate. A dropped processor is refused
+        // below.
+        let rules = match self.processor.upgrade() {
+            Some(processor) => processor.job_rules(&self.lead_session_id).await?,
+            None => None,
+        };
+        let config = rules.map_or_else(
+            || Arc::new(Config::load().unwrap_or_default()),
+            |rules| rules.config,
+        );
         let resolved_agent_type =
             self.resolve_spawn_agent_type(teammate_name, agent_type, working_dir);
 
@@ -2585,6 +2596,7 @@ impl TeamManager {
             teammate_model,
             lead_model,
             working_dir,
+            &config,
         );
         self.add_team_context(
             &mut agent,
@@ -2866,21 +2878,21 @@ impl TeamManager {
         teammate_model: Option<&crate::agent::ModelRef>,
         lead_model: Option<&crate::agent::ModelRef>,
         working_dir: &Path,
+        config: &Config,
     ) -> Arc<AgentInfo> {
         // The resolved configuration, not `Config::default()`: a teammate's
         // agent profile (its model, prompt and step bounds) comes from
         // `agent.<name>` in the user's config, so a defaulted config left every
         // teammate with no model unless the caller supplied an override and the
         // spawn failed with "Agent 'general' has no model configured".
-        let config = Config::load().unwrap_or_default();
-        let mut agent = teammate_agent_info(agent_type, &config, working_dir);
+        let mut agent = teammate_agent_info(agent_type, config, working_dir);
         apply_teammate_model_override(Arc::make_mut(&mut agent), teammate_model, lead_model);
 
         // Ensure the agent has a model configured. Some custom agent names may
         // not resolve to a configured model; fall back to the built-in "general"
         // agent's model to avoid immediate startup failures in the agent loop.
         if agent.model.is_none()
-            && let Ok(default_agent) = crate::agent::resolve_agent("general", &config)
+            && let Ok(default_agent) = crate::agent::resolve_agent("general", config)
         {
             Arc::make_mut(&mut agent).model = default_agent.model.clone();
             tracing::info!(team = %self.team_name, teammate = %teammate_name, agent_type = %agent_type, "No model on agent; falling back to 'general' model");

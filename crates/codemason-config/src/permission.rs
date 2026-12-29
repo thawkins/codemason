@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 /// The action to take when a permission rule matches.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -202,6 +203,15 @@ pub struct PermissionRequest {
 /// either location.  See `REMPLAN.md` M1 / T1.2.
 pub use codemason_types::permission::PermissionDecision;
 
+/// The `bash` and `dirs` lists that hold where a [`PermissionChecker::for_config`]
+/// decides, in place of those of the process.
+pub struct OwnLists {
+    /// Command names and patterns.
+    pub bash: Arc<crate::bash_lists::BashLists>,
+    /// Path patterns.
+    pub dirs: crate::dir_lists::CompiledDirLists,
+}
+
 /// Evaluates permission rules against a requested permission and resource path.
 ///
 /// Rules are evaluated last-match-wins. Permanent grants recorded via
@@ -218,6 +228,8 @@ pub struct PermissionChecker {
     wildcard_rules: Vec<(usize, globset::GlobMatcher, PermissionAction)>,
     /// Permanent "always allow" grants recorded at runtime.
     always_grants: HashMap<Permission, Vec<globset::GlobMatcher>>,
+    /// See [`Self::own_lists`].
+    own_lists: Option<Arc<OwnLists>>,
 }
 
 impl PermissionChecker {
@@ -320,7 +332,28 @@ impl PermissionChecker {
             rules_by_permission,
             wildcard_rules,
             always_grants: HashMap::new(),
+            own_lists: None,
         }
+    }
+
+    /// A checker that goes by `config` alone: by its permission rules, and by its
+    /// `bash` and `dirs` lists in place of those the process has in force.
+    #[must_use]
+    pub fn for_config(config: &crate::Config) -> Self {
+        Self {
+            own_lists: Some(Arc::new(OwnLists {
+                bash: Arc::new(crate::bash_lists::BashLists::of(config)),
+                dirs: crate::dir_lists::CompiledDirLists::of(config),
+            })),
+            ..Self::new(config.permission.clone())
+        }
+    }
+
+    /// The lists to use in place of those of the process; `None` for a checker
+    /// from [`Self::new`].
+    #[must_use]
+    pub fn own_lists(&self) -> Option<Arc<OwnLists>> {
+        self.own_lists.clone()
     }
 
     /// Determines the [`PermissionAction`] for the given `permission` and

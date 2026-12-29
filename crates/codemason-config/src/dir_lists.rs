@@ -92,6 +92,16 @@ pub struct CompiledDirLists {
 }
 
 impl CompiledDirLists {
+    /// The lists of `config`, with the built-in denylist added.
+    #[must_use]
+    pub fn of(config: &crate::Config) -> Self {
+        let lists = merged_dir_lists_for(config);
+        Self {
+            allowlist: compile_patterns(&lists.allowlist),
+            denylist: compile_patterns(&lists.denylist),
+        }
+    }
+
     /// Check if a resource matches the allowlist.
     #[must_use]
     pub fn is_allowed(&self, resource: &str) -> bool {

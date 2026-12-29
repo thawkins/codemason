@@ -303,20 +303,28 @@ impl Storage {
     }
 
     /// The folder of the workflow run that `session` belongs to: the one whose
-    /// own session is the root above it. `None` unless a job started that run.
+    /// own session is `session` or above it. `None` unless a job started that run.
+    ///
+    /// Permission rules depend on the answer, so unlike [`Self::root_session_id`]
+    /// it has no limit of depth, beyond which a session would count as another.
     ///
     /// # Errors
     ///
-    /// Returns an error if a query fails.
+    /// Returns an error if the query fails.
     pub fn job_folder_of_session(&self, session: &str) -> Result<Option<String>> {
-        let root = self.root_session_id(session)?;
         let conn = lock_conn_read!(self)?;
+        // UNION drops repeated ids, so it also ends on a cycle. CROSS JOIN keeps
+        // the order: the few sessions first, each looked up in the index.
         let folder = conn
-            .query_row(
-                "SELECT working_dir FROM workflow_runs WHERE run_session_id = ?1 AND from_job = 1",
-                params![root],
-                |row| row.get(0),
-            )
+            .prepare_cached(
+                "WITH RECURSIVE up(id) AS ( \
+                     SELECT ?1 \
+                     UNION SELECT s.parent_id FROM up JOIN sessions s ON s.id = up.id \
+                     WHERE s.parent_id IS NOT NULL) \
+                 SELECT w.working_dir FROM up CROSS JOIN workflow_runs w \
+                 ON w.run_session_id = up.id WHERE w.from_job = 1 LIMIT 1",
+            )?
+            .query_row(params![session], |row| row.get(0))
             .optional()?;
         Ok(folder)
     }

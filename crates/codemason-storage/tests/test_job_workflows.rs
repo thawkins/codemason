@@ -672,6 +672,24 @@ fn the_folder_is_found_from_any_session_below_the_run() {
 }
 
 #[test]
+fn the_folder_is_found_however_deep_the_session_is() {
+    let storage = linked();
+    storage
+        .create_session_with("session-wf", "/project", None, SessionKind::Workflow)
+        .unwrap();
+    let mut above = "session-wf".to_string();
+    for depth in 0..100 {
+        let id = format!("s{depth}");
+        storage
+            .create_session_with(&id, "/project", Some(&above), SessionKind::Subagent)
+            .unwrap();
+        above = id;
+    }
+    let found = storage.job_folder_of_session(&above).unwrap();
+    assert_eq!(found.as_deref(), Some("/work"));
+}
+
+#[test]
 fn a_project_with_a_waiting_run_is_busy() {
     for source in [JobSource::App, JobSource::Config] {
         let storage = Storage::open_in_memory().unwrap();

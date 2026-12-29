@@ -855,7 +855,15 @@ impl StepContext {
             () = stopped(&mut self.stop) => return Ok(None),
             permit = agent_permit(manager) => permit?,
         };
-        let config = self.env.processor.load_config_cached();
+        let config = match self
+            .env
+            .processor
+            .agent_config(&self.env.run_session_id)
+            .await
+        {
+            Ok(config) => config,
+            Err(e) => return Ok(Some(not_run(is_check, format!("{e:#}")))),
+        };
         // An unknown name would run as a blank agent without its restrictions.
         if !crate::agent::agent_exists(&role.agent, &config, &self.env.working_dir) {
             let reason = format!("the agent `{}` does not exist any more", role.agent);

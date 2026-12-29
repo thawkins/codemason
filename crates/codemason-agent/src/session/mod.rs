@@ -18,6 +18,7 @@ pub mod compaction_ops;
 /// is the only caller that may execute a stage sequence.
 pub mod dispatch;
 pub mod history;
+pub mod job_rules;
 pub mod loop_capture;
 pub mod loop_state;
 pub mod loop_steps;

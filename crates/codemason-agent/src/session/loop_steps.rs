@@ -71,6 +71,9 @@ pub(crate) struct TurnClient {
     pub client: Arc<dyn crate::llm::LlmClient>,
     /// The per-turn config wrapped in `Arc` for cheap cloning into `ToolContext`.
     pub session_config: Arc<codemason_config::Config>,
+    /// The rules of the job this session works for, if any. `session_config` is
+    /// then built from theirs.
+    pub job_rules: Option<crate::session::job_rules::JobRules>,
     /// Parsed hook configs derived from `session_config.hooks`.
     pub parsed_hook_configs: Vec<crate::hooks::HookConfig>,
     /// The session's working directory.
@@ -207,6 +210,8 @@ impl SessionProcessor {
     /// client for the turn. Also loads the config once (PERF-001), wraps it in
     /// `Arc` (PERF-009), and resolves the working directory + team context.
     ///
+    /// `job_rules` are those that [`Self::job_rules`] has for the session.
+    ///
     /// On any failure this ends the turn on the event bus with
     /// [`Self::publish_turn_error`] and returns `Err`.
     pub(crate) async fn prepare_client(
@@ -214,6 +219,7 @@ impl SessionProcessor {
         session_id: &str,
         user_msg_id: &str,
         agent: &AgentInfo,
+        job_rules: Option<crate::session::job_rules::JobRules>,
         cancel_flag: &std::sync::atomic::AtomicBool,
     ) -> Result<TurnClient> {
         // PERF-001 / P-2: load the config once for the whole turn. The
@@ -237,10 +243,11 @@ impl SessionProcessor {
             )
         };
 
-        let cfg = {
+        let cfg = match &job_rules {
+            Some(rules) => Arc::clone(&rules.config),
             // MULTISESSION M6: the session's own project config, so a session
             // in another directory runs under that project's settings.
-            self.load_config_for(&working_dir)
+            None => self.load_config_for(&working_dir),
         };
 
         let model_ref = {
@@ -525,6 +532,7 @@ impl SessionProcessor {
             model_ref,
             client,
             session_config,
+            job_rules,
             parsed_hook_configs,
             working_dir,
             team_context,

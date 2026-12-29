@@ -121,3 +121,61 @@ fn test_config_load_for_keeps_projects_apart() {
         }
     });
 }
+
+#[test]
+#[serial_test::serial]
+fn load_own_is_the_user_and_the_folder_alone() {
+    let root = fixture("own");
+    let (launch, project, bare) = (root.join("launch"), root.join("project"), root.join("bare"));
+    write_project_config(&launch, r#"{ "default_agent": "launch" }"#);
+    write_project_config(&project, r#"{ "default_agent": "project" }"#);
+    std::fs::create_dir_all(&bare).unwrap();
+    let explicit = root.join("explicit.json");
+    std::fs::write(&explicit, r#"{ "default_agent": "explicit" }"#).unwrap();
+
+    with_isolated_env(&root, || {
+        let user = root.join("xdg/codemason/codemason.json");
+        std::fs::create_dir_all(user.parent().unwrap()).unwrap();
+        std::fs::write(&user, r#"{ "default_agent": "user" }"#).unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&launch).unwrap();
+        codemason_config::Config::set_config_write_target(Some(explicit.clone()));
+        let own =
+            |folder: &Path| codemason_config::Config::load_own(folder).map(|c| c.default_agent);
+        let found = [own(&project), own(&bare), own(&launch)].map(Result::unwrap);
+        // SAFETY: serialised and restored by the caller.
+        unsafe { std::env::set_var("CODEMASON_CONFIG", &explicit) };
+        let overridden = own(&project);
+        codemason_config::Config::set_config_write_target(None);
+        std::env::set_current_dir(cwd).unwrap();
+
+        assert_eq!(found, ["project", "user", "launch"]);
+        assert_eq!(overridden.unwrap(), "explicit", "as `load_for` does");
+        assert!(
+            !bare.join(".codemason").exists(),
+            "nothing is written there"
+        );
+    });
+}
+
+#[test]
+#[serial_test::serial]
+fn load_own_names_a_file_it_cannot_use() {
+    let root = fixture("own_broken");
+    with_isolated_env(&root, || {
+        write_project_config(&root, "{ not json");
+        let error = codemason_config::Config::load_own(&root).unwrap_err();
+        let file = root.join(".codemason").join("codemason.json");
+        let file = file.display().to_string();
+        assert!(format!("{error:#}").contains(&file), "{error:#}");
+
+        // Not a missing file: its deny rules would be left out in silence.
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&file).unwrap();
+            std::os::unix::fs::symlink(&file, &file).unwrap();
+            let error = codemason_config::Config::load_own(&root).unwrap_err();
+            assert!(format!("{error:#}").contains(&file), "{error:#}");
+        }
+    });
+}

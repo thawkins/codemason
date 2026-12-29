@@ -263,6 +263,12 @@ async fn dispatch_tool_leaf(
     } else {
         backend_for_call(tool_ctx).await?
     };
+    // `Bash` checks its command against lists of the process otherwise.
+    let bash_lists = tool_ctx
+        .permission_checker
+        .as_ref()
+        .and_then(|checker| checker.read().own_lists())
+        .map(|lists| Arc::clone(&lists.bash));
     // Kept for the shell-created request check below; only `Bash` needs it.
     let command = (tool.name() == "Bash")
         .then(|| tool_input["command"].as_str().map(str::to_string))
@@ -282,7 +288,8 @@ async fn dispatch_tool_leaf(
     let _permit = crate::resource::acquire_tool_permit()
         .await
         .map_err(|e| anyhow::anyhow!("tool permit acquisition failed: {e}"))?;
-    let output = backend.execute_tool(call).await;
+    let execute = backend.execute_tool(call);
+    let output = codemason_tools_core::bash::with_bash_lists(bash_lists, execute).await;
     // A pull/merge request opened with `gh pr create` / `glab mr create` is
     // bound to the session like one opened by `github_create_pr`. `Bash`
     // returns `Ok` for a nonzero exit too, so only a successful run counts.
@@ -3340,11 +3347,19 @@ impl SessionProcessor {
         let run_id = self.store_turn_user_message(session_id, &user_msg).await?;
         let turn_user_msg_id = user_msg.id.clone();
 
+        // Looked up once, so that the whole turn goes by the same rules.
+        let rules = match self.job_rules(session_id).await {
+            Ok(rules) => rules,
+            Err(e) => return self.refuse_turn(session_id, &user_msg.id, e).await,
+        };
+        let config = self.config_under(rules.as_ref());
+
         // ACP agents (spec `openhands` FR-022): when the active agent is bound to
         // an external ACP agent, relay the turn to it over JSON-RPC on stdio
         // instead of routing it to a local codemason LLM provider. A relay failure
         // fails the turn and never falls back to a local provider (FR-036).
-        if let Some(acp_agent) = self.acp_agent_for_active(agent) {
+        let acp_agent = super::acp_dispatch::acp_agent_for(&config, agent).cloned();
+        if let Some(acp_agent) = acp_agent {
             if let Err(e) = self.refuse_acp_in_confined_job(session_id, agent).await {
                 return self.refuse_turn(session_id, &user_msg.id, e).await;
             }
@@ -3358,7 +3373,7 @@ impl SessionProcessor {
         // and mirror its event stream into the local bus. The turn's tools run on
         // the remote host; a relay failure surfaces in the TUI and never re-runs
         // the turn locally (FR-031, FR-034).
-        let remote = match self.remote_backend_for_active(session_id).await {
+        let remote = match self.remote_backend_for_active(&config, session_id).await {
             Ok(remote) => remote,
             Err(e) => return self.refuse_turn(session_id, &user_msg.id, e).await,
         };
@@ -3374,7 +3389,7 @@ impl SessionProcessor {
         // unrecoverable provider-stage error - terminate an active loop with
         // status `error` and surface the reason; no retry of the stage.
         let turn = match self
-            .prepare_client(session_id, &user_msg.id, agent, &cancel_flag)
+            .prepare_client(session_id, &user_msg.id, agent, rules, &cancel_flag)
             .await
         {
             Ok(turn) => turn,
@@ -6299,6 +6314,8 @@ impl SessionProcessor {
 
     /// Resolve the security-analyzer LLM client for a turn (FR-006).
     ///
+    /// `cfg` is the config whose `security_analyzer` section applies.
+    ///
     /// Returns `None` when the analyzer is disabled (or the section is absent),
     /// so the caller skips the analyzer entirely. When enabled, resolves the
     /// effective `(provider, model)` - the `security_analyzer.model` override
@@ -6311,9 +6328,9 @@ impl SessionProcessor {
     /// availability).
     pub(crate) async fn security_analyzer_client(
         &self,
+        cfg: &codemason_config::Config,
         session_model_ref: &crate::agent::ModelRef,
     ) -> Option<(Arc<dyn crate::llm::LlmClient>, String, u64)> {
-        let cfg = self.load_config_cached();
         let section = cfg.security_analyzer.as_ref()?;
         if !section.enabled {
             return None;
@@ -7136,7 +7153,7 @@ mod tool_phase {
                     .and_then(|m| m.inbox_notify(session_id)),
                 // SEC-codemason-team-001: blueprint seed files must run through
                 // the same permission decision as ordinary tool calls.
-                permission_checker: Some(self.permission_checker.clone()),
+                permission_checker: Some(self.checker_under(turn.job_rules.as_ref())),
                 read_timestamps: self.read_timestamps.clone(),
                 canonical_cache: Arc::new(codemason_tools_core::CanonicalPathCache::new()),
                 tool_registry: turn.tool_registry.clone(),
@@ -7438,7 +7455,12 @@ mod tool_phase {
                     // call, outside the spawned task (the resolve performs async
                     // config + provider I/O). `None` when the analyzer is
                     // disabled, so the task skips it entirely.
-                    let security_analyzer = self.security_analyzer_client(&turn.model_ref).await;
+                    let security_analyzer = self
+                        .security_analyzer_client(
+                            &self.config_under(turn.job_rules.as_ref()),
+                            &turn.model_ref,
+                        )
+                        .await;
                     // T-009 (FR-008/FR-009/FR-021/FR-022): the loop
                     // restriction guard runs inside the pipeline, before hooks
                     // and the permission checker, so a restricted loop
@@ -7533,7 +7555,7 @@ mod tool_phase {
                     // capture above, and the turn's borrows, cloned once here.
                     let dispatch_ctx = ToolDispatchContext {
                         session_id: session_id.to_string(),
-                        permission_checker: self.permission_checker.clone(),
+                        permission_checker: self.checker_under(turn.job_rules.as_ref()),
                         event_bus: self.event_bus.clone(),
                         tool_ctx: tool_ctx.clone(),
                         loop_spec: loop_spec.clone(),

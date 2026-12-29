@@ -169,6 +169,7 @@ pub struct WorkflowService {
     processor: Arc<SessionProcessor>,
     working_dir: PathBuf,
     timing: Timing,
+    job_runs_of_any_folder: bool,
 }
 
 impl WorkflowService {
@@ -180,7 +181,17 @@ impl WorkflowService {
             processor,
             working_dir,
             timing: Timing::default(),
+            job_runs_of_any_folder: false,
         }
+    }
+
+    /// Also continue the runs that jobs started in other folders. They go by the
+    /// rules of their own folder wherever they are advanced; see
+    /// [`crate::session::job_rules`].
+    #[must_use]
+    pub fn with_job_runs_of_any_folder(mut self) -> Self {
+        self.job_runs_of_any_folder = true;
+        self
     }
 
     /// Replace the heartbeat times, so that a test need not wait for them.
@@ -325,6 +336,60 @@ impl WorkflowService {
         starter: Option<&str>,
         prompts: PromptMode,
     ) -> Result<RunHandle, WorkflowError> {
+        let started = self.create(loaded, inputs, starter, |storage, run, owner| {
+            storage.insert_workflow_run(run, owner, now_ms())?;
+            Ok(true)
+        });
+        let (claim, progress) = started.await?.context("the new run was not stored")?;
+        Ok(self.launch(claim, progress, prompts))
+    }
+
+    /// Start the run that `job_run`, a recorded run of a job, is to do. It works
+    /// in the folder of this service, under the rules of that folder alone, and
+    /// never asks for permission.
+    ///
+    /// # Arguments
+    ///
+    /// * `loaded` - the workflow, checked against the config of the folder
+    ///   ([`codemason_config::Config::load_own`]) and not with [`Self::load`],
+    ///   which takes that of the process.
+    /// * `inputs` - the values given for its inputs.
+    /// * `job_run` - the run of the job, which has no workflow run yet.
+    /// * `job_owner` - who owns `job_run`.
+    ///
+    /// # Returns
+    ///
+    /// `None`, with nothing started, when `job_run` has ended or belongs to
+    /// another owner by now.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start`].
+    pub async fn start_for_job(
+        &self,
+        loaded: &LoadedWorkflow,
+        inputs: BTreeMap<String, String>,
+        job_run: &str,
+        job_owner: &str,
+    ) -> Result<Option<RunHandle>, WorkflowError> {
+        let (job_run, job_owner) = (job_run.to_string(), job_owner.to_string());
+        let started = self.create(loaded, inputs, None, move |storage, run, owner| {
+            storage.insert_job_workflow_run(run, owner, &job_run, &job_owner, now_ms())
+        });
+        let started = started.await?;
+        Ok(started.map(|(claim, progress)| self.launch(claim, progress, PromptMode::Never)))
+    }
+
+    /// Create a run, owned by this process, and its session. `insert` stores the
+    /// run for the given owner; when it returns `false` or fails, the session is
+    /// removed again.
+    async fn create(
+        &self,
+        loaded: &LoadedWorkflow,
+        inputs: BTreeMap<String, String>,
+        starter: Option<&str>,
+        insert: impl FnOnce(&Storage, &NewWorkflowRun, &str) -> anyhow::Result<bool> + Send + 'static,
+    ) -> Result<Option<(Claim, Progress)>, WorkflowError> {
         let inputs = resolve_inputs(&loaded.workflow, inputs)?;
         let inputs_json = serde_json::to_string(&inputs).context("cannot store the inputs")?;
         let sessions = Arc::clone(&self.processor.session_manager);
@@ -352,19 +417,29 @@ impl WorkflowService {
                     run_session_id: session.id,
                     starter_session_id: starter,
                 };
-                storage.insert_workflow_run(&run, &owner, now_ms())?;
-                storage
-                    .workflow_run(&run.id)?
-                    .context("the new run was not stored")
+                let inserted = insert(storage, &run, &owner);
+                if !matches!(inserted, Ok(true))
+                    && let Err(e) = sessions.delete_session(&run.run_session_id)
+                {
+                    tracing::warn!(error = %e, "the session of a refused run was not removed");
+                }
+                if !inserted? {
+                    return Ok(None);
+                }
+                let row = storage.workflow_run(&run.id)?;
+                row.context("the new run was not stored").map(Some)
             })
             .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
         let progress = Progress::new(Arc::clone(&loaded.workflow), inputs);
         let claim = Claim {
             row,
             token,
             last_order: 0,
         };
-        Ok(self.launch(claim, progress, prompts))
+        Ok(Some((claim, progress)))
     }
 
     /// Approve or reject a waiting approval and, when nobody advances the run,
@@ -745,9 +820,15 @@ impl WorkflowService {
         }))
     }
 
-    /// Advance the run of `claim`.
+    /// Advance the run of `claim`. One that a job started never asks, whatever
+    /// `prompts` says: nobody looks at its sessions.
     fn launch(&self, claim: Claim, progress: Progress, prompts: PromptMode) -> RunHandle {
         let row = &claim.row;
+        let prompts = if row.from_job {
+            PromptMode::Never
+        } else {
+            prompts
+        };
         let env = StepEnv {
             processor: Arc::clone(&self.processor),
             working_dir: PathBuf::from(&row.working_dir),
@@ -767,8 +848,8 @@ impl WorkflowService {
         is_live(row.owner.as_deref(), row.heartbeat_ms, self.stale_before())
     }
 
-    /// Whether `folder`, as stored with a run, is the folder of this service:
-    /// only then can the run be continued here.
+    /// Whether `folder`, as stored with a run, is the folder of this service. See
+    /// [`Self::may_continue`] for whether the run can be continued here.
     #[must_use]
     pub fn owns_folder(&self, folder: &str) -> bool {
         // Canonical paths, so that links and a Windows `\\?\` prefix do not
@@ -780,12 +861,20 @@ impl WorkflowService {
         canonical(std::path::Path::new(folder)) == canonical(&self.working_dir)
     }
 
+    /// Whether this service can continue `run`: when it belongs to its folder, or
+    /// a job started it and [`Self::with_job_runs_of_any_folder`] was asked for.
+    #[must_use]
+    pub fn may_continue(&self, run: &WorkflowRunRow) -> bool {
+        (self.job_runs_of_any_folder && run.from_job) || self.owns_folder(&run.working_dir)
+    }
+
     /// Refuse a request that would continue `row` from another folder. The
     /// steps of a run take the config, the permission rules and the agents of
     /// the folder of the process that advances them, so a run advanced from a
-    /// folder other than its own would run under another project's rules.
+    /// folder other than its own would run under another project's rules. Only
+    /// the run of a job has rules of its own.
     fn ensure_own_folder(&self, row: &WorkflowRunRow) -> Result<(), WorkflowError> {
-        if self.owns_folder(&row.working_dir) {
+        if self.may_continue(row) {
             return Ok(());
         }
         Err(WorkflowError::Refused(format!(

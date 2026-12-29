@@ -1038,6 +1038,8 @@ mod test_workflow_runner;
 #[path = "test_workflow_steps.rs"]
 mod test_workflow_steps;
 
+#[path = "test_job_rules.rs"]
+mod test_job_rules;
 #[path = "test_kubernetes_api.rs"]
 mod test_kubernetes_api;
 #[path = "test_kubernetes_backend.rs"]
