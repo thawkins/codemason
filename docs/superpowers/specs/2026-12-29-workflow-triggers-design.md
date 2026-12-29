@@ -1,6 +1,6 @@
 # Workflow triggers (visual workflows, phase 4, first part)
 
-Status: draft, waiting for approval. Scope from "Triggers" in section 6.4 of
+Status: checked by a reviewer 2026-12-29, waiting for approval. Scope from "Triggers" in section 6.4 of
 [VISUALWORKFLOW.md](../../plans/VISUALWORKFLOW.md), widened by the owner on 2026-12-29 to
 jobs created in the app.
 
@@ -65,6 +65,7 @@ say why. Other jobs in the file are not affected.
    accept  asks you
  Nobody is there to answer: a command that your permission
  rules do not allow fails. Agents can change files without asking.
+ (with YOLO on:) YOLO is on: these rules are not checked.
  Schedule    (o) Repeat   ( ) Once   ...
                                  [Back]  [Create job]
 ```
@@ -85,11 +86,16 @@ say why. Other jobs in the file are not affected.
 
 1. The run stops at the approval and takes no memory. It survives closing the app.
 2. The app says so: its `approval waiting` marks, plus a notice that names the job, the
-   step and the folder. It does this also for a run that another process started.
+   step and the folder. It does this also for a run that another process started. Every
+   open app shows the notice once for each approval, and once more after a restart, whether
+   or not a notification was sent. `Show run` in it opens the run.
 3. A job with notification targets sends one: the job, the workflow, the step, the short
    id of the run and the command that answers it. The approval text is **not** sent,
    because it can hold the output of steps.
-4. A person answers in the app or at a real terminal, in the folder of the run, as today.
+4. A person answers in the app, whichever project is open, or at a real terminal in the
+   folder of the run. The app refuses this today for a run of another folder, because the
+   run would go on under the rules of the open project. Rule 5 removes that reason for a
+   run of a job; other runs keep the refusal.
 5. At the end the usual notification is sent, whichever process finished the run.
 
 ## Rules
@@ -107,27 +113,38 @@ say why. Other jobs in the file are not affected.
 
    Jobs that run an agent keep their rules, so their webhook starts always run.
 3. **An interrupted run does not hold anything back.** When the process running it stops,
-   the job's run ends as `error`, and its reason names the `resume` command. A run that
-   someone resumes later goes on as a workflow run only.
-4. **Commands never ask.** An unattended run uses `PromptMode::Never`. A person who approves
-   in the app is present, so from there on the app may ask, as for any workflow.
-5. **The rules of the job's folder apply.** Today the steps of a workflow take the config
-   and the permission rules of the folder the process was started in. For a job they must
-   be those of its own `directory`, also when the engine was started somewhere else. This
-   covers the deny rules, the allow rules, the agents and the hooks.
+   the job's run ends as `error`, and its reason names the `resume` command. Closing it takes
+   the workflow run from its owner in the same transaction, so a runner that wakes later,
+   for example after the computer slept, finds it lost and stops. If a person resumes the
+   run, it is unfinished again and holds back the next start until it ends.
+4. **Commands never ask.** A run that a job started uses `PromptMode::Never` to its end, also
+   after an approval or a resume in the app. It has no session where a question would be
+   seen. The workflow run therefore records that a job started it.
+5. **The rules of the job's folder apply.** Today the agents of a workflow already take the
+   config of their folder, but its commands and the lookup of agents take that of the folder
+   the process was started in, and the allow and deny rules of all steps come from one
+   checker built from it. A run of a job gets a checker of its own, for commands and agent
+   steps: the user's rules plus those of the job's folder. For a folder without a config of
+   its own these are the user's rules alone, not those of the launch folder. An "Always"
+   answer given in the app does not count, and neither do the rules of a `--config` file.
+   Jobs that run an agent and workflows started by hand are not changed here.
 6. **Backend.** The run uses the backend its folder sets, as `/workflow run` does. The label
    recorded with the run is that one. A job cannot choose another.
-7. **A webhook payload is data.** An input value may contain `{{payload}}`. It is replaced
+7. **YOLO and `--yes` count**, as for everything else the process runs. With either on, the
+   general rules are not checked, deny rules included. The form says so while YOLO is on.
+8. **A webhook payload is data.** An input value may contain `{{payload}}`. It is replaced
    once, by the body inside a tag that says it is data and not instructions, cut at 32 KB
    with a note. Text in the body cannot close that tag and is never expanded. It cannot
    reach a command, because commands take no templates. An empty body inserts nothing. In a
    job of the app `{{payload}}` is ordinary text.
-8. **The file as it is at the start counts.** Each run reads the workflow when it starts and
+9. **The file as it is at the start counts.** Each run reads the workflow when it starts and
    keeps that copy. A workflow that is missing, has errors or does not fit the inputs ends
    the run as `error` with the reason, and the job stays.
-9. **An agent cannot make or resume such a job.** `scheduled_add` has no workflow option and
+10. **An agent cannot make or resume such a job.** `scheduled_add` has no workflow option and
    `scheduled_enable` refuses a workflow job: starting one is the consent for its agents to
    change files. An agent may still list, pause and remove it.
+11. **A project with an unfinished run cannot be deleted**, also while the run only waits for
+   an approval. The refusal names the job. A person answers or cancels the run first.
 
 ## How it works
 
@@ -152,13 +169,21 @@ say why. Other jobs in the file are not affected.
   a shell is noticed at the next tick, within 30 seconds by default.
 - **Once only.** Closing a run, and marking an approval as announced, is one conditional
   write. The process whose write changed the row sends the notification. The mark names the
-  step and the attempt, so a repeated question is announced again.
+  step and the attempt, so a repeated question is announced again. The mark is only for the
+  notification targets; each app remembers by itself which notices it has shown.
 - **A process without the job.** Its config may lack the job, so it cannot send the
-  notification. It leaves the announcement to others, and closes a run only when that ended
+  notification. It leaves the mark to others, and closes a run only when that ended
   more than 5 minutes ago.
 - **Liveness.** The rule that closes silent runs skips one with a link; its workflow run has
-  a heartbeat of its own. What holds a start back is read in the same transaction that
-  records the start.
+  a heartbeat of its own. What holds a start back is read through the link, also of a job
+  run that is closed, in the same transaction that records the start.
+- **Between an answer and the next step** a run looks interrupted for a moment, since nothing
+  waits and nobody runs it. It counts as interrupted only 60 seconds after the last answer.
+- **Older versions running at the same time** cannot be made safe: an old process closes a
+  waiting job run as `error`, and runs a workflow job of the config file as an agent with an
+  empty prompt. The changelog says to restart every running codemason after the update. The
+  workflow run and its approval survive, and because of the rule above they still hold back
+  the next start.
 - **Lists** read the state through the link, so they are right before the next tick.
 - **History limit.** Pruning never removes an open run, as today.
 
@@ -173,8 +198,13 @@ Each is shown to fail without its code.
 - A wait that outlives its process, is approved by another one, and is announced once with
   two engines ticking; a second approval in the same run is announced too.
 - A process that stops during a step: `error`, and the next start runs.
-- A job in folder B run by an engine started in folder A: B's deny rule holds, and A's allow
-  rule does not count.
+- A job in folder B run by an engine started in folder A, for a command and for an agent
+  step: B's deny rule holds, and A's allow rule and an "Always" answer do not count. The same
+  for a B without a config. An approval given while A is open changes none of this.
+- YOLO on: the command runs, and the form shows the line.
+- A runner that wakes after its run was closed stops. A resumed run holds back the next start.
+- A tick between an answer and the next step closes nothing.
+- A project with a waiting run is not deleted.
 - A command without a rule fails at once and asks nobody.
 - `workflow` with `agent`, with a prompt and with `backend`; a missing workflow; a missing
   input; a workflow changed between two runs.
