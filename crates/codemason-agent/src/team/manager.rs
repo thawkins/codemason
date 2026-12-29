@@ -1160,13 +1160,16 @@ impl TeamManager {
         processor: Arc<SessionProcessor>,
         event_bus: Arc<EventBus>,
     ) -> Self {
+        let lead_sid: String = lead_session_id.into();
+        let previous = Self::previous_lead(&team_dir, &lead_sid);
         Self::build(
             team_name.into(),
-            lead_session_id.into(),
+            lead_sid,
             team_dir,
             processor,
             event_bus,
             AdoptTeam::Refuse,
+            previous,
         )
     }
 
@@ -1194,42 +1197,36 @@ impl TeamManager {
         // FR-023: check before any construction so a refused call leaves the
         // team's files exactly as it found them (no `tasks.json` write, no
         // `config.json` write).
-        Self::refuse_foreign_lead(&name, &team_dir, &lead_sid, adopt)?;
+        let previous = Self::previous_lead(&team_dir, &lead_sid);
+        if let (Some(previous), AdoptTeam::Refuse) = (&previous, adopt) {
+            return Err(Self::refusal(&name, previous, &lead_sid));
+        }
         Ok(Self::build(
-            name, lead_sid, team_dir, processor, event_bus, adopt,
+            name, lead_sid, team_dir, processor, event_bus, adopt, previous,
         ))
     }
 
-    /// FR-023: the refusal check, shared by every constructor.
+    /// The session that leads the team in `team_dir`, unless that is `lead_sid` or
+    /// there is no team.
     ///
-    /// Returns `Ok(Some(previous_lead_session_id))` when the team is owned by a
-    /// different session **and** `adopt` allows the takeover, `Ok(None)` when
-    /// the team is the caller's own or absent (nothing to adopt), and an error
-    /// naming the owning session when the team is foreign and `adopt` does not.
-    fn refuse_foreign_lead(
-        team_name: &str,
-        team_dir: &Path,
-        lead_sid: &str,
-        adopt: AdoptTeam,
-    ) -> Result<Option<String>> {
-        let Ok(store) = TeamStore::load(team_dir) else {
-            return Ok(None);
-        };
-        let previous = store.config.lead_session_id.clone();
-        if previous == lead_sid {
-            return Ok(None);
-        }
-        match adopt {
-            AdoptTeam::Adopt => Ok(Some(previous)),
-            AdoptTeam::Refuse => Err(anyhow!(
-                "team '{team_name}' is owned by lead session '{previous}'; this session \
-                 ('{lead_sid}') may not take it over without explicit adoption (pass \
-                 adopt: true)"
-            )),
-        }
+    /// A constructor asks once and decides by the answer: the lead can change
+    /// between two reads.
+    fn previous_lead(team_dir: &Path, lead_sid: &str) -> Option<String> {
+        let store = TeamStore::load(team_dir).ok()?;
+        Some(store.config.lead_session_id).filter(|previous| previous != lead_sid)
     }
 
-    /// The shared body of [`Self::new`] and [`Self::try_new`].
+    /// FR-023: why the session `lead_sid` does not get the team of `previous`.
+    fn refusal(team_name: &str, previous: &str, lead_sid: &str) -> anyhow::Error {
+        anyhow!(
+            "team '{team_name}' is owned by lead session '{previous}'; this session \
+             ('{lead_sid}') may not take it over without explicit adoption (pass \
+             adopt: true)"
+        )
+    }
+
+    /// The shared body of [`Self::new`] and [`Self::try_new`], where `previous` is
+    /// what [`Self::previous_lead`] said.
     fn build(
         name: String,
         lead_sid: String,
@@ -1237,12 +1234,13 @@ impl TeamManager {
         processor: Arc<SessionProcessor>,
         event_bus: Arc<EventBus>,
         adopt: AdoptTeam,
+        previous: Option<String>,
     ) -> Self {
         // FR-023/FR-024: a foreign team is adopted only on explicit consent, and
         // the takeover resets every orphaned task - not just the old lead's.
         let mut stored_lead = lead_sid.clone();
-        match Self::refuse_foreign_lead(&name, &team_dir, &lead_sid, adopt) {
-            Ok(Some(previous_lead)) => {
+        match (previous, adopt) {
+            (Some(previous_lead), AdoptTeam::Adopt) => {
                 tracing::info!(
                     team = %name,
                     old_lead = %previous_lead,
@@ -1274,16 +1272,15 @@ impl TeamManager {
                         "failed to persist lead-session hand-off");
                 }
             }
-            Ok(None) => {}
-            Err(e) => {
+            (None, _) => {}
+            (Some(previous_lead), AdoptTeam::Refuse) => {
                 // Only reachable through `Self::new`, which cannot return the
                 // error: log it so the refusal is visible and leave the team
                 // untouched. `Self::try_new` is the reporting constructor.
+                let e = Self::refusal(&name, &previous_lead, &lead_sid);
                 tracing::warn!(team = %name, error = %e,
                     "refusing to open a team owned by another lead session");
-                if let Ok(store) = TeamStore::load(&team_dir) {
-                    stored_lead = store.config.lead_session_id;
-                }
+                stored_lead = previous_lead;
             }
         }
 

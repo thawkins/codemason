@@ -18,6 +18,8 @@ use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::SessionManager;
 use codemason_agent::storage::Storage;
 use codemason_agent::task::{AgentManager, TaskStatus};
+#[cfg(unix)]
+use codemason_agent::team::manager::AdoptTeam;
 use codemason_agent::team::{
     Mailbox, MailboxMessage, MemberStatus, MessageType, TeamManager, TeamMember, TeamStore,
 };
@@ -982,6 +984,45 @@ fn a_team_that_is_created_again_has_a_runtime_of_its_own() {
         let session = sessions.get_session(session).unwrap().unwrap();
         assert_eq!(session.parent_id.as_deref(), Some(lead.as_str()));
     });
+}
+
+/// The team gets another lead right after a manager looked whose it is. The manager
+/// was not refused, so it is that of the old lead, not of a team it never had.
+#[cfg(unix)]
+#[test]
+fn the_lead_of_a_team_is_read_once() {
+    let _user = User::new(&json!({}));
+    let w = process(&json!({}), Vec::new());
+    let folder = job_folder(&json!({}));
+    let team = TeamStore::create("review", "old", folder.path(), true).unwrap();
+    let config = team.dir.join("config.json");
+    let of_old = std::fs::read_to_string(&config).unwrap();
+    let next = team.dir.join("next.json");
+    std::fs::write(&next, of_old.replace("\"old\"", "\"new\"")).unwrap();
+    // The first reader gets the config from a pipe. By then another file is there.
+    std::fs::remove_file(&config).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&config).status();
+    assert!(made.unwrap().success());
+    let path = config.clone();
+    let writer = std::thread::spawn(move || {
+        let mut pipe = std::fs::File::create(&path).unwrap();
+        std::fs::rename(&next, &path).unwrap();
+        std::io::Write::write_all(&mut pipe, of_old.as_bytes()).unwrap();
+    });
+
+    let manager = TeamManager::try_new(
+        "review",
+        "old",
+        team.dir.clone(),
+        Arc::clone(&w.processor),
+        Arc::clone(&w.processor.event_bus),
+        AdoptTeam::Refuse,
+    );
+    writer.join().unwrap();
+    let manager = manager.expect("the team was its own");
+    let now = TeamStore::load(&team.dir).unwrap();
+    assert_eq!(now.config.lead_session_id, "new");
+    assert!(!manager.team_is_live(), "it is the team of another lead");
 }
 
 #[test]
