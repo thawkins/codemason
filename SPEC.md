@@ -8869,7 +8869,7 @@ is written.
 **Payload.** `{{payload}}` in an input value of a config job is replaced once by the body
 of the webhook, wrapped in `<webhook-payload>` with a line that says it is data, not
 instructions, and cut at 32 KB with a note. A closing tag in the body is changed so that it
-does not close the wrapping, and templates in it stay text. An empty body, a schedule and a
+does not close the wrapping, also one with characters in it that are drawn as nothing, and templates in it stay text. An empty body, a schedule and a
 manual start insert nothing. Commands take no templates (19H.2), so a payload cannot reach
 one. In a job of the app `{{payload}}` is ordinary text.
 

@@ -235,7 +235,8 @@ fn cut_to_size(text: &str) -> (&str, bool) {
 }
 
 /// Rewrite every closing `tag`, in any letter case or spacing, as `<\/tag>` so
-/// text cannot end early the tag that marks it as data.
+/// text cannot end early the tag that marks it as data. Characters in it that are
+/// drawn as nothing do not hide it: a model can still read it as that tag.
 ///
 /// # Arguments
 ///
@@ -253,7 +254,7 @@ pub fn neutralise_closing_tags(text: &str, tag: &str) -> String {
         if let Some(after) = after_closing_tag_name(inside, tag) {
             out.push_str("<\\/");
             out.push_str(tag);
-            let trimmed = after.trim_start();
+            let trimmed = after_gap(after);
             rest = if trimmed.starts_with('>') {
                 trimmed
             } else {
@@ -268,8 +269,8 @@ pub fn neutralise_closing_tags(text: &str, tag: &str) -> String {
     out
 }
 
-/// Rewrite the `<` of every opening `tag`, in any letter case or spacing, as
-/// `\u003c`, so that text cannot pass for what the tag marks. In a JSON string that
+/// Rewrite the `<` of every opening `tag`, in any letter case or spacing and with
+/// characters in it that are drawn as nothing, as `\u003c`, so that text cannot pass for what the tag marks. In a JSON string that
 /// is the same character, so JSON text keeps its meaning.
 ///
 /// # Arguments
@@ -285,7 +286,7 @@ pub fn neutralise_opening_tags(text: &str, tag: &str) -> String {
     let mut rest = text;
     while let Some((before, inside)) = rest.split_once('<') {
         out.push_str(before);
-        let is_tag = after_name(inside.trim_start(), tag).is_some();
+        let is_tag = after_name(after_gap(inside), tag).is_some();
         out.push_str(if is_tag { "\\u003c" } else { "<" });
         rest = inside;
     }
@@ -295,13 +296,63 @@ pub fn neutralise_opening_tags(text: &str, tag: &str) -> String {
 
 /// If `inside`, the text after a `<`, reads `/tag`, return what follows it.
 fn after_closing_tag_name<'a>(inside: &'a str, tag: &str) -> Option<&'a str> {
-    after_name(inside.trim_start().strip_prefix('/')?.trim_start(), tag)
+    after_name(after_gap(after_gap(inside).strip_prefix('/')?), tag)
 }
 
-/// If `text` begins with `tag` in any letter case, return what follows it.
+/// If `text` begins with `tag` in any letter case, return what follows it. Unseen
+/// characters in the name are skipped.
 fn after_name<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
-    let (head, after) = text.split_at_checked(tag.len())?;
-    head.eq_ignore_ascii_case(tag).then_some(after)
+    let mut rest = text;
+    for expected in tag.chars() {
+        let mut chars = rest.trim_start_matches(is_unseen).chars();
+        if !chars.next()?.eq_ignore_ascii_case(&expected) {
+            return None;
+        }
+        rest = chars.as_str();
+    }
+    Some(rest)
+}
+
+/// `text` without the white space and the unseen characters that it begins with.
+fn after_gap(text: &str) -> &str {
+    text.trim_start_matches(|c: char| c.is_whitespace() || is_unseen(c))
+}
+
+/// Whether `c` leaves no trace in a tag that a model or a person reads.
+fn is_unseen(c: char) -> bool {
+    is_invisible(c) || (c.is_control() && !c.is_whitespace())
+}
+
+/// Whether `c` is usually drawn as nothing: what egui does not draw
+/// (`invisible_char` in epaint), what Unicode calls `Default_Ignorable_Code_Point`,
+/// the separators and controls that have no picture, and the blank of Braille.
+///
+/// # Arguments
+///
+/// * `c` - a character of untrusted text.
+#[must_use]
+pub const fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\r' | '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
 }
 
 /// Complete the `given` inputs of a run of `workflow`.

@@ -569,6 +569,17 @@ async fn a_missing_workflow_a_broken_one_and_a_missing_input_end_as_error() {
     assert_eq!(world.script.requests(), Vec::<String>::new());
 }
 
+/// The command of a check is one too.
+#[tokio::test]
+async fn a_payload_reaches_no_command_of_a_check() {
+    let world = World::new();
+    let mut injects = about_an_issue();
+    injects["steps"]["it"] = json!({ "type": "check", "run": "echo {{inputs.issue}}" });
+    world.save(&injects);
+    let job = world.hook("triage", &[("issue", "{{payload}}")]);
+    assert_fails(&world, job, "not allowed in run").await;
+}
+
 #[tokio::test]
 async fn an_agent_of_the_process_is_not_one_of_the_folder() {
     let world = World::new();

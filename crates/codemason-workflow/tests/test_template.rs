@@ -75,6 +75,46 @@ fn opening_tags_are_neutralised_and_json_keeps_its_meaning() {
     assert_eq!(read, json);
 }
 
+/// A model can read a tag that has characters in it that nobody sees.
+#[test]
+fn unseen_characters_do_not_hide_a_tag() {
+    let unseen = [
+        '\u{200b}',  // zero-width space
+        '\u{200d}',  // zero-width joiner
+        '\u{ad}',    // soft hyphen
+        '\u{202e}',  // right-to-left override
+        '\u{2060}',  // word joiner
+        '\u{feff}',  // byte order mark
+        '\u{fe0f}',  // variation selector
+        '\u{e0061}', // tag character
+        '\0',
+        '\u{1b}',
+    ];
+    let safe = format!("{OPEN}a<\\/step-output>b{CLOSE}");
+    for c in unseen {
+        for tag in [
+            format!("<{c}/step-output>"),
+            format!("< {c} /step-output>"),
+            format!("</{c}step-output>"),
+            format!("</ {c}{c}step-output>"),
+            format!("</s{c}tep-output>"),
+            format!("</step{c}-{c}{c}OUTPUT>"),
+            format!("</step-outpu{c}t>"),
+            format!("</step-output{c}>"),
+            format!("</step-output {c} >"),
+        ] {
+            assert_eq!(render_build(&format!("a{tag}b")), safe, "{tag:?}");
+        }
+        for tag in [format!("<{c}note>"), format!("<n{c}ot{c}e>")] {
+            let out = neutralise_opening_tags(&tag, "note");
+            assert_eq!(out, tag.replace('<', "\\u003c"), "{tag:?}");
+        }
+        // Text that is no such tag keeps what is in it.
+        let other = format!("<{c}/ste{c}p> <{c}b> {c}<");
+        assert_eq!(render_build(&other), format!("{OPEN}{other}{CLOSE}"));
+    }
+}
+
 #[test]
 fn inserted_text_is_never_expanded() {
     let out = render(
