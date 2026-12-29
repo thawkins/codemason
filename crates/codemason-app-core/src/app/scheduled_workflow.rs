@@ -174,7 +174,8 @@ struct Checked {
     workflow: String,
     inputs: BTreeMap<String, String>,
     schedule: String,
-    loaded: Background<Result<LoadedWorkflow, WorkflowError>>,
+    /// Whether the file is the user's own one, and what it holds.
+    loaded: Background<(bool, Result<LoadedWorkflow, WorkflowError>)>,
 }
 
 impl WorkflowJobCheck {
@@ -270,7 +271,12 @@ impl App {
             workflow: workflow.to_string(),
             inputs,
             schedule: schedule.to_string(),
-            loaded: Background::start(before, move || load_job_workflow(&name, &folder)),
+            loaded: Background::start(before, move || {
+                (
+                    is_of_user(&name, &folder),
+                    load_job_workflow(&name, &folder),
+                )
+            }),
         }))
     }
 
@@ -302,13 +308,18 @@ impl App {
     fn add_checked(&mut self, check: &Checked) -> Result<String, WorkflowJobRefusal> {
         let name = &check.workflow;
         let refused = WorkflowJobRefusal::Workflow;
-        let Some(loaded) = check.loaded.result.get() else {
+        let Some((of_user, loaded)) = check.loaded.result.get() else {
             return Err(refused(format!(
                 "The workflow `{name}` could not be checked. Try again."
             )));
         };
-        let is_as_shown = self.show_as_read(name, loaded);
+        let is_as_shown = self.show_as_read(name, *of_user, loaded);
         let loaded = loaded.as_ref().map_err(|e| refused(problem(e)))?;
+        let Some(is_as_shown) = is_as_shown else {
+            return Err(refused(format!(
+                "What the workflow `{name}` runs was not shown yet, so no job was made."
+            )));
+        };
         if !is_as_shown {
             return Err(refused(format!(
                 "The workflow `{name}` has changed. Look at what it runs now, then create the job \
@@ -332,22 +343,24 @@ impl App {
     /// Puts what was just `loaded` of the workflow `name` in its place among the
     /// choices.
     ///
-    /// Returns whether that is what they had.
-    fn show_as_read(&mut self, name: &str, loaded: &Result<LoadedWorkflow, WorkflowError>) -> bool {
-        let Some(choices) = self.workflow_choices() else {
-            return false;
-        };
+    /// Returns whether that is what they had, or `None` when there are no choices.
+    fn show_as_read(
+        &mut self,
+        name: &str,
+        of_user: bool,
+        loaded: &Result<LoadedWorkflow, WorkflowError>,
+    ) -> Option<bool> {
+        let choices = self.workflow_choices()?;
         let at = choices.iter().position(|choice| choice.name == name);
-        let of_user = at.is_some_and(|at| choices[at].of_user);
         let now = choice(name.to_string(), of_user, loaded);
         let mut choices = choices.to_vec();
         match at.and_then(|at| choices.get_mut(at)) {
-            Some(shown) if *shown == now => return true,
+            Some(shown) if *shown == now => return Some(true),
             Some(shown) => *shown = now,
             None => choices.push(now),
         }
         self.workflow_choices.read = Background::done(OnceLock::from(choices));
-        false
+        Some(false)
     }
 
     /// Stores a new job of the open project that runs `loaded`, whose inputs were
@@ -401,6 +414,17 @@ fn choices_in(folder: &Path) -> Vec<WorkflowChoice> {
     choices.extend(unreadable.iter().map(|line| unreadable_choice(line)));
     choices.sort_by(|a, b| a.name.cmp(&b.name));
     choices
+}
+
+/// Whether the workflow `name`, as `folder` sees it, is the user's own and not one of
+/// the project.
+fn is_of_user(name: &str, folder: &Path) -> bool {
+    let (found, unreadable) = list_workflows(folder);
+    if let Some(info) = found.iter().find(|info| info.name == name) {
+        return info.scope == Scope::User;
+    }
+    let mut unreadable = unreadable.iter().map(|line| unreadable_choice(line));
+    unreadable.any(|choice| choice.name == name && choice.of_user)
 }
 
 fn choice(

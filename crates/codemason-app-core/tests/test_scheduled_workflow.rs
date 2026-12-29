@@ -511,6 +511,43 @@ async fn a_changed_workflow_is_shown_before_it_is_stored() {
     );
 }
 
+/// A file of the project now hides the user's own workflow of that name.
+#[tokio::test]
+async fn a_file_that_hides_the_own_workflow_is_a_change() {
+    let mut fixture = Fixture::new();
+    let user = fixture.temp.path().join(".config/codemason/workflows");
+    std::fs::create_dir_all(&user).expect("folder");
+    let same = command("mine", "git gc");
+    std::fs::write(user.join("mine.json"), same.to_string()).expect("write");
+    fixture.app.read_workflow_choices();
+    let read = choices(&fixture.app).await;
+    assert!(choice(&read, "mine").of_user);
+
+    fixture.save(&same);
+    let app = &mut fixture.app;
+    let none = BTreeMap::new;
+    let refused = create_once(app, "a", "mine", none(), "every 1h").await;
+    let refused = refused.expect_err("refused").to_string();
+    assert!(refused.contains("has changed"), "{refused}");
+    let shown = app.workflow_choices().expect("still read").to_vec();
+    assert!(!choice(&shown, "mine").of_user);
+    let made = create_once(app, "a", "mine", none(), "every 1h").await;
+    made.expect("it is what was shown");
+}
+
+/// Nothing was shown, so the refusal does not speak of a change.
+#[tokio::test]
+async fn a_workflow_that_was_not_shown_is_not_stored() {
+    let mut fixture = Fixture::new();
+    fixture.save(&command("tidy", "git gc"));
+    let app = &mut fixture.app;
+    let refused = create_once(app, "a", "tidy", BTreeMap::new(), "every 1h").await;
+    let refused = refused.expect_err("refused").to_string();
+    assert!(!refused.contains("changed"), "{refused}");
+    assert!(refused.contains("`tidy` runs was not shown"), "{refused}");
+    assert_eq!(jobs(app), []);
+}
+
 /// The job would be made for a folder that the person does not look at any more.
 #[tokio::test]
 async fn a_check_for_another_project_makes_no_job() {

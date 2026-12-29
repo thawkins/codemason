@@ -84,13 +84,14 @@ use egui::{Align, Id, Response, RichText};
 
 use crate::dialogs::job_notice::{SHOW_RUN, is_key_held};
 use crate::dialogs::research_create::scrolled;
+use crate::dialogs::research_review::GRACE_SECS;
 use crate::dialogs::scheduled_workflow::{self, WorkflowForm};
 use crate::dialogs::{Headline, material_modal_closable, material_modal_framed};
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
 use crate::material::card::{CardKind, card_frame};
 use crate::material::checkbox::checkbox_row;
-use crate::material::dialog::{dialog_actions, dialog_body, dialog_error};
+use crate::material::dialog::{dialog_actions, dialog_body, dialog_error, dialog_error_bounded};
 use crate::material::radio::radio_group;
 use crate::material::select::{select, select_sized};
 use crate::material::table::{
@@ -297,9 +298,14 @@ const SHOW_RUN_COLUMN: usize = 3;
 /// outcome.
 const WORKFLOW_HISTORY_COLUMNS: [TableColumn<'static>; HISTORY_COLUMNS.len() + 1] = {
     let [started, trigger, outcome, backend, reason] = HISTORY_COLUMNS;
-    let outcome = column(outcome.label, 0.0, 124.0);
-    let show_run = column("", 0.0, 104.0);
-    [started, trigger, outcome, show_run, backend, reason]
+    [
+        column(started.label, 0.0, 132.0),
+        column(trigger.label, 0.0, 52.0),
+        column(outcome.label, 0.0, 104.0),
+        column("", 0.0, 88.0),
+        column(backend.label, 0.5, 48.0),
+        reason,
+    ]
 };
 
 const fn column(label: &'static str, share: f32, min_width: f32) -> TableColumn<'static> {
@@ -602,6 +608,9 @@ struct State {
     agents: Vec<String>,
     /// Set when the form is opened, until its first field takes the keyboard.
     focus: bool,
+    /// Set when the form was refused, until it can be sent again: from this time on,
+    /// and when no key is held any more.
+    refused_until: Option<f64>,
     /// When `rows` was last read, which paces the re-read the cards need so
     /// that a run the engine started while the dialog was open shows up.
     read_at: Instant,
@@ -623,6 +632,7 @@ impl State {
             form: Form::default(),
             agents,
             focus: false,
+            refused_until: None,
             read_at: Instant::now(),
         }
     }
@@ -816,10 +826,18 @@ pub fn settle_check(ctx: &egui::Context, app: &mut App) {
     let Some(check) = workflow.check.take_if(|check| check.is_over()) else {
         return;
     };
+    let before = workflow.shown(app);
     let mut outcome = app.finish_workflow_job(&check);
+    if matches!(outcome, Some(Err(_))) {
+        state.refused_until = Some(ctx.input(|i| i.time));
+    }
     match &outcome {
         Some(Err(WorkflowJobRefusal::Workflow(why))) => {
-            workflow.refuse(why.clone());
+            let now = workflow.shown(app);
+            if workflow.refuse(why.clone(), before.as_ref(), now.as_ref()) {
+                // The second click of a double click was meant for what was there before.
+                state.refused_until = state.refused_until.map(|time| time + GRACE_SECS);
+            }
             outcome = None;
         }
         Some(Err(WorkflowJobRefusal::Job(_))) => state.focus = true,
@@ -932,7 +950,7 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> Option<Schedul
         }
         state.view = View::List;
         // The job of a form that was left is not wanted any more.
-        state.form.workflow.check = None;
+        state.form.workflow.leave();
     }
     ctx.data_mut(|data| data.insert_temp(state_id(), state));
     request
@@ -1331,7 +1349,8 @@ fn create_ui(
         Some(NAME_HINT),
         bad_name,
     );
-    if state.focus {
+    // The key that opened or sent the form would go on in the field, and send it.
+    if state.focus && !is_key_held(ui.ctx()) {
         name.request_focus();
         state.focus = false;
     }
@@ -1507,8 +1526,26 @@ fn create_actions(ui: &mut egui::Ui, app: &App, palette: &Palette, frame: &mut C
         request,
         entered,
     } = frame;
+    let workflow = &state.form.workflow;
+    let refusal = workflow.is_on.then(|| workflow.refusal(ui, app)).flatten();
+    // Not among the fields, where it could be scrolled out of sight.
+    if let Some(problem) = refusal.as_deref().or(state.problem.as_deref()) {
+        ui.add_space(space::SM);
+        dialog_error_bounded(ui, palette, "codemason_scheduled_form_error", problem);
+    }
+    let is_refused = state.refused_until.is_some_and(|until| {
+        let wait = until - ui.input(|i| i.time);
+        if wait > 0.0 {
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(wait));
+        }
+        wait > 0.0 || is_key_held(ui.ctx())
+    });
+    if !is_refused {
+        state.refused_until = None;
+    }
     let form = &state.form;
-    let draft = form.draft(&state.rows, app);
+    let draft = form.draft(&state.rows, app).filter(|_| !is_refused);
     let ready = draft.is_some();
     let missing = form
         .workflow
@@ -1571,7 +1608,10 @@ fn create_view(
         &mut frame,
         |ui, frame| {
             scrolled(ui, "codemason_scheduled_form", |ui| {
-                message_lines(ui, palette, frame.state);
+                if let Some(message) = frame.state.message.as_deref() {
+                    dialog_body(ui, palette, message);
+                    ui.add_space(space::MD);
+                }
                 if frame.state.form.workflow.check.is_some() {
                     ui.disable();
                 }

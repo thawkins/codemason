@@ -16,8 +16,8 @@ use std::sync::{Mutex, PoisonError};
 use codemason_app_core::app::App;
 use codemason_gui::dialogs::job_notice::SHOW_RUN;
 use codemason_gui::dialogs::scheduled::{
-    AGENT_LABEL, BACK, CREATE, DELETE, HISTORY, INTERVAL_LABEL, NAME_LABEL, NEW_JOB, PROMPT_LABEL,
-    SCHEDULED_TITLE, SESSION_LABEL, is_open, open,
+    AGENT_LABEL, BACK, CLOSE, CREATE, DELETE, HISTORY, INTERVAL_LABEL, NAME_LABEL, NEW_JOB,
+    PROMPT_LABEL, SCHEDULED_TITLE, SESSION_LABEL, is_open, open,
 };
 use codemason_gui::dialogs::scheduled_workflow::{
     CHECKING, HAS_ERRORS, NO_WORKFLOWS, NOT_READ, READ_AGAIN, READING, WORKFLOW_LABEL,
@@ -563,6 +563,23 @@ fn a_form_that_is_opened_again_reads_again() {
     assert_eq!(value(&rig, Role::TextInput, NAME_LABEL), "nightly");
 }
 
+/// What was wrong before is not told in a form that is opened again.
+#[test]
+fn a_form_that_is_opened_again_tells_no_old_refusal() {
+    let mut rig = rig_with(&[command("tidy", "git gc")]);
+    open_form(&mut rig);
+    fill_form(&mut rig, "nightly", "tidy");
+    save(&rig, &command("tidy", "rm -r build"));
+    create(&mut rig);
+    assert!(shows(&rig, "has changed"));
+    rig.press_with(Modifiers::NONE, Key::Escape);
+    click(&mut rig, Role::Button, NEW_JOB);
+    until(&mut rig, "it is read again", |rig| {
+        shows(rig, "rm -r build")
+    });
+    assert!(!shows(&rig, "has changed"));
+}
+
 #[test]
 fn a_check_without_a_result_is_told() {
     let mut rig = rig_with(&[review("review")]);
@@ -600,6 +617,296 @@ fn assert_in_sight(rig: &Rig, role: Role, label: &str) {
     let rect = find(rig, role, label).expect(label).rect();
     let window = window(rig);
     assert!(window.contains_rect(rect), "{label}: {rect} in {window}");
+}
+
+/// Asserts that all of the label with `text` can be seen: between the headline and the
+/// buttons, and not under the reason that is told there.
+fn assert_among_the_fields(rig: &Rig, text: &str) {
+    let rect = |label: &str| {
+        let node = dialog(rig).query_by_label_contains(label);
+        node.expect(label).rect()
+    };
+    let shown = rect(text);
+    let top = find(rig, Role::Button, CLOSE).expect(CLOSE).rect().bottom();
+    assert!(shown.top() >= top, "{text}: {shown} under {top}");
+    let below = rect("has changed").top();
+    assert!(shown.bottom() <= below, "{text}: {shown} over {below}");
+}
+
+/// Asserts that `reason` is told by the buttons, which stay in the window.
+fn assert_told_by_the_buttons(rig: &Rig, reason: &str) {
+    let mut told = dialog(rig).query_all_by_label_contains(reason);
+    let told = told.next().expect(reason).rect();
+    let buttons = find(rig, Role::Button, CREATE).expect(CREATE).rect();
+    assert!(told.bottom() <= buttons.top(), "{told} over {buttons}");
+    let near = buttons.top() - told.bottom() < 24.0;
+    assert!(near && told.top() > 0.0, "{told} by {buttons}");
+    for button in [BACK, CREATE] {
+        assert_in_sight(rig, Role::Button, button);
+    }
+}
+
+const SMALL_WINDOWS: [egui::Vec2; 3] = [vec2(900.0, 300.0), vec2(640.0, 420.0), vec2(500.0, 700.0)];
+
+/// The second press stores what is shown now, so the person must have seen it.
+#[test]
+fn a_changed_step_is_in_sight_with_the_reason() {
+    for size in SMALL_WINDOWS {
+        for by_enter in [false, true] {
+            let mut rig = rig_with(&[review("review")]);
+            open_form(&mut rig);
+            fill_form(&mut rig, "nightly", "review");
+            fill(&mut rig, "goal *", "Update it");
+            rig.harness.set_size(size);
+            rig.steps(5);
+            let mut changed = review("review");
+            changed["steps"]["test"]["run"] = json!("rm -r build");
+            save(&rig, &changed);
+            if by_enter {
+                click(&mut rig, Role::TextInput, NAME_LABEL);
+                rig.press_with(Modifiers::NONE, Key::Enter);
+                until(&mut rig, "it is checked", |rig| !shows(rig, CHECKING));
+            } else {
+                create(&mut rig);
+            }
+            rig.steps(10);
+            assert_eq!(jobs(&rig), [], "{size} {by_enter}");
+            assert_told_by_the_buttons(&rig, "`review` has changed");
+            assert_among_the_fields(&rig, "rm -r build");
+
+            create(&mut rig);
+            assert_eq!(jobs(&rig).len(), 1, "{size} {by_enter}");
+        }
+    }
+}
+
+/// Of many steps, the first one that is another now is shown.
+#[test]
+fn the_first_changed_step_of_many_is_in_sight() {
+    let steps: Vec<_> = (0..40).map(|at| format!("step-{at:02}")).collect();
+    let mut long = command("long", "true");
+    long["steps"] = json!({});
+    for step in &steps {
+        long["steps"][step] = json!({ "type": "command", "run": format!("echo {step}") });
+    }
+    let links = steps.windows(2);
+    let links = links.map(|pair| json!({ "from": pair[0], "to": pair[1], "on": "done" }));
+    long["links"] = links.collect();
+    let mut rig = rig_with(std::slice::from_ref(&long));
+    open_form(&mut rig);
+    fill_form(&mut rig, "nightly", "long");
+    rig.harness.set_size(vec2(640.0, 420.0));
+    rig.steps(5);
+    for step in ["step-20", "step-30"] {
+        long["steps"][step]["run"] = json!(format!("rm {step}"));
+    }
+    save(&rig, &long);
+    create(&mut rig);
+    rig.steps(10);
+    assert_among_the_fields(&rig, "rm step-20");
+}
+
+/// What is wrong with a file that broke since is in sight too, beside the workflow.
+#[test]
+fn a_workflow_that_broke_shows_its_problem() {
+    for size in SMALL_WINDOWS {
+        let mut rig = rig_with(&[review("review")]);
+        open_form(&mut rig);
+        fill_form(&mut rig, "nightly", "review");
+        fill(&mut rig, "goal *", "Update it");
+        rig.harness.set_size(size);
+        rig.steps(5);
+        let mut broken = review("review");
+        broken["roles"]["builder"]["agent"] = json!("nobody");
+        save(&rig, &broken);
+        create(&mut rig);
+        rig.steps(10);
+        let problem = dialog(&rig).get_by_label_contains("unknown agent `nobody`");
+        let problem = problem.rect();
+        let top = find(&rig, Role::Button, CLOSE).expect(CLOSE).rect();
+        let buttons = find(&rig, Role::Button, CREATE).expect(CREATE).rect();
+        assert!(problem.top() >= top.bottom(), "{size}: {problem}");
+        assert!(problem.bottom() <= buttons.top(), "{size}: {problem}");
+        assert!(shows(&rig, HAS_ERRORS));
+    }
+}
+
+/// The reason is by the buttons, wherever the form is scrolled to.
+#[test]
+fn a_refused_name_is_told_by_the_buttons() {
+    let mut rig = rig_with(&[review("review")]);
+    open_form(&mut rig);
+    fill_form(&mut rig, "nightly", "review");
+    fill(&mut rig, "goal *", "Update it");
+    rig.harness.set_size(vec2(900.0, 300.0));
+    rig.steps(5);
+    find(&rig, Role::TextInput, INTERVAL_LABEL)
+        .expect(INTERVAL_LABEL)
+        .scroll_to_me();
+    rig.steps(10);
+    let go = hold_reads(&mut rig);
+    click(&mut rig, Role::Button, CREATE);
+    let taken = rig
+        .app_mut()
+        .scheduled_add("nightly", "general", "every 1h", "Hi", true);
+    taken.expect("stored");
+    go.send(()).expect("go on");
+    until(&mut rig, "it is refused", |rig| {
+        shows(rig, "`nightly` already exists")
+    });
+    rig.steps(10);
+    assert_told_by_the_buttons(&rig, "`nightly` already exists");
+}
+
+/// Presses a key and lets it repeat for some seconds.
+fn hold_key(rig: &mut Rig, key: Key) {
+    for repeat in std::iter::once(false).chain([true; 12]) {
+        rig.harness.event(key_event(key, true, repeat));
+        rig.steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn key_event(key: Key, pressed: bool, repeat: bool) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+/// The second click of a double click was meant for what was shown before.
+#[test]
+fn a_double_click_does_not_store_what_changed() {
+    let mut rig = rig_with(&[review("review")]);
+    open_form(&mut rig);
+    fill_form(&mut rig, "nightly", "review");
+    fill(&mut rig, "goal *", "Update it");
+    let mut changed = review("review");
+    changed["steps"]["test"]["run"] = json!("rm -r build");
+    save(&rig, &changed);
+    find(&rig, Role::Button, CREATE).expect(CREATE).click();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !shows(&rig, "has changed") {
+        assert!(std::time::Instant::now() < deadline, "never told");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rig.steps(1);
+    }
+    // All of the click in one frame, a tenth of a second later: the harness would take
+    // longer than a person.
+    let button = find(&rig, Role::Button, CREATE).expect(CREATE).rect();
+    let press = |pressed| Event::PointerButton {
+        pos: button.center(),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let click = [
+        Event::PointerMoved(button.center()),
+        press(true),
+        press(false),
+    ];
+    let time = rig.harness.ctx.input(|i| i.time);
+    let input = rig.harness.input_mut();
+    input.events.extend(click);
+    input.time = Some(time + 0.1);
+    rig.steps(1);
+    rig.harness.input_mut().time = None;
+    assert!(!is_enabled(&rig, Role::Button, CREATE));
+    assert!(!shows(&rig, CHECKING));
+    rig.steps(4);
+    assert_eq!(jobs(&rig), []);
+    assert!(is_enabled(&rig, Role::Button, CREATE), "it is on again");
+    create(&mut rig);
+    assert_eq!(jobs(&rig).len(), 1);
+}
+
+/// One press of a key sends the form once, however long it is held.
+#[test]
+fn a_held_key_does_not_store_what_changed() {
+    for (role, label, key) in [
+        (Role::TextInput, NAME_LABEL, Key::Enter),
+        (Role::Button, CREATE, Key::Enter),
+        (Role::Button, CREATE, Key::Space),
+    ] {
+        let mut rig = rig_with(&[review("review")]);
+        open_form(&mut rig);
+        fill_form(&mut rig, "nightly", "review");
+        fill(&mut rig, "goal *", "Update it");
+        let mut changed = review("review");
+        changed["steps"]["test"]["run"] = json!("rm -r build");
+        save(&rig, &changed);
+        tab_to(&mut rig, role, label);
+        hold_key(&mut rig, key);
+        assert!(shows(&rig, "has changed"), "{label} {key:?}");
+        assert_eq!(jobs(&rig), [], "{label} {key:?}");
+        assert!(!is_enabled(&rig, Role::Button, CREATE));
+        let menu = rig
+            .harness
+            .query_by_role_and_label(Role::MenuItem, "review");
+        assert!(menu.is_none(), "it opens no menu");
+        rig.harness.event(key_event(key, false, false));
+        rig.steps(5);
+        assert!(is_enabled(&rig, Role::Button, CREATE));
+        assert!(is_focused(&rig, Role::ComboBox, WORKFLOW_LABEL));
+        assert_eq!(jobs(&rig), []);
+    }
+}
+
+/// A refusal that can be tried again is not tried again by the same press.
+#[test]
+fn a_held_key_tries_a_lost_check_once() {
+    let mut rig = rig_with(&[review("review")]);
+    open_form(&mut rig);
+    fill_form(&mut rig, "nightly", "review");
+    fill(&mut rig, "goal *", "Update it");
+    let (started, checks) = channel::<()>();
+    let started = Mutex::new(started);
+    rig.act(|app| {
+        app.before_workflow_reads_for_tests(move || {
+            let started = started.lock().unwrap_or_else(PoisonError::into_inner);
+            started.send(()).expect("counted");
+            panic!("the read is lost");
+        });
+    });
+    tab_to(&mut rig, Role::Button, CREATE);
+    hold_key(&mut rig, Key::Enter);
+    assert!(shows(&rig, "could not be checked"));
+    assert_eq!(checks.try_iter().count(), 1);
+}
+
+/// `New job` opens a form that still holds all it needs. The same press must not send it.
+#[test]
+fn a_held_key_opens_the_form_and_does_not_send_it() {
+    for is_workflow in [true, false] {
+        let mut rig = rig_with(&[review("review")]);
+        if is_workflow {
+            open_form(&mut rig);
+            fill_form(&mut rig, "nightly", "review");
+            fill(&mut rig, "goal *", "Update it");
+        } else {
+            open_dialog(&mut rig);
+            click(&mut rig, Role::Button, NEW_JOB);
+            fill(&mut rig, NAME_LABEL, "nightly");
+            fill(&mut rig, INTERVAL_LABEL, "30");
+            fill(&mut rig, PROMPT_LABEL, "Run the tests");
+        }
+        rig.press_with(Modifiers::NONE, Key::Escape);
+        tab_to(&mut rig, Role::Button, NEW_JOB);
+        hold_key(&mut rig, Key::Enter);
+        assert_eq!(jobs(&rig), [], "{is_workflow}");
+        assert_eq!(value(&rig, Role::TextInput, NAME_LABEL), "nightly");
+        rig.harness.event(key_event(Key::Enter, false, false));
+        rig.steps(3);
+        assert!(is_focused(&rig, Role::TextInput, NAME_LABEL));
+        rig.press_with(Modifiers::NONE, Key::Enter);
+        until(&mut rig, "the card is there", |rig| {
+            has(rig, Role::Button, DELETE)
+        });
+        assert_eq!(jobs(&rig).len(), 1);
+    }
 }
 
 #[test]
@@ -695,6 +1002,9 @@ fn a_card_and_the_history_show_the_workflow() {
     let inside = dialog(&rig).rect();
     let button = find(&rig, Role::Button, SHOW_RUN).expect("the run").rect();
     assert!(inside.contains_rect(button), "{button} in {inside}");
+    let reason = dialog(&rig).get_by_label_contains("the last run is not finished");
+    let room = inside.right() - reason.rect().left();
+    assert!(room > 80.0, "part of the reason is in sight: {room}");
 
     click(&mut rig, Role::Button, BACK);
     click(&mut rig, Role::Button, DELETE);

@@ -17,8 +17,9 @@ use std::time::Duration;
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::scheduled_workflow::{InputField, WorkflowChoice, WorkflowJobCheck};
-use egui::{FontId, Id, Response, RichText};
+use egui::{Align, FontId, Id, Response, RichText};
 
+use crate::dialogs::job_notice::is_key_held;
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::dialog_error;
 use crate::material::literal::literal;
@@ -85,6 +86,17 @@ pub(super) struct WorkflowForm {
     refusal: Option<String>,
     /// Set until the workflow field takes the keyboard.
     focus: bool,
+    /// Set after a refusal until what is new about the workflow has been scrolled to.
+    reveal: Option<Reveal>,
+}
+
+/// What a refusal scrolls to.
+#[derive(Debug, Clone, Copy)]
+enum Reveal {
+    /// Why the workflow cannot run, if it cannot.
+    Problem,
+    /// This step, under [`WILL_RUN`].
+    Step(usize),
 }
 
 impl WorkflowForm {
@@ -129,10 +141,57 @@ impl WorkflowForm {
         self.refusal = None;
     }
 
+    /// What the list has of the chosen workflow.
+    pub(super) fn shown(&self, app: &App) -> Option<WorkflowChoice> {
+        self.choice(app.workflow_choices()?).cloned()
+    }
+
     /// Say that the workflow was refused, and why.
-    pub(super) fn refuse(&mut self, why: String) {
+    ///
+    /// # Arguments
+    ///
+    /// * `why` - the reason.
+    /// * `before` - what the form showed of the workflow when the job was asked for.
+    /// * `now` - what it shows from now on.
+    ///
+    /// # Returns
+    ///
+    /// Whether that is something else.
+    pub(super) fn refuse(
+        &mut self,
+        why: String,
+        before: Option<&WorkflowChoice>,
+        now: Option<&WorkflowChoice>,
+    ) -> bool {
         self.refusal = Some(why);
         self.focus = true;
+        let is_changed = before != now;
+        if is_changed && let Some(now) = now {
+            let runs = before.map_or(&[][..], |before| &before.runs);
+            let same = runs.iter().zip(&now.runs).take_while(|(a, b)| a == b);
+            self.reveal = Some(match now.problem {
+                Some(_) => Reveal::Problem,
+                None if runs == now.runs => Reveal::Step(0),
+                // The last one when only steps after it are gone.
+                None => Reveal::Step(same.count().min(now.runs.len().saturating_sub(1))),
+            });
+        }
+        is_changed
+    }
+
+    /// Forget the check and what the last one found: the form is left.
+    pub(super) fn leave(&mut self) {
+        self.check = None;
+        self.refusal = None;
+        self.reveal = None;
+    }
+
+    /// Why the workflow was refused, unless that is told beside it already.
+    pub(super) fn refusal(&self, ui: &egui::Ui, app: &App) -> Option<String> {
+        let choice = self.choice(app.workflow_choices().unwrap_or_default());
+        let problem = choice.and_then(|choice| choice.problem.as_deref());
+        let why = self.refusal.as_deref();
+        why.filter(|_| why != problem).map(|why| shown(ui, why))
     }
 
     /// Draw the workflow, its inputs and what it runs.
@@ -204,34 +263,51 @@ impl WorkflowForm {
         let mut index = at.unwrap_or(choices.len());
         let id = Id::unique("codemason_scheduled_form_workflow");
         let field = select(ui, palette, id, WORKFLOW_LABEL, &labels, &mut index);
-        if std::mem::take(&mut self.focus) {
+        // Not while the key is held that sent the form: it would open the menu.
+        let takes_focus = self.focus && !is_key_held(ui.ctx());
+        if takes_focus {
             field.request_focus();
+            self.focus = false;
         }
+        // The form scrolls to what gets the keyboard, so this comes a frame later.
+        let reveal = if self.focus || takes_focus {
+            None
+        } else {
+            self.reveal.take()
+        };
         if field.changed() {
             self.chosen = choices.get(index).map(|choice| choice.name.clone());
             self.refusal = None;
         }
         ui.add_space(space::MD);
         let choice = self.choice(choices);
-        let problem = choice.and_then(|choice| choice.problem.as_deref());
-        if let Some(why) = self.refusal.as_deref().filter(|why| Some(*why) != problem) {
-            dialog_error(ui, palette, &shown(ui, why));
-        }
         let Some(choice) = choice else {
             return false;
         };
-        if let Some(problem) = problem {
-            dialog_error(ui, palette, &shown(ui, problem));
-            return button(ui, palette, ButtonKind::Tonal, None, READ_AGAIN).clicked();
+        if let Some(problem) = &choice.problem {
+            let told = dialog_error(ui, palette, &shown(ui, problem));
+            if matches!(reveal, Some(Reveal::Problem)) {
+                told.scroll_to_me(Some(Align::TOP));
+            }
+            let again = button(ui, palette, ButtonKind::Tonal, None, READ_AGAIN).clicked();
+            ui.add_space(space::SM);
+            return again;
         }
         for input in &choice.inputs {
             let typed = self.typed.entry(input.name.clone()).or_default();
             fields.push(input_field(ui, palette, input, typed));
-            ui.add_space(space::MD);
+            ui.add_space(space::SM);
         }
+        let top = ui.cursor().top();
         heading(ui, palette, WILL_RUN);
-        for step in &choice.runs {
-            literal(ui, palette, step);
+        for (at, step) in choice.runs.iter().enumerate() {
+            let drawn = literal(ui, palette, step).rect;
+            if matches!(reveal, Some(Reveal::Step(changed)) if changed == at) {
+                let with_heading = drawn.with_min_y(top);
+                let fits = with_heading.height() <= ui.clip_rect().height();
+                let rect = if fits { with_heading } else { drawn };
+                ui.scroll_to_rect(rect, Some(Align::TOP));
+            }
             ui.add_space(space::XS);
         }
         ui.add_space(space::XS);

@@ -5,6 +5,7 @@
 #[path = "support/mod.rs"]
 mod support;
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use chrono::{TimeDelta, Utc};
@@ -12,7 +13,9 @@ use codemason_agent::storage::RunOwner;
 use codemason_app_core::app::App;
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::theme_tokens::ThemeSelection;
-use codemason_gui::dialogs::scheduled::{HISTORY, NAME_LABEL, NEW_JOB, RUN_NOW, open, show};
+use codemason_gui::dialogs::scheduled::{
+    CREATE, HISTORY, INTERVAL_LABEL, NAME_LABEL, NEW_JOB, RUN_NOW, open, show,
+};
 use codemason_gui::dialogs::scheduled_workflow::{
     A_WORKFLOW, READ_AGAIN, WILL_RUN, WORKFLOW_LABEL,
 };
@@ -218,8 +221,13 @@ fn test_picture_scheduled_questions() {
 }
 
 /// Draws the window over a project with two workflows, one of them with errors, and a
-/// job that waits, with the dialog open, after `steps`.
-fn workflow_pictures(name: &str, sizes: &[(Vec2, &str)], steps: impl Fn(&mut Harness<'static>)) {
+/// job that waits, with the dialog open, after `steps`, which get the folder of the
+/// workflows.
+fn workflow_pictures(
+    name: &str,
+    sizes: &[(Vec2, &str)],
+    steps: impl Fn(&mut Harness<'static>, &Path),
+) {
     let _config = support::scratch_global_config("{}");
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let _enter = runtime.enter();
@@ -265,7 +273,7 @@ fn workflow_pictures(name: &str, sizes: &[(Vec2, &str)], steps: impl Fn(&mut Har
             let name = format!("scheduled-{name}{suffix}");
             picture(8, &name, *size, theme, draw, |h| {
                 h.run_steps(4);
-                steps(h);
+                steps(h, &folder);
             });
         }
     }
@@ -302,21 +310,57 @@ fn test_picture_scheduled_workflow_form() {
         (Vec2::new(900.0, 300.0), "-low"),
         (Vec2::new(500.0, 700.0), "-narrow"),
     ];
-    workflow_pictures("workflow-form", &sizes, |harness| {
+    workflow_pictures("workflow-form", &sizes, |harness, _| {
         choose_workflow(harness, "nightly");
         harness
             .get_by_role_and_label(Role::TextInput, NAME_LABEL)
             .scroll_to_me();
         harness.run_steps(20);
     });
-    workflow_pictures("workflow-form-steps", &sizes, |harness| {
+    workflow_pictures("workflow-form-steps", &sizes, |harness, _| {
         choose_workflow(harness, "nightly");
         harness.get_by_label(WILL_RUN).scroll_to_me();
         harness.run_steps(20);
     });
-    workflow_pictures("workflow-form-errors", &sizes[..2], |harness| {
+    workflow_pictures("workflow-form-errors", &sizes[..2], |harness, _| {
         choose_workflow(harness, "weekly (has errors)");
         harness.get_by_label(READ_AGAIN).scroll_to_me();
+        harness.run_steps(20);
+    });
+}
+
+/// The workflow file changed after the form showed it, and `Create job` was pressed.
+#[test]
+fn test_picture_scheduled_workflow_changed() {
+    let sizes = [
+        (LARGE, ""),
+        (SMALLEST, "-small"),
+        (Vec2::new(900.0, 300.0), "-low"),
+        (Vec2::new(500.0, 700.0), "-narrow"),
+    ];
+    workflow_pictures("workflow-changed", &sizes, |harness, folder| {
+        choose_workflow(harness, "nightly");
+        for (label, text) in [("goal *", "Update it"), (INTERVAL_LABEL, "30")] {
+            harness
+                .get_by_role_and_label(Role::TextInput, label)
+                .focus();
+            harness.run_steps(2);
+            harness.event(egui::Event::Text(text.to_string()));
+            harness.run_steps(2);
+        }
+        let mut nightly = review("nightly");
+        nightly["steps"]["test"]["run"] = serde_json::json!("rm -r build");
+        std::fs::write(folder.join("nightly.json"), nightly.to_string()).expect("write");
+        press(harness, CREATE, 0);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while harness
+            .query_by_label_contains("`nightly` has changed")
+            .is_none()
+        {
+            assert!(Instant::now() < deadline, "never told");
+            std::thread::sleep(Duration::from_millis(5));
+            harness.step();
+        }
         harness.run_steps(20);
     });
 }
@@ -324,8 +368,8 @@ fn test_picture_scheduled_workflow_form() {
 #[test]
 fn test_picture_scheduled_workflow_history() {
     let sizes = [(LARGE, ""), (SMALLEST, "-small")];
-    workflow_pictures("workflow-card", &sizes, |_| {});
-    workflow_pictures("workflow-history", &sizes, |harness| {
+    workflow_pictures("workflow-card", &sizes, |_, _| {});
+    workflow_pictures("workflow-history", &sizes, |harness, _| {
         press(harness, HISTORY, 0);
     });
 }
