@@ -891,7 +891,7 @@ pub struct SessionProcessor {
     pub pending_verdicts: crate::session::pending::PendingVerdicts,
     /// That the running loops are in the database, and the requests to pause
     /// them.
-    pub loop_store: crate::session::loop_store::LoopStore,
+    pub loop_store: Arc<crate::session::loop_store::LoopStore>,
 }
 
 /// C-001: a cached [`crate::skill::SkillRegistry`] plus the inputs used to
@@ -1537,7 +1537,11 @@ impl SessionProcessor {
         }
         let storage = self.session_manager.storage();
         // Before the pause: then another process can go on with the loop.
-        if !self.loop_store.is_lost(storage, session_id).await {
+        // When the app closes, the loop was paused at once, and the command that
+        // ran then has written since.
+        if !self.loop_store.is_lost(storage, session_id).await
+            || self.loop_store.is_closed_here(storage, session_id).await
+        {
             self.leave_loop_files(session_id).await;
         }
         let Some(tracker) = self.take_active_loop(session_id).await else {
@@ -1563,20 +1567,19 @@ impl SessionProcessor {
         let Some(snapshot) = snapshot else {
             return BTreeSet::new();
         };
-        let known = self.loop_store.take_files(session_id);
         let id = session_id.to_string();
+        let store = Arc::clone(&self.loop_store);
         let leave = move |storage: &crate::storage::Storage| {
-            Ok(crate::session::loop_store::LoopStore::leave_files(
-                storage, &id, &snapshot, known,
-            ))
+            let known = store.known_files(storage, &id);
+            let files =
+                crate::session::loop_store::LoopStore::leave_files(storage, &id, &snapshot, known);
+            store.keep_files(&id, files.clone());
+            Ok(files.by_others)
         };
-        match self.storage_op(leave).await {
-            Ok(files) => files.by_others,
-            Err(e) => {
-                tracing::warn!(session_id, error = %e, "the files of the loop were not recorded");
-                BTreeSet::new()
-            }
-        }
+        self.storage_op(leave).await.unwrap_or_else(|e| {
+            tracing::warn!(session_id, error = %e, "the files of the loop were not recorded");
+            BTreeSet::new()
+        })
     }
 
     /// Take the state of the running loop of `session_id` out of the maps, so
@@ -1727,6 +1730,46 @@ impl SessionProcessor {
             "workspace rolled back to the pre-loop snapshot (FR-020)"
         );
         Ok(true)
+    }
+
+    /// The files that something else than the loop changed since its end, or while
+    /// it was paused, and that [`Self::rollback_loop`] would undo.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session of the loop, whose offer is open.
+    ///
+    /// # Returns
+    ///
+    /// Their paths, sorted, relative to the folder of the session.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the comparison did not finish.
+    pub async fn changed_since_loop_end(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<String>, anyhow::Error> {
+        let captures = self.active_loop_captures.read().await;
+        let snapshot = captures.get(session_id).and_then(|c| c.snapshot.clone());
+        drop(captures);
+        let Some(snapshot) = snapshot else {
+            return Ok(Vec::new());
+        };
+        let id = session_id.to_string();
+        let store = Arc::clone(&self.loop_store);
+        let find = move |storage: &crate::storage::Storage| {
+            // There is one, unless no loop of this process has made the offer.
+            let known = store.known_files(storage, &id);
+            Ok(known.map(|known| {
+                crate::session::loop_files::LoopFiles::found(&snapshot, Some(known)).by_others
+            }))
+        };
+        let found = self.storage_op(find).await?.unwrap_or_default();
+        let working_dir = self.loop_working_dir(session_id);
+        let relative =
+            |path: &PathBuf| crate::session::loop_capture::relative_path(&working_dir, path);
+        Ok(found.iter().map(relative).collect())
     }
 
     /// Publish [`Event::LoopChangeSummary`] for a terminated loop run
@@ -8063,11 +8106,11 @@ mod tool_phase {
                         }
                     }
                     // The work of the process that has the loop now must not be
-                    // written over, nor its stored files be replaced below. It
-                    // can take up to a heartbeat until this one notices. The call
-                    // is answered, and the next safe point ends the turn.
+                    // written over, nor its stored files be replaced below, and
+                    // most tools can do that: commands, sub-agents, MCP. It can
+                    // take up to a heartbeat until this one notices. The call is
+                    // answered, and the next safe point ends the turn.
                     if loop_tracker.is_some()
-                        && crate::session::loop_state::LOOP_WRITE_TOOLS.contains(&tc.name.as_str())
                         && self.loop_store.is_lost(&storage_clone, session_id).await
                     {
                         self.request_loop_interrupt(session_id);

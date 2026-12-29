@@ -57,7 +57,7 @@ use crate::palette::Palette;
 pub const ROLLBACK_TITLE: &str = "Roll back the loop's changes?";
 
 /// Title of the second question, before a rollback undoes the changes of others.
-pub const OVERWRITE_TITLE: &str = "Overwrite changes from the pause?";
+pub const OVERWRITE_TITLE: &str = "Overwrite other changes?";
 
 /// The button that rolls back although that undoes them.
 pub const OVERWRITE: &str = "Overwrite";
@@ -204,7 +204,7 @@ pub fn show_rollback(ctx: &egui::Context, app: &mut App) -> bool {
 ///
 /// * `ctx` - the frame's context.
 /// * `palette` - the colours.
-/// * `files` - what changed while the loop was paused.
+/// * `files` - what changed while the loop did not run.
 /// * `is_selected` - whether the App's cursor is on [`OVERWRITE`].
 fn show_overwrite(ctx: &egui::Context, palette: &Palette, files: &[String], is_selected: bool) {
     material_modal(
@@ -217,7 +217,7 @@ fn show_overwrite(ctx: &egui::Context, palette: &Palette, files: &[String], is_s
             dialog_body(
                 ui,
                 palette,
-                "These files changed, or may have changed, while the loop was paused. Rolling \
+                "These files changed, or may have changed, while the loop did not run. Rolling \
                  back puts their contents from before the loop back. What you have not \
                  committed in them is lost.",
             );

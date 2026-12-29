@@ -21,8 +21,8 @@ use codemason_storage::snapshot::Snapshot;
 
 use crate::session::AbortOnDrop;
 use crate::session::loop_capture::{self, LoopCapture};
-use crate::session::loop_files::LoopFiles;
-use crate::storage::{LoopCounts, RunOwner, SavedLoop, Storage};
+use crate::session::loop_files::{LoopFiles, within};
+use crate::storage::{LoopCounts, LoopRunState, RunOwner, SavedLoop, Storage};
 
 /// How often a running loop says that it is alive.
 const BEAT: Duration = Duration::from_secs(10);
@@ -64,7 +64,7 @@ pub struct LoopStore {
     stored_captures: parking_lot::Mutex<HashSet<String>>,
     /// What the offer to roll back a resumed loop says, by session.
     notes: parking_lot::Mutex<HashMap<String, &'static str>>,
-    /// What was found of the files when a loop that runs went on, by session.
+    /// What is known of the files of a loop, by session.
     files: parking_lot::Mutex<HashMap<String, LoopFiles>>,
     /// Why the last goal check of a running loop said no, by session.
     last_checks: parking_lot::Mutex<HashMap<String, String>>,
@@ -235,15 +235,14 @@ impl LoopStore {
     ///
     /// # Arguments
     ///
-    /// * `known` - from [`Self::take_files`]; it counts also when the database
-    ///   could not take it.
+    /// * `known` - from [`Self::known_files`].
     pub(crate) fn leave_files(
         storage: &Storage,
         session_id: &str,
         snapshot: &Snapshot,
         known: Option<LoopFiles>,
     ) -> LoopFiles {
-        let record = LoopFiles::left(snapshot, known.or_else(|| read_files(storage, session_id)));
+        let record = LoopFiles::left(snapshot, known);
         write_files(storage, session_id, &record);
         record
     }
@@ -260,14 +259,50 @@ impl LoopStore {
         record
     }
 
-    /// Keeps what [`Self::find_files`] has found until the loop stops.
-    pub(crate) fn keep_files(&self, session_id: &str, files: LoopFiles) {
-        self.files.lock().insert(session_id.to_string(), files);
+    /// [`Self::leave_files`] when the app closes. It does not wait longer than
+    /// `limit` for slow files: then there is no record, and it is not known who
+    /// changed what.
+    pub(crate) fn leave_files_on_quit(
+        &self,
+        storage: &Storage,
+        session_id: &str,
+        snapshot: Snapshot,
+        limit: Duration,
+    ) {
+        let known = self.known_files(storage, session_id);
+        let Some(record) = within(limit, move || LoopFiles::left(&snapshot, known)) else {
+            tracing::warn!(session_id, "the files of the loop were not read in time");
+            return;
+        };
+        write_files(storage, session_id, &record);
+        self.keep_files(session_id, record);
     }
 
-    /// Takes what [`Self::keep_files`] kept.
-    pub(crate) fn take_files(&self, session_id: &str) -> Option<LoopFiles> {
-        self.files.lock().remove(session_id)
+    /// What is known of the files: kept here, or else in the database.
+    pub(crate) fn known_files(&self, storage: &Storage, session_id: &str) -> Option<LoopFiles> {
+        let kept = self.files.lock().get(session_id).cloned();
+        kept.or_else(|| read_files(storage, session_id))
+    }
+
+    /// Whether the loop of `session_id` is still paused as [`Self::pause_on_quit`]
+    /// left it, and what it wrote since then can be recorded.
+    pub(crate) async fn is_closed_here(&self, storage: &Arc<Storage>, session_id: &str) -> bool {
+        if !self.is_closing.load(Ordering::Relaxed) {
+            return false;
+        }
+        let id = session_id.to_string();
+        let is_paused = move |storage: &Storage| {
+            let loops = storage.saved_loops()?;
+            let mut paused = loops.iter().filter(|run| run.state == LoopRunState::Paused);
+            Ok(paused.any(|run| run.session_id == id))
+        };
+        // Without an answer the record of the quit stays.
+        blocking(storage, is_paused).await.unwrap_or(false)
+    }
+
+    /// Keeps what is known of the files, for when the database fails.
+    pub(crate) fn keep_files(&self, session_id: &str, files: LoopFiles) {
+        self.files.lock().insert(session_id.to_string(), files);
     }
 
     /// Whether the loop of `session_id` has another owner by now, although it is
@@ -336,7 +371,7 @@ impl LoopStore {
     pub fn forget_session(&self, session_id: &str) {
         self.forget(session_id);
         self.set_note(session_id, None);
-        self.take_files(session_id);
+        self.files.lock().remove(session_id);
         self.stored_captures.lock().remove(session_id);
         let removed = self
             .capture_dir

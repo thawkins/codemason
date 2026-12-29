@@ -11,6 +11,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use codemason_storage::snapshot::Snapshot;
 use serde::{Deserialize, Serialize};
@@ -63,7 +65,10 @@ impl LoopFiles {
         let mut record = earlier.unwrap_or_default();
         record.snapshot_id.clone_from(&snapshot.id);
         let left = record.left.take();
-        for (path, digest) in changed_since(snapshot) {
+        let changed = changed_since(snapshot);
+        // Rolling back keeps a file that is as it was before the loop.
+        record.by_others.retain(|path| changed.contains_key(path));
+        for (path, digest) in changed {
             match &left {
                 Some(left) if left.get(&path) == Some(&digest) => {}
                 Some(_) => {
@@ -88,3 +93,33 @@ fn changed_since(snapshot: &Snapshot) -> Changed {
     };
     snapshot.files.iter().filter_map(digest).collect()
 }
+
+/// Runs `f` on a thread of its own.
+///
+/// # Arguments
+///
+/// * `limit` - how long to wait for it.
+/// * `f` - what to run; it goes on when it is given up.
+///
+/// # Returns
+///
+/// `None` when it takes longer.
+pub(crate) fn within<T: Send + 'static>(
+    limit: Duration,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (done, result) = mpsc::channel();
+    let run = move || {
+        // INTENTIONAL: nobody waits for it any more when it was given up.
+        let _ = done.send(f());
+    };
+    let thread = std::thread::Builder::new().name("loop-files".to_string());
+    if let Err(e) = thread.spawn(run) {
+        tracing::warn!(error = %e, "no thread to read the files of a loop");
+    }
+    result.recv_timeout(limit).ok() // no-error-ok: it took too long, or did not run
+}
+
+#[cfg(test)]
+#[path = "../../tests/inline/loop_files_tests.rs"]
+mod tests;

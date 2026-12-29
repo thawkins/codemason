@@ -627,3 +627,51 @@ async fn test_rollback_asks_again_before_it_overwrites() {
         .await
         .expect("rolled back");
 }
+
+/// The offer was open while the user went on working.
+#[tokio::test]
+async fn test_rollback_asks_when_files_changed_since_the_end() {
+    let mut app = make_scripted_app();
+    let (_dir_guard, target) = arm_capture(&app).await;
+    let captures = app.session_processor.active_loop_captures.read().await;
+    let snapshot = captures["sess-rollback"].snapshot.as_ref();
+    let id = snapshot.expect("a snapshot").id.clone();
+    drop(captures);
+    // The loop has left the file as it was before.
+    let record = serde_json::json!({
+        "snapshot_id": id, "left": {}, "by_others": [], "is_uncertain": false,
+    });
+    app.storage
+        .set_loop_files("sess-rollback", &record.to_string())
+        .expect("recorded");
+    app.session.session_id = Some("sess-rollback".to_string());
+    app.handle_event(change_summary("sess-rollback")).await;
+
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    for _ in 0..1000 {
+        app.poll_rollback_result();
+        if app.session.pending_rollback.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(overwrite(&app), Some(false));
+    let offer = app.session.pending_rollback.as_ref().expect("asked");
+    let [file] = &offer.changed_while_paused[..] else {
+        panic!("one file: {offer:?}");
+    };
+    assert!(file.ends_with("existing.txt"), "{file}");
+    let text = std::fs::read_to_string(&target).expect("read");
+    assert_eq!(text, "mutated by the loop");
+
+    app.handle_key_event(key(KeyCode::Right)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    let restored = async {
+        while std::fs::read_to_string(&target).expect("read") != "original" {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), restored)
+        .await
+        .expect("rolled back");
+}

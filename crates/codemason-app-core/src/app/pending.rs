@@ -71,6 +71,7 @@ fn cache_slot_outstanding<E, U>(slot: &CacheSlot<E, U>, view: Option<CacheView>)
 /// `poll_background_sessions`, for every background one) still wait for.
 fn session_outstanding(view: &SessionView) -> bool {
     option_outstanding(&view.rollback_result)
+        || option_outstanding(&view.rollback_asks)
         || option_outstanding(&view.compact_result)
         || option_outstanding(&view.context_snapshot_result)
         || option_outstanding(&view.swarm_result)

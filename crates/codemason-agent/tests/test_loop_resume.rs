@@ -425,7 +425,14 @@ async fn test_lost_loop_writes_nothing() {
         let input = json!({"path": "a.txt", "content": "by the lost loop"});
         let wait = "touch started; while [ ! -e go ]; do sleep 0.02; done";
         let wait = json!({"command": wait, "description": "Wait for the test"});
-        let mut agent = vec![Reply::Calls(vec![("Bash", wait), ("Write", input)])];
+        let mut agent = vec![Reply::Calls(vec![
+            ("Bash", wait),
+            (
+                "Bash",
+                json!({"command": "touch ran", "description": "Leave a trace"}),
+            ),
+            ("Write", input),
+        ])];
         if has_written {
             agent.insert(0, write("first"));
         }
@@ -445,6 +452,8 @@ async fn test_lost_loop_writes_nothing() {
             std::fs::write(rig.dir.path().join("go"), "").expect("written");
         };
         Box::pin(async { tokio::join!(rig.run(Some(spec())), take) }).await;
+        let ran = rig.dir.path().join("ran").exists();
+        assert!(!ran, "{has_written}: nor does it run commands");
         let text = if has_written { "first" } else { "before" };
         assert_eq!(text_of(&rig), text, "{has_written}");
         let stored = std::fs::read_to_string(&file).expect("stored");
@@ -657,4 +666,61 @@ async fn test_files_that_changed_while_paused_without_a_database() {
     run("CREATE TRIGGER full BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'full'); END");
     resume(&rig).await;
     assert_eq!(asked_about(&mut rig).0, ["b.txt"]);
+}
+
+/// The offer can stay open for days.
+#[tokio::test]
+async fn test_files_that_changed_while_the_offer_was_open() {
+    let rig = Rig::new(&json!({}), &[write("by the loop")], &[]);
+    put(&rig, "a.txt", "before");
+    put(&rig, "b.txt", "before");
+    rig.run(Some(spec())).await;
+    let changed = async || {
+        let changed = rig.processor.changed_since_loop_end(&rig.session_id);
+        changed.await.expect("compared")
+    };
+    assert_eq!(changed().await, [""; 0]);
+    put(&rig, "b.txt", "by the user");
+    assert_eq!(changed().await, ["b.txt"]);
+    put(&rig, "a.txt", "by the user");
+    assert_eq!(changed().await, ["a.txt", "b.txt"]);
+    // Rolling back leaves these as they are.
+    put(&rig, "a.txt", "before");
+    put(&rig, "b.txt", "before");
+    assert_eq!(changed().await, [""; 0]);
+}
+
+/// The command of the loop goes on for a moment after the app was told to close.
+#[tokio::test]
+async fn test_files_that_the_loop_wrote_while_the_app_closed() {
+    let kept = crate::test_temp_dir().expect("a directory");
+    let db = kept.path().join("test.db");
+    let storage = Arc::new(Storage::open(&db).expect("a database"));
+    let dir = crate::test_temp_dir().expect("a directory");
+    let command = "touch started; while [ ! -e go ]; do sleep 0.02; done; echo late > b.txt";
+    let command = json!({"command": command, "description": "Write late"});
+    let agent = [write("by the loop"), Reply::Call("Bash", command)];
+    let first = Rig::on(storage, dir, None, &json!({}), &agent, &[]);
+    keep_files(&first, &kept.path().join("loops"));
+    put(&first, "a.txt", "before");
+    put(&first, "b.txt", "before");
+    let quit = async {
+        while !first.dir.path().join("started").exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        first.processor.pause_loops_on_quit();
+        put(&first, "go", "");
+    };
+    Box::pin(async { tokio::join!(first.run(Some(spec())), quit) }).await;
+    let Rig {
+        dir, session_id, ..
+    } = first;
+    let written = std::fs::read_to_string(dir.path().join("b.txt")).expect("read");
+    assert_eq!(written, "late\n");
+
+    let storage = Arc::new(Storage::open(&db).expect("a database"));
+    let mut rig = Rig::on(storage, dir, Some(&session_id), &json!({}), &[], &[]);
+    keep_files(&rig, &kept.path().join("loops"));
+    resume(&rig).await;
+    assert_eq!(asked_about(&mut rig).0, [""; 0]);
 }

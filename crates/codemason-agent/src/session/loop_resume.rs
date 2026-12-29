@@ -9,6 +9,8 @@
 //! Dependencies: [`SessionProcessor`] for the state of the running loops,
 //! [`crate::session::loop_store`] for the row and the files.
 
+use std::time::{Duration, Instant};
+
 use thiserror::Error;
 
 use crate::event::Event;
@@ -22,6 +24,8 @@ use crate::storage::{LoopRunState, SavedLoop, Storage};
 /// Said with the offer to roll back, when the files are those from before the
 /// loop.
 const NOTE_WHILE_PAUSED: &str = "Changes made while the loop was paused are rolled back too.";
+/// How long closing the app waits for the files of its loops to be read.
+const READ_ON_QUIT: Duration = Duration::from_secs(1);
 /// Said with the offer to roll back, when it is not known what those changes are.
 const NOTE_UNCERTAIN: &str = "It is not known which files the loop changed and which were \
     changed while it did not run, for example because codemason stopped unexpectedly.";
@@ -201,14 +205,17 @@ impl SessionProcessor {
     pub fn pause_loops_on_quit(&self) {
         let running: Vec<String> = self.active_loop_interrupts.read().keys().cloned().collect();
         let storage = self.session_manager.storage();
+        // For all of them: the window waits for this.
+        let deadline = Instant::now() + READ_ON_QUIT;
         for session_id in &running {
             // Before the pause, so that nothing else runs the loop yet.
             if let Ok(captures) = self.active_loop_captures.try_read()
                 && let Some(snapshot) = captures.get(session_id).and_then(|c| c.snapshot.as_ref())
                 && !self.loop_store.is_lost_now(storage, session_id)
             {
-                let known = self.loop_store.take_files(session_id);
-                LoopStore::leave_files(storage, session_id, snapshot, known);
+                let limit = deadline.saturating_duration_since(Instant::now());
+                self.loop_store
+                    .leave_files_on_quit(storage, session_id, snapshot.clone(), limit);
             }
             // The loop stops without an end where it finds the request.
             self.loop_store.pause_on_quit(storage, session_id);

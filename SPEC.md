@@ -4080,8 +4080,10 @@ The code is `codemason-agent::session::{loop_store, loop_resume, loop_capture}`.
   is answered. Each time a loop stops, codemason records the files as it leaves them, and
   compares when it goes on or is stopped. If the loop's offer would undo a change from in
   between, it lists those files and asks once more, with `Cancel` selected
-  (`changed_while_paused` in `loop_change_summary`). After a crash it is not known who
-  changed what, so every changed file counts. New files are never removed. If the stored file
+  (`changed_while_paused` in `loop_change_summary`). It compares again when the user accepts,
+  since the offer can stay open for days, and asks about what is new. After a crash it is
+  not known who changed what, so every changed file counts, and also when the files could
+  not be read within a second of closing the app. New files are never removed. If the stored file
   is missing or cannot be read, the offer after a resume says that it goes back to the
   resume only.
 - **One for each session.** A new loop is refused while the session has a paused one. While

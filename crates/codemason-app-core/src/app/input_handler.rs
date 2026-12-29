@@ -1433,7 +1433,7 @@ impl App {
             };
             return;
         }
-        if let Some(offer) = self.session.pending_rollback.take() {
+        if let Some(mut offer) = self.session.pending_rollback.take() {
             // FR-020 / T-013: restore the workspace from the
             // pre-loop capture. The processor drops the capture
             // on success and keeps it on restore failure so a
@@ -1441,6 +1441,7 @@ impl App {
             let sid = offer.session_id.clone();
             let processor = self.session_processor.clone();
             let results = self.session.rollback_result.clone();
+            let asks = self.session.rollback_asks.clone();
             self.status = "rolling back to pre-loop snapshot...".to_string();
             self.push_log_no_agent(
                 LogLevel::Info,
@@ -1450,6 +1451,28 @@ impl App {
                 ),
             );
             tokio::spawn(async move {
+                // The offer can have been open for days: ask about what has
+                // changed since then, and was not in the question.
+                match processor.changed_since_loop_end(&sid).await {
+                    Ok(changed) => {
+                        let is_new = |path| !offer.changed_while_paused.contains(path);
+                        if changed.iter().any(is_new) {
+                            offer.changed_while_paused = changed;
+                            offer.overwrite = Some(false);
+                            if let Ok(mut guard) = asks.lock() {
+                                *guard = Some(offer);
+                            }
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        tracing::error!(session_id = %sid, error = %e, "nothing was rolled back");
+                        if let Ok(mut guard) = results.lock() {
+                            *guard = Some(Err(e.to_string()));
+                        }
+                        return;
+                    }
+                }
                 // The task only logs; the outcome is deposited in
                 // `rollback_result` for `poll_rollback_result` so
                 // the UI status cannot stay stuck at "rolling

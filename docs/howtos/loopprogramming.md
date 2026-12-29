@@ -480,8 +480,8 @@ Supporting constants:
   A loop that changed nothing makes the same offer, with zero files.
 - **After a restart.** The files from before the loop are also kept in codemason's data
   folder, readable by you only, so a loop that was resumed can still be rolled back to its
-  start. If files changed while it was paused, rolling back undoes that too, so `Enter`
-  first lists them and asks again: `Overwrite` rolls back, `Cancel` goes back to the first
+  start. If files changed while it was paused, or since it ended, rolling back undoes that
+  too, so `Enter` first lists them and asks again: `Overwrite` rolls back, `Cancel` goes back to the first
   question. After a crash it is not known what changed them, so all changed files are
   listed. If that copy is missing, the offer says that it goes back to the resume only. If
   you answered the offer of an ended loop and then resume it, the next offer goes back to

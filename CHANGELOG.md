@@ -13,7 +13,7 @@
   tokens count for the cost limit and in the cost summary.
 - A `/loop` outlives the app. If codemason is closed or crashes while a loop runs, the loop
   is paused, with its goal, limits, steps and tokens, and its offer to roll back. If that
-  would undo what you changed while it was paused, it lists the files and asks again. Nothing
+  would undo what you changed while it was paused or since it ended, it lists the files and asks again. Nothing
   goes on by itself. The first start updates the database to version 34.
 - `/loop pause`, `/loop resume`, `/loop stop` and `/loop status`. `resume` also goes on with
   a loop that was stopped, failed or used up its budget. All but `resume` work while the
