@@ -1654,6 +1654,7 @@ impl App {
         // Every turn reports its start here, whoever sent it.
         self.session.turn_failed = false;
         self.session.turn_error = TurnError::None;
+        self.session.turn_has_started = true;
         // Of an older turn: this one says that it failed after its start.
         self.session.failed_message = None;
         self.session.spec_pause_line = None;
@@ -1732,6 +1733,7 @@ impl App {
         let mut stopped = *reason == FinishReason::Cancelled;
         if !next_in_flight {
             self.session.is_processing = false;
+            self.session.turn_has_started = false;
             let flag = self.session.cancel_flag.take();
             // The Stop can come when the reply is done: the reason is then that
             // of a normal end, but nothing may start after it all the same.
@@ -2503,8 +2505,15 @@ impl App {
             use crate::status_text::SPEC_RUN_TURN_FAILED;
             self.report_paused_spec_impl(SPEC_RUN_TURN_FAILED).await;
         }
+        let has_started = std::mem::take(&mut self.session.turn_has_started);
         if self.session.cancel_flag.is_none() && self.session.is_processing {
-            self.session.turn_error = TurnError::EndedWithoutFlag;
+            // Nothing works for the session by now, so all events of a turn that
+            // has reported its start are out.
+            self.session.turn_error = if has_started {
+                TurnError::Ended
+            } else {
+                TurnError::EndedWithoutFlag
+            };
         } else if let Some(flag) = self.session.cancel_flag.as_ref()
             && self.session.turn_task_is_over()
         {

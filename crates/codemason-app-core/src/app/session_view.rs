@@ -57,9 +57,9 @@ pub(crate) enum TurnError {
     /// comes before the next `MessageStart` is of that turn and not of one that
     /// was sent since.
     Ended,
-    /// The error has ended a turn that this session holds no flag of: a client of
-    /// the web API started it. Its events may still be on their way, so before
-    /// the next `MessageStart` a `MessageEnd` that says it failed is of that turn.
+    /// The error has ended a turn that this session holds no flag of, and that has
+    /// not reported its start. So before the next `MessageStart` only a
+    /// `MessageEnd` that says it failed is known to be of that turn.
     EndedWithoutFlag,
 }
 
@@ -498,6 +498,9 @@ pub struct SessionView {
     pub(crate) failed_message: Option<String>,
     /// What an `AgentError` meant for the turn it came in.
     pub(crate) turn_error: TurnError,
+    /// The `MessageStart` of the turn in flight was handled, so its `MessageEnd`
+    /// can come after the error that has ended it.
+    pub(crate) turn_has_started: bool,
     /// The `cancel_flag` of the turn that the queue has waited one pass for, because
     /// its task was over and nothing had been heard of it. A flag and not a `bool`,
     /// so that it says nothing about any other turn, and weak, as a turn runs while
@@ -724,6 +727,7 @@ impl SessionView {
             turn_failed: false,
             failed_message: None,
             turn_error: TurnError::None,
+            turn_has_started: false,
             unheard_turn: Weak::new(),
             cut_off_message: None,
             cut_off: false,
@@ -783,10 +787,14 @@ impl SessionView {
     }
 
     /// Whether the task of the turn that this session waits for is over: nothing
-    /// but this session holds its `cancel_flag`.
+    /// but this session holds its `cancel_flag`. There is no such flag for a turn
+    /// of a client of the web API, so the processor says whether that one works.
     pub(crate) fn turn_task_is_over(&self) -> bool {
-        let flag = self.cancel_flag.as_ref();
-        flag.is_none_or(|flag| Arc::strong_count(flag) == 1)
+        match (&self.cancel_flag, &self.session_id) {
+            (Some(flag), _) => Arc::strong_count(flag) == 1,
+            (None, Some(id)) => !codemason_agent::session::working::is_working(id),
+            (None, None) => true,
+        }
     }
 
     /// Whether an event that ends a turn is of the one before the turn that was
