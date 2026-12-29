@@ -1,0 +1,415 @@
+//! `/loop pause`, `/loop resume`, `/loop stop` and `/loop status`, and the turn
+//! that a loop runs in, whether it is new or goes on.
+//!
+//! Dependencies: `codemason-agent` for the loops themselves, `codemason-storage`
+//! for the ones that are not over, and the session map for the ended ones.
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use codemason_agent::agent::AgentInfo;
+use codemason_agent::event::Event;
+use codemason_agent::message::Message;
+use codemason_agent::session::loop_resume::{LoopProgress, ResumeRefused, resume_prompt};
+use codemason_agent::session::loop_state::LoopSpec;
+use codemason_agent::session::loop_store::{PAUSED_BY_CRASH, PAUSED_BY_USER, stale_before_ms};
+use codemason_storage::{LoopRunState, SavedLoop};
+
+use crate::app::App;
+use crate::app::state::LogLevel;
+use crate::session_map::MapLoop;
+use crate::status_text;
+
+/// A word after `/loop` that acts on the loop of the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LoopWord {
+    /// Pauses the running loop.
+    Pause,
+    /// Goes on with the paused loop, or with the ended one.
+    Resume,
+    /// Ends the running or paused loop.
+    Stop,
+    /// Tells about the loop.
+    Status,
+}
+
+impl LoopWord {
+    /// The word that `args` is. With more after it, it is the name of an agent.
+    pub(super) fn parse(args: &str) -> Option<Self> {
+        match args.trim().to_ascii_lowercase().as_str() {
+            "pause" => Some(Self::Pause),
+            "resume" => Some(Self::Resume),
+            "stop" => Some(Self::Stop),
+            "status" => Some(Self::Status),
+            _ => None,
+        }
+    }
+
+    /// Whether it is of use only while the loop runs, so that it must not wait
+    /// for the end of the turn.
+    pub(super) const fn runs_mid_turn(self) -> bool {
+        match self {
+            Self::Pause | Self::Stop | Self::Status => true,
+            Self::Resume => false,
+        }
+    }
+}
+
+/// How the loop of a turn begins.
+pub(super) enum LoopStart {
+    /// A new one.
+    New(LoopSpec),
+    /// The paused one of the session.
+    Paused,
+    /// One that has ended, from here.
+    Ended(LoopProgress),
+}
+
+impl App {
+    /// Does what `word` says with the loop of the session in view.
+    pub(super) fn run_loop_word(&mut self, word: LoopWord) {
+        let Some(id) = self.session.session_id.clone() else {
+            self.status = status_text::NO_ACTIVE_SESSION.to_string();
+            return;
+        };
+        match word {
+            LoopWord::Pause => self.pause_loop(&id),
+            LoopWord::Resume => self.resume_loop(&id),
+            LoopWord::Stop => self.stop_loop(&id),
+            LoopWord::Status => self.show_loop_status(&id),
+        }
+    }
+
+    /// The stored loop of session `id`. One whose process is gone is paused
+    /// first, so that it can be resumed.
+    fn stored_loop(&self, id: &str) -> anyhow::Result<Option<SavedLoop>> {
+        self.storage
+            .pause_abandoned_loops(stale_before_ms(), PAUSED_BY_CRASH)?;
+        let loops = self.storage.saved_loops()?;
+        Ok(loops.into_iter().find(|run| run.session_id == id))
+    }
+
+    /// [`Self::stored_loop`]; when it cannot be read, the status line says so.
+    fn stored_loop_or_say(&mut self, id: &str) -> Option<Option<SavedLoop>> {
+        match self.stored_loop(id) {
+            Ok(run) => Some(run),
+            Err(e) => {
+                tracing::warn!(error = %e, session_id = id, "loop not read");
+                self.status = format!("loop: it could not be read: {e}");
+                None
+            }
+        }
+    }
+
+    /// Asks the running loop of session `id` to pause.
+    fn pause_loop(&mut self, id: &str) {
+        if self
+            .session_processor
+            .request_loop_pause(id, PAUSED_BY_USER)
+        {
+            self.status = status_text::LOOP_PAUSING.to_string();
+            return;
+        }
+        let Some(run) = self.stored_loop_or_say(id) else {
+            return;
+        };
+        self.status = match run.map(|run| run.state) {
+            None => status_text::LOOP_NONE_RUNS,
+            Some(LoopRunState::Paused) => status_text::LOOP_IS_PAUSED,
+            Some(LoopRunState::Running) => status_text::LOOP_RUNS_ELSEWHERE,
+        }
+        .to_string();
+    }
+
+    /// Ends the running loop of session `id` as Esc does, or the paused one.
+    fn stop_loop(&mut self, id: &str) {
+        if self.session_processor.request_loop_interrupt(id) {
+            self.halt_running_agent();
+            self.status = status_text::LOOP_STOPPING.to_string();
+            return;
+        }
+        let Some(run) = self.stored_loop_or_say(id) else {
+            return;
+        };
+        // Its card is made from this when it has ended.
+        if let Some(Ok(progress)) = run.as_ref().map(progress_of) {
+            self.note_loop_start(id, &progress);
+        }
+        self.status = match run.map(|run| run.state) {
+            None => status_text::LOOP_NONE_RUNS,
+            Some(LoopRunState::Running) => status_text::LOOP_RUNS_ELSEWHERE,
+            Some(LoopRunState::Paused) => {
+                let processor = Arc::clone(&self.session_processor);
+                let id = id.to_string();
+                tokio::spawn(async move {
+                    // Its end is an event. Without one, the session is told why.
+                    let refused = match processor.stop_paused_loop(&id).await {
+                        Ok(true) => return,
+                        Ok(false) => ResumeRefused::Runs,
+                        Err(refused) => refused,
+                    };
+                    processor.event_bus.publish(Event::AgentError {
+                        session_id: id,
+                        error: refused.to_string(),
+                    });
+                });
+                status_text::LOOP_STOPPED
+            }
+        }
+        .to_string();
+    }
+
+    /// Goes on with the loop of session `session_id`: with the paused one, else
+    /// with the ended one whose card is still there. When it cannot, nothing
+    /// changes and the status line says why.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session in view.
+    pub fn resume_loop(&mut self, session_id: &str) {
+        if self.session.session_id.as_deref() != Some(session_id) {
+            self.status = status_text::NO_ACTIVE_SESSION.to_string();
+            return;
+        }
+        if !self.can_start_loop() {
+            return;
+        }
+        if self.session.turn_in_flight() || self.is_input_blocked() {
+            self.status = status_text::LOOP_NEEDS_END_OF_TURN.to_string();
+            return;
+        }
+        let Some(stored) = self.stored_loop_or_say(session_id) else {
+            return;
+        };
+        let (progress, start) = match stored {
+            Some(run) if run.state == LoopRunState::Running => {
+                self.status = status_text::LOOP_RUNS_ELSEWHERE.to_string();
+                return;
+            }
+            Some(run) => match progress_of(&run) {
+                Ok(progress) => (progress, LoopStart::Paused),
+                Err(e) => {
+                    self.status = format!("loop: it could not be read: {e}");
+                    return;
+                }
+            },
+            None => {
+                let ended = crate::session_map::loop_run(self, session_id);
+                let Some(progress) = ended.and_then(MapLoop::resumes_from) else {
+                    self.status = status_text::LOOP_NOTHING_TO_RESUME.to_string();
+                    return;
+                };
+                (progress.clone(), LoopStart::Ended(progress))
+            }
+        };
+        // The next end offers the files from before the loop again.
+        self.session.pending_rollback = None;
+        self.note_loop_start(session_id, &progress);
+        let shown = format!("[loop resumed] {}", progress.spec.goal);
+        let agent = self.loop_dispatch_agent(&progress.spec);
+        self.run_loop_turn(session_id, agent, shown, start);
+    }
+
+    /// Whether a loop can start or go on in the session in view; if not, the
+    /// status line says what is missing.
+    pub(super) fn can_start_loop(&mut self) -> bool {
+        let missing = if self.configured_provider.is_none() {
+            status_text::LOOP_NEEDS_PROVIDER
+        } else if self.session.selected_model.is_none() {
+            status_text::LOOP_NEEDS_MODEL
+        } else if self.session.session_id.is_none() {
+            status_text::NO_ACTIVE_SESSION
+        } else {
+            return true;
+        };
+        self.status = missing.to_string();
+        false
+    }
+
+    /// Why no new loop can start in the session in view: it has one that is not
+    /// over. A loop that cannot be read does not stand in the way.
+    pub(super) fn loop_in_the_way(&self) -> Option<String> {
+        let id = self.session.session_id.as_deref()?;
+        let run = match self.stored_loop(id) {
+            Ok(run) => run?,
+            Err(e) => {
+                tracing::warn!(error = %e, session_id = id, "loop not read");
+                return None;
+            }
+        };
+        Some(match run.state {
+            LoopRunState::Running => "the loop of this session is running already".to_string(),
+            LoopRunState::Paused => "this session has a paused loop: go on with `/loop resume`, \
+                                     or end it with `/loop stop`"
+                .to_string(),
+        })
+    }
+
+    /// Sends the message that a loop works on, as a turn of the session in view.
+    ///
+    /// The loop is registered in the task that sends the message, so that it is
+    /// there before the first step. When that is refused, the turn ends and the
+    /// status line says why.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session in view.
+    /// * `agent` - what drives the loop.
+    /// * `shown` - the message as the transcript shows it.
+    /// * `start` - how the loop begins.
+    pub(super) fn run_loop_turn(
+        &mut self,
+        session_id: &str,
+        agent: AgentInfo,
+        shown: String,
+        start: LoopStart,
+    ) {
+        let short = crate::app::helpers::truncate_to_char_boundary(&shown, 120).to_string();
+        self.push_log_no_agent(LogLevel::Info, format!("loop started: {short}"));
+        self.session
+            .messages
+            .push(Message::user_text(session_id, shown));
+        self.schedule_context_snapshot_refresh();
+        self.set_status_working("loop running");
+        self.session.stream_in_bytes = 0;
+        self.session.stream_out_bytes = 0;
+        self.trim_messages_if_needed();
+
+        let id = session_id.to_string();
+        let processor = Arc::clone(&self.session_processor);
+        let flag = Arc::new(AtomicBool::new(false));
+        self.session.cancel_flag = Some(Arc::clone(&flag));
+        tokio::spawn(async move {
+            let message = match start {
+                LoopStart::New(spec) => {
+                    let goal = spec.goal.clone();
+                    processor.start_loop(&id, spec).await;
+                    Ok(goal)
+                }
+                LoopStart::Paused => {
+                    let from = processor.resume_paused_loop(&id).await;
+                    from.map(|from| resume_prompt(&from))
+                }
+                LoopStart::Ended(from) => {
+                    let from = processor.resume_ended_loop(&id, from).await;
+                    from.map(|from| resume_prompt(&from))
+                }
+            };
+            let message = match message {
+                Ok(message) => message,
+                Err(refused) => {
+                    // The session is free again once this lets go of the turn.
+                    drop(flag);
+                    processor.event_bus.publish(Event::AgentError {
+                        session_id: id,
+                        error: refused.to_string(),
+                    });
+                    return;
+                }
+            };
+            if let Err(e) = processor.process_message(&id, &message, &agent, flag).await {
+                // Escalate above debug: the user already saw "loop running",
+                // so a silent swallow here would leave the loop apparently
+                // running while the goal message never processed.
+                tracing::error!(error = %e, "Failed to process loop goal message");
+            }
+        });
+    }
+
+    /// Writes what is known of the loop of session `id` to the transcript.
+    fn show_loop_status(&mut self, id: &str) {
+        let Some(stored) = self.stored_loop_or_say(id) else {
+            return;
+        };
+        let report = match stored {
+            Some(run) => stored_report(&run),
+            None => crate::session_map::loop_run(self, id).map_or_else(
+                || "This session has no loop. `/loop` starts one.".to_string(),
+                ended_report,
+            ),
+        };
+        // A turn can be writing its answer meanwhile.
+        self.on_report_block(&format!("From: /loop status\n\n{report}"));
+        self.status = status_text::LOOP_STATUS.to_string();
+    }
+
+    /// Tells the session in view that its loop is paused.
+    pub(super) fn on_loop_paused(&mut self, reason: &str, iterations: u64) {
+        let count = crate::app::helpers::plural(iterations, "iteration");
+        self.on_report_block(&format!(
+            "[..] Goal loop paused - {count}\nReason: {reason}\nGo on with `/loop resume`, or \
+             end it with `/loop stop`."
+        ));
+        self.push_log_no_agent(LogLevel::Info, format!("loop paused * {count} * {reason}"));
+        self.status = status_text::LOOP_IS_PAUSED.to_string();
+    }
+}
+
+/// How far a stored loop has come.
+fn progress_of(run: &SavedLoop) -> serde_json::Result<LoopProgress> {
+    Ok(LoopProgress {
+        spec: serde_json::from_str(&run.spec)?,
+        steps: run.steps,
+        tokens: run.tokens,
+        last_check: run.last_check.clone(),
+    })
+}
+
+/// `/loop status` of a loop that is not over.
+fn stored_report(run: &SavedLoop) -> String {
+    let spec = serde_json::from_str::<LoopSpec>(&run.spec).unwrap_or_default();
+    let state = match run.state {
+        LoopRunState::Running => "running".to_string(),
+        LoopRunState::Paused => match &run.pause_reason {
+            Some(reason) => format!("paused - {reason}"),
+            None => "paused".to_string(),
+        },
+    };
+    let last_check = run.last_check.as_deref();
+    let mut report = report(&spec, &state, run.steps, Some(run.tokens), last_check);
+    report.push_str(match run.state {
+        LoopRunState::Running => "\n`/loop pause` pauses it, `/loop stop` ends it.",
+        LoopRunState::Paused => "\n`/loop resume` goes on with it, `/loop stop` ends it.",
+    });
+    report
+}
+
+/// `/loop status` of a loop that has ended, or that runs and is not stored.
+fn ended_report(run: &MapLoop) -> String {
+    let state = run.end.as_ref().map_or_else(
+        || "running".to_string(),
+        |end| {
+            let steps = u64::from(run.steps);
+            let how = crate::session_map::loop_text(&end.status, steps, end.reason.as_deref());
+            format!("ended - {how}")
+        },
+    );
+    let mut report = report(&run.spec, &state, run.steps, run.tokens, None);
+    if run.resumes_from().is_some() {
+        report.push_str("\n`/loop resume` goes on with it.");
+    }
+    report
+}
+
+/// The lines that every `/loop status` has.
+fn report(
+    spec: &LoopSpec,
+    state: &str,
+    steps: u32,
+    tokens: Option<u64>,
+    last_check: Option<&str>,
+) -> String {
+    let of = |limit: Option<u64>| limit.map_or_else(String::new, |limit| format!(" of {limit}"));
+    let mut report = format!(
+        "- Goal: {}\n- State: {state}\n- Steps: {steps}{}\n",
+        spec.goal,
+        of(spec.max_steps.map(u64::from))
+    );
+    if let Some(tokens) = tokens {
+        report.push_str(&format!("- Tokens: {tokens}{}\n", of(spec.cost_limit)));
+    }
+    if let Some(last_check) = last_check {
+        report.push_str(&format!("- Last check: {last_check}\n"));
+    }
+    report
+}

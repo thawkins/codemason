@@ -19,15 +19,16 @@
 //! reusable [`InputField`](crate::input_field::InputField) widget.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use crate::input_event::{Key, KeyInput};
 
 use codemason_agent::agent::AgentInfo;
+use codemason_agent::session::loop_resume::LoopProgress;
 use codemason_agent::session::loop_state::LoopSpec;
 
 use codemason_config::LoopConfig;
 
+use crate::app::loop_commands::LoopStart;
 use crate::app::state::App;
 use crate::input_field::InputField;
 
@@ -442,6 +443,11 @@ pub fn handle_loop_setup_key(app: &mut App, key: KeyInput) {
             let defaults = loop_config_defaults();
             match build_spec_from_state(&state, &defaults) {
                 Ok(spec) => {
+                    if let Some(reason) = app.loop_in_the_way() {
+                        state.error = Some(reason);
+                        app.loop_setup = Some(state);
+                        return;
+                    }
                     app.loop_setup_draft = None;
                     app.start_goal_loop(spec);
                 }
@@ -505,7 +511,15 @@ denied a forced checkpoint).
 | `/loop` | Open the interactive setup dialog |
 | `/loop <agent> <goal text...>` | Start immediately with defaults |
 | `/loop <agent> --max-steps N --cost_limit N --timeout N <goal...>` | Start with one-shot budget overrides |
+| `/loop pause` | Pause the running loop; runs at once, also during a turn |
+| `/loop resume` | Go on with the paused loop, or with an ended one that did not reach its goal |
+| `/loop stop` | End the running or paused loop; runs at once |
+| `/loop status` | Show the goal, the state, the steps, the tokens and the last check |
 | `/loop help` | Show this help |
+
+The words `pause`, `resume`, `stop` and `status` are commands only when nothing
+follows them: `/loop status fix the header` starts the agent `status`. A paused
+loop is kept when the app is closed.
 
 ### One-shot flags
 
@@ -582,66 +596,36 @@ fn loop_config_defaults() -> LoopConfig {
 
 impl App {
     /// Start a goal-driven loop for the current session (FR-002 confirm
-    /// path).
-    ///
-    /// Mirrors the user-message UI bookkeeping of `dispatch_user_message`
-    /// (message push, status, log line, cancel flag) and then - inside ONE
-    /// spawned task - registers the loop spec with the session processor
-    /// and sends the goal text through the normal message path, so the loop
-    /// tracker exists before the first iteration begins.
+    /// path). Refused while the session has a loop that is not over.
     pub(crate) fn start_goal_loop(&mut self, spec: LoopSpec) {
-        if self.configured_provider.is_none() {
-            self.status = crate::status_text::LOOP_NEEDS_PROVIDER.to_string();
-            return;
-        }
-        if self.session.selected_model.is_none() {
-            self.status = crate::status_text::LOOP_NEEDS_MODEL.to_string();
+        if !self.can_start_loop() {
             return;
         }
         let Some(sid) = self.session.session_id.clone() else {
-            self.status = crate::status_text::NO_ACTIVE_SESSION.to_string();
             return;
         };
-
-        self.note_loop_start(&sid, &spec);
-
-        // User-message bookkeeping (mirrors dispatch_user_message).
-        let goal_text = spec.goal.clone();
-        let display_text = format!("[loop {}] {}", spec.agent, goal_text);
-        let msg = codemason_agent::message::Message::user_text(&sid, display_text.clone());
-        self.session.messages.push(msg);
-        self.session.last_prompt = goal_text.clone();
-        self.schedule_context_snapshot_refresh();
-        self.add_to_history(goal_text.clone());
+        if let Some(reason) = self.loop_in_the_way() {
+            self.on_report_block(&format!("From: /loop\n\n**Error:** {reason}."));
+            self.status = crate::status_text::LOOP_NOT_STARTED.to_string();
+            return;
+        }
+        self.note_loop_start(
+            &sid,
+            &LoopProgress {
+                spec: spec.clone(),
+                steps: 0,
+                tokens: 0,
+                last_check: None,
+            },
+        );
+        self.session.last_prompt = spec.goal.clone();
+        self.add_to_history(spec.goal.clone());
         self.session.input.clear();
         self.session.input_cursor = 0;
         self.file_menu = None;
-        self.set_status_working("loop running");
-        self.session.stream_in_bytes = 0;
-        self.session.stream_out_bytes = 0;
-        self.trim_messages_if_needed();
-        let truncated = crate::app::helpers::truncate_to_char_boundary(&goal_text, 120);
-        self.push_log_no_agent(
-            crate::app::state::LogLevel::Info,
-            format!("loop started [{}]: {}", spec.agent, truncated),
-        );
-
+        let shown = format!("[loop {}] {}", spec.agent, spec.goal);
         let agent = self.loop_dispatch_agent(&spec);
-        let processor = self.session_processor.clone();
-        let flag = Arc::new(AtomicBool::new(false));
-        self.session.cancel_flag = Some(flag.clone());
-        tokio::spawn(async move {
-            processor.start_loop(&sid, spec).await;
-            if let Err(e) = processor
-                .process_message(&sid, &goal_text, &agent, flag)
-                .await
-            {
-                // Escalate above debug: the user already saw "loop running",
-                // so a silent swallow here would leave the loop apparently
-                // running while the goal message never processed.
-                tracing::error!(error = %e, "Failed to process loop goal message");
-            }
-        });
+        self.run_loop_turn(&sid, agent, shown, LoopStart::New(spec));
     }
 
     /// Resolve the [`AgentInfo`] that will drive the loop.
@@ -649,7 +633,7 @@ impl App {
     /// The spec's agent preset wins; an unknown preset name falls back to
     /// the currently selected agent so a typo never silently changes the
     /// driver.
-    fn loop_dispatch_agent(&self, spec: &LoopSpec) -> AgentInfo {
+    pub(super) fn loop_dispatch_agent(&self, spec: &LoopSpec) -> AgentInfo {
         let config = self.current_config();
         if let Ok(agent) = codemason_agent::agent::resolve_agent(&spec.agent, &config) {
             let mut agent = Arc::unwrap_or_clone(agent);

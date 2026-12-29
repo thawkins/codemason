@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use codemason_agent::session::loop_resume::LoopProgress;
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_agent::task::TaskStatus;
 use codemason_agent::team::MemberStatus;
@@ -45,8 +46,8 @@ use approvals::{
 };
 use ends::RunEnds;
 pub(crate) use ends::read_coverage;
-pub(crate) use events::autofix_text;
 pub use events::{MapEvent, MapEvents, Outcome};
+pub(crate) use events::{autofix_text, loop_text};
 use requests::{OpenRequests, key_of, open_requests};
 pub use updates::UPDATE_RATES;
 
@@ -200,6 +201,32 @@ pub struct LoopEnd {
 }
 
 impl MapLoop {
+    /// How far a loop that has ended without reaching its goal had come, to go
+    /// on from there. One that used up its budget gets the same budget again.
+    ///
+    /// # Returns
+    ///
+    /// `None` for a loop that has not ended, that reached its goal or whose goal
+    /// is not known.
+    #[must_use]
+    pub fn resumes_from(&self) -> Option<LoopProgress> {
+        let end = self.end.as_ref()?;
+        if end.status == "completed" || self.spec.goal.is_empty() {
+            return None;
+        }
+        let (steps, tokens) = if end.status == "budget_exhausted" {
+            (0, 0)
+        } else {
+            (self.steps, self.tokens.unwrap_or_default())
+        };
+        Some(LoopProgress {
+            spec: (*self.spec).clone(),
+            steps,
+            tokens,
+            last_check: None,
+        })
+    }
+
     /// How far the loop has used up its budgets.
     ///
     /// # Returns
@@ -925,7 +952,7 @@ const fn needs(kind: PendingKind) -> Work {
 }
 
 /// The loop of session `id`: the running one, else the ended one.
-fn loop_run<'a>(app: &'a App, id: &str) -> Option<&'a MapLoop> {
+pub(crate) fn loop_run<'a>(app: &'a App, id: &str) -> Option<&'a MapLoop> {
     let running = app.session_map.loops.get(id);
     running.or_else(|| app.session_map.run_ends.loop_run(id))
 }

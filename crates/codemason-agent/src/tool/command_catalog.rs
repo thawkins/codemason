@@ -410,7 +410,7 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
     },
     CommandCatalogEntry {
         trigger: "loop",
-        description: "Goal-driven agent loop: /loop opens setup, /loop <agent> <goal> starts, /loop help shows usage",
+        description: "Goal-driven agent loop: /loop opens setup, /loop <agent> <goal> starts, /loop pause|resume|stop|status act on it, /loop help shows usage",
         subcommands: HELP_ONLY,
         flags: LOOP_FLAGS,
     },

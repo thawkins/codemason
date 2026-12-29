@@ -366,7 +366,7 @@ impl Provider for ScriptedProvider {
 
 /// App wired to a scripted provider so `process_message` never touches the
 /// network; the captured-request handle counts real conversation requests.
-fn make_scripted_app() -> (App, Arc<Mutex<Vec<ChatRequest>>>) {
+pub fn make_scripted_app() -> (App, Arc<Mutex<Vec<ChatRequest>>>) {
     let captured = Arc::new(Mutex::new(Vec::new()));
     let event_bus = Arc::new(EventBus::default());
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));

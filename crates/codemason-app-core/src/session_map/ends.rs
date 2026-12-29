@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use codemason_agent::session::loop_resume::LoopProgress;
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_specs::SpecManager;
 use codemason_specs::spec::SpecId;
@@ -200,13 +201,13 @@ impl App {
     /// # Arguments
     ///
     /// * `session_id` - the session it starts in.
-    /// * `spec` - what it was started with.
-    pub(crate) fn note_loop_start(&mut self, session_id: &str, spec: &LoopSpec) {
-        let spec = self.session_processor.with_loop_defaults(spec.clone());
+    /// * `from` - what it was started with, and how far it had come if it goes on.
+    pub(crate) fn note_loop_start(&mut self, session_id: &str, from: &LoopProgress) {
+        let spec = self.session_processor.with_loop_defaults(from.spec.clone());
         let run = MapLoop {
             spec: Arc::new(spec),
-            steps: 0,
-            tokens: None,
+            steps: from.steps,
+            tokens: (from.tokens > 0).then_some(from.tokens),
             end: None,
         };
         let past = &mut self.session_map.past_loops;

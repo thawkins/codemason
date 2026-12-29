@@ -947,6 +947,36 @@ pub const HALTING: &str = "halting agent...";
 /// An entry of the prompt history was copied.
 pub const HISTORY_COPIED: &str = "history: copied to clipboard";
 
+/// No loop runs that could be paused or stopped.
+pub const LOOP_NONE_RUNS: &str = "loop: none runs in this session";
+
+/// The loop of the session is paused.
+pub const LOOP_IS_PAUSED: &str = "loop: paused - /loop resume goes on with it";
+
+/// The loop pauses after its step.
+pub const LOOP_PAUSING: &str = "loop: pausing after the current step...";
+
+/// The loop stops after its stage.
+pub const LOOP_STOPPING: &str = "loop: stopping after the current stage...";
+
+/// The paused loop was ended.
+pub const LOOP_STOPPED: &str = "loop: stopped";
+
+/// `/loop status` ran.
+pub const LOOP_STATUS: &str = "loop: status";
+
+/// The loop of the session belongs to another process.
+pub const LOOP_RUNS_ELSEWHERE: &str = "loop: it runs in another codemason";
+
+/// `/loop resume` found neither a paused loop nor one that ended without its goal.
+pub const LOOP_NOTHING_TO_RESUME: &str = "loop: nothing to resume in this session";
+
+/// `/loop resume` has to wait for the turn.
+pub const LOOP_NEEDS_END_OF_TURN: &str = "loop: a turn runs - resume it afterwards";
+
+/// The session has a loop already.
+pub const LOOP_NOT_STARTED: &str = "loop: not started - this session has one already";
+
 /// `/loop` found no model.
 pub const LOOP_NEEDS_MODEL: &str = "loop: no model selected - use /model first";
 

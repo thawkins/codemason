@@ -533,6 +533,13 @@ impl App {
             } if self.is_current_session(session_id) => {
                 self.on_loop_terminated(status, iterations, verification, reason);
             }
+            Event::LoopPaused {
+                ref session_id,
+                ref reason,
+                iterations,
+            } if self.is_current_session(session_id) => {
+                self.on_loop_paused(reason, iterations);
+            }
             Event::LoopChangeSummary {
                 ref session_id,
                 ref status,
