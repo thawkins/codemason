@@ -193,9 +193,10 @@ fn answer(finished: FinishedRun, name: &str) -> Result<String, String> {
 fn tell(sub: &str, refused: StartError) -> CliExit {
     let (reason, exit) = match refused {
         e @ (StartError::Name(_) | StartError::UnknownJob(_)) => (e.to_string(), CliExit::usage()),
-        e @ (StartError::Disabled | StartError::AlreadyRunning(_) | StartError::Refused(_)) => {
-            (e.to_string(), CliExit::failure())
-        }
+        e @ (StartError::Disabled
+        | StartError::AlreadyRunning(_)
+        | StartError::WaitsForApproval(_)
+        | StartError::Refused(_)) => (e.to_string(), CliExit::failure()),
         StartError::Storage(e) => (format!("{e:#}"), CliExit::failure()),
     };
     cliprintln_err!("cdmn scheduled {sub}: {}", sanitize_terminal(&reason));

@@ -17,7 +17,7 @@ use codemason_agent::Config;
 use codemason_agent::scheduled::Job;
 use codemason_agent::storage::RunOwner;
 use codemason_server::routes::{AppState, router};
-use codemason_types::{AppJob, JobSource, RunTrigger, ScheduledRun};
+use codemason_types::{AppJob, JobSource, RunOutcome, RunTrigger, ScheduledRun};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
@@ -782,4 +782,194 @@ async fn app_jobs_are_not_served() {
     assert_eq!(unknown, webhook);
     let runs = state.storage.list_recent_runs(None, 10).expect("runs");
     assert!(runs.is_empty(), "no run started: {runs:?}");
+}
+
+/// The secret of the webhook, and an empty folder for the user config, which the
+/// engine reads together with that of a job's folder.
+struct WorkflowEnv {
+    prev: Option<std::ffi::OsString>,
+    _secret: SecretEnv,
+    folder: std::path::PathBuf,
+}
+
+impl WorkflowEnv {
+    fn new() -> Self {
+        let secret = SecretEnv::set(Some(WEBHOOK_SECRET));
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/temp")
+            .join(format!("scheduled_surface-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let prev = std::env::var_os("XDG_CONFIG_HOME");
+        // SAFETY: under the crate-wide env lock, which `secret` holds.
+        // env-isolation: `SecretEnv` holds the crate-wide lock.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", folder.join("user")) };
+        Self {
+            prev,
+            _secret: secret,
+            folder,
+        }
+    }
+
+    /// Writes the workflow `flow`, which has the input `issue` and only asks a
+    /// person, and returns a state whose job `triage` runs it for a webhook.
+    fn state(&self) -> AppState {
+        let workflows = self.folder.join(".codemason").join("workflows");
+        std::fs::create_dir_all(&workflows).expect("folder");
+        let workflow = serde_json::json!({
+            "version": 1,
+            "name": "flow",
+            "inputs": { "issue": { "required": true } },
+            "steps": { "accept": { "type": "approval", "message": "Go on?" } },
+            "links": [],
+        });
+        std::fs::write(workflows.join("flow.json"), workflow.to_string()).expect("write");
+        let config = serde_json::json!({ "scheduled": { "jobs": [{
+            "id": "triage",
+            "trigger": { "kind": "webhook" },
+            "webhook_secret_env": WEBHOOK_SECRET_ENV,
+            "directory": self.folder,
+            "workflow": { "name": "flow", "inputs": { "issue": "{{payload}}" } },
+        }] } });
+        state_with_jobs("tok", &serde_json::from_value(config).expect("config"))
+    }
+}
+
+impl Drop for WorkflowEnv {
+    fn drop(&mut self) {
+        // SAFETY: as in `new`; the lock is released after this.
+        // env-isolation: `SecretEnv` still holds the crate-wide lock.
+        match self.prev.take() {
+            Some(v) => unsafe { std::env::set_var("XDG_CONFIG_HOME", v) },
+            None => unsafe { std::env::remove_var("XDG_CONFIG_HOME") },
+        }
+        // INTENTIONAL: what is left lies in the ignored `target/temp/`.
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// `POST /scheduled/triage/webhook` with `body`.
+async fn post_triage(app: &axum::Router, body: &'static str) -> axum::response::Response {
+    let request = Request::builder()
+        .method("POST")
+        .uri("/scheduled/triage/webhook")
+        .header("Authorization", format!("Bearer {WEBHOOK_SECRET}"))
+        .body(Body::from(body))
+        .expect("request");
+    app.clone().oneshot(request).await.expect("oneshot")
+}
+
+/// How the runs of `triage` ended, newest first.
+fn triage_outcomes(state: &AppState) -> Vec<Option<RunOutcome>> {
+    let runs = state
+        .storage
+        .list_scheduled_runs(JobSource::Config, "triage", 100);
+    let runs = runs.expect("list runs").into_iter();
+    runs.map(|run| run.outcome).collect()
+}
+
+/// Asserts that both routes answer `409` with `reason`, and that only the
+/// webhook is recorded, as skipped.
+async fn assert_held(state: &AppState, reason: &str) {
+    let app = router(state.clone());
+    let before = triage_outcomes(state);
+    let by_hand = send(&app, "POST", "/scheduled/triage/run").await;
+    let status = by_hand.status();
+    let body = body_json(by_hand).await.to_string();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains(reason), "{body}");
+    assert_eq!(triage_outcomes(state), before);
+
+    let webhook = post_triage(&app, WEBHOOK_BODY).await;
+    let status = webhook.status();
+    let body = body_json(webhook).await.to_string();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains(reason), "{body}");
+    let mut expected = before;
+    expected.push(Some(RunOutcome::Skipped));
+    expected.sort_by_key(Option::is_some);
+    let mut after = triage_outcomes(state);
+    after.sort_by_key(Option::is_some);
+    assert_eq!(after, expected);
+}
+
+/// Waits until the one workflow run of `state` waits for its approval, and
+/// returns its id and its inputs.
+async fn wait_for_approval(state: &AppState) -> (String, String) {
+    for _ in 0..1000 {
+        let runs = state.storage.workflow_runs(10).expect("workflow runs");
+        if let [run] = runs.as_slice()
+            && run.status.as_str() == "waiting"
+        {
+            return (run.id.clone(), run.inputs_json.clone());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!(
+        "it never waits: {:?}",
+        state
+            .storage
+            .list_scheduled_runs(JobSource::Config, "triage", 10)
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_held_workflow_answers_409_in_every_case() {
+    let env = WorkflowEnv::new();
+
+    // The run of another process, which still waits for its MCP servers.
+    let state = env.state();
+    let job = state.job_engine.definition("triage").expect("defined");
+    let folder = Job::from_config(&job, &env.folder).directory;
+    let mut run = ScheduledRun::start(
+        "first".to_string(),
+        JobSource::Config,
+        "triage".to_string(),
+        folder.display().to_string(),
+        RunTrigger::Webhook,
+        "local".to_string(),
+    );
+    run.workflow = Some("flow".to_string());
+    let now_ms = Utc::now().timestamp_millis();
+    let owner = RunOwner {
+        token: "another-process",
+        now_ms,
+        stale_before_ms: 0,
+    };
+    let started = state.storage.start_scheduled_run(&run, owner);
+    assert!(started.expect("seed the run"));
+    let going = "job `triage` is already running";
+    assert_held(&state, going).await;
+
+    // One that this server started, and that waits for a person.
+    let state = env.state();
+    let accepted = post_triage(&router(state.clone()), WEBHOOK_BODY).await;
+    assert_eq!(accepted.status(), StatusCode::OK);
+    let (workflow_run, inputs) = wait_for_approval(&state).await;
+    let inputs: serde_json::Value = serde_json::from_str(&inputs).expect("inputs");
+    let issue = inputs["issue"].as_str().expect("the input");
+    assert!(issue.starts_with("<webhook-payload>"), "{issue}");
+    assert!(issue.contains(WEBHOOK_BODY), "{issue}");
+    let reason = "`triage` waits for an approval: answer it or cancel its run first";
+    assert_held(&state, reason).await;
+
+    // Someone answered elsewhere, and a runner goes on with it.
+    let now_ms = Utc::now().timestamp_millis();
+    let storage = &state.storage;
+    let taken = storage.claim_workflow_run(&workflow_run, "runner", now_ms, i64::MAX);
+    assert!(taken.expect("claim").is_some());
+    assert_held(&state, going).await;
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn an_empty_webhook_puts_nothing_into_a_workflow() {
+    let env = WorkflowEnv::new();
+    let state = env.state();
+
+    let accepted = post_triage(&router(state.clone()), " \n").await;
+
+    assert_eq!(accepted.status(), StatusCode::OK);
+    let (_, inputs) = wait_for_approval(&state).await;
+    assert_eq!(inputs, r#"{"issue":""}"#);
 }

@@ -24,6 +24,10 @@
 //! A job of the app can also be work that is no agent turn, which a
 //! [`JobHandler`] of its process runs (see [`handler`]).
 //!
+//! A job of either source can run a workflow in place of an agent. Its run then
+//! follows a workflow run, which can outlive this process (see the
+//! `workflow_run` module).
+//!
 //! A run is recorded in the database before its agent starts and is owned by
 //! the engine that recorded it. While the agent works the engine reports that
 //! it is alive; an engine that stopped doing so loses the run to the next one
@@ -41,6 +45,7 @@ mod listing;
 pub mod notify;
 mod run;
 mod view_config;
+mod workflow_run;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -50,14 +55,17 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use codemason_config::{Config, ConfigJob, ExecutionBackendKind, ScheduledConfig};
-use codemason_storage::{AppJobClaim, ClaimOutcome, DamagedAppJob, RunOwner, Storage, TimerClaim};
+use codemason_storage::{
+    AppJobClaim, ClaimOutcome, DamagedAppJob, Hold, RunOwner, Storage, TimerClaim,
+};
 use codemason_types::sanitize::redact_secrets;
 use codemason_types::schedule::{ParsedSchedule, parse_schedule};
-use codemason_types::{AppJob, JobSource, RunTrigger, ScheduledRun};
+use codemason_types::{AppJob, JobSource, JobWork, RunTrigger, ScheduledRun};
 use parking_lot::Mutex;
 use tokio::sync::watch;
 
 use crate::session::processor::SessionProcessor;
+use crate::workflow;
 use handler::{HandlerRun, JobHandler, RESEARCH_AGENT};
 use view_config::ViewConfig;
 
@@ -96,6 +104,8 @@ pub struct EngineTiming {
     /// For how long [`JobEngine::read_jobs`] remembers the backend that the
     /// config of a folder sets, and a launch config that could not be loaded.
     pub folder_backend: Duration,
+    /// The heartbeat of the workflows that jobs run.
+    pub workflow: workflow::Timing,
 }
 
 impl Default for EngineTiming {
@@ -106,6 +116,7 @@ impl Default for EngineTiming {
             poll: Duration::from_millis(250),
             mcp_wait: Duration::from_secs(30),
             folder_backend: Duration::from_secs(30),
+            workflow: workflow::Timing::default(),
         }
     }
 }
@@ -119,10 +130,13 @@ pub enum StartError {
     /// No enabled config job, or no job of the app, has this id.
     #[error("no enabled job `{0}`")]
     UnknownJob(String),
-    /// A scheduled or manual run of this job is live: of a config job in the
-    /// same folder, of a job of the app in any.
+    /// A run of this job is live: of a config job in the same folder, of a job of
+    /// the app in any. The webhook run of an agent does not count.
     #[error("`{0}` is already running")]
     AlreadyRunning(String),
+    /// The last run of this job waits for a person to answer an approval.
+    #[error("`{0}` waits for an approval: answer it or cancel its run first")]
+    WaitsForApproval(String),
     /// What the job needs is not to be had now, for this reason.
     #[error("{0}")]
     Refused(String),
@@ -203,7 +217,9 @@ type Prepared = Result<HandlerRun, String>;
 /// A recorded run and what it needs to go on.
 struct StartedRun {
     config: ScheduledConfig,
+    /// The job; the input values of a workflow have the payload in them.
     job: Job,
+    /// What its agent is asked to do; empty for a workflow.
     prompt: String,
     run: ScheduledRun,
 }
@@ -211,24 +227,37 @@ struct StartedRun {
 impl StartedRun {
     /// Prepares a run of the config job `def`, which is still to be recorded.
     /// It works in `folder` if the job has no folder of its own.
-    fn of_config_job(
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend of the folder of a workflow cannot be
+    /// looked up.
+    async fn of_config_job(
+        processor: &SessionProcessor,
         config: &ScheduledConfig,
         def: &ConfigJob,
         folder: &Path,
         trigger: RunTrigger,
         payload: &str,
-    ) -> Self {
-        let job = Job::from_config(def, folder);
-        let prompt = match &job.work {
-            Work::Agent { prompt, .. } => job::render_prompt(prompt, payload),
-            Work::Workflow(_) => String::new(),
+    ) -> anyhow::Result<Self> {
+        let mut job = Job::from_config(def, folder);
+        let (prompt, backend) = match &mut job.work {
+            Work::Agent { prompt, .. } => (
+                job::render_prompt(prompt, payload),
+                def.backend_label().to_string(),
+            ),
+            Work::Workflow(workflow) => {
+                workflow_run::fill_payload(workflow, payload);
+                let backend = workflow_run::backend_label(processor, &job.directory).await?;
+                (String::new(), backend)
+            }
         };
-        Self {
+        Ok(Self {
             config: config.clone(),
             prompt,
-            run: new_run(&job, trigger, def.backend_label().to_string()),
+            run: new_run(&job, trigger, backend),
             job,
-        }
+        })
     }
 
     /// Prepares a run of a job of the app that a handler does. Such a run has
@@ -567,12 +596,14 @@ impl JobEngine {
     }
 
     /// Starts job `id` for a webhook request, whose body `payload` is put into
-    /// the prompt. It starts even while another run of the job is live, so no
-    /// payload is lost.
+    /// the prompt, or into the inputs of its workflow. An agent starts even while
+    /// another run of the job is live, so no payload is lost. A workflow does
+    /// not; that start is recorded as skipped.
     ///
     /// # Errors
     ///
-    /// See [`StartError`]; never [`StartError::AlreadyRunning`].
+    /// See [`StartError`]; [`StartError::AlreadyRunning`] and
+    /// [`StartError::WaitsForApproval`] only for a workflow.
     pub async fn run_webhook(
         self: &Arc<Self>,
         id: &str,
@@ -605,7 +636,10 @@ impl JobEngine {
     }
 
     /// Starts a job as [`Self::run_by_name`] and waits for its end. The work of
-    /// a handler succeeds without a reply.
+    /// a handler and a workflow succeed without a reply.
+    ///
+    /// A workflow is waited for only until it waits for an approval itself: the
+    /// run then has no outcome, and its [`ScheduledRun::standing`] says so.
     ///
     /// # Errors
     ///
@@ -668,7 +702,7 @@ impl JobEngine {
         // A task of its own: a caller that stops waiting must not take the
         // watch, and with it the backend setting, away from a busy agent.
         let patience = Some(self.timing.stale);
-        let finished = tokio::spawn(run::execute(Arc::clone(self), started, handled, patience))
+        let finished = tokio::spawn(execute(Arc::clone(self), started, handled, patience))
             .await
             .context("the run was dropped")??;
         Ok(finished)
@@ -696,7 +730,8 @@ impl JobEngine {
             .await?
             .ok_or_else(|| StartError::UnknownJob(id.to_string()))?;
         let Some(agent) = job.agent().map(str::to_string) else {
-            return Err(StartError::Refused(no_workflow_yet(id)));
+            let started = self.app_workflow(self.config(), &job, RunTrigger::Manual);
+            return Ok((self.record_start(started.await?).await?, None));
         };
         let handler = self.handler_for(&agent);
         if handler.is_none() && agent == RESEARCH_AGENT {
@@ -842,23 +877,50 @@ impl JobEngine {
         if let Some(conflict) = def.conflict() {
             return Err(StartError::Refused(never_runs(&def.id, &conflict)));
         }
-        if def.workflow.is_some() {
-            return Err(StartError::Refused(no_workflow_yet(&def.id)));
-        }
-        let started = StartedRun::of_config_job(&config, def, folder, trigger, payload);
+        let processor = &self.processor;
+        let started =
+            StartedRun::of_config_job(processor, &config, def, folder, trigger, payload).await?;
         self.record_start(started).await
+    }
+
+    /// Prepares a run of `job` of the app, which runs a workflow.
+    async fn app_workflow(
+        &self,
+        config: ScheduledConfig,
+        job: &AppJob,
+        trigger: RunTrigger,
+    ) -> anyhow::Result<StartedRun> {
+        let folder = Path::new(&job.directory);
+        let backend = workflow_run::backend_label(&self.processor, folder).await?;
+        Ok(StartedRun::of_app_job(config, job, backend, trigger))
     }
 
     /// Records the run `started`, unless another one holds it back.
     async fn record_start(&self, started: StartedRun) -> Result<StartedRun, StartError> {
         let run = started.run.clone();
-        let recorded = self
-            .record(move |s, owner| s.start_scheduled_run(&run, owner))
+        let (recorded, hold) = self
+            .record(move |s, owner| {
+                if s.start_scheduled_run(&run, owner)? {
+                    return Ok((true, None));
+                }
+                let hold = s.holding_run(run.source, &run.job_id, &run.directory, owner)?;
+                Ok((false, hold))
+            })
             .await?;
-        if !recorded {
-            return Err(StartError::AlreadyRunning(started.job.id));
+        if recorded {
+            return Ok(started);
         }
-        Ok(started)
+        if started.run.trigger == RunTrigger::Webhook {
+            // It was recorded as skipped, and no run may end for days.
+            run::prune(self, &started.job, started.config.run_history_cap).await;
+        }
+        Err(match hold {
+            Some(Hold::Waiting) => StartError::WaitsForApproval(started.job.id),
+            // `None`: it ended a moment ago.
+            Some(Hold::Running | Hold::Suspended) | None => {
+                StartError::AlreadyRunning(started.job.id)
+            }
+        })
     }
 
     /// Records a run with `write`, after ending the runs whose owner is gone.
@@ -915,8 +977,6 @@ impl JobEngine {
             }
             if let Some(conflict) = def.conflict() {
                 self.warn_once(never_runs(&def.id, &conflict));
-            } else if def.workflow.is_some() {
-                self.warn_once(no_workflow_yet(&def.id));
             }
             let Some(text) = def.trigger.schedule() else {
                 continue;
@@ -995,20 +1055,16 @@ impl JobEngine {
             }
             return Ok(());
         }
-        // It stays due, so an engine that can run it starts it.
-        let Some(agent) = job.agent() else {
-            self.warn_once(no_workflow_yet(&job.id));
-            return Ok(());
-        };
-        let handler = self.handler_for(agent);
+        let handler = job.agent().and_then(|agent| self.handler_for(agent));
         // Left to an engine that can run it.
-        if handler.is_none() && agent == RESEARCH_AGENT {
+        if handler.is_none() && job.agent() == Some(RESEARCH_AGENT) {
             return Ok(());
         }
         let trigger = RunTrigger::Schedule;
-        let mut started = match handler {
-            Some(_) => StartedRun::of_handled_job(config.clone(), job, trigger),
-            None => {
+        let mut started = match (&handler, &job.work) {
+            (Some(_), _) => StartedRun::of_handled_job(config.clone(), job, trigger),
+            (None, JobWork::Workflow(_)) => self.app_workflow(config.clone(), job, trigger).await?,
+            (None, JobWork::Agent { .. }) => {
                 let backend = app_run::backend_label(&self.processor, job).await?;
                 StartedRun::of_app_job(config.clone(), job, backend, trigger)
             }
@@ -1092,7 +1148,7 @@ impl JobEngine {
         let next_due = parsed.schedule.advance_next_due(due, now);
         // A job that cannot run is passed over as a switched-off one is, so that
         // it does not start for an old time once its config is put right.
-        let switched_on = config.is_enabled() && def.enabled && def.workflow.is_none();
+        let switched_on = config.is_enabled() && def.enabled && def.conflict().is_none();
         let pass = if switched_on {
             // Switching a job on must not start it for a time it was off.
             let paused = self.paused.lock();
@@ -1112,8 +1168,14 @@ impl JobEngine {
         if !switched_on || stopped() {
             return Ok(());
         }
+        let (processor, launch_dir) = (&self.processor, &self.launch_dir);
         let trigger = RunTrigger::Schedule;
-        let mut started = StartedRun::of_config_job(config, def, &self.launch_dir, trigger, "");
+        let started = StartedRun::of_config_job(processor, config, def, launch_dir, trigger, "");
+        let mut started = started.await?;
+        // Again, because that may have read files.
+        if stopped() {
+            return Ok(());
+        }
         // Not before the due time, by which the claim recognises the skipped
         // run of a one-shot.
         started.run.started_at = now;
@@ -1194,19 +1256,28 @@ impl JobEngine {
     ) -> ScheduledRun {
         let run = started.run.clone();
         // Without a limit it goes on until the outcome is stored.
-        tokio::spawn(run::execute(Arc::clone(self), started, handled, None));
+        tokio::spawn(execute(Arc::clone(self), started, handled, None));
         run
+    }
+}
+
+/// Does the work of a recorded run: its workflow, or else its agent or the work
+/// `handled` of its handler. See [`run::execute`] and [`workflow_run::execute`].
+async fn execute(
+    engine: Arc<JobEngine>,
+    started: StartedRun,
+    handled: Option<Prepared>,
+    patience: Option<Duration>,
+) -> anyhow::Result<FinishedRun> {
+    match &started.job.work {
+        Work::Workflow(_) => workflow_run::execute(engine, started, patience).await,
+        Work::Agent { .. } => run::execute(engine, started, handled, patience).await,
     }
 }
 
 /// Why the config job `id`, with this [`ConfigJob::conflict`], is not started.
 fn never_runs(id: &str, conflict: &str) -> String {
     format!("scheduled job `{id}` never runs: it {conflict}")
-}
-
-/// Why the workflow job `id` is not started.
-fn no_workflow_yet(id: &str) -> String {
-    format!("`{id}` runs a workflow, which this version cannot start")
 }
 
 /// What to tell about a job of the app that cannot be read.
@@ -1221,14 +1292,23 @@ pub fn damaged_job_warning(job: &DamagedAppJob) -> String {
 
 /// The record of a run of `job` that starts now and works in `backend`.
 fn new_run(job: &Job, trigger: RunTrigger, backend: String) -> ScheduledRun {
-    ScheduledRun::start(
+    let run = ScheduledRun::start(
         uuid::Uuid::new_v4().to_string(),
         job.source(),
         job.id.clone(),
         job.directory.display().to_string(),
         trigger,
         backend,
-    )
+    );
+    ScheduledRun {
+        // Before there is a workflow run, only this tells that it holds back
+        // every other start.
+        workflow: match &job.work {
+            Work::Workflow(workflow) => Some(workflow.name.clone()),
+            Work::Agent { .. } => None,
+        },
+        ..run
+    }
 }
 
 /// The definition of the job that `name` means, as [`find_job`] finds it among

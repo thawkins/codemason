@@ -363,6 +363,32 @@ fn another_folder_is_held_for_an_app_job_only() {
     }
 }
 
+/// A job of the app that was started from another folder and whose workflow run
+/// does not exist yet, because its engine still waits for something.
+#[test]
+fn an_app_job_is_held_before_the_link_in_any_folder() {
+    for (source, held) in [
+        (JobSource::App, Some(Hold::Running)),
+        (JobSource::Config, None),
+    ] {
+        let storage = Storage::open_in_memory().unwrap();
+        let mut first = run("first", source, RunTrigger::Webhook);
+        first.directory = "/elsewhere".into();
+        assert!(storage.start_scheduled_run(&first, seen("a", NOW)).unwrap());
+
+        let hold = |now_ms| {
+            let found = storage.holding_run(source, "job", "/work", seen("b", now_ms));
+            found.unwrap()
+        };
+        assert_eq!(hold(NOW + MINUTE), held, "{source}");
+        // Its engine is gone.
+        assert_eq!(hold(NOW + MINUTE + 1), None, "{source}");
+        let next = run("next", source, RunTrigger::Manual);
+        let started = storage.start_scheduled_run(&next, seen("b", NOW));
+        assert_eq!(started.unwrap(), held.is_none(), "{source}");
+    }
+}
+
 /// Closes `first` because its runner is silent, and lets a person resume `wf`
 /// at the time that is returned.
 fn resumed() -> (Storage, i64) {

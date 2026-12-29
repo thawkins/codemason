@@ -898,11 +898,16 @@ fn operation_object(op: &Operation) -> Value {
             }),
         );
     }
-    if op.path == "/scheduled/{id}/run" {
+    let conflict = match op.path {
+        "/scheduled/{id}/run" => Some("A run of this job is still going in the same folder"),
+        "/scheduled/{id}/webhook" => Some("The last run of the job's workflow is unfinished"),
+        _ => None,
+    };
+    if let Some(conflict) = conflict {
         responses.insert(
             "409".to_string(),
             json!({
-                "description": "A run of this job is still going in the same folder",
+                "description": conflict,
                 "content": {
                     "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
                 }

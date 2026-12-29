@@ -120,12 +120,9 @@ pub(super) async fn execute(
         Ending::Lost => return Ok(lost(&engine, run).await),
         Ending::Unanswered(e) => return Err(e),
     };
-    run.outcome = Some(outcome);
     run.detail = detail;
     run.output_ref = output_ref;
-    run.ended_at = Some(Utc::now());
-    let store = || store_outcome(&engine, &run, outcome);
-    let stored = until_stored(&engine, &run.id, patience, store).await;
+    let stored = conclude(&engine, &started, &mut run, outcome, patience).await;
     if !matches!(stored, Ok(true)) {
         if let (JobKind::Config { .. }, Some(_), Some(output)) =
             (&job.kind, &reply, &run.output_ref)
@@ -135,14 +132,37 @@ pub(super) async fn execute(
         stored?;
         return Ok(lost(&engine, run).await);
     }
-    match &job.kind {
+    Ok(FinishedRun { run, reply })
+}
+
+/// Ends `run`, the record of `started`, now with `outcome`, tells the job's
+/// targets and prunes its history. Returns `false`, having told nobody, when
+/// this engine has lost the run.
+///
+/// # Errors
+///
+/// Returns an error when the database fails for longer than `patience`.
+pub(super) async fn conclude(
+    engine: &JobEngine,
+    started: &StartedRun,
+    run: &mut ScheduledRun,
+    outcome: RunOutcome,
+    patience: Option<Duration>,
+) -> anyhow::Result<bool> {
+    run.outcome = Some(outcome);
+    run.ended_at = Some(Utc::now());
+    let store = || store_outcome(engine, run, outcome);
+    if !until_stored(engine, &run.id, patience, store).await? {
+        return Ok(false);
+    }
+    match &started.job.kind {
         JobKind::Config {
             notify: targets, ..
-        } => notify(targets, &run).await,
+        } => notify(targets, run).await,
         JobKind::App { .. } => {}
     }
-    prune(&engine, job, config.run_history_cap).await;
-    Ok(FinishedRun { run, reply })
+    prune(engine, &started.job, started.config.run_history_cap).await;
+    Ok(true)
 }
 
 /// Starts the agent of `started`, whose record is `run`, and waits until it has
@@ -164,7 +184,7 @@ async fn work(
     let config = processor.load_config_for(folder);
     let agent = match &job.work {
         Work::Agent { agent, .. } => agent.as_deref().unwrap_or(&config.default_agent),
-        // Refused at every start, so no run of one is recorded.
+        // `workflow_run` does those.
         Work::Workflow(_) => return Ending::Failed("the job runs a workflow".to_string()),
     };
     let is_acp = is_acp_agent(processor, &config, agent, folder);
@@ -287,7 +307,7 @@ async fn work(
 }
 
 /// Why no run can work in `folder`, if none can.
-fn unusable_folder(folder: &Path) -> Option<String> {
+pub(super) fn unusable_folder(folder: &Path) -> Option<String> {
     let shown = folder.display();
     if !folder.is_absolute() {
         return Some(format!("folder `{shown}` is not an absolute path"));
@@ -334,7 +354,7 @@ async fn beat_until_lost(engine: &JobEngine, run_id: &str) {
 /// reporting the run as alive. An agent gets its tools when it starts, and a
 /// missed job starts together with the process. Returns `false` when the run was
 /// lost.
-async fn wait_for_mcp(engine: &JobEngine, run_id: &str) -> bool {
+pub(super) async fn wait_for_mcp(engine: &JobEngine, run_id: &str) -> bool {
     let settled = engine.processor.mcp_launch.settled();
     let limit = tokio::time::sleep(engine.timing.mcp_wait);
     tokio::pin!(settled, limit);
@@ -518,19 +538,19 @@ async fn store_outcome(
 /// Repeats `write` until the database takes it, and returns its answer. Giving
 /// up leaves a run open that holds back its job until this engine is silent for
 /// long enough, so only a caller with `patience` gets the error, after that time.
-async fn until_stored<F>(
+pub(super) async fn until_stored<T, F>(
     engine: &JobEngine,
     run_id: &str,
     patience: Option<Duration>,
     write: impl Fn() -> F,
-) -> anyhow::Result<bool>
+) -> anyhow::Result<T>
 where
-    F: Future<Output = anyhow::Result<bool>>,
+    F: Future<Output = anyhow::Result<T>>,
 {
     let since = Instant::now();
     loop {
         match write().await {
-            Ok(owned) => return Ok(owned),
+            Ok(answer) => return Ok(answer),
             Err(e) if patience.is_some_and(|limit| since.elapsed() >= limit) => {
                 return Err(e.context("the end of the run could not be stored"));
             }
@@ -543,7 +563,7 @@ where
 }
 
 /// The answer for a run this engine has lost: the record as its new owner left it.
-async fn lost(engine: &JobEngine, run: ScheduledRun) -> FinishedRun {
+pub(super) async fn lost(engine: &JobEngine, run: ScheduledRun) -> FinishedRun {
     let stored = engine.get_run(&run.id).await.unwrap_or_else(|e| {
         tracing::warn!(run = %run.id, error = %e, "scheduled run: could not read the record");
         None

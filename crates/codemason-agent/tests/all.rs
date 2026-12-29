@@ -555,6 +555,9 @@ mod test_scheduled_tick;
 #[path = "test_scheduled_tools.rs"]
 mod test_scheduled_tools;
 
+#[path = "test_scheduled_workflow.rs"]
+mod test_scheduled_workflow;
+
 #[path = "test_security_analyzer.rs"]
 mod test_security_analyzer;
 
