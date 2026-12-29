@@ -3258,7 +3258,10 @@ session's first binding unless `vcs.autofix.default_on` is set to `false`.
 A session that already had a binding keeps its own Auto-fix setting, so a
 rebind never re-enables it behind the user's back. With `default_on` `false`,
 every newly bound request starts with Auto-fix off, also in a session whose
-previous request had it on; `/autofix on` turns it on whatever the setting says. One watcher task started
+previous request had it on; `/autofix on` turns it on whatever the setting says.
+`session_requests.autofix_default_off` records that the setting, not the user,
+turned it off, so once `default_on` is `true` again the next new request is
+watched, while an `/autofix off` stays in force. One watcher task started
 with the GUI polls each bound, open request every `vcs.autofix.poll_secs`
 (default 60, minimum 30) and at once after `/autofix on`. `cdmn serve` and
 `cdmn run` start a watcher too, but only one watcher per database polls: each

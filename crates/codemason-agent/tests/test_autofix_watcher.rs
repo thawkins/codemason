@@ -6836,3 +6836,34 @@ async fn test_autofix_watcher_stops_reading_a_merged_pull_request_with_autofix_o
     let bound = storage.session_request("s").expect("read").expect("bound");
     assert_eq!(bound.state, "merged");
 }
+
+/// FR-012: a fork's pull request with Auto-fix off is never reviewed
+/// automatically, so it is read once and not again at every poll.
+#[tokio::test]
+async fn test_autofix_watcher_reads_a_fork_pull_request_with_autofix_off_once() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    storage.set_session_autofix("s", false).expect("off");
+    let watcher = github_watcher_with_reviewer(
+        &storage,
+        &server,
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    );
+    GithubPoll {
+        fork: true,
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+
+    let _ = watcher.tick().await;
+    let first = server.received_requests().await.unwrap_or_default().len();
+    assert_eq!(first, 1, "the pull request is read to learn it is a fork's");
+    let _ = watcher.tick().await;
+    assert_eq!(
+        server.received_requests().await.unwrap_or_default().len(),
+        first,
+        "a known fork is not read again"
+    );
+    assert_eq!(file_requests(&server).await, 0, "a fork is not reviewed");
+}

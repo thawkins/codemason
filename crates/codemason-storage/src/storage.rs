@@ -168,7 +168,14 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// would never create them, and then no session could be deleted or forked.
 /// `tests/test_schema_version_fast_path.rs` holds a version-31 database to the
 /// repair, and a version-30 one to both.
-pub const SCHEMA_VERSION: u32 = 32;
+///
+/// Version 33 adds `session_requests.autofix_default_off`, which tells Auto-fix
+/// turned off by `vcs.autofix.default_on = false` from the user's own
+/// `/autofix off`. A version-32 database takes the fast path and would never
+/// create it, and then no request could be bound.
+/// `tests/test_schema_version_fast_path.rs` holds a version-32 database to the
+/// repair.
+pub const SCHEMA_VERSION: u32 = 33;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -1413,6 +1420,9 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
         // What the last poll read from the forge (merge state, checks, open
         // threads), as JSON, for the Auto-fix panel's card.
         ("forge_status", "TEXT"),
+        // Auto-fix is off because `vcs.autofix.default_on` was `false` when the
+        // request was bound, not because the user turned it off.
+        ("autofix_default_off", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let has_col: bool = tx
             .prepare_cached(&format!(
@@ -3244,13 +3254,26 @@ impl Storage {
         )?;
         let enable = match autofix {
             AutofixOnBind::Keep => false,
-            AutofixOnBind::OnIfFirst => first_bind,
+            AutofixOnBind::OnIfFirst => {
+                first_bind
+                    || (!keep_history
+                        && tx.query_row(
+                            "SELECT autofix_default_off FROM session_requests \
+                             WHERE session_id = ?1",
+                            params![request.session_id],
+                            |r| r.get::<_, bool>(0),
+                        )?)
+            }
             AutofixOnBind::On => true,
             AutofixOnBind::OffIfNew => {
                 if !keep_history {
+                    // An `/autofix off` of the user's own is left unmarked, so it
+                    // stays in force when the setting is turned on again.
                     tx.execute(
-                        "UPDATE session_requests SET autofix = 0 WHERE session_id = ?1",
-                        params![request.session_id],
+                        "UPDATE session_requests SET autofix = 0, autofix_default_off = \
+                         CASE WHEN ?2 OR autofix = 1 THEN 1 ELSE autofix_default_off END \
+                         WHERE session_id = ?1",
+                        params![request.session_id, first_bind],
                     )?;
                 }
                 false
@@ -3259,7 +3282,8 @@ impl Storage {
         if enable {
             // What `set_session_autofix(.., true)` writes.
             tx.execute(
-                "UPDATE session_requests SET autofix = 1, autofix_paused = 0, \
+                "UPDATE session_requests SET autofix = 1, autofix_default_off = 0, \
+                 autofix_paused = 0, \
                  autofix_resumed_at = ?2, autofix_wakeups = 0 WHERE session_id = ?1",
                 params![request.session_id, Utc::now().to_rfc3339()],
             )?;
@@ -3756,7 +3780,9 @@ impl Storage {
     /// sub-agent belongs to the session the user sees.
     ///
     /// A session that had no binding before gets Auto-fix turned on when
-    /// `autofix_default` is set (`vcs.autofix.default_on`, FR-16). When it is
+    /// `autofix_default` is set (`vcs.autofix.default_on`, FR-16), and so does
+    /// one bound to another request whose Auto-fix only that setting had kept
+    /// off; the user's own `/autofix off` stays in force. When it is
     /// not, a request the session was not bound to yet starts with Auto-fix
     /// off, also when Auto-fix was on for the session's previous request; binding
     /// the same request again keeps its setting.
@@ -3987,7 +4013,8 @@ impl Storage {
     pub fn set_session_autofix(&self, session_id: &str, enabled: bool) -> Result<bool> {
         let conn = lock_conn!(self)?;
         let changed = conn.execute(
-            "UPDATE session_requests SET autofix = ?2, autofix_paused = 0, \
+            "UPDATE session_requests SET autofix = ?2, autofix_default_off = 0, \
+             autofix_paused = 0, \
              autofix_resumed_at = CASE WHEN ?2 = 1 THEN ?3 ELSE autofix_resumed_at END, \
              autofix_wakeups = CASE WHEN ?2 = 1 THEN 0 ELSE autofix_wakeups END \
              WHERE session_id = ?1",
@@ -4015,7 +4042,8 @@ impl Storage {
         let conn = lock_conn!(self)?;
         let changed = if on {
             conn.execute(
-                "UPDATE session_requests SET automerge = 1, autofix = 1, autofix_paused = 0, \
+                "UPDATE session_requests SET automerge = 1, autofix = 1, \
+                 autofix_default_off = 0, autofix_paused = 0, \
                  autofix_resumed_at = CASE WHEN autofix = 1 AND autofix_paused = 0 \
                      THEN autofix_resumed_at ELSE ?2 END, \
                  autofix_wakeups = CASE WHEN autofix = 1 AND autofix_paused = 0 \
@@ -10264,7 +10292,8 @@ fn rekey_sidebar_sections(
 enum AutofixOnBind {
     /// Leave it as it is.
     Keep,
-    /// Turn it on when the session had no binding before
+    /// Turn it on when the session had no binding before, or when the request is
+    /// another one and only the setting had kept Auto-fix off
     /// (`vcs.autofix.default_on`, FR-16).
     OnIfFirst,
     /// Turn it on (and clear a pause) whatever it was.

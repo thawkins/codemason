@@ -2800,6 +2800,10 @@ pub struct AutofixWatcher {
     /// lands before the review's claim is recorded does not start a second one
     /// (FR-017). A request leaves the set when its review run ends.
     reviews_in_flight: Arc<Mutex<HashSet<RequestKey>>>,
+    /// Pull requests with Auto-fix off that came from a fork. They are never
+    /// reviewed automatically and a pull request cannot change its repository,
+    /// so [`AutofixWatcher::review_unwatched`] reads each one only once.
+    known_forks: Mutex<HashSet<RequestKey>>,
     /// How long one tick may run before its unreached bindings are deferred.
     tick_budget: Duration,
     /// Consecutive failed polls per binding, so a forge that is down or
@@ -3080,6 +3084,7 @@ impl AutofixWatcher {
             review_enabled: Arc::new(|| false),
             reviewer: None,
             reviews_in_flight: Arc::new(Mutex::new(HashSet::new())),
+            known_forks: Mutex::new(HashSet::new()),
             tick_budget: default_tick_budget(config.poll_secs()),
             backoff: Mutex::new(HashMap::new()),
             merge_refused: Mutex::new(HashMap::new()),
@@ -3412,7 +3417,14 @@ impl AutofixWatcher {
                 return;
             }
             let host = (kind, binding.host.clone());
-            if scope.rate_limited.contains(&host)
+            let key: RequestKey = (binding.host.clone(), binding.repo.clone(), binding.number);
+            let known_fork = self
+                .known_forks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&key);
+            if known_fork
+                || scope.rate_limited.contains(&host)
                 || self.backoff_remaining(binding).is_some()
                 || self.automatic_review_target(binding, kind, true).is_none()
             {
@@ -3472,7 +3484,12 @@ impl AutofixWatcher {
                 }
             };
             self.clear_backoff(binding);
-            if state == RequestState::Open {
+            if state == RequestState::Open && !same_repo {
+                self.known_forks
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(key);
+            } else if state == RequestState::Open {
                 self.start_automatic_review(binding, kind, same_repo, &source);
             } else if let Err(e) = self
                 .storage

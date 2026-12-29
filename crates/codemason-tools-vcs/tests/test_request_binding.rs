@@ -279,3 +279,45 @@ fn test_request_binding_default_off_applies_to_every_created_request() {
     bind_created(&vcs_ctx, created(8, "https://github.com/acme/app/pull/8"));
     assert!(!enabled(), "the next created request starts off again");
 }
+
+#[test]
+fn test_request_binding_default_back_on_watches_the_next_created_request() {
+    // Off because of the setting is not the user's own `/autofix off`: once the
+    // setting is on again the next created request is watched, while an explicit
+    // off stays in force whatever the setting did in between.
+    for user_turned_it_off in [false, true] {
+        let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+        storage.create_session("s", "/nonexistent").expect("s");
+        let with_default = |on: bool| {
+            let mut config = codemason_config::Config::default();
+            config.vcs.autofix.default_on = Some(on);
+            let mut vcs_ctx = ctx("s", Some(Arc::clone(&storage)));
+            vcs_ctx.config = Some(Arc::new(config));
+            vcs_ctx
+        };
+        let pull = |n: u64| created(n, &format!("https://github.com/acme/app/pull/{n}"));
+        let enabled = || {
+            storage
+                .session_autofix("s")
+                .expect("read")
+                .expect("bound")
+                .enabled
+        };
+
+        if user_turned_it_off {
+            bind_created(&with_default(true), pull(6));
+            assert!(storage.set_session_autofix("s", false).expect("off"));
+        }
+        bind_created(&with_default(false), pull(7));
+        bind_created(&with_default(false), pull(8));
+        assert!(!enabled(), "the setting keeps new requests unwatched");
+        bind_created(&with_default(true), pull(8));
+        assert!(!enabled(), "binding the same request changes nothing");
+        bind_created(&with_default(true), pull(9));
+        assert_eq!(
+            enabled(),
+            !user_turned_it_off,
+            "user turned it off: {user_turned_it_off}"
+        );
+    }
+}
