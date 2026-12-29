@@ -273,7 +273,7 @@ pub struct SessionView {
     /// Pending rollback offer after a terminated loop (FR-020, T-013).
     pub pending_rollback: Option<RollbackOfferState>,
     /// What to put back when the loop that is being resumed does not go on.
-    pub(crate) pending_resume: Option<crate::app::loop_commands::PendingResume>,
+    pub(super) pending_resume: Option<crate::app::loop_commands::PendingResume>,
     /// Pending result from the async loop-rollback task (FR-020/T-013):
     /// `Ok(true)` restored the pre-loop snapshot, `Ok(false)` there was no
     /// pending capture, `Err(reason)` the restore failed (capture kept for

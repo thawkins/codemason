@@ -241,7 +241,7 @@ impl LoopStore {
     /// # Arguments
     ///
     /// * `known` - from [`Self::known_files`].
-    pub(crate) fn leave_files(
+    pub(super) fn leave_files(
         storage: &Storage,
         session_id: &str,
         snapshot: &Snapshot,
@@ -254,7 +254,7 @@ impl LoopStore {
 
     /// Finds out which files others changed since [`Self::leave_files`], and
     /// records that the loop runs. It blocks.
-    pub(crate) fn find_files(
+    pub(super) fn find_files(
         storage: &Storage,
         session_id: &str,
         snapshot: &Snapshot,
@@ -284,7 +284,7 @@ impl LoopStore {
     }
 
     /// What is known of the files: kept here, or else in the database.
-    pub(crate) fn known_files(&self, storage: &Storage, session_id: &str) -> Option<LoopFiles> {
+    pub(super) fn known_files(&self, storage: &Storage, session_id: &str) -> Option<LoopFiles> {
         let kept = self.files.lock().get(session_id).cloned();
         kept.or_else(|| read_files(storage, session_id))
     }
@@ -319,7 +319,7 @@ impl LoopStore {
     }
 
     /// Keeps what is known of the files, for when the database fails.
-    pub(crate) fn keep_files(&self, session_id: &str, files: LoopFiles) {
+    pub(super) fn keep_files(&self, session_id: &str, files: LoopFiles) {
         self.files.lock().insert(session_id.to_string(), files);
     }
 

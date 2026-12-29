@@ -159,6 +159,9 @@ pub(crate) fn autofix_text(kind: &str, summary: &str) -> String {
 /// # Returns
 ///
 /// The text for the map.
+// `session_map` re-exports it for `/loop status`, which `pub(super)` would not allow, and CI's
+// dead-code lint refuses the `pub` that `redundant_pub_crate` suggests.
+#[allow(clippy::redundant_pub_crate)]
 pub(crate) fn loop_text(status: &str, steps: u64, reason: Option<&str>) -> String {
     let text = match status {
         "completed" if steps == 1 => "Loop reached its goal after 1 step".to_string(),

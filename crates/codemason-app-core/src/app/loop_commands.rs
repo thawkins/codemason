@@ -57,7 +57,7 @@ impl LoopWord {
 
 /// What [`App::resume_loop`] changed before it knows that the loop goes on.
 #[derive(Debug, Clone)]
-pub(crate) struct PendingResume {
+pub(super) struct PendingResume {
     /// The message that it showed.
     message_id: Option<String>,
     /// The offer to roll back that it withdrew.
@@ -426,6 +426,9 @@ impl App {
 }
 
 /// How far a stored loop has come.
+// The session map uses it, which `pub(super)` would not allow, and CI's dead-code lint refuses the
+// `pub` that `redundant_pub_crate` suggests.
+#[allow(clippy::redundant_pub_crate)]
 pub(crate) fn progress_of(run: &SavedLoop) -> serde_json::Result<LoopProgress> {
     Ok(LoopProgress {
         spec: serde_json::from_str(&run.spec)?,
