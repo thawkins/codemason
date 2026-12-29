@@ -465,6 +465,7 @@ const fn event_type_name(event: &Event) -> &'static str {
         Event::BackgroundTaskCompleted { .. } => "background_task_completed",
         Event::WorkflowRunUpdated { .. } => "workflow_run_updated",
         Event::WorkflowDeskCalled { .. } => "workflow_desk_called",
+        Event::JobApprovalWaiting { .. } => "job_approval_waiting",
     }
 }
 
@@ -1428,6 +1429,22 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             "step_session_id": step_session_id,
             "status": status,
             "message": message,
+        })),
+        // The routes do not send it: it has no session that a client could follow.
+        Event::JobApprovalWaiting {
+            job,
+            workflow,
+            run_id,
+            step,
+            attempt,
+            folder,
+        } => to_data(&serde_json::json!({
+            "job": job,
+            "workflow": workflow,
+            "run_id": run_id,
+            "step": step,
+            "attempt": attempt,
+            "folder": folder,
         })),
     };
     (name, data)

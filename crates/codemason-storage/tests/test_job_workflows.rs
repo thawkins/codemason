@@ -765,3 +765,43 @@ fn a_project_with_a_waiting_run_is_busy() {
         assert_eq!(storage.list_app_jobs().unwrap().len(), 0);
     }
 }
+
+/// The reason of a workflow run can quote a command or what a server said.
+#[test]
+fn a_reason_is_stored_without_secrets() {
+    let storage = linked();
+    let reason = "step `it` ended as failed: Authorization: Bearer abcdefghijklmnopqrstuvwxyz";
+    end(&storage, WorkflowRunStatus::Failed, Some(reason), NOW);
+    let run = closed(settle(&storage, NOW));
+    let redacted = "step `it` ended as failed: Authorization: [REDACTED]";
+    assert_eq!(run.detail.as_deref(), Some(redacted));
+    let stored = storage.get_scheduled_run("first").unwrap().unwrap();
+    assert_eq!(stored.detail.as_deref(), Some(redacted));
+}
+
+/// Its engine failed after the link and starts no runner.
+#[test]
+fn a_run_without_a_runner_is_released_by_its_engine_only() {
+    let storage = linked();
+    let running = WorkflowStepStatus::Running;
+    let step = storage.start_workflow_step("wf", "w", "it", running, false, NOW);
+    step.unwrap();
+    let release = |owner| storage.release_job_workflow_run("first", owner).unwrap();
+    assert_eq!(release("b"), None, "another engine");
+    assert_eq!(standing(&storage, NOW), RunStanding::Running);
+
+    assert_eq!(release("a").as_deref(), Some("wf"));
+    assert_eq!(standing(&storage, NOW), RunStanding::Interrupted);
+    assert_eq!(holding(&storage, NOW), None);
+    let steps = storage.workflow_steps("wf").unwrap();
+    assert_eq!(steps[0].status, WorkflowStepStatus::Interrupted);
+
+    let unlinked = run("second", JobSource::Config, RunTrigger::Manual);
+    assert!(
+        storage
+            .start_scheduled_run(&unlinked, seen("a", NOW))
+            .unwrap()
+    );
+    let released = storage.release_job_workflow_run("second", "a");
+    assert_eq!(released.unwrap(), None);
+}

@@ -12,6 +12,7 @@
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use codemason_types::sanitize::redact_secrets;
 use codemason_types::strutil::short_prefix;
 use codemason_types::{JobSource, RunOutcome, RunStanding, ScheduledRun};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -157,6 +158,46 @@ impl Storage {
         Ok(linked)
     }
 
+    /// Takes the workflow run of the open run `job_run` from its runner, for the
+    /// engine `job_owner` that failed after [`Self::insert_job_workflow_run`] and
+    /// does not know whether a runner started. The workflow run then counts as
+    /// interrupted at once, and a runner that did start finds it lost.
+    ///
+    /// Returns the id of the workflow run; `None`, changing nothing, when there is
+    /// none or `job_owner` does not own `job_run`. One that waits or has ended is
+    /// returned unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the transaction fails.
+    pub fn release_job_workflow_run(
+        &self,
+        job_run: &str,
+        job_owner: &str,
+    ) -> Result<Option<String>> {
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let linked: Option<String> = tx
+            .query_row(
+                "SELECT workflow_run_id FROM scheduled_runs WHERE id = ?1 AND owner = ?2 \
+                 AND ended_at IS NULL AND workflow_run_id IS NOT NULL",
+                params![job_run, job_owner],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(id) = &linked {
+            let released = tx.execute(
+                "UPDATE workflow_runs SET owner = NULL WHERE id = ?1 AND owner IS NOT NULL",
+                params![id],
+            )? > 0;
+            if released {
+                interrupt_steps(&tx, id)?;
+            }
+        }
+        tx.commit()?;
+        Ok(linked)
+    }
+
     /// How the workflow run `workflow_run` stands, as seen by `at`; `None` if
     /// there is no such run.
     ///
@@ -237,7 +278,10 @@ impl Storage {
             }
             RunStanding::Ended(outcome) => {
                 let ended_ms = open.ended_ms.unwrap_or(rule.at.now_ms);
-                (outcome, ended_ms, open.reason)
+                // It can quote a command or a server. Every reader takes it from
+                // the run of the job, so none has to think of this.
+                let detail = open.reason.as_deref().map(redact_secrets);
+                (outcome, ended_ms, detail)
             }
         };
         if rule

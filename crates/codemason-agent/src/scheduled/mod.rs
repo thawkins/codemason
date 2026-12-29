@@ -26,7 +26,8 @@
 //!
 //! A job of either source can run a workflow in place of an agent. Its run then
 //! follows a workflow run, which can outlive this process (see the
-//! `workflow_run` module).
+//! `workflow_run` module). Every tick looks after such runs, whoever started
+//! them (see the `settle` module).
 //!
 //! A run is recorded in the database before its agent starts and is owned by
 //! the engine that recorded it. While the agent works the engine reports that
@@ -44,6 +45,7 @@ pub mod job;
 mod listing;
 pub mod notify;
 mod run;
+mod settle;
 mod view_config;
 mod workflow_run;
 
@@ -202,6 +204,9 @@ pub struct JobEngine {
     paused: Mutex<HashMap<TimerKey, PausedDue>>,
     /// The warnings already logged, so that a tick does not repeat them.
     warned: Mutex<HashSet<String>>,
+    /// The approvals this engine has published an event for: workflow run, step
+    /// and attempt.
+    published: Mutex<HashSet<(String, String, u32)>>,
     /// The backends that [`Self::read_jobs`] looked up in the configs of
     /// folders, and when.
     folder_backends: Mutex<HashMap<String, (Instant, String)>>,
@@ -317,6 +322,7 @@ impl JobEngine {
             schedules: Mutex::default(),
             paused: Mutex::default(),
             warned: Mutex::default(),
+            published: Mutex::default(),
             folder_backends: Mutex::default(),
             view_config: ViewConfig::default(),
             handlers: Mutex::default(),
@@ -351,8 +357,9 @@ impl JobEngine {
     }
 
     /// Ends the runs of engines that are gone, then starts the jobs due at
-    /// `now`. Does nothing while there are no jobs. What fails is logged and
-    /// tried again at the next tick.
+    /// `now`. While there are no jobs, it only looks after the runs that jobs left
+    /// behind (see [`Self::settle`]). What fails is logged and tried again at the
+    /// next tick.
     #[doc(hidden)]
     pub async fn tick(self: &Arc<Self>, now: DateTime<Utc>) {
         self.tick_until(now, || false).await;
@@ -436,12 +443,14 @@ impl JobEngine {
             };
             let source = JobSource::App;
             let last_run = storage.last_scheduled_start(source, &job.id)?;
+            let hold = storage.holding_run(source, &job.id, &job.directory, owner)?;
             listed.push(ListedJob {
                 directory: job.directory.clone(),
                 next_due: job.parsed_schedule().ok().map(|_| job.next_due),
                 last_run: last_run.max(job.last_fired),
                 switched_on: job.enabled,
-                running: storage.has_live_scheduled_run(source, &job.id, &job.directory, owner)?,
+                running: hold.is_some(),
+                waiting: hold == Some(Hold::Waiting),
                 repeated: false,
                 backend,
                 webhook_secret: None,
@@ -511,14 +520,18 @@ impl JobEngine {
             } else {
                 storage.last_scheduled_start(job.source(), &job.id)?
             };
-            let running = !repeated
-                && storage.has_live_scheduled_run(job.source(), &job.id, &directory, owner)?;
+            let hold = if repeated {
+                None
+            } else {
+                storage.holding_run(job.source(), &job.id, &directory, owner)?
+            };
             listed.push(ListedJob {
                 directory,
                 next_due,
                 last_run,
                 switched_on: service_on && def.enabled,
-                running,
+                running: hold.is_some(),
+                waiting: hold == Some(Hold::Waiting),
                 repeated,
                 backend: def.backend_label().to_string(),
                 webhook_secret: WebhookSecret::of(&def),
@@ -783,13 +796,27 @@ impl JobEngine {
     /// deleted job stays readable: those of the source its prefix picks, or of
     /// both. The runs of config jobs are then found in any ASCII letter case.
     ///
-    /// Only reads, as [`Self::read_jobs`].
+    /// Each run says how its workflow run stands now, if it has one. Only reads,
+    /// as [`Self::read_jobs`].
     ///
     /// # Errors
     ///
     /// Returns [`NameError::Shared`] as [`StartError::Name`], or
     /// [`StartError::Storage`] if a query fails.
     pub fn read_runs(
+        &self,
+        storage: &Storage,
+        name: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ScheduledRun>, StartError> {
+        let owner = self.run_owner();
+        let runs = self.stored_runs(storage, name, limit)?.into_iter();
+        let runs = runs.map(|run| with_standing(storage, run, owner));
+        Ok(runs.collect::<anyhow::Result<_>>()?)
+    }
+
+    /// [`Self::read_runs`] as they are stored.
+    fn stored_runs(
         &self,
         storage: &Storage,
         name: Option<&str>,
@@ -848,15 +875,20 @@ impl JobEngine {
             .await?
     }
 
-    /// One run by its id.
+    /// One run by its id, with how its workflow run stands now, if it has one.
     ///
     /// # Errors
     ///
     /// Returns an error if the query fails.
     pub async fn get_run(&self, run_id: &str) -> anyhow::Result<Option<ScheduledRun>> {
         let id = run_id.to_string();
+        let (token, stale) = (self.token.clone(), self.timing.stale);
         self.processor
-            .storage_op(move |s| s.get_scheduled_run(&id))
+            .storage_op(move |s| {
+                let run = s.get_scheduled_run(&id)?;
+                run.map(|run| with_standing(s, run, run_owner(&token, stale)))
+                    .transpose()
+            })
             .await
     }
 
@@ -946,6 +978,8 @@ impl JobEngine {
         now: DateTime<Utc>,
         stopped: impl Fn() -> bool + Send + Sync,
     ) {
+        // Also without jobs: the last one can be gone while its run waits.
+        self.settle(now).await;
         let config = self.config();
         let app_jobs = self.app_jobs().await;
         // The loop also runs in an app whose user has no jobs, where it only
@@ -1288,6 +1322,18 @@ pub fn damaged_job_warning(job: &DamagedAppJob) -> String {
         "scheduled job `{id}` cannot be read and never runs ({reason}): \
          delete it with `/scheduled remove app:{id}`"
     )
+}
+
+/// `run` with how its workflow run stands, as seen by `owner`.
+fn with_standing(
+    storage: &Storage,
+    mut run: ScheduledRun,
+    owner: RunOwner<'_>,
+) -> anyhow::Result<ScheduledRun> {
+    if let Some(workflow_run) = &run.workflow_run_id {
+        run.standing = storage.run_standing(workflow_run, owner)?;
+    }
+    Ok(run)
 }
 
 /// The record of a run of `job` that starts now and works in `backend`.

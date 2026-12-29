@@ -5,8 +5,8 @@
 //! those of the process. Until the workflow run exists the run of the job is
 //! kept alive and ended as that of an agent is. From then on it follows its
 //! workflow run, which has a heartbeat of its own and can wait for days, be
-//! answered elsewhere and be ended by another process (see `codemason-storage`,
-//! `storage/job_workflows.rs`).
+//! answered elsewhere and be ended by another process, so from the link on the
+//! run is only ever ended by settling it (see the `settle` module).
 //!
 //! Depends on [`WorkflowService`] to start and advance the workflow, and on
 //! `codemason-workflow` to mark a payload as data.
@@ -17,15 +17,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
+use chrono::Utc;
 use codemason_config::Config;
-use codemason_storage::{SettleRule, Settled};
+use codemason_storage::Settled;
 use codemason_types::sanitize::redact_secrets;
 use codemason_types::{JobWorkflow, RunOutcome, ScheduledRun};
 use codemason_workflow::wrap_payload;
 use futures::FutureExt;
 
-use super::run::{conclude, lost, prune, until_stored, unusable_folder, wait_for_mcp};
-use super::{FinishedRun, JobEngine, StartedRun, Work, app_run, run_owner};
+use super::run::{conclude, lost, until_stored, unusable_folder, wait_for_mcp};
+use super::{FinishedRun, JobEngine, StartedRun, Work, app_run};
 use crate::session::processor::SessionProcessor;
 use crate::workflow::{RunEnd, RunHandle, WorkflowError, WorkflowService, load_workflow};
 
@@ -63,7 +64,7 @@ pub(super) async fn backend_label(
 enum Beginning {
     /// The workflow run exists, is linked to the run and advances here.
     Linked(WorkflowService, RunHandle),
-    /// There is none, for this reason.
+    /// No runner is known to advance one, for this reason.
     Failed(String),
     /// Another engine has ended the run.
     Lost,
@@ -95,6 +96,13 @@ pub(super) async fn execute(
             let reason = redact_secrets(&reason);
             let mut run = started.run.clone();
             tracing::warn!(job = %run.job_id, run = %run.id, %reason, "scheduled run failed");
+            // It may have failed after the link. Left as it is, the workflow run
+            // would look alive and hold back the next start.
+            let release = || release(&engine, &run.id);
+            run.workflow_run_id = until_stored(&engine, &run.id, patience, release).await?;
+            if run.workflow_run_id.is_some() {
+                return settled(&engine, run, patience).await;
+            }
             run.detail = Some(reason);
             if conclude(&engine, &started, &mut run, RunOutcome::Error, patience).await? {
                 Ok(FinishedRun { run, reply: None })
@@ -151,6 +159,16 @@ async fn begin(engine: &JobEngine, started: &StartedRun) -> Beginning {
     }
 }
 
+/// Takes the workflow run of the run `id` from its runner, if there are any, and
+/// returns its id.
+async fn release(engine: &JobEngine, id: &str) -> anyhow::Result<Option<String>> {
+    let (id, token) = (id.to_string(), engine.token.clone());
+    engine
+        .processor
+        .storage_op(move |s| s.release_job_workflow_run(&id, &token))
+        .await
+}
+
 /// Waits until the runner of `handle` stops, then settles the run of `started`.
 async fn follow(
     engine: &JobEngine,
@@ -160,61 +178,35 @@ async fn follow(
     patience: Option<Duration>,
 ) -> anyhow::Result<FinishedRun> {
     let end = handle.ended().await;
-    let id = started.run.id.as_str();
-    let handle = &handle;
-    let settled = until_stored(engine, id, patience, || async {
-        match &end {
-            // A runner that panicked, or gave up because storage failed, leaves
-            // a run that still looks alive. Changes nothing if another process
-            // has it.
-            RunEnd::LostOwnership | RunEnd::Panicked => {
-                service.interrupt(handle).await?;
-            }
-            RunEnd::Completed | RunEnd::Failed { .. } | RunEnd::Cancelled | RunEnd::Waiting => {}
+    let run = ScheduledRun {
+        workflow_run_id: Some(handle.run_id.clone()),
+        ..started.run
+    };
+    match end {
+        // A runner that panicked, or gave up because storage failed, leaves a run
+        // that still looks alive. Changes nothing if another process has it.
+        RunEnd::LostOwnership | RunEnd::Panicked => {
+            let interrupt = || async { Ok(service.interrupt(&handle).await?) };
+            until_stored(engine, &run.id, patience, interrupt).await?;
         }
-        settle(engine, id).await
-    })
-    .await?;
+        RunEnd::Completed | RunEnd::Failed { .. } | RunEnd::Cancelled | RunEnd::Waiting => {}
+    }
+    settled(engine, run, patience).await
+}
+
+/// Settles `run`, which is linked to its workflow run, now and returns how it
+/// stands then.
+async fn settled(
+    engine: &JobEngine,
+    run: ScheduledRun,
+    patience: Option<Duration>,
+) -> anyhow::Result<FinishedRun> {
+    let settle = || async { engine.settle_run(&run, &engine.config(), Utc::now()).await };
+    let settled = until_stored(engine, &run.id, patience, settle).await?;
+    engine.publish_waiting().await;
     let run = match settled {
-        Settled::Closed(run) => {
-            prune(engine, &started.job, started.config.run_history_cap).await;
-            *run
-        }
-        Settled::Open { .. } => with_standing(engine, lost(engine, started.run).await.run).await,
-        Settled::Unchanged => return Ok(lost(engine, started.run).await),
+        Settled::Closed(closed) => *closed,
+        Settled::Open { .. } | Settled::Unchanged => run,
     };
-    Ok(FinishedRun { run, reply: None })
-}
-
-/// Closes the run `id` of a job if its workflow run is over.
-async fn settle(engine: &JobEngine, id: &str) -> anyhow::Result<Settled> {
-    let (id, token, stale) = (id.to_string(), engine.token.clone(), engine.timing.stale);
-    engine
-        .processor
-        .storage_op(move |s| {
-            let rule = SettleRule {
-                at: run_owner(&token, stale),
-                announce: false,
-                ended_before_ms: None,
-            };
-            s.settle_job_run(&id, &rule)
-        })
-        .await
-}
-
-/// `run` with how its workflow run stands now, as far as that can be read.
-async fn with_standing(engine: &JobEngine, mut run: ScheduledRun) -> ScheduledRun {
-    let Some(workflow_run) = run.workflow_run_id.clone() else {
-        return run;
-    };
-    let (token, stale) = (engine.token.clone(), engine.timing.stale);
-    let standing = engine
-        .processor
-        .storage_op(move |s| s.run_standing(&workflow_run, run_owner(&token, stale)))
-        .await;
-    run.standing = standing.unwrap_or_else(|e| {
-        tracing::warn!(run = %run.id, error = %e, "scheduled run: could not read its workflow");
-        None
-    });
-    run
+    Ok(lost(engine, run).await)
 }

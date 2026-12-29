@@ -1,11 +1,16 @@
 //! Notifications about scheduled runs (spec `openhands` T-016; FR-013).
 //!
-//! When a run reaches a terminal state, each configured dispatch
-//! target is notified with a provider-shaped JSON payload. The supported kinds
-//! are `slack`, `github`, `linear`, `notion`, and `webhook` (a generic JSON
-//! POST). Payload construction is pure ([`payload_for`]) so it can be tested
-//! without a network; [`dispatch_all`] performs the HTTP POSTs and [`notify`]
-//! also logs the ones that failed.
+//! When a run reaches a terminal state, or its workflow waits for an approval,
+//! each configured dispatch target is notified with a provider-shaped JSON
+//! payload. The supported kinds are `slack`, `github`, `linear`, `notion`, and
+//! `webhook` (a generic JSON POST). Payload construction is pure
+//! ([`payload_for`], [`waiting_payload_for`]) so it can be tested without a
+//! network; [`dispatch_all`] performs the HTTP POSTs, and [`notify`] and
+//! [`notify_waiting`] also log the ones that failed.
+//!
+//! A message about an approval holds the command that a person types to answer
+//! it, and nothing that would let its receiver answer. It does not hold the text
+//! of the approval, which can quote the output of steps.
 //!
 //! # Secret safety
 //!
@@ -16,8 +21,13 @@
 //! `token_env`) is reported as inert rather than failing the batch.
 
 use codemason_config::DispatchTarget;
+use codemason_storage::WaitingStep;
+use codemason_types::strutil::short_prefix;
 use codemason_types::{RunOutcome, ScheduledRun};
 use serde_json::{Value, json};
+
+/// How a run whose workflow waits for an approval is shown.
+pub(super) const WAITING: &str = "waiting for approval";
 
 /// The outcome of one dispatch attempt (FR-013).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +138,79 @@ pub fn payload_for(target: &DispatchTarget, run: &ScheduledRun) -> Value {
     }
 }
 
+/// Build the provider-shaped JSON payload that tells a target of an approval.
+///
+/// # Arguments
+///
+/// * `target` - who is told; its kind gives the shape, as in [`payload_for`].
+/// * `run` - the run of the job, linked to its workflow run.
+/// * `waiting` - the approval that waits in it.
+/// * `name_step` - whether the command names the step, which it must when several
+///   approvals wait.
+#[must_use]
+pub fn waiting_payload_for(
+    target: &DispatchTarget,
+    run: &ScheduledRun,
+    waiting: &WaitingStep,
+    name_step: bool,
+) -> Value {
+    let (job_id, step) = (&run.job_id, &waiting.step);
+    let workflow = run.workflow.as_deref().unwrap_or_default();
+    let short = short_prefix(run.workflow_run_id.as_deref().unwrap_or_default(), 8);
+    let mut command = format!("cdmn workflow approve {short}");
+    if name_step {
+        command.push(' ');
+        command.push_str(step);
+    }
+    let title = format!("Scheduled job `{job_id}` waits for approval");
+    let summary = format!(
+        "{title}: workflow `{workflow}`, step `{step}`, run {short}. To approve: `{command}`"
+    );
+    match target.kind_lower().as_str() {
+        "slack" => json!({
+            "channel": target.target,
+            "text": summary,
+        }),
+        "github" => json!({
+            "title": title,
+            "body": summary,
+        }),
+        "linear" => json!({
+            "title": title,
+            "description": summary,
+            "teamId": target.target,
+        }),
+        // Only the properties of `payload_for`: the database refuses a page with
+        // one that it does not have.
+        "notion" => json!({
+            "parent": { "database_id": target.target },
+            "properties": {
+                "Name": { "title": [{ "text": { "content": format!("Scheduled job `{job_id}`") } }] },
+                "Outcome": { "rich_text": [{ "text": { "content": WAITING } }] },
+                "Run": { "rich_text": [{ "text": { "content": run.id.clone() } }] },
+            },
+            "children": [{
+                "object": "block",
+                "type": "paragraph",
+                "paragraph": { "rich_text": [{ "text": { "content": summary } }] },
+            }],
+        }),
+        // `webhook` and any unknown kind.
+        _ => json!({
+            "job_id": job_id,
+            "run_id": run.id,
+            "trigger": run.trigger.as_str(),
+            "outcome": WAITING,
+            "backend": run.backend,
+            "started_at": run.started_at.to_rfc3339(),
+            "workflow": workflow,
+            "workflow_run": short,
+            "step": step,
+            "command": command,
+        }),
+    }
+}
+
 /// The endpoint a target posts to, or `None` when it is inert.
 #[must_use]
 pub fn endpoint_for(target: &DispatchTarget) -> Option<String> {
@@ -146,6 +229,14 @@ pub fn endpoint_for(target: &DispatchTarget) -> Option<String> {
 /// POSTs run concurrently over one shared client, so a slow target does not delay
 /// the others and connection pooling is reused across the batch.
 pub async fn dispatch_all(targets: &[DispatchTarget], run: &ScheduledRun) -> Vec<DispatchOutcome> {
+    dispatch_each(targets, |target| payload_for(target, run)).await
+}
+
+/// [`dispatch_all`] with the payload that `payload` builds for each target.
+async fn dispatch_each(
+    targets: &[DispatchTarget],
+    payload: impl Fn(&DispatchTarget) -> Value + Send + Sync,
+) -> Vec<DispatchOutcome> {
     if targets.is_empty() {
         return Vec::new();
     }
@@ -168,14 +259,31 @@ pub async fn dispatch_all(targets: &[DispatchTarget], run: &ScheduledRun) -> Vec
     futures::future::join_all(
         targets
             .iter()
-            .map(|target| dispatch_one(client.as_ref(), target, run)),
+            .map(|target| dispatch_one(client.as_ref(), target, &payload)),
     )
     .await
 }
 
 /// Notifies every target about `run` and logs the ones that got nothing.
 pub async fn notify(targets: &[DispatchTarget], run: &ScheduledRun) {
-    for outcome in dispatch_all(targets, run).await {
+    log_failures(run, dispatch_all(targets, run).await);
+}
+
+/// Tells every target that the approval `waiting` waits in `run`, and logs the
+/// ones that got nothing. See [`waiting_payload_for`].
+pub async fn notify_waiting(
+    targets: &[DispatchTarget],
+    run: &ScheduledRun,
+    waiting: &WaitingStep,
+    name_step: bool,
+) {
+    let payload = |target: &DispatchTarget| waiting_payload_for(target, run, waiting, name_step);
+    log_failures(run, dispatch_each(targets, payload).await);
+}
+
+/// Logs the targets that got no notification about `run`.
+fn log_failures(run: &ScheduledRun, outcomes: Vec<DispatchOutcome>) {
+    for outcome in outcomes {
         match outcome {
             DispatchOutcome::Delivered { .. } => {}
             DispatchOutcome::Inert { kind, reason } => {
@@ -188,11 +296,11 @@ pub async fn notify(targets: &[DispatchTarget], run: &ScheduledRun) {
     }
 }
 
-/// Dispatch the run to one target over the shared `client`.
+/// Send one target what `payload` builds for it, over the shared `client`.
 async fn dispatch_one(
     client: Option<&reqwest::Client>,
     target: &DispatchTarget,
-    run: &ScheduledRun,
+    payload: impl Fn(&DispatchTarget) -> Value + Send + Sync,
 ) -> DispatchOutcome {
     let kind = target.kind_lower();
     let Some(url) = endpoint_for(target) else {
@@ -207,8 +315,7 @@ async fn dispatch_one(
             error: "could not build HTTP client".to_string(),
         };
     };
-    let payload = payload_for(target, run);
-    let mut request = client.post(&url).json(&payload);
+    let mut request = client.post(&url).json(&payload(target));
     if let Some(token) = resolve_token(target) {
         request = request.bearer_auth(token);
     }

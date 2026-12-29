@@ -549,6 +549,9 @@ mod test_scheduled_listing;
 #[path = "test_scheduled_notify.rs"]
 mod test_scheduled_notify;
 
+#[path = "test_scheduled_settle.rs"]
+mod test_scheduled_settle;
+
 #[path = "test_scheduled_tick.rs"]
 mod test_scheduled_tick;
 

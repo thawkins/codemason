@@ -18,7 +18,7 @@ use codemason_agent::scheduled::{
 use codemason_agent::storage::Storage;
 use codemason_config::{Config, ConfigJob, DispatchTarget, JobTrigger, ScheduledConfig};
 use codemason_storage::RunOwner;
-use codemason_types::{JobSource, JobWorkflow, RunOutcome, RunTrigger, ScheduledRun};
+use codemason_types::{JobSource, JobWorkflow, RunOutcome, RunStanding, RunTrigger, ScheduledRun};
 
 use scheduled_fixture::{Process, Script, config_with, definition, process, wait_until};
 
@@ -1028,6 +1028,38 @@ fn run_state_tells_suspended_from_running() {
     ] {
         run.outcome = Some(outcome);
         assert_eq!(run_state(&run), state);
+    }
+}
+
+/// How the workflow run stands goes before how the run of the job was closed.
+#[test]
+fn run_state_follows_the_workflow_run() {
+    use RunOutcome::{Cancelled, Error, Success};
+    let run = ScheduledRun::start(
+        "run".into(),
+        JobSource::App,
+        "tides".into(),
+        "/work".into(),
+        RunTrigger::Manual,
+        "local".into(),
+    );
+    for (standing, outcome, state) in [
+        (RunStanding::Waiting, None, "waiting for approval"),
+        (RunStanding::Running, None, "running"),
+        (RunStanding::Interrupted, None, "interrupted"),
+        (RunStanding::Ended(Cancelled), None, "cancelled"),
+        // Closed after an interruption, and resumed or not.
+        (RunStanding::Interrupted, Some(Error), "error"),
+        (RunStanding::Running, Some(Error), "running"),
+        (RunStanding::Waiting, Some(Error), "waiting for approval"),
+        (RunStanding::Ended(Success), Some(Error), "success"),
+    ] {
+        let run = ScheduledRun {
+            standing: Some(standing),
+            outcome,
+            ..run.clone()
+        };
+        assert_eq!(run_state(&run), state, "{standing:?}, {outcome:?}");
     }
 }
 

@@ -6,9 +6,10 @@
 //! reached for an inert target).
 
 use codemason_agent::scheduled::notify::{
-    DispatchOutcome, dispatch_all, endpoint_for, payload_for, resolve_token,
+    DispatchOutcome, dispatch_all, endpoint_for, payload_for, resolve_token, waiting_payload_for,
 };
 use codemason_config::DispatchTarget;
+use codemason_storage::WaitingStep;
 use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
 
 fn target(kind: &str) -> DispatchTarget {
@@ -169,4 +170,69 @@ async fn a_failed_notification_does_not_name_the_url() {
     };
     assert!(error.starts_with("request failed"), "error: {error}");
     assert!(!error.contains("secret-part"), "error: {error}");
+}
+
+#[test]
+fn a_waiting_run_is_told_in_the_shape_of_each_target() {
+    let run = ScheduledRun {
+        outcome: None,
+        ended_at: None,
+        workflow: Some("release".to_string()),
+        workflow_run_id: Some("0123456789abcdef".to_string()),
+        ..finished_run()
+    };
+    let waiting = WaitingStep {
+        step: "accept".to_string(),
+        attempt: 2,
+    };
+    let to = |kind: &str| DispatchTarget {
+        target: Some("T-1".to_string()),
+        ..target(kind)
+    };
+    let payload = |kind: &str| waiting_payload_for(&to(kind), &run, &waiting, false);
+    let summary = "Scheduled job `auto-1` waits for approval: workflow `release`, step \
+                   `accept`, run 01234567. To approve: `cdmn workflow approve 01234567`";
+    let title = "Scheduled job `auto-1` waits for approval";
+
+    let slack = payload("slack");
+    assert_eq!(slack["channel"], "T-1");
+    assert_eq!(slack["text"], summary);
+    let github = payload("github");
+    assert_eq!(github["title"], title);
+    assert_eq!(github["body"], summary);
+    let linear = payload("linear");
+    assert_eq!(linear["title"], title);
+    assert_eq!(linear["description"], summary);
+    assert_eq!(linear["teamId"], "T-1");
+    // A database refuses properties it does not have, so these are the ones of
+    // the message at the end. The rest is the text of the page.
+    let notion = payload("notion");
+    assert_eq!(notion["parent"]["database_id"], "T-1");
+    let ended = payload_for(&to("notion"), &run);
+    let names = |payload: &serde_json::Value| {
+        let properties = payload["properties"].as_object().expect("properties");
+        properties.keys().cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(names(&notion), names(&ended));
+    let outcome = &notion["properties"]["Outcome"]["rich_text"][0]["text"]["content"];
+    assert_eq!(outcome, "waiting for approval");
+    let page = &notion["children"][0]["paragraph"]["rich_text"][0]["text"]["content"];
+    assert_eq!(page, summary);
+    for kind in ["webhook", "other"] {
+        let generic = payload(kind);
+        assert_eq!(generic["job_id"], "auto-1");
+        assert_eq!(generic["run_id"], "run-1");
+        assert_eq!(generic["outcome"], "waiting for approval");
+        assert_eq!(generic["workflow"], "release");
+        assert_eq!(generic["workflow_run"], "01234567");
+        assert_eq!(generic["step"], "accept");
+        assert_eq!(generic["command"], "cdmn workflow approve 01234567");
+    }
+
+    // Several wait, so the command says which one it means.
+    for kind in ["slack", "github", "linear", "notion", "webhook"] {
+        let payload = waiting_payload_for(&to(kind), &run, &waiting, true).to_string();
+        let command = "cdmn workflow approve 01234567 accept";
+        assert!(payload.contains(command), "{kind}: {payload}");
+    }
 }

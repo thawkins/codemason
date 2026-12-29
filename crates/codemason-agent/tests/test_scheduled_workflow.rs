@@ -616,6 +616,31 @@ async fn a_workflow_run_that_cannot_be_stored_ends_the_run_and_leaves_no_session
     assert_fails(&world, world.hook("triage", &[]), "the disk is full").await;
 }
 
+/// The workflow run is stored and linked, but cannot be read again, so no runner
+/// starts.
+#[tokio::test]
+async fn a_failure_after_the_link_leaves_nothing_running() {
+    let world = World::new();
+    world.save(&one_agent("go"));
+    world.sql(
+        "CREATE TRIGGER garbled AFTER INSERT ON workflow_runs \
+         BEGIN UPDATE workflow_runs SET agent_starts = 'x' WHERE id = NEW.id; END",
+    );
+    let process = world.process(vec![world.hook("triage", &[])]);
+
+    let run = by_hand(&process, "triage", world.launch.path()).await.run;
+
+    assert_eq!(run.outcome, Some(RunOutcome::Error), "{run:?}");
+    world.sql("DROP TRIGGER garbled; UPDATE workflow_runs SET agent_starts = 0");
+    let workflow = world.workflow_run(&run);
+    let resume = format!("cdmn workflow resume {}", &workflow.id[..8]);
+    assert!(detail(&run).contains(&resume), "{}", detail(&run));
+    assert_eq!(workflow.owner, None);
+    // It holds nothing back.
+    let next = by_hand(&process, "triage", world.launch.path()).await.run;
+    world.assert_succeeded(&next, RunTrigger::Manual);
+}
+
 /// The runner gives up when storage keeps failing, and leaves its run stored as
 /// running.
 #[tokio::test]

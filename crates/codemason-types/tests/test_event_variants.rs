@@ -905,6 +905,21 @@ fn workflow_desk_called_names_its_session() {
     assert_eq!(event.session_id(), Some("s"));
 }
 
+/// It belongs to a job and not to a session, so no client that follows one gets it.
+#[test]
+fn job_approval_waiting_names_no_session() {
+    let event = Event::JobApprovalWaiting {
+        job: s("config:nightly"),
+        workflow: s("release"),
+        run_id: s("r"),
+        step: s("accept"),
+        attempt: 1,
+        folder: s("/work"),
+    };
+    assert_eq!(event.type_name(), "JobApprovalWaiting");
+    assert_eq!(event.session_id(), None);
+}
+
 /// Every variant must render a non-empty `Debug` that starts with its own
 /// `type_name` - the content-free `render_event_debug` shape.
 #[test]

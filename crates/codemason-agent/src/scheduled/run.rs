@@ -23,7 +23,7 @@ use chrono::Utc;
 use codemason_config::{Config, ExecutionBackendKind, ScheduledConfig};
 use codemason_storage::SessionKind;
 use codemason_types::sanitize::redact_secrets;
-use codemason_types::{RunOutcome, ScheduledRun};
+use codemason_types::{JobSource, RunOutcome, ScheduledRun};
 use futures::FutureExt;
 
 use super::backend::{SessionBackendGuard, backend_descriptor, stored_label};
@@ -562,7 +562,8 @@ where
     }
 }
 
-/// The answer for a run this engine has lost: the record as its new owner left it.
+/// The answer for a run that is stored without this engine's record of it: one
+/// that it has lost, as the new owner left it, or one that was settled.
 pub(super) async fn lost(engine: &JobEngine, run: ScheduledRun) -> FinishedRun {
     let stored = engine.get_run(&run.id).await.unwrap_or_else(|e| {
         tracing::warn!(run = %run.id, error = %e, "scheduled run: could not read the record");
@@ -610,12 +611,17 @@ async fn remove_output(run_id: &str, path: &str) {
 
 /// Deletes the runs of `job` beyond its `keep` newest.
 pub(super) async fn prune(engine: &JobEngine, job: &Job, keep: usize) {
-    let (source, id) = (job.source(), job.id.clone());
+    prune_runs(engine, job.source(), &job.id, keep).await;
+}
+
+/// [`prune`] for a job that is known by its id only.
+pub(super) async fn prune_runs(engine: &JobEngine, source: JobSource, job_id: &str, keep: usize) {
+    let id = job_id.to_string();
     let pruned = engine
         .processor
         .storage_op(move |s| s.prune_scheduled_runs(source, &id, keep))
         .await;
     if let Err(e) = pruned {
-        tracing::warn!(job = %job.id, error = %e, "scheduled run: could not prune the history");
+        tracing::warn!(job = %job_id, error = %e, "scheduled run: could not prune the history");
     }
 }
