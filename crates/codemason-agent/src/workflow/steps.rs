@@ -332,11 +332,11 @@ async fn dispatch_command(
     timeout_secs: Option<u64>,
 ) -> anyhow::Result<ToolOutput> {
     let processor = &env.processor;
-    let tool_registry = processor.tool_registry_for(&env.working_dir);
+    let rules = processor.job_rules(session_id).await?;
+    let tool_registry = processor.tool_registry_under(&env.working_dir, rules.as_ref());
     let bash = tool_registry
         .get("Bash")
         .ok_or_else(|| anyhow::anyhow!("the Bash tool is not available"))?;
-    let rules = processor.job_rules(session_id).await?;
     let checker = processor.checker_under(rules.as_ref());
     // Applies the container backend of the session's project, if it has one.
     let config = processor

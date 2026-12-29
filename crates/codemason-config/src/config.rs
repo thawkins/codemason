@@ -1390,7 +1390,7 @@ pub struct CommandDef {
 /// `Debug` is hand-written (not derived) so the `env` and `headers` maps,
 /// which routinely hold API tokens and `Authorization`/`PRIVATE-TOKEN` values
 /// for HTTP/SSE transports, are redacted before they are printed.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpServerConfig {
     /// Transport mechanism used to communicate with the server.
     ///
@@ -1422,6 +1422,18 @@ pub struct McpServerConfig {
     /// and routes them through the trigger runtime. Default: `none`.
     #[serde(default)]
     pub notification: crate::trigger::McpNotificationMode,
+}
+
+impl McpServerConfig {
+    /// Whether `other` defines the same server, switched on or not.
+    #[must_use]
+    pub fn same_server(&self, other: &Self) -> bool {
+        let other = Self {
+            disabled: self.disabled,
+            ..other.clone()
+        };
+        *self == other
+    }
 }
 
 redacted_debug_impl!(McpServerConfig);

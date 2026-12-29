@@ -281,6 +281,7 @@ impl SessionProcessor {
             return;
         };
         let aliases = AliasTable::default();
+        let registry = self.session_tool_registry(session_id);
         let prompt = self
             .collect_turn_prompt(
                 session_id,
@@ -290,6 +291,7 @@ impl SessionProcessor {
                 &session.directory,
                 None,
                 &aliases,
+                &registry,
             )
             .await;
         let prompt = match prompt {
@@ -299,7 +301,7 @@ impl SessionProcessor {
                 return;
             }
         };
-        let tools = self.tool_registry_for(&session.directory).definitions();
+        let tools = registry.definitions();
         let fixed = estimate_text_tokens(&prompt) + estimate_tool_tokens(&tools);
         state
             .lock()

@@ -279,8 +279,10 @@ async fn dispatch_tool_leaf(
         ctx: tool_ctx,
     };
     // Starting a sandbox on another system can take minutes, and uses nothing
-    // of this computer that the permit protects.
-    backend.prepare(&call).await?;
+    // of this computer that the permit protects. It checks the command first, so
+    // that is by the same lists.
+    let prepare = backend.prepare(&call);
+    codemason_tools_core::bash::with_bash_lists(bash_lists.clone(), prepare).await?;
     // The process-wide tool concurrency permit covers only the tool's
     // execution: never the security-analyzer request or the interactive
     // permission prompt, which can wait minutes for a human answer and
@@ -629,6 +631,35 @@ fn build_project_registry(
     }
     for wrapper in wrappers {
         registry.register(Arc::clone(wrapper));
+    }
+    Arc::new(registry)
+}
+
+/// `base` without the tools of MCP servers that `own` does not have switched on
+/// and defined as they run; `base` itself when there are none.
+///
+/// The servers of plugins and connectors go too: no config defines them.
+fn own_servers_only(
+    base: Arc<ToolRegistry>,
+    own: &HashMap<String, codemason_config::McpServerConfig>,
+) -> Arc<ToolRegistry> {
+    let tools = base.all_tools();
+    if tools.iter().all(|tool| tool.mcp_wrapper_info().is_none()) {
+        return base;
+    }
+    let ledger = crate::mcp::McpEnableLedger::load();
+    let registry = ToolRegistry::new_sharing_lazy_state(&base);
+    for tool in tools {
+        let is_own = tool.mcp_wrapper_info().is_none_or(|(server, _)| {
+            tool.mcp_server_config()
+                .zip(own.get(server))
+                .is_some_and(|(running, own)| {
+                    crate::mcp::is_server_enabled(own, &ledger, server) && running.same_server(own)
+                })
+        });
+        if is_own {
+            registry.register(tool);
+        }
     }
     Arc::new(registry)
 }
@@ -1079,7 +1110,8 @@ impl SessionProcessor {
             tracing::info!(team = %gone.team_name, "unbinding the TeamManager of a team that is gone");
         }
         // Team context resolves only `Active` teams, so a manager already
-        // bound for this session's team is live: nothing to do, no disk read.
+        // bound for this session's team is live: nothing to do. One of another
+        // team with that name stays bound too; see `team_manager_in`.
         if self.team_managers.get(&tc.team_name).is_some() {
             return;
         }
@@ -1118,6 +1150,24 @@ impl SessionProcessor {
             Arc::clone(&manager).reconcile_spawning_members();
             manager.start_watchdog();
         }
+    }
+
+    /// The bound manager of the team `team_name` that a session in `working_dir`
+    /// means.
+    ///
+    /// Managers are bound by team name, and two folders can each have a team of
+    /// one name. The manager of the other folder's team would start teammates
+    /// below that team's lead, under the rules that hold there.
+    fn team_manager_in(
+        &self,
+        team_name: &str,
+        working_dir: &std::path::Path,
+    ) -> Option<Arc<crate::team::TeamManager>> {
+        use crate::tool::TeamManagerInterface as _;
+        let manager = self.team_managers.get(team_name)?;
+        crate::team::find_team_dir(working_dir, team_name)
+            .is_none_or(|dir| manager.manages(&dir))
+            .then_some(manager)
     }
 
     /// The team context a tool step runs with.
@@ -1940,11 +1990,7 @@ impl SessionProcessor {
             // The one MCP bridge, so FR-032's namespacing rule is applied by one
             // implementation; a refused tool is reported once and simply does
             // not appear in `wrappers`.
-            let bridged = crate::tool::mcp_tool::bridge_server_tools(
-                &server.id,
-                &server.tools,
-                Arc::clone(client),
-            );
+            let bridged = crate::tool::mcp_tool::bridge_server(server, client);
             if !bridged.refusals.is_empty() {
                 tracing::debug!(
                     server_id = %server.id,
@@ -2769,36 +2815,70 @@ impl SessionProcessor {
     ///
     /// * `working_dir` - a session's working directory.
     pub fn tool_registry_for(&self, working_dir: &std::path::Path) -> Arc<ToolRegistry> {
+        let registry = self.registry_without_plugins(working_dir);
+        self.plugin_hosts.layer(working_dir, registry, None)
+    }
+
+    /// [`Self::tool_registry_for`] a session that goes by `rules`. Below a job's
+    /// run it has no tool that the process brought in: an MCP server counts when
+    /// the job's config has it switched on and defined as it runs, and the
+    /// plugins of the folder when they run with that config's settings.
+    pub(crate) fn tool_registry_under(
+        &self,
+        working_dir: &std::path::Path,
+        rules: Option<&super::job_rules::JobRules>,
+    ) -> Arc<ToolRegistry> {
+        let Some(rules) = rules else {
+            return self.tool_registry_for(working_dir);
+        };
+        let registry = own_servers_only(
+            self.registry_without_plugins(working_dir),
+            &rules.config.mcp,
+        );
+        let plugins = rules.config.plugins.clone().unwrap_or_default();
+        self.plugin_hosts
+            .layer(working_dir, registry, Some(&plugins))
+    }
+
+    /// The registry of `working_dir`'s project before its plugins' tools.
+    fn registry_without_plugins(&self, working_dir: &std::path::Path) -> Arc<ToolRegistry> {
         let root = PathBuf::from(codemason_storage::project_root(
             &working_dir.display().to_string(),
         ));
-        let registry = {
-            let mut projects = self.project_tool_registries.lock();
-            match projects.get_mut(&root) {
-                Some(project) => {
-                    let base_version = self.tool_registry.version();
-                    if project.base_version != base_version {
-                        project.registry =
-                            build_project_registry(&self.tool_registry, &project.wrappers);
-                        project.base_version = base_version;
-                    }
-                    Arc::clone(&project.registry)
+        let mut projects = self.project_tool_registries.lock();
+        match projects.get_mut(&root) {
+            Some(project) => {
+                let base_version = self.tool_registry.version();
+                if project.base_version != base_version {
+                    project.registry =
+                        build_project_registry(&self.tool_registry, &project.wrappers);
+                    project.base_version = base_version;
                 }
-                None => Arc::clone(&self.tool_registry),
+                Arc::clone(&project.registry)
             }
-        };
-        self.plugin_hosts.layer(working_dir, registry)
+            None => Arc::clone(&self.tool_registry),
+        }
     }
 
-    /// The tool registry of a stored session's project; the base registry for a
-    /// session that is not stored.
-    fn session_tool_registry(&self, session_id: &str) -> Arc<ToolRegistry> {
-        match self.session_manager.get_session(session_id) {
-            Ok(Some(session)) => self.tool_registry_for(&session.directory),
+    /// The tool registry of a stored session's project, below a job's run that of
+    /// its rules; the base registry for a session that is not stored. Without the
+    /// tools of any MCP server when that cannot be looked up.
+    pub(crate) fn session_tool_registry(&self, session_id: &str) -> Arc<ToolRegistry> {
+        let found = self
+            .session_manager
+            .get_session(session_id)
+            .and_then(|session| {
+                let rules = super::job_rules::load(self.session_manager.storage(), session_id)?;
+                Ok(session.map(|session| (session, rules)))
+            });
+        match found {
+            Ok(Some((session, rules))) => {
+                self.tool_registry_under(&session.directory, rules.as_ref())
+            }
             Ok(None) => Arc::clone(&self.tool_registry),
             Err(e) => {
-                tracing::warn!(error = %e, session_id, "session not read; using the base tools");
-                Arc::clone(&self.tool_registry)
+                tracing::warn!(error = %e, session_id, "session not read; using the built-in tools");
+                own_servers_only(Arc::clone(&self.tool_registry), &HashMap::new())
             }
         }
     }
@@ -2815,16 +2895,27 @@ impl SessionProcessor {
         &self,
         working_dir: &std::path::Path,
     ) -> crate::plugin_host::PluginLease {
+        self.open_plugin_host_under(working_dir, None)
+    }
+
+    /// [`Self::open_plugin_host`] for a session that goes by `rules`. Below a
+    /// job's run they are the settings, and a host that is open already stays as
+    /// it is: other sessions use it.
+    fn open_plugin_host_under(
+        &self,
+        working_dir: &std::path::Path,
+        rules: Option<&super::job_rules::JobRules>,
+    ) -> crate::plugin_host::PluginLease {
         let root = PathBuf::from(codemason_storage::project_root(
             &working_dir.display().to_string(),
         ));
-        let config = self
-            .load_config_for(&root)
-            .plugins
-            .clone()
-            .unwrap_or_default();
+        let config = match rules {
+            Some(rules) => Arc::clone(&rules.config),
+            None => self.load_config_for(&root),
+        };
+        let plugins = config.plugins.clone().unwrap_or_default();
         self.plugin_hosts
-            .open(working_dir, &config, &self.tool_registry)
+            .open(working_dir, &plugins, &self.tool_registry, rules.is_none())
     }
 
     /// Opens the plugin host of `working_dir`'s project when needed and waits
@@ -2844,7 +2935,18 @@ impl SessionProcessor {
         session_id: &str,
         working_dir: &std::path::Path,
     ) -> crate::plugin_host::PluginLease {
-        let lease = self.open_plugin_host(working_dir);
+        self.plugins_ready_under(session_id, working_dir, None)
+            .await
+    }
+
+    /// [`Self::plugins_ready`] for a session that goes by `rules`.
+    pub(crate) async fn plugins_ready_under(
+        &self,
+        session_id: &str,
+        working_dir: &std::path::Path,
+        rules: Option<&super::job_rules::JobRules>,
+    ) -> crate::plugin_host::PluginLease {
+        let lease = self.open_plugin_host_under(working_dir, rules);
         self.plugin_hosts
             .loaded(working_dir, session_id, &self.event_bus)
             .await;
@@ -2853,7 +2955,7 @@ impl SessionProcessor {
         // unreachable or outdated until a compaction.
         let adopted = self.adopted_sets();
         let outdated = adopted.get(session_id).is_some_and(|set| {
-            self.tool_registry_for(working_dir)
+            self.tool_registry_under(working_dir, rules)
                 .definitions()
                 .iter()
                 .filter(|tool| tool.name.starts_with("plugin_"))
@@ -3023,13 +3125,12 @@ impl SessionProcessor {
             c.servers()
                 .iter()
                 .filter(|server| server.status == crate::mcp::McpStatus::Connected)
-                .map(|server| (server.id.clone(), server.tools.clone()))
+                .cloned()
                 .collect::<Vec<_>>()
         };
         let mut wrappers: Vec<Arc<dyn crate::tool::Tool>> = Vec::new();
-        for (server_id, tools) in per_server {
-            let bridged =
-                crate::tool::mcp_tool::bridge_server_tools(&server_id, &tools, Arc::clone(&client));
+        for server in per_server {
+            let bridged = crate::tool::mcp_tool::bridge_server(&server, &client);
             wrappers.extend(
                 bridged
                     .wrappers
@@ -3557,6 +3658,7 @@ impl SessionProcessor {
                 &turn.working_dir,
                 turn.team_context.as_ref(),
                 &turn.alias_table,
+                &turn.tool_registry,
             )
             .await?;
         // The prompt with every advertised tool: what each step's tool-budget
@@ -7137,7 +7239,7 @@ mod tool_phase {
                 team_context: step_team_context.clone(),
                 team_manager: step_team_context
                     .as_deref()
-                    .and_then(|tc| self.team_managers.get(&tc.team_name))
+                    .and_then(|tc| self.team_manager_in(&tc.team_name, &turn.working_dir))
                     .map(|tm| tm as Arc<dyn crate::tool::TeamManagerInterface>),
                 code_index: self.code_index_for(&turn.working_dir),
                 bg_service: self.bg_service.get().cloned(),

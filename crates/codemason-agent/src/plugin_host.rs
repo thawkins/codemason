@@ -442,12 +442,14 @@ impl PluginHosts {
     }
 
     /// Opens the host of `working_dir`'s project, unless it is open already with
-    /// the same settings. Returns before the plugins have loaded.
+    /// the same settings. With `replace` unset an open one stays, whatever its
+    /// settings. Returns before the plugins have loaded.
     pub(crate) fn open(
         &self,
         working_dir: &Path,
         config: &codemason_config::PluginsConfig,
         base: &ToolRegistry,
+        replace: bool,
     ) -> PluginLease {
         let root = codemason_plugins::project_store_root(working_dir);
         // Held while the stores are scanned, so an enable that happens meanwhile
@@ -456,7 +458,8 @@ impl PluginHosts {
         // A removed checkout has no one to close it.
         projects.retain(|open, _| *open == root || open.exists());
         let project = projects.entry(root.clone()).or_default();
-        if project.config.as_ref() != Some(config) {
+        let open_as_it_is = !replace && project.config.is_some();
+        if !open_as_it_is && project.config.as_ref() != Some(config) {
             project.host = self.start(&root, config, base);
             project.layered = None;
             project.config = Some(config.clone());
@@ -602,8 +605,14 @@ impl PluginHosts {
     }
 
     /// `base` plus the plugin tools of `working_dir`'s project, or `base` itself
-    /// when there are none.
-    pub(crate) fn layer(&self, working_dir: &Path, base: Arc<ToolRegistry>) -> Arc<ToolRegistry> {
+    /// when there are none. With `settings` they count only if they run with
+    /// those.
+    pub(crate) fn layer(
+        &self,
+        working_dir: &Path,
+        base: Arc<ToolRegistry>,
+        settings: Option<&codemason_config::PluginsConfig>,
+    ) -> Arc<ToolRegistry> {
         let mut projects = self.projects.lock();
         if projects.is_empty() {
             return base;
@@ -612,6 +621,9 @@ impl PluginHosts {
         else {
             return base;
         };
+        if settings.is_some() && project.config.as_ref() != settings {
+            return base;
+        }
         let Some(host) = &project.host else {
             return base;
         };

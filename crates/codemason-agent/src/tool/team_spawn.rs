@@ -250,6 +250,22 @@ impl Tool for TeamSpawnTool {
         // step after `team_create`. A spawn that runs before then is refused
         // rather than reported as queued: nothing would ever spawn it.
         if ctx.team_manager.is_none() {
+            // Managers are bound by team name, so one of a team in another
+            // folder keeps this team from getting its own.
+            let other = ctx
+                .agent_manager
+                .as_ref()
+                .and_then(|agents| agents.processor().team_managers.get(team_name))
+                .filter(|manager| {
+                    !crate::tool::TeamManagerInterface::manages(manager.as_ref(), &team_dir)
+                });
+            if let Some(other) = other {
+                anyhow::bail!(
+                    "teammate '{teammate_name}' was not spawned: another team named '{team_name}' \
+                     is running, from {}. End that team, or create this one under another name",
+                    other.team_dir.display()
+                );
+            }
             tracing::warn!(
                 team = %team_name,
                 teammate = %teammate_name,

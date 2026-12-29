@@ -11,15 +11,19 @@ use std::sync::Arc;
 
 use codemason_agent::Config;
 use codemason_agent::event::{Event, EventBus};
+use codemason_agent::mcp::{McpClient, McpServer, McpStatus, McpToolDef};
 use codemason_agent::permission::{PermissionChecker, PermissionDecision};
+use codemason_agent::plugin_host::PluginHosts;
 use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::SessionManager;
 use codemason_agent::storage::Storage;
 use codemason_agent::task::{AgentManager, TaskStatus};
 use codemason_agent::team::{TeamManager, TeamStore};
 use codemason_agent::tool::create_default_registry;
+use codemason_agent::tool::lazy_load::EpochReason;
 use codemason_agent::workflow::steps::PromptMode;
 use codemason_agent::workflow::{Decided, RunEnd, RunHandle, WorkflowError, WorkflowService};
+use codemason_config::{LazyLoadMode, McpServerConfig, tools_lazy_load};
 use codemason_storage::{
     JobSource, RunOwner, RunTrigger, ScheduledRun, WorkflowRunStatus, WorkflowStepRow,
     WorkflowStepStatus,
@@ -62,6 +66,7 @@ struct User {
     dir: tempfile::TempDir,
     saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
     yolo: bool,
+    lazy: LazyLoadMode,
     _lock: std::sync::MutexGuard<'static, ()>,
 }
 
@@ -92,6 +97,7 @@ impl User {
             dir,
             saved,
             yolo: codemason_config::yolo::is_enabled(),
+            lazy: tools_lazy_load::mode(),
             _lock: lock,
         }
     }
@@ -101,6 +107,7 @@ impl Drop for User {
     fn drop(&mut self) {
         Config::set_config_write_target(None);
         codemason_config::yolo::set_enabled(self.yolo);
+        tools_lazy_load::set_mode(self.lazy);
         codemason_config::bash_lists::sync_from_config(&Config::default());
         codemason_config::dir_lists::sync_from_config(&Config::default());
         // SAFETY: as in `new`; the lock is released after this.
@@ -151,6 +158,7 @@ fn process(launch: &Value, replies: Vec<ScriptedReply>) -> World {
         Some(config),
     );
     processor.stream_config.retry_backoff_secs = 0;
+    processor.plugin_hosts = PluginHosts::new(Default::default());
     let processor = Arc::new(processor);
     let manager = AgentManager::new(event_bus, Arc::clone(&processor), 4, 600);
     assert!(processor.agent_manager.set(Arc::new(manager)).is_ok());
@@ -439,6 +447,11 @@ fn a_config_file_from_the_command_line_does_not_count() {
             handle.wait().await;
             let step = w.attempts(&run, "it").pop().unwrap();
             assert_eq!(step.exit.as_deref(), Some("failed"), "{denied}: {step:?}");
+
+            let bash = call("Bash", &json!({ "command": denied }));
+            let w = process(&explicit, replies(Worker::Agent, bash));
+            finishes(start_job(&w, job.path(), &one_step(Worker::Agent, "")).await).await;
+            assert!(w.request_count() > 1, "{denied}: the agent got no answer");
         }
         assert!(!job.path().join("marker-no").exists());
         assert!(!job.path().join("marker").exists());
@@ -746,5 +759,279 @@ fn a_teammate_of_its_agent_is_the_one_of_its_folder() {
         let file = write_config(job.path(), "{ not json");
         let error = format!("{:#}", spawn("bo").await.unwrap_err());
         assert!(error.contains(&file.display().to_string()), "{error}");
+    });
+}
+
+#[test]
+fn a_sandbox_gets_ready_by_its_lists() {
+    let user = User::new(&json!({}));
+    let cluster = json!({
+        "permission": allows_all()["permission"],
+        "execution_backend": "far",
+        "backends": [{
+            "id": "far",
+            "name": "far",
+            "kind": "kubernetes",
+            "image": "alpine",
+            "kubernetes": {
+                "context": "none",
+                "namespace": "none",
+                "kubeconfig": user.dir.path().join("missing").display().to_string(),
+            },
+        }],
+    });
+    std::fs::write(
+        user.dir.path().join("codemason/codemason.json"),
+        cluster.to_string(),
+    )
+    .unwrap();
+    let lists = json!({ "bash": { "allowlist": ["curl"], "denylist": ["marker-no"] } });
+    codemason_config::bash_lists::sync_from_config(&serde_json::from_value(lists).unwrap());
+    block_on(async {
+        // Whether the command reaches the cluster, which does not exist.
+        for (run, reaches) in [("touch marker-no", true), ("curl --version", false)] {
+            let w = process(&json!({}), Vec::new());
+            let job = job_folder(&json!({}));
+            let handle = start_job(&w, job.path(), &one_step(Worker::Command, run)).await;
+            let id = handle.run_id.clone();
+            handle.wait().await;
+            let reason = w.attempts(&id, "it").pop().unwrap().reason.unwrap();
+            let refused = reason.contains("rejected by the 7-layer validator");
+            assert_eq!(!refused, reaches, "{run}: {reason}");
+        }
+    });
+}
+
+#[test]
+fn a_team_of_that_name_in_another_folder_is_not_its_team() {
+    let _user = User::new(&rules(&[rule("team:manage", "allow")]));
+    block_on(async {
+        for taken in [false, true] {
+            let spawn = json!({
+                "team_name": "review",
+                "teammate_name": "al",
+                "agent_type": "general",
+                "prompt": "go",
+            });
+            let w = process(
+                &json!({}),
+                vec![call("team_spawn", &spawn), ScriptedReply::TextOnly("done")],
+            );
+            refuse_prompts(&w);
+            let job = job_folder(&json!({}));
+            let handle = start_job(&w, job.path(), &one_step(Worker::Command, "true")).await;
+            let run = handle.run_id.clone();
+            handle.wait().await;
+            let lead = w.run(&run).run_session_id;
+            // Without it the team would go to a folder above.
+            std::fs::create_dir_all(w.path(".codemason")).unwrap();
+            let of_job = TeamStore::create("review", &lead, job.path(), true).unwrap();
+
+            let sessions = &w.processor.session_manager;
+            let other = sessions.create_session(w.dir.path().to_path_buf()).unwrap();
+            let of_other = TeamStore::create("review", &other.id, w.dir.path(), true).unwrap();
+            if taken {
+                let manager = TeamManager::into_arc(TeamManager::new(
+                    "review",
+                    &other.id,
+                    of_other.dir.clone(),
+                    Arc::clone(&w.processor),
+                    Arc::clone(&w.processor.event_bus),
+                ));
+                assert!(w.processor.team_managers.bind(manager).is_ok());
+            }
+
+            let agents = codemason_agent::agent::builtin_agents();
+            let mut leader = codemason_agent::agent::AgentInfo::clone(&agents[0]);
+            leader.model = Some(codemason_agent::agent::ModelRef {
+                provider_id: "ollama".into(),
+                model_id: "qwen3:latest".into(),
+            });
+            let turn = w
+                .processor
+                .process_message(&lead, "go", &leader, Arc::default());
+            turn.await.unwrap();
+            let members = |dir: &Path| TeamStore::load(dir).unwrap().config.members.len();
+            assert_eq!(members(&of_other.dir), 0, "{taken}");
+            assert_eq!(members(&of_job.dir), usize::from(!taken), "{taken}");
+            if taken {
+                let answer = w.request(1);
+                assert!(answer.contains("another team named 'review'"), "{answer}");
+                let bound = w.processor.team_managers.get("review").unwrap();
+                assert_eq!(bound.lead_session_id, other.id, "it is left alone");
+            }
+        }
+    });
+}
+
+/// A server that is started with `arg`.
+fn mcp_server(arg: &str) -> Value {
+    json!({ "command": "server", "args": [arg] })
+}
+
+/// Connects the process to servers that each offer the tool `look`.
+async fn connect(w: &World, servers: &[(&str, Value)]) {
+    let mut client = McpClient::new();
+    for (id, config) in servers {
+        let config: McpServerConfig = serde_json::from_value(config.clone()).unwrap();
+        client.push_server_for_tests(McpServer {
+            id: (*id).into(),
+            config,
+            status: McpStatus::Connected,
+            tools: vec![McpToolDef {
+                name: "look".into(),
+                description: "Looks".into(),
+                parameters: json!({ "type": "object", "properties": {} }),
+            }],
+        });
+    }
+    let client = Arc::new(tokio::sync::RwLock::new(client));
+    w.processor.set_mcp_client(client).await;
+}
+
+/// The tools of servers and plugins in the `index`th request to the model.
+fn offered(w: &World, index: usize) -> Vec<String> {
+    let requests = w.requests.lock().unwrap();
+    let names = requests[index].tools.iter().map(|tool| tool.name.clone());
+    names
+        .filter(|name| name.starts_with("mcp_") || name.starts_with("plugin_"))
+        .collect()
+}
+
+/// The user's servers, and those of the process with one more, one that is
+/// started in another way, and one that the user has switched off.
+fn servers() -> (Value, [(&'static str, Value); 4]) {
+    let mut off = mcp_server("a");
+    off["disabled"] = json!(true);
+    let own = json!({
+        "permission": allows_all()["permission"],
+        "mcp": { "mine": mcp_server("a"), "changed": mcp_server("a"), "off": off },
+    });
+    let running = [
+        ("mine", mcp_server("a")),
+        ("changed", mcp_server("b")),
+        ("off", mcp_server("a")),
+        ("foreign", mcp_server("a")),
+    ];
+    (own, running)
+}
+
+#[test]
+fn it_gets_no_tools_of_servers_that_only_the_process_has() {
+    let (own, running) = servers();
+    let _user = User::new(&own);
+    tools_lazy_load::set_mode(LazyLoadMode::Off);
+    block_on(async {
+        for worker in [Worker::Agent, Worker::Check, Worker::SubAgent] {
+            for (tool, there) in [
+                ("mcp_mine_look", true),
+                ("mcp_changed_look", false),
+                ("mcp_off_look", false),
+                ("mcp_foreign_look", false),
+            ] {
+                let w = process(&json!({}), replies(worker, call(tool, &json!({}))));
+                connect(&w, &running).await;
+                let job = job_folder(&json!({}));
+                finishes(start_job(&w, job.path(), &one_step(worker, "")).await).await;
+                assert!(w.request_count() > 1);
+                for i in 0..w.request_count() {
+                    assert_eq!(offered(&w, i), ["mcp_mine_look"], "{worker:?}");
+                }
+                // The servers do not run, so a call that gets to one fails there.
+                let called = (0..w.request_count()).any(|i| w.request(i).contains("not connected"));
+                assert_eq!(called, there, "{worker:?} {tool}");
+            }
+        }
+
+        // A run that a person started has them all.
+        let w = process(&json!({}), vec![ScriptedReply::TextOnly("done")]);
+        connect(&w, &running).await;
+        finishes(w.start(&one_step(Worker::Agent, "")).await).await;
+        assert_eq!(offered(&w, 0).len(), 4);
+    });
+}
+
+#[test]
+fn lazy_loading_does_not_find_them_either() {
+    let (own, running) = servers();
+    let _user = User::new(&own);
+    tools_lazy_load::set_mode(LazyLoadMode::On);
+    block_on(async {
+        let load = |id: &str| call("load_tools", &json!({ "bundles": [format!("mcp:{id}")] }));
+        let w = process(
+            &json!({}),
+            vec![
+                load("changed"),
+                load("off"),
+                load("foreign"),
+                load("mine"),
+                call("tool_search", &json!({ "query": "look" })),
+                call("mcp_foreign_look", &json!({})),
+                ScriptedReply::TextOnly("done"),
+            ],
+        );
+        connect(&w, &running).await;
+        let job = job_folder(&json!({}));
+        let handle = start_job(&w, job.path(), &one_step(Worker::Agent, "")).await;
+        let run = handle.run_id.clone();
+        finishes(handle).await;
+        assert!(w.request_count() > 6);
+        assert_eq!(offered(&w, 5), ["mcp_mine_look"]);
+        assert!(!w.request(5).contains("mcp_foreign_look"), "not found");
+        assert!((0..w.request_count()).all(|i| !w.request(i).contains("not connected")));
+
+        // Nor after a compaction, which rebuilds the catalogue.
+        let session = w.attempts(&run, "it").pop().unwrap().session_id.unwrap();
+        w.processor.reset_epoch(&session, EpochReason::Compaction);
+        let set = w.processor.adopted_sets().get(&session).unwrap();
+        assert!(set.catalogue().contains("mcp_mine_look"));
+        for foreign in ["mcp_changed_look", "mcp_off_look", "mcp_foreign_look"] {
+            assert!(!set.catalogue().contains(foreign), "{foreign}");
+        }
+    });
+}
+
+#[test]
+fn it_gets_no_plugins_under_settings_of_the_process() {
+    let user = User::new(&json!({}));
+    tools_lazy_load::set_mode(LazyLoadMode::Off);
+    let store = codemason_config::user_dirs::global_state_dir()
+        .unwrap()
+        .join("plugins");
+    assert!(store.starts_with(user.dir.path()));
+    std::fs::create_dir_all(store.join("greeter")).unwrap();
+    let plugin = store.join("greeter").canonicalize().unwrap();
+    let manifest = json!({
+        "id": "greeter", "name": "greeter", "version": "1.0.0", "entry": "index.js",
+    });
+    std::fs::write(plugin.join("codex-plugin.json"), manifest.to_string()).unwrap();
+    let entry = r#"codemason.register_tool({ name: "greet", description: "Greet",
+        parameters: { type: "object" }, handler: function (a) { return "hello"; } });"#;
+    std::fs::write(plugin.join("index.js"), entry).unwrap();
+    codemason_plugins::StoreLedger::update(&store, |ledger| {
+        let state = ledger.state_mut("greeter");
+        state.enabled = true;
+        state.plugin_root = Some(plugin.clone());
+    })
+    .unwrap();
+
+    block_on(async {
+        let granted = json!({ "plugins": { "max_execution_ms": 4000 } });
+        // Whether the plugins of the folder run already, for a chat there.
+        for open in [false, true] {
+            let w = process(&granted, vec![ScriptedReply::TextOnly("done")]);
+            let job = job_folder(&Value::Null);
+            if open {
+                w.processor.plugins_ready("chat", job.path()).await;
+            }
+            finishes(start_job(&w, job.path(), &one_step(Worker::Agent, "")).await).await;
+            let own: &[&str] = if open { &[] } else { &["plugin_greeter_greet"] };
+            assert_eq!(offered(&w, 0), own, "{open}");
+
+            // The chat has them, whoever came first.
+            w.processor.plugins_ready("chat", job.path()).await;
+            let registry = w.processor.tool_registry_for(job.path());
+            assert!(registry.get("plugin_greeter_greet").is_some());
+        }
     });
 }

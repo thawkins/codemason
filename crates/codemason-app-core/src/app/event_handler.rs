@@ -848,7 +848,7 @@ impl App {
                 ref team_name,
             } if self.tracks_team_event(session_id, team_name) => {
                 self.session.apply_team_event(&event);
-                self.on_team_cleaned_up(team_name).await;
+                self.on_team_cleaned_up(session_id, team_name).await;
             }
             Event::ShellCwdChanged {
                 ref session_id,
@@ -3333,7 +3333,7 @@ impl App {
     }
 
     /// Handle [`Event::TeamCleanedUp`] for the focused session.
-    async fn on_team_cleaned_up(&mut self, team_name: &str) {
+    async fn on_team_cleaned_up(&mut self, lead: &str, team_name: &str) {
         // The `team_cleanup` tool has already removed the directory;
         // stop a finalising swarm's job so it runs no further hooks
         // for the removed team (best effort: it may have raced the
@@ -3341,7 +3341,7 @@ impl App {
         self.stop_swarm_autocomplete(team_name).await;
         // The view state (active team, members, counters, focused
         // teammate, swarm) was cleared by `SessionView::apply_team_event`.
-        self.drop_team_from_pane(team_name);
+        self.drop_team_from_pane_if(team_name, |manager| manager.lead_session_id == lead);
         self.push_log_no_agent(
             LogLevel::Info,
             format!("[clr] Team '{team_name}' cleaned up"),
@@ -4211,12 +4211,24 @@ impl App {
     /// * `team_name` - the team whose manager is dropped.
     /// * `team_dir` - the team's folder, when it has one.
     pub(crate) fn drop_team_from_pane_in(&mut self, team_name: &str, team_dir: Option<&Path>) {
-        let managers = &self.session_processor.team_managers;
-        if let Some(manager) = managers.get(team_name)
-            && team_dir.is_none_or(|dir| {
+        self.drop_team_from_pane_if(team_name, |manager| {
+            team_dir.is_none_or(|dir| {
                 codemason_agent::project::worktree::comparable_path(&manager.team_dir)
                     == codemason_agent::project::worktree::comparable_path(dir)
             })
+        });
+    }
+
+    /// [`Self::drop_team_from_pane`] if the manager bound for `team_name` is the
+    /// one that is meant.
+    fn drop_team_from_pane_if(
+        &mut self,
+        team_name: &str,
+        meant: impl Fn(&codemason_agent::team::TeamManager) -> bool,
+    ) {
+        let managers = &self.session_processor.team_managers;
+        if let Some(manager) = managers.get(team_name)
+            && meant(&manager)
         {
             managers.remove_if(&manager);
         }

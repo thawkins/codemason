@@ -515,10 +515,10 @@ impl SessionProcessor {
             crate::tool::alias_table::AliasTable::from_tools_config(&session_config.tools);
         // A cancelled turn stops waiting; the loop's first check then ends it.
         let plugin_lease = tokio::select! {
-            lease = self.plugins_ready(session_id, &working_dir) => Some(lease),
+            lease = self.plugins_ready_under(session_id, &working_dir, job_rules.as_ref()) => Some(lease),
             () = cancelled(cancel_flag) => None,
         };
-        let tool_registry = self.tool_registry_for(&working_dir);
+        let tool_registry = self.tool_registry_under(&working_dir, job_rules.as_ref());
         alias_table.report_unresolved_targets_once(&tool_registry);
 
         // FR-017: the payload trace is process-wide, so it is set here - once per
@@ -557,6 +557,7 @@ impl SessionProcessor {
     ///   summarised.
     /// * `team_context` - the team membership, when the session is in a team.
     /// * `alias_table` - the tool alias table the advertised names come from.
+    /// * `tool_registry` - the tools the session has.
     ///
     /// # Returns
     ///
@@ -570,8 +571,8 @@ impl SessionProcessor {
         working_dir: &std::path::Path,
         team_context: Option<&Arc<TeamContext>>,
         alias_table: &crate::tool::alias_table::AliasTable,
+        tool_registry: &crate::tool::ToolRegistry,
     ) -> Result<TurnPrompt> {
-        let tool_registry = self.tool_registry_for(working_dir);
         let is_subagent = agent.mode == crate::agent::AgentMode::Subagent;
         // Load skill registry for system prompt injection. C-001: the
         // registry is cached keyed by skill-directory mtimes, so this only
@@ -663,7 +664,7 @@ impl SessionProcessor {
             // reference lists exactly the names the wire list carries.
             self.system_prompt_cache()
                 .get_tool_definitions(
-                    &tool_registry,
+                    tool_registry,
                     &alias_table,
                     session_config.tools.expose_alias_names,
                 )
@@ -736,7 +737,7 @@ impl SessionProcessor {
                 let context_window = self.resolve_context_window(model_ref).await;
                 self.session_defers(
                     session_id,
-                    &tool_registry,
+                    tool_registry,
                     context_window,
                     effective_defs.as_slice(),
                 )
@@ -761,7 +762,7 @@ impl SessionProcessor {
                 None => self.start_epoch(
                     session_id,
                     crate::tool::lazy_load::EpochReason::SessionStart,
-                    &tool_registry,
+                    tool_registry,
                     Arc::clone(&effective_defs),
                 ),
             };

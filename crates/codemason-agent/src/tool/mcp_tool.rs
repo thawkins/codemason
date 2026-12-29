@@ -9,7 +9,7 @@ use anyhow::Result;
 use serde_json::Value;
 use tokio::sync::RwLock;
 
-use crate::mcp::{McpClient, McpToolDef};
+use crate::mcp::{McpClient, McpServer, McpToolDef};
 
 use super::{Tool, ToolContext, ToolOutput};
 
@@ -35,6 +35,8 @@ pub struct McpToolWrapper {
     /// previous connection). Always `disabled: false`, so the check then
     /// defers entirely to the global enable ledger.
     config_probe: codemason_config::McpServerConfig,
+    /// See [`Tool::mcp_server_config`].
+    server_config: Option<Arc<codemason_config::McpServerConfig>>,
 }
 
 impl McpToolWrapper {
@@ -81,6 +83,7 @@ impl McpToolWrapper {
             input_schema,
             client,
             config_probe: codemason_config::McpServerConfig::default(),
+            server_config: None,
         }
     }
 }
@@ -112,6 +115,10 @@ impl Tool for McpToolWrapper {
 
     fn mcp_wrapper_info(&self) -> Option<(&str, &str)> {
         Some((&self.server_id, &self.tool_name))
+    }
+
+    fn mcp_server_config(&self) -> Option<&codemason_config::McpServerConfig> {
+        self.server_config.as_deref()
     }
 
     async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput> {
@@ -184,6 +191,20 @@ pub fn bridge_server_tools(
     client: Arc<RwLock<McpClient>>,
 ) -> BridgedServerTools {
     bridge_server_tools_named(server_id, tools, client, McpToolWrapper::codemason_name_for)
+}
+
+/// [`bridge_server_tools`] for a server of `client`. Each wrapper then knows the
+/// definition that the server runs with.
+pub(crate) fn bridge_server(
+    server: &McpServer,
+    client: &Arc<RwLock<McpClient>>,
+) -> BridgedServerTools {
+    let mut bridged = bridge_server_tools(&server.id, &server.tools, Arc::clone(client));
+    let config = Arc::new(server.config.clone());
+    for wrapper in &mut bridged.wrappers {
+        wrapper.server_config = Some(Arc::clone(&config));
+    }
+    bridged
 }
 
 /// [`bridge_server_tools`] with the name mangler supplied by the caller.

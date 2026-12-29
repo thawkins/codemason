@@ -23,6 +23,7 @@ use parking_lot::RwLock;
 
 use crate::permission::PermissionChecker;
 use crate::session::processor::SessionProcessor;
+use crate::storage::Storage;
 
 /// What the sessions of a job's workflow run go by, in place of the config and
 /// the checker of the process.
@@ -40,6 +41,23 @@ impl std::fmt::Debug for JobRules {
     }
 }
 
+/// [`SessionProcessor::job_rules`] on the calling thread.
+pub(crate) fn load(storage: &Storage, session: &str) -> Result<Option<JobRules>> {
+    let folder = storage
+        .job_folder_of_session(session)
+        .context("could not look up which rules apply to this session")?;
+    let Some(folder) = folder else {
+        return Ok(None);
+    };
+    let config = Config::load_own(Path::new(&folder))
+        .with_context(|| format!("could not load the rules of the job's folder {folder}"))?;
+    let checker = PermissionChecker::for_config(&config);
+    Ok(Some(JobRules {
+        config: Arc::new(config),
+        checker: Arc::new(RwLock::new(checker)),
+    }))
+}
+
 impl SessionProcessor {
     /// The rules for `session` if it is below a workflow run that a job started,
     /// as they are now; `None` for every other session.
@@ -50,23 +68,8 @@ impl SessionProcessor {
     /// folder cannot be loaded. The caller must not go on then.
     pub async fn job_rules(&self, session: &str) -> Result<Option<JobRules>> {
         let session = session.to_string();
-        self.storage_op(move |storage| {
-            let folder = storage
-                .job_folder_of_session(&session)
-                .context("could not look up which rules apply to this session")?;
-            let Some(folder) = folder else {
-                return Ok(None);
-            };
-            let config = Config::load_own(Path::new(&folder)).with_context(|| {
-                format!("could not load the rules of the job's folder {folder}")
-            })?;
-            let checker = PermissionChecker::for_config(&config);
-            Ok(Some(JobRules {
-                config: Arc::new(config),
-                checker: Arc::new(RwLock::new(checker)),
-            }))
-        })
-        .await
+        self.storage_op(move |storage| load(storage, &session))
+            .await
     }
 
     /// The config in which a session looks up its agents and models: that of its
