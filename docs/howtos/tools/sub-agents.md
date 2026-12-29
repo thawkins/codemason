@@ -34,9 +34,10 @@ below:
 A sub-agent receives the completion protocol instead: it cannot spawn, so the
 block is scoped to primary agents.
 
-Available agents: `explore` (fast, read-only codebase understanding),
-`build` (compile/test/fix), `plan` (implementation plans, read-only),
-`general` (full-capability fallback).
+Available agents: `explore` (fast codebase understanding), `build`
+(compile/test/fix), `plan` (implementation plans), `general` (full-capability
+fallback). `explore` and `plan` are meant for reading, but
+[nothing enforces it](../custom-agents.md#permission-rules).
 
 ### Strict parameters
 

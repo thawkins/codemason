@@ -559,7 +559,7 @@ the restored values.
 | `ask`        | Quick Q&A — answers without tools           | primary   |
 | `general`    | General-purpose coding assistant (default) | primary   |
 | `build`      | Build, test, and debug                     | subagent  |
-| `plan`       | Read-only planning and architecture        | subagent  |
+| `plan`       | Planning and architecture                  | subagent  |
 | `explore`    | Fast codebase exploration and search       | subagent  |
 | `title`      | Auto-generate session titles               | internal  |
 | `summary`    | Summarize conversations                    | internal  |
@@ -695,12 +695,11 @@ Write this profile to `~/.codemason/agents/security-reviewer.json` (or to
 }
 ```
 
-This gives you a security reviewer whose prompt tells it that it may read all
-files but not edit them or run shell commands. The `permissions` in an agent
-definition shape that prompt only; they do not stop a tool call. To have edits
-and shell commands refused, add the same deny rules to the agent's entry in
-`codemason.json`, where `deny` rules are enforced (`allow` and `ask` rules there
-are prompt hints too):
+This gives you a security reviewer that is meant only for reading. The `permissions`
+in an agent definition do not stop a tool call; they are only used to describe the
+agent to one that can start it. To have edits and shell commands refused, add the
+same deny rules to the agent's entry in `codemason.json`, where `deny` rules are
+enforced (`allow` and `ask` rules there have no effect):
 
 ```json
 {
@@ -1286,7 +1285,7 @@ Subagents are specialized agents that handle specific tasks. You can invoke them
 |-------|---------|----------|
 | `general` | General-purpose coding (default) | Most tasks |
 | `build` | Build, test, and fix compilation errors | Running tests, debugging failures |
-| `plan` | Read-only analysis and architecture | Code review, design discussion |
+| `plan` | Analysis and architecture | Code review, design discussion |
 | `explore` | Fast codebase search and analysis | Finding code, understanding patterns |
 | `ask` | Quick Q&A without tools | Simple questions |
 

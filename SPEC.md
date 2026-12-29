@@ -956,7 +956,7 @@ call's output, not a refusal.
 
 | Agent | Role |
 |-------|------|
-| `ask` | Quick Q&A agent with read-only permissions (tools stay available; the prompt asks it to answer directly) |
+| `ask` | Quick Q&A agent, meant for reading (tools stay available; the prompt asks it to answer directly) |
 | `general` | General-purpose coding agent |
 | `build` | Build and test agent with full tool access |
 | `plan` | Planning agent that creates implementation plans |
@@ -977,7 +977,9 @@ call's output, not a refusal.
   set. A tool is absent only when the subsystem that registers it is inactive
   (the code index registers its ten tools only while enabled), so there is no
   per-family filter to configure.
-- **Permissions** — Per-agent permission rules merge with global config
+- **Permissions** — The `deny` rules of `agent.<name>.permission` in the config are checked before
+  a tool runs. The `permissions` of a profile are not: they only describe the agent to one that
+  can start it
 - **Custom prompts** — Markdown/OASF profiles in `~/.codemason/agents/` or `.codemason/agents/`
 
 ### 3.3.1 Git Platform Integrations
@@ -8824,8 +8826,8 @@ fails; it does not go on under other rules.
 The folder's config is trusted only in part (`Config::merge_project`). Its `allow` rules are
 dropped, but it can weaken the user's deny rules. An `agent.<name>` entry replaces the user's
 whole entry. Its `ask` rules come after the user's rules and the last match wins; for the
-write-capable tools of an agent, `ask` counts as no rule, so the call goes ahead. Its
-`default_agent` decides whose deny rules a command step obeys.
+write-capable tools of an agent, `ask` counts as no rule, so the call goes ahead, and so does
+a read inside the folder. Its `default_agent` decides whose deny rules a command step obeys.
 
 - A command step never asks, also after an approval or a `Resume` in the app. 19H.5 says
   what lets it run; programs on the built-in safe list need no rule.
@@ -8834,10 +8836,13 @@ write-capable tools of an agent, `ask` counts as no rule, so the call goes ahead
   `agent.<name>.permission`. One in `permission` does not stop a command whose programs are
   all on the safe list. The `permissions` of an agent's profile file are not checked
   when a tool runs.
-- A tool of a read-only category (`READ_ONLY_PERMISSION_CATEGORIES`) that no rule covers
-  raises a permission request: a read outside the job's folder, a web fetch or search,
-  `git:read`, `github:read`, `gitlab:read`. Nobody is there to answer, so it is refused
-  after 120 seconds.
+- A tool of a read-only category (`READ_ONLY_PERMISSION_CATEGORIES`) raises a permission
+  request, unless a rule covers it, it is auto-approved (`is_hardwired_auto_approved_tool`)
+  or it reads inside the job's folder. Examples are a read outside the folder, the tools
+  that fetch or search the web, and those of `git:read`, `github:read` and `gitlab:read`.
+  Nobody is there to answer, so it is refused after 120 seconds. `http_request`
+  (`network:fetch`) is not in a read-only category: it needs no rule and can send data. A
+  deny rule for `web` stops it.
 - **MCP servers.** A session of the run is offered the tools of a server only if these rules
   have it switched on, defined as it runs. A project config cannot define servers, so these
   are the user's own. Servers of plugins and connectors are left out, because no config

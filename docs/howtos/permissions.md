@@ -108,7 +108,8 @@ A permission rule maps a **permission category** and a **glob pattern** to an
 Put `allow` rules in your global config. In a project's `codemason.json` they are
 dropped, so that a cloned repository cannot grant itself permissions; its `ask` and
 `deny` rules do apply. They come after yours, so an `ask` there can replace a `deny` of
-yours, and an `agent.<name>` entry there replaces your whole entry of that name.
+yours; a file inside the project is then read without a question. An `agent.<name>` entry
+there replaces your whole entry of that name.
 
 ### Rule Object
 
@@ -318,7 +319,8 @@ pub fn default_permissions() -> PermissionRuleset {
 }
 ```
 
-Read-only agents (like the `ask` preset) use a stricter ruleset:
+Agents that are meant only for reading (like the `ask` preset) have a stricter ruleset. It is
+not checked when a tool runs either (see [section 12](#12-custom-agent-permission-rules)):
 
 ```rust
 fn read_only_permissions() -> PermissionRuleset {
@@ -810,7 +812,8 @@ answered an approval:
 
 **Trust the folder before you make a job in it.** An `agent.<name>` entry in its config
 replaces yours, with your deny rules. An `ask` rule there replaces a general `deny` of yours,
-and `ask` does not hold an agent back that changes files or runs commands. Its `default_agent`
+and `ask` does not hold an agent back that changes files, runs commands or reads inside the
+folder. Its `default_agent`
 decides whose deny rules a command step obeys.
 
 What happens without a rule:
@@ -820,6 +823,7 @@ What happens without a rule:
 | Command | Fails, unless all its programs are on the [safe list](#5-the-7-layer-bash-security-model) (`ls`, `cat`, but also `cp`, `mv`, `mkdir`) |
 | Agent that changes files or runs commands | Goes ahead, also with an `ask` rule |
 | Agent that reads outside the job's folder, fetches or searches the web, or reads with a `git`, `github` or `gitlab` tool | Asks, and is refused after 120 seconds because nobody answers |
+| Agent that uses `http_request`, which can also send data | Goes ahead. Deny `web` to stop it |
 
 To keep an agent of such a job from running a program, deny it in your user config:
 
@@ -835,7 +839,7 @@ To keep an agent of such a job from running a program, deny it in your user conf
 
 The pattern is compared with the first word of each command, for this agent only. So
 `/usr/bin/git`, `sh -c "git push"` and a sub-agent with another name get past this rule.
-[WORKFLOWS.md](WORKFLOWS.md#for-a-webhook) has rules for an agent that should only read.
+[WORKFLOWS.md](WORKFLOWS.md#for-a-webhook) has rules for an agent that is meant only to read.
 
 **MCP servers.** Such a job can use only servers from your user config that run as they are
 defined there, and none of plugins or connectors.
@@ -1214,9 +1218,9 @@ Custom agents (OASF `.json` or `.md` profiles) can define their own
 `permissions` array, which **replaces** the default ruleset for that agent.
 See `docs/howtos/custom-agents.md` for the full custom agent schema.
 
-> **These rules are not checked when a tool runs.** They shape what the agent is told about
-> itself. To refuse a tool call, put `deny` rules under `agent.<name>.permission` in your
-> `codemason.json`.
+> **These rules are not checked when a tool runs.** They are only used to describe the agent,
+> for example as `read-only`, to an agent that can start it. To refuse a tool call, put
+> `deny` rules under `agent.<name>.permission` in your `codemason.json`.
 
 ### 12.1 OASF JSON Example
 
@@ -1392,8 +1396,10 @@ edit tools outside the build output:
 
 ### 14.3 Read-Only Code Reviewer
 
-A locked-down agent that can only read and search, with no write or shell
-access:
+A session that reads and searches, with the edit tools, the web and most commands refused.
+Commands made up only of programs on the [safe list](#5-the-7-layer-bash-security-model) still
+run, `cp` and `mv` included, and other tools ask. A `bash` deny rule under
+`agent.<name>.permission` refuses the safe programs too:
 
 ```json
 {
