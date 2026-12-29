@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Run every fast check, then clippy on the crates this branch changed.
+# Run every fast check, then clippy, the dead-code lint and rustdoc on the crates
+# this branch changed.
 # Usage: bash .claude/skills/guards/run.sh [--no-clippy]
+#   --no-clippy  skip all three compiler checks
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
@@ -59,14 +61,31 @@ else
 fi
 
 if [ "${1:-}" = "--no-clippy" ]; then
-    echo "SKIP  clippy (--no-clippy)"
+    echo "SKIP  clippy, dead code, rustdoc (--no-clippy)"
 elif [ ${#scope[@]} -eq 0 ]; then
-    echo "SKIP  clippy (no Rust changes)"
+    echo "SKIP  clippy, dead code, rustdoc (no Rust changes)"
 else
     # Same flags as .github/workflows/ci.yml.
     start "clippy ${scope[*]}" cargo clippy "${scope[@]}" --all-targets -- -D warnings \
         -A clippy::used_underscore_items -A clippy::redundant_pub_crate \
         -A clippy::wildcard_imports
+    # The root package has no library, and cargo refuses --lib for it alone.
+    lib_scope=()
+    for arg in "${scope[@]}"; do
+        case "$arg" in
+            -p | codemason) ;;
+            --workspace) lib_scope+=("$arg") ;;
+            *) lib_scope+=(-p "$arg") ;;
+        esac
+    done
+    # Cargo's lock on target/ makes these wait for each other, so they do not
+    # compile at the same time.
+    if [ ${#lib_scope[@]} -gt 0 ]; then
+        start "dead code ${lib_scope[*]}" \
+            env RUSTFLAGS='-D unreachable_pub -D dead_code -D unused_imports' \
+            cargo check "${lib_scope[@]}" --lib --all-features
+    fi
+    start "rustdoc ${scope[*]}" env RUSTDOCFLAGS='-D warnings' cargo doc "${scope[@]}" --no-deps
     finish
 fi
 

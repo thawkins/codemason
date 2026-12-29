@@ -1,6 +1,6 @@
 ---
 name: guards
-description: Use when Rust or script changes in this repository are ready to verify, before saying work is done, committing or pushing, or when a scripts/check-* guard, cargo fmt or clippy step fails in CI.
+description: Use when Rust or script changes in this repository are ready to verify, before saying work is done, committing or pushing, or when a scripts/check-* guard, cargo fmt, clippy, dead-code or rustdoc step fails in CI.
 ---
 
 # Guards
@@ -12,9 +12,10 @@ run it in the background: the first clippy build is slow.
 bash .claude/skills/guards/run.sh
 ```
 
-It runs `cargo fmt --check`, every `scripts/check-*` guard, and clippy with CI's
-flags on the crates changed since `origin/main`. Add `--no-clippy` for a check
-that takes about 10 seconds while still editing.
+It runs `cargo fmt --check` and every `scripts/check-*` guard, then clippy, the
+dead-code lint and rustdoc with CI's flags on the crates changed since
+`origin/main`. Add `--no-clippy` to skip those last three: that takes about 10
+seconds while still editing.
 
 ## When a check fails
 
@@ -25,7 +26,13 @@ that takes about 10 seconds while still editing.
    so in the report.
 4. Run the script again until it prints `All checks passed.`
 
+Fix a dead-code failure by removing the item or narrowing its visibility. Do not
+make it `pub` to silence the lint.
+
 ## What it does not cover
+
+Crates you did not change: a renamed item can break a doc link in a crate that
+uses it, and CI checks the whole workspace.
 
 Tests. Run only the affected ones:
 `cargo nextest run -p <crate> -E 'test(test_<file>::)'`. The full suite can take

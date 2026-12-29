@@ -225,6 +225,10 @@ jobs:
         run: bash scripts/check-inline-tests.sh --self-test
       - name: Verify no genuine inline #[cfg(test)] module in crates/ or src/
         run: bash scripts/check-inline-tests.sh
+      - name: Verify self-test fails on a seeded unregistered test file
+        run: bash scripts/check-test-registration.sh --self-test
+      - name: Verify every test file is compiled into a test target
+        run: bash scripts/check-test-registration.sh
       - name: Verify self-test fails on an unguarded process-global mutation
         run: bash scripts/check-test-env-isolation.sh --self-test
       - name: Verify every mutating test takes shared crate-wide isolation
