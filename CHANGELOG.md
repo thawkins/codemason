@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Rolling back a `/loop` would also undo what you changed while it was paused or since it
+  ended. If there are such changes, codemason now lists the files and asks again before it
+  overwrites them.
+- The check whether the goal of a `/loop` is met counts for the loop's cost limit and in the
+  cost summary.
+
+### Fixed
+
+- `/loop` with two codemasons open: a loop that another one has taken over makes no more tool
+  calls, its stored files are not replaced, and an offer to roll back that was answered in one
+  of them is not made again in the other.
+- Closing codemason waits at most a second for the files of its running loops to be read.
+
 ## [1.0.200] - 2026-12-29
 
 ### Added
@@ -9,11 +26,9 @@
   check is one model call that reads what the agent did. If the goal is not met, the agent
   gets the reason and goes on; after 10 such checks the loop pauses. This costs one more
   model call each time the agent says that it is done. `loop.judge: false` turns it off,
-  `loop.judge_model` gives it a model of its own, and `loop.max_goal_checks` is the limit. Its
-  tokens count for the cost limit and in the cost summary.
+  `loop.judge_model` gives it a model of its own, and `loop.max_goal_checks` is the limit.
 - A `/loop` outlives the app. If codemason is closed or crashes while a loop runs, the loop
-  is paused, with its goal, limits, steps and tokens, and its offer to roll back. If that
-  would undo what you changed while it was paused or since it ended, it lists the files and asks again. Nothing
+  is paused, with its goal, limits, steps and tokens, and its offer to roll back. Nothing
   goes on by itself. The first start updates the database to version 34.
 - `/loop pause`, `/loop resume`, `/loop stop` and `/loop status`. `resume` also goes on with
   a loop that was stopped, failed or used up its budget. All but `resume` work while the
