@@ -195,12 +195,14 @@ impl Drop for Yolo {
     }
 }
 
-/// The rules of permission do not hold for a run while YOLO or `--yes` is on, so
-/// the answer must not promise that they do.
+/// The general rules of permission do not hold for a run while YOLO or `--yes` is
+/// on, so the answer must not promise that they do.
 #[tokio::test]
 async fn the_answer_says_whether_the_rules_are_checked() {
-    const FAILS: &str = "a command that your permission rules do not allow fails";
-    const UNCHECKED: &str = "these rules are not checked";
+    const FAILS: &str = "Nobody is there to answer: a command step that your permission rules do \
+                         not allow fails. Agents can change files and run commands without \
+                         asking, unless a rule denies it.";
+    const UNCHECKED: &str = "these rules are not checked, so such a command runs.";
     for (id, yolo, yes) in [
         ("none", false, false),
         ("yolo", true, false),
@@ -225,7 +227,7 @@ async fn the_answer_says_whether_the_rules_are_checked() {
         assert_eq!(told.contains("YOLO is on"), yolo, "{id}: {told}");
         assert_eq!(told.contains("`--yes`"), yes && !yolo, "{id}: {told}");
         assert!(
-            told.contains("Agents can change files without asking."),
+            told.contains("Agents can change files and run commands without asking"),
             "{id}: {told}"
         );
     }

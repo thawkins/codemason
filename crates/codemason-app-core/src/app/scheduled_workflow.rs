@@ -31,18 +31,22 @@ use super::{App, LogLevel};
 use crate::scheduled_panel::{display_instant, local_zone};
 
 /// See [`App::unattended`].
-const RULES_CHECKED: &str = "Nobody is there to answer: a command that your permission rules do \
-                             not allow fails. Agents can change files without asking.";
+const RULES_CHECKED: &str = "Nobody is there to answer: a command step that your permission rules \
+                             do not allow fails. Agents can change files and run commands \
+                             without asking, unless a rule denies it.";
 
 /// See [`App::unattended`].
-const YOLO_ON: &str = "Nobody is there to answer for a command that your permission rules do not \
-                       allow. YOLO is on: these rules are not checked. Agents can change files \
-                       without asking.";
+const YOLO_ON: &str = "Nobody is there to answer for a command step that your general permission \
+                       rules do not allow. YOLO is on: these rules are not checked, so such a \
+                       command runs. Agents can change files and run commands without asking. \
+                       The deny rules of single agents still hold.";
 
 /// See [`App::unattended`].
-const STARTED_WITH_YES: &str = "Nobody is there to answer for a command that your permission \
-                                rules do not allow. The app was started with `--yes`: these rules \
-                                are not checked. Agents can change files without asking.";
+const STARTED_WITH_YES: &str = "Nobody is there to answer for a command step that your general \
+                                permission rules do not allow. The app was started with `--yes`: \
+                                these rules are not checked, so such a command runs. Agents can \
+                                change files and run commands without asking. The deny rules of \
+                                single agents and the lists of forbidden commands still hold.";
 
 /// An input that a workflow declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,8 +115,10 @@ impl App {
     }
 
     /// What a person who makes a workflow job agrees to besides its steps, as it is
-    /// now. While YOLO or `--yes` is on, the runs of jobs do not check the
-    /// permission rules either, those that deny included.
+    /// now. An agent of a step needs no rule that allows its commands, as every
+    /// sub-agent. While YOLO or `--yes` is on, the runs of jobs do not check the
+    /// general permission rules, those that deny included; the deny rules under
+    /// `agent.<name>` hold, and with `--yes` also the lists of forbidden commands.
     #[must_use]
     pub fn unattended(&self) -> &'static str {
         if codemason_config::yolo::is_enabled() {

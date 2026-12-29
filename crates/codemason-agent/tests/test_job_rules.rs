@@ -370,6 +370,23 @@ fn the_allow_rule_of_the_launch_folder_does_not_count() {
     });
 }
 
+/// Whoever makes such a job is told so: only a command step needs a rule that
+/// allows it (`it_never_asks`), an agent is held back by one that denies
+/// (`the_deny_rule_of_its_folder_holds`).
+#[test]
+fn an_agent_runs_a_command_without_a_rule() {
+    let _user = User::new(&json!({}));
+    block_on(async {
+        for worker in [Worker::Agent, Worker::Check, Worker::SubAgent] {
+            let w = marking(&json!({}), worker);
+            let mut events = w.events();
+            let (marked, step) = marks(&w, job_folder(&json!({})).path(), worker).await;
+            assert!(marked, "{worker:?}: {step:?}");
+            assert_eq!(prompts(&mut events), 0, "{worker:?}");
+        }
+    });
+}
+
 #[test]
 fn a_folder_without_config_has_the_rules_of_the_user() {
     let _user = User::new(&rules(&[rule("bash:execute", "deny")]));
