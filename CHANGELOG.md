@@ -31,6 +31,9 @@
 - Transcript: entries whose message is gone, such as questions and plans, changed their order
   in each frame.
 - Transcript: at its end, it did not follow a new entry at once.
+- The Linux downloads (the program, `.deb` and `.rpm`) start on Ubuntu 24.04 and other
+  systems with glibc 2.39 or newer. They were built on Ubuntu 26.04 and needed glibc 2.43,
+  at least since 1.0.196.
 
 ### Tests
 
