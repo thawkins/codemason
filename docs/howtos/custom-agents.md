@@ -546,6 +546,10 @@ They have no shell, no skills, no MCP or plugin tools, no `http_request`, and ca
 other agents (`team-leader` starts the members of its team). A profile file of your own is
 not limited in this way, only by its [rules](#permission-rules).
 
+The limit does not hold where another program does the work: on a
+[remote backend](sandbox-backends.md), and for an [ACP agent](acp.md) that you registered
+under the name of one of these agents.
+
 #### `ask` — Quick Q&A
 
 **System prompt:**

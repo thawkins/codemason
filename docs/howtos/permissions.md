@@ -114,8 +114,9 @@ there does not count if you chose a default agent other than `general`, or if yo
 rules.
 
 **A pattern is compared with the path as the agent writes it.** `secrets/**` does not match
-`./secrets/key` or `/home/me/project/secrets/key`. To be sure, deny the whole category with
-`**`.
+`./secrets/key` or `/home/me/project/secrets/key`. An exception can be used in the same way:
+after `deny **` and `allow docs/**`, the path `docs/../src/main.rs` is allowed. To be sure,
+deny the whole category with `**` and make no exception.
 
 ### Rule Object
 

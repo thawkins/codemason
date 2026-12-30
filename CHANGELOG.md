@@ -38,7 +38,9 @@
   there could replace a `deny` of yours, an `agent.<name>` entry dropped your deny rules for that
   agent, and `default_agent` could switch to an agent without them. The stricter answer counts
   now, your deny rules stay, and a default agent of your own choice, or one with deny rules,
-  is kept.
+  is kept. A project can no longer bind your agents to an ACP program either.
+- **Security:** a team blueprint could run a tool that the leader of the team may not use, if a
+  general `allow` rule covered it.
 - **Security:** the read-only built-in agents could change files and run commands, without a
   question under YOLO or `--yes`, or as a sub-agent.
 - **Loops:** when two codemasons start a loop in one session at almost the same moment, only

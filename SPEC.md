@@ -1844,6 +1844,7 @@ privileged keys before the merge and logs each rejected key at `warn!`:
 |---|---|
 | `yolo`, `permission` allow-rules, bash/dirs lists | would auto-approve or widen the sandbox |
 | `default_agent`, if the user chose one other than `general` or theirs has `deny` rules | would run an agent without those rules |
+| `agent.<name>.options.acp`, if the user has an entry for that agent or a general `deny` rule | would hand the agent to an ACP program, where no rule holds |
 | `hooks` | runs `sh -c` outside the permission system |
 | `formatter` | runs formatter subprocesses outside the permission system (section 5.9) |
 | `openai` | enables the inbound OpenAI-compatible surface |

@@ -117,6 +117,12 @@ a registered, **enabled** ACP agent when either:
 1. the agent's `options.acp` names a registered ACP agent id, or
 2. the agent's own `name` equals a registered ACP agent id.
 
+An ACP agent works in a program of its own, where your permission rules do not hold. So the
+config of a project cannot set `options.acp` for an agent that your config has under `agent`,
+nor for any if you have a general `deny` rule; and an agent file of a project cannot set it for
+an agent that you have a file for. For the built-in agents that
+[can only read](custom-agents.md#read-only-agents), only the name (2) counts.
+
 There is deliberately no fallback to `acp.default_agent` for a normal agent.
 `default_agent` only names the agent `codemason acp-server` drives when
 `server_agent` is unset (see below), not a silent reroute.
