@@ -10,6 +10,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install the PipeWire headers (cdmn-desk)
+        # codemason-desk links libpipewire and generates its bindings with libclang.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpipewire-0.3-dev libclang-dev
       - uses: dtolnay/rust-toolchain@stable
       - name: Run benchmarks (criterion)
         # No `|| true`: a bench that fails to build or panics must fail the run

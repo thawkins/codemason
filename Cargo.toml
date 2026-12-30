@@ -38,6 +38,7 @@ section = "utils"
 priority = "optional"
 assets = [
     ["target/release/cdmn", "usr/bin/", "755"],
+    ["target/release/cdmn-desk", "usr/bin/", "755"],
     ["README.md", "usr/share/doc/codemason/README.md", "644"],
     ["LICENSE", "usr/share/doc/codemason/LICENSE", "644"],
     ["CHANGELOG.md", "usr/share/doc/codemason/CHANGELOG.md", "644"],
@@ -47,6 +48,7 @@ assets = [
 [package.metadata.generate-rpm]
 assets = [
     { source = "target/release/cdmn", dest = "/usr/bin/cdmn", mode = "755" },
+    { source = "target/release/cdmn-desk", dest = "/usr/bin/cdmn-desk", mode = "755" },
     { source = "README.md", dest = "/usr/share/doc/codemason/README.md", mode = "644" },
     { source = "LICENSE", dest = "/usr/share/doc/codemason/LICENSE", mode = "644" },
     { source = "CHANGELOG.md", dest = "/usr/share/doc/codemason/CHANGELOG.md", mode = "644" },
