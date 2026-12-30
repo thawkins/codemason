@@ -111,16 +111,17 @@ impl Project {
         name: &str,
         calls: &[(&'static str, Value)],
     ) -> (Vec<Call>, Vec<ChatRequest>) {
-        let mut replies: Vec<ScriptedReply> = calls
-            .iter()
-            .map(|(name, args)| ScriptedReply::ToolCallNamed {
-                name,
-                args: args.to_string(),
-            })
-            .collect();
-        replies.push(ScriptedReply::TextOnly("done"));
+        self.turns(&[(name, calls)]).await.remove(0)
+    }
+
+    /// As [`Self::turn`], for several turns of one session.
+    pub async fn turns(
+        &self,
+        turns: &[(&str, &[(&'static str, Value)])],
+    ) -> Vec<(Vec<Call>, Vec<ChatRequest>)> {
+        let replies = Arc::new(Mutex::new(Vec::new()));
         let provider = ScriptedProvider {
-            replies: Arc::new(Mutex::new(replies)),
+            replies: Arc::clone(&replies),
             ..Default::default()
         };
         let requests = Arc::clone(&provider.shared_captured);
@@ -150,32 +151,47 @@ impl Project {
             .session_manager
             .create_session(self.path().to_path_buf())
             .unwrap();
-        let agent = self.agent(name);
-        let cancel = Arc::new(AtomicBool::new(false));
-        let reply = processor
-            .process_message(&session.id, "do it", &agent, cancel)
-            .await
-            .unwrap();
+        let mut results = Vec::new();
+        for (name, calls) in turns {
+            // Set for each turn: the agent may be asked again after a refusal,
+            // and then has nothing more to say.
+            let mut script: Vec<_> = calls
+                .iter()
+                .map(|(name, args)| ScriptedReply::ToolCallNamed {
+                    name,
+                    args: args.to_string(),
+                })
+                .collect();
+            script.push(ScriptedReply::TextOnly("done"));
+            *replies.lock().unwrap() = script;
+            let cancel = Arc::new(AtomicBool::new(false));
+            let reply = processor
+                .process_message(&session.id, "do it", &self.agent(name), cancel)
+                .await
+                .unwrap();
+            let calls = reply.parts.iter().filter_map(Call::of).collect();
+            results.push((calls, std::mem::take(&mut *requests.lock().unwrap())));
+        }
         refuser.abort();
-        let calls = reply
-            .parts
-            .iter()
-            .filter_map(|part| match part {
-                MessagePart::ToolCall { tool, state, .. } => Some(Call {
-                    tool: tool.clone(),
-                    done: state.status == ToolCallStatus::Completed,
-                    error: state.error.clone().unwrap_or_default(),
-                    output: state
-                        .output
-                        .as_ref()
-                        .map(ToString::to_string)
-                        .unwrap_or_default(),
-                }),
-                _ => None,
-            })
-            .collect();
-        let requests = requests.lock().unwrap().clone();
-        (calls, requests)
+        results
+    }
+}
+
+impl Call {
+    fn of(part: &MessagePart) -> Option<Self> {
+        match part {
+            MessagePart::ToolCall { tool, state, .. } => Some(Self {
+                tool: tool.clone(),
+                done: state.status == ToolCallStatus::Completed,
+                error: state.error.clone().unwrap_or_default(),
+                output: state
+                    .output
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_default(),
+            }),
+            _ => None,
+        }
     }
 }
 

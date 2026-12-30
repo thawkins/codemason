@@ -151,6 +151,10 @@ pub(crate) struct ToolDispatchContext {
     pub security_analyzer: Option<(Arc<dyn crate::llm::LlmClient>, String, u64)>,
     /// Whether this run is a sub-agent (no attached user).
     pub agent_is_subagent: bool,
+    /// The name of the run's agent.
+    pub agent_name: String,
+    /// The tools that the run's agent may use at all.
+    pub tool_limit: crate::agent::ToolLimit,
     /// Whether the session goes without the tools of the workflow editor.
     pub editor_tools_withheld: bool,
     /// The deny rules of the run's agent, from its config entry (CO-19) and its
@@ -275,6 +279,18 @@ impl ToolDispatchPipeline {
                 );
                 return Self::denial(tc, &reason, input, event_bus, session_id);
             }
+        }
+
+        // The limit of a read-only agent. Like the blocks below it comes before the
+        // hooks and before every way to allow a call, YOLO included.
+        if !ctx.tool_limit.allows(tool.name()) {
+            let reason = format!(
+                "'{}' is not available to the agent '{}', which only reads. Report what you \
+                 found, or say what should be changed",
+                tc.name, ctx.agent_name
+            );
+            tracing::info!(tool = %tc.name, agent = %ctx.agent_name, "tool limit denied a call");
+            return Self::denial(tc, &reason, input, event_bus, session_id);
         }
 
         // Stage 7: interactive-tool block for sub-agent runs. A sub-agent has no

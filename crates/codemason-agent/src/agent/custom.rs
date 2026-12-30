@@ -645,6 +645,7 @@ pub fn record_to_agent_info(
         options: std::sync::Arc::new(options),
         model_pinned,
         allowed_tools: None,
+        tool_limit: crate::agent::ToolLimit::None,
         stall_timeout_secs: None,
         role,
     };

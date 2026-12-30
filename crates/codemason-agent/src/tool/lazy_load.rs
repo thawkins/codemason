@@ -985,6 +985,9 @@ pub struct AdoptedSetStore {
     /// dropped: it says something about the session, whatever the mode. Only
     /// [`Self::remove`] forgets it.
     without_editor_tools: parking_lot::RwLock<HashSet<String>>,
+    /// The sessions whose agent has a tool limit, kept as long and for the same
+    /// reason as `without_editor_tools`.
+    tool_limits: parking_lot::RwLock<HashMap<String, crate::agent::ToolLimit>>,
 }
 
 /// Test seam for the lazy-load fail-open path (spec `metatoolspec` FR-014).
@@ -1174,14 +1177,37 @@ impl AdoptedSetStore {
         self.without_editor_tools.read().contains(session_id)
     }
 
+    /// Set the tool limit of the session's agent for its next sets.
+    ///
+    /// # Returns
+    ///
+    /// `true` when that changed, so the current set must be rebuilt.
+    pub fn limit_tools(&self, session_id: &str, limit: crate::agent::ToolLimit) -> bool {
+        let mut limits = self.tool_limits.write();
+        let before = if limit == crate::agent::ToolLimit::None {
+            limits.remove(session_id)
+        } else {
+            limits.insert(session_id.to_string(), limit)
+        };
+        before.unwrap_or_default() != limit
+    }
+
+    /// The tool limit of the session's agent ([`Self::limit_tools`]).
+    #[must_use]
+    pub fn tool_limit(&self, session_id: &str) -> crate::agent::ToolLimit {
+        let limits = self.tool_limits.read();
+        limits.get(session_id).copied().unwrap_or_default()
+    }
+
     /// Forget the session, which is over, returning its adopted set if it had one.
     ///
     /// Its `auto` decision is dropped with it: a closed session's choice is no
     /// longer needed, and a new session starts undecided. So is what
-    /// [`Self::withhold_editor_tools`] has noted. Should the session go on all the
+    /// [`Self::withhold_editor_tools`] and [`Self::limit_tools`] have noted. Should the session go on all the
     /// same, its next turn notes that again and builds its set anew.
     pub fn remove(&self, session_id: &str) -> Option<AdoptedSet> {
         self.without_editor_tools.write().remove(session_id);
+        self.tool_limits.write().remove(session_id);
         self.end_epoch(session_id)
     }
 

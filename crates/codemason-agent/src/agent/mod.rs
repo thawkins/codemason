@@ -43,8 +43,10 @@ fn deserialize_options_arc<'de, D: serde::Deserializer<'de>>(
 
 pub mod custom;
 pub mod oasf;
+mod tool_limit;
 
 pub use custom::CustomAgentDef;
+pub use tool_limit::ToolLimit;
 
 #[derive(Debug, Clone, Default)]
 struct PromptContextCache {
@@ -631,6 +633,9 @@ pub struct AgentInfo {
     /// tools). Populated from skill `allowed_tools` for skill invocations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_tools: Option<Vec<String>>,
+    /// The tools that a built-in agent may use at all. No setting changes it.
+    #[serde(default)]
+    pub tool_limit: ToolLimit,
     /// Persistent memory scope for this agent.
     #[serde(default)]
     pub memory: crate::team::config::MemoryScope,
@@ -672,6 +677,26 @@ pub struct AgentInfo {
 }
 
 impl AgentInfo {
+    /// The names of the tools to offer this agent: its `allowed_tools`, without
+    /// those that its `tool_limit` leaves out. `None` offers every tool.
+    #[must_use]
+    pub fn offered_tools(&self) -> Option<Vec<String>> {
+        let Some(limited) = self.tool_limit.tools() else {
+            return self.allowed_tools.clone();
+        };
+        match &self.allowed_tools {
+            Some(names)
+                if !names
+                    .iter()
+                    .any(|name| crate::tool::allowed_tools::is_any_tool_entry(name)) =>
+            {
+                let allowed = names.iter().filter(|name| self.tool_limit.allows(name));
+                Some(allowed.cloned().collect())
+            }
+            _ => Some(limited.into_iter().map(String::from).collect()),
+        }
+    }
+
     /// Creates a new agent with the given name and description, using default values.
     ///
     /// # Examples
@@ -699,6 +724,7 @@ impl AgentInfo {
             max_steps: None,
             skills: Vec::new(),
             allowed_tools: None,
+            tool_limit: ToolLimit::None,
             memory: crate::team::config::MemoryScope::None,
             thinking: None,
             options: std::sync::Arc::new(HashMap::new()),
@@ -751,6 +777,7 @@ pub fn create_builtin_agents() -> Vec<AgentInfo> {
     vec![
         AgentInfo {
             thinking: Some(ThinkingConfig::off()),
+            tool_limit: ToolLimit::ReadOnly,
             ..builtin_agent(
                 "ask",
                 "Quick Q&A - answers questions without tools",
@@ -789,6 +816,7 @@ pub fn create_builtin_agents() -> Vec<AgentInfo> {
         ),
         AgentInfo {
             temperature: Some(0.7),
+            tool_limit: ToolLimit::ReadOnly,
             ..builtin_agent(
                 "plan",
                 "Planning agent that creates implementation plans",
@@ -800,20 +828,24 @@ pub fn create_builtin_agents() -> Vec<AgentInfo> {
                  changes yourself - only plan and document.",
             )
         },
-        builtin_agent(
-            "explore",
-            "Exploration agent for understanding codebases",
-            AgentMode::Subagent,
-            read_only_permissions(),
-            "You are an exploration agent specializing in understanding codebases. \
+        AgentInfo {
+            tool_limit: ToolLimit::ReadOnly,
+            ..builtin_agent(
+                "explore",
+                "Exploration agent for understanding codebases",
+                AgentMode::Subagent,
+                read_only_permissions(),
+                "You are an exploration agent specializing in understanding codebases. \
              Use the `codeindex_*` tools to locate symbols, `Grep` for text, and `Glob`/`list` \
              to find files, then `read` (always with a `path`) to view them. Never shell out \
              to `grep -r`, `rg` or `find` to search code. \
              Provide concise, accurate answers about code structure, patterns, and logic. \
              Do NOT modify any files.",
-        ),
+            )
+        },
         AgentInfo {
             role: AgentRole::TeamLeader,
+            tool_limit: ToolLimit::TeamLeader,
             ..builtin_agent(
                 "team-leader",
                 "Creates, runs and summarises one agent team",
@@ -944,6 +976,7 @@ pub fn create_builtin_agents() -> Vec<AgentInfo> {
         ),
         AgentInfo {
             temperature: Some(0.2),
+            tool_limit: ToolLimit::ReadOnly,
             ..builtin_agent(
                 "security-auditor",
                 "Security code reviewer - OWASP Top 10, CWE, mitigations",
@@ -1129,6 +1162,7 @@ fn builtin_agent(
         options: std::sync::Arc::new(HashMap::new()),
         model_pinned: false,
         allowed_tools: None,
+        tool_limit: ToolLimit::None,
         stall_timeout_secs: None,
         role: AgentRole::Standard,
     }

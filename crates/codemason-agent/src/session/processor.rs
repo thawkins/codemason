@@ -2574,6 +2574,13 @@ impl SessionProcessor {
         } else {
             definitions
         };
+        let limit = registry.adopted_sets().tool_limit(session_id);
+        let definitions = if limit == crate::agent::ToolLimit::None {
+            definitions
+        } else {
+            let allowed = definitions.iter().filter(|def| limit.allows(&def.name));
+            Arc::new(allowed.cloned().collect())
+        };
         drop(self.start_epoch(session_id, reason, &registry, definitions));
     }
 
@@ -3887,9 +3894,16 @@ impl SessionProcessor {
         // has since got or lost the tools of the workflow editor, for example
         // by moving to a sandbox.
         let editor_tools_changed = self.note_editor_tools(session_id, &turn, agent);
+        // Likewise a chat that is switched to `/plan`, and back.
+        let limit_changed = turn
+            .tool_registry
+            .adopted_sets()
+            .limit_tools(session_id, agent.tool_limit);
         if codemason_config::tools_lazy_load::mode() != codemason_config::LazyLoadMode::Off
             && crate::tool::lazy_load::resolve_failure().is_none()
-            && (editor_tools_changed || self.adopted_sets().get(session_id).is_none())
+            && (editor_tools_changed
+                || limit_changed
+                || self.adopted_sets().get(session_id).is_none())
         {
             let previous = self.adopted_sets().get(session_id);
             self.reset_epoch(
@@ -4080,7 +4094,7 @@ impl SessionProcessor {
                 turn,
                 max_steps,
                 agent_is_subagent,
-                agent.allowed_tools.as_deref(),
+                agent.offered_tools().as_deref(),
             )
             .await;
         // The tool-budget fit runs per step (see `fit_tools_for_step`), after
@@ -8349,6 +8363,8 @@ mod tool_phase {
                         team_context_cache: self.team_context_cache.clone(),
                         security_analyzer: security_analyzer.clone(),
                         agent_is_subagent: agent.mode == crate::agent::AgentMode::Subagent,
+                        agent_name: agent.name.clone(),
+                        tool_limit: agent.tool_limit,
                         // Read here: the call runs in a task of its own.
                         editor_tools_withheld: crate::session::permissions::editor_tools_withheld(
                             turn.session_config.effective_execution_backend(),

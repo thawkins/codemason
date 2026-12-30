@@ -458,6 +458,8 @@ mod test_memory_tool_deny;
 #[path = "test_permission_helpers.rs"]
 mod test_permission_helpers;
 
+#[path = "test_read_only_agents.rs"]
+mod test_read_only_agents;
 #[path = "test_read_only_permission_categories.rs"]
 mod test_read_only_permission_categories;
 
