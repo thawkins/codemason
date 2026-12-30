@@ -14,6 +14,8 @@
 //! A run of a workflow holds back whatever started it. Once it is linked to its
 //! workflow run it does so for as long as that one runs or waits for an
 //! approval, also after it has ended itself (see the `job_workflows` module).
+//! One that is interrupted holds nothing back, so the start of the next run takes
+//! it from its owner: a runner that only slept must not go on beside that one.
 //!
 //! A job created in the app has one session, so for [`JobSource::App`] a run
 //! is live in every folder, and also while it is suspended.
@@ -32,7 +34,7 @@ use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use super::Storage;
-use super::job_workflows::standing_sql;
+use super::job_workflows::{standing_sql, take_from_owner};
 
 /// Detail of a run that was skipped because another one was live.
 const SKIPPED_DETAIL: &str = "the previous run is still going";
@@ -61,6 +63,15 @@ fn job_is(source: JobSource) -> &'static str {
     match source {
         JobSource::App => "job_id = ?2",
         JobSource::Config => "job_id = ?2 COLLATE NOCASE",
+    }
+}
+
+/// Whether all runs of a job of `source` share one session, so that a run counts
+/// in every folder.
+fn has_one_session(source: JobSource) -> bool {
+    match source {
+        JobSource::App => true,
+        JobSource::Config => false,
     }
 }
 
@@ -318,7 +329,7 @@ impl Storage {
             }
             return Ok(false);
         }
-        insert_run(&tx, run, owner)?;
+        insert_start(&tx, run, owner)?;
         tx.commit()?;
         Ok(true)
     }
@@ -687,7 +698,7 @@ pub(super) fn record_claimed_run(
     owner: RunOwner<'_>,
 ) -> rusqlite::Result<ClaimOutcome> {
     let Some(hold) = hold_on(conn, run.source, &run.job_id, &run.directory, owner)? else {
-        insert_run(conn, run, owner)?;
+        insert_start(conn, run, owner)?;
         return Ok(ClaimOutcome::Started);
     };
     let recorded: bool = match one_shot_due {
@@ -728,10 +739,7 @@ fn hold_on(
     directory: &str,
     owner: RunOwner<'_>,
 ) -> rusqlite::Result<Option<Hold>> {
-    let one_session = match source {
-        JobSource::App => true,
-        JobSource::Config => false,
-    };
+    let one_session = has_one_session(source);
     let hold: Option<i64> = conn.query_row(
         &format!(
             "SELECT MIN(CASE \
@@ -786,6 +794,42 @@ fn insert_skipped(
         ..run.clone()
     };
     insert_run(conn, &skipped, owner)
+}
+
+/// Records the start of `run`, and takes the interrupted workflow runs of its job
+/// from their owners, in the folders that [`hold_on`] looks at.
+///
+/// Their job runs stay open: settling closes them, and tells their end.
+fn insert_start(
+    conn: &Connection,
+    run: &ScheduledRun,
+    owner: RunOwner<'_>,
+) -> rusqlite::Result<()> {
+    let any_folder = has_one_session(run.source);
+    let interrupted = conn
+        .prepare_cached(&format!(
+            "SELECT w.id FROM scheduled_runs r JOIN workflow_runs w ON w.id = r.workflow_run_id \
+             WHERE r.source = ?1 AND {job} AND (?4 OR r.directory = ?3) \
+             AND w.owner IS NOT NULL AND {standing} = 'interrupted'",
+            job = job_is(run.source),
+            standing = standing_sql("?5", "?6")
+        ))?
+        .query_map(
+            params![
+                run.source.as_str(),
+                run.job_id,
+                run.directory,
+                any_folder,
+                owner.now_ms,
+                owner.stale_before_ms
+            ],
+            |row| row.get(0),
+        )?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    for id in &interrupted {
+        take_from_owner(conn, id)?;
+    }
+    insert_run(conn, run, owner)
 }
 
 /// Inserts `run`, owned by `owner` with a heartbeat of now.

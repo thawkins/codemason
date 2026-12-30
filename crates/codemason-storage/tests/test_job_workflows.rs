@@ -546,6 +546,60 @@ fn closing_an_interrupted_run_takes_it_from_its_owner() {
     assert!(claimed.unwrap().is_some());
 }
 
+/// Whoever starts the next run takes the folder over, so a runner that only
+/// slept must not go on beside it. What another job or folder left stays.
+#[test]
+fn a_start_takes_the_interrupted_run_of_its_job_and_folder() {
+    let triggers = [
+        RunTrigger::Schedule,
+        RunTrigger::Webhook,
+        RunTrigger::Manual,
+    ];
+    for (source, job, folder, is_taken) in [
+        (JobSource::Config, "job", "/work", true),
+        (JobSource::Config, "JOB", "/work", true),
+        (JobSource::Config, "job", "/other", false),
+        (JobSource::Config, "job2", "/work", false),
+        (JobSource::App, "job", "/work", true),
+        (JobSource::App, "job", "/other", true),
+        (JobSource::App, "JOB", "/work", false),
+    ] {
+        for trigger in triggers {
+            let case = format!("{source:?} {job} {folder} {trigger}");
+            let storage = Storage::open_in_memory().unwrap();
+            let old = ScheduledRun {
+                job_id: job.into(),
+                directory: folder.into(),
+                ..run("first", source, RunTrigger::Webhook)
+            };
+            link(&storage, &old, "wf");
+            let running = WorkflowStepStatus::Running;
+            let step = storage.start_workflow_step("wf", "w", "build", running, true, NOW);
+            assert_eq!(step.unwrap(), Some(1));
+            let aged = "UPDATE workflow_runs SET heartbeat_ms = heartbeat_ms - 120000";
+            storage
+                .conn_lock_for_test()
+                .unwrap()
+                .execute_batch(aged)
+                .unwrap();
+
+            assert!(
+                start_next(&storage, &run("next", source, trigger)),
+                "{case}"
+            );
+
+            let steps = storage.workflow_steps("wf").unwrap();
+            let is_interrupted = steps[0].status == WorkflowStepStatus::Interrupted;
+            assert_eq!(is_interrupted, is_taken, "{case}");
+            assert_eq!(standing(&storage, NOW), RunStanding::Interrupted, "{case}");
+            let stored = storage.get_scheduled_run("first").unwrap().unwrap();
+            assert_eq!(stored.ended_at, None, "{case}: settling closes it");
+            let beat = storage.heartbeat_workflow_run("wf", "w", NOW, 0).unwrap();
+            assert_eq!(beat.is_none(), is_taken, "{case}");
+        }
+    }
+}
+
 #[test]
 fn each_approval_is_announced_once() {
     let storage = linked();

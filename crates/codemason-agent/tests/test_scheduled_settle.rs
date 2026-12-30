@@ -672,6 +672,159 @@ async fn an_engine_does_not_interrupt_its_own_run() {
     assert_eq!(world.script.requests().len(), 1);
 }
 
+/// A world whose job starts two agents, one after the other.
+async fn works_twice() -> World {
+    let works_twice = flow(
+        json!({ "one": agent(), "two": agent() }),
+        json!([{ "from": "one", "on": "done", "to": "two" }]),
+    );
+    World::with_script(&works_twice, Script::gated()).await
+}
+
+/// A run whose process stands still during its first agent. Nobody has settled
+/// it since, so it is open.
+struct Asleep {
+    run: ScheduledRun,
+    process: tokio::task::JoinHandle<ScheduledRun>,
+}
+
+impl Asleep {
+    async fn within(world: &World) -> Self {
+        let first = world.process_timed(vec![world.quiet()], silent());
+        let folder = world.folder.path().to_owned();
+        let process = tokio::spawn(async move {
+            let finished = first.engine.run_by_name_to_end(JOB, &folder).await;
+            finished.expect("the run starts").run
+        });
+        world.script.wait_for_requests(1).await;
+        let mut runs = world.storage.list_recent_runs(None, 10).expect("runs");
+        let run = runs.pop().expect("the run");
+        world.sql(AGE);
+        Self { run, process }
+    }
+
+    /// A second run of the job has started: checks that the first process works
+    /// no more when it wakes.
+    async fn wake(self, world: &World) {
+        world.script.wait_for_requests(2).await;
+        let id = workflow_id(&self.run);
+        let records = || {
+            let run = world.storage.workflow_run(id).expect("run");
+            (run, world.storage.workflow_steps(id).expect("steps"))
+        };
+        let before = records();
+        assert_eq!(before.1[0].status, WorkflowStepStatus::Interrupted);
+        world.script.open_gate();
+        let woken = self.process.await.expect("joined");
+        assert_eq!(woken.outcome, Some(RunOutcome::Error));
+        assert_eq!(records(), before, "it records nothing more");
+        let others = || {
+            let runs = world.storage.list_recent_runs(None, 10).expect("runs");
+            let others = runs.iter().filter(|it| it.id != woken.id);
+            others.map(|it| it.outcome).collect::<Vec<_>>()
+        };
+        wait_until("the second run ends", || others() != [None]).await;
+        assert_eq!(others(), [Some(RunOutcome::Success)]);
+        let requests = world.script.requests().len();
+        assert_eq!(requests, 3, "one agent of the first run, two of the second");
+    }
+}
+
+/// The second process has no targets and leaves the run open, but its start
+/// takes the folder over.
+#[tokio::test]
+async fn a_start_that_falls_due_stops_a_runner_that_wakes_up() {
+    let world = works_twice().await;
+    let hourly = ConfigJob {
+        trigger: JobTrigger::Schedule {
+            schedule: "every 1h".to_string(),
+        },
+        ..world.quiet()
+    };
+    let second = world.process(vec![hourly]);
+    let start = Utc::now();
+    second.engine.tick(start).await;
+    let asleep = Asleep::within(&world).await;
+
+    world.sql("UPDATE scheduled_timers SET next_due = '2020-01-01T00:00:00+00:00'");
+    second.engine.tick(start).await;
+    assert_eq!(world.stored(&asleep.run).ended_at, None, "left to others");
+    asleep.wake(&world).await;
+}
+
+/// No tick came between the sleep and the start.
+#[tokio::test]
+async fn a_start_between_two_ticks_stops_a_runner_that_wakes_up() {
+    for by_hand in [true, false] {
+        let world = works_twice().await;
+        let asleep = Asleep::within(&world).await;
+        let second = world.process(vec![world.quiet()]);
+        let folder = world.folder.path();
+        let started = if by_hand {
+            second.engine.run_by_name(JOB, folder).await
+        } else {
+            second.engine.run_webhook(JOB, folder, "{}").await
+        };
+        started.expect("nothing holds it back");
+        asleep.wake(&world).await;
+    }
+}
+
+/// The start stops the runner and says nothing: the end of the run is still told
+/// by a process with targets, and a person can still resume it.
+#[tokio::test]
+async fn a_start_leaves_the_message_to_a_process_with_targets() {
+    let world = works_twice().await;
+    let asleep = Asleep::within(&world).await;
+    let run = asleep.run.clone();
+    let second = world.process(vec![world.quiet()]);
+    let started = second.engine.run_by_name(JOB, world.folder.path()).await;
+    started.expect("nothing holds it back");
+    second.engine.tick(Utc::now()).await;
+    assert_eq!(world.stored(&run).ended_at, None, "left to the others");
+    assert_eq!(world.state(&second, &run), "interrupted");
+
+    let owner = world.process(vec![world.telling()]);
+    for _ in 0..2 {
+        owner.engine.tick(Utc::now()).await;
+    }
+    assert_eq!(world.outcomes().await, ["error"], "told once");
+    assert_eq!(world.told().await[0]["run_id"], run.id);
+
+    asleep.wake(&world).await;
+    assert_eq!(world.outcomes().await, ["error"]);
+    let service = world.service();
+    let resumed = service.resume(workflow_id(&run), PromptMode::Never).await;
+    assert_eq!(resumed.expect("resume").wait().await, RunEnd::Completed);
+}
+
+/// A start in the process that slept meets its own run, which goes on.
+#[tokio::test]
+async fn a_start_after_a_sleep_does_not_stop_the_own_run() {
+    let work = flow(json!({ "work": agent() }), json!([]));
+    let world = World::with_script(&work, Script::gated()).await;
+    let process = world.process_timed(vec![world.quiet()], silent());
+    let (engine, folder) = (&process.engine, world.folder.path());
+    let run = engine.run_by_name(JOB, folder).await.expect("start");
+    world.script.wait_for_requests(1).await;
+
+    world.sql(AGE);
+    let webhook = engine.run_webhook(JOB, folder, "{}").await;
+    world.sql(AGE);
+    let by_hand = engine.run_by_name(JOB, folder).await;
+    for second in [webhook, by_hand] {
+        assert!(
+            matches!(second, Err(StartError::AlreadyRunning(_))),
+            "{second:?}"
+        );
+    }
+
+    world.script.open_gate();
+    wait_until("the run ends", || world.stored(&run).ended_at.is_some()).await;
+    assert_eq!(world.stored(&run).outcome, Some(RunOutcome::Success));
+    assert_eq!(world.script.requests().len(), 1);
+}
+
 /// The same for a run that this process goes on with because a person approved.
 #[tokio::test]
 async fn a_run_that_was_approved_here_is_not_interrupted_either() {

@@ -8946,6 +8946,10 @@ it has no jobs.
   (`workflow::live`). Other processes know only the heartbeat.
 - Closing an interrupted run takes the workflow run from its owner, so a runner of another
   process that only slept stops. The run no longer holds anything back, until a person resumes it.
+- The start of a run, whatever starts it, takes the interrupted workflow runs of the same job
+  and folder (an app job: of every folder) from their owners in the same transaction. So a
+  runner that wakes up stops, though the run may still be open for the process that tells its
+  end.
 - The lists read the state of the workflow run itself, so they are right before the next
   tick, and show how a run stands that was resumed after its `error`.
 - An interrupted run stays in the history beyond `run_history_cap` until it is resumed to

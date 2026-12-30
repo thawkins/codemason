@@ -270,8 +270,9 @@ pub fn neutralise_closing_tags(text: &str, tag: &str) -> String {
 }
 
 /// Rewrite the `<` of every opening `tag`, in any letter case or spacing and with
-/// characters in it that are drawn as nothing, as `\u003c`, so that text cannot pass for what the tag marks. In a JSON string that
-/// is the same character, so JSON text keeps its meaning.
+/// characters in it that are drawn as nothing, as `\u003c`, so that text cannot pass
+/// for what the tag marks. In a JSON string that is the same character, so JSON text
+/// keeps its meaning.
 ///
 /// # Arguments
 ///

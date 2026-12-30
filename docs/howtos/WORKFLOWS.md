@@ -851,7 +851,7 @@ again; the history says `skipped`.
 - **In a shell**, go to the folder of the job and type `cdmn workflow approve <run>`.
 - **A job of the config** also tells its `dispatch` targets: the job, the step and the command to
   type, but not the text of the approval. Do not rely on it alone: a message is lost if the
-  program stops just before it sends it.
+  program stops before it has sent it.
 
 If the app or server stops while steps run, the job's run ends as `error` about a minute later,
 or when codemason is next open.

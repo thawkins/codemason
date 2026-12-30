@@ -297,11 +297,7 @@ impl Storage {
             return Ok(Settled::Open { announce });
         }
         if open.standing == RunStanding::Interrupted {
-            tx.execute(
-                "UPDATE workflow_runs SET owner = NULL WHERE id = ?1",
-                params![open.workflow_run],
-            )?;
-            interrupt_steps(&tx, &open.workflow_run)?;
+            take_from_owner(&tx, &open.workflow_run)?;
         }
         let ended_at = DateTime::<Utc>::from_timestamp_millis(ended_ms)
             .ok_or_else(|| anyhow::anyhow!("time out of range: {ended_ms} ms"))?
@@ -402,6 +398,16 @@ pub(super) fn job_workflow_sessions_on(
     )?;
     stmt.query_map(params![project_id], |row| row.get(0))?
         .collect()
+}
+
+/// Takes the interrupted workflow run `id` from its owner: a runner that only
+/// slept then finds it lost and stops.
+pub(super) fn take_from_owner(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE workflow_runs SET owner = NULL WHERE id = ?1",
+        params![id],
+    )?;
+    interrupt_steps(conn, id)
 }
 
 /// The run `run` of a job as seen by `at`, if it is open and has a workflow run.
