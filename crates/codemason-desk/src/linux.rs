@@ -88,7 +88,7 @@ async fn serve() -> Result<()> {
 async fn portal() -> Option<Screencast> {
     let portal = Screencast::new().await.ok()?;
     let sources = portal.available_source_types().await.ok()?;
-    sources.contains(SourceType::WINDOW).then_some(portal)
+    sources.contains(SourceType::Window).then_some(portal)
 }
 
 /// Carry out `ask` and say what came of it.
@@ -128,8 +128,8 @@ impl Desk {
     async fn add(&self) -> Result<Reply> {
         let session = self.portal.create_session(Default::default()).await?;
         let options = SelectSourcesOptions::default()
-            .set_cursor_mode(CursorMode::HIDDEN)
-            .set_sources(SourceType::WINDOW)
+            .set_cursor_mode(CursorMode::Hidden)
+            .set_sources(ashpd::enumflags2::BitFlags::from(SourceType::Window))
             .set_multiple(false)
             .set_persist_mode(PersistMode::DoNot);
         self.portal.select_sources(&session, options).await?;

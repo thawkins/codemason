@@ -26,7 +26,8 @@ serde_json = { workspace = true }
 # The capture itself exists on Linux only. `pipewire` links the system library
 # of that name, which is why this is a program of its own and not a part of `cdmn`.
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.14.3", default-features = false, features = ["tokio", "screencast"] }
+# 0.13 and not 0.14: it uses the `zbus` 5 that the GUI has, so there is one copy of it.
+ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "screencast"] }
 base64 = { workspace = true }
 futures = { workspace = true }
 pipewire = "0.10.1"
