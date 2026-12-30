@@ -12,9 +12,9 @@ this page**, because work went on after it was written (see "Check the state fir
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
 - **Images in tool results** (thawkins/codemason#423) and the **path rules**
-  (thawkins/codemason#424) are merged. **Next step:** the owner tries the `DESK` tool in the app
-  (`cargo build -p codemason-desk`, `cargo run`). Then a pull request from `claude/desk-tool`, on
-  the owner's word. Everything of `docs/superpowers/plans/2026-12-30-desk-tool.md` is done.
+  (thawkins/codemason#424) are merged. **Next step:** the pull request of the `DESK` tool,
+  thawkins/codemason#426 (branch `claude/desk-tool`), is open: CI, then the merge on the owner's
+  word. The owner's trial in the app is not reported yet. After it: Team and For each steps (4b).
   Rulings are in the ledger `.superpowers/sdd/2026-12-30-desk-tool/progress.md` of the worktree.
 
 ## Log, newest first
@@ -22,6 +22,7 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **03:31 on 2026-12-31** The pull request of the `DESK` tool is open: thawkins/codemason#426.
 - **00:13 on 2026-12-31** The `DESK` tool passed all checks: 23,496 tests, doc tests, clippy,
   dead-code lint, rustdoc, guards, `cargo audit`, `cargo deny`. The final review found no way for a
   model to turn it on. Fixed from it: a closed window is reported as closed, Esc drops an unfinished
