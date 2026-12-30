@@ -249,6 +249,7 @@ async fn what_cannot_be_seen_is_an_error_that_says_what_to_do() {
     assert!(calls.iter().all(|call| !call.done), "{calls:?}");
     assert!(calls[0].error.contains("minimised"), "{calls:?}");
     assert!(calls[1].error.contains("Browser"), "{calls:?}");
+    assert!(calls[1].error.contains("Ask the person"), "{calls:?}");
 
     desk::desk().stop_all().await;
     let calls = [look("Browser"), ("desk_look", json!({}))];

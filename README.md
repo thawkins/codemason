@@ -77,7 +77,8 @@ On Linux a second program, `cdmn-desk`, lets a model look at windows that you ch
 runs without it. To build it, install the PipeWire headers and clang
 (`libpipewire-0.3-dev libclang-dev` on Debian and Ubuntu, `pipewire-devel clang-devel` on
 Fedora), run `cargo build --release -p codemason-desk`, and keep it in the same folder as `cdmn`.
-The packages contain it.
+The packages contain it. On the releases page it is also a file of its own,
+`cdmn-desk-<version>-linux-x86_64`; rename that to `cdmn-desk`.
 
 ## Quick start
 

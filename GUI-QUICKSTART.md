@@ -248,9 +248,11 @@ The chip shows how many windows are shared (`DESK 2`). **Stop sharing** ends one
   can, and YOLO does not either.
 - `DESK` stays on after a restart, but no window is shared until you choose one again.
 - A minimised window shows nothing. A covered one works.
-- A sub-agent of the chat can look too. Scheduled jobs, workflows, the HTTP server and editors
-  that connect over ACP cannot. Nor can a chat while something other than the app sends to it.
-- To be asked before each look, or to forbid it, write a permission rule for `desk_look`; see
+- A sub-agent of the chat can look too, and so can a workflow that you start from the chat.
+  Scheduled jobs and the workflows they start, the HTTP server and editors that connect over ACP
+  cannot. Nor can a chat while something other than the app sends to it.
+- To be asked before each look, or to forbid it, write a permission rule for `desk_look`. YOLO and
+  `--yes` skip such rules; see
   [the permissions how-to](docs/howtos/permissions.md#desk_look-looking-at-windows).
 - If the dialog says that `cdmn-desk` is missing, build it with
   `cargo build -p codemason-desk`, or install a package.

@@ -222,6 +222,28 @@ fn the_name_can_be_edited() {
     assert!(rig.is_open());
 }
 
+/// Else the dialog would show a name that models and rules do not know.
+#[test]
+fn escape_drops_an_edit_of_the_name() {
+    let mut rig = rig(1, App::open_desk);
+    let field = rig.harness.get_by_role_and_label(Role::TextInput, NAME);
+    field.focus();
+    rig.harness.step();
+    rig.harness
+        .get_by_role_and_label(Role::TextInput, NAME)
+        .type_text(" bank");
+    rig.harness.step();
+    rig.harness.key_press(egui::Key::Escape);
+    rig.settle();
+    assert!(!rig.is_open());
+    rig.harness.state_mut().app_mut().open_desk();
+    rig.settle();
+    let field = rig.harness.get_by_role_and_label(Role::TextInput, NAME);
+    let shown = field.accesskit_node().value();
+    assert_eq!(shown.as_deref(), Some("Window 1"));
+    assert_eq!(desk::desk().windows()[0].name, "Window 1");
+}
+
 #[test]
 fn each_window_has_a_picture_and_a_stop_button() {
     let mut rig = rig(2, App::open_desk);

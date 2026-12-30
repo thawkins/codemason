@@ -103,6 +103,23 @@ async fn a_closed_window_leaves_the_list() {
     assert_eq!(desk.look("Window 1").await, Err(LookError::NoWindows));
 }
 
+/// The chip lists the windows all the time, so a window is out of the list long
+/// before a model looks at it again.
+#[tokio::test]
+async fn a_look_at_a_window_that_was_closed_says_so() {
+    let (fake, desk) = desk();
+    let window = desk.add().await.unwrap().unwrap();
+    desk.add().await.unwrap();
+    fake.windows.lock().unwrap().remove(&window.id);
+    assert_eq!(names(&desk), ["Window 2"]);
+    assert_eq!(desk.look("Window 1").await, Err(LookError::Closed));
+
+    // One that the person has stopped was not closed.
+    let second = desk.windows()[0].id;
+    desk.stop(second).await;
+    assert_eq!(desk.look("Window 2").await, Err(LookError::NoWindows));
+}
+
 #[tokio::test]
 async fn stopping_ends_the_capture() {
     let (fake, desk) = desk();
@@ -272,6 +289,51 @@ async fn a_missing_helper_says_how_to_get_it() {
     let error = helper.add().await.unwrap_err().to_string();
     assert!(error.contains("cdmn-desk"), "{error}");
     assert!(error.contains("cargo build -p codemason-desk"), "{error}");
+}
+
+/// A program that hangs does not notice that its input ends.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn ending_the_capture_also_ends_a_program_that_hangs() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = crate::test_temp_dir().unwrap();
+    let program = dir.path().join("cdmn-desk");
+    let script = format!(
+        "#!/bin/sh\necho $$ > '{}/pid'\n\
+         echo '{{\"id\":null,\"is\":\"ready\",\"supported\":true}}'\nexec sleep 60\n",
+        dir.path().display()
+    );
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let helper = Arc::new(Helper::at(program));
+    let choosing = tokio::spawn({
+        let helper = Arc::clone(&helper);
+        async move { helper.add().await }
+    });
+    let mut pid = String::new();
+    for _ in 0..500 {
+        pid = std::fs::read_to_string(dir.path().join("pid")).unwrap_or_default();
+        if pid.ends_with('\n') {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let process = std::path::Path::new("/proc").join(pid.trim());
+    assert!(process.join("stat").exists());
+    // Long enough for the first line to be read.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    helper.end().await;
+    let ended = tokio::time::timeout(Duration::from_secs(5), choosing).await;
+    assert!(ended.expect("nobody waits any more").unwrap().is_err());
+    for _ in 0..500 {
+        if !process.join("stat").exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the program goes on");
 }
 
 /// A program that is ready, never answers, and leaves a file when its input ends.

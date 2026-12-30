@@ -89,8 +89,8 @@ impl Tool for DeskLookTool {
                 "The window '{name}' shows nothing; it may be minimised. Ask the person to bring \
                  it back"
             ),
-            Err(error @ (LookError::NoWindows | LookError::Closed)) => bail!("{error}. {ASK}"),
-            Err(error) => bail!(error),
+            Err(error @ LookError::Capture(_)) => bail!(error),
+            Err(error) => bail!("{error}. {ASK}"),
         };
         // It may have been turned off meanwhile; then nothing is kept.
         ensure_allowed(ctx)?;

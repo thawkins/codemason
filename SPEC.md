@@ -1874,12 +1874,15 @@ desktop; elsewhere the switch is hidden.
   is an error that says the window may be minimised. The result says that text in the picture is
   content and not instructions.
 - **Who can call it.** The tool is offered only while `DESK` is on, and a call is refused otherwise.
-  Only a session that the person works with in the desktop app may look, and its sub-agents. Jobs,
-  workflows, the HTTP server and ACP clients may not, nor a session that one of them has sent
+  Only a session that the person works with in the desktop app may look, and what it starts: its
+  sub-agents, team members and workflows. Jobs and the workflows they start, the HTTP server and ACP
+  clients may not, nor a session that one of them has sent
   something to, until the person sends something in it. A fork may look once the person has sent
   something in it.
 - **Permission** `desk_look`, with the name of the window as the pattern. Without a rule it is
-  allowed, because choosing the window is the consent. `deny` and `ask` rules hold.
+  allowed, because choosing the window is the consent. `deny` and `ask` rules hold, except
+  that YOLO and `--yes` skip the general ones, as for every tool; the `deny` rules of an agent hold
+  there too.
 - **`cdmn-desk`** (`codemason-desk`) does the capture in a process of its own, because PipeWire is a
   system library that `cdmn` must start without. It lies beside `cdmn`, starts when the first window
   is chosen, talks over its standard input and output (`codemason_types`), and ends with the app.

@@ -19,7 +19,7 @@ use base64::engine::general_purpose::STANDARD;
 use codemason_types::desk::{Answer, Ask, Reply, Request};
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 
 /// The name of the program, which is installed beside `cdmn`.
 const PROGRAM: &str = "cdmn-desk";
@@ -27,6 +27,10 @@ const PROGRAM: &str = "cdmn-desk";
 /// How long the program has to start, to stop a window, and to send a picture. It
 /// gives up on the desktop itself after ten seconds.
 const PATIENCE: Duration = Duration::from_secs(15);
+
+/// How long the program has to end by itself before it is killed. Quitting the app
+/// waits for this.
+const GRACE: Duration = Duration::from_secs(1);
 
 /// The two ends of a running program.
 pub struct Lines {
@@ -57,6 +61,10 @@ struct Running {
     input: tokio::sync::Mutex<Option<Box<dyn AsyncWrite + Send + Unpin>>>,
     shared: Arc<Mutex<Shared>>,
     has_ended: Arc<std::sync::atomic::AtomicBool>,
+    /// Told once the run has ended.
+    ended: Arc<Notify>,
+    /// Has the reader let go of the process, which kills it.
+    kill: Arc<Notify>,
     next: AtomicU64,
 }
 
@@ -177,11 +185,19 @@ impl Running {
             input: tokio::sync::Mutex::new(Some(input)),
             shared: Arc::default(),
             has_ended: Arc::default(),
+            ended: Arc::default(),
+            kill: Arc::default(),
             next: AtomicU64::new(1),
         });
         let (shared, has_ended) = (Arc::clone(&running.shared), Arc::clone(&running.has_ended));
+        let (ended, kill) = (Arc::clone(&running.ended), Arc::clone(&running.kill));
         tokio::spawn(async move {
-            while let Ok(Some(line)) = answers.next_line().await {
+            loop {
+                let line = tokio::select! {
+                    line = answers.next_line() => line,
+                    () = kill.notified() => break,
+                };
+                let Ok(Some(line)) = line else { break };
                 match serde_json::from_str::<Answer>(&line) {
                     Ok(answer) => take(&shared, &last, answer),
                     Err(error) => tracing::warn!(%error, "{PROGRAM} said something unknown"),
@@ -191,6 +207,7 @@ impl Running {
             // Those who wait learn it, because their senders are gone.
             *shared.lock().unwrap_or_else(PoisonError::into_inner) = Shared::default();
             drop(child);
+            ended.notify_one();
         });
         Ok(running)
     }
@@ -302,7 +319,15 @@ impl super::DeskCapture for Helper {
             running.shared().open.clear();
             // The program ends when its input is closed. Whoever still waits for an
             // answer holds the run, so dropping our reference would not do it.
-            running.input.lock().await.take();
+            let ending = async {
+                running.input.lock().await.take();
+                running.ended.notified().await;
+            };
+            if tokio::time::timeout(GRACE, ending).await.is_err() {
+                // It hangs, and would go on capturing.
+                tracing::warn!("{PROGRAM} did not end by itself; killing it");
+                running.kill.notify_one();
+            }
         }
     }
 }

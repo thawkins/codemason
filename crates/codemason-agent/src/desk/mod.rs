@@ -85,6 +85,8 @@ pub enum LookError {
 pub struct Desk {
     capture: Arc<dyn DeskCapture>,
     windows: Mutex<Vec<SharedWindow>>,
+    /// The names of windows that were closed, until a look has said so.
+    closed: Mutex<Vec<String>>,
     watched: Mutex<HashSet<String>>,
     /// Sessions whose latest turn a client of the HTTP server asked for. It can do so
     /// in any session, also in a sub-agent's of a chat that is watched.
@@ -148,6 +150,7 @@ impl Desk {
         Self {
             capture,
             windows: Mutex::default(),
+            closed: Mutex::default(),
             watched: Mutex::default(),
             outside: Mutex::default(),
         }
@@ -156,8 +159,22 @@ impl Desk {
     /// The shared windows, in the order in which they were added.
     pub fn windows(&self) -> Vec<SharedWindow> {
         let mut windows = lock(&self.windows);
-        windows.retain(|it| self.capture.is_open(it.id));
+        windows.retain(|it| {
+            let is_open = self.capture.is_open(it.id);
+            if !is_open {
+                lock(&self.closed).push(it.name.clone());
+            }
+            is_open
+        });
         windows.clone()
+    }
+
+    /// Whether a window called `name` was closed and no look has said so yet.
+    fn take_closed(&self, name: &str) -> bool {
+        let mut closed = lock(&self.closed);
+        let before = closed.len();
+        closed.retain(|it| it != name);
+        closed.len() < before
     }
 
     /// Let the person choose one more window.
@@ -221,12 +238,12 @@ impl Desk {
     ///
     /// See [`LookError`].
     pub async fn look(&self, name: &str) -> Result<Option<Vec<u8>>, LookError> {
-        let known = lock(&self.windows).clone();
-        // To the letter, because permission rules go by the name in the call.
-        let found = known.iter().find(|it| it.name == name);
         let open = self.windows();
-        let Some(window) = found else {
-            return Err(if open.is_empty() {
+        // To the letter, because permission rules go by the name in the call.
+        let Some(window) = open.iter().find(|it| it.name == name) else {
+            return Err(if self.take_closed(name) {
+                LookError::Closed
+            } else if open.is_empty() {
                 LookError::NoWindows
             } else {
                 LookError::Unknown {
@@ -234,9 +251,6 @@ impl Desk {
                 }
             });
         };
-        if !open.contains(window) {
-            return Err(LookError::Closed);
-        }
         let looked = self.capture.look(window.id).await;
         looked.map_err(|error| {
             if self.capture.is_open(window.id) {
@@ -260,6 +274,7 @@ impl Desk {
     /// Stop sharing every window.
     pub async fn stop_all(&self) {
         lock(&self.windows).clear();
+        lock(&self.closed).clear();
         self.capture.end().await;
     }
 

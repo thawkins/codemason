@@ -71,6 +71,9 @@ const WIDTH: f32 = 520.0;
 /// The room of a picture, in points.
 const PICTURE: Vec2 = Vec2::new(160.0, 100.0);
 
+/// Names that are being edited, by the id of the window.
+type Drafts = std::collections::BTreeMap<u32, String>;
+
 /// What a control asked for; done after the dialog was drawn.
 #[derive(Clone)]
 enum Act {
@@ -91,18 +94,27 @@ fn pictures_slot(ctx: &egui::Context) -> Id {
     window_slot(ctx, slot()).with("pictures")
 }
 
+/// The memory slot of the names that are being edited, by window. One slot, so that
+/// [`reset`] can drop them without knowing the windows.
+fn drafts_slot(ctx: &egui::Context) -> Id {
+    window_slot(ctx, slot()).with("drafts")
+}
+
 /// The id of the field with the name of the window `id`.
 fn name_id(id: u32) -> Id {
     slot().with(("name", id))
 }
 
-/// Forget the dialog, which is not drawn now, and the pictures of the windows.
+/// Forget the dialog, which is not drawn now, with unfinished names and the pictures
+/// of the windows.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context.
 pub(super) fn reset(ctx: &egui::Context) {
     answer_guard::forget(ctx, slot());
+    let drafts = drafts_slot(ctx);
+    ctx.data_mut(|d| d.remove::<Drafts>(drafts));
     let pictures = pictures_slot(ctx);
     for uri in ctx
         .data_mut(|d| d.remove_temp::<Vec<String>>(pictures))
@@ -246,17 +258,21 @@ fn picture(ui: &mut egui::Ui, palette: &Palette, window: &DeskWindow) {
 /// The new name once it is finished.
 fn name_field(ui: &mut egui::Ui, palette: &Palette, window: &DeskWindow) -> Option<String> {
     let id = name_id(window.id);
-    let draft = id.with("draft");
+    let slot = drafts_slot(ui.ctx());
     let mut name = ui
-        .data(|d| d.get_temp::<String>(draft))
+        .data(|d| d.get_temp::<Drafts>(slot))
+        .and_then(|mut drafts| drafts.remove(&window.id))
         .unwrap_or_else(|| window.name.clone());
     let field = outlined_text_field_limited(ui, palette, id, NAME, &mut name, None, MAX_NAME);
     if field.lost_focus() {
-        ui.data_mut(|d| d.remove::<String>(draft));
+        ui.data_mut(|d| d.get_temp_mut_or_default::<Drafts>(slot).remove(&window.id));
         return (name != window.name).then_some(name);
     }
     if field.changed() {
-        ui.data_mut(|d| d.insert_temp(draft, name));
+        ui.data_mut(|d| {
+            d.get_temp_mut_or_default::<Drafts>(slot)
+                .insert(window.id, name)
+        });
     }
     None
 }
