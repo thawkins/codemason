@@ -697,24 +697,9 @@ Write this profile to `~/.codemason/agents/security-reviewer.json` (or to
 }
 ```
 
-This gives you a security reviewer that is meant only for reading. The `permissions`
-in an agent definition do not stop a tool call; they are only used to describe the
-agent to one that can start it. To have edits and shell commands refused, add the
-same deny rules to the agent's entry in `codemason.json`, where `deny` rules are
-enforced (`allow` and `ask` rules there have no effect):
-
-```json
-{
-  "agent": {
-    "security-reviewer": {
-      "permission": [
-        { "permission": "edit", "pattern": "**", "action": "deny" },
-        { "permission": "bash", "pattern": "**", "action": "deny" }
-      ]
-    }
-  }
-}
-```
+This gives you a security reviewer that cannot edit files or run shell commands: `deny`
+rules in an agent file refuse the call, also with YOLO. `allow` and `ask` rules there have no
+effect. Other tools, such as those of MCP servers, need a `deny` rule of their own.
 
 For the full schema reference and more examples see
 [docs/howtos/custom-agents.md](docs/howtos/custom-agents.md).
