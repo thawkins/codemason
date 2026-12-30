@@ -20,6 +20,8 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **08:45** The owner agreed: push this branch after each update of this file, as a backup.
+  This covers no pull request, no merge and no other branch.
 - **08:41** Branch pushed to GitHub as a backup, at the owner's word. No pull request; that
   still needs their word.
 - **08:38** The owner may move this work to another harness; this log is kept from now on.
