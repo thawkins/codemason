@@ -18,6 +18,8 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **11:17** The owner chose scope B (first A, then B): gaps 1 to 4. The design is written:
+  `docs/superpowers/specs/2026-12-30-deny-rules-design.md`. It waits for the owner's approval.
 - **10:55** The owner said yes to the design of the deny-rule fixes. Work is on the local
   branch `claude/deny-rules`. The code is read, no code is changed. The owner is asked to choose
   the scope (A, B or C); after that comes the design in `docs/superpowers/specs/`.
