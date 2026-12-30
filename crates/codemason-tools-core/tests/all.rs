@@ -177,6 +177,9 @@ mod test_schema_validation;
 #[path = "test_think.rs"]
 mod test_think;
 
+#[path = "test_tool_image.rs"]
+mod test_tool_image;
+
 #[path = "test_truncate.rs"]
 mod test_truncate;
 
