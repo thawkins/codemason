@@ -250,14 +250,14 @@ impl Tool for ListAgentsTool {
         // room is left before a spawn is refused.
         output.push_str(&limit_report.summary());
         output.push('\n');
-        output.push_str("\n| ID (short) | Agent | Status | Background | Duration | Summary |\n");
-        output.push_str("|------------|-------|--------|------------|----------|---------|");
+        output.push_str("\n| ID | Agent | Status | Background | Duration | Summary |\n");
+        output.push_str("|----|-------|--------|------------|----------|---------|");
 
         for task in &filtered {
             // FR-008: abbreviate through the one shared helper, never by byte
             // offset - `task.id` is a user-visible string and `&id[..8]` panics
             // the tool when a multi-byte codepoint straddles byte 8.
-            let short_id = codemason_types::strutil::short_prefix(&task.id, 8);
+            let short_id = crate::task::display_task_id(&task.id);
 
             let status = format!("{} {}", status_emoji(&task.status), task.status);
             let duration = format_duration(task, "(running)");

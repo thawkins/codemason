@@ -184,7 +184,7 @@ async fn test_complete_records_report_status_and_removes_the_row() {
     );
     let log = log_text(&app);
     assert!(
-        log.contains("Task completed (explore-)"),
+        log.contains("Task completed (explore-a1b2c3d4)"),
         "the completion is logged: {log}"
     );
     assert!(
@@ -251,7 +251,7 @@ async fn test_complete_for_an_untracked_task_is_log_only() {
         "an untracked completion cannot resurrect or append a row"
     );
     assert!(
-        log_text(&app).contains("Task completed (ghost-99)"),
+        log_text(&app).contains("Task completed (ghost-99887766)"),
         "the completion is still logged: {:?}",
         log_text(&app)
     );
@@ -299,7 +299,7 @@ async fn test_cancel_removes_the_row() {
         "a cancelled sub-agent is removed from the painted list"
     );
     assert!(
-        log_text(&app).contains("Task cancelled (explore-)"),
+        log_text(&app).contains("Task cancelled (explore-a1b2c3d4)"),
         "the cancel is logged: {:?}",
         log_text(&app)
     );

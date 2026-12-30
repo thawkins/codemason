@@ -34,6 +34,10 @@
   longer hangs its agent for ever. The check for leaving the working directory looped before the
   command started, so neither the timeout nor a cancel could end it. Such a command is now
   refused, as `cd /tmp/x` already was, and so is a quoted folder such as `cd "/tmp"`.
+- **Sub-agents:** the whole task id is shown, such as `general-96c996dc`: to the model by
+  `list_agents`, `wait_agents` and the note of a finished background task, and to you in the log,
+  the chat and the answers of `/cancel`. Cut to 8 characters, every task of one agent read
+  `general-`, so nobody could tell which one was stuck.
 - **Loops:** when two codemasons start a loop in one session at almost the same moment, only
   one runs. The other says that the session has another loop. Before, it ran without being
   stored, and could replace the files that a rollback goes back to.
