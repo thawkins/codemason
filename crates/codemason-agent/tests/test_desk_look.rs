@@ -2,6 +2,8 @@
 
 // `std::env::set_var` is unsafe in edition 2024.
 #![allow(unsafe_code)]
+// The lock of the environment is held for the whole test, on purpose.
+#![allow(clippy::await_holding_lock, clippy::future_not_send)]
 
 use std::collections::HashMap;
 use std::io::Cursor;

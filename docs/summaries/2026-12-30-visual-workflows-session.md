@@ -12,15 +12,21 @@ this page**, because work went on after it was written (see "Check the state fir
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
 - **Images in tool results** (thawkins/codemason#423) and the **path rules**
-  (thawkins/codemason#424) are merged. **Next step:** the owner's trial of
-  `cdmn-desk`, step 5 of Task 1 in `docs/superpowers/plans/2026-12-30-desk-tool.md` (branch
-  `claude/desk-tool`); then Tasks 2 to 6.
+  (thawkins/codemason#424) are merged. **Next step:** Task 5 of
+  `docs/superpowers/plans/2026-12-30-desk-tool.md` (branch `claude/desk-tool`): the dialog, the
+  chip and `/desk`; then Task 6, the checks of the whole branch and one fresh review.
+  Rulings are in the ledger `.superpowers/sdd/2026-12-30-desk-tool/progress.md` of the worktree.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **22:47** The owner's trial of `cdmn-desk` passed. Tasks 1 to 4 of the `DESK` tool are done:
+  the capture program, the switch that only a person can turn on, the list of shared windows, and
+  the tool `desk_look`. Decisions made on the way (also in the commit messages): a session may look
+  only if the desktop app started its latest turn; a session last used over HTTP blocks its
+  children too; window names match to the letter; only the desktop app registers the tool.
 - **21:24** The owner approved the build plan of the `DESK` tool; it is built in the session itself,
   with one review at the end. Task 1: the program `cdmn-desk` (`crates/codemason-desk`) is written,
   9 tests pass, no `unsafe` of ours. The owner's trial with a real window is open; nothing else is
