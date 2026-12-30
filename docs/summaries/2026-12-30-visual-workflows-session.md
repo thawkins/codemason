@@ -20,6 +20,19 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **21:10** **Window capture was tested on the owner's desktop** (GNOME Shell 51.2 on Wayland, the
+  ScreenCast portal, a test program outside the repository). Findings for the `DESK` tool:
+  - The person chooses the window in GNOME's dialog. The app gets a number and a size, no title.
+  - The permission can be stored, but GNOME asks again when the title of the window has changed or
+    the window was reopened.
+  - A capture that stays open goes on with a new title and with the window covered. Closing the
+    window ends it.
+  - A minimised window gives an empty picture. Whether the capture recovers afterwards is unknown:
+    the test could not be sure that the window was shown again.
+  - The picture has the size of the screen; the window is at its top left and must be cut out.
+- Images in tool results (thawkins/codemason#423) are merged. The path rules are
+  thawkins/codemason#424, with Auto-fix and auto-merge. The `DESK` tool is on `claude/desk-tool`;
+  its design comes next.
 - **19:40** The **path rules** are built and reviewed (six important findings: five fixed, one
   stated as a limit in `permissions.md`). The complete check is green: 23,423 of 23,423 tests,
   clippy, lints, guards. The pull request waits for the owner's word. Images in tool results:
