@@ -11,14 +11,17 @@ this page**, because work went on after it was written (see "Check the state fir
 - **Phase 4a, triggers, is merged** (pull request 420, `dda6c271`): jobs (schedule, webhook, by
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
-- **Next step:** the owner chooses: the forms of a path (a small pull request, proposed), or
-  images in tool results. A short design first in both cases. See "After triggers".
+- **Next step:** the design of images in tool results, on `claude/tool-images`. The forms of a
+  path were proposed first and are still open.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **15:22** The owner chose images in tool results. Work is on the local branch
+  `claude/tool-images` (from `main` at `4ddc6709`). The code is read, no code is changed. The
+  owner is asked for the scope: A, images of MCP tools only, or B, also `read` of an image file.
 - **15:20** The main checkout is at `4ddc6709`. The owner has not chosen what comes next; the
   forms of a path were proposed, before the images in tool results.
 - **15:14** Pull request 421 merged into `main` (`4ddc6709`), at the owner's word.
@@ -276,7 +279,7 @@ real model, and a loop beside a workflow job. Nobody has looked at pictures of t
 
 ## What to do next, in order
 
-1. **The owner chooses:** the forms of a path, or images in tool results. See "After
+1. **Images in tool results:** the owner's choice of scope, then the design. See "After
    triggers".
 
 ### Known limits
