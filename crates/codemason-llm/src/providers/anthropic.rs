@@ -178,7 +178,11 @@ fn anthropic_model_to_info(
             streaming: true,
             vision: anthropic_bool(
                 entry,
-                &["/capabilities/vision", "/capabilities/vision/supported"],
+                &[
+                    "/capabilities/image_input/supported",
+                    "/capabilities/vision",
+                    "/capabilities/vision/supported",
+                ],
             )
             .unwrap_or(false),
             tool_use: anthropic_bool(

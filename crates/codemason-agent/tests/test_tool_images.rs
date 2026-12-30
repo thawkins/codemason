@@ -238,3 +238,34 @@ async fn a_picture_counts_as_a_picture_in_the_estimate() {
     assert_eq!(estimate_history_message_tokens(&history[1]), sent);
     assert!(sent > 2000);
 }
+
+#[tokio::test]
+async fn a_refused_picture_is_left_out_and_the_turn_goes_on() {
+    let mut project = gallery();
+    project.models = vec![("general", "refuses")];
+    let calls = [read("3")];
+    let turns = project
+        .turns(&[("general", &calls), ("general", &[])])
+        .await;
+    for (_, requests) in &turns {
+        let [.., refused, repeated] = requests.as_slice() else {
+            panic!("{} requests", requests.len());
+        };
+        assert_eq!(widths(&refused.messages), [3]);
+        assert_eq!(widths(&repeated.messages), [0u32; 0]);
+        assert!(texts_beside_results(repeated).contains("takes no pictures"));
+    }
+}
+
+#[tokio::test]
+async fn the_config_of_the_user_decides_first() {
+    for (model, sees) in [("blind", true), ("sees", false), ("nobody-knows", false)] {
+        let mut project = gallery();
+        project.models = vec![("general", model)];
+        project.config = json!({ "provider": { "ollama": { "models": {
+            model: { "capabilities": { "vision": sees } }
+        } } } });
+        let (_, requests) = project.turn("general", &[read("3")]).await;
+        assert_eq!(!widths(&requests[1].messages).is_empty(), sees, "{model}");
+    }
+}

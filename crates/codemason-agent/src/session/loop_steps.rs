@@ -1003,22 +1003,32 @@ impl SessionProcessor {
             .unwrap_or(0)
     }
 
-    /// Whether the model takes pictures. One that is not known is taken to: the
-    /// provider then says if it does not. The sources are those of
-    /// [`Self::resolve_context_window`].
-    async fn takes_images(&self, model_ref: &crate::agent::ModelRef) -> bool {
-        // The router decides for the model that it chooses.
-        if model_ref.provider_id == "router" {
-            return true;
+    /// Whether the model takes pictures: as the user's config says, else unless it
+    /// is known to take none. If one that is not known takes none, its provider
+    /// refuses the request, which is then repeated without them.
+    async fn takes_images(&self, turn: &TurnClient) -> bool {
+        let model_ref = &turn.model_ref;
+        let (provider_id, model_id) = (&model_ref.provider_id, &model_ref.model_id);
+        let configured = turn
+            .session_config
+            .provider
+            .get(provider_id.as_str())
+            .and_then(|provider| provider.models.get(model_id.as_str()))
+            .and_then(|model| model.capabilities.as_ref());
+        if let Some(capabilities) = configured {
+            return capabilities.vision;
         }
-        let model = self
-            .provider_registry
-            .resolve_model(&model_ref.provider_id, &model_ref.model_id);
-        let model = match model {
-            Some(model) => Some(model),
-            None => self.discovered_model(model_ref).await,
+        let registry = &self.provider_registry;
+        let model = if provider_id == "ollama" {
+            // Asked once per process: a stored list can be from before the app
+            // asked Ollama for vision, and then calls every model blind.
+            registry.resolve_model_async(provider_id, model_id).await
+        } else if let Some(model) = registry.resolve_model(provider_id, model_id) {
+            Some(model)
+        } else {
+            self.discovered_model(model_ref).await
         };
-        model.is_none_or(|model| model.capabilities.vision)
+        !model.is_some_and(|model| model.is_known_blind())
     }
 
     /// The model's entry in the stored list of runtime-discovered models.
@@ -1210,7 +1220,13 @@ impl SessionProcessor {
         let mut last_input_tokens: u64 = 0;
         let mut last_output_tokens: u64 = 0;
         // Asked for each request: the model can change within a session.
-        let takes_images = self.takes_images(&turn.model_ref).await;
+        let has_images = super::history::tool_images_sent(&loop_state.chat_messages) > 0;
+        if has_images
+            && !self.takes_images(turn).await
+            && let Some(messages) = crate::llm::without_tool_images(&loop_state.chat_messages)
+        {
+            loop_state.chat_messages = Arc::new(messages);
+        }
 
         'retry: for attempt in 0..=max_retries {
             let mut saw_completed_tool_call = false;
@@ -1265,12 +1281,6 @@ impl SessionProcessor {
             // `ContentPart`s) on every retry attempt.
             let attempt_messages =
                 build_attempt_messages(loop_state, &text_buffer, is_truncation_continuation);
-            let attempt_messages = if takes_images {
-                attempt_messages
-            } else {
-                crate::llm::without_tool_images(&attempt_messages)
-                    .map_or(attempt_messages, Arc::new)
-            };
             // Keep the reply-language rule next to the point of generation; the
             // copy is made only when a reminder is configured.
             let attempt_messages = match turn.session_config.response_language.as_deref() {
@@ -1361,6 +1371,24 @@ impl SessionProcessor {
                 match chat_result {
                     Ok(s) => s,
                     Err(e) => {
+                        // Else each later request would fail as well: the
+                        // pictures stay in the conversation.
+                        if attempt < max_retries
+                            && super::history::may_refuse_images(&e.to_string())
+                            && let Some(messages) =
+                                crate::llm::without_tool_images(&loop_state.chat_messages)
+                        {
+                            loop_state.chat_messages = Arc::new(messages);
+                            self.event_bus.publish(Event::AgentNotice {
+                                session_id: session_id.to_string(),
+                                message: format!(
+                                    "The request with the pictures of tools was refused ({}). \
+                                     Asking again without them.",
+                                    crate::sanitize::redact_secrets(&e.to_string())
+                                ),
+                            });
+                            continue 'retry;
+                        }
                         // Returns only to retry; every other path bails.
                         self.handle_chat_failure(
                             session_id,

@@ -447,7 +447,7 @@ impl RouterClient {
         self.registry
             .as_deref()
             .and_then(|registry| registry.resolve_model(&entry.provider_id, &entry.model))
-            .is_some_and(|model| !model.capabilities.vision)
+            .is_some_and(|model| model.is_known_blind())
     }
 
     /// Request timeout in milliseconds for `tier`: the tier's own `timeout_ms`

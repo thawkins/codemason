@@ -6,7 +6,7 @@
 //! each that names a file outside the store: metadata can also come from a hook or
 //! a plugin, and could otherwise have any file of the user sent to the provider.
 //!
-//! The limits fit every provider: five pictures of [`MAX_FILE_BYTES`] stay under
+//! The limits fit every provider: five pictures of `MAX_FILE_BYTES` stay under
 //! the 20 MB that Gemini takes in one request, and a GIF, which Gemini does not
 //! list, is stored as a PNG of its first frame.
 //!

@@ -152,3 +152,17 @@ fn the_pictures_of_a_tool_call_are_named() {
         ["/s/a.png", "/s/b.png"].map(std::path::PathBuf::from)
     );
 }
+
+/// The messages are read in parts, so that others can read between them.
+#[test]
+fn many_messages_are_all_read() {
+    let storage = storage();
+    let expected: Vec<_> = (0..450).map(|n| format!("/tmp/{n}.png")).collect();
+    for path in &expected {
+        storage
+            .create_message(&image_message("sess-1", path))
+            .unwrap();
+    }
+    let paths = storage.referenced_attachment_paths().unwrap();
+    assert!(paths.iter().eq(expected.iter().map(std::path::Path::new)));
+}

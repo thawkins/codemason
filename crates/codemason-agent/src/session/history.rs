@@ -330,18 +330,41 @@ pub(crate) async fn step_answer(
     answer
 }
 
-/// Puts a text in place of each picture of a tool that is not among the newest.
-pub(crate) fn drop_old_tool_images(messages: &mut Arc<Vec<ChatMessage>>) {
-    let is_image = |part: &ContentPart| matches!(part, ContentPart::ImageUrl { .. });
-    let count: usize = messages
-        .iter()
-        .filter(|message| message.has_tool_result())
+/// Whether `part` is a picture.
+const fn is_image(part: &ContentPart) -> bool {
+    matches!(part, ContentPart::ImageUrl { .. })
+}
+
+/// How many pictures of tools `messages` carry.
+pub(crate) fn tool_images_sent(messages: &[ChatMessage]) -> usize {
+    let answers = messages.iter().filter(|message| message.has_tool_result());
+    answers
         .map(|message| match &message.content {
             ChatContent::Parts(parts) => parts.iter().filter(|part| is_image(part)).count(),
             ChatContent::Text(_) => 0,
         })
-        .sum();
-    let too_old = count.saturating_sub(MAX_TOOL_IMAGES_IN_REQUEST);
+        .sum()
+}
+
+/// Whether a provider can have refused a request because of its pictures: it
+/// names them, or it calls the request invalid without a clear reason.
+pub(crate) fn may_refuse_images(error: &str) -> bool {
+    if is_token_overflow_error_message(error) {
+        return false;
+    }
+    let lower = error.to_lowercase();
+    ["image", "vision", "multimodal"]
+        .iter()
+        .any(|word| lower.contains(word))
+        || matches!(
+            extract_error_status_code(error),
+            Some(400 | 404 | 413 | 415 | 422)
+        )
+}
+
+/// Puts a text in place of each picture of a tool that is not among the newest.
+pub(crate) fn drop_old_tool_images(messages: &mut Arc<Vec<ChatMessage>>) {
+    let too_old = tool_images_sent(messages).saturating_sub(MAX_TOOL_IMAGES_IN_REQUEST);
     if too_old == 0 {
         return;
     }

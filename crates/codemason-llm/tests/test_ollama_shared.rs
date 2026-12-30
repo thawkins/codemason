@@ -93,3 +93,31 @@ async fn a_server_without_show_still_lists_its_models() {
     let expected = [("eyes".to_string(), false), ("text".to_string(), false)];
     assert_eq!(seeing(false).await, expected);
 }
+
+/// The check has two seconds: it must not ask for the details of each model.
+#[tokio::test]
+async fn the_health_check_does_not_wait_for_the_details() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut request = vec![0; 8192];
+            let length = socket.read(&mut request).await.unwrap_or(0);
+            if request[..length].starts_with(b"GET") {
+                let body = r#"{"models":[{"name":"a","details":{"parameter_size":"7B"}}]}"#;
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}", body.len());
+                let answer = format!("{head}\r\nConnection: close\r\n\r\n{body}");
+                let _ = socket.write_all(answer.as_bytes()).await;
+            }
+            open.push(socket); // a request for details gets no answer
+        }
+    });
+    let check = codemason_llm::providers::ollama::is_ollama_up(Some(&address));
+    let up = tokio::time::timeout(std::time::Duration::from_secs(2), check).await;
+    assert_eq!(up, Ok(true));
+    server.abort();
+    let gone = codemason_llm::providers::ollama::is_ollama_up(Some("http://127.0.0.1:1"));
+    assert!(!gone.await);
+}

@@ -37,7 +37,7 @@ impl LlmClient for RecordingClient {
 #[async_trait::async_trait]
 impl Provider for Recorder {
     fn id(&self) -> &'static str {
-        "fake"
+        "ollama"
     }
 
     fn name(&self) -> &'static str {
@@ -68,7 +68,7 @@ fn router(simple_sees: bool, deep_sees: bool) -> (RouterClient, Requests) {
     let model = |id: &str, vision: bool| -> ModelInfo {
         ModelInfo {
             id: id.to_string(),
-            provider_id: "fake".to_string(),
+            provider_id: "ollama".to_string(),
             name: id.to_string(),
             cost: codemason_config::Cost {
                 input: 0.0,
@@ -105,7 +105,7 @@ fn router(simple_sees: bool, deep_sees: bool) -> (RouterClient, Requests) {
         (Tier::Reasoning, "deep"),
     ] {
         let models = vec![TierEntry {
-            provider_id: "fake".to_string(),
+            provider_id: "ollama".to_string(),
             model: model.to_string(),
         }];
         let timeout_ms = None;

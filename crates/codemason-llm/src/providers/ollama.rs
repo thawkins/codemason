@@ -734,6 +734,16 @@ impl ToolKeyResolver {
     }
 }
 
+/// Whether an Ollama server answers at the given base URL.
+///
+/// # Arguments
+///
+/// * `base_url` - the server, or `None` for the default one.
+pub async fn is_ollama_up(base_url: Option<&str>) -> bool {
+    let provider = base_url.map_or_else(OllamaProvider::new, OllamaProvider::with_url);
+    provider.discover_models().await.is_ok()
+}
+
 /// How many models of a local server are asked for their details at once.
 const MODELS_ASKED_AT_ONCE: usize = 8;
 

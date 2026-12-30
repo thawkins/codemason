@@ -530,7 +530,7 @@ pub fn sweep_tool_images(
     }
 }
 
-/// [`sweep_tool_images`] on a thread of its own, for pictures older than an hour.
+/// [`sweep_tool_images`] on a thread of its own, for pictures older than a day.
 pub(crate) fn sweep_tool_images_in_background(
     storage: &std::sync::Arc<codemason_agent::storage::Storage>,
 ) {
@@ -545,8 +545,9 @@ pub(crate) fn sweep_tool_images_in_background(
     }
 }
 
-/// How old a picture of a tool must be before a sweep may delete it.
-const TOOL_IMAGE_MIN_AGE: Duration = Duration::from_hours(1);
+/// How old a picture of a tool must be before a sweep may delete it. Its message is
+/// stored when the step ends, and a step can wait for hours for another tool.
+const TOOL_IMAGE_MIN_AGE: Duration = Duration::from_hours(24);
 
 /// The directory pasted images are saved in: the test override when one is set
 /// (see [`set_paste_dir_override`]), else the project `target/temp/`.

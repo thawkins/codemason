@@ -127,7 +127,13 @@ impl LlmClient for ScriptedClient {
         request: ChatRequest,
     ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
         let size = codemason_agent::compaction::estimate_chat_request_tokens(&request);
+        // The model `refuses` answers as a provider whose model takes no pictures.
+        let refused =
+            request.model == "refuses" && format!("{:?}", request.messages).contains("ImageUrl");
         self.captured.lock().expect("captured lock").push(request);
+        if refused {
+            anyhow::bail!("API error (400): image input is not supported");
+        }
         self.call_count.fetch_add(1, Ordering::SeqCst);
         let reply = {
             let mut replies = self.replies.lock().expect("replies lock");

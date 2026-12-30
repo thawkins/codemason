@@ -17,14 +17,14 @@ mod support;
 
 const HOUR: Duration = Duration::from_hours(1);
 
-/// A picture of that width in the store, whose file is two hours old.
+/// A picture of that width in the store, whose file is two days old.
 fn old_picture(width: u32) -> ToolImage {
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(width, 1)
         .write_to(&mut bytes, image::ImageFormat::Png)
         .unwrap();
     let image = store_image(&bytes.into_inner()).unwrap();
-    let then = filetime::FileTime::from_system_time(SystemTime::now() - 2 * HOUR);
+    let then = filetime::FileTime::from_system_time(SystemTime::now() - 48 * HOUR);
     filetime::set_file_mtime(&image.path, then).unwrap();
     image
 }

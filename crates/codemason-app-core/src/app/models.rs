@@ -2241,10 +2241,9 @@ impl App {
             let available = match provider.id.as_str() {
                 "ollama" => tokio::time::timeout(
                     std::time::Duration::from_secs(2),
-                    codemason_agent::provider::ollama::list_ollama_models(None),
+                    codemason_agent::provider::ollama::is_ollama_up(None),
                 )
                 .await
-                .map(|r| r.is_ok())
                 .unwrap_or(false),
                 "copilot" => {
                     if let Some(token) = copilot_token {

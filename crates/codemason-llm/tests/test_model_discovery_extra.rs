@@ -469,3 +469,64 @@ async fn test_huggingface_create_client_requires_key_and_accepts_options() {
         .await
         .expect("hf client");
 }
+
+/// The fields as the Models API names them.
+#[tokio::test]
+async fn a_claude_model_says_that_it_sees() {
+    let payload = serde_json::json!({ "data": [
+        { "id": "claude-a", "capabilities": { "image_input": { "supported": true } } },
+        { "id": "claude-b", "capabilities": { "image_input": { "supported": false } } }
+    ] });
+    let url = spawn(200, "application/json", payload.to_string()).await;
+    let models = list_anthropic_models("key", Some(&url)).await.unwrap();
+    let sees = |id: &str| {
+        let model = models.iter().find(|model| model.id == id).unwrap();
+        model.capabilities.vision
+    };
+    assert!(sees("claude-a") && !sees("claude-b"));
+}
+
+/// Bedrock writes its modalities in capitals.
+#[tokio::test]
+async fn a_bedrock_model_says_that_it_sees() {
+    let payload = serde_json::json!({ "modelSummaries": [{
+        "modelId": "amazon.nova-new-v1:0", "modelName": "Nova", "providerName": "Amazon",
+        "responseStreamingSupported": true, "inputModalities": ["TEXT", "IMAGE"]
+    }] });
+    let url = spawn(200, "application/json", payload.to_string()).await;
+    let creds = AwsCredentials {
+        access_key: "AKIATEST".to_string(),
+        secret_key: "secret".to_string(),
+        session_token: None,
+        region: "us-east-1".to_string(),
+    };
+    let models = discover_bedrock_models(&creds, Some(&url)).await;
+    assert!(models[0].capabilities.vision);
+}
+
+/// Only a provider that reports the vision of its models is believed when it
+/// says that one has none.
+#[tokio::test]
+async fn a_guess_does_not_make_a_model_blind() {
+    let payload = serde_json::json!({ "data": [{ "id": "claude-a" }] });
+    let url = spawn(200, "application/json", payload.to_string()).await;
+    let mut model = list_anthropic_models("key", Some(&url))
+        .await
+        .unwrap()
+        .remove(0);
+    for (provider, blind) in [
+        ("anthropic", false),
+        ("openai", false),
+        ("generic_openai", false),
+        ("azure_resource", false),
+        ("ollama", true),
+        ("copilot", true),
+        ("openrouter", true),
+    ] {
+        model.provider_id = provider.to_string();
+        model.capabilities.vision = false;
+        assert_eq!(model.is_known_blind(), blind, "{provider}");
+        model.capabilities.vision = true;
+        assert!(!model.is_known_blind(), "{provider}");
+    }
+}
