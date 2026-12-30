@@ -21,6 +21,9 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **08:56** Tried from the command line with a config and database of its own, without a model:
+  the job waits (exit 3) and a second start is refused. The owner's trial in a window starts
+  with `target/temp/try/start.sh` (not in git).
 - **08:54** All last checks pass: formatting, clippy, dead code, rustdoc, 15 guards, doc links,
   335 doc tests, 9 ACP tests. Next: the owner tries it.
 - **08:50** Added how to make the worktree again from the backup on GitHub.
