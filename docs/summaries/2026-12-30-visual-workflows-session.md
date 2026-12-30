@@ -21,6 +21,8 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **09:22** The owner turned on Auto-fix for pull request 420. It is a function of the Claude app:
+  another harness must read the checks itself. Merging still needs the owner's word.
 - **09:22** Pull request thawkins/codemason#420 opened at the owner's word. Auto-fix and
   merging need their own word.
 - **09:21** The owner finished the trial: "it looks fine". Next is their word on the pull request.
