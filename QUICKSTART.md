@@ -556,13 +556,15 @@ the restored values.
 
 | Agent        | Purpose                                    | Mode      |
 |--------------|--------------------------------------------|-----------|
-| `ask`        | Quick Q&A — told to answer without tools    | primary   |
+| `ask`        | Quick Q&A — told to answer without tools (*) | primary   |
 | `general`    | General-purpose coding assistant (default) | primary   |
 | `build`      | Build, test, and debug                     | subagent  |
-| `plan`       | Planning and architecture                  | subagent  |
-| `explore`    | Fast codebase exploration and search       | subagent  |
+| `plan`       | Planning and architecture (*)              | subagent  |
+| `explore`    | Fast codebase exploration and search (*)   | subagent  |
 | `title`      | Auto-generate session titles               | internal  |
 | `summary`    | Summarize conversations                    | internal  |
+
+(*) Can only read, also with YOLO or `--yes`. So can `security-auditor` and `team-leader`.
 
 Switch agents interactively with the `/agent` slash command (opens a picker dialog),
 use `/agent <name>` for direct switching, or cycle with `Tab`/`Shift+Tab`.
@@ -2992,8 +2994,8 @@ In the dialog, choose **New job** and then **A workflow** at **Runs**. Or type:
 
 **Read what it will run before you create it.** Nobody is there to answer when it runs:
 
-- Agents change files and run commands without asking, unless a rule denies it. The config in
-  the job's folder can weaken your deny rules, so make jobs only in folders that you trust.
+- Agents change files and run commands without asking, unless a rule denies it. The files in
+  the job's folder can mislead them, so make jobs only in folders that you trust.
 - A command step that your rules do not allow fails. With YOLO or `--yes` it runs, unless a
   deny rule under `agent.<name>.permission` of your default agent refuses it.
 - The form shows the steps and commands but not the prompts of the agents. Read those in

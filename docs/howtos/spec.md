@@ -90,7 +90,7 @@ The GUI will:
 
 1. Create a new spec directory at `specs/websocket/`.
 2. Generate `SPEC.md` (EARS requirements), `PLAN.md` (implementation plan), and
-   `TESTPLAN.md` (manual test plan) using the explore agent.
+   `TESTPLAN.md` (manual test plan) using the general agent.
 3. Stream progress to the message window.
 4. When finished, validate the spec:
 
@@ -666,7 +666,7 @@ mapping requirements to jobs.
 Flags:
 
 - `--force` — overwrite an existing `JTBD.md`
-- `--agent <name>` — dispatch to a specific agent (default: explore agent)
+- `--agent <name>` — dispatch to a specific agent (default: general agent)
 
 ```text
 /spec jtbd websocket
@@ -1722,7 +1722,7 @@ The `JTBD.md` file contains:
 
 The `--force` flag overwrites an existing `JTBD.md`. The `--agent <name>`
 flag dispatches the analysis to a specific agent instead of the default
-explore agent.
+general agent.
 
 ---
 

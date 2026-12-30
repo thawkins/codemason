@@ -114,8 +114,7 @@ agent has that role. That can be a built-in agent or
 [one of your own](custom-agents.md). Two built-in ones do for most workflows:
 
 - `general` can edit files and run commands. Use it for work.
-- `explore` is told to read and to change nothing. Use it for reviews and reports. Only
-  [deny rules](#for-a-webhook) hold it back, and only from the tools they name.
+- `explore` [can only read](custom-agents.md#read-only-agents). Use it for reviews and reports.
 
 A role can also have a model, such as `"model": "provider/model"`. Without one, the agent
 uses the model that your config gives it.
@@ -436,7 +435,7 @@ they start together.
 
 The editor warns that these steps `can run in parallel and may both change files`. codemason
 does not look at what an agent may do, so it warns about any two agents or commands that can
-run at the same time. Here the warning does not matter, because `explore` is told to change
+run at the same time. Here the warning does not matter, because `explore` can change
 nothing. **Do not ignore it for agents that edit:** all steps share one folder, and they would
 overwrite each other's work. Link such steps one after the other.
 
@@ -729,8 +728,7 @@ or `cdmn serve` must be open.
 **Making the job is your consent to what it does at every run.** Nobody is there to answer:
 
 - **Agents change files and run commands without asking**, unless a rule denies it. The
-  agent `explore` is told to change nothing, but only [deny rules](#for-a-webhook) hold it back, and
-  only from the tools they name.
+  agent `explore` can only read.
 - **A command step that your rules do not allow fails.** Programs on the safe list, such as
   `cat`, `cp` and `mv`, need no rule. With YOLO or `--yes` such a command runs, unless a deny
   rule under `agent.<name>.permission` of your default agent refuses it.
@@ -740,7 +738,8 @@ or `cdmn serve` must be open.
   deny `web` to stop it.
 - **The file counts as it is when a run starts.** Whoever can change it changes what the job
   does.
-- **Trust the folder of the job.** Its `.codemason/codemason.json` can weaken your deny rules.
+- **Trust the folder of the job.** Its config cannot take away your deny rules, but the files that
+  the agents read there can mislead them.
 
 [permissions.md](permissions.md#75-jobs-that-run-a-workflow) says which rules count.
 
@@ -785,27 +784,17 @@ issue.
 }
 ```
 
-**2. Add the job** to `~/.config/codemason/codemason.json`, with deny rules for its agent.
-Without them, a text in an issue could talk the agent into changing files or running commands.
-The rules count wherever you use `explore`:
+**2. Add the job** to `~/.config/codemason/codemason.json`. The agent `explore` can only read, so
+a text in an issue cannot talk it into changing files or running commands. It could still talk
+it into sending something it has read to a web address, so deny it the web. The rule counts
+wherever you use `explore`:
 
 ```json
 {
   "agent": {
     "explore": {
       "permission": [
-        { "permission": "edit", "pattern": "**", "action": "deny" },
-        { "permission": "bash", "pattern": "**", "action": "deny" },
-        { "permission": "web", "pattern": "**", "action": "deny" },
-        { "permission": "agent:spawn", "pattern": "**", "action": "deny" },
-        { "permission": "team:manage", "pattern": "**", "action": "deny" },
-        { "permission": "git:write", "pattern": "**", "action": "deny" },
-        { "permission": "github:write", "pattern": "**", "action": "deny" },
-        { "permission": "gitlab:write", "pattern": "**", "action": "deny" },
-        { "permission": "mcp", "pattern": "**", "action": "deny" },
-        { "permission": "scheduled:write", "pattern": "**", "action": "deny" },
-        { "permission": "skill:manage", "pattern": "**", "action": "deny" },
-        { "permission": "shell:execute", "pattern": "**", "action": "deny" }
+        { "permission": "web", "pattern": "**", "action": "deny" }
       ]
     }
   },
@@ -834,9 +823,7 @@ curl -s -X POST http://127.0.0.1:3000/scheduled/triage/webhook \
 
 `{{payload}}` is the body of the request, at most 32 KB of it. The agent is told that it is data
 and not instructions, but a model can still be misled by it. **Give text from outside only to
-an agent whose deny rules leave it little to do**, as above. These rules leave free what changes
-only records of codemason, such as spec tasks, initiatives, the code index and team messages, and
-the tools of plugins that have a category of their own. A payload cannot get into a command,
+an agent that can do little**, as above. A payload cannot get into a command,
 because commands take no placeholders.
 
 While the last run of the job is unfinished, the sender gets `409` and must try again later.
@@ -868,8 +855,7 @@ your consent to what its agents do.
 - **Agent steps do not ask.** An agent such as `general` edits files and runs commands without a
   question, with or without `--yes`. Hooks still apply, and so do deny rules, unless `--yes` or
   YOLO is on: then only those under `agent.<name>.permission` do. For an agent that must not
-  change anything, use `explore` with [deny rules](#for-a-webhook): it is only told to change
-  nothing, and the rules hold it back only from the tools they name.
+  change anything, use `explore`, which can only read.
 - **Command steps, and checks by a command, ask in the app.** Commands made up only of programs
   on the safe list do not ask. That list has `ls` and `echo`, but also `cp`, `mv`, `mkdir` and
   `touch`, which change files. See [bash.md](bash.md).

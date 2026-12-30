@@ -232,13 +232,19 @@ auto-appended by the agent system, so there is no duplication.
 
 ## Permission Rules
 
-The `permissions` array says what the agent is meant to do. It is only used to describe
-the agent, for example as `read-only`, to an agent that can start it.
+The `permissions` array says what the agent may not do. **A tool call that it denies is
+refused**, also with YOLO or `--yes`. The rules are evaluated in order, and the last match wins
+([permissions.md](permissions.md#evaluation-last-match-wins)), so an `allow` after a `deny`
+makes an exception to it.
 
-**It does not stop a tool call.** To refuse one, put `deny` rules of the same form under
-`agent.<name>.permission` in your `codemason.json`. In the general `permission` list of that
-file the rules are evaluated in order, and the last match wins
-([permissions.md](permissions.md#evaluation-last-match-wins)).
+- **`allow` and `ask` do nothing else.** Whether codemason asks you before a call is decided by
+  the `permission` list in your `codemason.json`.
+- **`deny` rules in `codemason.json` count as well**, under `agent.<name>.permission`. There, no
+  `allow` makes an exception.
+- **If you and a project both have a file for an agent**, the deny rules of both count. The rest
+  comes from the project's file.
+- **After you change the rules in a file, restart codemason.** Files are read again only when one
+  is added or removed.
 
 ### Rule Object
 
@@ -254,9 +260,9 @@ file the rules are evaluated in order, and the last match wins
 
 ### Example — Read-Only Agent
 
-> **These rules do not stop a tool call**, see above. The same is true of the built-in agents
-> that are meant for reading, such as `explore`: they are offered the same tools as `general` in
-> the same kind of run, and only their instructions tell them to change nothing.
+> These rules leave the agent the tools of other categories, such as `git:write`, `mcp`,
+> `skill:manage` and `agent:spawn`. For an agent that can only read, use a
+> [built-in one](#read-only-agents) such as `explore`.
 
 ```json
 "permissions": [
@@ -448,7 +454,7 @@ Report only high-signal issues with file paths and concrete fixes.
 
 ### Security Reviewer OASF (.json)
 
-OWASP-focused reviewer, meant only for reading ([not enforced](#permission-rules)):
+OWASP-focused reviewer that cannot edit files or run commands:
 
 ```json
 {
@@ -525,8 +531,20 @@ in `crates/codemason-agent/src/agent/mod.rs` (`create_builtin_agents`).
 ### Primary agents (user-selectable)
 
 Primary agents appear in the `/agent` interactive picker and can be
-selected with `/agent <name>`. All are offered the same tools as `general`
-in the same kind of run; some are [meant only for reading](#permission-rules).
+selected with `/agent <name>`. Some can [only read](#read-only-agents).
+
+#### Read-only agents
+
+`ask`, `plan`, `explore`, `security-auditor` and `team-leader` can only read, whatever your
+rules, YOLO or `--yes` allow. They have:
+
+- the tools that read files, the code index, git, GitHub, GitLab and the web,
+- the tools for tasks, questions and messages in a team,
+- for `team-leader`, the tools that create and run its team.
+
+They have no shell, no skills, no MCP or plugin tools, no `http_request`, and cannot start
+other agents (`team-leader` starts the members of its team). A profile file of your own is
+not limited in this way, only by its [rules](#permission-rules).
 
 #### `ask` — Quick Q&A
 
@@ -536,11 +554,11 @@ in the same kind of run; some are [meant only for reading](#permission-rules).
 > and concisely. You do not have access to any tools — just respond
 > with your best knowledge.
 
-**Permissions:** Meant for reading ([not enforced](#permission-rules)).
+**Permissions:** [Read-only](#read-only-agents).
 **Temperature:** Default. **Thinking:** Off.
 
 This agent is told that it has no tools, so it normally answers at once. The tools
-stay available to it. Use it when you want a quick answer.
+that read stay available to it. Use it when you want a quick answer.
 
 **Example:**
 
@@ -752,7 +770,7 @@ with the created user
 > Provide CWE identifiers and OWASP references for every finding.
 > Suggest concrete mitigations with code examples.
 
-**Permissions:** Meant for reading ([not enforced](#permission-rules)). **Temperature:** 0.2 (low, for
+**Permissions:** [Read-only](#read-only-agents). **Temperature:** 0.2 (low, for
 deterministic findings).
 
 **Example:**
@@ -1015,7 +1033,7 @@ The model would spawn this as:
 > plan with clear steps. Do NOT make any changes yourself — only
 > plan and document.
 
-**Permissions:** Meant for reading ([not enforced](#permission-rules)). **Temperature:** 0.7 (higher, for
+**Permissions:** [Read-only](#read-only-agents). **Temperature:** 0.7 (higher, for
 creative planning). **Hidden:** No.
 
 Use this agent when you need an implementation plan without making
@@ -1046,7 +1064,7 @@ The model would spawn this as:
 > search code. Provide concise, accurate answers about code structure,
 > patterns, and logic. Do NOT modify any files.
 
-**Permissions:** Meant for reading ([not enforced](#permission-rules)). **Hidden:** No.
+**Permissions:** [Read-only](#read-only-agents). **Hidden:** No.
 
 Use this agent for any codebase search, reading, or understanding
 task. It is the fastest and cheapest agent and should be preferred
@@ -1114,25 +1132,25 @@ The session loop spawns this during compaction:
 
 ### Permission and temperature summary
 
-`For reading` is what the agent is meant for; [nothing enforces it](#permission-rules).
+`Read-only` is explained [above](#read-only-agents).
 
 | Agent | Mode | Permissions | Temperature | Hidden |
 |-------|------|-------------|-------------|--------|
-| `ask` | Primary | For reading | Default | No |
+| `ask` | Primary | Read-only | Default | No |
 | `general` | Primary | Full | Default | No |
 | `rust-coder` | Primary | Full | Default | No |
 | `python-coder` | Primary | Full | Default | No |
 | `typescript-coder` | Primary | Full | Default | No |
 | `fastapi-agent` | Primary | Full | Default | No |
-| `security-auditor` | Primary | For reading | 0.2 | No |
+| `security-auditor` | Primary | Read-only | 0.2 | No |
 | `test-writer` | Primary | Full | 0.3 | No |
 | `documenter` | Primary | Full | 0.5 | No |
 | `devops-agent` | Primary | Full | Default | No |
 | `database-agent` | Primary | Full | Default | No |
 | `frontend-agent` | Primary | Full | Default | No |
 | `build` | Subagent | Full | Default | No |
-| `plan` | Subagent | For reading | 0.7 | No |
-| `explore` | Subagent | For reading | Default | No |
+| `plan` | Subagent | Read-only | 0.7 | No |
+| `explore` | Subagent | Read-only | Default | No |
 | `title` | Subagent | None | 0.3 | Yes |
 | `summary` | Subagent | None | 0.3 | Yes |
 
