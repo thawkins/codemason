@@ -1,6 +1,6 @@
 # Session summary: visual workflows
 
-Written on 2026-12-30 and last updated that day at about 13:50 (+07),
+Written on 2026-12-30 and last updated that day at about 23:24 (+07),
 for an agent that takes over this work. It describes the state at that moment. **Trust git and the ledger over
 this page**, because work went on after it was written (see "Check the state first").
 
@@ -12,9 +12,10 @@ this page**, because work went on after it was written (see "Check the state fir
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
 - **Images in tool results** (thawkins/codemason#423) and the **path rules**
-  (thawkins/codemason#424) are merged. **Next step:** Task 5 of
-  `docs/superpowers/plans/2026-12-30-desk-tool.md` (branch `claude/desk-tool`): the dialog, the
-  chip and `/desk`; then Task 6, the checks of the whole branch and one fresh review.
+  (thawkins/codemason#424) are merged. **Next step:** all six tasks of
+  `docs/superpowers/plans/2026-12-30-desk-tool.md` (branch `claude/desk-tool`) are done. Open: the
+  results of the full checks, the fresh review and one pass of fixes, then the owner tries it
+  (`cargo build -p codemason-desk`, `cargo run`), and a pull request on the owner's word.
   Rulings are in the ledger `.superpowers/sdd/2026-12-30-desk-tool/progress.md` of the worktree.
 
 ## Log, newest first
@@ -22,6 +23,10 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **23:24** Tasks 5 and 6 of the `DESK` tool are done: the dialog, the chip, `/desk`, CI, packages
+  and documents. `cdmn-desk` now uses `ashpd` 0.13, because 0.14 brought a second `zbus` with two
+  new security advisories; the capture must be tried again in the app for that reason. The full
+  checks and the final review are running.
 - **22:47** The owner's trial of `cdmn-desk` passed. Tasks 1 to 4 of the `DESK` tool are done:
   the capture program, the switch that only a person can turn on, the list of shared windows, and
   the tool `desk_look`. Decisions made on the way (also in the commit messages): a session may look
