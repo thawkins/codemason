@@ -194,26 +194,35 @@ impl LlmClient for RouterClient {
         request: ChatRequest,
     ) -> Result<Pin<Box<dyn Stream<Item = StreamEvent> + Send>>> {
         // Extract attachment info from the request for dimension 15.
-        let attachments = extract_attachments(&request);
+        let mut attachments = extract_attachments(&request);
 
         // Detect whether this is a continuation call (the last user message
-        // contains only tool results) or a fresh user prompt. The agent loop
+        // contains tool results) or a fresh user prompt. The agent loop
         // appends tool results as a "user"-role message after every tool
         // execution, so without this guard the router would re-classify tool
         // output and re-log the classification on every loop iteration.
         let is_continuation = last_user_message_is_tool_results(&request.messages);
+        let needs_tools = !request.tools.is_empty();
+
+        // A tool gave a picture in the middle of the turn. Unlike a picture that
+        // the user attached, it must not end the turn where no model sees.
+        if is_continuation && attachments.has_media() {
+            self.warm_capabilities().await;
+            if !self.has_model_with_vision(needs_tools) {
+                attachments = AttachmentInfo::new(0, 0);
+            }
+        }
 
         // On a continuation, reuse the cached routing decision so the router
         // only classifies + logs when a real user prompt is presented.
         if is_continuation
             && let Some(cached) = self.cached_entry.lock().ok().and_then(|g| g.clone())
+            && !(attachments.has_media() && self.is_blind(&cached.entry))
         {
             return self
                 .delegate_downstream(cached.entry, request, cached.timeout_ms)
                 .await;
         }
-
-        let needs_tools = !request.tools.is_empty();
 
         // FR-026: a disabled router passes the request straight to the MEDIUM
         // tier without classifying it.
@@ -254,7 +263,7 @@ impl LlmClient for RouterClient {
         let prompt_idx = request
             .messages
             .iter()
-            .rposition(|m| m.role == "user" && !message_is_tool_results(m))
+            .rposition(|m| m.role == "user" && !m.has_tool_result())
             .unwrap_or(request.messages.len());
         let prompt = request
             .messages
@@ -299,19 +308,8 @@ impl LlmClient for RouterClient {
         // Warm *every* configured tier entry, not just the resolved tier, so
         // that vision-capable fallback models can be found when the resolved
         // tier has no usable entries.
-        if (result.requires_vision || needs_tools)
-            && let Some(registry) = self.registry.as_deref()
-        {
-            let mut seen = HashSet::new();
-            for tier in super::router_config::Tier::all() {
-                for entry in &self.config.tier_config(*tier).models {
-                    if seen.insert((entry.provider_id.clone(), entry.model.clone())) {
-                        let _ = registry
-                            .resolve_model_async(&entry.provider_id, &entry.model)
-                            .await;
-                    }
-                }
-            }
+        if result.requires_vision || needs_tools {
+            self.warm_capabilities().await;
         }
 
         // F7: tool-bearing requests prefer tool-capable models so tool
@@ -419,6 +417,39 @@ impl LlmClient for RouterClient {
 }
 
 impl RouterClient {
+    /// Has the registry look up the capabilities of every configured model.
+    async fn warm_capabilities(&self) {
+        let Some(registry) = self.registry.as_deref() else {
+            return;
+        };
+        let mut seen = HashSet::new();
+        for tier in Tier::all() {
+            for entry in &self.config.tier_config(*tier).models {
+                if seen.insert((entry.provider_id.clone(), entry.model.clone())) {
+                    let _ = registry
+                        .resolve_model_async(&entry.provider_id, &entry.model)
+                        .await;
+                }
+            }
+        }
+    }
+
+    /// Whether a configured model takes pictures, and tools where `needs_tools`.
+    fn has_model_with_vision(&self, needs_tools: bool) -> bool {
+        Tier::all().iter().any(|tier| {
+            let tier = self.config.tier_config(*tier);
+            select_tier_entry(&tier, true, needs_tools, self.registry.as_deref()).is_some()
+        })
+    }
+
+    /// Whether the model of `entry` is known to take no pictures.
+    fn is_blind(&self, entry: &TierEntry) -> bool {
+        self.registry
+            .as_deref()
+            .and_then(|registry| registry.resolve_model(&entry.provider_id, &entry.model))
+            .is_some_and(|model| !model.capabilities.vision)
+    }
+
     /// Request timeout in milliseconds for `tier`: the tier's own `timeout_ms`
     /// when set, otherwise the router-wide `default_timeout_ms`.
     fn timeout_ms_for_tier(&self, tier: Tier) -> u64 {
@@ -442,6 +473,12 @@ impl RouterClient {
         // FR-020: the tier modifier routed this request; the model must not
         // see it. Done here so cached continuations are stripped too.
         router_modifiers::strip_modifiers_from_messages(&mut request.messages);
+        // Only here is it known which model gets the pictures of earlier tools.
+        if self.is_blind(&entry)
+            && let Some(messages) = crate::llm::without_tool_images(&request.messages)
+        {
+            request.messages = Arc::new(messages);
+        }
         let selected_model = format!("{}:{}", entry.provider_id, entry.model);
 
         let registry = match &self.registry {
@@ -578,30 +615,19 @@ impl RouterClient {
         Ok(Box::pin(stream))
     }
 }
-/// Returns `true` when the last user-role message consists entirely of tool
-/// results (i.e. the agent loop appended tool output, not a fresh user prompt).
+/// Returns `true` when the last user-role message has tool results
+/// (i.e. the agent loop appended tool output, not a fresh user prompt).
 ///
 /// The agent loop sends tool results back to the model as a `"user"`-role
-/// message whose content is `ChatContent::Parts` with only `ContentPart::ToolResult`
-/// variants. When this is the case, the router should reuse its prior
+/// message, with the pictures of the tools and the guidance of hooks beside
+/// them. When this is the case, the router should reuse its prior
 /// classification rather than re-classifying the tool output as if it were a
 /// new prompt.
 fn last_user_message_is_tool_results(messages: &[crate::llm::ChatMessage]) -> bool {
     let Some(last_user) = messages.iter().rev().find(|m| m.role == "user") else {
         return false;
     };
-    message_is_tool_results(last_user)
-}
-
-/// Returns `true` when `message` consists only of tool results.
-fn message_is_tool_results(message: &crate::llm::ChatMessage) -> bool {
-    let crate::llm::ChatContent::Parts(parts) = &message.content else {
-        return false;
-    };
-    !parts.is_empty()
-        && parts
-            .iter()
-            .all(|p| matches!(p, crate::llm::ContentPart::ToolResult { .. }))
+    last_user.has_tool_result()
 }
 
 /// The text of a message: its text body, or the text parts of a multimodal
