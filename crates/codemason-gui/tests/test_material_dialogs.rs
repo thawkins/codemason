@@ -122,6 +122,7 @@ fn case(dialog: ActiveDialog) -> Case {
         ActiveDialog::PluginStore => row(Surface::Dialog, open_plugin_store),
         ActiveDialog::ConnectorStore => row(Surface::Dialog, open_connector_store),
         ActiveDialog::BackendPanel => row(Surface::Dialog, open_backend_panel),
+        ActiveDialog::Desk => row(Surface::Dialog, open_desk),
         ActiveDialog::Sandboxes => row(Surface::Dialog, open_sandboxes),
         ActiveDialog::ContextMenu => row(Surface::MenuPopup, open_context_menu),
         ActiveDialog::Shortcuts => row(Surface::Dialog, open_shortcuts),
@@ -170,6 +171,7 @@ const VARIANTS: &[ActiveDialog] = &[
     ActiveDialog::PluginStore,
     ActiveDialog::ConnectorStore,
     ActiveDialog::BackendPanel,
+    ActiveDialog::Desk,
     ActiveDialog::Sandboxes,
     ActiveDialog::ContextMenu,
     ActiveDialog::Shortcuts,
@@ -351,6 +353,13 @@ fn open_backend_panel(app: &mut App) -> String {
         warning: None,
     });
     backend_title("local")
+}
+
+/// The dialog of the `DESK` switch.
+fn open_desk(app: &mut App) -> String {
+    app.set_desk_supported(true);
+    app.open_desk();
+    codemason_gui::dialogs::desk::DESK_TITLE.to_string()
 }
 
 /// The Sandboxes panel.

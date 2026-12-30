@@ -2010,6 +2010,8 @@ impl App {
             || self.backend_panel.is_some()
             // The Sandboxes panel is a dialog of its own.
             || self.sandbox_panel.is_some()
+            // So is that of the `DESK` switch.
+            || self.is_desk_open()
     }
 
     /// Return the number of Unicode code points currently in the input buffer.

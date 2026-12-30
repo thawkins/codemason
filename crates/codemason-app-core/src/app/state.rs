@@ -1100,6 +1100,10 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
         description: "Execution backend: /backend [<kind>] | open the switcher, or switch to a kind",
     },
     SlashCommandDef {
+        trigger: "desk",
+        description: "Let models look at windows you share: /desk | on | off | windows | help",
+    },
+    SlashCommandDef {
         trigger: "sandboxes",
         description: "Sandboxes on other systems: /sandboxes | list | stop <session> | delete <session> [--yes] | cleanup [--yes] | help",
     },
@@ -4363,6 +4367,8 @@ pub struct App {
     /// The Sandboxes panel (`/sandboxes`), present while it is open. Boxed to
     /// keep `App` small.
     pub sandbox_panel: Option<Box<super::SandboxPanel>>,
+    /// The dialog of the `DESK` switch.
+    pub(super) desk_dialog: Box<super::desk::DeskDialog>,
     /// The background work of that panel and of `/sandboxes`. Boxed as well.
     pub sandbox_jobs: Box<super::SandboxJobs>,
     /// Whether the log panel is visible.

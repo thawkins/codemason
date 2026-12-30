@@ -549,6 +549,9 @@ mod test_workflow_windows_questions;
 #[path = "test_wrap_it_confirmation_gui.rs"]
 mod test_wrap_it_confirmation_gui;
 
+#[path = "test_desk_dialog.rs"]
+mod test_desk_dialog;
+
 /// Redirects the user-profile variables before any test runs.
 #[path = "../../../tests/common/profile_isolation.rs"]
 mod profile_isolation;

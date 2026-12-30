@@ -46,6 +46,8 @@ pub enum AppDialog {
     ConnectorStore,
     /// The `/backend` switcher (`App::backend_panel`).
     BackendPanel,
+    /// The dialog of the `DESK` switch (`App::desk_view`).
+    Desk,
     /// The Sandboxes panel (`App::sandbox_panel`).
     Sandboxes,
     /// The keyboard shortcuts panel (`App::show_shortcuts`).
@@ -168,6 +170,7 @@ impl App {
             (AppDialog::PluginStore, self.plugin_store.is_some()),
             (AppDialog::ConnectorStore, self.connector_store.is_some()),
             (AppDialog::BackendPanel, self.backend_panel.is_some()),
+            (AppDialog::Desk, self.is_desk_open()),
             (AppDialog::Sandboxes, self.sandbox_panel.is_some()),
             (AppDialog::Shortcuts, self.show_shortcuts),
             (AppDialog::McpDiscover, self.mcp_discover.is_some()),
@@ -242,6 +245,7 @@ impl App {
             | AppDialog::ThemePicker
             | AppDialog::RowAction
             | AppDialog::MemoryDelete
+            | AppDialog::Desk
             | AppDialog::Sandboxes
             | AppDialog::Shortcuts
             | AppDialog::Notice

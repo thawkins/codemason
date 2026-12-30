@@ -100,6 +100,8 @@ pub const PLACED_COMMANDS: &[PlacedCommand] = {
         whole("context", Session),
         whole("cost", Session),
         whole("db", App),
+        // Its dialog comes up in the window it was given in.
+        whole("desk", Session),
         whole("dirs", Session),
         whole("doctor", App),
         split(
