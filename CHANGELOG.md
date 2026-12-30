@@ -25,8 +25,8 @@
   workflow job of the app as `error`, and runs one of the config as the default agent with an
   empty prompt. The first start updates the database to version 35.
 - A project cannot be deleted while the workflow of one of its jobs waits for an approval.
-- **Lazy tools:** `agent_complete` is always sent, so a sub-agent no longer has to load the tool
-  that ends its run.
+- **Lazy tools:** `agent_complete`, `list_agents` and `wait_agents` are always sent. A sub-agent no
+  longer has to load the tool that ends its run, nor its parent the tools that follow it.
 
 ### Fixed
 
