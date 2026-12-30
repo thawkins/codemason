@@ -10,17 +10,19 @@ this page**, because work went on after it was written (see "Check the state fir
   [VISUALWORKFLOW.md](../plans/VISUALWORKFLOW.md). Phases 1 to 3 are merged into `main`.
 - **Now:** phase 4a, *triggers*: jobs (schedule, webhook, by hand) that run a workflow. It is
   built, reviewed and corrected, on the local branch `claude/workflow-triggers`. It is
-  pushed as a backup and has no pull request.
+  pushed, with pull request 420.
 - The newest `main` (`ac8185af`) is merged into the branch.
 - The full test run and all last checks passed.
 - The owner tried it in a window: "it looks fine".
-- **Next step:** a pull request, only when the owner says so.
+- **Next step:** the checks of pull request 420. It is merged only when the owner says so.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **09:22** Pull request thawkins/codemason#420 opened at the owner's word. Auto-fix and
+  merging need their own word.
 - **09:21** The owner finished the trial: "it looks fine". Next is their word on the pull request.
 - **09:20** The owner tries it in a window, with the trial database. Seen in its records: an
   approval from the notice ends the run, **Run now** works, a job with a workflow made in the
@@ -229,9 +231,8 @@ real model, and a loop beside a workflow job. Nobody has looked at pictures of t
 
 ## What to do next, in order
 
-1. **Pull request**, only when the owner asks. Its text lists "Decisions made for the owner"
-   and "Small points left for later" below. Offer Auto-fix afterwards; approval for Auto-fix or
-   merging counts for one pull request only.
+1. **Pull request 420:** wait for its checks without polling, and fix what fails. Auto-fix and
+   merging need the owner's word, for this pull request only. Merge with a merge commit.
 2. Then the deny-rule fixes: see "After triggers".
 
 ### Known limits
