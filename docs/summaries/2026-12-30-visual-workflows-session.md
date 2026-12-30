@@ -21,8 +21,8 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
-- **09:22** The owner turned on Auto-fix for pull request 420. It is a function of the Claude app:
-  another harness must read the checks itself. Merging still needs the owner's word.
+- **09:22** The owner turned on Auto-fix for pull request 420. This is the one of the Claude
+  app and stops with it. Merging still needs the owner's word.
 - **09:22** Pull request thawkins/codemason#420 opened at the owner's word. Auto-fix and
   merging need their own word.
 - **09:21** The owner finished the trial: "it looks fine". Next is their word on the pull request.
@@ -53,6 +53,10 @@ right. Times are +07, 2026-12-30.
   `/home/thawkins/Projects/codemason/.claude/worktrees/tear-off-tabs`. The branch
   is on GitHub as a backup, but the ledger and reports are not in git: a new clone lacks them.
 - If that folder is gone, see "Make the worktree again from the backup" below.
+- **If the new harness is codemason**, use its own Auto-fix for pull request 420: in a session in
+  this worktree, `/autofix bind 420`, `/autofix on`, then `/autofix status`. Only one program may
+  fix the request at a time, so Auto-fix in the Claude app must be off first. `/autofix merge on`
+  needs the owner's word. See "Auto-fix" in `QUICKSTART.md`.
 - Background commands and agents of the old session end with it. The full test run is done; to
   run it again after a change of code, use the command below.
 - The superpowers skills may be missing. What they amount to: design, the owner's approval,
