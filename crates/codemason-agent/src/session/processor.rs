@@ -3837,6 +3837,25 @@ impl SessionProcessor {
         };
         let config = self.config_under(rules.as_ref());
 
+        // Every real turn carries a resolved thinking config. A sub-agent, a
+        // background agent, a team member and a `cdmn turn` from `cdmn serve`
+        // all arrive here with an agent that has none - only an interactive turn
+        // is resolved through `App::apply_selected_model_and_thinking` - and
+        // leaving it to the provider default would give such a turn something
+        // the user did not ask for (on a reasoning model, "thinking on", even
+        // under `/thinking off`).
+        let turn_agent = {
+            let mut turn_agent = agent.clone();
+            crate::agent::apply_turn_thinking(
+                &mut turn_agent,
+                &config,
+                &self.provider_registry,
+                crate::agent::persisted_thinking_level(self.session_manager.storage()),
+            );
+            turn_agent
+        };
+        let agent = &turn_agent;
+
         // ACP agents (spec `openhands` FR-022): when the active agent is bound to
         // an external ACP agent, relay the turn to it over JSON-RPC on stdio
         // instead of routing it to a local codemason LLM provider. A relay failure

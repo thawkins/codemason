@@ -153,6 +153,122 @@ async fn test_summarize_via_client_collects_text_deltas() {
     assert!(summary.contains("Hello, world from the mock LLM client"));
 }
 
+/// A mock `LlmClient` that streams a reasoning block and then a clean stop, with
+/// no answer text: the shape a thinking model produces when its whole output
+/// budget went to thinking.
+struct ReasoningOnlyClient;
+
+#[async_trait::async_trait]
+impl LlmClient for ReasoningOnlyClient {
+    async fn chat(
+        &self,
+        _request: ChatRequest,
+    ) -> anyhow::Result<std::pin::Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
+        Ok(Box::pin(tokio_stream::iter(vec![
+            StreamEvent::ReasoningStart,
+            StreamEvent::ReasoningDelta {
+                text: "weighing the whole history".to_string(),
+            },
+            StreamEvent::ReasoningEnd,
+            StreamEvent::Usage {
+                input_tokens: 900,
+                output_tokens: 1_500,
+            },
+            StreamEvent::Finish {
+                reason: FinishReason::Stop,
+            },
+        ])))
+    }
+}
+
+/// A log writer that keeps every line written to it, so a test can assert on
+/// what the runner logged.
+#[derive(Clone, Default)]
+struct LogBuffer(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl LogBuffer {
+    fn text(&self) -> String {
+        let bytes = self.0.lock().expect("log buffer lock").clone();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .expect("log buffer lock")
+            .extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// Runs `summarize_via_client` for `client` with every log line kept, and
+/// returns the summary, its error, and the captured log.
+async fn summarize_with_log(client: Arc<dyn LlmClient>) -> (anyhow::Result<String>, String) {
+    let log = LogBuffer::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(log.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let request = build_summary_request("mock-model", "summarise", 4096, None, None);
+    let summary = summarize_via_client(
+        &client,
+        request,
+        &StreamConfig::default(),
+        &EventBus::new(8),
+        "sess",
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .await;
+    (summary, log.text())
+}
+
+#[tokio::test]
+async fn test_summarize_via_client_warns_with_the_reasoning_size_and_finish_reason() {
+    // A reply that carried only reasoning is the failure this warns about, so
+    // the log has to say how much reasoning came and how the stream ended.
+    let (summary, log) = summarize_with_log(Arc::new(ReasoningOnlyClient)).await;
+    assert_eq!(summary.expect("a clean stop is not an error").trim(), "");
+    assert!(
+        log.contains("compaction summarisation stream ended with no answer text"),
+        "{log}"
+    );
+    assert!(
+        log.contains("reasoning_chars=26"),
+        "the size of the reasoning is part of the warning: {log}"
+    );
+    assert!(
+        log.contains("finish=Some(Stop)"),
+        "the finish reason is part of the warning: {log}"
+    );
+}
+
+#[tokio::test]
+async fn test_summarize_via_client_logs_no_warning_when_the_reply_has_text() {
+    let client: Arc<dyn LlmClient> =
+        Arc::new(MockLlmClient::with_scenario(MockScenario::SimpleTextReply));
+    let (summary, log) = summarize_with_log(client).await;
+    assert_ne!(summary.expect("summary").trim(), "", "a summary arrived");
+    assert!(
+        !log.contains("no answer text"),
+        "a summary that arrived must not warn: {log}"
+    );
+}
+
 /// A mock LlmClient that emits an Error event, used to verify the error path.
 struct ErrorClient;
 #[async_trait::async_trait]
@@ -321,6 +437,42 @@ async fn test_compact_bails_on_empty_summary() {
     .await;
     assert!(result.is_err());
     assert!(result.unwrap_err().to_string().contains("empty summary"));
+}
+
+#[tokio::test]
+async fn test_compact_bails_when_the_reply_is_reasoning_only() {
+    // The reasoning is not the summary, however cleanly the stream ended.
+    let messages = vec![
+        user_msg("first"),
+        assistant_msg("second"),
+        user_msg("third"),
+    ];
+    let config = CompactionConfig {
+        keep: codemason_config::compaction::KeepConfig { tokens: Some(0.0) },
+        ..Default::default()
+    };
+    let client: Arc<dyn LlmClient> = Arc::new(ReasoningOnlyClient);
+    let bus = EventBus::new(64);
+    let result = compact(
+        "sess",
+        messages,
+        "mock-model",
+        100_000,
+        8_000,
+        &config,
+        None,
+        &client,
+        &bus,
+        "auto",
+        &StreamConfig::default(),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(
+        result.unwrap_err().to_string().contains("empty summary"),
+        "reasoning text must not be taken for the summary"
+    );
 }
 
 #[tokio::test]
