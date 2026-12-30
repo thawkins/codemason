@@ -63,6 +63,7 @@ pub(super) async fn run_turn(
     let mut reported = false;
     let result = {
         let turn = processor.process_message(&session_id, &prompt, &agent, cancel_flag);
+        let turn = codemason_agent::desk::in_app(turn);
         tokio::pin!(turn);
         let mut bus_open = true;
         loop {

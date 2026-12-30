@@ -178,7 +178,11 @@ impl Tool for ToolInfoTool {
         {
             entries.retain(|entry| !crate::session::permissions::is_editor_tool(&entry.name));
         }
-        let limit = ctx.tool_registry.adopted_sets().tool_limit(&ctx.session_id);
+        let sets = ctx.tool_registry.adopted_sets();
+        if !sets.offers_desk_tool(&ctx.session_id) {
+            entries.retain(|entry| entry.name != crate::desk::TOOL);
+        }
+        let limit = sets.tool_limit(&ctx.session_id);
         entries.retain(|entry| limit.allows(&entry.name));
         let total = entries.len();
         // FR-018: while the session holds an adopted set (lazy mode), the

@@ -272,7 +272,7 @@ and treat its published performance figures as unverified.
 | 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Built and merged 2026-12-23; look in a real window still to be done |
 | 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Merged: editor, dry run, and drafting by an agent (2026-12-29) |
 | 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Triggers (4a) merged 2026-12-30; the rest not started |
-| 5. Desktop | Images in tool results, a tool to look at windows with the `DESK` switch, DeskDive step | A workflow checks a real application window and stops cleanly | Images in tool results built 2026-12-30, not merged; the rest not started |
+| 5. Desktop | Images in tool results, a tool to look at windows with the `DESK` switch, DeskDive step | A workflow checks a real application window and stops cleanly | Images in tool results merged 2026-12-30; `DESK` and `desk_look` built 2026-12-30, not merged; the rest not started |
 | 6. Richer steps | The major functions of Copilot Studio flows that CodeMason lacks (6.7) | Each function is usable in the editor, in a run and in a job, by mouse and by keyboard | Not started |
 
 Phase 1 comes before the canvas because the canvas is only as useful as what it
@@ -494,6 +494,9 @@ Point 1 comes before 4b, the other points after 4c (see the order in section 6).
    (`tool/mcp_tool.rs:147`). Image content must reach models that accept images as an
    image, and be described in text to those that do not, with a size limit.
    No tool result can carry an image today, so this is new for every tool, not only MCP.
+   *Both are built, 2026-12-30:* the design in
+   [2026-12-30-desk-tool-design.md](../superpowers/specs/2026-12-30-desk-tool-design.md) is what
+   holds where it differs from the text here.
    **A tool to look at a window** (asked for by the owner on 2026-12-29) comes right after
    it: any model in a chat can use it, not only a workflow step. It only looks; it does not
    click or type. It is off until a person turns it on, and a person decides which window

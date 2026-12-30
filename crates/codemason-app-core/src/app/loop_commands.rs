@@ -386,7 +386,8 @@ impl App {
                     return;
                 }
             };
-            if let Err(e) = processor.process_message(&id, &message, &agent, flag).await {
+            let turn = processor.process_message(&id, &message, &agent, flag);
+            if let Err(e) = codemason_agent::desk::in_app(turn).await {
                 // Escalate above debug: the user already saw "loop running",
                 // so a silent swallow here would leave the loop apparently
                 // running while the goal message never processed.

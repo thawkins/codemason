@@ -21,6 +21,7 @@ pub use codemason_types::startup::StartupTimings;
 pub mod autofix;
 pub mod backend;
 mod child_process;
+pub mod desk;
 pub mod file_ops;
 pub mod formatter;
 pub mod goal;

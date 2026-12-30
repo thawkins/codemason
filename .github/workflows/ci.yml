@@ -37,6 +37,11 @@ jobs:
           sudo mkswap /swapfile
           sudo swapon /swapfile
           sudo swapon --show
+      - name: Install the PipeWire headers (cdmn-desk)
+        # codemason-desk links libpipewire and generates its bindings with libclang.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpipewire-0.3-dev libclang-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
@@ -136,6 +141,11 @@ jobs:
           sudo mkswap /swapfile
           sudo swapon /swapfile
           sudo swapon --show
+      - name: Install the PipeWire headers (cdmn-desk)
+        # codemason-desk links libpipewire and generates its bindings with libclang.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpipewire-0.3-dev libclang-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
@@ -167,6 +177,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Install the PipeWire headers (cdmn-desk)
+        # codemason-desk links libpipewire and generates its bindings with libclang.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpipewire-0.3-dev libclang-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
@@ -296,6 +311,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install the PipeWire headers (cdmn-desk)
+        # codemason-desk links libpipewire and generates its bindings with libclang.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpipewire-0.3-dev libclang-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable

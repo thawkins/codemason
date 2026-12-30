@@ -10,7 +10,8 @@ worked examples.
 > `cdmn run --dry-run --json x` reports the live figure (the `total` item of its
 > `tools` section, followed by one item per permission category). `mf_screenshot`
 > adds one when a drivable headless browser engine is present. The desktop app adds
-> three: `workflow_read`, `workflow_draft`, `workflow_propose` (SPEC.md 19H.8). For GUI
+> three: `workflow_read`, `workflow_draft`, `workflow_propose` (SPEC.md 19H.8),
+> and on Linux `desk_look`, sent only while `DESK` is on (SPEC.md 4.8). For GUI
 > workflow see `docs/howtos/tutorial.md`. For team coordination see
 > `docs/howtos/teams.md`.
 

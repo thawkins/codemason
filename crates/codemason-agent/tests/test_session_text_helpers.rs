@@ -78,6 +78,8 @@ use codemason_agent::tool::create_default_registry;
 // permission-prompt and repeat-guard items are compiled but unused in this
 // binary and are covered through their own crate paths elsewhere.
 #[allow(dead_code)]
+// reason: the items are crate-internal in the library; only this copy is in a private module.
+#[allow(clippy::redundant_pub_crate)]
 #[path = "../src/session/permissions.rs"]
 mod perms_src;
 

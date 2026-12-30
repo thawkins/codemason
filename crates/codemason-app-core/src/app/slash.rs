@@ -1110,6 +1110,7 @@ impl App {
             "thinking-display" => &["show", "hide", "collapse"],
             "theme" => &["default", "high-contrast", "help"],
             "yolo" => &["on", "off", "status", "help"],
+            "desk" => &["on", "off", "windows", "status", "help"],
             "i18n" => &["on", "off", "status", "list", "help"],
             "security" | "security-analyzer" => &["on", "off", "status", "revert", "help"],
             // Mirrors the subcommands the `/review` arm handles (spec `prreview`).
@@ -3513,6 +3514,7 @@ impl App {
             "stats" => self.handle_stats_command(args),
             "backend" => self.handle_backend_command(args),
             "sandboxes" => self.handle_sandboxes_command(args),
+            "desk" => self.handle_desk_command(args).await,
             "about" => self.slash_about(),
             "agent" => {
                 if self.slash_agent(args).is_break() {

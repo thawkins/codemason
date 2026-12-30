@@ -109,6 +109,8 @@ pub mod lazy_load;
 /// (spec `metatoolspec` FR-005).
 pub mod tool_search;
 
+pub mod desk_look;
+
 /// The `load_tools` meta-tool: appends a tool or a whole bundle to the
 /// session's adopted set (spec `metatoolspec` FR-006, FR-010, FR-019).
 pub mod load_tools;
@@ -1801,9 +1803,37 @@ pub(crate) fn without_editor_definitions(
     defs: Arc<Vec<ToolDefinition>>,
     alias_table: &alias_table::AliasTable,
 ) -> Arc<Vec<ToolDefinition>> {
-    let is_editor_tool = crate::session::permissions::is_editor_tool;
+    without_definitions(
+        defs,
+        alias_table,
+        crate::session::permissions::is_editor_tool,
+    )
+}
+
+/// Remove `desk_look` from `defs` if it is `withheld` from the session
+/// ([`crate::desk::is_withheld`]). Applied wherever [`filter_editor_tools`] is.
+#[must_use]
+pub fn filter_desk_tool(
+    defs: Arc<Vec<ToolDefinition>>,
+    withheld: bool,
+    alias_table: &alias_table::AliasTable,
+) -> Arc<Vec<ToolDefinition>> {
+    if withheld {
+        without_definitions(defs, alias_table, |name| name == crate::desk::TOOL)
+    } else {
+        defs
+    }
+}
+
+/// `defs` without those that are `unwanted` by their name or by that of the tool
+/// they are an alias of; the same list when it has none.
+fn without_definitions(
+    defs: Arc<Vec<ToolDefinition>>,
+    alias_table: &alias_table::AliasTable,
+    unwanted: impl Fn(&str) -> bool,
+) -> Arc<Vec<ToolDefinition>> {
     let keeps = |def: &&ToolDefinition| {
-        !is_editor_tool(&def.name) && !alias_table.resolve(&def.name).is_some_and(is_editor_tool)
+        !unwanted(&def.name) && !alias_table.resolve(&def.name).is_some_and(&unwanted)
     };
     if defs.iter().all(|def| keeps(&def)) {
         return defs;

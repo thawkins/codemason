@@ -284,6 +284,32 @@ fn service_chip(
     response.clicked().then_some(command)
 }
 
+/// The chip of the `DESK` switch with the number of shared windows. It is no
+/// [`Service`]: a click opens its dialog, as only that turns `DESK` on. There is none
+/// where windows cannot be shared.
+fn desk_chip(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand> {
+    if !app.is_desk_supported() {
+        return None;
+    }
+    let on = codemason_config::desk::is_on();
+    let count = if on {
+        codemason_agent::desk::desk().windows().len()
+    } else {
+        0
+    };
+    let label = if count == 0 {
+        "DESK".to_string()
+    } else {
+        format!("DESK {count}")
+    };
+    let state = if on { "on" } else { "off" };
+    let kind = ChipKind::Status { on, caution: true };
+    let response = chip_dense(ui, palette, kind, None, &label).on_hover_text(format!(
+        "Models can look at windows you share: {state}. Click to open the dialog"
+    ));
+    response.clicked().then_some(UiCommand::Desk)
+}
+
 /// Accessible label of the button that opens the details popup.
 pub const DETAILS_LABEL: &str = "Details";
 
@@ -555,6 +581,9 @@ fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand>
             );
         }
     }
+    if codemason_config::desk::is_on() {
+        command = command.or(desk_chip(ui, app, palette));
+    }
     if app.code_index_busy {
         item(ui, "BUSY:cdx-idx", palette.warning, true);
     }
@@ -584,7 +613,12 @@ fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand>
         .id(egui::Id::unique("status_bar_details"))
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| details(ui, app, palette));
-    command.or(picked.and_then(|inner| inner.inner))
+    let picked = picked.and_then(|inner| inner.inner);
+    if matches!(picked, Some(UiCommand::Desk)) {
+        // It would stay over the dialog.
+        egui::Popup::close_id(ui.ctx(), egui::Id::unique("status_bar_details"));
+    }
+    command.or(picked)
 }
 
 /// The details popup: identity, place, the last prompt, the backend, the
@@ -635,9 +669,10 @@ fn details(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand>
     ui.separator();
     // Wrapped, so every chip stays reachable in a narrow or zoomed window.
     ui.horizontal_wrapped(|ui| {
-        Service::ALL.into_iter().fold(None, |picked, service| {
+        let picked = Service::ALL.into_iter().fold(None, |picked, service| {
             picked.or(service_chip(ui, app, palette, service))
-        })
+        });
+        picked.or(desk_chip(ui, app, palette))
     })
     .inner
 }

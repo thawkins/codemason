@@ -352,6 +352,26 @@ fn read_only_permissions() -> PermissionRuleset {
 }
 ```
 
+### `desk_look`: looking at windows
+
+On Linux a model can look at windows that you share with `/desk on`. The permission is
+`desk_look`, and the pattern is the name that you gave the window. Without a rule the model may
+look, because you chose the window yourself. To be asked each time, and never for "Mail":
+
+```json
+{
+  "permission": [
+    { "permission": "desk_look", "pattern": "**", "action": "ask" },
+    { "permission": "desk_look", "pattern": "Mail", "action": "deny" }
+  ]
+}
+```
+
+YOLO and `--yes` skip these rules, as they do for other tools. `deny` rules in an agent file hold
+there too. To be sure that no model sees a window, do not share it.
+
+No rule turns `DESK` on; only you can, with the button in its dialog.
+
 ---
 
 ## 4. File and Directory Access Control
