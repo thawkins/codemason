@@ -12,15 +12,18 @@ this page**, because work went on after it was written (see "Check the state fir
   built, reviewed and corrected, on the local branch `claude/workflow-triggers`. It is
   pushed as a backup and has no pull request.
 - The newest `main` (`ac8185af`) is merged into the branch.
-- **Next steps:** the full test run ends, the last checks, the owner tries it, and a pull
-  request only when the owner says so.
+- The full test run passed.
+- **Next steps:** the last checks, the owner tries it, and a pull request only when the owner
+  says so.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
-- **08:45** The owner agreed: push this branch after each update of this file, as a backup.
+- **08:43** Full test run on `fb50bb74` finished: exit 0, no failure. The sentence in
+  `scheduled.md` is corrected. The last checks run; output in `target/temp/final/`.
+- **08:41** The owner agreed: push this branch after each update of this file, as a backup.
   This covers no pull request, no merge and no other branch.
 - **08:41** Branch pushed to GitHub as a backup, at the owner's word. No pull request; that
   still needs their word.
@@ -130,24 +133,18 @@ The check of the first five found the fault that `fb50bb74` fixes. The check of 
 was clean, with three minor points.
 
 **Tests:** after `fb50bb74`, storage 595 of 595, workflow 166 of 166, and 1416 of 1416 related
-tests in agent and app-core. The complete suite (23,317 tests) was running when this was
-written; at 08:35, 13,789 had passed and none had failed. **Not run:** anything on Windows, a
+tests in agent and app-core. The complete suite (23,317 tests) passed
+on `fb50bb74`; later commits change only documents. **Not run:** anything on Windows, a
 real model, and a loop beside a workflow job. Nobody has looked at pictures of the form since
 `be41b31a`.
 
 ## What to do next, in order
 
-1. **Read the result of the full test run** in `target/temp/final/suite.txt`. Do not run it
-   again only to read it.
-2. **Correct one sentence** in `docs/howtos/slashcommands/scheduled.md` ("It is lost if"). The
-   process that started a run closes it at once by its own config. So the message is also lost
-   when only that process lacks the targets. For a job removed from the config it waits 5
-   minutes too, unless the run was interrupted.
-3. **Last checks:** the `guards` skill, CI's clippy flags, dead-code lint, rustdoc check, doc
+1. **Last checks:** the `guards` skill, CI's clippy flags, dead-code lint, rustdoc check, doc
    tests (`cargo test --workspace --doc`) and doc links.
-4. **The owner tries it** in a real window, with a workflow that has an approval step and a job
+2. **The owner tries it** in a real window, with a workflow that has an approval step and a job
    that runs it. A real model is used only if the owner says so.
-5. **Tell the owner** all rulings and all `minor (deferred)` lines of the ledger, and ask the
+3. **Tell the owner** all rulings and all `minor (deferred)` lines of the ledger, and ask the
    questions below. Then a pull request, only when the owner asks. Offer Auto-fix afterwards;
    approval for Auto-fix or merging counts for one pull request only.
 

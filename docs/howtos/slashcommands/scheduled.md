@@ -204,9 +204,10 @@ of the `webhook` kind, `outcome` is then `waiting for approval`. Each message is
 is lost if:
 
 - the program stops before it has sent it, or the target refuses it;
-- you have removed the job from the config meanwhile, or the config of every app and server
-  that runs has the job without its `dispatch` targets. Its run is closed 5 minutes after it
-  ended, or at once by the one that started it, and nobody is told;
+- the app or server that started the run has the job without its `dispatch` targets. It closes
+  the run at once, and nobody is told;
+- no app or server that runs has the job with targets, for example because you have removed it
+  from the config. Its run is then closed 5 minutes after it ended;
 - you resumed the run after it ended as `error`. The notice in the app still comes.
 
 ### Backend
