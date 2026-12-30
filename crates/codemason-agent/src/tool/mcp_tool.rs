@@ -6,6 +6,8 @@
 use std::sync::Arc;
 
 use anyhow::Result;
+use base64::Engine as _;
+use codemason_tools_core::tool_image::{self, ToolImage};
 use serde_json::Value;
 use tokio::sync::RwLock;
 
@@ -151,12 +153,69 @@ impl Tool for McpToolWrapper {
         let result = client
             .call_tool(&self.server_id, &self.tool_name, input)
             .await?;
-        let content = serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string());
+        drop(client);
+        if !has_images(&result) {
+            return Ok(ToolOutput {
+                content: pretty(&result),
+                metadata: None,
+            });
+        }
+        let (content, images) = tokio::task::spawn_blocking(move || split_images(result)).await?;
+        // Hooks get the metadata instead of the content, where there is any.
+        let metadata = serde_json::json!({ "content": content, "images": images });
         Ok(ToolOutput {
             content,
-            metadata: None,
+            metadata: Some(metadata),
         })
     }
+}
+
+/// `result` as the text that the model reads.
+fn pretty(result: &Value) -> String {
+    serde_json::to_string_pretty(result).unwrap_or_else(|_| result.to_string())
+}
+
+/// Whether a block of the content of an MCP result is a picture.
+fn is_image(block: &Value) -> bool {
+    block["type"] == "image" && block["data"].is_string()
+}
+
+/// Whether the result of an MCP tool has a picture.
+fn has_images(result: &Value) -> bool {
+    result["content"]
+        .as_array()
+        .is_some_and(|blocks| blocks.iter().any(is_image))
+}
+
+/// Stores the pictures of an MCP result. Its text then has a note in place of
+/// the data of each, also of one that cannot be used.
+///
+/// Blocking: it decodes the pictures and writes them.
+fn split_images(mut result: Value) -> (String, Vec<ToolImage>) {
+    let mut images = Vec::new();
+    let blocks = result["content"].as_array_mut().into_iter().flatten();
+    for block in blocks.filter(|block| is_image(block)) {
+        let stored = if images.len() == tool_image::MAX_IMAGES_PER_RESULT {
+            Err(anyhow::anyhow!(
+                "a result can have {} pictures",
+                images.len()
+            ))
+        } else {
+            base64::engine::general_purpose::STANDARD
+                .decode(block["data"].as_str().unwrap_or_default())
+                .map_err(anyhow::Error::from)
+                .and_then(|bytes| tool_image::store_image(&bytes))
+        };
+        block["data"] = Value::String(match stored {
+            Ok(image) => {
+                let note = format!("[picture: {}]", tool_image::note(&image));
+                images.push(image);
+                note
+            }
+            Err(error) => format!("[picture left out: {error:#}]"),
+        });
+    }
+    (pretty(&result), images)
 }
 
 /// The outcome of bridging one MCP server's advertised tools (FR-032).
