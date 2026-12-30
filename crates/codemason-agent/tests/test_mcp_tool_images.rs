@@ -130,7 +130,7 @@ async fn broken_data_becomes_a_note() {
         let output = call(json!({ "content": [image_block(data)] })).await;
         assert!(output.content.contains("left out"), "{}", output.content);
         assert!(!output.content.contains(data));
-        assert!(images_of(output.metadata.as_ref()).is_empty());
+        assert_eq!(images_of(output.metadata.as_ref()), []);
     }
 }
 

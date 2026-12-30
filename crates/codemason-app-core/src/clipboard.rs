@@ -522,7 +522,10 @@ pub fn sweep_tool_images(
     min_age: Duration,
 ) -> std::io::Result<usize> {
     match storage.referenced_attachment_paths() {
-        Ok(paths) => codemason_tools_core::tool_image::prune(&paths.into_iter().collect(), min_age),
+        Ok(paths) => codemason_tools_core::tool_image::prune(
+            &paths.into_iter().collect::<std::collections::HashSet<_>>(),
+            min_age,
+        ),
         Err(error) => {
             tracing::warn!(%error, "cannot read the stored messages; the pictures of tools stay");
             Ok(0)

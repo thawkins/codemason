@@ -143,8 +143,8 @@ fn a_path_outside_the_store_is_ignored() {
     odd["mime_type"] = json!("text/html");
     images.push(odd);
     assert_eq!(images_of(Some(&json!({ "images": images }))), [kept]);
-    assert!(images_of(Some(&json!({ "images": "none" }))).is_empty());
-    assert!(images_of(None).is_empty());
+    assert_eq!(images_of(Some(&json!({ "images": "none" }))), []);
+    assert_eq!(images_of(None), []);
 }
 
 #[test]

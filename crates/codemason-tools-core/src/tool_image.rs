@@ -254,7 +254,10 @@ pub fn note(image: &ToolImage) -> String {
 /// # Errors
 ///
 /// Returns an error when the folder cannot be read; a missing one is no error.
-pub fn prune(keep: &HashSet<PathBuf>, min_age: Duration) -> std::io::Result<usize> {
+pub fn prune<S: std::hash::BuildHasher>(
+    keep: &HashSet<PathBuf, S>,
+    min_age: Duration,
+) -> std::io::Result<usize> {
     let Some(root) = store_root() else {
         return Ok(0);
     };

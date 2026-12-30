@@ -71,7 +71,7 @@ async fn the_bytes_decide_not_the_name() {
     assert_eq!(images_of(output.metadata.as_ref()).len(), 1);
     let output = read(folder.path(), "text.png").await.unwrap();
     assert!(output.content.contains("just words"));
-    assert!(images_of(output.metadata.as_ref()).is_empty());
+    assert_eq!(images_of(output.metadata.as_ref()), []);
 }
 
 #[tokio::test]
