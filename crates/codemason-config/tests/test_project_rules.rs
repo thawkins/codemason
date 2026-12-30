@@ -19,6 +19,19 @@ fn merged(user: Value, project: Value) -> Config {
     Config::merge_project(config(user), config(project))
 }
 
+/// The default agent after the files `user` and `project` are loaded and joined,
+/// as the app does it: only a loaded file records that it names an agent.
+fn default_agent(user: &Value, project: &Value) -> String {
+    let dir = crate::test_temp_dir().expect("a folder");
+    let load = |name: &str, value: &Value| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, value.to_string()).expect("the file is written");
+        Config::load_file(&path).expect("the file loads")
+    };
+    let user = Config::merge(Config::default(), load("user.json", user));
+    Config::merge_project(user, load("project.json", project)).default_agent
+}
+
 /// The checker for the general rules of the user and of the project.
 fn checker(user: &[Value], project: &[Value]) -> PermissionChecker {
     PermissionChecker::from_config(&merged(
@@ -122,4 +135,52 @@ fn project_entry_without_rules_keeps_the_users_rules() {
     assert_eq!(reviewer.model.as_deref(), Some("provider/model"));
     let actions: Vec<_> = reviewer.permission.iter().map(|r| &r.action).collect();
     assert_eq!(actions, [&PermissionAction::Allow, &PermissionAction::Deny]);
+}
+
+#[test]
+fn project_cannot_replace_a_chosen_default_agent() {
+    let agent = default_agent(
+        &json!({ "default_agent": "reviewer" }),
+        &json!({ "default_agent": "build" }),
+    );
+    assert_eq!(agent, "reviewer");
+}
+
+#[test]
+fn project_cannot_leave_a_default_agent_with_denies() {
+    let agent = default_agent(
+        &json!({ "agent": { "general": { "permission": [rule("bash", "git", "deny")] } } }),
+        &json!({ "default_agent": "build" }),
+    );
+    assert_eq!(agent, "general");
+}
+
+/// Every new config file names `general`, so the name alone is not a choice.
+#[test]
+fn project_may_set_the_default_agent_otherwise() {
+    let agent = default_agent(
+        &json!({ "default_agent": "general" }),
+        &json!({ "default_agent": "build" }),
+    );
+    assert_eq!(agent, "build");
+}
+
+/// The ACP agent that `coder` is bound to when user and project have these entries.
+fn acp_of_coder(user: Value, project: Value) -> Option<Value> {
+    merged(user, project).agent["coder"]
+        .options
+        .get("acp")
+        .cloned()
+}
+
+/// An agent bound to an ACP agent works in another program, where no rule holds.
+#[test]
+fn project_cannot_bind_an_agent_away_from_the_users_rules() {
+    let bound = json!({ "agent": { "coder": { "options": { "acp": "claude" } } } });
+    let entry = json!({ "agent": { "coder": { "temperature": 0.1 } } });
+    let deny = json!({ "permission": [rule("edit", "**", "deny")] });
+    assert_eq!(acp_of_coder(entry.clone(), bound.clone()), None);
+    assert_eq!(acp_of_coder(deny, bound.clone()), None);
+    assert_eq!(acp_of_coder(bound.clone(), entry), Some(json!("claude")));
+    assert_eq!(acp_of_coder(json!({}), bound), Some(json!("claude")));
 }

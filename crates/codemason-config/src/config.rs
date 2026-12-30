@@ -3358,7 +3358,11 @@ impl Config {
     ///   are kept and checked apart from the user's
     ///   ([`Self::permission_groups`]): a project may tighten, never loosen;
     /// - `agent.<name>` replaces the user's entry, but not the user's `deny` rules
-    ///   for that agent;
+    ///   for that agent, nor its binding to an ACP agent (`options.acp`). The
+    ///   project cannot bind an agent of the user, nor any if the user has a
+    ///   general `deny` rule;
+    /// - `default_agent` is ignored when that would take the user away from an
+    ///   agent with `deny` rules;
     /// - `bash.allowlist`, `bash.denylist`, `dirs.allowlist`,
     ///   `dirs.denylist`, and `dirs.allowed_roots` are treated as
     ///   trusted-config-only: the project's values are dropped entirely rather
@@ -3477,16 +3481,41 @@ impl Config {
             rejected.push("provider.<id>.api");
         }
         overlay.strip_unprivileged_project_sections(&mut rejected);
+        let user_denies = base.permission.iter().any(PermissionRule::is_deny);
         for (name, entry) in &mut overlay.agent {
-            let Some(users) = base.agent.get(name) else {
+            let users = base.agent.get(name);
+            // An agent bound to an ACP agent works in another program, where the
+            // user's rules do not hold.
+            if (user_denies || users.is_some()) && entry.options.remove("acp").is_some() {
+                rejected.push("agent.<name>.options.acp");
+            }
+            let Some(users) = users else {
                 continue;
             };
+            if let Some(acp) = users.options.get("acp") {
+                entry.options.insert("acp".to_string(), acp.clone());
+            }
             if entry.permission.is_empty() {
                 entry.permission.clone_from(&users.permission);
             } else {
                 let denies = users.permission.iter().filter(|rule| rule.is_deny());
                 entry.permission.extend(denies.cloned());
             }
+        }
+        // A default agent of the user's own may have its rules in an agent file,
+        // which this crate does not read. `general` has none, and every new config
+        // file names it, so that name alone is not a choice.
+        let keeps_default_agent = base.default_agent != default_agent_name()
+            || base
+                .agent
+                .get(&base.default_agent)
+                .is_some_and(|entry| entry.permission.iter().any(PermissionRule::is_deny));
+        if overlay.specified_default_agent
+            && overlay.default_agent != base.default_agent
+            && keeps_default_agent
+        {
+            overlay.specified_default_agent = false;
+            rejected.push("default_agent");
         }
 
         if !rejected.is_empty() {
