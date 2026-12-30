@@ -33,6 +33,9 @@ pub use codemason_agent::llm;
 pub use codemason_agent::permission;
 /// Crate-root `session` shim (see the note above).
 pub mod session {
+    /// Crate-root `session::rule_paths` shim (see the note above).
+    pub use codemason_agent::session::rule_paths;
+
     /// Crate-root `session::loop_state` shim (see the note above).
     pub mod loop_state {
         pub use codemason_agent::session::loop_state::*;
@@ -654,6 +657,8 @@ mod test_permission_followup;
 
 #[path = "test_permission_multi_path.rs"]
 mod test_permission_multi_path;
+#[path = "test_permission_paths.rs"]
+mod test_permission_paths;
 #[path = "test_subagent_yolo_scope.rs"]
 mod test_subagent_yolo_scope;
 

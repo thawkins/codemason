@@ -442,18 +442,16 @@ pub(crate) async fn dispatch_tool_with_permissions(
             "Permission denied for one or more sub-commands"
         ));
     }
-    // A multi-file edit is checked once per file it writes, like a `Bash`
-    // call per sub-command, so a rule or grant for one file never covers
-    // another; every other tool has exactly one resource.
+    // A call is checked once per file it touches, like a `Bash` call per
+    // sub-command, so a rule or grant for one file never covers another.
     for resource in
-        crate::session::permissions::extract_resources_from_input(&tool_input, tool.name())
+        crate::session::permissions::call_resources(perm_category, tool.name(), &tool_input)
     {
         permit_resource(
             &call,
             permission_checker,
             event_bus,
             session_id_for_perm,
-            perm_category,
             &resource,
             &tc.name,
             auto_approve,
@@ -486,8 +484,7 @@ async fn permit_resource(
     permission_checker: &Arc<parking_lot::RwLock<crate::permission::PermissionChecker>>,
     event_bus: &Arc<EventBus>,
     session_id_for_perm: &str,
-    perm_category: &str,
-    resource: &str,
+    resource: &crate::session::permissions::CallResource,
     tool_name: &str,
     auto_approve: Option<bool>,
     tool_ctx: &ToolContext,
@@ -498,11 +495,10 @@ async fn permit_resource(
 ) -> anyhow::Result<()> {
     let permission_action = crate::session::permissions::check_permission_for_call(
         call.clone(),
-        check_permission_with_prompt(
+        crate::session::permissions::check_resource_with_prompt(
             permission_checker,
             event_bus,
             session_id_for_perm,
-            perm_category,
             resource,
             tool_name,
             auto_approve,
@@ -524,7 +520,7 @@ async fn permit_resource(
             // safe-default intervention.
             if checkpoint_forced {
                 Err(anyhow::anyhow!(
-                    crate::session::permissions::checkpoint_reason(tool_name, resource)
+                    crate::session::permissions::checkpoint_reason(tool_name, &resource.text)
                 ))
             } else {
                 Err(anyhow::anyhow!("Permission denied by user or policy"))
