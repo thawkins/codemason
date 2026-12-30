@@ -19,6 +19,8 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **14:12** Pull request thawkins/codemason#421 is open (deny-rule fixes). The owner turned on
+  Auto-fix for it, the one of the Claude app. Merging still needs their word.
 - **14:11** The owner tried it: `ask` cannot write a file, `general` can. They skipped the
   rest (`/plan`, reject, then accept), which only its automatic test covers. The pull request
   is opened at their word; Auto-fix and merging need their own word.
