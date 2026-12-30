@@ -29,6 +29,11 @@ cp target/release/cdmn ~/.local/bin/
 cdmn --version    # or: cdmn -V
 ```
 
+On Linux, `cargo build --release -p codemason-desk` builds `cdmn-desk`, which `DESK` needs (see
+[Let a model look at a window](GUI-QUICKSTART.md#let-a-model-look-at-a-window)). It needs the packages
+`libpipewire-0.3-dev` and `libclang-dev` (Fedora: `pipewire-devel` and `clang-devel`). Copy it to
+the folder of `cdmn`.
+
 Incremental compilation is off for the whole workspace (`.cargo/config.toml`), because
 the `sccache` wrapper cannot cache its output, so expect full rebuilds;
 [`docs/BUILDSTATS.md`](docs/BUILDSTATS.md) records what they cost in time and disk space.
@@ -2683,6 +2688,9 @@ Images and diagrams in the transcript:
   same way, under the call. The model sees it too, if it has vision; one without
   is told that there was a picture. Only the newest five pictures of tools are
   sent with a request; for an older one the model can call the tool again.
+- On Linux a model can look at windows that you choose, with the tool `desk_look`. Turn `DESK`
+  on with `/desk on`; see
+  [Let a model look at a window](GUI-QUICKSTART.md#let-a-model-look-at-a-window).
 - An image a reply writes on its own line, `![alt](path)`, shows inline at
   reading width; a relative path is read from the session's folder. Web images
   (`https://...`) are not loaded and are named instead.

@@ -73,6 +73,12 @@ cd codemason
 cargo build --release   # the binary is target/release/cdmn
 ```
 
+On Linux a second program, `cdmn-desk`, lets a model look at windows that you choose. The app
+runs without it. To build it, install the PipeWire headers and clang
+(`libpipewire-0.3-dev libclang-dev` on Debian and Ubuntu, `pipewire-devel clang-devel` on
+Fedora), run `cargo build --release -p codemason-desk`, and keep it in the same folder as `cdmn`.
+The packages contain it.
+
 ## Quick start
 
 ```bash

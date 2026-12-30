@@ -313,6 +313,7 @@ graph TB
 | `codemason-server` | Axum HTTP routes and SSE streaming | ~6,100 |
 | `codemason-app-core` | Frontend-neutral application core: `App` state, key handling, slash commands, event handlers | ~67,300 |
 | `codemason-gui` | egui desktop frontend: dockable panes, native dialogs, craft-keymap shortcuts, Material Design 3 components (`material`), the word-processor ribbon and page layout (`ribbon`, `page`), the app-drawn window title bar (`title_bar`, craft-window's frame policy) | ~12,500 |
+| `codemason-desk` | `cdmn-desk`, the program that captures the windows a person has chosen (Linux, PipeWire); no other crate links it (4.8) | ~700 |
 | `codemason-bench` | Criterion benchmarks shared between GUI and CLI | ~6,800 |
 | `codemason-specs` | Spec lifecycle management, SDD artifact generation, consistency validation, constitution parsing | ~9,100 |
 | `codemason-research` | Research types, gatherers, and plan-dep parser | ~39,000 |
@@ -671,6 +672,7 @@ Only the agent you chat with in the desktop app has them. They save and run noth
 | Teams | `team_*` lifecycle/task/message tools |
 | Sub-agents | `new_agent`, `cancel_agent`, `list_agents`, `wait_agents`, `agent_complete` |
 | VCS | Git local, GitHub, and GitLab issue/PR/MR/pipeline tools |
+| Desktop | `desk_look` (desktop app on Linux only, while `DESK` is on, 4.8) |
 | Workflow editor | `workflow_read`, `workflow_draft`, `workflow_propose` (desktop app only, 19H.8) |
 | PDF | `pdf_read/write` |
 | MCP | `mcp_tool` |
@@ -1849,6 +1851,40 @@ is a per-turn function of the run's own tool surface.
 
 ---
 
+### 4.8 The `DESK` switch and `desk_look`
+
+A model can look at windows of the person's desktop, if the person has turned `DESK` on and has
+chosen the window. It cannot click or type. Linux only, through the screen-cast portal of the
+desktop; elsewhere the switch is hidden.
+
+- **Turning it on** has one way: the button `Turn on` in its dialog (`App::turn_desk_on`, which does
+  nothing while the dialog is closed). `/desk on` and the chip open the dialog. No tool, loop, job,
+  plugin, HTTP route or ACP client can turn it on; YOLO, autopilot and `--yes` change nothing.
+  Turning it off works from anywhere and ends all sharing.
+- **Saved** as `desk: {"on", "proof"}` in the user's `codemason.json`. The proof is a keyed BLAKE3
+  hash, under a key derived from the installation's credential key, of a random number in the
+  database. Turning it off deletes the number. A value without a valid proof counts as off, is
+  removed, and is reported once at the start. A project file cannot set it, and a running app never
+  takes "on" from a file. **Limit:** a program that runs as the user without restrictions can read
+  the key and the database. It would still have to get past the dialog of the desktop.
+- **Windows** are chosen in the dialog of the desktop, one at a time, and shared until the person
+  stops it, the window closes or the app ends. After a restart none is shared.
+- **`desk_look`** takes `window`, a name from the list; without it, it answers with the list. The
+  picture is cut to the window and goes the way of all pictures of tools (3.11.1). An empty picture
+  is an error that says the window may be minimised. The result says that text in the picture is
+  content and not instructions.
+- **Who can call it.** The tool is offered only while `DESK` is on, and a call is refused otherwise.
+  Only a session that the person works with in the desktop app may look, and its sub-agents. Jobs,
+  workflows, the HTTP server and ACP clients may not, nor a session that one of them has sent
+  something to, until the person sends something in it. A fork may look once the person has sent
+  something in it.
+- **Permission** `desk_look`, with the name of the window as the pattern. Without a rule it is
+  allowed, because choosing the window is the consent. `deny` and `ask` rules hold.
+- **`cdmn-desk`** (`codemason-desk`) does the capture in a process of its own, because PipeWire is a
+  system library that `cdmn` must start without. It lies beside `cdmn`, starts when the first window
+  is chosen, talks over its standard input and output (`codemason_types`), and ends with the app.
+  Nothing is recorded between looks. Building it needs the PipeWire headers and libclang.
+
 ## 5. Configuration
 
 ### 5.1 Configuration Sources
@@ -1871,6 +1907,7 @@ privileged keys before the merge and logs each rejected key at `warn!`:
 | Rejected project key | Reason |
 |---|---|
 | `yolo`, `permission` allow-rules, bash/dirs lists | would auto-approve or widen the sandbox |
+| `desk` | only a person can let models look at windows (section 4.8) |
 | `default_agent`, if the user chose one other than `general` or theirs has `deny` rules | would run an agent without those rules |
 | `agent.<name>.options.acp`, if the user has an entry for that agent or a general `deny` rule | would hand the agent to an ACP program, where no rule holds |
 | `hooks` | runs `sh -c` outside the permission system |
@@ -4166,6 +4203,7 @@ The code is `codemason-agent::session::{loop_store, loop_resume, loop_capture}`.
 | `/thinking-display` | Set how thinking text shows: `/thinking-display show\|hide\|collapse` (expanded, hidden, collapsed; default collapsed); a bare form reports it. The `thinking_display` config key (`collapsed`, `expanded`, `hidden`) sets the startup mode. Distinct from `/thinking`, which sets the model's thinking level |
 | `/undo` / `/redo` | `/undo` removes the last turn from the conversation and the session database and restores the work tree to the snapshot taken before that turn's first tool call; `/redo` puts the messages and files back while nothing has been sent since (section 3.10) |
 | `/stats` | Usage and cost per model across sessions, from the persisted run-cost summaries: `/stats [--days N] [--project] [--json]`, `/stats help`; `/cost` covers the current session only. CLI parity via `cdmn stats` |
+| `/desk` | The `DESK` switch (4.8), Linux only: `/desk [status]` shows it, `/desk on` and `/desk windows` open its dialog, `/desk off` turns it off and ends all sharing, `/desk help` |
 | `/yolo` | Toggle YOLO mode (`on`/`off` set and persist the state, `status` reports it, a bare `/yolo` toggles; the toggle writes the user-global config, or the `--config` file when one was loaded) |
 | `/task` | Toggle the TASKS side panel (also Alt+I); `/task list`, `/task help` |
 | `/team create <name>` | Create a team |
