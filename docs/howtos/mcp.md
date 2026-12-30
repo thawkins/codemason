@@ -428,7 +428,8 @@ it under the call. The text of the result says `[picture: image/png, 800x600]` i
 - **It goes to the provider of your model**, like an image that you attach. A server that takes
   screenshots can show what is on your screen, so deny its tools if that must not leave the
   computer (see [permissions.md](permissions.md)).
-- A model without vision gets a text instead. Choose one with vision with `/model`.
+- A model without vision gets a text instead. Choose one with vision with `/model`. If the app is
+  wrong about a model, set `vision` in `provider.<id>.models.<model>.capabilities` of your config.
 - At most five pictures of one result are used, and the newest five of all tools are sent with a
   request. Large ones are made smaller. A resource or an audio part stays text.
 

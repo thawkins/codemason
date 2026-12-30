@@ -1378,15 +1378,18 @@ pictures. The tool's metadata, and so the recorded output of the call, names the
 - **Request** (`session::history`). The pictures follow all results of the step in the same
   message, each behind a text that names its tool and call; the guidance of hooks comes last. Only
   the newest 5 are sent; an older one is a text that says so. Attached images are not counted.
-- **Model.** Decided for each request: a model whose entry says that it has no vision gets a text
-  in place of the picture, one that is not known gets the picture. The router sends the
+- **Model.** Decided for each request. `provider.<id>.models.<model>.capabilities.vision` in the
+  config comes first. Else a model that is known to have no vision gets a text in place of the
+  picture (`ModelInfo::is_known_blind`: only providers that report vision are believed when they
+  say no), and every other model gets the picture. If the provider refuses the request, it is
+  repeated once without the pictures of tools, with a notice. The router sends the
   continuation to a model that sees, if it has one. A local Ollama is asked for the vision of each
   model (`/api/show`).
 - **Compaction** counts a picture as `IMAGE_TOKEN_ESTIMATE`. After one, the pictures of the
   shortened part are gone, and those of the current turn too; their result says so.
 - **Transcript.** A picture stands under its call, drawn like an attached one.
 - **Lifetime.** A sweep at the start of the app and after a deletion of sessions or a project
-  removes the files that no message names and that are over an hour old
+  removes the files that no message names and that are over a day old
   (`clipboard::sweep_tool_images`). It removes nothing if a message cannot be read.
 
 ## 4. Security & Permissions

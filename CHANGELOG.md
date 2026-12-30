@@ -20,7 +20,8 @@
   JPEG, GIF or WebP file. Before, the model got cut text from an MCP tool and an error from
   `read`. A model without vision is told that there was a picture. The picture goes to the
   provider of your model, like an attached one.
-- A local Ollama is asked which of its models see pictures. Before, all counted as blind.
+- A local Ollama is asked which of its models see pictures. Before, all counted as blind. Claude
+  and Bedrock models that are found at the provider also show their vision rightly now.
 - A how-to for loops, `docs/howtos/loops.md`: how to use and configure `/loop`, with three
   examples to run and a picture of each step.
 

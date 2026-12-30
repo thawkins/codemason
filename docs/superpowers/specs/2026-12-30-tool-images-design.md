@@ -37,7 +37,7 @@ picture. The owner chose scope B: MCP tools, and `read`.
    the project. (Not the older data folder: with a second profile, the sweep of one would remove
    the pictures of the other.) The database keeps the path only. *Changed:* one folder for all sessions, because
    a copied session (Fork) uses the same pictures. A sweep at the start of the app and after a
-   deletion removes the files that no message names and that are older than an hour.
+   deletion removes the files that no message names and that are older than a day.
    `read` stores a copy, so that a later change of the file does not change the conversation.
 3. **MCP:** a result without an image gives the same text as today. In one with an image, each
    `data` is replaced by a short note, and the rest stays.

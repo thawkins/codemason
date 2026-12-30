@@ -20,6 +20,11 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **17:00** The fresh review found one critical and four important points; all are fixed, each
+  with a test. The critical one: most Claude and OpenAI models counted as blind, because their
+  lists say "no vision" where they do not know. Now only providers that report it are believed,
+  and a refused picture is left out and the request repeated. Three minor points are deferred.
+  Still to do: the complete check, then the owner's trial.
 - **16:43** The owner approved the build plan of images in tool results with its three changes. It
   is built in this session, without subagents, with one fresh reviewer at the end. All six tasks
   are committed on `claude/tool-images`. Found on the way: the store of the pictures had to move
