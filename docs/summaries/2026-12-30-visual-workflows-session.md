@@ -13,14 +13,15 @@ this page**, because work went on after it was written (see "Check the state fir
   pushed as a backup and has no pull request.
 - The newest `main` (`ac8185af`) is merged into the branch.
 - The full test run and all last checks passed.
-- **Next steps:** the owner tries it, and a pull request only when the owner
-  says so.
+- The owner tried it in a window: "it looks fine".
+- **Next step:** a pull request, only when the owner says so.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **09:21** The owner finished the trial: "it looks fine". Next is their word on the pull request.
 - **09:20** The owner tries it in a window, with the trial database. Seen in its records: an
   approval from the notice ends the run, **Run now** works, a job with a workflow made in the
   form waits for its approval, and an approval outlives a restart. The owner's word on the
@@ -228,11 +229,10 @@ real model, and a loop beside a workflow job. Nobody has looked at pictures of t
 
 ## What to do next, in order
 
-1. **The owner tries it** in a real window, with a workflow that has an approval step and a job
-   that runs it. A real model is used only if the owner says so.
-2. **Tell the owner** all rulings and all `minor (deferred)` lines of the ledger, and ask the
-   questions below. Then a pull request, only when the owner asks. Offer Auto-fix afterwards;
-   approval for Auto-fix or merging counts for one pull request only.
+1. **Pull request**, only when the owner asks. Its text lists "Decisions made for the owner"
+   and "Small points left for later" below. Offer Auto-fix afterwards; approval for Auto-fix or
+   merging counts for one pull request only.
+2. Then the deny-rule fixes: see "After triggers".
 
 ### Known limits
 
@@ -248,6 +248,50 @@ real model, and a loop beside a workflow job. Nobody has looked at pictures of t
   process, not of the job's folder.
 
 The ledger has the other small points, with the final review's choice of what can wait.
+
+### Decisions made for the owner
+
+Each can be changed; behind it is what that costs. The ledger has the reasons.
+
+- **R1** Two storage functions keep their form, and also count runs that wait (small change).
+- **R2, R5, R13, R14, R16, R17** Order and size of the work: which fix came in which step, and
+  `main` merged before the final review (nothing left to change).
+- **R3** Six clippy warnings in other files were fixed in a commit of their own (none).
+- **R4** An interrupted run that can still be resumed stays in the history beyond its limit
+  (one more line for each crash).
+- **R6** An agent step that reads outside its folder without a rule asks, gets no answer and
+  times out, as in jobs with an agent (one more setting).
+- **R7** A job is offered only MCP servers that its own config defines in the same way. So
+  servers of plugins and connectors are missing (loosen one filter).
+- **R8** The approval text is not in the new event, messages and logs. The older event
+  `WorkflowRunUpdated` still has it (blank one field).
+- **R9** The form reads workflow files in the background; the slash command waits for them (none).
+- **R10** The window wakes every 10 s while a notice is shown (one number).
+- **R11** The YOLO and `--yes` texts do not say which rules still hold (one sentence).
+- **R12** The form does not notice a changed agent prompt (compare the whole file).
+- **R15** The deny-rule gaps get a pull request of their own (change the order).
+
+### Small points left for later
+
+- **Jobs:** `cdmn workflow resume` does not warn about a newer run in the same folder; messages of
+  one run can change order when a target is slow; no index on `scheduled_runs.workflow_run_id`
+  and `workflow_steps(status)`.
+- **Form and notice:** warnings of a workflow are not shown in the form; the hint says "Enter
+  create" while a radio button or `Back` has the keyboard; little room at 900x300; a very long
+  path is cut in the notice; the dialog reads config files of agent and workflow jobs on the
+  frame, at most every 30 s for each folder.
+- **Agents in jobs:** forked skills and recorded teammate types, and some reads below a job's
+  run, use the config of the process, not of the job; the tool registry is built again for each
+  turn (time only); `skill/invoke.rs` names unknown tools from the unfiltered list.
+- **Teams:** pause, resume, `/team close` and forcecleanup find a manager by its name only; a
+  replaced manager's watchdog in another process can mark a new member as failed; a member with
+  an old handle may not start after its team was made again.
+- **Tests that are missing:** a loop beside a workflow job; compaction, resumed agents, ACP,
+  remote backend and analyzer in a job; MCP servers for teammates; a webhook run of a job that
+  was changed to an agent while its workflow run is live; four tests of Task 5 were not shown
+  to fail. The test for the team lead does not run on Windows.
+- **Names and words:** `RunView::own_folder`; `unreadable_choice` splits a message at ": "; the
+  doc of `TeamManager::new`; the helper `agent_and_prompt` is copied in several test files.
 
 ### Needs the owner's word
 
