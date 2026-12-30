@@ -15,6 +15,13 @@
   job in the config are told as well. The approval waits until you answer it, also after a
   restart.
 - `cdmn scheduled run` exits with 3 when the workflow of the job waits for an approval.
+- **Models see the pictures of tools.** An MCP tool that returns an image, such as a
+  screenshot, now shows it to the model and to you, under the call. So does `read` on a PNG,
+  JPEG, GIF or WebP file. Before, the model got cut text from an MCP tool and an error from
+  `read`. A model without vision is told that there was a picture. The picture goes to the
+  provider of your model, like an attached one.
+- A local Ollama is asked which of its models see pictures. Before, all counted as blind. Claude
+  and Bedrock models that are found at the provider also show their vision rightly now.
 - A how-to for loops, `docs/howtos/loops.md`: how to use and configure `/loop`, with three
   examples to run and a picture of each step.
 
@@ -45,6 +52,8 @@
   general `allow` rule covered it.
 - **Security:** the read-only built-in agents could change files and run commands, without a
   question under YOLO or `--yes`, or as a sub-agent.
+- Text and pictures that stand beside tool results in a request, such as the guidance of a
+  hook, are no longer dropped for OpenAI-compatible providers and Ollama.
 - **Bash:** a command with `cd` or `pushd` to a one-part absolute path, such as `cd /tmp`, no
   longer hangs its agent for ever. The check for leaving the working directory looped before the
   command started, so neither the timeout nor a cancel could end it. Such a command is now

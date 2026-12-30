@@ -160,6 +160,9 @@ mod test_patch_tool;
 #[path = "test_path_traversal.rs"]
 mod test_path_traversal;
 
+#[path = "test_read_image.rs"]
+mod test_read_image;
+
 #[path = "test_read_output_cap.rs"]
 mod test_read_output_cap;
 
@@ -176,6 +179,9 @@ mod test_schema_validation;
 
 #[path = "test_think.rs"]
 mod test_think;
+
+#[path = "test_tool_image.rs"]
+mod test_tool_image;
 
 #[path = "test_truncate.rs"]
 mod test_truncate;

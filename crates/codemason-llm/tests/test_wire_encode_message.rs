@@ -1697,3 +1697,84 @@ fn test_the_conversation_encoder_replays_the_signed_block() {
     );
     assert_eq!(assistant["content"][2]["type"], "tool_use");
 }
+
+// ---------------------------------------------------------------------------
+// Text and pictures beside tool results
+// ---------------------------------------------------------------------------
+
+/// Two results, then a line about a picture and the picture.
+fn results_with_a_picture() -> Vec<ChatMessage> {
+    vec![
+        message(
+            "assistant",
+            vec![tool_use("call_1", "Read"), tool_use("call_2", "shot")],
+        ),
+        message(
+            "user",
+            vec![
+                tool_result("call_1", "alpha"),
+                tool_result("call_2", "beta"),
+                ContentPart::Text {
+                    text: "from shot".to_string(),
+                },
+                ContentPart::ImageUrl {
+                    url: "data:image/png;base64,PIXELS".to_string(),
+                },
+            ],
+        ),
+    ]
+}
+
+#[test]
+fn results_come_first_then_the_pictures() {
+    for profile in [
+        OPENAI_CHAT,
+        OLLAMA_NATIVE,
+        ANTHROPIC_MESSAGES,
+        BEDROCK_CONVERSE,
+        GEMINI,
+        OPENAI_RESPONSES,
+    ] {
+        let history = results_with_a_picture();
+        let encoded = encode_messages(profile, &history, &MessageContext::default()).unwrap();
+        let wire = serde_json::to_string(&encoded).unwrap();
+        let at = |what: &str| {
+            wire.find(what)
+                .unwrap_or_else(|| panic!("{what} is missing: {wire}"))
+        };
+        assert!(at("alpha") < at("beta"), "{wire}");
+        assert!(at("beta") < at("from shot"), "{wire}");
+        assert!(at("beta") < at("PIXELS"), "{wire}");
+    }
+}
+
+#[test]
+fn a_picture_is_a_user_entry_behind_the_tool_entries() {
+    for profile in [OPENAI_CHAT, OLLAMA_NATIVE] {
+        let history = results_with_a_picture();
+        let encoded = encode_messages(profile, &history, &MessageContext::default()).unwrap();
+        let roles: Vec<_> = encoded.iter().map(|entry| entry["role"].clone()).collect();
+        assert_eq!(roles, ["assistant", "tool", "tool", "user"]);
+    }
+}
+
+#[test]
+fn a_text_beside_results_is_not_lost() {
+    // The guidance that a hook adds to a result.
+    let guided = message(
+        "user",
+        vec![
+            tool_result("call_1", "alpha"),
+            ContentPart::Text {
+                text: "take care".to_string(),
+            },
+        ],
+    );
+    for profile in [OPENAI_CHAT, OLLAMA_NATIVE] {
+        let encoded = encode_message(profile, &guided, &MessageContext::default());
+        assert_eq!(encoded.len(), 2, "{encoded:?}");
+        assert_eq!(encoded[0]["role"], "tool");
+        assert_eq!(encoded[1]["role"], "user");
+        assert_eq!(encoded[1]["content"], "take care");
+    }
+}

@@ -5979,7 +5979,8 @@ impl Storage {
         Ok(())
     }
 
-    /// The image-attachment file paths every stored message still refers to.
+    /// The files of all pictures that a stored message still refers to: attached
+    /// ones, and those that a tool gave (`images` in the output of its call).
     ///
     /// Pasted images live in a scratch directory
     /// (`<cwd>/target/temp/codemason_paste_*.png`) that is pruned by age, but a
@@ -5994,17 +5995,40 @@ impl Storage {
     /// parsed - a scan that silently skipped those rows would let the pruner
     /// delete an image the row it could not read still needs.
     pub fn referenced_attachment_paths(&self) -> Result<Vec<PathBuf>> {
-        let conn = lock_conn_read!(self)?;
-        let mut stmt = conn.prepare_cached("SELECT parts FROM messages")?;
-        let rows = stmt
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        // In parts, each parsed after the lock is given back: this reads the whole
+        // table, and the window reads through the same connection meanwhile.
+        const ROWS_AT_ONCE: usize = 200;
         let mut paths = Vec::new();
-        for parts_json in rows {
-            let parts: Vec<MessagePart> = serde_json::from_str(&parts_json)?;
-            for part in parts {
-                if let MessagePart::Image(image) = part {
-                    paths.push(image.path);
+        let mut last_row = 0i64;
+        loop {
+            let rows = {
+                let conn = lock_conn_read!(self)?;
+                let mut stmt = conn.prepare_cached(
+                    "SELECT rowid, parts FROM messages WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
+                )?;
+                stmt.query_map(params![last_row, ROWS_AT_ONCE as i64], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?
+            };
+            let Some((row, _)) = rows.last() else {
+                break;
+            };
+            last_row = *row;
+            for (_, parts_json) in rows {
+                let parts: Vec<MessagePart> = serde_json::from_str(&parts_json)?;
+                for part in parts {
+                    match part {
+                        MessagePart::Image(image) => paths.push(image.path),
+                        MessagePart::ToolCall { state, .. } => {
+                            let images = state.output.as_ref().and_then(|it| it.get("images"));
+                            let images = images.and_then(serde_json::Value::as_array);
+                            paths.extend(images.into_iter().flatten().filter_map(|image| {
+                                image.get("path")?.as_str().map(PathBuf::from)
+                            }));
+                        }
+                        MessagePart::Text { .. } | MessagePart::Reasoning { .. } => {}
+                    }
                 }
             }
         }

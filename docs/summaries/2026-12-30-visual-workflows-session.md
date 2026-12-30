@@ -10,15 +10,52 @@ this page**, because work went on after it was written (see "Check the state fir
   [VISUALWORKFLOW.md](../plans/VISUALWORKFLOW.md). Phases 1 to 3 are merged into `main`.
 - **Phase 4a, triggers, is merged** (pull request 420, `dda6c271`): jobs (schedule, webhook, by
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
-- **The deny-rule fixes are built** on the branch `claude/deny-rules` (from `main` at
-  `dda6c271`), all five tasks and the fixes of the final review. The pull request is opened from that branch.
-- **Next step:** the checks of that pull request; Auto-fix and merging only on the owner's word.
+- **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
+- **Images in tool results are built** on `claude/tool-images`, not merged. **Next step:** merge
+  its pull request when GitHub's checks pass, then finish the path rules. A small pull request
+  for the forms of a path was proposed and is still open.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **18:36** `main` is merged into `claude/tool-images`; the complete check is green again (23,411
+  of 23,411). The owner asked to open the pull request, with Auto-fix, and to merge it when its
+  checks pass. They also approved the design of the **path rules** (`./secrets/x` gets past
+  `deny secrets/**`): branch `claude/path-rules`, worktree `.claude/worktrees/path-rules`, not
+  pushed yet. The code is written, its tests are running.
+- **17:59** The owner tried `read` on a picture with a model that sees: "it looks ok", and the
+  model described the picture in detail. They did not say whether they tried a model without
+  vision, which automatic tests cover. The pull request waits for their word.
+- **17:40** The complete check of images in tool results is green: 23,406 of 23,406 tests, doc
+  tests, clippy, dead-code lint, rustdoc, format, guards. (Clippy asked for small style changes
+  after the full test run; the 118 tests of that area ran again.) **It waits for the owner's
+  trial:** `read` on a picture with a model that sees and with one that does not. Then a pull
+  request at their word.
+- **17:00** The fresh review found one critical and four important points; all are fixed, each
+  with a test. The critical one: most Claude and OpenAI models counted as blind, because their
+  lists say "no vision" where they do not know. Now only providers that report it are believed,
+  and a refused picture is left out and the request repeated. Three minor points are deferred.
+  Still to do: the complete check, then the owner's trial.
+- **16:43** The owner approved the build plan of images in tool results with its three changes. It
+  is built in this session, without subagents, with one fresh reviewer at the end. All six tasks
+  are committed on `claude/tool-images`. Found on the way: the store of the pictures had to move
+  beside the database, or a second profile could delete the pictures of the first. Still to do:
+  the complete check, the final review, the owner's trial, then a pull request at their word.
+- **15:55** The owner approved the design of images in tool results. The build plan is
+  written, six tasks: `docs/superpowers/plans/2026-12-30-tool-images.md`. It changes three points
+  of the design. It waits for the owner's approval and choice of the way to build.
+- **15:51** The owner chose scope B: MCP tools and `read`. The design is written:
+  `docs/superpowers/specs/2026-12-30-tool-images-design.md`. It waits for the owner's approval.
+- **15:22** The owner chose images in tool results. Work is on the local branch
+  `claude/tool-images` (from `main` at `4ddc6709`). The code is read, no code is changed. The
+  owner is asked for the scope: A, images of MCP tools only, or B, also `read` of an image file.
+- **15:20** The main checkout is at `4ddc6709`. The owner has not chosen what comes next; the
+  forms of a path were proposed, before the images in tool results.
+- **15:14** Pull request 421 merged into `main` (`4ddc6709`), at the owner's word.
+- **14:12** Pull request thawkins/codemason#421 is open (deny-rule fixes). The owner turned on
+  Auto-fix for it, the one of the Claude app. Merging still needs their word.
 - **14:11** The owner tried it: `ask` cannot write a file, `general` can. They skipped the
   rest (`/plan`, reject, then accept), which only its automatic test covers. The pull request
   is opened at their word; Auto-fix and merging need their own word.
@@ -271,8 +308,8 @@ real model, and a loop beside a workflow job. Nobody has looked at pictures of t
 
 ## What to do next, in order
 
-1. **Deny-rule fixes:** the pull request from `claude/deny-rules`, until it is merged on the
-   owner's word.
+1. **Images in tool results:** the owner's choice of scope, then the design. See "After
+   triggers".
 
 ### Known limits
 
@@ -342,7 +379,7 @@ Each can be changed; behind it is what that costs. The ledger has the reasons.
 
 ## After triggers, in the order the owner decided on 2026-12-30
 
-1. **Deny-rule fixes**, a pull request of its own: built, see the design
+1. **Deny-rule fixes**: merged (pull request 421), see the design
    `docs/superpowers/specs/2026-12-30-deny-rules-design.md`. Known and not part of it:
    - **Forms of a path**, to propose as the next pull request: a pattern is compared with the
      path as the model writes it. `./secrets/x` gets past `secrets/**`, and `docs/../src/x`

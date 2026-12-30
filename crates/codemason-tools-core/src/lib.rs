@@ -35,6 +35,7 @@ pub mod patch;
 pub mod read;
 pub mod rm;
 pub mod schema;
+pub mod tool_image;
 pub mod truncate;
 pub mod write;
 

@@ -102,6 +102,22 @@ pub struct ModelInfo {
 }
 
 impl ModelInfo {
+    /// Whether the model is known to take no pictures.
+    ///
+    /// Only the "no" of a provider that reports it counts. The lists of the others
+    /// say no where they do not know, and so do those of Anthropic and Bedrock that
+    /// were stored before their answer was read rightly.
+    #[must_use]
+    pub fn is_known_blind(&self) -> bool {
+        let reports_it = matches!(
+            self.provider_id.as_str(),
+            "copilot" | "huggingface" | "ollama" | "ollama_cloud" | "openai_account" | "openrouter"
+        );
+        reports_it && !self.capabilities.vision
+    }
+}
+
+impl ModelInfo {
     /// A static catalog entry with no request multiplier and no thinking
     /// config override.
     ///

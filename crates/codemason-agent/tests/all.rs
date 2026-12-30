@@ -1066,6 +1066,8 @@ mod test_kubernetes_backend;
 mod test_kubernetes_live;
 #[path = "test_kubernetes_manifest.rs"]
 mod test_kubernetes_manifest;
+#[path = "test_mcp_tool_images.rs"]
+mod test_mcp_tool_images;
 #[path = "test_sandbox_cleanup.rs"]
 mod test_sandbox_cleanup;
 #[path = "test_sandbox_cleanup_limits.rs"]
@@ -1078,3 +1080,5 @@ mod test_sandbox_lease;
 mod test_sandbox_prompt;
 #[path = "test_sandbox_timeout.rs"]
 mod test_sandbox_timeout;
+#[path = "test_tool_images.rs"]
+mod test_tool_images;

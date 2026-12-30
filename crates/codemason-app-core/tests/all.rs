@@ -794,6 +794,8 @@ mod test_thinking_selector;
 mod test_tool_display;
 #[path = "test_tool_event_state.rs"]
 mod test_tool_event_state;
+#[path = "test_tool_image_sweep.rs"]
+mod test_tool_image_sweep;
 #[path = "test_tool_list.rs"]
 mod test_tool_list;
 

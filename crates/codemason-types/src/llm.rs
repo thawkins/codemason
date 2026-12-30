@@ -167,6 +167,50 @@ pub struct ChatMessage {
     pub content: ChatContent,
 }
 
+impl ChatMessage {
+    /// Whether the message has the result of a tool call. Such a message is no
+    /// prompt of the user, whatever else stands beside the results.
+    #[must_use]
+    pub fn has_tool_result(&self) -> bool {
+        let ChatContent::Parts(parts) = &self.content else {
+            return false;
+        };
+        parts
+            .iter()
+            .any(|part| matches!(part, ContentPart::ToolResult { .. }))
+    }
+}
+
+/// `messages` for a model that takes no pictures: a text stands in place of each
+/// picture beside a tool result. A picture that the user attached stays, so that
+/// the provider can say what is wrong with it.
+///
+/// # Returns
+///
+/// `None` when no tool result has a picture.
+#[must_use]
+pub fn without_tool_images(messages: &[ChatMessage]) -> Option<Vec<ChatMessage>> {
+    let is_image = |part: &ContentPart| matches!(part, ContentPart::ImageUrl { .. });
+    let has_image = |message: &ChatMessage| {
+        matches!(&message.content, ChatContent::Parts(parts) if parts.iter().any(is_image))
+            && message.has_tool_result()
+    };
+    if !messages.iter().any(has_image) {
+        return None;
+    }
+    let mut messages = messages.to_vec();
+    for message in messages.iter_mut().filter(|message| has_image(message)) {
+        if let ChatContent::Parts(parts) = &mut message.content {
+            for part in parts.iter_mut().filter(|part| is_image(part)) {
+                *part = ContentPart::Text {
+                    text: "[picture not sent: this model takes no pictures]".to_string(),
+                };
+            }
+        }
+    }
+    Some(messages)
+}
+
 /// The content payload of a [`ChatMessage`].
 ///
 /// Can be either a plain text string or a sequence of structured

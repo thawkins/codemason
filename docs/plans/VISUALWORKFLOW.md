@@ -92,7 +92,8 @@ also weaker than CodeMason's permission rules, which should stay in charge.
 3. **MCP images reach the model as text.** `McpToolWrapper` serialises the whole
    result to a JSON string (`tool/mcp_tool.rs:147`). DeskDive's `desktop_observe`
    returns a base64 JPEG, so the model would get encoded text, not a picture.
-   This must be fixed before desktop steps are useful. *Still true on 2026-12-22.*
+   This must be fixed before desktop steps are useful. *Fixed on 2026-12-30:* the model and the
+   transcript get the picture (SPEC.md section 3.11.1).
 
 ## 4. Options
 
@@ -270,8 +271,8 @@ and treat its published performance figures as unverified.
 | 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built and merged 2026-12-22 |
 | 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Built and merged 2026-12-23; look in a real window still to be done |
 | 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Merged: editor, dry run, and drafting by an agent (2026-12-29) |
-| 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Triggers (4a) built 2026-12-30, not merged; the rest not started |
-| 5. Desktop | Images in tool results, a tool to look at windows with the `DESK` switch, DeskDive step | A workflow checks a real application window and stops cleanly | Not started |
+| 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Triggers (4a) merged 2026-12-30; the rest not started |
+| 5. Desktop | Images in tool results, a tool to look at windows with the `DESK` switch, DeskDive step | A workflow checks a real application window and stops cleanly | Images in tool results built 2026-12-30, not merged; the rest not started |
 | 6. Richer steps | The major functions of Copilot Studio flows that CodeMason lacks (6.7) | Each function is usable in the editor, in a run and in a job, by mouse and by keyboard | Not started |
 
 Phase 1 comes before the canvas because the canvas is only as useful as what it

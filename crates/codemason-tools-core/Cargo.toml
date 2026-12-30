@@ -46,6 +46,11 @@ same-file = "1.0"
 # Shell utilities
 which = { workspace = true }
 
+# Pictures in tool results: checked, made smaller and named by their content
+image = { workspace = true, features = ["jpeg", "gif", "webp"] }
+sha2 = { workspace = true }
+hex = { workspace = true }
+
 # Utilities
 chrono = { workspace = true }
 dirs = { workspace = true }

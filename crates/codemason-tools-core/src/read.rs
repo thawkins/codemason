@@ -10,6 +10,8 @@
 //! File content is cached in a process-wide LRU cache (keyed on path + mtime)
 //! to avoid redundant disk reads when the same file is accessed multiple times
 //! within a session.
+//!
+//! A PNG, JPEG, GIF or WebP file is given as a picture, through [`tool_image`].
 
 use anyhow::{Context, Result};
 use lru::LruCache;
@@ -18,9 +20,11 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
+use tokio::io::AsyncReadExt;
 
 use super::{Tool, ToolContext, ToolOutput};
 use crate::path_util::resolve_path;
+use crate::tool_image;
 
 /// Maximum number of cached file entries (each entry is an `Arc<String>`).
 const CACHE_MAX_ENTRIES: usize = 256;
@@ -118,6 +122,49 @@ async fn cached_read(path: &Path) -> Result<(Arc<String>, SystemTime)> {
     Ok((arc, mtime))
 }
 
+/// Whether the file at `path` begins as a PNG, JPEG, GIF or WebP does. Its name
+/// says nothing. A file that cannot be read is left to the reader of texts, which
+/// says why.
+async fn starts_like_a_picture(path: &Path) -> bool {
+    let mut start = Vec::with_capacity(16);
+    match tokio::fs::File::open(path).await {
+        Ok(file) => {
+            file.take(16).read_to_end(&mut start).await.is_ok()
+                && tool_image::image_format(&start).is_some()
+        }
+        Err(_) => false,
+    }
+}
+
+/// The result for a picture: a copy of it in the store, and a line about it.
+///
+/// The copy stays as it is when the file changes later, as the text of a read
+/// file does.
+async fn read_picture(name: &str, path: PathBuf, ctx: &ToolContext) -> Result<ToolOutput> {
+    let context = || format!("Cannot read the picture '{name}'");
+    let file = tokio::fs::metadata(&path).await.with_context(context)?;
+    if file.len() > tool_image::MAX_INPUT_BYTES as u64 {
+        anyhow::bail!(
+            "Cannot read the picture '{name}': it is too large, {} bytes",
+            file.len()
+        );
+    }
+    if let Ok(mtime) = file.modified() {
+        record_read_timestamp(&path, mtime, ctx);
+    }
+    let image = tokio::task::spawn_blocking(move || {
+        let bytes = std::fs::read(&path)?;
+        tool_image::store_image(&bytes)
+    })
+    .await?
+    .with_context(context)?;
+    let content = format!("Image {name}: {}", tool_image::note(&image));
+    Ok(ToolOutput {
+        metadata: Some(json!({ "content": content, "images": [image] })),
+        content,
+    })
+}
+
 /// Lines threshold above which we return a summary instead of the full file.
 const LARGE_FILE_THRESHOLD: usize = 100;
 
@@ -159,7 +206,8 @@ impl Tool for ReadTool {
          parameters: `start_line` (1-based absolute line number) + `num_lines` \
          (count of lines to read). If both `end_line` and `num_lines` are \
          provided, `end_line` takes precedence. Use `start_line`/`num_lines` \
-         rather than `end_line` to avoid the common off-by-one mistake. This is \
+         rather than `end_line` to avoid the common off-by-one mistake. A PNG, \
+         JPEG, GIF or WebP file is shown to you as a picture. This is \
          the only way to view a file's contents: do not use `cat`, `head`, \
          `tail`, `sed -n` or `awk` in a shell command instead."
     }
@@ -231,6 +279,10 @@ impl Tool for ReadTool {
                 "'{}' is a directory, not a file. Use the 'list' tool to view directory contents.",
                 path.display()
             );
+        }
+
+        if starts_like_a_picture(&path).await {
+            return read_picture(path_str, path, ctx).await;
         }
 
         let (content, mtime) = cached_read(&path).await?;

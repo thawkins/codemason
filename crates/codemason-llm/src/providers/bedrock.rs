@@ -1188,7 +1188,10 @@ pub async fn discover_bedrock_models(
                                 || m.response_streaming_supported.unwrap_or(false)
                         })
                         .map(|m| {
-                            let supports_vision = m.input_modalities.contains(&"Image".to_string());
+                            let supports_vision = m
+                                .input_modalities
+                                .iter()
+                                .any(|modality| modality.eq_ignore_ascii_case("image"));
                             let is_anthropic = m.model_id.starts_with("anthropic.claude");
 
                             ModelInfo {

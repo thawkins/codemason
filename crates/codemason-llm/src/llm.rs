@@ -22,7 +22,7 @@ use std::pin::Pin;
 // here.
 pub use codemason_types::llm::{
     ChatContent, ChatMessage, ChatRequest, ContentPart, LlmFinishReason, StreamEvent,
-    ToolDefinition,
+    ToolDefinition, without_tool_images,
 };
 
 /// Trait implemented by LLM provider backends (e.g. Anthropic, OpenAI).

@@ -2679,6 +2679,10 @@ Images and diagrams in the transcript:
 
 - An attached image shows as a thumbnail; click it to open the full-size view
   (**Actual size** / **Fit to window**, **Close**).
+- A picture that a tool gave (an MCP tool, or `read` on an image file) shows the
+  same way, under the call. The model sees it too, if it has vision; one without
+  is told that there was a picture. Only the newest five pictures of tools are
+  sent with a request; for an older one the model can call the tool again.
 - An image a reply writes on its own line, `![alt](path)`, shows inline at
   reading width; a relative path is read from the session's folder. Web images
   (`https://...`) are not loaded and are named instead.
