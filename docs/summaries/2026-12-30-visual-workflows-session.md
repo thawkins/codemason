@@ -18,8 +18,9 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **10:54** The main checkout is at `dda6c271`.
 - **10:31** Pull request 420 merged into `main` (`dda6c271`), at the owner's word. Next: the
-  design of the deny-rule fixes, when the owner says so. The main checkout is not updated yet.
+  design of the deny-rule fixes, when the owner says so.
 - **09:42** Dependency Audit and Cargo Deny failed on pull request 420: two new advisories for
   `zbus` and `zvariant`, also open on `main`. Fixed by patch updates; both checks pass here.
 - **09:22** The owner turned on Auto-fix for pull request 420. This is the one of the Claude
@@ -54,10 +55,9 @@ right. Times are +07, 2026-12-30.
   `/home/thawkins/Projects/codemason/.claude/worktrees/tear-off-tabs`. The branch
   is on GitHub as a backup, but the ledger and reports are not in git: a new clone lacks them.
 - If that folder is gone, see "Make the worktree again from the backup" below.
-- **If the new harness is codemason**, use its own Auto-fix for pull request 420: in a session in
-  this worktree, `/autofix bind 420`, `/autofix on`, then `/autofix status`. Only one program may
-  fix the request at a time, so Auto-fix in the Claude app must be off first. `/autofix merge on`
-  needs the owner's word. See "Auto-fix" in `QUICKSTART.md`.
+- **If the new harness is codemason**, it has its own Auto-fix for the next pull request: `/autofix
+  on`, `/autofix status`. Only one program may fix a request at a time, so Auto-fix in the Claude
+  app must be off for it. `/autofix merge on` needs the owner's word.
 - Background commands and agents of the old session end with it. The full test run is done; to
   run it again after a change of code, use the command below.
 - The superpowers skills may be missing. What they amount to: design, the owner's approval,
@@ -238,9 +238,7 @@ real model, and a loop beside a workflow job. Nobody has looked at pictures of t
 
 ## What to do next, in order
 
-1. **Update the main checkout** when the owner says "pull main". Every open codemason must be
-   closed first and started again; the first start updates the database to version 35.
-2. **Deny-rule fixes:** a short design, the owner's approval, failing tests, the fix. See
+1. **Deny-rule fixes:** a short design, the owner's approval, failing tests, the fix. See
    "After triggers".
 
 ### Known limits
