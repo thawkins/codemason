@@ -1,6 +1,6 @@
 # The `DESK` switch and a tool to look at windows
 
-**Status:** written 2026-12-30, waiting for the owner's approval. First part of phase 5 in
+**Status:** approved by the owner on 2026-12-30. First part of phase 5 in
 [VISUALWORKFLOW.md](../../plans/VISUALWORKFLOW.md) (section 6.5).
 
 ## Why
@@ -26,11 +26,12 @@ chat can look at a window that the person has chosen. It only looks: no click, n
 ## What the person sees
 
 1. A click on `DESK`, or `/desk on`, opens a dialog of ours. It says that pictures of the
-   chosen windows go to the model's provider. **Choose windows** opens the desktop's own dialog.
+   chosen windows go to the model's provider. **Add window** opens the desktop's own dialog,
+   for one window each time, so that each can be stopped alone.
 2. Each chosen window is then listed with a small picture and a name to edit ("Window 1"),
    because the desktop does not tell the app the title.
 3. The chip shows how many windows are shared: `DESK 2`. A click on it while it is on shows the
-   list, with **Choose windows**, **Stop sharing** for each window, and **Turn off**.
+   list, with **Add window**, **Stop sharing** for each window, and **Turn off**.
 4. Every look is a tool call in the transcript, with the picture.
 
 `/desk` shows the state; `/desk on`, `/desk off` and `/desk windows` do the same as the dialog.
@@ -52,9 +53,9 @@ chat can look at a window that the person has chosen. It only looks: no click, n
 
 ## Only a person turns it on
 
-- **On** is accepted from two places: the click in our dialog, and `/desk on` typed in the
-  prompt. The command carries where it came from; text from a model, loop, job, plugin, HTTP
-  route or ACP client is refused. YOLO, Autopilot and `--yes` change nothing. **Off** is
+- **On** is accepted from one place: the button **Turn on** in our dialog. `/desk on` and the chip
+  only open that dialog, so no text from a model, loop, job, plugin, HTTP route or ACP client can
+  turn it on. (Changed in the build plan: at first the typed command counted too.) YOLO, Autopilot and `--yes` change nothing. **Off** is
   accepted from anywhere.
 - **Saved** in the user's `codemason.json` as `desk`: `{"on": true, "proof": "..."}`. The proof
   is an HMAC-SHA256, under a key derived from the installation's credential key, of a random
