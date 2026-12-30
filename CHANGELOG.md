@@ -43,6 +43,10 @@
   text. Both providers now send `think: false` when no thinking is asked for, the same as the
   built-in default. A summary call that still ends without answer text logs the reasoning size
   and the finish reason.
+- **Thinking in every turn:** a sub-agent, a background agent, a team member and a turn of
+  `cdmn serve` now carry the thinking level you picked, and the model's own config when you picked
+  none. Before, those turns had no level at all and went by whatever the provider defaulted to, so
+  `/thinking off` was ignored there and the app's built-in default (off) was too.
 - **Security:** the config of a project can no longer loosen your rules. Before, an `ask` rule
   there could replace a `deny` of yours, an `agent.<name>` entry dropped your deny rules for that
   agent, and `default_agent` could switch to an agent without them. The stricter answer counts
