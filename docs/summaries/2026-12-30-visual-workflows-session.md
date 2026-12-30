@@ -15,7 +15,8 @@ this page**, because work went on after it was written (see "Check the state fir
   (thawkins/codemason#424) are merged. **Next step:** the pull request of the `DESK` tool,
   thawkins/codemason#426 (branch `claude/desk-tool`), is open: CI, then the merge on the owner's
   word. The owner tried it in the app: it went fine. Beside it, three small
-  items for the desktop app wait on `claude/session-map-cards` for the owner's trial. After both
+  items for the desktop app are in thawkins/codemason#427 (`claude/session-map-cards`), tried by
+  the owner. After both
   merges: Team and For each steps (4b).
   Rulings are in the ledger `.superpowers/sdd/2026-12-30-desk-tool/progress.md` of the worktree.
 
@@ -24,6 +25,8 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **04:44 on 2026-12-31** The owner tried the three items of the session map: "all three are good".
+  Their pull request is open: thawkins/codemason#427. All 23,429 tests and the other checks passed.
 - **04:15 on 2026-12-31** Three small items for the desktop app, asked for by the owner, are built on
   the branch `claude/session-map-cards` (from `main`, commit `7622ab38`, not pushed): the menu of a
   session row also opens on its card on the session map; the tooltip of an active agent's card has
