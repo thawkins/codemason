@@ -15,6 +15,33 @@ this page**, because work went on after it was written (see "Check the state fir
 - **Next steps:** the full test run ends, the last checks, the owner tries it, and a pull
   request only when the owner says so.
 
+## Log, newest first
+
+One line for each significant event. If a line here differs from the text below, the line is
+right. Times are +07, 2026-12-30.
+
+- **08:40** The owner may move this work to another harness; this log is kept from now on.
+- **08:35** Full test run: 13,789 of 23,317 passed, none failed, still running.
+- **08:20** Check of the last fix (`fb50bb74`): clean. The code of triggers is complete.
+- **07:56** `main` (`ac8185af`) merged again in `094a274c`; final review and its fixes done.
+
+## If you take over in another harness
+
+- Work in the same folder on this computer:
+  `/home/thawkins/Projects/codemason/.claude/worktrees/tear-off-tabs`. The branch is not
+  pushed, and the ledger and reports are not in git, so a new clone has neither.
+- Background commands and agents of the old session end with it. If `suite.txt` has no
+  `Summary` line, the full test run was cut off: run it again (command below).
+- The superpowers skills may be missing. What they amount to: design, the owner's approval,
+  build plan, approval, then for each task: failing test, code, a review by a fresh agent that
+  did not write it, fixes, a line in the ledger. At the end one review of the whole branch.
+- The owner's standing wishes are in "How to work here" and "Decisions to keep". The memory of
+  the old harness does not come with you.
+
+```bash
+cargo nextest run --workspace --features codemason-tools-extended/test-ssrf-bypass --no-fail-fast --build-jobs 4 > target/temp/final/suite.txt 2>&1
+```
+
 ## Where things are
 
 | What | Where |
