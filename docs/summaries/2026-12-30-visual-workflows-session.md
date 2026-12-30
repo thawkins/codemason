@@ -10,15 +10,18 @@ this page**, because work went on after it was written (see "Check the state fir
   [VISUALWORKFLOW.md](../plans/VISUALWORKFLOW.md). Phases 1 to 3 are merged into `main`.
 - **Phase 4a, triggers, is merged** (pull request 420, `dda6c271`): jobs (schedule, webhook, by
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
-- **The deny-rule fixes are built** on the branch `claude/deny-rules` (from `main` at
-  `dda6c271`), all five tasks and the fixes of the final review. The pull request is opened from that branch.
-- **Next step:** the checks of that pull request; Auto-fix and merging only on the owner's word.
+- **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
+- **Next step:** the owner chooses: the forms of a path (a small pull request, proposed), or
+  images in tool results. A short design first in both cases. See "After triggers".
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **15:20** The main checkout is at `4ddc6709`. The owner has not chosen what comes next; the
+  forms of a path were proposed, before the images in tool results.
+- **15:14** Pull request 421 merged into `main` (`4ddc6709`), at the owner's word.
 - **14:12** Pull request thawkins/codemason#421 is open (deny-rule fixes). The owner turned on
   Auto-fix for it, the one of the Claude app. Merging still needs their word.
 - **14:11** The owner tried it: `ask` cannot write a file, `general` can. They skipped the
@@ -273,8 +276,8 @@ real model, and a loop beside a workflow job. Nobody has looked at pictures of t
 
 ## What to do next, in order
 
-1. **Deny-rule fixes:** the pull request from `claude/deny-rules`, until it is merged on the
-   owner's word.
+1. **The owner chooses:** the forms of a path, or images in tool results. See "After
+   triggers".
 
 ### Known limits
 
@@ -344,7 +347,7 @@ Each can be changed; behind it is what that costs. The ledger has the reasons.
 
 ## After triggers, in the order the owner decided on 2026-12-30
 
-1. **Deny-rule fixes**, a pull request of its own: built, see the design
+1. **Deny-rule fixes**: merged (pull request 421), see the design
    `docs/superpowers/specs/2026-12-30-deny-rules-design.md`. Known and not part of it:
    - **Forms of a path**, to propose as the next pull request: a pattern is compared with the
      path as the model writes it. `./secrets/x` gets past `secrets/**`, and `docs/../src/x`
