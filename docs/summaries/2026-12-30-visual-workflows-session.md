@@ -12,7 +12,7 @@ this page**, because work went on after it was written (see "Check the state fir
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
 - **Images in tool results are built** on `claude/tool-images`, not merged. **Next step:** the
-  complete check of the build plan, a fresh review, and the owner's trial. A small pull request
+  owner's trial; the review and the complete check are done. A small pull request
   for the forms of a path was proposed and is still open.
 
 ## Log, newest first
@@ -20,6 +20,11 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **17:40** The complete check of images in tool results is green: 23,406 of 23,406 tests, doc
+  tests, clippy, dead-code lint, rustdoc, format, guards. (Clippy asked for small style changes
+  after the full test run; the 118 tests of that area ran again.) **It waits for the owner's
+  trial:** `read` on a picture with a model that sees and with one that does not. Then a pull
+  request at their word.
 - **17:00** The fresh review found one critical and four important points; all are fixed, each
   with a test. The critical one: most Claude and OpenAI models counted as blind, because their
   lists say "no vision" where they do not know. Now only providers that report it are believed,
