@@ -8,19 +8,18 @@ this page**, because work went on after it was written (see "Check the state fir
 
 - The owner is building a visual workflow capability, by the plan in
   [VISUALWORKFLOW.md](../plans/VISUALWORKFLOW.md). Phases 1 to 3 are merged into `main`.
-- **Now:** phase 4a, *triggers*: jobs (schedule, webhook, by hand) that run a workflow. It is
-  built, reviewed and corrected, on the local branch `claude/workflow-triggers`. It is
-  pushed, with pull request 420.
-- The newest `main` (`ac8185af`) is merged into the branch.
-- The full test run and all last checks passed.
-- The owner tried it in a window: "it looks fine".
-- **Next step:** the checks of pull request 420. It is merged only when the owner says so.
+- **Phase 4a, triggers, is merged** (pull request 420, `dda6c271`): jobs (schedule, webhook, by
+  hand) that run a workflow. The owner tried it in a window: "it looks fine".
+- **Next step:** the deny-rule fixes, a pull request of their own. A short design first; start it
+  when the owner says so, on a new branch from `main`. See "After triggers".
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **10:31** Pull request 420 merged into `main` (`dda6c271`), at the owner's word. Next: the
+  design of the deny-rule fixes, when the owner says so. The main checkout is not updated yet.
 - **09:42** Dependency Audit and Cargo Deny failed on pull request 420: two new advisories for
   `zbus` and `zvariant`, also open on `main`. Fixed by patch updates; both checks pass here.
 - **09:22** The owner turned on Auto-fix for pull request 420. This is the one of the Claude
@@ -239,9 +238,10 @@ real model, and a loop beside a workflow job. Nobody has looked at pictures of t
 
 ## What to do next, in order
 
-1. **Pull request 420:** wait for its checks without polling, and fix what fails. Auto-fix and
-   merging need the owner's word, for this pull request only. Merge with a merge commit.
-2. Then the deny-rule fixes: see "After triggers".
+1. **Update the main checkout** when the owner says "pull main". Every open codemason must be
+   closed first and started again; the first start updates the database to version 35.
+2. **Deny-rule fixes:** a short design, the owner's approval, failing tests, the fix. See
+   "After triggers".
 
 ### Known limits
 
