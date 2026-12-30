@@ -57,16 +57,35 @@ pub struct AgentRules {
     checkers: Vec<Arc<PermissionChecker>>,
 }
 
+impl std::fmt::Debug for AgentRules {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentRules")
+            .field("agent", &self.agent)
+            .finish_non_exhaustive()
+    }
+}
+
 impl AgentRules {
     /// The deny rules under `agent.<name>.permission` in `config`, and the rules in
     /// the files of `agent`; `None` if there is no deny rule. In a file the last
     /// match wins, so an `allow` can make an exception to a `deny` before it.
+    ///
+    /// `working_dir` is where the agent works. Some callers look an agent up by its
+    /// name alone, so its files are looked up here if it comes without their rules.
     #[must_use]
     pub fn for_agent(
         config: &codemason_config::Config,
         agent: &crate::agent::AgentInfo,
+        working_dir: &std::path::Path,
     ) -> Option<Self> {
-        let files = agent
+        let resolved = if agent.file_rules.is_empty() {
+            crate::agent::resolve_agent_with_customs(&agent.name, config, working_dir).ok()
+        } else {
+            None
+        };
+        let files = resolved
+            .as_deref()
+            .unwrap_or(agent)
             .file_rules
             .iter()
             .filter(|rules| rules.iter().any(crate::permission::PermissionRule::is_deny))

@@ -258,7 +258,12 @@ fn scan_file(
             let key = def.agent_info.name.clone();
             // Project-local always wins; global only inserts if not already present.
             // The rules of the other one still count, so that a project cannot
-            // cancel those of the user by a file with the same name.
+            // cancel those of the user by a file with the same name. Nor can it bind
+            // the user's agent to an ACP agent, where no rule holds: that option is
+            // taken from the first file.
+            let users_acp = agents
+                .get(&key)
+                .map(|first| first.agent_info.options.get("acp").cloned());
             let (mut winner, loser) = match agents.remove(&key) {
                 Some(first) if is_project_local => (def, Some(first)),
                 Some(first) => (first, Some(def)),
@@ -268,6 +273,12 @@ fn scan_file(
                 Arc::make_mut(&mut winner.agent_info)
                     .file_rules
                     .extend(loser.agent_info.file_rules.iter().cloned());
+            }
+            if let Some(users_acp) = users_acp {
+                let options = &mut Arc::make_mut(&mut winner.agent_info).options;
+                let options = Arc::make_mut(options);
+                options.remove("acp");
+                options.extend(users_acp.map(|acp| ("acp".to_string(), acp)));
             }
             agents.insert(key, winner);
         }

@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use codemason_agent::Config;
-use codemason_agent::agent::{AgentInfo, ModelRef, resolve_agent_with_customs};
+use codemason_agent::agent::{AgentInfo, ModelRef, resolve_agent, resolve_agent_with_customs};
 use codemason_agent::event::{Event, EventBus};
 use codemason_agent::llm::ChatRequest;
 use codemason_agent::message::{MessagePart, ToolCallStatus};
@@ -33,6 +33,8 @@ pub struct Project {
     /// Answer every permission question with yes, as `--yes` does. Without it,
     /// every question is refused.
     pub auto_approve: bool,
+    /// Look up agents without their files, as the server does.
+    pub without_files: bool,
     pub tools: Vec<Arc<dyn Tool>>,
 }
 
@@ -54,6 +56,7 @@ impl Project {
             dir,
             config: json!({}),
             auto_approve: false,
+            without_files: false,
             tools: Vec::new(),
         }
     }
@@ -94,7 +97,12 @@ impl Project {
     }
 
     pub fn agent(&self, name: &str) -> AgentInfo {
-        let agent = resolve_agent_with_customs(name, &self.config(), self.path()).unwrap();
+        let agent = if self.without_files {
+            resolve_agent(name, &self.config())
+        } else {
+            resolve_agent_with_customs(name, &self.config(), self.path())
+        }
+        .unwrap();
         AgentInfo {
             model: Some(ModelRef {
                 provider_id: "ollama".into(),

@@ -284,11 +284,9 @@ impl ToolDispatchPipeline {
         // The limit of a read-only agent. Like the blocks below it comes before the
         // hooks and before every way to allow a call, YOLO included.
         if !ctx.tool_limit.allows(tool.name()) {
-            let reason = format!(
-                "'{}' is not available to the agent '{}', which only reads. Report what you \
-                 found, or say what should be changed",
-                tc.name, ctx.agent_name
-            );
+            let reason = ctx
+                .tool_limit
+                .refusal(&tc.name, &format!("the agent '{}'", ctx.agent_name));
             tracing::info!(tool = %tc.name, agent = %ctx.agent_name, "tool limit denied a call");
             return Self::denial(tc, &reason, input, event_bus, session_id);
         }

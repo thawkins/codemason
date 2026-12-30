@@ -154,16 +154,16 @@ struct Remote;
 
 #[async_trait::async_trait]
 impl Tool for Remote {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "mcp_remote"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Does something elsewhere"
     }
     fn parameters_schema(&self) -> Value {
         json!({ "type": "object", "properties": {} })
     }
-    fn permission_category(&self) -> &str {
+    fn permission_category(&self) -> &'static str {
         "mcp"
     }
     async fn execute(&self, _: Value, _: &ToolContext) -> anyhow::Result<ToolOutput> {

@@ -366,7 +366,7 @@ async fn dispatch_command(
         *command = replaced.to_string();
     }
     call.args_json = input.to_string();
-    if let Some(rules) = AgentRules::for_agent(&config, &agent)
+    if let Some(rules) = AgentRules::for_agent(&config, &agent, &env.working_dir)
         && rules.deny(bash.permission_category(), &call.name, &input)
     {
         anyhow::bail!(rules.refusal(&call.name));

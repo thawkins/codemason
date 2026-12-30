@@ -108,3 +108,17 @@ fn remote_backend_for_config_local_backend_is_none() {
     config.execution_backend = Some(ExecutionBackend::Kind("local".to_string()));
     assert!(remote_backend_for_config(&config).is_none());
 }
+
+#[test]
+fn acp_agent_for_binds_a_read_only_agent_by_name_only() {
+    let config = config_with_acp(vec![acp_entry("claude", true)]);
+    let mut agent = AgentInfo::new("explore", "explore");
+    agent.options = std::sync::Arc::new(HashMap::from([(
+        "acp".to_string(),
+        serde_json::json!("claude"),
+    )]));
+    agent.tool_limit = codemason_agent::agent::ToolLimit::ReadOnly;
+    assert!(acp_agent_for(&config, &agent).is_none());
+    let config = config_with_acp(vec![acp_entry("claude", true), acp_entry("explore", true)]);
+    assert_eq!(acp_agent_for(&config, &agent).unwrap().id, "explore");
+}

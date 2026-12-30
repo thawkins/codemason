@@ -7924,6 +7924,17 @@ mod tool_phase {
                 canonical_cache: Arc::new(codemason_tools_core::CanonicalPathCache::new()),
                 tool_registry: turn.tool_registry.clone(),
             };
+            let agent_deny_rules = base_tool_ctx.config.as_deref().and_then(|config| {
+                crate::session::permissions::AgentRules::for_agent(
+                    config,
+                    agent,
+                    &base_tool_ctx.working_dir,
+                )
+                .map(Arc::new)
+            });
+            turn.tool_registry
+                .adopted_sets()
+                .set_agent_rules(session_id, agent_deny_rules.clone());
             // P-15: collect one `ToolCallBatchEntry` per tool call so a
             // single `Event::ToolCallBatch` can be published at the end of
             // the step, giving consumers an atomic view of all tool calls.
@@ -8369,10 +8380,7 @@ mod tool_phase {
                         editor_tools_withheld: crate::session::permissions::editor_tools_withheld(
                             turn.session_config.effective_execution_backend(),
                         ),
-                        agent_deny_rules: tool_ctx.config.as_deref().and_then(|config| {
-                            crate::session::permissions::AgentRules::for_agent(config, agent)
-                                .map(Arc::new)
-                        }),
+                        agent_deny_rules: agent_deny_rules.clone(),
                         // The automatic sub-agent YOLO scope's membership test,
                         // resolved once from the surface this turn was offered. A
                         // read-only run yields an empty set, so an `explore`

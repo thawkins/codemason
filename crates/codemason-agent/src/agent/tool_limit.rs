@@ -141,6 +141,22 @@ impl ToolLimit {
         }
     }
 
+    /// What the refusal of `tool_name` says; `who` is the agent, as in `the agent 'plan'`.
+    #[must_use]
+    pub fn refusal(self, tool_name: &str, who: &str) -> String {
+        let (does, instead) = match self {
+            Self::None | Self::ReadOnly => (
+                "only reads",
+                "Report what you found, or say what should be changed",
+            ),
+            Self::TeamLeader => (
+                "only reads and runs its team",
+                "Give the work to a teammate",
+            ),
+        };
+        format!("'{tool_name}' is not available to {who}, which {does}. {instead}")
+    }
+
     /// Whether an agent with this limit may use the tool registered as
     /// `tool_name`, in any case.
     #[must_use]
