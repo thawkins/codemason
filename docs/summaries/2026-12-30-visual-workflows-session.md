@@ -12,10 +12,9 @@ this page**, because work went on after it was written (see "Check the state fir
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
 - **Images in tool results** (thawkins/codemason#423) and the **path rules**
-  (thawkins/codemason#424) are merged. **Next step:** all six tasks of
-  `docs/superpowers/plans/2026-12-30-desk-tool.md` (branch `claude/desk-tool`) are done. Open: the
-  results of the full checks, the fresh review and one pass of fixes, then the owner tries it
-  (`cargo build -p codemason-desk`, `cargo run`), and a pull request on the owner's word.
+  (thawkins/codemason#424) are merged. **Next step:** the owner tries the `DESK` tool in the app
+  (`cargo build -p codemason-desk`, `cargo run`). Then a pull request from `claude/desk-tool`, on
+  the owner's word. Everything of `docs/superpowers/plans/2026-12-30-desk-tool.md` is done.
   Rulings are in the ledger `.superpowers/sdd/2026-12-30-desk-tool/progress.md` of the worktree.
 
 ## Log, newest first
@@ -23,6 +22,11 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **00:13 on 2026-12-31** The `DESK` tool passed all checks: 23,496 tests, doc tests, clippy,
+  dead-code lint, rustdoc, guards, `cargo audit`, `cargo deny`. The final review found no way for a
+  model to turn it on. Fixed from it: a closed window is reported as closed, Esc drops an unfinished
+  name, a hung `cdmn-desk` is killed, and two wrong statements in the documents. Three small things
+  are left for later; they are in the ledger as `minor (deferred)`.
 - **23:24** Tasks 5 and 6 of the `DESK` tool are done: the dialog, the chip, `/desk`, CI, packages
   and documents. `cdmn-desk` now uses `ashpd` 0.13, because 0.14 brought a second `zbus` with two
   new security advisories; the capture must be tried again in the app for that reason. The full
