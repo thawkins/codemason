@@ -12,19 +12,19 @@ this page**, because work went on after it was written (see "Check the state fir
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
 - **Images in tool results** (thawkins/codemason#423) and the **path rules**
-  (thawkins/codemason#424) are merged. **Next step:** the pull request of the `DESK` tool,
-  thawkins/codemason#426 (branch `claude/desk-tool`), is open: CI, then the merge on the owner's
-  word. The owner tried it in the app: it went fine. Beside it, three small
-  items for the desktop app are in thawkins/codemason#427 (`claude/session-map-cards`), tried by
-  the owner. After both
-  merges: Team and For each steps (4b).
-  Rulings are in the ledger `.superpowers/sdd/2026-12-30-desk-tool/progress.md` of the worktree.
+  (thawkins/codemason#424) are merged. **Next step:** get the build plan `docs/superpowers/plans/2026-12-31-workflow-for-each.md`
+approved (and how to build it), then start with its Task 0. thawkins/codemason#427 merges by
+itself when its checks pass.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **06:00 on 2026-12-31** The owner approved the design of For each and Team. The build plan of the
+  first pull request is written, `docs/superpowers/plans/2026-12-31-workflow-for-each.md` (10 tasks,
+  local branch `claude/workflow-for-each`, nothing built yet). It waits for the owner's approval and
+  their choice of who builds it: subagents or the session itself.
 - **05:57 on 2026-12-31** thawkins/codemason#426 (`DESK`) is merged. Its conflict with
   thawkins/codemason#427 is fixed and pushed (`5e41d34e`); #427 merges when its checks pass. The
   owner asked that teams are on the session map: added to the design of For each and Team, which

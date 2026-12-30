@@ -1,6 +1,6 @@
 # For each and Team steps (visual workflows, phase 4b)
 
-Status: written 2026-12-31, waits for the owner's approval. The owner chose way A below on
+Status: approved by the owner on 2026-12-31. The owner chose way A below on
 2026-12-31. Scope from "4b" in section 6.4 of [VISUALWORKFLOW.md](../../plans/VISUALWORKFLOW.md).
 Two pull requests: For each first, Team second.
 
