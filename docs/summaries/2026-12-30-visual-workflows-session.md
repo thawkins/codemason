@@ -10,7 +10,7 @@ this page**, because work went on after it was written (see "Check the state fir
   [VISUALWORKFLOW.md](../plans/VISUALWORKFLOW.md). Phases 1 to 3 are merged into `main`.
 - **Now:** phase 4a, *triggers*: jobs (schedule, webhook, by hand) that run a workflow. It is
   built, reviewed and corrected, on the local branch `claude/workflow-triggers`. It is
-  **not pushed** and has no pull request.
+  pushed as a backup and has no pull request.
 - The newest `main` (`ac8185af`) is merged into the branch.
 - **Next steps:** the full test run ends, the last checks, the owner tries it, and a pull
   request only when the owner says so.
@@ -20,16 +20,18 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
-- **08:40** The owner may move this work to another harness; this log is kept from now on.
+- **08:41** Branch pushed to GitHub as a backup, at the owner's word. No pull request; that
+  still needs their word.
+- **08:38** The owner may move this work to another harness; this log is kept from now on.
 - **08:35** Full test run: 13,789 of 23,317 passed, none failed, still running.
 - **08:20** Check of the last fix (`fb50bb74`): clean. The code of triggers is complete.
-- **07:56** `main` (`ac8185af`) merged again in `094a274c`; final review and its fixes done.
+- **07:45** `main` (`ac8185af`) merged again in `094a274c`, after the final review and its fixes.
 
 ## If you take over in another harness
 
 - Work in the same folder on this computer:
-  `/home/thawkins/Projects/codemason/.claude/worktrees/tear-off-tabs`. The branch is not
-  pushed, and the ledger and reports are not in git, so a new clone has neither.
+  `/home/thawkins/Projects/codemason/.claude/worktrees/tear-off-tabs`. The branch
+  is on GitHub as a backup, but the ledger and reports are not in git: a new clone lacks them.
 - Background commands and agents of the old session end with it. If `suite.txt` has no
   `Summary` line, the full test run was cut off: run it again (command below).
 - The superpowers skills may be missing. What they amount to: design, the owner's approval,
