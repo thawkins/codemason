@@ -1,6 +1,7 @@
 # Images in tool results
 
-Date: 2026-12-30. Status: waits for the owner's approval. Part of phase 5 of
+Date: 2026-12-30. Status: approved by the owner; three points changed
+while the plan was written (marked *changed*), which wait for their approval with the plan. Part of phase 5 of
 [VISUALWORKFLOW.md](../../plans/VISUALWORKFLOW.md) (6.5, point 1).
 
 ## Why
@@ -32,13 +33,16 @@ picture. The owner chose scope B: MCP tools, and `read`.
 1. **The tool** hands the bytes to an image store and puts the entries into the metadata of its
    result: `"images": [{ "path", "mime_type", "width", "height" }]`. The type `ToolOutput` stays
    as it is.
-2. **The store** keeps the file in the app's data folder, `tool_images/<session>/<hash>.<ext>`,
-   not in the project. The database keeps the path only. Deleting the session deletes the folder.
+2. **The store** keeps the file in the app's data folder, `tool_images/<hash>.<ext>`, not in
+   the project. The database keeps the path only. *Changed:* one folder for all sessions, because
+   a copied session (Fork) uses the same pictures. A sweep at the start of the app and after a
+   deletion removes the files that no message names and that are older than an hour.
    `read` stores a copy, so that a later change of the file does not change the conversation.
 3. **MCP:** a result without an image gives the same text as today. In one with an image, each
    `data` is replaced by a short note, and the rest stays.
 4. **`read`:** PNG, JPEG, GIF and WebP are told by their first bytes, not by their name. The
-   path checks and the `read` rules come first, as for text. A GIF gives its first frame.
+   path checks and the `read` rules come first, as for text. *Changed:* a GIF is stored as a PNG
+   of its first frame, because Gemini takes no GIF.
 5. **The request:** the pictures follow the tool results in the same message, each with a line
    that names its tool and call. The OpenAI chat and Ollama formats drop a picture beside a result
    today; there it becomes a user entry after all the results.
@@ -55,11 +59,11 @@ picture. The owner chose scope B: MCP tools, and `read`.
 | --- | --- | --- |
 | Input | 20 MB, 64 megapixels | A note in the text, no picture |
 | Longest side | 2,000 pixels | Made smaller |
-| File as sent | 3 MB | Made smaller, as JPEG |
+| File as sent | 2 MB (*changed* from 3 MB: five of them must fit in the 20 MB that Gemini takes) | Made smaller, as JPEG |
 | Pictures in one result | 5 | The rest become notes |
 | Pictures sent with a request | The newest 5 of tools | Older ones become a line of text that says so |
 
-The plan checks the sizes against the current documents of the providers. Attached images are not
+The sizes were checked against the documents of Anthropic, OpenAI and Google on 2026-12-30. Attached images are not
 counted and not changed.
 
 ## Safety

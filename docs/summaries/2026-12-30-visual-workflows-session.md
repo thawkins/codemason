@@ -19,6 +19,9 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **15:55** The owner approved the design of images in tool results. The build plan is
+  written, six tasks: `docs/superpowers/plans/2026-12-30-tool-images.md`. It changes three points
+  of the design. It waits for the owner's approval and choice of the way to build.
 - **15:51** The owner chose scope B: MCP tools and `read`. The design is written:
   `docs/superpowers/specs/2026-12-30-tool-images-design.md`. It waits for the owner's approval.
 - **15:22** The owner chose images in tool results. Work is on the local branch
