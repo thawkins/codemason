@@ -58,10 +58,16 @@ async fn dispatch_seed_tool(
             "blueprint seed refused: '{tool_name}' requires permission '{category}'              but this session has no permission checker"
         ));
     };
-    // A multi-file edit seed must be allowed for every file it writes.
-    for resource in crate::session::permissions::extract_resources_from_input(&input, tool_name) {
-        let action = checker.read().check(category, &resource);
-        seed_resource_allowed(action, category, &resource, tool_name)?;
+    // A seed must be allowed for every file it touches.
+    let resources = crate::session::permissions::call_resources(category, tool_name, &input);
+    for (permission, resource) in resources {
+        let action = crate::session::permissions::check_rules(
+            &checker.read(),
+            &permission,
+            &resource,
+            &ctx.working_dir,
+        );
+        seed_resource_allowed(action, &permission, &resource, tool_name)?;
     }
     tool.execute(input, ctx).await
 }

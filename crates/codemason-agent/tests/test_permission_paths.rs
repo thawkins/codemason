@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 
 /// A project with the files `secrets/key`, `docs/a.md` and `src/main.rs`.
 fn project() -> tempfile::TempDir {
-    let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/temp");
+    // Without `..`: a rule with the absolute path is made from it.
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);
+    let scratch = workspace.unwrap().join("target/temp");
     std::fs::create_dir_all(&scratch).unwrap();
     let dir = tempfile::tempdir_in(scratch).unwrap();
     for file in ["secrets/key", "docs/a.md", "src/main.rs"] {

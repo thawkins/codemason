@@ -50,6 +50,11 @@
   is kept. A project can no longer bind your agents to an ACP program either.
 - **Security:** a team blueprint could run a tool that the leader of the team may not use, if a
   general `allow` rule covered it.
+- **Security:** a permission rule for a path, such as `deny secrets/**`, is now about the file and
+  not about how the agent writes its path. `./secrets/key`, `docs/../secrets/key`, the absolute path
+  and a symlink got past it. So did `move_file` and `copy_file` out of the folder, `Edit` with both
+  `path` and `file_path`, and `diff_files`. The `dirs` lists and "Always" answers follow the same
+  rule. `move_file` and `copy_file` can ask twice now, once for each file.
 - **Security:** the read-only built-in agents could change files and run commands, without a
   question under YOLO or `--yes`, or as a sub-agent.
 - Text and pictures that stand beside tool results in a request, such as the guidance of a

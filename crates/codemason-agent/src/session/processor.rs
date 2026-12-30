@@ -442,18 +442,17 @@ pub(crate) async fn dispatch_tool_with_permissions(
             "Permission denied for one or more sub-commands"
         ));
     }
-    // A multi-file edit is checked once per file it writes, like a `Bash`
-    // call per sub-command, so a rule or grant for one file never covers
-    // another; every other tool has exactly one resource.
-    for resource in
-        crate::session::permissions::extract_resources_from_input(&tool_input, tool.name())
+    // A call is checked once per file it touches, like a `Bash` call per
+    // sub-command, so a rule or grant for one file never covers another.
+    for (permission, resource) in
+        crate::session::permissions::call_resources(perm_category, tool.name(), &tool_input)
     {
         permit_resource(
             &call,
             permission_checker,
             event_bus,
             session_id_for_perm,
-            perm_category,
+            &permission,
             &resource,
             &tc.name,
             auto_approve,

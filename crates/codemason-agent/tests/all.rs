@@ -33,6 +33,9 @@ pub use codemason_agent::llm;
 pub use codemason_agent::permission;
 /// Crate-root `session` shim (see the note above).
 pub mod session {
+    /// Crate-root `session::rule_paths` shim (see the note above).
+    pub use codemason_agent::session::rule_paths;
+
     /// Crate-root `session::loop_state` shim (see the note above).
     pub mod loop_state {
         pub use codemason_agent::session::loop_state::*;

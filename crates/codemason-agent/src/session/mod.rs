@@ -35,6 +35,7 @@ pub mod prompt_builders;
 /// REST+SSE and mirror its event stream locally (spec `openhands` FR-021,
 /// FR-031, FR-034).
 pub mod remote_dispatch;
+pub mod rule_paths;
 pub mod stall_guard;
 pub mod stream_buffer;
 pub(crate) mod text_toolcalls;

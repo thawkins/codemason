@@ -407,6 +407,21 @@ impl PermissionChecker {
     /// ```
     #[must_use]
     pub fn check(&self, permission: &str, path: &str) -> PermissionAction {
+        self.check_spellings(permission, &[path])
+    }
+
+    /// As [`check`](Self::check), for one resource that can be written in several
+    /// ways, such as a relative and an absolute path: a rule matches if its pattern
+    /// matches one of the `spellings`.
+    #[must_use]
+    pub fn check_spellings<S: AsRef<str>>(
+        &self,
+        permission: &str,
+        spellings: &[S],
+    ) -> PermissionAction {
+        let matches = |matcher: &globset::GlobMatcher| {
+            spellings.iter().any(|path| matcher.is_match(path.as_ref()))
+        };
         let normalized = Permission::from(permission);
         let exact = Permission::Custom(permission.to_string());
         let targets: [Permission; 2] = if normalized == exact {
@@ -419,18 +434,18 @@ impl PermissionChecker {
         for target in &targets {
             if let Some(matchers) = self.always_grants.get(target) {
                 for matcher in matchers {
-                    if matcher.is_match(path) {
+                    if matches(matcher) {
                         return PermissionAction::Allow;
                     }
                 }
             }
         }
 
-        let users = self.last_match(&targets, path);
+        let users = self.last_match(&targets, &matches);
         let project = self
             .project
             .as_ref()
-            .and_then(|rules| rules.last_match(&targets, path));
+            .and_then(|rules| rules.last_match(&targets, &matches));
         match (users, project) {
             (Some(PermissionAction::Deny), _) | (_, Some(PermissionAction::Deny)) => {
                 PermissionAction::Deny
@@ -445,9 +460,13 @@ impl PermissionChecker {
         }
     }
 
-    /// The action of the last rule that matches one of `targets` and `path`,
+    /// The action of the last rule for one of `targets` whose pattern `matches`,
     /// "always" grants and the rules of a project left out.
-    fn last_match(&self, targets: &[Permission; 2], path: &str) -> Option<PermissionAction> {
+    fn last_match(
+        &self,
+        targets: &[Permission; 2],
+        matches: &impl Fn(&globset::GlobMatcher) -> bool,
+    ) -> Option<PermissionAction> {
         // Evaluate ruleset in the original ruleset order (last matching rule
         // wins), whether the match came from a permission bucket or a wildcard.
         let mut matched: Option<(usize, PermissionAction)> = None;
@@ -460,7 +479,7 @@ impl PermissionChecker {
                         Some((best, _)) => index > best,
                         None => true,
                     };
-                    if later && matcher.is_match(path) {
+                    if later && matches(matcher) {
                         matched = Some((*index, action.clone()));
                     }
                 }
@@ -473,7 +492,7 @@ impl PermissionChecker {
                 Some((best, _)) => index > best,
                 None => true,
             };
-            if later && matcher.is_match(path) {
+            if later && matches(matcher) {
                 matched = Some((*index, action.clone()));
             }
         }
