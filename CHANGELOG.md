@@ -36,6 +36,13 @@
 
 ### Fixed
 
+- **Compaction on Ollama and Ollama Cloud:** a reasoning model such as
+  `deepseek-v4.1-flash` no longer fails compression with "compaction summarisation produced an
+  empty summary". The summariser sends no thinking setting, and the request then left `think` out,
+  so the model thought by default and spent the small summary budget there, answering with no
+  text. Both providers now send `think: false` when no thinking is asked for, the same as the
+  built-in default. A summary call that still ends without answer text logs the reasoning size
+  and the finish reason.
 - **Security:** the config of a project can no longer loosen your rules. Before, an `ask` rule
   there could replace a `deny` of yours, an `agent.<name>` entry dropped your deny rules for that
   agent, and `default_agent` could switch to an agent without them. The stricter answer counts

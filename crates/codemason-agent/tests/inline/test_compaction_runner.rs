@@ -324,6 +324,70 @@ async fn test_compact_bails_on_empty_summary() {
 }
 
 #[tokio::test]
+async fn test_compact_bails_when_the_reply_is_reasoning_only() {
+    // A thinking model that spends its whole output budget reasoning streams a
+    // reasoning block and then stops with no answer text. The reasoning is not
+    // the summary.
+    struct ReasoningOnlyClient;
+
+    #[async_trait::async_trait]
+    impl LlmClient for ReasoningOnlyClient {
+        async fn chat(
+            &self,
+            _request: ChatRequest,
+        ) -> anyhow::Result<std::pin::Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>>
+        {
+            Ok(Box::pin(futures::stream::iter(vec![
+                StreamEvent::ReasoningStart,
+                StreamEvent::ReasoningDelta {
+                    text: "weighing the whole history".to_string(),
+                },
+                StreamEvent::ReasoningEnd,
+                StreamEvent::Usage {
+                    input_tokens: 900,
+                    output_tokens: 1_500,
+                },
+                StreamEvent::Finish {
+                    reason: FinishReason::Stop,
+                },
+            ])))
+        }
+    }
+
+    let messages = vec![
+        user_msg("first"),
+        assistant_msg("second"),
+        user_msg("third"),
+    ];
+    let config = CompactionConfig {
+        keep: codemason_config::compaction::KeepConfig { tokens: Some(0.0) },
+        ..Default::default()
+    };
+    let client: Arc<dyn LlmClient> = Arc::new(ReasoningOnlyClient);
+    let bus = EventBus::new(64);
+    let result = compact(
+        "sess",
+        messages,
+        "mock-model",
+        100_000,
+        8_000,
+        &config,
+        None,
+        &client,
+        &bus,
+        "auto",
+        &StreamConfig::default(),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(
+        result.unwrap_err().to_string().contains("empty summary"),
+        "reasoning text must not be taken for the summary"
+    );
+}
+
+#[tokio::test]
 async fn test_compact_publishes_started_and_finished_events() {
     let messages = vec![
         user_msg("first message"),

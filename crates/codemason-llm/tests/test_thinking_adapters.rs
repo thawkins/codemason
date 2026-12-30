@@ -338,6 +338,56 @@ async fn test_ollama_cloud_sends_think_field_when_configured() {
 }
 
 #[tokio::test]
+async fn test_ollama_cloud_without_thinking_config_sends_think_false() {
+    // A request that carries no thinking configuration (the compaction
+    // summariser) must not leave `think` out: a reasoning model thinks by
+    // default, spends the summary budget on reasoning and answers with no
+    // text.
+    let (url, rx) = spawn_capture_server().await.expect("server");
+    let client = OllamaCloudProvider::new()
+        .create_client("test-key", Some(&url), &HashMap::new())
+        .await
+        .expect("ollama cloud client");
+
+    let request = make_request("deepseek-v4.1-flash:1214");
+    assert!(request.thinking.is_none());
+    let captured = capture_body(client, request, rx).await;
+    assert_eq!(captured.path, "/api/chat");
+    assert_eq!(
+        captured
+            .body
+            .get("think")
+            .and_then(serde_json::Value::as_bool),
+        Some(false),
+        "absent thinking config must ask for no thinking: {:#?}",
+        captured.body
+    );
+}
+
+#[tokio::test]
+async fn test_ollama_without_thinking_config_sends_think_false() {
+    let (url, rx) = spawn_capture_server().await.expect("server");
+    let client = OllamaProvider::new()
+        .create_client("", Some(&url), &HashMap::new())
+        .await
+        .expect("ollama client");
+
+    let request = make_request("qwen3:latest");
+    assert!(request.thinking.is_none());
+    let captured = capture_body(client, request, rx).await;
+    assert_eq!(captured.path, "/v1/chat/completions");
+    assert_eq!(
+        captured
+            .body
+            .get("think")
+            .and_then(serde_json::Value::as_bool),
+        Some(false),
+        "absent thinking config must ask for no thinking: {:#?}",
+        captured.body
+    );
+}
+
+#[tokio::test]
 async fn test_huggingface_ignores_thinking_payload_fields() {
     let (url, rx) = spawn_capture_server().await.expect("server");
     let client = HuggingFaceProvider

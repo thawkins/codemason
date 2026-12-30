@@ -388,10 +388,13 @@ impl OllamaCloudClient {
         {
             let body = compat.body_mut();
             // Ollama Cloud supports the `think` boolean parameter on its
-            // native `/api/chat` endpoint, just like local Ollama.
-            if let Some(think) = think_flag_from_request(request) {
-                body["think"] = json!(think);
-            }
+            // native `/api/chat` endpoint, just like local Ollama. Always send
+            // it: a reasoning model thinks by default when the flag is absent,
+            // and a request that carries no thinking configuration (the
+            // compaction summariser, a one-shot call) asks for a plain reply.
+            // The built-in default is `ThinkingConfig::off`, so an absent
+            // configuration means the same as `Off`.
+            body["think"] = json!(think_flag_from_request(request).unwrap_or(false));
         }
 
         compat.finish()
