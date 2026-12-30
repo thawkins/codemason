@@ -20,6 +20,11 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **19:40** The **path rules** are built and reviewed (six important findings: five fixed, one
+  stated as a limit in `permissions.md`). The complete check is green: 23,423 of 23,423 tests,
+  clippy, lints, guards. The pull request waits for the owner's word. Images in tool results:
+  thawkins/codemason#423 is open with Auto-fix and auto-merge. Its test check stopped once because
+  GitHub lost its machine; it was started again.
 - **18:36** `main` is merged into `claude/tool-images`; the complete check is green again (23,411
   of 23,411). The owner asked to open the pull request, with Auto-fix, and to merge it when its
   checks pass. They also approved the design of the **path rules** (`./secrets/x` gets past
