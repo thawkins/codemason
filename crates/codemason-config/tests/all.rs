@@ -133,6 +133,9 @@ mod test_permission;
 #[path = "test_permission_checker_extra.rs"]
 mod test_permission_checker_extra;
 
+#[path = "test_project_rules.rs"]
+mod test_project_rules;
+
 #[path = "test_piegap_config.rs"]
 mod test_piegap_config;
 
