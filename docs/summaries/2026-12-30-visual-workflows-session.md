@@ -11,8 +11,8 @@ this page**, because work went on after it was written (see "Check the state fir
 - **Phase 4a, triggers, is merged** (pull request 420, `dda6c271`): jobs (schedule, webhook, by
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
-- **Images in tool results are built** on `claude/tool-images`, not merged. **Next step:** the
-  pull request, at the owner's word; the review, the complete check and their trial are done. A small pull request
+- **Images in tool results are built** on `claude/tool-images`, not merged. **Next step:** merge
+  its pull request when GitHub's checks pass, then finish the path rules. A small pull request
   for the forms of a path was proposed and is still open.
 
 ## Log, newest first
@@ -20,6 +20,11 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **18:36** `main` is merged into `claude/tool-images`; the complete check is green again (23,411
+  of 23,411). The owner asked to open the pull request, with Auto-fix, and to merge it when its
+  checks pass. They also approved the design of the **path rules** (`./secrets/x` gets past
+  `deny secrets/**`): branch `claude/path-rules`, worktree `.claude/worktrees/path-rules`, not
+  pushed yet. The code is written, its tests are running.
 - **17:59** The owner tried `read` on a picture with a model that sees: "it looks ok", and the
   model described the picture in detail. They did not say whether they tried a model without
   vision, which automatic tests cover. The pull request waits for their word.
