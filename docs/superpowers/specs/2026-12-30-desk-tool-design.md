@@ -96,16 +96,17 @@ chat can look at a window that the person has chosen. It only looks: no click, n
   refused in a job.
 - The owner tries the real capture; CI has no desktop.
 
-## Must be shown first
+## Shown by the trial
 
-The first task of the build is a trial of `cdmn-desk` alone, before anything is built on it:
+The owner tried `cdmn-desk` alone on 2026-12-30 (GNOME Shell 51.2, Wayland), before anything was
+built on it:
 
-1. `ashpd` and `pipewire` give the same results as the test program, without `unsafe` of ours.
-2. A window that was minimised gives pictures again after the person restores it. If not, the
-   error asks the person to choose the window again.
-3. How the edge of the window is found: from the desktop's crop data, or from the empty part.
-
-If point 1 fails, the design comes back to the owner.
+1. It captures without `unsafe` of ours. A look takes about 0.2 seconds, also with a new title and
+   while the window is covered.
+2. A minimised window gives an empty picture. After the person brings it back, looks work again;
+   the window need not be chosen anew.
+3. The edge of the window is found by its opacity. The crop data of the desktop is not needed.
+4. When the window is closed, the program says so by itself.
 
 ## Not in this part
 
