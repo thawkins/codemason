@@ -11,14 +11,17 @@ this page**, because work went on after it was written (see "Check the state fir
 - **Phase 4a, triggers, is merged** (pull request 420, `dda6c271`): jobs (schedule, webhook, by
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are built** on the branch `claude/deny-rules` (from `main` at
-  `dda6c271`), all five tasks and the fixes of the final review. There is no pull request yet.
-- **Next step:** the owner tries it; push and pull request only on their word.
+  `dda6c271`), all five tasks and the fixes of the final review. The pull request is opened from that branch.
+- **Next step:** the checks of that pull request; Auto-fix and merging only on the owner's word.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **14:11** The owner tried it: `ask` cannot write a file, `general` can. They skipped the
+  rest (`/plan`, reject, then accept), which only its automatic test covers. The pull request
+  is opened at their word; Auto-fix and merging need their own word.
 - **13:59** All checks pass and the work is committed. The final review found nothing critical and five important points. Four are fixed,
   each with a test that failed before: a plan accepted after a rejected one ran as `plan`,
   which only reads; the rules of an agent file were lost where the agent is looked up by its
@@ -268,8 +271,8 @@ real model, and a loop beside a workflow job. Nobody has looked at pictures of t
 
 ## What to do next, in order
 
-1. **Deny-rule fixes:** built on `claude/deny-rules`. The owner tries it, then the pull
-   request on their word.
+1. **Deny-rule fixes:** the pull request from `claude/deny-rules`, until it is merged on the
+   owner's word.
 
 ### Known limits
 
