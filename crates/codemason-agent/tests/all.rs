@@ -182,6 +182,8 @@ mod test_custom_agent;
 #[path = "test_custom_agent_dirs.rs"]
 mod test_custom_agent_dirs;
 
+#[path = "test_desk_windows.rs"]
+mod test_desk_windows;
 #[path = "test_dispatch_resolution.rs"]
 mod test_dispatch_resolution;
 

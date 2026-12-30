@@ -18,9 +18,9 @@ name = "all"
 path = "tests/all.rs"
 
 [dependencies]
+codemason-types = { path = "../codemason-types" }
 anyhow = { workspace = true }
 image = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 
 # The capture itself exists on Linux only. `pipewire` links the system library

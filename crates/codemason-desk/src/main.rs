@@ -1,7 +1,7 @@
 //! `cdmn-desk`: captures the windows that a person has chosen.
 //!
 //! The codemason app starts it and speaks with it over standard input and output,
-//! see [`codemason_desk::protocol`]. It ends with its standard input, and with it
+//! see [`codemason_types::desk`]. It ends with its standard input, and with it
 //! every capture. It never captures a window that the person did not choose in the
 //! desktop's own dialog, and it writes no file.
 
@@ -22,7 +22,7 @@ fn main() -> anyhow::Result<()> {
 fn main() -> anyhow::Result<()> {
     use std::io::Write as _;
 
-    use codemason_desk::protocol::{Answer, Reply};
+    use codemason_types::desk::{Answer, Reply};
 
     let answer = Answer {
         id: None,

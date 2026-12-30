@@ -1,4 +1,5 @@
-//! The lines between the app and `cdmn-desk`: one JSON object for each.
+//! The lines between the app and `cdmn-desk`, the program that captures the
+//! windows a person shares: one JSON object for each.
 //!
 //! The app writes an [`Ask`]; an [`Answer`] with the same number follows, not
 //! always in the same order, because adding a window waits for the person. An

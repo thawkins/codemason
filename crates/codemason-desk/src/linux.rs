@@ -17,7 +17,7 @@ use ashpd::desktop::{PersistMode, ResponseError, Session};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use codemason_desk::picture::window_png;
-use codemason_desk::protocol::{Answer, Ask, Reply, Request};
+use codemason_types::desk::{Answer, Ask, Reply, Request};
 use futures::StreamExt as _;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 

@@ -1,6 +1,6 @@
 //! The lines between the app and `cdmn-desk`.
 
-use codemason_desk::protocol::{Answer, Ask, Reply, Request};
+use codemason_types::desk::{Answer, Ask, Reply, Request};
 
 #[test]
 fn every_request_and_reply_survives_a_round_trip() {
