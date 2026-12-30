@@ -125,6 +125,12 @@ impl App {
         // Read before the action is matched: a Delete answers it by deleting the
         // checkout as well as the session.
         let also_worktree = pending.also_worktree;
+        let deletes = matches!(
+            pending.action,
+            RowAction::DeleteSession { .. }
+                | RowAction::DeleteSessions { .. }
+                | RowAction::DeleteProject { .. }
+        );
         match pending.action {
             RowAction::DeleteSession { session_id, .. } => {
                 let result = self.delete_session_by_id_with(&session_id, also_worktree);
@@ -163,6 +169,9 @@ impl App {
             } => {
                 self.remove_autofix_action(&session_id, (&forge, &host, &repo, number));
             }
+        }
+        if deletes {
+            crate::clipboard::sweep_tool_images_in_background(&self.storage);
         }
     }
 

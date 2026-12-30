@@ -499,6 +499,55 @@ pub fn prune_unreferenced_clipboard_temp_files(
     prune_clipboard_temp_files_in_keeping(&paste_dir(), max_age, &keep)
 }
 
+/// Deletes the pictures of tool results that no stored message names and that
+/// are at least `min_age` old.
+///
+/// Nothing is deleted when a message cannot be read: it could name one.
+/// Blocking: it reads all messages.
+///
+/// # Arguments
+///
+/// * `storage` - the store whose messages name the pictures to keep.
+/// * `min_age` - protects a picture whose message is not stored yet.
+///
+/// # Returns
+///
+/// The number of files removed.
+///
+/// # Errors
+///
+/// Returns an error when the folder of the pictures cannot be read.
+pub fn sweep_tool_images(
+    storage: &codemason_agent::storage::Storage,
+    min_age: Duration,
+) -> std::io::Result<usize> {
+    match storage.referenced_attachment_paths() {
+        Ok(paths) => codemason_tools_core::tool_image::prune(&paths.into_iter().collect(), min_age),
+        Err(error) => {
+            tracing::warn!(%error, "cannot read the stored messages; the pictures of tools stay");
+            Ok(0)
+        }
+    }
+}
+
+/// [`sweep_tool_images`] on a thread of its own, for pictures older than an hour.
+pub(crate) fn sweep_tool_images_in_background(
+    storage: &std::sync::Arc<codemason_agent::storage::Storage>,
+) {
+    let storage = std::sync::Arc::clone(storage);
+    let sweep = move || match sweep_tool_images(&storage, TOOL_IMAGE_MIN_AGE) {
+        Ok(removed) => tracing::debug!(removed, "swept the pictures of tools"),
+        Err(error) => tracing::warn!(%error, "cannot sweep the pictures of tools"),
+    };
+    let thread = std::thread::Builder::new().name("tool-image-sweep".to_string());
+    if let Err(error) = thread.spawn(sweep) {
+        tracing::warn!(%error, "cannot start the sweep of the pictures of tools");
+    }
+}
+
+/// How old a picture of a tool must be before a sweep may delete it.
+const TOOL_IMAGE_MIN_AGE: Duration = Duration::from_hours(1);
+
 /// The directory pasted images are saved in: the test override when one is set
 /// (see [`set_paste_dir_override`]), else the project `target/temp/`.
 ///

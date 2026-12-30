@@ -122,3 +122,33 @@ fn is_empty_with_no_messages_at_all() {
         [] as [std::path::PathBuf; 0]
     );
 }
+
+#[test]
+fn the_pictures_of_a_tool_call_are_named() {
+    use codemason_types::message::{ToolCallState, ToolCallStatus};
+    let storage = storage();
+    let call = |output: serde_json::Value| MessagePart::ToolCall {
+        tool: "read".to_string(),
+        call_id: "call-1".to_string(),
+        state: Box::new(ToolCallState {
+            status: ToolCallStatus::Completed,
+            input: serde_json::json!({}),
+            output: Some(output),
+            error: None,
+            duration_ms: None,
+        }),
+    };
+    let calls = vec![
+        call(serde_json::json!({ "images": [{ "path": "/s/a.png" }, { "path": "/s/b.png" }] })),
+        call(serde_json::json!({ "images": "none" })),
+        call(serde_json::json!("text")),
+    ];
+    storage
+        .create_message(&Message::new("sess-1", Role::Assistant, calls))
+        .unwrap();
+    let paths = storage.referenced_attachment_paths().unwrap();
+    assert_eq!(
+        paths,
+        ["/s/a.png", "/s/b.png"].map(std::path::PathBuf::from)
+    );
+}

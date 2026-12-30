@@ -164,3 +164,32 @@ fn only_unnamed_old_files_are_pruned() {
     assert!(named.exists() && new.exists());
     assert!(!old.exists());
 }
+
+/// The sweep keeps what the messages of the database name, so both belong to the
+/// same profile: that of another one must not lose its pictures.
+#[test]
+fn the_store_is_beside_the_database() {
+    let _lock = crate::global_env_lock();
+    let state = codemason_config::user_dirs::global_state_dir().unwrap();
+    assert_eq!(store_root().unwrap(), state.join("tool_images"));
+}
+
+/// A picture that is given again is new again: the message that names it is not
+/// saved yet.
+#[test]
+fn the_same_picture_again_is_not_old() {
+    let _lock = crate::global_env_lock();
+    let bytes = picture(71, 3, ImageFormat::Png);
+    let first = store_image(&bytes).unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(&first.path)
+        .unwrap();
+    let hours = Duration::from_hours(2);
+    file.set_modified(std::time::SystemTime::now() - hours)
+        .unwrap();
+    drop(file);
+    store_image(&bytes).unwrap();
+    prune(&HashSet::new(), Duration::from_hours(1)).unwrap();
+    assert!(first.path.exists());
+}

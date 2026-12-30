@@ -72,10 +72,13 @@ pub fn image_format(bytes: &[u8]) -> Option<ImageFormat> {
     })
 }
 
-/// The folder of the store, or `None` when the user has no data folder.
+/// The folder of the store, or `None` when the user has no such folder.
+///
+/// It is beside the database, whose messages name the pictures to keep: with a
+/// second profile, [`prune`] must not find the pictures of the first.
 #[must_use]
 pub fn store_root() -> Option<PathBuf> {
-    codemason_config::user_dirs::data_dir().map(|dir| dir.join("codemason").join("tool_images"))
+    codemason_config::user_dirs::global_state_dir().map(|dir| dir.join("tool_images"))
 }
 
 /// Checks a picture, makes it smaller if it has to be, and stores it.
@@ -154,7 +157,7 @@ fn on_white(picture: &DynamicImage) -> RgbImage {
 
 /// Writes a checked picture into the store, named by its content.
 fn save(bytes: &[u8], format: ImageFormat, width: u32, height: u32) -> Result<ToolImage> {
-    let root = store_root().context("there is no data folder for the picture")?;
+    let root = store_root().context("there is no folder for the picture")?;
     let extension = format.extensions_str().first().copied().unwrap_or("img");
     let name = format!("{}.{extension}", hex::encode(Sha256::digest(bytes)));
     let path = root.join(name);

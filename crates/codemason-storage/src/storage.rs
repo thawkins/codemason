@@ -5979,7 +5979,8 @@ impl Storage {
         Ok(())
     }
 
-    /// The image-attachment file paths every stored message still refers to.
+    /// The files of all pictures that a stored message still refers to: attached
+    /// ones, and those that a tool gave (`images` in the output of its call).
     ///
     /// Pasted images live in a scratch directory
     /// (`<cwd>/target/temp/codemason_paste_*.png`) that is pruned by age, but a
@@ -6003,8 +6004,19 @@ impl Storage {
         for parts_json in rows {
             let parts: Vec<MessagePart> = serde_json::from_str(&parts_json)?;
             for part in parts {
-                if let MessagePart::Image(image) = part {
-                    paths.push(image.path);
+                match part {
+                    MessagePart::Image(image) => paths.push(image.path),
+                    MessagePart::ToolCall { state, .. } => {
+                        let images = state.output.as_ref().and_then(|it| it.get("images"));
+                        let images = images.and_then(serde_json::Value::as_array);
+                        paths.extend(
+                            images
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|image| image.get("path")?.as_str().map(PathBuf::from)),
+                        );
+                    }
+                    MessagePart::Text { .. } | MessagePart::Reasoning { .. } => {}
                 }
             }
         }
