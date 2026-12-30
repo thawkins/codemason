@@ -12,7 +12,7 @@ this page**, because work went on after it was written (see "Check the state fir
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
 - **Images in tool results are built** on `claude/tool-images`, not merged. **Next step:** the
-  owner's trial; the review and the complete check are done. A small pull request
+  pull request, at the owner's word; the review, the complete check and their trial are done. A small pull request
   for the forms of a path was proposed and is still open.
 
 ## Log, newest first
@@ -20,6 +20,9 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **17:59** The owner tried `read` on a picture with a model that sees: "it looks ok", and the
+  model described the picture in detail. They did not say whether they tried a model without
+  vision, which automatic tests cover. The pull request waits for their word.
 - **17:40** The complete check of images in tool results is green: 23,406 of 23,406 tests, doc
   tests, clippy, dead-code lint, rustdoc, format, guards. (Clippy asked for small style changes
   after the full test run; the 118 tests of that area ran again.) **It waits for the owner's
