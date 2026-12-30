@@ -615,7 +615,7 @@ impl SessionProcessor {
             )
         };
 
-        let allowed_set = crate::tool::build_allowed_tool_set(agent.allowed_tools.as_deref());
+        let allowed_set = crate::tool::build_allowed_tool_set(agent.offered_tools().as_deref());
         // T-016 (FR-006): compose the structured goal section once per loop
         // turn so the model knows its success state, verification command,
         // scope, constraints, and budget before the first action.

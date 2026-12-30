@@ -458,6 +458,8 @@ mod test_memory_tool_deny;
 #[path = "test_permission_helpers.rs"]
 mod test_permission_helpers;
 
+#[path = "test_read_only_agents.rs"]
+mod test_read_only_agents;
 #[path = "test_read_only_permission_categories.rs"]
 mod test_read_only_permission_categories;
 
@@ -1004,6 +1006,8 @@ mod test_session_worktree;
 /// Redirects the user-profile variables before any test runs.
 #[path = "../../../tests/common/profile_isolation.rs"]
 mod profile_isolation;
+#[path = "test_agent_file_rules.rs"]
+mod test_agent_file_rules;
 #[path = "test_agent_permission_deny.rs"]
 mod test_agent_permission_deny;
 #[path = "test_backend_find_on_path.rs"]

@@ -7036,7 +7036,12 @@ impl App {
     }
 
     pub(crate) fn execute_plan_restore(&mut self, session_id: &str, summary: &str) {
-        if let Some(prev_agent) = self.session.agent_stack.pop() {
+        // Nothing is stacked if the user chose the plan agent. It can only read, so
+        // the plan goes to the general agent.
+        let prev_agent = self.session.agent_stack.pop().or_else(|| {
+            (self.session.agent_info.name == "plan").then(|| self.select_general_agent())
+        });
+        if let Some(prev_agent) = prev_agent {
             let from_name = self.session.agent_name.clone();
             let to_name = prev_agent.name.clone();
 

@@ -107,10 +107,15 @@ impl App {
 
     /// Open plan-delegation mode for `session_id` with the task text and context.
     pub fn execute_plan_delegation(&mut self, session_id: &str, task: String, context: String) {
-        // Push current agent to stack so ExitPlanMode can restore it
-        self.session
-            .agent_stack
-            .push(self.session.agent_info.clone());
+        // Push current agent to stack so ExitPlanMode can restore it. After a
+        // rejected plan that is still the plan agent, which must not be the one
+        // that carries out the next plan: it can only read.
+        let stacked = self.session.agent_info.name != "plan";
+        if stacked {
+            self.session
+                .agent_stack
+                .push(self.session.agent_info.clone());
+        }
 
         // Find and switch to the plan agent
         let plan_agent = self
@@ -173,7 +178,9 @@ impl App {
         } else {
             self.push_log_no_agent(LogLevel::Error, "plan agent not found".to_string());
             // Pop the agent we just pushed since we can't delegate
-            self.session.agent_stack.pop();
+            if stacked {
+                self.session.agent_stack.pop();
+            }
         }
     }
 

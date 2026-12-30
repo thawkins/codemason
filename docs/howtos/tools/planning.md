@@ -14,8 +14,8 @@ Delegate analytical work to the plan agent.
 ## EnterPlanMode
 
 Enter plan mode / delegate analysis to the plan agent. The plan agent
-explores the codebase and produces a structured implementation plan. It is told to
-make no changes, but [nothing enforces it](../custom-agents.md#permission-rules).
+explores the codebase and produces a structured implementation plan. It
+[can only read](../custom-agents.md#read-only-agents).
 
 **Arguments**
 

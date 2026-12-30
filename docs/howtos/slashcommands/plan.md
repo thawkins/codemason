@@ -6,11 +6,8 @@
 `/plan` hands a task description to the plan agent, which analyses the
 codebase and returns a plan for the requested work. The current
 session delegates the description verbatim and waits for the plan agent to
-report back. The plan agent is told not to edit files, but
-[nothing enforces it](../custom-agents.md#permission-rules).
-**After `/plan`, `/agent plan` or `/agent explore`, the agent can change files and run commands
-without asking you**, unless a rule denies it. To be asked first, plan with
-`general` instead (`/agent general`).
+report back. The plan agent [can only read](../custom-agents.md#read-only-agents):
+it cannot edit files or run commands.
 Stop (`Esc`) ends its turn, and messages you queue meanwhile wait for it.
 
 The plan agent's output is analysis, not implementation. Implementation

@@ -174,6 +174,14 @@ pub struct PermissionRule {
     pub action: PermissionAction,
 }
 
+impl PermissionRule {
+    /// Whether the rule refuses what it matches.
+    #[must_use]
+    pub fn is_deny(&self) -> bool {
+        self.action == PermissionAction::Deny
+    }
+}
+
 /// An ordered list of [`PermissionRule`]s evaluated last-match-wins.
 pub type PermissionRuleset = Vec<PermissionRule>;
 
@@ -230,6 +238,8 @@ pub struct PermissionChecker {
     always_grants: HashMap<Permission, Vec<globset::GlobMatcher>>,
     /// See [`Self::own_lists`].
     own_lists: Option<Arc<OwnLists>>,
+    /// The rules of a project, which can only make the answer stricter.
+    project: Option<Box<Self>>,
 }
 
 impl PermissionChecker {
@@ -333,6 +343,18 @@ impl PermissionChecker {
             wildcard_rules,
             always_grants: HashMap::new(),
             own_lists: None,
+            project: None,
+        }
+    }
+
+    /// The checker for the general permission rules of `config`: the user's and
+    /// those of a project are asked separately, and the stricter answer counts.
+    #[must_use]
+    pub fn from_config(config: &crate::Config) -> Self {
+        let (users, project) = config.permission_groups();
+        Self {
+            project: (!project.is_empty()).then(|| Box::new(Self::new(project))),
+            ..Self::new(users)
         }
     }
 
@@ -345,7 +367,7 @@ impl PermissionChecker {
                 commands: Arc::new(crate::bash_lists::BashLists::of(config)),
                 dirs: crate::dir_lists::CompiledDirLists::of(config),
             })),
-            ..Self::new(config.permission.clone())
+            ..Self::from_config(config)
         }
     }
 
@@ -361,7 +383,8 @@ impl PermissionChecker {
     ///
     /// Permanent grants (from [`record_always`](Self::record_always)) are
     /// checked first; then the static ruleset is evaluated last-match-wins.
-    /// Returns [`PermissionAction::Ask`] if no rule matches.
+    /// Returns [`PermissionAction::Ask`] if no rule matches. With rules of a
+    /// project ([`from_config`](Self::from_config)), the stricter answer counts.
     ///
     /// Both the exact (custom) and normalized forms of `permission` are
     /// considered, so namespaced categories like `"file:read"` match rules
@@ -403,12 +426,34 @@ impl PermissionChecker {
             }
         }
 
+        let users = self.last_match(&targets, path);
+        let project = self
+            .project
+            .as_ref()
+            .and_then(|rules| rules.last_match(&targets, path));
+        match (users, project) {
+            (Some(PermissionAction::Deny), _) | (_, Some(PermissionAction::Deny)) => {
+                PermissionAction::Deny
+            }
+            (Some(PermissionAction::Ask), _) | (_, Some(PermissionAction::Ask)) => {
+                PermissionAction::Ask
+            }
+            (Some(PermissionAction::Allow), _) | (_, Some(PermissionAction::Allow)) => {
+                PermissionAction::Allow
+            }
+            (None, None) => PermissionAction::Ask,
+        }
+    }
+
+    /// The action of the last rule that matches one of `targets` and `path`,
+    /// "always" grants and the rules of a project left out.
+    fn last_match(&self, targets: &[Permission; 2], path: &str) -> Option<PermissionAction> {
         // Evaluate ruleset in the original ruleset order (last matching rule
         // wins), whether the match came from a permission bucket or a wildcard.
         let mut matched: Option<(usize, PermissionAction)> = None;
 
         // Permission-specific rules: check both exact and normalized buckets.
-        for target in &targets {
+        for target in targets {
             if let Some(rules) = self.rules_by_permission.get(target) {
                 for (index, matcher, action) in rules {
                     let later = match &matched {
@@ -433,7 +478,7 @@ impl PermissionChecker {
             }
         }
 
-        matched.map_or(PermissionAction::Ask, |(_, action)| action)
+        matched.map(|(_, action)| action)
     }
 
     /// Records a permanent "always allow" grant for the given permission and

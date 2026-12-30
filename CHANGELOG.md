@@ -27,9 +27,24 @@
 - A project cannot be deleted while the workflow of one of its jobs waits for an approval.
 - **Lazy tools:** `agent_complete`, `list_agents` and `wait_agents` are always sent. A sub-agent no
   longer has to load the tool that ends its run, nor its parent the tools that follow it.
+- **The agents `ask`, `plan`, `explore`, `security-auditor` and `team-leader` can now only read.**
+  They no longer have the shell, skills, MCP and plugin tools, `http_request` or the tools that
+  start other agents (`team-leader` keeps those for its team). No setting changes that. Use
+  `general` for what needs more.
+- **`deny` rules in agent files are now enforced.** An agent file with such rules that worked
+  before can be refused a call now. `allow` and `ask` rules there still grant nothing.
 
 ### Fixed
 
+- **Security:** the config of a project can no longer loosen your rules. Before, an `ask` rule
+  there could replace a `deny` of yours, an `agent.<name>` entry dropped your deny rules for that
+  agent, and `default_agent` could switch to an agent without them. The stricter answer counts
+  now, your deny rules stay, and a default agent of your own choice, or one with deny rules,
+  is kept. A project can no longer bind your agents to an ACP program either.
+- **Security:** a team blueprint could run a tool that the leader of the team may not use, if a
+  general `allow` rule covered it.
+- **Security:** the read-only built-in agents could change files and run commands, without a
+  question under YOLO or `--yes`, or as a sub-agent.
 - **Bash:** a command with `cd` or `pushd` to a one-part absolute path, such as `cd /tmp`, no
   longer hangs its agent for ever. The check for leaving the working directory looped before the
   command started, so neither the timeout nor a cancel could end it. Such a command is now

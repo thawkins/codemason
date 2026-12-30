@@ -990,6 +990,14 @@ pub struct AdoptedSetStore {
     /// dropped: it says something about the session, whatever the mode. Only
     /// [`Self::remove`] forgets it.
     without_editor_tools: parking_lot::RwLock<HashSet<String>>,
+    /// The sessions whose agent has a tool limit, kept as long and for the same
+    /// reason as `without_editor_tools`.
+    tool_limits: parking_lot::RwLock<HashMap<String, crate::agent::ToolLimit>>,
+    /// The rules of the sessions whose agent has some, for a tool that runs other
+    /// tools ([`Self::refusal`]).
+    agent_rules: parking_lot::RwLock<
+        HashMap<String, std::sync::Arc<crate::session::permissions::AgentRules>>,
+    >,
 }
 
 /// Test seam for the lazy-load fail-open path (spec `metatoolspec` FR-014).
@@ -1179,14 +1187,72 @@ impl AdoptedSetStore {
         self.without_editor_tools.read().contains(session_id)
     }
 
+    /// Set the tool limit of the session's agent for its next sets.
+    ///
+    /// # Returns
+    ///
+    /// `true` when that changed, so the current set must be rebuilt.
+    pub fn limit_tools(&self, session_id: &str, limit: crate::agent::ToolLimit) -> bool {
+        let mut limits = self.tool_limits.write();
+        let before = if limit == crate::agent::ToolLimit::None {
+            limits.remove(session_id)
+        } else {
+            limits.insert(session_id.to_string(), limit)
+        };
+        before.unwrap_or_default() != limit
+    }
+
+    /// The tool limit of the session's agent ([`Self::limit_tools`]).
+    #[must_use]
+    pub fn tool_limit(&self, session_id: &str) -> crate::agent::ToolLimit {
+        let limits = self.tool_limits.read();
+        limits.get(session_id).copied().unwrap_or_default()
+    }
+
+    /// Set the rules of the session's agent.
+    pub fn set_agent_rules(
+        &self,
+        session_id: &str,
+        rules: Option<std::sync::Arc<crate::session::permissions::AgentRules>>,
+    ) {
+        let mut all = self.agent_rules.write();
+        match rules {
+            Some(rules) => all.insert(session_id.to_string(), rules),
+            None => all.remove(session_id),
+        };
+    }
+
+    /// Why the session's agent may not make this call, by its tool limit
+    /// ([`Self::limit_tools`]) and its rules ([`Self::set_agent_rules`]). For a tool
+    /// that runs other tools: those calls do not pass the dispatch.
+    #[must_use]
+    pub fn refusal(
+        &self,
+        session_id: &str,
+        permission: &str,
+        tool_name: &str,
+        input: &serde_json::Value,
+    ) -> Option<String> {
+        let limit = self.tool_limit(session_id);
+        if !limit.allows(tool_name) {
+            return Some(limit.refusal(tool_name, "the agent of this session"));
+        }
+        let rules = self.agent_rules.read().get(session_id).cloned()?;
+        rules
+            .deny(permission, tool_name, input)
+            .then(|| rules.refusal(tool_name))
+    }
+
     /// Forget the session, which is over, returning its adopted set if it had one.
     ///
     /// Its `auto` decision is dropped with it: a closed session's choice is no
     /// longer needed, and a new session starts undecided. So is what
-    /// [`Self::withhold_editor_tools`] has noted. Should the session go on all the
+    /// [`Self::withhold_editor_tools`] and [`Self::limit_tools`] have noted. Should the session go on all the
     /// same, its next turn notes that again and builds its set anew.
     pub fn remove(&self, session_id: &str) -> Option<AdoptedSet> {
         self.without_editor_tools.write().remove(session_id);
+        self.tool_limits.write().remove(session_id);
+        self.agent_rules.write().remove(session_id);
         self.end_epoch(session_id)
     }
 

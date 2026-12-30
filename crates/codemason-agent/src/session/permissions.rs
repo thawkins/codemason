@@ -48,6 +48,78 @@ pub fn agent_deny_checker(
     (!rules.is_empty()).then(|| Arc::new(PermissionChecker::new(rules)))
 }
 
+/// The rules that an agent's own entries put on its tool calls. They only refuse:
+/// nothing here grants a call.
+pub struct AgentRules {
+    /// The agent's name, for the refusal.
+    agent: String,
+    /// One checker per place where the agent has rules; any of them can refuse.
+    checkers: Vec<Arc<PermissionChecker>>,
+}
+
+impl std::fmt::Debug for AgentRules {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentRules")
+            .field("agent", &self.agent)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AgentRules {
+    /// The deny rules under `agent.<name>.permission` in `config`, and the rules in
+    /// the files of `agent`; `None` if there is no deny rule. In a file the last
+    /// match wins, so an `allow` can make an exception to a `deny` before it.
+    ///
+    /// `working_dir` is where the agent works. Some callers look an agent up by its
+    /// name alone, so its files are looked up here if it comes without their rules.
+    #[must_use]
+    pub fn for_agent(
+        config: &codemason_config::Config,
+        agent: &crate::agent::AgentInfo,
+        working_dir: &std::path::Path,
+    ) -> Option<Self> {
+        let resolved = if agent.file_rules.is_empty() {
+            crate::agent::resolve_agent_with_customs(&agent.name, config, working_dir).ok()
+        } else {
+            None
+        };
+        let files = resolved
+            .as_deref()
+            .unwrap_or(agent)
+            .file_rules
+            .iter()
+            .filter(|rules| rules.iter().any(crate::permission::PermissionRule::is_deny))
+            .map(|rules| Arc::new(PermissionChecker::new(rules.clone())));
+        let checkers: Vec<_> = agent_deny_checker(config, &agent.name)
+            .into_iter()
+            .chain(files)
+            .collect();
+        (!checkers.is_empty()).then(|| Self {
+            agent: agent.name.clone(),
+            checkers,
+        })
+    }
+
+    /// Whether one of the rules refuses this call; the arguments are those of
+    /// [`agent_rules_deny`].
+    #[must_use]
+    pub fn deny(&self, permission: &str, tool_name: &str, input: &Value) -> bool {
+        self.checkers
+            .iter()
+            .any(|rules| agent_rules_deny(rules, permission, tool_name, input))
+    }
+
+    /// What the refusal of a call of `tool_name` says.
+    #[must_use]
+    pub fn refusal(&self, tool_name: &str) -> String {
+        let agent = &self.agent;
+        format!(
+            "Permission denied by the permission rules of agent '{agent}' (its agent file or \
+             agent.{agent}.permission) for {tool_name}"
+        )
+    }
+}
+
 /// Whether an agent's deny rules refuse this call (CO-19).
 ///
 /// The resource is resolved as the session checker resolves it: the input's

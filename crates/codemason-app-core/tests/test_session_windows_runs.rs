@@ -178,7 +178,7 @@ async fn ended_unheard(fault: Fault) -> Run {
 async fn a_stopped_queue_waits_for_the_events_of_a_turn_that_is_over() {
     let mut wrong = Vec::new();
     for fault in [Fault::Client, Fault::Steps, Fault::Length, Fault::None] {
-        let mut run = ended_unheard(fault).await;
+        let mut run = Box::pin(ended_unheard(fault)).await;
         run.app.resume_queue_after_focus().await;
         let unheard = ["later", "last"];
         assert_eq!(queue(&run), unheard, "{fault:?}: not handled yet");
@@ -203,7 +203,7 @@ async fn a_stopped_queue_waits_for_the_events_of_a_turn_that_is_over() {
 /// Stop was pressed while that turn ran. Its late error is no failure then.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_that_is_over_unheard_stays_stopped() {
-    let mut run = ended_unheard(Fault::Client).await;
+    let mut run = Box::pin(ended_unheard(Fault::Client)).await;
     let flag = run.view().cancel_flag.as_ref().expect("a turn");
     flag.store(true, std::sync::atomic::Ordering::Relaxed);
     run.app.resume_queue_after_focus().await;

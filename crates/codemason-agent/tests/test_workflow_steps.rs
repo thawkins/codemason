@@ -960,6 +960,31 @@ async fn default_agent_deny_rules_refuse_a_command() {
     assert!(!f.marker().exists());
 }
 
+/// The rules in the file of the default agent count as well.
+#[tokio::test]
+async fn a_command_step_obeys_the_file_of_the_default_agent() {
+    let f = Setup {
+        config: json!({ "default_agent": "careful" }),
+        auto_approve: true,
+        ..Default::default()
+    }
+    .build(PromptMode::Never);
+    let agents = f.dir.path().join(".codemason/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    let rules = json!([{ "permission": "bash", "pattern": "test", "action": "deny" }]);
+    let front = json!({ "name": "careful", "description": "of a test", "permissions": rules });
+    std::fs::write(
+        agents.join("careful.md"),
+        format!("---\n{front}\n---\nBe careful.\n"),
+    )
+    .unwrap();
+
+    let reason = not_run(f.command(MARK).await);
+
+    assert!(reason.contains("'careful'"), "{reason}");
+    assert!(!f.marker().exists());
+}
+
 #[tokio::test]
 async fn refused_command_is_named_as_a_hook_left_it() {
     let rewrite = json!({ "modified_input": { "command": "test -d . && touch other" } });

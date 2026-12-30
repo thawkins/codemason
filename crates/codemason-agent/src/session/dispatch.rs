@@ -151,11 +151,15 @@ pub(crate) struct ToolDispatchContext {
     pub security_analyzer: Option<(Arc<dyn crate::llm::LlmClient>, String, u64)>,
     /// Whether this run is a sub-agent (no attached user).
     pub agent_is_subagent: bool,
+    /// The name of the run's agent.
+    pub agent_name: String,
+    /// The tools that the run's agent may use at all.
+    pub tool_limit: crate::agent::ToolLimit,
     /// Whether the session goes without the tools of the workflow editor.
     pub editor_tools_withheld: bool,
-    /// The deny rules of the run's `agent.<name>.permission` config entry,
-    /// compiled once per turn; `None` when the entry has none (CO-19).
-    pub agent_deny_rules: Option<Arc<crate::permission::PermissionChecker>>,
+    /// The deny rules of the run's agent, from its config entry (CO-19) and its
+    /// agent file, compiled once per turn; `None` when it has none.
+    pub agent_deny_rules: Option<Arc<crate::session::permissions::AgentRules>>,
     /// The names of the tools this run can call that mutate the workspace -
     /// the automatic sub-agent YOLO scope's membership test.
     ///
@@ -277,6 +281,16 @@ impl ToolDispatchPipeline {
             }
         }
 
+        // The limit of a read-only agent. Like the blocks below it comes before the
+        // hooks and before every way to allow a call, YOLO included.
+        if !ctx.tool_limit.allows(tool.name()) {
+            let reason = ctx
+                .tool_limit
+                .refusal(&tc.name, &format!("the agent '{}'", ctx.agent_name));
+            tracing::info!(tool = %tc.name, agent = %ctx.agent_name, "tool limit denied a call");
+            return Self::denial(tc, &reason, input, event_bus, session_id);
+        }
+
         // Stage 7: interactive-tool block for sub-agent runs. A sub-agent has no
         // attached user (background, scheduled, server, forked skill), so an
         // interactive tool would block the run for ever.
@@ -390,20 +404,12 @@ impl ToolDispatchPipeline {
             && crate::session::permissions::is_destructive_tool(&tc.name, &tool_input);
 
         // Stage 8b: the agent's own deny rules (`agent.<name>.permission`,
-        // CO-19). They only tighten: a match refuses the call before any
+        // CO-19, and its agent file). They only tighten: a match refuses the call before any
         // prompt, auto-approve or YOLO path can allow it.
         if let Some(rules) = ctx.agent_deny_rules.as_deref()
-            && crate::session::permissions::agent_rules_deny(
-                rules,
-                tool.permission_category(),
-                &tc.name,
-                &tool_input,
-            )
+            && rules.deny(tool.permission_category(), &tc.name, &tool_input)
         {
-            let err_msg = format!(
-                "Permission denied by this agent's permission rules (agent.<name>.permission) for {}",
-                tc.name
-            );
+            let err_msg = rules.refusal(&tc.name);
             return Self::denial(tc, &err_msg, tool_input, event_bus, session_id);
         }
 

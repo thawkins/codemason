@@ -882,7 +882,8 @@ fn a_team_of_that_name_in_another_folder_is_not_its_team() {
             }
 
             let agents = codemason_agent::agent::builtin_agents();
-            let mut leader = codemason_agent::agent::AgentInfo::clone(&agents[0]);
+            let leader = agents.iter().find(|known| known.name == "team-leader");
+            let mut leader = codemason_agent::agent::AgentInfo::clone(leader.unwrap());
             leader.model = Some(codemason_agent::agent::ModelRef {
                 provider_id: "ollama".into(),
                 model_id: "qwen3:latest".into(),

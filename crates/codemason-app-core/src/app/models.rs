@@ -2392,6 +2392,7 @@ impl App {
         let sent: std::collections::HashSet<String> =
             codemason_agent::tool::filter_editor_tools(sent, backend, &aliases)
                 .iter()
+                .filter(|def| self.session.agent_info.tool_limit.allows(&def.name))
                 .map(|def| def.name.clone())
                 .collect();
         // With an adopted set (lazy mode) the Model column is the tool's status
