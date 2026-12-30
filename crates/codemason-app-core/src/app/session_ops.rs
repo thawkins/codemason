@@ -1257,7 +1257,8 @@ impl App {
                 &combined,
             );
 
-            if let Err(e) = processor.process_message(&sid, &prompt, &agent, flag).await {
+            let turn = processor.process_message(&sid, &prompt, &agent, flag);
+            if let Err(e) = codemason_agent::desk::in_app(turn).await {
                 // A user-visible failure: at `debug` it was invisible at the
                 // default level, so `!cmd` output could be lost silently.
                 tracing::warn!(error = %e, "Failed to process bang command output");
@@ -1406,10 +1407,8 @@ impl App {
             };
 
             if image_paths.is_empty() && decisions.is_none() {
-                if let Err(e) = processor
-                    .process_message(&sid, &final_text, &agent, flag)
-                    .await
-                {
+                let turn = processor.process_message(&sid, &final_text, &agent, flag);
+                if let Err(e) = codemason_agent::desk::in_app(turn).await {
                     tracing::error!(error = %e, "Failed to process message");
                 }
             } else {
@@ -1454,10 +1453,8 @@ impl App {
                     codemason_agent::message::Role::User,
                     parts,
                 );
-                if let Err(e) = processor
-                    .process_user_message(&sid, user_msg, &agent, flag)
-                    .await
-                {
+                let turn = processor.process_user_message(&sid, user_msg, &agent, flag);
+                if let Err(e) = codemason_agent::desk::in_app(turn).await {
                     tracing::error!(error = %e, "Failed to process message with several parts");
                 }
             }

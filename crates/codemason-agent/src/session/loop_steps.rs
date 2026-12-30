@@ -721,6 +721,9 @@ impl SessionProcessor {
             crate::tool::filter_forge_tools(effective_defs, forge, alias_table);
         let backend = session_config.effective_execution_backend();
         let effective_defs = crate::tool::filter_editor_tools(effective_defs, backend, alias_table);
+        let desk_withheld = crate::desk::is_withheld(session_id, self.session_manager.storage());
+        let effective_defs =
+            crate::tool::filter_desk_tool(effective_defs, desk_withheld, alias_table);
 
         // Lazy tool loading (spec `metatoolspec` FR-009, FR-012, FR-013): in
         // lazy mode the system prompt's tool reference and the deferred manifest
@@ -789,6 +792,7 @@ impl SessionProcessor {
                         .collect();
                     let base = crate::tool::filter_forge_tools(Arc::new(base), forge, alias_table);
                     let base = crate::tool::filter_editor_tools(base, backend, alias_table);
+                    let base = crate::tool::filter_desk_tool(base, desk_withheld, alias_table);
                     (base, set.manifest().to_string())
                 }
                 None => (effective_defs, String::new()),

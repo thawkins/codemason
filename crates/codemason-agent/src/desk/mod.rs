@@ -18,6 +18,14 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use anyhow::Result;
 use codemason_storage::storage::{SessionKind, Storage};
 
+/// The tool that looks, and the permission it needs.
+pub const TOOL: &str = "desk_look";
+
+/// Why a session may not look.
+pub const REFUSAL: &str = "'desk_look' is not available: DESK is off, or nobody works with this \
+                           session in the desktop app. Only the person can turn DESK on. \
+                           Continue without it";
+
 /// The most characters of a window's name.
 pub const MAX_NAME: usize = 60;
 
@@ -78,6 +86,30 @@ pub struct Desk {
     capture: Arc<dyn DeskCapture>,
     windows: Mutex<Vec<SharedWindow>>,
     watched: Mutex<HashSet<String>>,
+    /// Sessions whose latest turn a client of the HTTP server asked for. It can do so
+    /// in any session, also in a sub-agent's of a chat that is watched.
+    outside: Mutex<HashSet<String>>,
+}
+
+tokio::task_local! {
+    /// Set during a turn that the desktop app started.
+    static IN_APP: ();
+}
+
+/// Run the turn `fut`, which the desktop app starts for the person in front of it.
+/// The latest turn of a session decides whether it may look, so a turn that is started
+/// in any other way takes that away.
+///
+/// The scope covers `fut` itself, not tasks it spawns with `tokio::spawn`.
+pub fn in_app<F: Future>(fut: F) -> impl Future<Output = F::Output> {
+    // Boxed, because the future of a turn is large.
+    IN_APP.scope((), Box::pin(fut))
+}
+
+/// Whether `session` may not look now: `DESK` is off, or see [`Desk::may_look`].
+#[must_use]
+pub fn is_withheld(session: &str, storage: &Storage) -> bool {
+    !codemason_config::desk::is_on() || !desk().may_look(session, storage)
 }
 
 static DESK: OnceLock<Desk> = OnceLock::new();
@@ -117,6 +149,7 @@ impl Desk {
             capture,
             windows: Mutex::default(),
             watched: Mutex::default(),
+            outside: Mutex::default(),
         }
     }
 
@@ -189,7 +222,8 @@ impl Desk {
     /// See [`LookError`].
     pub async fn look(&self, name: &str) -> Result<Option<Vec<u8>>, LookError> {
         let known = lock(&self.windows).clone();
-        let found = known.iter().find(|it| is_same(&it.name, name.trim()));
+        // To the letter, because permission rules go by the name in the call.
+        let found = known.iter().find(|it| it.name == name);
         let open = self.windows();
         let Some(window) = found else {
             return Err(if open.is_empty() {
@@ -229,8 +263,21 @@ impl Desk {
         self.capture.end().await;
     }
 
+    /// Note who started the turn of `session` that begins now ([`in_app`]).
+    pub(crate) fn begin_turn(&self, session: &str) {
+        if IN_APP.try_with(|()| ()).is_ok() {
+            self.watch(session);
+        } else {
+            self.unwatch(session);
+            if crate::session::permissions::is_turn_of_server() {
+                lock(&self.outside).insert(session.to_string());
+            }
+        }
+    }
+
     /// Note that the person has started the latest turn of `session` in the app.
     pub fn watch(&self, session: &str) {
+        lock(&self.outside).remove(session);
         lock(&self.watched).insert(session.to_string());
     }
 
@@ -245,6 +292,9 @@ impl Desk {
     pub fn may_look(&self, session: &str, storage: &Storage) -> bool {
         let mut id = session.to_string();
         for _ in 0..MAX_PARENTS {
+            if lock(&self.outside).contains(&id) {
+                return false;
+            }
             let kind = match storage.session_kind(&id) {
                 Ok(Some(kind)) => kind,
                 Ok(None) => return false,

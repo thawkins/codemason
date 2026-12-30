@@ -237,6 +237,8 @@ mod test_context_panel_t015;
 mod test_cut_off_one_shot;
 #[path = "test_db_command.rs"]
 mod test_db_command;
+#[path = "test_desk_turns.rs"]
+mod test_desk_turns;
 #[path = "test_diff_view.rs"]
 mod test_diff_view;
 #[path = "test_dirs_settings.rs"]

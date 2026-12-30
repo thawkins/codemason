@@ -80,7 +80,9 @@ async fn a_look_finds_the_window_by_its_name() {
     assert_eq!(desk.look("Browser").await, Err(LookError::NoWindows));
     let window = desk.add().await.unwrap().unwrap();
     desk.rename(window.id, "Browser");
-    assert_eq!(desk.look(" browser ").await, Ok(Some(vec![1])));
+    assert_eq!(desk.look("Browser").await, Ok(Some(vec![1])));
+    // Permission rules go by the name as it is written in the call.
+    assert!(desk.look("browser").await.is_err());
     assert_eq!(
         desk.look("Editor").await,
         Err(LookError::Unknown {

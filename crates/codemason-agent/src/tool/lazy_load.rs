@@ -990,6 +990,8 @@ pub struct AdoptedSetStore {
     /// dropped: it says something about the session, whatever the mode. Only
     /// [`Self::remove`] forgets it.
     without_editor_tools: parking_lot::RwLock<HashSet<String>>,
+    /// The sessions whose sets have `desk_look`, kept as long and for the same reason.
+    with_desk_tool: parking_lot::RwLock<HashSet<String>>,
     /// The sessions whose agent has a tool limit, kept as long and for the same
     /// reason as `without_editor_tools`.
     tool_limits: parking_lot::RwLock<HashMap<String, crate::agent::ToolLimit>>,
@@ -1187,6 +1189,26 @@ impl AdoptedSetStore {
         self.without_editor_tools.read().contains(session_id)
     }
 
+    /// Set whether the session's next sets have `desk_look`.
+    ///
+    /// # Returns
+    ///
+    /// `true` when that changed, so the current set must be rebuilt.
+    pub fn offer_desk_tool(&self, session_id: &str, offered: bool) -> bool {
+        let mut sessions = self.with_desk_tool.write();
+        if offered {
+            sessions.insert(session_id.to_string())
+        } else {
+            sessions.remove(session_id)
+        }
+    }
+
+    /// Whether the session's sets have `desk_look` ([`Self::offer_desk_tool`]).
+    #[must_use]
+    pub fn offers_desk_tool(&self, session_id: &str) -> bool {
+        self.with_desk_tool.read().contains(session_id)
+    }
+
     /// Set the tool limit of the session's agent for its next sets.
     ///
     /// # Returns
@@ -1251,6 +1273,7 @@ impl AdoptedSetStore {
     /// same, its next turn notes that again and builds its set anew.
     pub fn remove(&self, session_id: &str) -> Option<AdoptedSet> {
         self.without_editor_tools.write().remove(session_id);
+        self.with_desk_tool.write().remove(session_id);
         self.tool_limits.write().remove(session_id);
         self.agent_rules.write().remove(session_id);
         self.end_epoch(session_id)

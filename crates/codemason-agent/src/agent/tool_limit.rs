@@ -101,6 +101,10 @@ const READ_ONLY_TOOLS: &[&str] = &[
     "team_shutdown_ack",
 ];
 
+/// Tools that only read but that only the desktop app has, so that they are in no
+/// list of [`ToolLimit::tools`], whose names every registry has.
+pub(super) const APP_TOOLS: &[&str] = &[crate::desk::TOOL];
+
 /// What a team leader may use besides: the tools that run its team.
 const TEAM_LEADER_TOOLS: &[&str] = &[
     "team_create",
@@ -168,8 +172,10 @@ impl ToolLimit {
         };
         match self {
             Self::None => true,
-            Self::ReadOnly => named(READ_ONLY_TOOLS),
-            Self::TeamLeader => named(READ_ONLY_TOOLS) || named(TEAM_LEADER_TOOLS),
+            Self::ReadOnly => named(READ_ONLY_TOOLS) || named(APP_TOOLS),
+            Self::TeamLeader => {
+                named(READ_ONLY_TOOLS) || named(APP_TOOLS) || named(TEAM_LEADER_TOOLS)
+            }
         }
     }
 }

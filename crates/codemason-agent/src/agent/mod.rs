@@ -693,7 +693,10 @@ impl AgentInfo {
                 let allowed = names.iter().filter(|name| self.tool_limit.allows(name));
                 Some(allowed.cloned().collect())
             }
-            _ => Some(limited.into_iter().map(String::from).collect()),
+            _ => {
+                let limited = limited.iter().chain(tool_limit::APP_TOOLS);
+                Some(limited.map(ToString::to_string).collect())
+            }
         }
     }
 
