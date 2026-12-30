@@ -12,8 +12,8 @@ this page**, because work went on after it was written (see "Check the state fir
   built, reviewed and corrected, on the local branch `claude/workflow-triggers`. It is
   pushed as a backup and has no pull request.
 - The newest `main` (`ac8185af`) is merged into the branch.
-- The full test run passed.
-- **Next steps:** the last checks, the owner tries it, and a pull request only when the owner
+- The full test run and all last checks passed.
+- **Next steps:** the owner tries it, and a pull request only when the owner
   says so.
 
 ## Log, newest first
@@ -21,6 +21,8 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **08:54** All last checks pass: formatting, clippy, dead code, rustdoc, 15 guards, doc links,
+  335 doc tests, 9 ACP tests. Next: the owner tries it.
 - **08:50** Added how to make the worktree again from the backup on GitHub.
 - **08:43** Full test run on `fb50bb74` finished: exit 0, no failure. The sentence in
   `scheduled.md` is corrected. The last checks run; output in `target/temp/final/`.
@@ -219,11 +221,9 @@ real model, and a loop beside a workflow job. Nobody has looked at pictures of t
 
 ## What to do next, in order
 
-1. **Last checks:** the `guards` skill, CI's clippy flags, dead-code lint, rustdoc check, doc
-   tests (`cargo test --workspace --doc`) and doc links.
-2. **The owner tries it** in a real window, with a workflow that has an approval step and a job
+1. **The owner tries it** in a real window, with a workflow that has an approval step and a job
    that runs it. A real model is used only if the owner says so.
-3. **Tell the owner** all rulings and all `minor (deferred)` lines of the ledger, and ask the
+2. **Tell the owner** all rulings and all `minor (deferred)` lines of the ledger, and ask the
    questions below. Then a pull request, only when the owner asks. Offer Auto-fix afterwards;
    approval for Auto-fix or merging counts for one pull request only.
 
