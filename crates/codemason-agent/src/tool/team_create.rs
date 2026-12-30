@@ -60,14 +60,11 @@ async fn dispatch_seed_tool(
     };
     // A seed must be allowed for every file it touches.
     let resources = crate::session::permissions::call_resources(category, tool_name, &input);
-    for (permission, resource) in resources {
-        let action = crate::session::permissions::check_rules(
-            &checker.read(),
-            &permission,
-            &resource,
-            &ctx.working_dir,
-        );
-        seed_resource_allowed(action, &permission, &resource, tool_name)?;
+    for resource in resources {
+        let places = resource.places(&ctx.working_dir);
+        let permission = &resource.permission;
+        let action = crate::session::permissions::check_rules(&checker.read(), permission, &places);
+        seed_resource_allowed(action, permission, &resource.text, tool_name)?;
     }
     tool.execute(input, ctx).await
 }

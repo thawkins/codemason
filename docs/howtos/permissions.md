@@ -116,15 +116,19 @@ rules.
 **A pattern is compared with the file, not with the path as the agent writes it.**
 `secrets/**` matches `secrets/key`, `./secrets/key`, `docs/../secrets/key`,
 `/home/me/project/secrets/key` and the folder `secrets` itself. You can write a pattern relative
-to the working folder or as an absolute path. If a path goes through a symlink, the link and the
+to the working folder, with `../` or as an absolute path. A pattern without such a start, as
+`**/docs/**`, is about folders in the working folder, not about where that folder is. If a path goes through a symlink, the link and the
 file it leads to are both checked, and the stricter answer counts. Every file of a call is
 checked: `copy_file` needs `read` for its source and `edit` for its destination, `move_file`
-needs `edit` for both, and `diff_files` needs `read` for both.
+needs `edit` for both, `diff_files` needs `read` for both, and `pdf_write` needs `read` for its
+pictures. A file that can be moved out of a folder can be read afterwards, so deny `edit` too.
 
-Two things such a rule does not stop:
+What such a rule does not stop:
 
 - **Searches from a folder above.** `Grep` or `Glob` on the whole project still finds files in
   `secrets/`.
+- **Moving a folder above.** With `deny config/secrets/**`, `move_file` can still rename `config`.
+- **An absolute pattern that itself goes through a symlink.** Write the real path.
 - **Shell commands.** `cat secrets/key` is checked as `cat` (see below).
 
 ### Rule Object
@@ -441,8 +445,8 @@ attempts to `cd` or `pushd` outside the working directory. See
 Before a rule or a `dirs` list is asked, the path of a file is resolved: `.` and `..` are
 removed, and symlinks are followed (`places` in
 `crates/codemason-agent/src/session/rule_paths.rs`). An "Always" answer is stored for the
-resolved path. The working directory guard resolves paths in the same way, so
-`cd ../etc` or a symlink does not get past it.
+resolved path. The guard that keeps tools in the working directory is separate code, and it
+resolves paths too.
 
 ---
 

@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 use crate::event::{Event, EventBus};
 use crate::permission::{PermissionAction, PermissionChecker};
+use crate::session::rule_paths::Place;
 
 /// Compile the deny rules of `agent.<agent_name>.permission` (CO-19).
 ///
@@ -159,8 +160,9 @@ fn rules_deny(
     } else {
         call_resources(permission, tool_name, input)
             .iter()
-            .any(|(permission, resource)| {
-                check_rules(rules, permission, resource, working_dir) == PermissionAction::Deny
+            .any(|resource| {
+                let places = resource.places(working_dir);
+                check_rules(rules, &resource.permission, &places) == PermissionAction::Deny
             })
     }
 }
@@ -173,38 +175,42 @@ fn is_file_permission(permission: &str) -> bool {
         || permission == "write"
 }
 
-/// The places that the rules judge for `resource`, each with its spellings: see
-/// [`rule_paths::places`]. What is not a file has one place with one spelling.
-///
-/// [`rule_paths::places`]: crate::session::rule_paths::places
-fn rule_places(
-    permission: &str,
-    resource: &str,
-    working_dir: &std::path::Path,
-) -> Vec<Vec<String>> {
-    if is_file_permission(permission) {
-        crate::session::rule_paths::places(working_dir, resource)
-    } else {
-        vec![vec![resource.to_string()]]
-    }
-}
-
-/// What `rules` say about `resource`, a path of a call made in `working_dir` or
-/// another resource. If a path leads to two places, the stricter answer counts.
+/// What the `rules` say about a resource. If it stands for two places, the stricter
+/// answer counts.
 pub(crate) fn check_rules(
     rules: &PermissionChecker,
     permission: &str,
-    resource: &str,
-    working_dir: &std::path::Path,
+    places: &[Place],
 ) -> PermissionAction {
-    let answers: Vec<_> = rule_places(permission, resource, working_dir)
+    let answers: Vec<_> = places
         .iter()
-        .map(|place| rules.check_spellings(permission, place))
+        .map(|place| rules.check_spellings(permission, &place.spellings))
         .collect();
     [PermissionAction::Deny, PermissionAction::Ask]
         .into_iter()
         .find(|strict| answers.contains(strict))
         .unwrap_or(PermissionAction::Allow)
+}
+
+/// Something that a call touches.
+pub(crate) struct CallResource {
+    /// The permission it needs.
+    pub(crate) permission: String,
+    /// The resource as the call names it.
+    pub(crate) text: String,
+    /// Whether it is a file; else it is a search text, for example.
+    is_file: bool,
+}
+
+impl CallResource {
+    /// What the rules judge, for a call made in `working_dir`.
+    pub(crate) fn places(&self, working_dir: &std::path::Path) -> Vec<Place> {
+        if self.is_file && is_file_permission(&self.permission) {
+            crate::session::rule_paths::places(working_dir, &self.text)
+        } else {
+            vec![Place::of_text(&self.text)]
+        }
+    }
 }
 
 /// Every resource of a call with the permission it needs: `permission`, the one of
@@ -213,27 +219,49 @@ pub(crate) fn call_resources(
     permission: &str,
     tool_name: &str,
     input: &Value,
-) -> Vec<(String, String)> {
-    let fields: &[(&str, &str)] = match tool_name {
-        "copy_file" => &[("source", "file:read"), ("destination", permission)],
-        "move_file" => &[("source", permission), ("destination", permission)],
-        "diff_files" => &[("path_a", permission), ("path_b", permission)],
-        _ => &[],
+) -> Vec<CallResource> {
+    let file = |permission: &str, path: &str| CallResource {
+        permission: permission.to_string(),
+        text: path.to_string(),
+        is_file: true,
     };
-    let files: Vec<_> = fields
-        .iter()
-        .filter_map(|(field, permission)| {
-            let path = input.get(field)?.as_str()?;
-            Some(((*permission).to_string(), path.to_string()))
-        })
-        .collect();
-    if !files.is_empty() {
-        return files;
+    let field = |permission: &str, name: &str| {
+        let path = input.get(name)?.as_str()?;
+        Some(file(permission, path))
+    };
+    let mut files: Vec<_> = match tool_name {
+        "copy_file" => vec![
+            field("file:read", "source"),
+            field(permission, "destination"),
+        ],
+        "move_file" => vec![
+            field(permission, "source"),
+            field(permission, "destination"),
+        ],
+        "diff_files" => vec![field(permission, "path_a"), field(permission, "path_b")],
+        _ => Vec::new(),
     }
-    extract_resources_from_input(input, tool_name)
-        .into_iter()
-        .map(|resource| (permission.to_string(), resource))
-        .collect()
+    .into_iter()
+    .flatten()
+    .collect();
+    if files.is_empty() {
+        let paths = call_paths(input, tool_name);
+        files.extend(paths.iter().map(|path| file(permission, path)));
+    }
+    if tool_name == "pdf_write" {
+        let elements = input["content"]["elements"].as_array();
+        let pictures = elements.into_iter().flatten();
+        let pictures = pictures.filter_map(|element| element["image_path"].as_str());
+        files.extend(pictures.map(|path| file("file:read", path)));
+    }
+    if files.is_empty() {
+        files.push(CallResource {
+            permission: permission.to_string(),
+            text: extract_resource_from_input(input, tool_name),
+            is_file: false,
+        });
+    }
+    files
 }
 
 /// Every resource a call must be allowed for, one per file it writes.
@@ -251,6 +279,15 @@ pub(crate) fn call_resources(
 /// `file_path` has two resources: which of them a tool reads differs. For every other
 /// tool, or when no path can be read, a single [`extract_resource_from_input`] resource.
 pub fn extract_resources_from_input(input: &Value, tool_name: &str) -> Vec<String> {
+    let mut resources = call_paths(input, tool_name);
+    if resources.is_empty() {
+        resources.push(extract_resource_from_input(input, tool_name));
+    }
+    resources
+}
+
+/// The distinct paths of a call; none if it names no file.
+fn call_paths(input: &Value, tool_name: &str) -> Vec<String> {
     use codemason_tools_core::{apply_patch, multiedit, patch};
     let paths = match tool_name {
         "multi_edit" | "multiedit" => multiedit::permission_paths(input),
@@ -258,21 +295,17 @@ pub fn extract_resources_from_input(input: &Value, tool_name: &str) -> Vec<Strin
         "apply_patch" => apply_patch::permission_paths(input),
         // These read neither field.
         name if name == "Bash" || MEMORY_TOOLS.contains(&name) => Vec::new(),
-        _ => ["path", "file_path"]
+        _ => ["path", "file_path", "destination"]
             .iter()
             .filter_map(|field| input.get(field)?.as_str())
             .map(str::to_string)
             .collect(),
     };
     let mut seen = std::collections::HashSet::new();
-    let mut resources: Vec<String> = paths
+    paths
         .into_iter()
         .filter(|p| seen.insert(p.clone()))
-        .collect();
-    if resources.is_empty() {
-        resources.push(extract_resource_from_input(input, tool_name));
-    }
-    resources
+        .collect()
 }
 
 /// Extract a resource identifier from tool input JSON for permission checks.
@@ -1083,7 +1116,7 @@ pub fn without_editor_tools<F: std::future::Future>(
 /// [`without_permission_prompts`] it denies without asking.
 ///
 /// "Always" grants recorded via the reply are stored permanently on the
-/// checker, for the place where a path starting at `working_dir` leads.
+/// checker, for the `places` that `resource` stands for.
 async fn prompt_for_permission(
     checker: &Arc<parking_lot::RwLock<PermissionChecker>>,
     event_bus: &Arc<EventBus>,
@@ -1092,7 +1125,7 @@ async fn prompt_for_permission(
     resource: &str,
     tool_name: &str,
     timeout_secs: u64,
-    working_dir: &std::path::Path,
+    places: &[Place],
 ) -> Result<PermissionAction> {
     if NO_PERMISSION_PROMPTS.try_with(|()| ()).is_ok() {
         log_decision(
@@ -1161,10 +1194,9 @@ async fn prompt_for_permission(
                     allowed,
                 );
                 if allowed && decision == crate::permission::PermissionDecision::Always {
-                    let places = rule_places(permission, resource, working_dir);
                     let mut c = checker.write();
-                    for place in places.iter().filter_map(|place| place.first()) {
-                        c.record_always(permission, place);
+                    for spelling in places.iter().filter_map(|place| place.spellings.first()) {
+                        c.record_always(permission, spelling.text());
                     }
                     debug!(
                         "Recorded always-grant for permission={permission}, resource={resource}"
@@ -1265,6 +1297,44 @@ pub async fn check_permission_with_prompt(
     // cwd, so a session in another project is judged against its own tree.
     working_dir: &std::path::Path,
 ) -> Result<PermissionAction> {
+    let resource = CallResource {
+        permission: permission.to_string(),
+        text: resource.to_string(),
+        is_file: true,
+    };
+    check_resource_with_prompt(
+        checker,
+        event_bus,
+        session_id,
+        &resource,
+        tool_name,
+        auto_approve,
+        canonical_cache,
+        checkpoint_forced,
+        checkpoint_timeout_secs,
+        security_approved,
+        subagent_yolo,
+        working_dir,
+    )
+    .await
+}
+
+/// [`check_permission_with_prompt`] for a resource of [`call_resources`], which
+/// knows whether it is a file.
+pub(crate) async fn check_resource_with_prompt(
+    checker: &Arc<parking_lot::RwLock<PermissionChecker>>,
+    event_bus: &Arc<EventBus>,
+    session_id: &str,
+    resource: &CallResource,
+    tool_name: &str,
+    auto_approve: Option<bool>,
+    canonical_cache: Option<&codemason_tools_core::CanonicalPathCache>,
+    checkpoint_forced: bool,
+    checkpoint_timeout_secs: u64,
+    security_approved: bool,
+    subagent_yolo: bool,
+    working_dir: &std::path::Path,
+) -> Result<PermissionAction> {
     // Short-circuit if --yes / --no-prompt flag is set. A forced
     // destructive-action checkpoint (FR-015) suppresses this: auto-approval
     // may answer prompts automatically, but loop checkpoints are still
@@ -1284,6 +1354,10 @@ pub async fn check_permission_with_prompt(
         return Ok(PermissionAction::Allow);
     }
 
+    // Before the rules are locked: this asks the file system.
+    let places = resource.places(working_dir);
+    let (permission, resource) = (resource.permission.as_str(), resource.text.as_str());
+
     // Codeindex tools, team tools, task_* tools and the other hardwired
     // helpers never trigger interactive permission prompts - but they skip
     // only the prompt, not an explicit `deny` rule (owner decision D-02,
@@ -1291,8 +1365,7 @@ pub async fn check_permission_with_prompt(
     // Only `Deny` is honoured here; `Ask` (no rule) still falls through to the
     // hardwired approval, so they never prompt.
     if is_hardwired_auto_approved_tool(tool_name) {
-        if check_rules(&checker.read(), permission, resource, working_dir) == PermissionAction::Deny
-        {
+        if check_rules(&checker.read(), permission, &places) == PermissionAction::Deny {
             log_decision(
                 tool_name,
                 permission,
@@ -1306,7 +1379,8 @@ pub async fn check_permission_with_prompt(
 
     // FR-004/FR-017: Check the rules (dir_lists + PermissionChecker) before
     // the file:read auto-grant below. They resolve the path themselves
-    // (`rule_places`): a rule is about a file, not about how it is written.
+    // (`CallResource::places`): a rule is about a file, not about how it is
+    // written.
     //
     // FR-015 (T-010): a forced destructive-action checkpoint suppresses the
     // allowlist auto-approve so the request reaches the checkpoint prompt.
@@ -1315,17 +1389,23 @@ pub async fn check_permission_with_prompt(
 
         // The lists of the process, unless the checker brings its own.
         let own = checker.read().own_lists();
-        let is_denied = |path: &String| match &own {
-            Some(own) => own.dirs.is_denied(path),
-            None => get_compiled_denylist().is_match(path),
+        let (denied, allowed) = match &own {
+            Some(own) => (
+                places
+                    .iter()
+                    .any(|place| place.is_denied(&own.dirs.denylist)),
+                places
+                    .iter()
+                    .all(|place| place.is_allowed(&own.dirs.allowlist)),
+            ),
+            None => {
+                let (denylist, allowlist) = (get_compiled_denylist(), get_compiled_allowlist());
+                (
+                    places.iter().any(|place| place.is_denied(&denylist)),
+                    places.iter().all(|place| place.is_allowed(&allowlist)),
+                )
+            }
         };
-        let is_allowed = |path: &String| match &own {
-            Some(own) => own.dirs.is_allowed(path),
-            None => get_compiled_allowlist().is_match(path),
-        };
-        let places = rule_places(permission, resource, working_dir);
-        let denied = places.iter().flatten().any(is_denied);
-        let allowed = places.iter().all(|place| place.iter().any(is_allowed));
 
         // Denylist takes precedence - immediately reject
         if denied {
@@ -1345,7 +1425,7 @@ pub async fn check_permission_with_prompt(
     }
 
     // Check PermissionChecker.
-    let action = check_rules(&checker.read(), permission, resource, working_dir);
+    let action = check_rules(&checker.read(), permission, &places);
 
     match action {
         PermissionAction::Allow | PermissionAction::Deny => {
@@ -1362,7 +1442,7 @@ pub async fn check_permission_with_prompt(
                     resource,
                     tool_name,
                     checkpoint_timeout_secs,
-                    working_dir,
+                    &places,
                 )
                 .await;
             }
@@ -1450,7 +1530,7 @@ pub async fn check_permission_with_prompt(
                 } else {
                     codemason_types::event::DEFAULT_PERMISSION_TIMEOUT_SECS
                 },
-                working_dir,
+                &places,
             )
             .await;
         }

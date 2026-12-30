@@ -238,3 +238,118 @@ async fn always_holds_for_the_file_and_no_other() {
         assert_eq!(answer, expected, "{path}");
     }
 }
+
+/// The place of the project itself must not decide what a rule without a root
+/// matches; `**/docs/**` is about folders in the project.
+#[tokio::test]
+async fn where_the_project_is_does_not_change_a_rule() {
+    let outer = project();
+    let dir = outer.path().join("docs/app");
+    std::fs::create_dir_all(dir.join("secrets")).unwrap();
+    let bus = Arc::new(EventBus::new(16));
+    let rules = checker(json!([
+        rule("edit", "**", "allow"),
+        rule("edit", "secrets/**", "deny"),
+        rule("edit", "**/docs/**", "allow")
+    ]));
+    let absolute = dir.join("secrets/key").display().to_string();
+    for path in ["secrets/key", absolute.as_str()] {
+        let answer = general(&rules, &bus, &dir, path).await;
+        assert_eq!(answer, Some(PermissionAction::Deny), "{path}");
+    }
+    let config = serde_json::from_value(json!({
+        "dirs": { "allowlist": ["**"], "denylist": ["**/docs/**"] }
+    }))
+    .unwrap();
+    let lists = Arc::new(RwLock::new(PermissionChecker::for_config(&config)));
+    let answer = general(&lists, &bus, &dir, "a.rs").await;
+    assert_eq!(answer, Some(PermissionAction::Allow));
+    let answer = general(&lists, &bus, &dir, "../b.md").await;
+    assert_eq!(answer, Some(PermissionAction::Deny));
+}
+
+/// The built-in list protects the system from work elsewhere. Who opens a folder
+/// in `/etc` wants to work there.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_project_in_a_system_folder_can_be_edited() {
+    let bus = Arc::new(EventBus::new(16));
+    let config = serde_json::from_value(json!({ "dirs": { "allowlist": ["**"] } })).unwrap();
+    let lists = Arc::new(RwLock::new(PermissionChecker::for_config(&config)));
+    let dir = Path::new("/etc/no-such-project");
+    for (path, expected) in [
+        ("a.nix", PermissionAction::Allow),
+        ("/etc/no-such-project/a.nix", PermissionAction::Allow),
+        ("../passwd", PermissionAction::Deny),
+        ("/usr/bin/env", PermissionAction::Deny),
+    ] {
+        let answer = general(&lists, &bus, dir, path).await;
+        assert_eq!(answer, Some(expected), "{path}");
+    }
+}
+
+#[test]
+fn a_pattern_can_start_with_dots() {
+    let outer = project();
+    let dir = outer.path().join("docs");
+    for path in ["../secrets/key", "../docs/../secrets/key"] {
+        let input = json!({ "path": path });
+        assert!(
+            refused(&dir, "edit", "../secrets/**", "rm", &input),
+            "{path}"
+        );
+    }
+    for path in ["a.md", "./a.md", "../docs/a.md"] {
+        let input = json!({ "path": path });
+        assert!(refused(&dir, "edit", "./a.*", "rm", &input), "{path}");
+        assert!(
+            !refused(&dir, "edit", "../secrets/**", "rm", &input),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_search_text_is_not_a_path() {
+    let project = project();
+    let dir = project.path();
+    for input in [
+        json!({ "pattern": "secrets" }),
+        json!({ "query": "secrets" }),
+    ] {
+        assert!(
+            !refused(dir, "read", "secrets/**", "read", &input),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn the_pictures_of_a_pdf_are_read() {
+    let project = project();
+    let input = json!({ "path": "out.pdf", "content": { "elements": [
+        { "type": "paragraph", "text": "a" },
+        { "type": "image", "image_path": "secrets/scan.png" }
+    ] } });
+    for (permission, pattern) in [("read", "secrets/**"), ("edit", "*.pdf")] {
+        let refused = refused(project.path(), permission, pattern, "pdf_write", &input);
+        assert!(refused, "{permission}");
+    }
+}
+
+/// Such a link can come with a cloned repository.
+#[cfg(unix)]
+#[test]
+fn a_link_to_itself_takes_no_time() {
+    let project = project();
+    let link = project.path().join("docs/c");
+    std::os::unix::fs::symlink("c/../c/../c", link).unwrap();
+    let dir = project.path().to_path_buf();
+    let (done, is_done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let input = json!({ "path": "docs/c" });
+        let _ = done.send(refused(&dir, "read", "secrets/**", "read", &input));
+    });
+    let answer = is_done.recv_timeout(std::time::Duration::from_secs(5));
+    assert_eq!(answer, Ok(false));
+}
