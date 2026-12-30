@@ -264,7 +264,7 @@ async fn desk_off_works_as_a_command() {
     rig.add().await;
     rig.app.execute_slash_command("/desk off").await;
     assert!(!is_on());
-    assert!(desk::desk().windows().is_empty());
+    assert_eq!(desk::desk().windows(), []);
     assert_eq!(rig.saved(), DeskConfig::default());
     assert!(!rig.app.storage.is_desk_proof(&proof), "no copy is valid");
 }
@@ -286,7 +286,7 @@ async fn a_window_chosen_after_it_was_turned_off_is_not_shared() {
     rig.wait(|_| fake.ended.load(SeqCst)).await;
     drop(gate);
     rig.wait(|app| !app.desk_view().unwrap().is_choosing).await;
-    assert!(desk::desk().windows().is_empty());
+    assert_eq!(desk::desk().windows(), []);
     assert!(fake.open.lock().unwrap().is_empty());
 }
 

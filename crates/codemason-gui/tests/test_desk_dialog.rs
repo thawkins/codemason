@@ -99,7 +99,7 @@ fn rig(count: usize, configure: impl FnOnce(&mut App)) -> Rig {
     let harness = Harness::builder()
         .with_size(egui::vec2(1600.0, 900.0))
         .allow_missing_glyphs()
-        .with_context_setup(|ctx| egui_extras::install_image_loaders(ctx))
+        .with_context_setup(egui_extras::install_image_loaders)
         .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
     let mut rig = Rig {
         harness,
@@ -186,7 +186,7 @@ fn only_its_button_turns_it_on() {
     assert_eq!(desk::desk().windows().len(), 1);
     rig.click(TURN_OFF);
     assert!(!is_on());
-    assert!(desk::desk().windows().is_empty());
+    assert_eq!(desk::desk().windows(), []);
     rig.click(CLOSE);
     assert!(!rig.is_open());
 }
