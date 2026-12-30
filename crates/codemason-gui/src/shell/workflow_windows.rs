@@ -277,6 +277,7 @@ impl Shell {
         // Before anything reads the keys, as in the main window.
         workflow_canvas::take_escape(&ctx);
         workflow::follow_pointer(&ctx);
+        self.close_menu_elsewhere(&ctx);
         self.leave_session_list(&ctx);
         let before = self.shown_in_main();
         self.route_workflow_keys(&ctx, id);

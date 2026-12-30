@@ -12,6 +12,7 @@ use codemason_app_core::context_panel::format_tokens;
 use codemason_app_core::message_blocks::{SpecTaskRow, SpecTaskState};
 use codemason_app_core::session_map::{
     MapAgent, MapLoop, MapRequest, MapSession, MapSpec, Outcome, RequestStatus, SpecRunState, Work,
+    needs_answer,
 };
 
 use crate::icons::Icon;
@@ -242,6 +243,33 @@ pub fn agent_state(agent: &MapAgent) -> State {
             State::new("done", Icon::Check, MapTone::Done)
         }
     }
+}
+
+/// The tooltip of an agent's card: what it was told to do.
+///
+/// # Arguments
+///
+/// * `agent` - the agent.
+///
+/// # Returns
+///
+/// `None` for an agent that is not active.
+#[must_use]
+pub fn agent_tip(agent: &MapAgent) -> Option<RowTip> {
+    let prompt = agent.prompt.as_ref()?;
+    let tone = if needs_answer(agent.work) {
+        TipTone::Waiting
+    } else {
+        TipTone::Active
+    };
+    Some(RowTip {
+        heading: agent.name.clone(),
+        state: agent_state(agent).words,
+        tone,
+        fields: Vec::new(),
+        // Below the rest, over the whole width.
+        hint: Some(format!("Prompt: {prompt}")),
+    })
 }
 
 /// The state of a request's card.

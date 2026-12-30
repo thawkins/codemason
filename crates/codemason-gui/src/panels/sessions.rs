@@ -130,7 +130,7 @@ use crate::material::icon_button::{
 };
 use crate::material::{elided_galley, icon_galley, paint_focus_ring, state_opacity};
 use crate::metrics::{radius, text_size};
-use crate::palette::{Palette, readable_text, rgb, to_rgb};
+use crate::palette::{Palette, dimmed_text, readable_text, rgb, to_rgb};
 use crate::styled_text::drawable;
 
 /// Accessible label of the session list.
@@ -1230,8 +1230,8 @@ fn row_controls(
 /// team leader, teammate, sub-agent or shell task).
 ///
 /// The row is still information the reader opens and reads, not a disabled
-/// control, so it takes the muted text colour rather than the Material
-/// disabled opacity, which leaves about 2.3:1 on the light theme. Its hint
+/// control, so it takes the muted text colour, which [`ended_ink`] dims, rather than
+/// the Material disabled opacity, which leaves about 2.3:1 on the light theme. Its hint
 /// (`(done)`, `(stopped)`) says what the colour alone would not.
 const fn ended_colour(palette: &Palette) -> Color32 {
     palette.muted
@@ -1265,6 +1265,32 @@ pub fn row_ink(palette: &Palette) -> Palette {
     ink.info = lift(palette.info);
     ink.m3.tertiary = to_rgb(lift(rgb(palette.m3.tertiary)));
     ink
+}
+
+/// `palette` with the text and the icons of a row whose work has ended dimmed, as far as
+/// they can still be read on `behind`.
+fn ended_ink(palette: &Palette, behind: Color32) -> Palette {
+    let mut ink = *palette;
+    ink.muted = dimmed_text(behind, palette.muted);
+    let icons = rgb(palette.m3.on_surface_variant);
+    ink.m3.on_surface_variant = to_rgb(dimmed_text(behind, icons));
+    ink
+}
+
+/// Whether the work of the agent or the shell task in `row` has ended.
+fn has_ended(row: &SidebarRow) -> bool {
+    match row {
+        SidebarRow::FinishedSubAgent { .. } => true,
+        SidebarRow::TeamLeader { state, .. } => *state != LeaderState::Running,
+        SidebarRow::Teammate { status, .. } => status.is_terminal(),
+        SidebarRow::ShellTask { status, .. } => status != "running",
+        SidebarRow::Session { .. }
+        | SidebarRow::SubAgent { .. }
+        | SidebarRow::NewSession
+        | SidebarRow::Spacer
+        | SidebarRow::Search
+        | SidebarRow::Header { .. } => false,
+    }
 }
 
 /// The dim hint after a team leader's label: none while it runs.
@@ -2590,6 +2616,10 @@ impl SessionsView {
         let output = scroll.show_viewport(ui, |ui, viewport| {
             ui.set_height(layout.content_height());
             let on_pill = row_ink(palette);
+            let list = rgb(palette.m3.surface_container_low);
+            let pill = rgb(palette.m3.secondary_container);
+            let ended = ended_ink(palette, list);
+            let ended_on_pill = ended_ink(&on_pill, pill);
             for index in layout.visible(&viewport) {
                 let Some(row) = rows.get(index) else {
                     continue;
@@ -2623,11 +2653,16 @@ impl SessionsView {
                         if app.session.session_id.as_deref() == Some(id)
                 );
                 let highlighted = (focused && index == cursor) || open;
-                let ink = if highlighted { &on_pill } else { palette };
+                let (palette_here, on_pill) = if has_ended(row) {
+                    (&ended, &ended_on_pill)
+                } else {
+                    (palette, &on_pill)
+                };
+                let ink = if highlighted { on_pill } else { palette_here };
                 let response = row_button(ui, app, row, highlighted, ink, count_width, row_height);
                 // A hovered row gets the same pill, and what is painted over
                 // the button from here on can follow it.
-                let ink = if response.hovered() { &on_pill } else { ink };
+                let ink = if response.hovered() { on_pill } else { ink };
                 if let Some(card) = describe_row(ui, app, row, &response, ink, palette) {
                     hovered_card = Some(card);
                 }

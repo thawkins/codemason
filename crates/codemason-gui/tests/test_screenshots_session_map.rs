@@ -57,6 +57,8 @@ fn agent(name: &str, work: Work, waits_for: &[&str]) -> MapAgent {
         session_id: None,
         name: name.to_string(),
         work,
+        prompt: None,
+        target: None,
         waits_for: waits_for.iter().map(ToString::to_string).collect(),
         depth: 1,
     }
@@ -208,6 +210,11 @@ fn mockup() -> Snapshot {
     guide.loop_run = Some(a_loop("every page builds without warnings", 12, None));
     guide.agents = vec![MapAgent {
         session_id: Some("link checker".to_string()),
+        prompt: Some(
+            "Open every page of the install guide, follow each link on it and list those \
+             that lead nowhere, with the page and the line they are on. Change no file."
+                .to_string(),
+        ),
         ..agent("link checker", Work::NeedsAnswer, &[])
     }];
     let mut images = session("s8", "Shrink the images", "docs/images", Work::LoopEnded, 3);
@@ -471,6 +478,7 @@ async fn session_map_details() {
     for (name, card) in [
         ("session-map-spec-tasks", "Spec: lookup-rate-limit"),
         ("session-map-loop-details", "Loop: every page"),
+        ("session-map-agent-prompt", "link checker, asks"),
     ] {
         let mut app = app_with(mockup());
         let path = picture(

@@ -22,11 +22,15 @@
   provider of your model, like an attached one.
 - A local Ollama is asked which of its models see pictures. Before, all counted as blind. Claude
   and Bedrock models that are found at the provider also show their vision rightly now.
+- **Session map:** right-click a session or an agent for the menu of its row in the Sessions
+  panel, and rest the pointer on an active agent to see its prompt.
 - A how-to for loops, `docs/howtos/loops.md`: how to use and configure `/loop`, with three
   examples to run and a picture of each step.
 
 ### Changed
 
+- In the Sessions panel, the rows of agents and shell tasks that are done are dimmer. In some
+  themes they looked almost like those at work.
 - **Restart every running codemason after this update**, `cdmn serve` too. An older one that is
   still open closes a job's waiting run as `error` (the approval itself stays). It ends a
   workflow job of the app as `error`, and runs one of the config as the default agent with an
