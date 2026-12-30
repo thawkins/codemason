@@ -1459,6 +1459,34 @@ async fn plan_resolution_is_refused_while_a_dispatched_turn_has_a_cancel_flag() 
     assert!(app.resolve_plan_pending(PlanDecision::Reject));
 }
 
+/// Reject sends the plan agent back to work; the plan it then makes is carried
+/// out by the agent from before `/plan`, not by the plan agent, which only reads.
+#[tokio::test]
+async fn a_plan_accepted_after_a_reject_goes_to_the_agent_from_before() {
+    // After `/plan` in a chat with `general`, and after `/agent plan`.
+    for from in ["general", "plan"] {
+        let (_g, _e, _t, mut app) = isolated_app();
+        app.session.session_id = Some("s1".to_string());
+        let agent = app.cycleable_agents.iter().find(|a| a.name == from);
+        app.session.agent_info = agent.expect("the agent").clone();
+        app.session.agent_name = from.to_string();
+        if from == "general" {
+            app.execute_plan_delegation("s1", "Plan it".to_string(), String::new());
+        }
+        for decision in [PlanDecision::Reject, PlanDecision::Approve] {
+            app.session.cancel_flag = None;
+            app.session.plan_approval_pending = Some(PlanApprovalState {
+                plan_text: "1. do the thing".to_string(),
+                anchor: None,
+            });
+            assert!(app.resolve_plan_pending(decision));
+        }
+        assert_eq!(app.session.agent_name, "general", "from {from}");
+        assert_eq!(app.session.agent_info.name, "general", "from {from}");
+        assert!(app.session.agent_stack.is_empty(), "from {from}");
+    }
+}
+
 /// A swarm's decomposition is one one-shot call that never sees the session
 /// transcript, so "the plan above" would name content the model is not sent.
 /// The goal carries the plan text itself.

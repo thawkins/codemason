@@ -1045,7 +1045,7 @@ impl App {
     /// Select the `general` agent with the current model/thinking applied and
     /// default (full) permissions. Falls back to the current agent if the
     /// `general` agent is not in the cycleable set.
-    fn select_general_agent(&self) -> codemason_agent::agent::AgentInfo {
+    pub(super) fn select_general_agent(&self) -> codemason_agent::agent::AgentInfo {
         let spec_agent = self
             .cycleable_agents
             .iter()
@@ -11566,10 +11566,26 @@ impl TeamSeed {
     ///
     /// When the tool is missing or the seeding call fails.
     async fn run(self, leader: codemason_agent::team::leader::LeaderSeed) -> anyhow::Result<()> {
-        let registry = codemason_agent::tool::create_default_registry();
+        let registry = Arc::new(codemason_agent::tool::create_default_registry());
         let tool = registry
             .get("team_create")
             .ok_or_else(|| anyhow::anyhow!("the team_create tool is not registered"))?;
+        let config = codemason_agent::Config::load_for(&self.working_dir).unwrap_or_default();
+        // The leader has made no turn yet that would have noted what it may do.
+        let agent = codemason_agent::agent::resolve_agent_with_customs(
+            "team-leader",
+            &config,
+            &self.working_dir,
+        )?;
+        let session = &leader.leader_session_id;
+        let sets = registry.adopted_sets();
+        sets.limit_tools(session, agent.tool_limit);
+        let rules = codemason_agent::session::permissions::AgentRules::for_agent(
+            &config,
+            &agent,
+            &self.working_dir,
+        );
+        sets.set_agent_rules(session, rules.map(Arc::new));
         let input = serde_json::json!({
             "name": self.team_name,
             "project_local": true,
@@ -11594,9 +11610,7 @@ impl TeamSeed {
             bg_service: None,
             spec_manager: processor.spec_manager.get().cloned(),
             active_spec_id: processor.active_spec.read().await.clone(),
-            config: Some(Arc::new(
-                codemason_agent::Config::load_for(&self.working_dir).unwrap_or_default(),
-            )),
+            config: Some(Arc::new(config)),
             allowed_roots: vec![self.working_dir.clone()],
             cached_team_dir: Arc::new(std::sync::Mutex::new(None)),
             agent_role: codemason_agent::agent::AgentRole::Standard,
@@ -11605,7 +11619,7 @@ impl TeamSeed {
             // session's checker so a blueprint seed cannot execute tools
             // without approval.
             permission_checker: Some(processor.permission_checker.clone()),
-            tool_registry: codemason_agent::tool::ToolContext::default_tool_registry(),
+            tool_registry: Arc::clone(&registry),
             read_timestamps: processor.read_timestamps.clone(),
             canonical_cache: Arc::new(codemason_tools_core::CanonicalPathCache::new()),
         };

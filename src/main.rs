@@ -1003,8 +1003,8 @@ fn create_permission_checker(
     startup: &mut StartupTimings,
 ) -> Arc<parking_lot::RwLock<PermissionChecker>> {
     let t0 = Instant::now();
-    let permission_checker = Arc::new(parking_lot::RwLock::new(PermissionChecker::new(
-        config.permission.clone(),
+    let permission_checker = Arc::new(parking_lot::RwLock::new(PermissionChecker::from_config(
+        config,
     )));
     startup.record("Permission checker", t0.elapsed());
     permission_checker

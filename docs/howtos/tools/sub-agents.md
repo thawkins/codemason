@@ -36,8 +36,8 @@ block is scoped to primary agents.
 
 Available agents: `explore` (fast codebase understanding), `build`
 (compile/test/fix), `plan` (implementation plans), `general` (full-capability
-fallback). `explore` and `plan` are meant for reading, but
-[nothing enforces it](../custom-agents.md#permission-rules).
+fallback). `explore` and `plan`
+[can only read](../custom-agents.md#read-only-agents).
 
 ### Strict parameters
 

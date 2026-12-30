@@ -211,6 +211,16 @@ async fn message_end_pending_plan_task_delegates_to_the_plan_agent() {
 }
 
 #[tokio::test]
+async fn plan_delegation_runs_with_the_read_only_limit() {
+    let mut app = new_app("s1");
+    app.execute_plan_delegation("s1", "Plan it".to_string(), String::new());
+    assert_eq!(
+        app.session.agent_info.tool_limit,
+        codemason_agent::agent::ToolLimit::ReadOnly
+    );
+}
+
+#[tokio::test]
 async fn message_end_plan_delegation_without_plan_agent_logs_an_error() {
     let mut app = new_app("s1");
     app.cycleable_agents.retain(|a| a.name != "plan");

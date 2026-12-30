@@ -1598,10 +1598,11 @@ pub fn build_allowed_tool_set(allowed: Option<&[impl AsRef<str>]>) -> HashSet<St
     {
         return HashSet::new();
     }
+    let registry = create_default_registry();
     let mut set: HashSet<String> = names
         .iter()
         .map(|name| {
-            allowed_tools::resolve_allowed_tool_entry(&create_default_registry(), name.as_ref())
+            allowed_tools::resolve_allowed_tool_entry(&registry, name.as_ref())
                 .unwrap_or_else(|| name.as_ref().to_string())
         })
         .collect();

@@ -107,9 +107,16 @@ A permission rule maps a **permission category** and a **glob pattern** to an
 
 Put `allow` rules in your global config. In a project's `codemason.json` they are
 dropped, so that a cloned repository cannot grant itself permissions; its `ask` and
-`deny` rules do apply. They come after yours, so an `ask` there can replace a `deny` of
-yours; a file inside the project is then read without a question. An `agent.<name>` entry
-there replaces your whole entry of that name.
+`deny` rules do apply. The project can only make your rules stricter: yours and those of the
+project are evaluated apart, and the stricter answer counts. An `agent.<name>` entry there
+replaces your entry of that name, except your `deny` rules, which stay. A `default_agent`
+there does not count if you chose a default agent other than `general`, or if yours has `deny`
+rules.
+
+**A pattern is compared with the path as the agent writes it.** `secrets/**` does not match
+`./secrets/key` or `/home/me/project/secrets/key`. An exception can be used in the same way:
+after `deny **` and `allow docs/**`, the path `docs/../src/main.rs` is allowed. To be sure,
+deny the whole category with `**` and make no exception.
 
 ### Rule Object
 
@@ -717,8 +724,7 @@ per-turn function of the run's own offered tool surface:
   write-capable. `team:tasks` stays write-capable because `team_task_claim` and
   `team_task_complete` share it with the read-only `team_task_list`.
 - **Runs that are offered only read tools get nothing**: a loop restricted to
-  reads resolves to an empty set and keeps the ordinary prompt policy. The agent `explore` is not such a run: its instructions tell it to
-  change nothing, but it is offered the same tools as `general`.
+  reads resolves to an empty set and keeps the ordinary prompt policy.
 - **Only the prompt is skipped.** The loop tool-set restriction, the path
   guards, the 7-layer bash `is_safe_command` stage (which runs *before* the
   prompt), the tool-repeat guard, every pre-tool hook and an explicit policy
@@ -745,10 +751,9 @@ per-turn function of the run's own offered tool surface:
   workflow *command* step is not a sub-agent: it is judged as a `Bash` call of
   the default agent, asks in the app, and in a shell fails at once unless a rule
   or `--yes` allows it. `--yes` and YOLO skip the general deny rules, but those
-  under `agent.<name>.permission` in `codemason.json` still hold: for a command step
-  those of the default agent, for an agent step those of its agent. The `permissions`
-  of an agent's profile file are not checked when a tool runs, so do not rely on
-  them here. See SPEC.md section 19H.5.
+  under `agent.<name>.permission` in `codemason.json` and in the agent's profile file
+  still hold: for a command step those of the default agent, for an agent step those
+  of its agent. See SPEC.md section 19H.5.
 
 ### 7.4 Persistence
 
@@ -803,18 +808,16 @@ answered an approval:
 | Rule | Counts |
 | ---- | ------ |
 | Your user config | Yes |
-| `.codemason/codemason.json` of the job's folder | Yes, except its `allow` rules. It can weaken yours, see below |
+| `.codemason/codemason.json` of the job's folder | Yes, except its `allow` rules. It cannot loosen yours |
 | `agent.<name>.permission` with `deny` | Yes, also with YOLO or `--yes` |
 | Other deny rules | Yes, but not with YOLO or `--yes`, and not for a command made up only of programs on the safe list |
-| `permissions` in the profile file of an agent | No |
+| `permissions` with `deny` in the profile file of an agent | Yes, also with YOLO or `--yes` |
 | "Always" answers that you gave in the app | No |
 | The project that the app was opened in, and a `--config` file | No |
 
-**Trust the folder before you make a job in it.** An `agent.<name>` entry in its config
-replaces yours, with your deny rules. An `ask` rule there replaces a general `deny` of yours,
-and `ask` does not hold an agent back that changes files, runs commands or reads inside the
-folder. Its `default_agent`
-decides whose deny rules a command step obeys.
+**Trust the folder before you make a job in it.** Its config cannot take away your deny rules,
+but the files that the agents read there can mislead them. An `ask` rule does not hold an
+agent back that changes files, runs commands or reads inside the folder; use `deny`.
 
 What happens without a rule:
 
@@ -844,10 +847,8 @@ The pattern is compared with the first word of each command, for this agent only
 **MCP servers.** Such a job can use only servers from your user config that run as they are
 defined there, and none of plugins or connectors.
 
-**This is not a sandbox.** An agent that may write in the job's folder can change
-`.codemason/codemason.json` there, which is read again and again during the run, and so weaken
-your rules as above. One that may write outside it can also change your config and the database
-of codemason. Use a
+**This is not a sandbox.** An agent that may write outside the job's folder can change your
+config, with your rules, and the database of codemason. Use a
 [sandbox backend](sandbox-backends.md) for the project if that matters.
 
 ### 7.6 Status Bar Indicator
@@ -1215,12 +1216,12 @@ if auto_approve {
 ## 12. Custom Agent Permission Rules
 
 Custom agents (OASF `.json` or `.md` profiles) can define their own
-`permissions` array, which **replaces** the default ruleset for that agent.
-See `docs/howtos/custom-agents.md` for the full custom agent schema.
+`permissions` array. See `docs/howtos/custom-agents.md` for the full custom agent schema.
 
-> **These rules are not checked when a tool runs.** They are only used to describe the agent,
-> for example as `read-only`, to an agent that can start it. To refuse a tool call, put
-> `deny` rules under `agent.<name>.permission` in your `codemason.json`.
+> **Only `deny` is enforced.** A call that these rules deny is refused, also with YOLO or
+> `--yes`. The last matching rule wins, so an `allow` after a `deny` makes an exception to it.
+> An `allow` or `ask` does nothing else: whether codemason asks you is decided by `permission` in
+> your `codemason.json`.
 
 ### 12.1 OASF JSON Example
 

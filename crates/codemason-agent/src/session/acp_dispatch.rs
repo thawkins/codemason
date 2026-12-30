@@ -27,10 +27,16 @@ use crate::session::processor::SessionProcessor;
 /// considered. This deliberately does **not** fall back to a configured
 /// `default_agent`: a normal agent must never be silently rerouted to an
 /// external process, so the binding has to be explicit.
+///
+/// For an agent with a [`ToolLimit`](crate::agent::ToolLimit) only the name
+/// counts. The limit does not hold in another program, and `options.acp` can come
+/// from a project, while only the user can register an ACP agent.
 #[must_use]
 pub fn acp_agent_for<'a>(config: &'a Config, agent: &AgentInfo) -> Option<&'a AcpAgentConfig> {
     let acp = config.acp.as_ref()?;
-    let by_option = agent.options.get("acp").and_then(Value::as_str);
+    let by_option = (agent.tool_limit == crate::agent::ToolLimit::None)
+        .then(|| agent.options.get("acp").and_then(Value::as_str))
+        .flatten();
     let id = by_option.unwrap_or(agent.name.as_str());
     acp.agents.get(id).filter(|entry| entry.enabled)
 }

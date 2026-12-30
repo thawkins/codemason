@@ -178,6 +178,8 @@ impl Tool for ToolInfoTool {
         {
             entries.retain(|entry| !crate::session::permissions::is_editor_tool(&entry.name));
         }
+        let limit = ctx.tool_registry.adopted_sets().tool_limit(&ctx.session_id);
+        entries.retain(|entry| limit.allows(&entry.name));
         let total = entries.len();
         // FR-018: while the session holds an adopted set (lazy mode), the
         // advertised, deferred and loaded counts come from that one set - the

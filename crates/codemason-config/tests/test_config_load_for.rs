@@ -127,21 +127,22 @@ fn test_config_load_for_keeps_projects_apart() {
 fn load_own_is_the_user_and_the_folder_alone() {
     let root = fixture("own");
     let (launch, project, bare) = (root.join("launch"), root.join("project"), root.join("bare"));
-    write_project_config(&launch, r#"{ "default_agent": "launch" }"#);
-    write_project_config(&project, r#"{ "default_agent": "project" }"#);
+    write_project_config(&launch, r#"{ "username": "launch" }"#);
+    write_project_config(&project, r#"{ "username": "project" }"#);
     std::fs::create_dir_all(&bare).unwrap();
     let explicit = root.join("explicit.json");
-    std::fs::write(&explicit, r#"{ "default_agent": "explicit" }"#).unwrap();
+    std::fs::write(&explicit, r#"{ "username": "explicit" }"#).unwrap();
 
     with_isolated_env(&root, || {
         let user = root.join("xdg/codemason/codemason.json");
         std::fs::create_dir_all(user.parent().unwrap()).unwrap();
-        std::fs::write(&user, r#"{ "default_agent": "user" }"#).unwrap();
+        std::fs::write(&user, r#"{ "username": "user" }"#).unwrap();
         let cwd = std::env::current_dir().unwrap();
         std::env::set_current_dir(&launch).unwrap();
         codemason_config::Config::set_config_write_target(Some(explicit.clone()));
-        let own =
-            |folder: &Path| codemason_config::Config::load_own(folder).map(|c| c.default_agent);
+        let own = |folder: &Path| {
+            codemason_config::Config::load_own(folder).map(|c| c.username.unwrap_or_default())
+        };
         let found = [own(&project), own(&bare), own(&launch)].map(Result::unwrap);
         // SAFETY: serialised and restored by the caller.
         unsafe { std::env::set_var("CODEMASON_CONFIG", &explicit) };

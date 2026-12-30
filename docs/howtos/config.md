@@ -182,7 +182,8 @@ strips the privileged keys before the merge and logs each rejected key at
 `warn!`. A project file may **not** set: `yolo`, permission allow-rules, the
 `bash`/`dirs` lists, `hooks`, `openai`, `mcp` (a stdio server
 spawns a subprocess with no permission prompt), `acp` (an ACP agent spawns
-verbatim, and the section controls the editor-facing server), or any provider's
+verbatim, and the section controls the editor-facing server), `default_agent` if
+you chose one other than `general` or yours has `deny` rules, or any provider's
 `api` block (which redirects the provider credential and prompt stream). Nor
 may it set `execution_backend` or `backends` (a remote backend receives a stored
 credential, and `"local"` would downgrade a sandbox), `scheduled` (unattended

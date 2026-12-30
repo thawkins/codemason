@@ -956,7 +956,7 @@ call's output, not a refusal.
 
 | Agent | Role |
 |-------|------|
-| `ask` | Quick Q&A agent, meant for reading (tools stay available; the prompt asks it to answer directly) |
+| `ask` | Quick Q&A agent (its tools stay available; the prompt asks it to answer directly) |
 | `general` | General-purpose coding agent |
 | `build` | Build and test agent with full tool access |
 | `plan` | Planning agent that creates implementation plans |
@@ -969,6 +969,12 @@ call's output, not a refusal.
 | `devops-agent` / `database-agent` / `frontend-agent` | DevOps, database and frontend specialists |
 | `title` / `summary` | Hidden helper agents (session titles, summaries) |
 
+`ask`, `plan`, `explore`, `security-auditor` and `team-leader` have a `ToolLimit`, a list of the
+tools they may use: those that read, and for `team-leader` those that run its team. A tool that
+is not on the list is not offered, and a call of it is refused before the hooks and before
+every way to allow a call, YOLO included. No setting changes the limit. A tool that is new, or
+comes from an MCP server or plugin, is not on the list.
+
 #### Agent Features
 
 - **Model binding** — Each agent can specify a `provider/model` or auto-resolve the first available model
@@ -977,9 +983,10 @@ call's output, not a refusal.
   set. A tool is absent only when the subsystem that registers it is inactive
   (the code index registers its ten tools only while enabled), so there is no
   per-family filter to configure.
-- **Permissions** — The `deny` rules of `agent.<name>.permission` in the config are checked before
-  a tool runs. The `permissions` of a profile are not: they only describe the agent to one that
-  can start it
+- **Permissions** — The `deny` rules of `agent.<name>.permission` in the config and those of the
+  profile are checked before a tool runs, YOLO or not (`AgentRules`). In a profile the last match
+  wins, so an `allow` can make an exception; it grants nothing. If the user and the project have
+  a profile of the same name, the rules of both count
 - **Custom prompts** — Markdown/OASF profiles in `~/.codemason/agents/` or `.codemason/agents/`
 
 ### 3.3.1 Git Platform Integrations
@@ -1521,7 +1528,7 @@ Each guard is a named helper or an explicit bound.
 | `unpack_archive_checked` | `codemason-agent::session::archive` | session-archive import rejects escaping entry paths and caps entries (10 000) and total decompressed bytes (512 MiB); `manifest.session_directory` is accepted only inside the working directory |
 | `exec_guard` (`is_allowed_fixture_program`) | `codemason-bench` | a benchmark fixture may only spawn an allowlisted toolchain program (bare name, no path, no shell) |
 | `index_file` containment | `codemason-codeindex` | the watcher-driven path canonicalises and refuses anything outside the project root, refuses symlinks, and enforces `max_file_size` |
-| Project-config privilege stripping | `codemason-config` | the cwd `.codemason/codemason.json` may not enable YOLO, add `allow` rules, or widen `allowed_roots`/bash allow-lists. It can weaken deny rules of the user: its `ask` rules come later in the list, and an `agent.<name>` entry replaces the user's |
+| Project-config privilege stripping | `codemason-config` | the cwd `.codemason/codemason.json` may not enable YOLO, add `allow` rules, or widen `allowed_roots`/bash allow-lists. Its `ask` and `deny` rules only tighten: the stricter answer of the user's rules and the project's counts, and the user's deny rules of an `agent.<name>` entry stay |
 | `x-goog-api-key` header | `codemason-llm::providers::gemini` | the Gemini key is sent as a header, registered with the secret registry, and never interpolated into a logged URL |
 | `redirect::Policy::none()` | `codemason-llm::providers` | authenticated LLM requests do not follow redirects, so a non-standard auth header cannot be replayed cross-host |
 | `child_process::run_with_deadline` | `codemason-agent` | hooks, verification scripts and the OS-info probe run under one deadline: stdin is written on its own thread, output is drained while waiting, and on timeout the whole process tree is killed (process group on Unix, `taskkill /T /F` on Windows). A hook's environment values are capped at 64 KiB (16 KiB on Windows) with a `_TRUNCATED=1` marker |
@@ -1774,7 +1781,7 @@ surface that run was offered:
 
 The membership set is built per turn from the run's model-facing tool surface
 (`SessionProcessor::write_capable_tools`), so a run that is offered only read tools (a loop
-restricted to reads; not `explore`, which is offered all) yields an empty set and keeps
+restricted to reads) yields an empty set and keeps
 the ordinary policy, and a name the run was never offered cannot be waved through.
 
 `READ_ONLY_PERMISSION_CATEGORIES` is the whole answer to "can a run offered this
@@ -1836,6 +1843,8 @@ privileged keys before the merge and logs each rejected key at `warn!`:
 | Rejected project key | Reason |
 |---|---|
 | `yolo`, `permission` allow-rules, bash/dirs lists | would auto-approve or widen the sandbox |
+| `default_agent`, if the user chose one other than `general` or theirs has `deny` rules | would run an agent without those rules |
+| `agent.<name>.options.acp`, if the user has an entry for that agent or a general `deny` rule | would hand the agent to an ACP program, where no rule holds |
 | `hooks` | runs `sh -c` outside the permission system |
 | `formatter` | runs formatter subprocesses outside the permission system (section 5.9) |
 | `openai` | enables the inbound OpenAI-compatible surface |
@@ -8897,18 +8906,16 @@ fails; it does not go on under other rules. A session that is not stored any mor
 work, because nobody can say whose rules apply to it.
 
 The folder's config is trusted only in part (`Config::merge_project`). Its `allow` rules are
-dropped, but it can weaken the user's deny rules. An `agent.<name>` entry replaces the user's
-whole entry. Its `ask` rules come after the user's rules and the last match wins; for the
+dropped, and it cannot loosen the user's rules (section 3, "Project overlays"). For the
 write-capable tools of an agent, `ask` counts as no rule, so the call goes ahead, and so does
-a read inside the folder. Its `default_agent` decides whose deny rules a command step obeys.
+a read inside the folder.
 
 - A command step never asks, also after an approval or a `Resume` in the app. 19H.5 says
   what lets it run; programs on the built-in safe list need no rule.
 - What an agent runs follows the sub-agent rule of 19H.5: no question for changing files
-  or running commands. A deny rule counts in `permission` and in
-  `agent.<name>.permission`. One in `permission` does not stop a command whose programs are
-  all on the safe list. The `permissions` of an agent's profile file are not checked
-  when a tool runs.
+  or running commands. A deny rule counts in `permission`, in
+  `agent.<name>.permission` and in the agent's profile file. One in `permission` does not
+  stop a command whose programs are all on the safe list.
 - A tool of a read-only category (`READ_ONLY_PERMISSION_CATEGORIES`) raises a permission
   request, unless a rule covers it, it is auto-approved (`is_hardwired_auto_approved_tool`)
   or it reads inside the job's folder. Examples are a read outside the folder, the tools

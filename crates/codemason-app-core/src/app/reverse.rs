@@ -524,7 +524,6 @@ impl App {
             .cloned();
         let mut agent = explore_agent.unwrap_or_else(|| self.session.agent_info.clone());
         self.apply_selected_model_and_thinking(&mut agent);
-        agent.permission = codemason_agent::agent::default_permissions();
 
         let sid = self.session.session_id.clone().unwrap_or_default();
         let context_msg = Message::user_text(

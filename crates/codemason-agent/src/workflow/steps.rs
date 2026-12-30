@@ -33,9 +33,7 @@ use crate::hooks::{HookConfig, HookTrigger, PostToolUseResult, PreToolUseResult}
 use crate::permission::PermissionAction;
 use crate::session::dispatch::is_permission_denial;
 use crate::session::history::PendingToolCall;
-use crate::session::permissions::{
-    agent_deny_checker, agent_rules_deny, with_permission_log, without_permission_prompts,
-};
+use crate::session::permissions::{AgentRules, with_permission_log, without_permission_prompts};
 use crate::session::processor::{SessionProcessor, dispatch_tool_with_permissions};
 use crate::task::{TaskResult, agent_max_steps, incomplete_reply};
 use crate::tool::{ToolContext, ToolOutput};
@@ -351,26 +349,27 @@ async fn dispatch_command(
         name: "Bash".to_string(),
         args_json: input.to_string(),
     };
-    // Reads plugin folders, so it runs off the async worker threads.
-    let hooks = {
+    // Reads plugin and agent folders, so it runs off the async worker threads.
+    let (hooks, agent) = {
         let (config, working_dir) = (Arc::clone(&config), env.working_dir.clone());
         tokio::task::spawn_blocking(move || {
-            crate::hooks::session_hook_configs(&config, &working_dir)
+            let hooks = crate::hooks::session_hook_configs(&config, &working_dir);
+            let name = &config.default_agent;
+            let agent = crate::agent::resolve_agent_with_customs(name, &config, &working_dir);
+            (hooks, agent)
         })
         .await?
     };
+    let agent = agent?;
     let input = pre_tool_use(env, &hooks, session_id, &call, input).await?;
     if let Some(replaced) = input["command"].as_str() {
         *command = replaced.to_string();
     }
     call.args_json = input.to_string();
-    if let Some(rules) = agent_deny_checker(&config, &config.default_agent)
-        && agent_rules_deny(&rules, bash.permission_category(), &call.name, &input)
+    if let Some(rules) = AgentRules::for_agent(&config, &agent, &env.working_dir)
+        && rules.deny(bash.permission_category(), &call.name, &input)
     {
-        anyhow::bail!(
-            "Permission denied by the default agent's permission rules (agent.{}.permission)",
-            config.default_agent
-        );
+        anyhow::bail!(rules.refusal(&call.name));
     }
     analyze(env, &config, session_id, &call).await?;
     let tool_ctx = ToolContext {

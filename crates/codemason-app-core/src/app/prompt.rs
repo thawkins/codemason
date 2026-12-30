@@ -332,7 +332,8 @@ pub fn effective_tool_defs(
     if is_tool_free_agent(agent) {
         return Vec::new();
     }
-    let allowed_set = codemason_agent::tool::build_allowed_tool_set(agent.allowed_tools.as_deref());
+    let allowed_set =
+        codemason_agent::tool::build_allowed_tool_set(agent.offered_tools().as_deref());
     let mut defs: Vec<ToolDefinition> = registry
         .definitions()
         .iter()

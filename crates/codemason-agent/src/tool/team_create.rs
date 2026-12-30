@@ -22,6 +22,8 @@ use crate::tool::metadata::MetadataBuilder;
 /// The gate applied here is the subset of the agent-loop decision that is
 /// meaningful outside the loop:
 ///
+/// - a tool that the session's agent may not use, by its tool limit or its own
+///   rules, never runs;
 /// - a tool with no permission category (or `none`) is inert and runs;
 /// - a tool the session policy explicitly denies never runs;
 /// - a tool with an explicit `Allow` rule runs without a prompt - the user
@@ -41,6 +43,10 @@ async fn dispatch_seed_tool(
     tool_name: &str,
 ) -> Result<ToolOutput> {
     let category = tool.permission_category();
+    let sets = ctx.tool_registry.adopted_sets();
+    if let Some(reason) = sets.refusal(&ctx.session_id, category, tool.name(), &input) {
+        anyhow::bail!("blueprint seed refused: {reason}");
+    }
     if category.is_empty() || category == "none" {
         return tool.execute(input, ctx).await;
     }
