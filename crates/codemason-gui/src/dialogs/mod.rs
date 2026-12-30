@@ -46,6 +46,7 @@ pub mod code_index;
 pub mod command_confirm;
 pub mod confirm;
 pub mod context_menu;
+pub mod desk;
 pub mod diff_view;
 pub mod dirs;
 pub mod image_view;
@@ -148,6 +149,8 @@ pub enum ActiveDialog {
     ConnectorStore,
     /// The `/backend` switcher (`App::backend_panel`).
     BackendPanel,
+    /// The dialog of the `DESK` switch (`App::desk_view`).
+    Desk,
     /// The Sandboxes panel (`App::sandbox_panel`).
     Sandboxes,
     /// The right-click Cut/Copy/Paste menu (`App::context_menu`).
@@ -225,6 +228,7 @@ impl From<AppDialog> for ActiveDialog {
             AppDialog::PluginStore => Self::PluginStore,
             AppDialog::ConnectorStore => Self::ConnectorStore,
             AppDialog::BackendPanel => Self::BackendPanel,
+            AppDialog::Desk => Self::Desk,
             AppDialog::Sandboxes => Self::Sandboxes,
             AppDialog::Shortcuts => Self::Shortcuts,
             AppDialog::ModelPicker => Self::ModelPicker,
@@ -535,6 +539,7 @@ impl Front {
             | Some(ActiveDialog::PluginStore)
             | Some(ActiveDialog::ConnectorStore)
             | Some(ActiveDialog::BackendPanel)
+            | Some(ActiveDialog::Desk)
             | Some(ActiveDialog::Sandboxes)
             | Some(ActiveDialog::ContextMenu)
             | Some(ActiveDialog::Shortcuts)
@@ -619,6 +624,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     if dialog != Some(ActiveDialog::WorkflowQuestion) {
         workflow_editor::reset(ctx);
     }
+    if dialog != Some(ActiveDialog::Desk) {
+        desk::reset(ctx);
+    }
     if dialog != Some(ActiveDialog::QuitWorkflows) {
         quit_workflows::reset(ctx);
     }
@@ -688,6 +696,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::PluginStore) => stores::show_plugin_store(ctx, app),
         Some(ActiveDialog::ConnectorStore) => stores::show_connector_store(ctx, app),
         Some(ActiveDialog::BackendPanel) => lists::show_backend_panel(ctx, app),
+        Some(ActiveDialog::Desk) => desk::show(ctx, app),
         Some(ActiveDialog::Sandboxes) => sandboxes::show(ctx, app),
         Some(ActiveDialog::ContextMenu) => context_menu::show(ctx, app),
         Some(ActiveDialog::Shortcuts) => shortcuts::show(ctx, app),
@@ -772,6 +781,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
         Some(ActiveDialog::LoopSetup) => loop_setup::prepare(ctx, app),
         Some(ActiveDialog::ContextMenu) => context_menu::prepare(ctx, app),
         Some(ActiveDialog::Palette) => palette::prepare(ctx),
+        Some(ActiveDialog::Desk) => desk::prepare(ctx),
         Some(ActiveDialog::Sandboxes) => sandboxes::prepare(ctx),
         Some(ActiveDialog::ResearchView) => research_view::prepare(ctx),
         Some(ActiveDialog::RowAction) => confirm::prepare_row_action(ctx),
@@ -1113,6 +1123,7 @@ fn apply_caret_press(app: &mut App, press: &text_field::ValuePress) {
             | ActiveDialog::RowAction
             | ActiveDialog::ContextMenu
             | ActiveDialog::Palette
+            | ActiveDialog::Desk
             | ActiveDialog::Sandboxes
             | ActiveDialog::MemoryDelete
             | ActiveDialog::MemoryClear

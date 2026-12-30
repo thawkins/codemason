@@ -227,6 +227,35 @@ the slash command does and persists the choice, so the last selected value comes
 back on the next run; for `LAZY` it runs `/tools lazy on|off`). The `AUTO` chip in the bar itself turns autopilot
 off with one click, and the `YOLO` chip left of the zoom slider is always
 there, so YOLO mode can be turned on or off from the bar (as `Alt+Y` does).
+On Linux, `Details` also has a `DESK` chip. It opens a dialog instead of switching at once, and
+stands in the bar itself while `DESK` is on.
+
+### Let a model look at a window
+
+On Linux, a model in a chat can look at windows that you choose, for example at the program it is
+changing. It can only look, not click or type.
+
+1. Type `/desk on`, or click `DESK` in `Details`, and press **Turn on**.
+2. Press **Add window** and choose a window in the dialog of your desktop. Add more the same way.
+3. Give each window a name that the model will understand, such as "Calculator".
+4. Ask the model to look at it. Each look is in the transcript, with the picture.
+
+The chip shows how many windows are shared (`DESK 2`). **Stop sharing** ends one, **Turn off** or
+`/desk off` ends all.
+
+- **The pictures go to the provider of your model.** The model needs vision.
+- Only you can turn `DESK` on, with the button. No model, command of a model, job or project file
+  can, and YOLO does not either.
+- `DESK` stays on after a restart, but no window is shared until you choose one again.
+- A minimised window shows nothing. A covered one works.
+- A sub-agent of the chat can look too, and so can a workflow that you start from the chat.
+  Scheduled jobs and the workflows they start, the HTTP server and editors that connect over ACP
+  cannot. Nor can a chat while something other than the app sends to it.
+- To be asked before each look, or to forbid it, write a permission rule for `desk_look`. YOLO and
+  `--yes` skip such rules; see
+  [the permissions how-to](docs/howtos/permissions.md#desk_look-looking-at-windows).
+- If the dialog says that `cdmn-desk` is missing, build it with
+  `cargo build -p codemason-desk`, or install a package.
 
 A new session starts with an empty Transcript tab that shows three starter
 actions; clicking one fills the prompt.

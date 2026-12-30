@@ -40,6 +40,8 @@ jobs:
             build-essential \
             dpkg-dev \
             fakeroot \
+            libclang-dev \
+            libpipewire-0.3-dev \
             rpm
 
       - name: Install Rust toolchain
@@ -47,10 +49,12 @@ jobs:
         with:
           targets: x86_64-unknown-linux-gnu
 
-      - name: Build release binary
+      - name: Build release binaries
+        # `cdmn-desk` captures windows for `cdmn`. It must lie beside it, under that name.
         run: |
-          cargo build --release --target x86_64-unknown-linux-gnu
+          cargo build --release --target x86_64-unknown-linux-gnu -p codemason -p codemason-desk
           cp "target/x86_64-unknown-linux-gnu/release/cdmn" "${{ env.ASSET_NAME }}"
+          cp "target/x86_64-unknown-linux-gnu/release/cdmn-desk" "cdmn-desk-${{ github.ref_name }}-linux-x86_64"
 
       - name: Install packaging tools
         run: |
@@ -71,6 +75,7 @@ jobs:
           name: codemason-${{ github.ref_name }}-linux-x86_64
           path: |
             ${{ env.ASSET_NAME }}
+            cdmn-desk-*
             *.deb
             *.rpm
           if-no-files-found: error

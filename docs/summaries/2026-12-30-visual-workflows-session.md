@@ -1,6 +1,6 @@
 # Session summary: visual workflows
 
-Written on 2026-12-30 and last updated that day at about 13:50 (+07),
+Written on 2026-12-30 and last updated that day at about 23:24 (+07),
 for an agent that takes over this work. It describes the state at that moment. **Trust git and the ledger over
 this page**, because work went on after it was written (see "Check the state first").
 
@@ -11,15 +11,56 @@ this page**, because work went on after it was written (see "Check the state fir
 - **Phase 4a, triggers, is merged** (pull request 420, `dda6c271`): jobs (schedule, webhook, by
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
-- **Images in tool results are built** on `claude/tool-images`, not merged. **Next step:** merge
-  its pull request when GitHub's checks pass, then finish the path rules. A small pull request
-  for the forms of a path was proposed and is still open.
+- **Images in tool results** (thawkins/codemason#423) and the **path rules**
+  (thawkins/codemason#424) are merged. **Next step:** the pull request of the `DESK` tool,
+  thawkins/codemason#426 (branch `claude/desk-tool`), is open: CI, then the merge on the owner's
+  word. The owner's trial in the app is not reported yet. After it: Team and For each steps (4b).
+  Rulings are in the ledger `.superpowers/sdd/2026-12-30-desk-tool/progress.md` of the worktree.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **03:31 on 2026-12-31** The pull request of the `DESK` tool is open: thawkins/codemason#426.
+- **00:13 on 2026-12-31** The `DESK` tool passed all checks: 23,496 tests, doc tests, clippy,
+  dead-code lint, rustdoc, guards, `cargo audit`, `cargo deny`. The final review found no way for a
+  model to turn it on. Fixed from it: a closed window is reported as closed, Esc drops an unfinished
+  name, a hung `cdmn-desk` is killed, and two wrong statements in the documents. Three small things
+  are left for later; they are in the ledger as `minor (deferred)`.
+- **23:24** Tasks 5 and 6 of the `DESK` tool are done: the dialog, the chip, `/desk`, CI, packages
+  and documents. `cdmn-desk` now uses `ashpd` 0.13, because 0.14 brought a second `zbus` with two
+  new security advisories; the capture must be tried again in the app for that reason. The full
+  checks and the final review are running.
+- **22:47** The owner's trial of `cdmn-desk` passed. Tasks 1 to 4 of the `DESK` tool are done:
+  the capture program, the switch that only a person can turn on, the list of shared windows, and
+  the tool `desk_look`. Decisions made on the way (also in the commit messages): a session may look
+  only if the desktop app started its latest turn; a session last used over HTTP blocks its
+  children too; window names match to the letter; only the desktop app registers the tool.
+- **21:24** The owner approved the build plan of the `DESK` tool; it is built in the session itself,
+  with one review at the end. Task 1: the program `cdmn-desk` (`crates/codemason-desk`) is written,
+  9 tests pass, no `unsafe` of ours. The owner's trial with a real window is open; nothing else is
+  built before it.
+- **21:16** The owner approved the design of the `DESK` tool. The build plan is written and waits for
+  approval: `docs/superpowers/plans/2026-12-30-desk-tool.md` (six tasks). Task 1 is a trial that the
+  owner runs.
+- **21:12** The path rules (thawkins/codemason#424) are merged. The owner chose **way A** for the
+  `DESK` tool: the person chooses the windows and the capture stays open while the app runs. The
+  design is written and waits for approval:
+  `docs/superpowers/specs/2026-12-30-desk-tool-design.md`. Next after approval: the build plan.
+- **21:10** **Window capture was tested on the owner's desktop** (GNOME Shell 51.2 on Wayland, the
+  ScreenCast portal, a test program outside the repository). Findings for the `DESK` tool:
+  - The person chooses the window in GNOME's dialog. The app gets a number and a size, no title.
+  - The permission can be stored, but GNOME asks again when the title of the window has changed or
+    the window was reopened.
+  - A capture that stays open goes on with a new title and with the window covered. Closing the
+    window ends it.
+  - A minimised window gives an empty picture. Whether the capture recovers afterwards is unknown:
+    the test could not be sure that the window was shown again.
+  - The picture has the size of the screen; the window is at its top left and must be cut out.
+- Images in tool results (thawkins/codemason#423) are merged. The path rules are
+  thawkins/codemason#424, with Auto-fix and auto-merge. The `DESK` tool is on `claude/desk-tool`;
+  its design comes next.
 - **19:40** The **path rules** are built and reviewed (six important findings: five fixed, one
   stated as a limit in `permissions.md`). The complete check is green: 23,423 of 23,423 tests,
   clippy, lints, guards. The pull request waits for the owner's word. Images in tool results:

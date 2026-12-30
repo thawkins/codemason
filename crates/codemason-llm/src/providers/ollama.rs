@@ -288,9 +288,12 @@ impl OllamaClient {
             // Request usage in the final stream frame like OpenAI.
             body["stream_options"] = json!({ "include_usage": true });
 
-            if let Some(think) = think_flag_from_request(request) {
-                body["think"] = json!(think);
-            }
+            // Always name the flag: a reasoning model thinks by default when
+            // it is absent, and a request with no thinking configuration (the
+            // compaction summariser, a one-shot call) asks for a plain reply.
+            // The built-in default is `ThinkingConfig::off`, so an absent
+            // configuration means the same as `Off`.
+            body["think"] = json!(think_flag_from_request(request).unwrap_or(false));
         }
         compat.finish()
     }

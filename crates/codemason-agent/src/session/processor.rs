@@ -2570,6 +2570,11 @@ impl SessionProcessor {
         } else {
             definitions
         };
+        let definitions = crate::tool::filter_desk_tool(
+            definitions,
+            !registry.adopted_sets().offers_desk_tool(session_id),
+            &AliasTable::default(),
+        );
         let limit = registry.adopted_sets().tool_limit(session_id);
         let definitions = if limit == crate::agent::ToolLimit::None {
             definitions
@@ -3825,6 +3830,7 @@ impl SessionProcessor {
         #[allow(clippy::needless_borrow)]
         let session_id: &str = &session_id_arc;
         let _working = super::working::Working::begin(session_id);
+        crate::desk::desk().begin_turn(session_id);
 
         // 1. Store user message, then start the turn's activity-log run.
         let run_id = self.store_turn_user_message(session_id, &user_msg).await?;
@@ -3836,6 +3842,25 @@ impl SessionProcessor {
             Err(e) => return self.refuse_turn(session_id, &user_msg.id, e).await,
         };
         let config = self.config_under(rules.as_ref());
+
+        // Every real turn carries a resolved thinking config. A sub-agent, a
+        // background agent, a team member and a `cdmn turn` from `cdmn serve`
+        // all arrive here with an agent that has none - only an interactive turn
+        // is resolved through `App::apply_selected_model_and_thinking` - and
+        // leaving it to the provider default would give such a turn something
+        // the user did not ask for (on a reasoning model, "thinking on", even
+        // under `/thinking off`).
+        let turn_agent = {
+            let mut turn_agent = agent.clone();
+            crate::agent::apply_turn_thinking(
+                &mut turn_agent,
+                &config,
+                &self.provider_registry,
+                crate::agent::persisted_thinking_level(self.session_manager.storage()),
+            );
+            turn_agent
+        };
+        let agent = &turn_agent;
 
         // ACP agents (spec `openhands` FR-022): when the active agent is bound to
         // an external ACP agent, relay the turn to it over JSON-RPC on stdio
@@ -3890,6 +3915,13 @@ impl SessionProcessor {
         // has since got or lost the tools of the workflow editor, for example
         // by moving to a sandbox.
         let editor_tools_changed = self.note_editor_tools(session_id, &turn, agent);
+        // Likewise when the person turns `DESK` on or off.
+        let desk_changed = {
+            let offered = turn.tool_registry.get(crate::desk::TOOL).is_some()
+                && !crate::desk::is_withheld(session_id, self.session_manager.storage());
+            let sets = turn.tool_registry.adopted_sets();
+            sets.offer_desk_tool(session_id, offered)
+        };
         // Likewise a chat that is switched to `/plan`, and back.
         let limit_changed = turn
             .tool_registry
@@ -3898,6 +3930,7 @@ impl SessionProcessor {
         if codemason_config::tools_lazy_load::mode() != codemason_config::LazyLoadMode::Off
             && crate::tool::lazy_load::resolve_failure().is_none()
             && (editor_tools_changed
+                || desk_changed
                 || limit_changed
                 || self.adopted_sets().get(session_id).is_none())
         {
@@ -6157,9 +6190,11 @@ impl SessionProcessor {
             agent_is_subagent,
             forge,
             backend,
+            desk_withheld: crate::desk::is_withheld(session_id, self.session_manager.storage()),
         };
         let eager = crate::tool::filter_forge_tools(defs, forge, &turn.alias_table);
         let eager = crate::tool::filter_editor_tools(eager, backend, &turn.alias_table);
+        let eager = crate::tool::filter_desk_tool(eager, filters.desk_withheld, &turn.alias_table);
 
         // Lazy tool loading (spec `metatoolspec` FR-003, FR-008, FR-012,
         // FR-013, FR-014).
@@ -7518,12 +7553,14 @@ struct TurnToolFilters {
     forge: Option<crate::project::RemoteKind>,
     /// Where the session's tools run (the filter of the editor's tools).
     backend: codemason_config::ExecutionBackendKind,
+    /// Whether the session may not look at the shared windows.
+    desk_withheld: bool,
 }
 
 impl TurnToolFilters {
     /// Filter `definitions` with the turn's filters, in order: the agent
     /// allowlist, the active loop's tool set, the sub-agent interactive block,
-    /// then the forge filter and the one of the workflow editor's tools.
+    /// then the forge filter and those of the workflow editor's tools and `desk_look`.
     ///
     /// This is the one place the outbound array's filters are applied to an
     /// adopted-set resolution - the turn's first array and each step's
@@ -7546,7 +7583,8 @@ impl TurnToolFilters {
             .cloned()
             .collect();
         let admitted = crate::tool::filter_forge_tools(Arc::new(admitted), self.forge, alias_table);
-        crate::tool::filter_editor_tools(admitted, self.backend, alias_table)
+        let admitted = crate::tool::filter_editor_tools(admitted, self.backend, alias_table);
+        crate::tool::filter_desk_tool(admitted, self.desk_withheld, alias_table)
     }
 }
 
@@ -8375,6 +8413,10 @@ mod tool_phase {
                         // Read here: the call runs in a task of its own.
                         editor_tools_withheld: crate::session::permissions::editor_tools_withheld(
                             turn.session_config.effective_execution_backend(),
+                        ),
+                        desk_withheld: crate::desk::is_withheld(
+                            session_id,
+                            self.session_manager.storage(),
                         ),
                         agent_deny_rules: agent_deny_rules.clone(),
                         // The automatic sub-agent YOLO scope's membership test,
