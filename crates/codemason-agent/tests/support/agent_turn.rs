@@ -36,6 +36,9 @@ pub struct Project {
     /// Look up agents without their files, as the server does.
     pub without_files: bool,
     pub tools: Vec<Arc<dyn Tool>>,
+    /// The model of an agent, by its name: `sees`, `blind`, or one that the
+    /// provider does not list. `qwen3:latest`, which is blind, for the others.
+    pub models: Vec<(&'static str, &'static str)>,
 }
 
 /// What came of one tool call.
@@ -58,6 +61,7 @@ impl Project {
             auto_approve: false,
             without_files: false,
             tools: Vec::new(),
+            models: Vec::new(),
         }
     }
 
@@ -103,10 +107,11 @@ impl Project {
             resolve_agent_with_customs(name, &self.config(), self.path())
         }
         .unwrap();
+        let model = self.models.iter().find(|(agent, _)| *agent == name);
         AgentInfo {
             model: Some(ModelRef {
                 provider_id: "ollama".into(),
-                model_id: "qwen3:latest".into(),
+                model_id: model.map_or("qwen3:latest", |(_, id)| *id).into(),
             }),
             ..Arc::unwrap_or_clone(agent)
         }
@@ -130,6 +135,7 @@ impl Project {
         let replies = Arc::new(Mutex::new(Vec::new()));
         let provider = ScriptedProvider {
             replies: Arc::clone(&replies),
+            more_models: vec![("sees", true), ("blind", false)],
             ..Default::default()
         };
         let requests = Arc::clone(&provider.shared_captured);

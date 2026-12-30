@@ -1003,6 +1003,24 @@ impl SessionProcessor {
             .unwrap_or(0)
     }
 
+    /// Whether the model takes pictures. One that is not known is taken to: the
+    /// provider then says if it does not. The sources are those of
+    /// [`Self::resolve_context_window`].
+    async fn takes_images(&self, model_ref: &crate::agent::ModelRef) -> bool {
+        // The router decides for the model that it chooses.
+        if model_ref.provider_id == "router" {
+            return true;
+        }
+        let model = self
+            .provider_registry
+            .resolve_model(&model_ref.provider_id, &model_ref.model_id);
+        let model = match model {
+            Some(model) => Some(model),
+            None => self.discovered_model(model_ref).await,
+        };
+        model.is_none_or(|model| model.capabilities.vision)
+    }
+
     /// The model's entry in the stored list of runtime-discovered models.
     async fn discovered_model(
         &self,
@@ -1115,7 +1133,9 @@ impl SessionProcessor {
                             Arc::try_unwrap(base).unwrap_or_else(|arc| (*arc).clone());
                         let tail = history_to_chat_messages(&history[base_len..]).await;
                         rebuilt.extend(tail);
-                        Arc::new(rebuilt)
+                        let mut rebuilt = Arc::new(rebuilt);
+                        super::history::drop_old_tool_images(&mut rebuilt);
+                        rebuilt
                     }
                     None => Arc::new(history_to_chat_messages(&history).await),
                 };
@@ -1189,6 +1209,8 @@ impl SessionProcessor {
         let mut retry_without_reasoning = false;
         let mut last_input_tokens: u64 = 0;
         let mut last_output_tokens: u64 = 0;
+        // Asked for each request: the model can change within a session.
+        let takes_images = self.takes_images(&turn.model_ref).await;
 
         'retry: for attempt in 0..=max_retries {
             let mut saw_completed_tool_call = false;
@@ -1243,6 +1265,12 @@ impl SessionProcessor {
             // `ContentPart`s) on every retry attempt.
             let attempt_messages =
                 build_attempt_messages(loop_state, &text_buffer, is_truncation_continuation);
+            let attempt_messages = if takes_images {
+                attempt_messages
+            } else {
+                crate::llm::without_tool_images(&attempt_messages)
+                    .map_or(attempt_messages, Arc::new)
+            };
             // Keep the reply-language rule next to the point of generation; the
             // copy is made only when a reminder is configured.
             let attempt_messages = match turn.session_config.response_language.as_deref() {

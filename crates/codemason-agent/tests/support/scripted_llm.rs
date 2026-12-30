@@ -78,6 +78,8 @@ pub struct ScriptedProvider {
     /// Whether a reply reports the size of its request, as a provider does, and
     /// not a fixed number of tokens.
     pub reports_size: bool,
+    /// Models besides `qwen3:latest`, and whether each sees pictures.
+    pub more_models: Vec<(&'static str, bool)>,
     /// The thinking config advertised on the one model.
     pub thinking_config: Option<ThinkingConfig>,
 }
@@ -215,7 +217,7 @@ impl Provider for ScriptedProvider {
         "Scripted Mock Ollama"
     }
     fn default_models(&self) -> Vec<ModelInfo> {
-        vec![ModelInfo {
+        let qwen = ModelInfo {
             id: "qwen3:latest".to_string(),
             provider_id: "ollama".to_string(),
             name: "Qwen3".to_string(),
@@ -235,7 +237,14 @@ impl Provider for ScriptedProvider {
             request_multiplier: None,
             thinking_config: self.thinking_config.clone(),
             max_context_window: None,
-        }]
+        };
+        let more = self.more_models.iter().map(|(id, vision)| {
+            let mut model = qwen.clone();
+            model.id = (*id).to_string();
+            model.capabilities.vision = *vision;
+            model
+        });
+        more.chain([qwen.clone()]).collect()
     }
     fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
         self

@@ -8710,14 +8710,20 @@ mod tool_phase {
             // after every call of the step has been awaited and its
             // permission verdict settled, so this line can never run while
             // a verdict is unresolved - the step could not have reached it.
+            let answer = crate::session::history::step_answer(
+                std::mem::take(&mut state.tool_result_parts),
+                &batch_entries,
+            )
+            .await;
             Arc::make_mut(&mut state.chat_messages).push(ChatMessage {
                 role: "assistant".to_string(),
                 content: ChatContent::Parts(std::mem::take(&mut state.assistant_content_parts)),
             });
             Arc::make_mut(&mut state.chat_messages).push(ChatMessage {
                 role: "user".to_string(),
-                content: ChatContent::Parts(std::mem::take(&mut state.tool_result_parts)),
+                content: ChatContent::Parts(answer),
             });
+            crate::session::history::drop_old_tool_images(&mut state.chat_messages);
             ControlFlow::Continue(())
         }
     }

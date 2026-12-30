@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
+use codemason_tools_core::tool_image::{ToolImage, images_of, note};
 use codemason_types::stored_output::{UNCUT_TOOLS, original_chars};
 use serde_json::Value;
 use tracing::warn;
@@ -172,15 +173,19 @@ pub fn drop_superseded_summaries(history: &mut Vec<Message>) -> usize {
 /// source file. For sessions without images (the common coder-agent case)
 /// it uses a synchronous fast path that avoids a per-turn yield point.
 pub async fn history_to_chat_messages(messages: &[Message]) -> Vec<ChatMessage> {
-    let needs_async = messages.iter().any(|m| {
-        m.parts
-            .iter()
-            .any(|p| matches!(p, MessagePart::Image { .. }))
-    });
+    let tool_images: usize = messages.iter().map(count_tool_images).sum();
+    let needs_async = tool_images > 0
+        || messages.iter().any(|m| {
+            m.parts
+                .iter()
+                .any(|p| matches!(p, MessagePart::Image { .. }))
+        });
     if !needs_async {
         return history_to_chat_messages_sync(messages);
     }
 
+    // The files of the older pictures are not read: only the newest are sent.
+    let mut too_old = tool_images.saturating_sub(MAX_TOOL_IMAGES_IN_REQUEST);
     let mut chat_messages = Vec::new();
 
     for msg in messages {
@@ -199,7 +204,19 @@ pub async fn history_to_chat_messages(messages: &[Message]) -> Vec<ChatMessage> 
         // user message with the corresponding tool results so the LLM sees
         // matching tool_use / tool_result pairs.
         if msg.role == Role::Assistant {
-            let tool_results = assistant_tool_results(msg);
+            let mut tool_results = assistant_tool_results(msg);
+            for part in &msg.parts {
+                if let MessagePart::ToolCall {
+                    tool,
+                    call_id,
+                    state,
+                } = part
+                {
+                    let output = state.output.as_ref();
+                    tool_results
+                        .extend(tool_image_parts(tool, call_id, output, &mut too_old).await);
+                }
+            }
             if !tool_results.is_empty() {
                 chat_messages.push(ChatMessage {
                     role: "user".to_string(),
@@ -210,6 +227,150 @@ pub async fn history_to_chat_messages(messages: &[Message]) -> Vec<ChatMessage> 
     }
 
     chat_messages
+}
+
+/// How many pictures of tools a request has at most: the newest. The user's own
+/// attachments are not counted.
+const MAX_TOOL_IMAGES_IN_REQUEST: usize = 5;
+
+/// How each text about the picture of a tool begins, so that a compaction can
+/// tell it from the guidance of a hook.
+pub(crate) const TOOL_IMAGE_LABEL: &str = "Picture from ";
+
+/// The text in place of a picture that is not among the newest.
+const OLD_TOOL_IMAGE: &str =
+    "Picture from an earlier tool call: not sent again. Call the tool again to see it.";
+
+/// How many pictures the tools of `message` gave.
+fn count_tool_images(message: &Message) -> usize {
+    let parts = message.parts.iter();
+    parts
+        .map(|part| match part {
+            MessagePart::ToolCall { state, .. } => images_of(state.output.as_ref()).len(),
+            MessagePart::Text { .. } | MessagePart::Reasoning { .. } | MessagePart::Image(_) => 0,
+        })
+        .sum()
+}
+
+/// The text in front of the picture `image` of a tool call.
+pub(crate) fn tool_image_label(tool: &str, call_id: &str, image: &ToolImage) -> String {
+    format!("{TOOL_IMAGE_LABEL}`{tool}` ({call_id}): {}", note(image))
+}
+
+/// The pictures of a tool's result, each behind a text that names the call: they
+/// stand behind the results of all calls of the step.
+///
+/// # Arguments
+///
+/// * `metadata` - the metadata of the result, or its recorded output.
+/// * `too_old` - how many of the next pictures are left out; counts down.
+pub(crate) async fn tool_image_parts(
+    tool: &str,
+    call_id: &str,
+    metadata: Option<&Value>,
+    too_old: &mut usize,
+) -> Vec<ContentPart> {
+    let mut parts = Vec::new();
+    for image in images_of(metadata) {
+        if *too_old > 0 {
+            *too_old -= 1;
+            parts.push(ContentPart::Text {
+                text: OLD_TOOL_IMAGE.to_string(),
+            });
+            continue;
+        }
+        let label = tool_image_label(tool, call_id, &image);
+        let ToolImage {
+            path, mime_type, ..
+        } = image;
+        let read = tokio::task::spawn_blocking(move || image_part_to_image_url(&path, &mime_type));
+        // One that cannot be read has been logged by the reader.
+        let picture = read.await.unwrap_or_else(|error| {
+            warn!(%error, "the task that reads a picture failed");
+            None
+        });
+        match picture {
+            Some(picture) => parts.extend([ContentPart::Text { text: label }, picture]),
+            None => parts.push(ContentPart::Text {
+                text: format!("{label} - its file is gone"),
+            }),
+        }
+    }
+    parts
+}
+
+/// The parts that answer a step: the results in `parts`, then the pictures of
+/// `calls`, then the guidance of hooks. A provider can refuse a message that has
+/// something else between two results.
+///
+/// # Arguments
+///
+/// * `parts` - what the step gathered. A call whose result is not among it was
+///   withheld, and so is its picture.
+/// * `calls` - the calls of the step, with the metadata of their results.
+pub(crate) async fn step_answer(
+    parts: Vec<ContentPart>,
+    calls: &[codemason_types::event::ToolCallBatchEntry],
+) -> Vec<ContentPart> {
+    let (mut answer, beside): (Vec<_>, Vec<_>) = parts
+        .into_iter()
+        .partition(|part| matches!(part, ContentPart::ToolResult { .. }));
+    let mut pictures = Vec::new();
+    for call in calls {
+        let answered = answer.iter().any(
+            |part| matches!(part, ContentPart::ToolResult { tool_use_id, .. } if *tool_use_id == call.call_id),
+        );
+        if answered {
+            let metadata = call.metadata.as_ref();
+            pictures.extend(tool_image_parts(&call.tool, &call.call_id, metadata, &mut 0).await);
+        }
+    }
+    answer.extend(pictures);
+    answer.extend(beside);
+    answer
+}
+
+/// Puts a text in place of each picture of a tool that is not among the newest.
+pub(crate) fn drop_old_tool_images(messages: &mut Arc<Vec<ChatMessage>>) {
+    let is_image = |part: &ContentPart| matches!(part, ContentPart::ImageUrl { .. });
+    let count: usize = messages
+        .iter()
+        .filter(|message| message.has_tool_result())
+        .map(|message| match &message.content {
+            ChatContent::Parts(parts) => parts.iter().filter(|part| is_image(part)).count(),
+            ChatContent::Text(_) => 0,
+        })
+        .sum();
+    let too_old = count.saturating_sub(MAX_TOOL_IMAGES_IN_REQUEST);
+    if too_old == 0 {
+        return;
+    }
+    let mut left = too_old;
+    for message in Arc::make_mut(messages) {
+        if !message.has_tool_result() {
+            continue;
+        }
+        let ChatContent::Parts(parts) = &mut message.content else {
+            continue;
+        };
+        while left > 0
+            && let Some(at) = parts.iter().position(is_image)
+        {
+            left -= 1;
+            parts[at] = ContentPart::Text {
+                text: OLD_TOOL_IMAGE.to_string(),
+            };
+            // The label of the picture stands in front of it.
+            if at > 0
+                && matches!(&parts[at - 1], ContentPart::Text { text } if text.starts_with(TOOL_IMAGE_LABEL))
+            {
+                parts.remove(at - 1);
+            }
+        }
+        if left == 0 {
+            return;
+        }
+    }
 }
 
 /// Synchronous fast path of [`history_to_chat_messages`] for sessions that do

@@ -210,7 +210,11 @@ pub fn images_of(metadata: Option<&Value>) -> Vec<ToolImage> {
     let entries = metadata
         .and_then(|metadata| metadata.get("images"))
         .and_then(Value::as_array);
-    let (Some(entries), Some(root)) = (entries, store_root()) else {
+    // Asked for each result of a conversation, of which few have pictures.
+    let Some(entries) = entries else {
+        return Vec::new();
+    };
+    let Some(root) = store_root() else {
         return Vec::new();
     };
     entries
