@@ -18,6 +18,16 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **12:36** The owner approved the build plan; it is built in this session, without subagents,
+  with one fresh reviewer at the end. On `claude/deny-rules`: Tasks 1, 3 and 4 and the documents
+  of Task 5 are committed. **Task 2 (`default_agent`) is written but waits for the owner:** the
+  existing test `test_config_load_for::load_own_is_the_user_and_the_folder_alone` uses
+  `default_agent` as its marker for whose config was loaded, and contradicts it. The change is
+  the block "A default agent of the user's own" in `Config::merge_project` with three tests in
+  `test_project_rules.rs`; the documents already describe it. Still to do: the complete check
+  (the whole test suite is running), the final review, the owner's trial. Found on the way, not
+  fixed: a pattern such as `secrets/**` is compared with the path as the model writes it, so
+  `./secrets/x` and the absolute path get past it. `permissions.md` says so.
 - **11:26** The owner approved the deny-rule design. The build plan is written, five tasks:
   `docs/superpowers/plans/2026-12-30-deny-rules.md`. It waits for the owner's approval and choice
   of the way to build (subagents, or in the session itself).
