@@ -11,15 +11,20 @@ this page**, because work went on after it was written (see "Check the state fir
 - **Phase 4a, triggers, is merged** (pull request 420, `dda6c271`): jobs (schedule, webhook, by
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
-- **Images in tool results are built** on `claude/tool-images`, not merged. **Next step:** merge
-  its pull request when GitHub's checks pass, then finish the path rules. A small pull request
-  for the forms of a path was proposed and is still open.
+- **Images in tool results** (thawkins/codemason#423) and the **path rules**
+  (thawkins/codemason#424) are merged. **Next step:** the owner approves the design of the `DESK`
+  tool (`docs/superpowers/specs/2026-12-30-desk-tool-design.md`, branch `claude/desk-tool`); then
+  its build plan.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **21:12** The path rules (thawkins/codemason#424) are merged. The owner chose **way A** for the
+  `DESK` tool: the person chooses the windows and the capture stays open while the app runs. The
+  design is written and waits for approval:
+  `docs/superpowers/specs/2026-12-30-desk-tool-design.md`. Next after approval: the build plan.
 - **21:10** **Window capture was tested on the owner's desktop** (GNOME Shell 51.2 on Wayland, the
   ScreenCast portal, a test program outside the repository). Findings for the `DESK` tool:
   - The person chooses the window in GNOME's dialog. The app gets a number and a size, no title.
