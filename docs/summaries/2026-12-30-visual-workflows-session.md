@@ -12,15 +12,19 @@ this page**, because work went on after it was written (see "Check the state fir
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
 - **Images in tool results** (thawkins/codemason#423) and the **path rules**
-  (thawkins/codemason#424) are merged. **Next step:** the owner approves the build
-  plan of the `DESK` tool (`docs/superpowers/plans/2026-12-30-desk-tool.md`, branch
-  `claude/desk-tool`); then Task 1.
+  (thawkins/codemason#424) are merged. **Next step:** the owner's trial of
+  `cdmn-desk`, step 5 of Task 1 in `docs/superpowers/plans/2026-12-30-desk-tool.md` (branch
+  `claude/desk-tool`); then Tasks 2 to 6.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **21:24** The owner approved the build plan of the `DESK` tool; it is built in the session itself,
+  with one review at the end. Task 1: the program `cdmn-desk` (`crates/codemason-desk`) is written,
+  9 tests pass, no `unsafe` of ours. The owner's trial with a real window is open; nothing else is
+  built before it.
 - **21:16** The owner approved the design of the `DESK` tool. The build plan is written and waits for
   approval: `docs/superpowers/plans/2026-12-30-desk-tool.md` (six tasks). Task 1 is a trial that the
   owner runs.
