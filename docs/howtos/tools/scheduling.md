@@ -7,7 +7,9 @@ waits to be resumed, skips its next time. Pause it to stop it; a one-shot whose
 time has passed must be added again.
 
 These tools see and change jobs of the app only. Jobs with webhooks or notifications
-are set up in the user config, and the tools neither list nor change them. Their answers
+are set up in the user config, and the tools neither list nor change them. A job of the app
+that runs a workflow is listed and can be paused or deleted, but only a person makes or
+enables one. Their answers
 show times in UTC. For the rules of a run see
 [the `/scheduled` page](../slashcommands/scheduled.md). The permissions are
 `scheduled:read` (`scheduled_list`) and `scheduled:write` (the others).
@@ -55,7 +57,7 @@ scheduled_add id="nightly-test" agent="general" schedule="every 1d" prompt="Run 
 
 ## scheduled_remove / scheduled_enable / scheduled_disable
 
-Delete a job, or pause and resume it.
+Delete a job, or pause and resume it. `scheduled_enable` refuses a job that runs a workflow.
 
 **Arguments**
 

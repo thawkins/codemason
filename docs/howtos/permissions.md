@@ -107,7 +107,9 @@ A permission rule maps a **permission category** and a **glob pattern** to an
 
 Put `allow` rules in your global config. In a project's `codemason.json` they are
 dropped, so that a cloned repository cannot grant itself permissions; its `ask` and
-`deny` rules do apply.
+`deny` rules do apply. They come after yours, so an `ask` there can replace a `deny` of
+yours; a file inside the project is then read without a question. An `agent.<name>` entry
+there replaces your whole entry of that name.
 
 ### Rule Object
 
@@ -317,7 +319,8 @@ pub fn default_permissions() -> PermissionRuleset {
 }
 ```
 
-Read-only agents (like the `ask` preset) use a stricter ruleset:
+Agents that are meant only for reading (like the `ask` preset) have a stricter ruleset. It is
+not checked when a tool runs either (see [section 12](#12-custom-agent-permission-rules)):
 
 ```rust
 fn read_only_permissions() -> PermissionRuleset {
@@ -713,9 +716,9 @@ per-turn function of the run's own offered tool surface:
   must classify read-only, and the named write surfaces must still classify
   write-capable. `team:tasks` stays write-capable because `team_task_claim` and
   `team_task_complete` share it with the read-only `team_task_list`.
-- **Read-only runs get nothing**: an `explore` sub-agent, a plan reviewer, or a
-  loop restricted to reads resolves to an empty set and keeps the ordinary
-  prompt policy.
+- **Runs that are offered only read tools get nothing**: a loop restricted to
+  reads resolves to an empty set and keeps the ordinary prompt policy. The agent `explore` is not such a run: its instructions tell it to
+  change nothing, but it is offered the same tools as `general`.
 - **Only the prompt is skipped.** The loop tool-set restriction, the path
   guards, the 7-layer bash `is_safe_command` stage (which runs *before* the
   prompt), the tool-repeat guard, every pre-tool hook and an explicit policy
@@ -736,12 +739,16 @@ per-turn function of the run's own offered tool surface:
   queued request.
 
 - **Workflow agent steps** are sub-agent runs, so they follow this rule: they
-  can edit files and run commands without asking, deny rules still apply, and
+  can edit files and run commands without asking, deny rules still apply (in
+  `permission`, and in `agent.<name>.permission` for the agent of the step), and
   `cdmn workflow run` lists the agents and commands before it starts. A
   workflow *command* step is not a sub-agent: it is judged as a `Bash` call of
   the default agent, asks in the app, and in a shell fails at once unless a rule
-  or `--yes` allows it. `--yes` and YOLO skip the general deny rules, but the
-  default agent's own deny rules still hold. See SPEC.md section 19H.5.
+  or `--yes` allows it. `--yes` and YOLO skip the general deny rules, but those
+  under `agent.<name>.permission` in `codemason.json` still hold: for a command step
+  those of the default agent, for an agent step those of its agent. The `permissions`
+  of an agent's profile file are not checked when a tool runs, so do not rely on
+  them here. See SPEC.md section 19H.5.
 
 ### 7.4 Persistence
 
@@ -787,7 +794,63 @@ pub fn sync_from_config() {
 }
 ```
 
-### 7.5 Status Bar Indicator
+### 7.5 Jobs That Run a Workflow
+
+A [scheduled job](slashcommands/scheduled.md) that runs a workflow has nobody to ask. These
+rules count for its steps, sub-agents and teammates, in every process and also after you
+answered an approval:
+
+| Rule | Counts |
+| ---- | ------ |
+| Your user config | Yes |
+| `.codemason/codemason.json` of the job's folder | Yes, except its `allow` rules. It can weaken yours, see below |
+| `agent.<name>.permission` with `deny` | Yes, also with YOLO or `--yes` |
+| Other deny rules | Yes, but not with YOLO or `--yes`, and not for a command made up only of programs on the safe list |
+| `permissions` in the profile file of an agent | No |
+| "Always" answers that you gave in the app | No |
+| The project that the app was opened in, and a `--config` file | No |
+
+**Trust the folder before you make a job in it.** An `agent.<name>` entry in its config
+replaces yours, with your deny rules. An `ask` rule there replaces a general `deny` of yours,
+and `ask` does not hold an agent back that changes files, runs commands or reads inside the
+folder. Its `default_agent`
+decides whose deny rules a command step obeys.
+
+What happens without a rule:
+
+| Step | Without a rule |
+| ---- | -------------- |
+| Command | Fails, unless all its programs are on the [safe list](#5-the-7-layer-bash-security-model) (`ls`, `cat`, but also `cp`, `mv`, `mkdir`) |
+| Agent that changes files or runs commands | Goes ahead, also with an `ask` rule |
+| Agent that reads outside the job's folder, fetches or searches the web, or reads with a `git`, `github` or `gitlab` tool | Asks, and is refused after 120 seconds because nobody answers |
+| Agent that uses `http_request`, which can also send data | Goes ahead. Deny `web` to stop it |
+
+To keep an agent of such a job from running a program, deny it in your user config:
+
+```json
+{
+  "agent": {
+    "general": {
+      "permission": [{ "permission": "bash", "pattern": "git", "action": "deny" }]
+    }
+  }
+}
+```
+
+The pattern is compared with the first word of each command, for this agent only. So
+`/usr/bin/git`, `sh -c "git push"` and a sub-agent with another name get past this rule.
+[WORKFLOWS.md](WORKFLOWS.md#for-a-webhook) has rules for an agent that is meant only to read.
+
+**MCP servers.** Such a job can use only servers from your user config that run as they are
+defined there, and none of plugins or connectors.
+
+**This is not a sandbox.** An agent that may write in the job's folder can change
+`.codemason/codemason.json` there, which is read again and again during the run, and so weaken
+your rules as above. One that may write outside it can also change your config and the database
+of codemason. Use a
+[sandbox backend](sandbox-backends.md) for the project if that matters.
+
+### 7.6 Status Bar Indicator
 
 The status bar shows the YOLO state as `YOLO` with a green (enabled) or
 red (disabled) indicator:
@@ -797,7 +860,7 @@ YOLO:●  (enabled — safety checks bypassed)
 YOLO:○  (disabled — normal safety checks)
 ```
 
-### 7.6 YOLO vs. Autopilot
+### 7.7 YOLO vs. Autopilot
 
 | Feature             | YOLO Mode          | Autopilot           |
 |---------------------|--------------------|--------------------|
@@ -1155,6 +1218,10 @@ Custom agents (OASF `.json` or `.md` profiles) can define their own
 `permissions` array, which **replaces** the default ruleset for that agent.
 See `docs/howtos/custom-agents.md` for the full custom agent schema.
 
+> **These rules are not checked when a tool runs.** They are only used to describe the agent,
+> for example as `read-only`, to an agent that can start it. To refuse a tool call, put
+> `deny` rules under `agent.<name>.permission` in your `codemason.json`.
+
 ### 12.1 OASF JSON Example
 
 ```json
@@ -1329,8 +1396,11 @@ edit tools outside the build output:
 
 ### 14.3 Read-Only Code Reviewer
 
-A locked-down agent that can only read and search, with no write or shell
-access:
+A session that reads and searches, with the edit tools, the web and most commands refused.
+Commands made up only of programs on the [safe list](#5-the-7-layer-bash-security-model) still
+run, `cp` and `mv` included. A `bash` deny rule under `agent.<name>.permission` refuses
+them too. Many other tools ask, but some do not, such as `new_agent`; a sub-agent does not ask
+before it uses tools that no rule denies, such as `git_commit`:
 
 ```json
 {

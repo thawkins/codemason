@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use codemason_agent::scheduled::handler::{JobHandler, RESEARCH_AGENT};
-use codemason_agent::scheduled::{Job, JobKind};
+use codemason_agent::scheduled::{Job, JobKind, Work};
 use codemason_app_core::app::research_job::ResearchUpdates;
 use codemason_research::run_claim::ItemRunClaim;
 
@@ -14,8 +14,10 @@ mod support;
 fn job(folder: &Path, prompt: &str) -> Job {
     Job {
         id: "update".to_string(),
-        agent: Some(RESEARCH_AGENT.to_string()),
-        prompt: prompt.to_string(),
+        work: Work::Agent {
+            agent: Some(RESEARCH_AGENT.to_string()),
+            prompt: prompt.to_string(),
+        },
         directory: folder.to_path_buf(),
         kind: JobKind::App {
             reset_session: true,

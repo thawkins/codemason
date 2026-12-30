@@ -30,6 +30,9 @@ pub mod screenshots;
 #[path = "test_screenshots_delete_project.rs"]
 mod test_screenshots_delete_project;
 #[cfg(feature = "screenshots")]
+#[path = "test_screenshots_job_notice.rs"]
+mod test_screenshots_job_notice;
+#[cfg(feature = "screenshots")]
 #[path = "test_screenshots_loops.rs"]
 mod test_screenshots_loops;
 #[cfg(feature = "screenshots")]
@@ -180,6 +183,8 @@ mod test_gpu_report_throttle;
 mod test_housekeeping;
 #[path = "test_image_load.rs"]
 mod test_image_load;
+#[path = "test_job_notice_gui.rs"]
+mod test_job_notice_gui;
 #[path = "test_keys.rs"]
 mod test_keys;
 #[path = "test_launch.rs"]
@@ -220,6 +225,8 @@ mod test_material_grid;
 mod test_material_icon_button;
 #[path = "test_material_list.rs"]
 mod test_material_list;
+#[path = "test_material_literal.rs"]
+mod test_material_literal;
 #[path = "test_material_map_card.rs"]
 mod test_material_map_card;
 #[path = "test_material_menu.rs"]
@@ -282,6 +289,8 @@ mod test_provider_credentials_gui;
 mod test_provider_dialog_masking_gui;
 #[path = "test_scheduled_dialog_gui.rs"]
 mod test_scheduled_dialog_gui;
+#[path = "test_scheduled_workflow_gui.rs"]
+mod test_scheduled_workflow_gui;
 
 #[path = "test_provider_dialog_reveal_gui.rs"]
 mod test_provider_dialog_reveal_gui;

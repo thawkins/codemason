@@ -104,6 +104,7 @@ fn overlay_scheduled_block_wins_wholesale() {
             enabled: true,
             webhook_secret_env: None,
             directory: None,
+            workflow: None,
         }],
         ..ScheduledConfig::default()
     };
@@ -249,4 +250,56 @@ fn the_block_knows_its_file() {
 
     std::fs::write(&second, "{}").expect("second config");
     assert_eq!(file(), Some(place(&global)));
+}
+
+/// The one job of a `scheduled` block that holds `job`.
+fn only_job(job: &str) -> Result<ConfigJob, serde_json::Error> {
+    serde_json::from_str(job)
+}
+
+#[test]
+fn a_config_job_names_a_workflow_and_its_inputs() {
+    let job = only_job(
+        r#"{"id": "triage", "trigger": {"kind": "webhook"},
+            "workflow": {"name": "triage-issue", "inputs": {"issue": "{{payload}}"}}}"#,
+    )
+    .expect("parse job");
+    let workflow = job.workflow.expect("a workflow");
+    assert_eq!(workflow.name, "triage-issue");
+    assert_eq!(workflow.inputs["issue"], "{{payload}}");
+
+    let bare =
+        only_job(r#"{"id": "n", "trigger": {"kind": "webhook"}, "workflow": {"name": "nightly"}}"#)
+            .expect("inputs are optional");
+    assert!(bare.workflow.expect("a workflow").inputs.is_empty());
+}
+
+#[test]
+fn an_unknown_field_in_workflow_is_refused() {
+    let error = only_job(
+        r#"{"id": "n", "trigger": {"kind": "webhook"},
+            "workflow": {"name": "nightly", "input": {}}}"#,
+    )
+    .expect_err("a misspelled field");
+    assert!(error.to_string().contains("input"), "{error}");
+}
+
+#[test]
+fn workflow_with_agent_prompt_or_backend_is_a_conflict() {
+    let with = |extra: &str| {
+        let text = format!(
+            r#"{{"id": "n", "trigger": {{"kind": "webhook"}},
+                 "workflow": {{"name": "nightly"}}{extra}}}"#
+        );
+        only_job(&text).expect("parse job").conflict()
+    };
+    assert_eq!(with(""), None);
+    for field in ["agent", "prompt", "backend"] {
+        assert_eq!(
+            with(&format!(r#", "{field}": "x""#)),
+            Some(format!("sets `workflow` together with `{field}`"))
+        );
+    }
+    let agent_job = only_job(r#"{"id": "a", "agent": "x", "trigger": {"kind": "webhook"}}"#);
+    assert_eq!(agent_job.expect("parse job").conflict(), None);
 }

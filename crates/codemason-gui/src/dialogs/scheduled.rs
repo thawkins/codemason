@@ -20,7 +20,8 @@
 //!   at once: they are reversible, and the card they change is on screen;
 //! - **Restart the session before each run** ([`SESSION_LABEL`],
 //!   [`App::scheduled_set_reset_session`]), at once too: it takes effect at the
-//!   next run and deletes nothing now;
+//!   next run and deletes nothing now. A job that runs a workflow keeps no
+//!   session, so its card does not have this;
 //! - **Delete** - asks first ([`DELETE_QUESTION`]), because it removes the job
 //!   and its prompt for good ([`App::scheduled_delete`]).
 //!
@@ -31,6 +32,15 @@
 //! ([`ScheduleDraft::expression`](codemason_app_core::scheduled_panel::ScheduleDraft::expression)).
 //! Create stays disabled until every field would be accepted, and
 //! [`App::scheduled_add`] applies the rules again.
+//!
+//! The job can run a workflow in place of an agent ([`super::scheduled_workflow`]). Its
+//! file is read once more before the job is stored, in the background: the shell
+//! gives the check to [`await_check`], and [`settle_check`] ends it in a later frame.
+//! Leaving the form drops it.
+//!
+//! In the history, **Show run** opens the workflow run of a row
+//! ([`App::request_run_reveal`]). The dialog closes first, because no run is shown
+//! while one is open.
 //!
 //! Two jobs may have one id, one in the app and one in the config. So every
 //! request and view names its job by [`ListedJob::key`].
@@ -53,6 +63,7 @@
 //! Dependencies: `egui`, `codemason-app-core` (the backend and the rules) and
 //! this crate's Material components and palette.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -62,24 +73,29 @@ use codemason_agent::scheduled::{JobDefinition, ListedJob, NameError};
 use codemason_app_core::app::App;
 use codemason_app_core::app::research_schedule::parse_research_job_prompt;
 use codemason_app_core::app::scheduled::same_folder;
+use codemason_app_core::app::scheduled_workflow::{WorkflowJobCheck, WorkflowJobRefusal};
 use codemason_app_core::scheduled_panel::{
     DurationUnit, MAX_ID_LEN, ScheduleDraft, ScheduleKind, last_run_summary, next_run_summary,
     prompt_summary, schedule_in_words, valid_job_id,
 };
-use codemason_app_core::scheduled_tables::{RUN_COLUMNS, agent, empty_log, run_cells, zone_of};
+use codemason_app_core::scheduled_tables::{RUN_COLUMNS, empty_log, run_cells, work, zone_of};
 use codemason_types::{JobSource, ScheduledRun};
 use egui::{Align, Id, Response, RichText};
 
-use crate::dialogs::material_modal_closable;
+use crate::dialogs::job_notice::{SHOW_RUN, is_key_held};
+use crate::dialogs::research_create::scrolled;
+use crate::dialogs::research_review::GRACE_SECS;
+use crate::dialogs::scheduled_workflow::{self, FormKeys, WorkflowForm};
+use crate::dialogs::{Headline, material_modal_closable, material_modal_framed};
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
 use crate::material::card::{CardKind, card_frame};
 use crate::material::checkbox::checkbox_row;
-use crate::material::dialog::{dialog_actions, dialog_body, dialog_error};
+use crate::material::dialog::{dialog_actions, dialog_body, dialog_error, dialog_error_bounded};
 use crate::material::radio::radio_group;
 use crate::material::select::{select, select_sized};
 use crate::material::table::{
-    HEADER_HEIGHT, TableColumn, column_widths, table_header, table_row, table_rows,
+    HEADER_HEIGHT, TableColumn, column_widths, follow_focus, table_header, table_row, table_rows,
 };
 use crate::material::text_field::{self, outlined_text_field, outlined_text_field_with_id};
 use crate::metrics::{space, text_size};
@@ -216,6 +232,9 @@ pub const RESEARCH_BADGE: &str = "Research";
 /// The badge on the card of a job that has a run now.
 const RUNNING_BADGE: &str = "running";
 
+/// The badge on the card of a job whose run waits for a person.
+const WAITING_BADGE: &str = "waiting for approval";
+
 /// A research schedule card's action that opens the item's report.
 pub const OPEN_REPORT: &str = "Open report";
 
@@ -225,11 +244,17 @@ const LIST_HINT: &str = "Esc close";
 /// The keyboard hint of the form.
 const FORM_HINT: &str = "Enter create  Esc back";
 
+/// The keyboard hint of the form while one of its lists has the keyboard.
+const FORM_LIST_HINT: &str = "Enter open the list  Esc back";
+
 /// The keyboard hint of the history.
 const HISTORY_HINT: &str = "Esc back";
 
 /// The keyboard hint of a confirmation.
 const CONFIRM_HINT: &str = "Enter confirm  Esc cancel";
+
+/// The id of the dialog, whichever view it shows.
+const MODAL: &str = "codemason_scheduled_modal";
 
 /// Width of the dialog, in points.
 const WIDTH: f32 = 720.0;
@@ -265,6 +290,24 @@ const HISTORY_COLUMNS: [TableColumn<'static>; 5] = {
         column(outcome, 0.0, 72.0),
         column(backend, 0.5, 72.0),
         column(reason, 4.0, 100.0),
+    ]
+};
+
+/// The place of **Show run** in [`WORKFLOW_HISTORY_COLUMNS`]: beside the outcome, where
+/// a window of 640 points still shows it.
+const SHOW_RUN_COLUMN: usize = 3;
+
+/// [`HISTORY_COLUMNS`] with one for **Show run**, and room for [`WAITING_BADGE`] as the
+/// outcome.
+const WORKFLOW_HISTORY_COLUMNS: [TableColumn<'static>; HISTORY_COLUMNS.len() + 1] = {
+    let [started, trigger, outcome, backend, reason] = HISTORY_COLUMNS;
+    [
+        column(started.label, 0.0, 132.0),
+        column(trigger.label, 0.0, 52.0),
+        column(outcome.label, 0.0, 104.0),
+        column("", 0.0, 88.0),
+        column(backend.label, 0.5, 48.0),
+        reason,
     ]
 };
 
@@ -324,6 +367,20 @@ pub enum ScheduledRequest {
         /// Whether each run restarts the job's own session.
         reset_session: bool,
     },
+    /// Read and check the workflow of the job the form describes, and then create it
+    /// ([`await_check`]).
+    AddWorkflow {
+        /// The job's id.
+        id: String,
+        /// The name of the workflow.
+        workflow: String,
+        /// The values of its inputs, without those that keep their default.
+        inputs: BTreeMap<String, String>,
+        /// The schedule expression.
+        schedule: String,
+    },
+    /// Read which workflows a new job could run.
+    ReadWorkflows,
     /// Pause (`false`) or resume (`true`) a job.
     SetEnabled {
         /// The job, as [`ListedJob::key`] names it.
@@ -345,6 +402,8 @@ pub enum ScheduledRequest {
     /// Open the report of the research item a research schedule updates
     /// (gap G3). The dialog closes so the viewer is in front.
     OpenReport(String),
+    /// Show the workflow run with this id. The dialog has closed.
+    OpenRun(String),
 }
 
 /// Which view of the dialog is up.
@@ -384,10 +443,12 @@ fn id_of(key: &str) -> &str {
 }
 
 /// The fields of the form for a new job.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 struct Form {
     /// The job's name.
     name: String,
+    /// The workflow to run in place of an agent.
+    workflow: WorkflowForm,
     /// The agent to run.
     agent: String,
     /// The schedule, as the parts the form fills in.
@@ -402,6 +463,7 @@ impl Default for Form {
     fn default() -> Self {
         Self {
             name: String::new(),
+            workflow: WorkflowForm::default(),
             agent: DEFAULT_AGENT.to_string(),
             schedule: ScheduleDraft::default(),
             prompt: String::new(),
@@ -414,8 +476,20 @@ impl Form {
     /// The trimmed values to create a job from, or `None` while the form holds
     /// something `/scheduled add` would refuse, such as a name that `cards` has
     /// already.
-    fn draft(&self, cards: &[Card]) -> Option<ScheduledRequest> {
+    fn draft(&self, cards: &[Card], app: &App) -> Option<ScheduledRequest> {
         let id = self.name.trim();
+        if self.workflow.is_on {
+            if self.missing(cards, app).is_some() {
+                return None;
+            }
+            let (workflow, inputs) = self.workflow.values(app)?;
+            return Some(ScheduledRequest::AddWorkflow {
+                id: id.to_string(),
+                workflow,
+                inputs,
+                schedule: self.schedule.expression(),
+            });
+        }
         let agent = self.agent.trim();
         let prompt = self.prompt.trim();
         if !valid_job_id(id)
@@ -434,6 +508,24 @@ impl Form {
             reset_session: self.reset_session,
         })
     }
+
+    /// Why no job that runs a workflow can be created yet, in the order of the
+    /// fields.
+    fn missing(&self, cards: &[Card], app: &App) -> Option<String> {
+        let id = self.name.trim();
+        if self.workflow.check.is_some() {
+            Some(scheduled_workflow::CHECKING.to_string())
+        } else if id.is_empty() {
+            Some("Enter a name for the job.".to_string())
+        } else if !valid_job_id(id) || is_taken(cards, id) {
+            Some("The job needs another name.".to_string())
+        } else if let Some(missing) = self.workflow.missing(app) {
+            Some(missing)
+        } else {
+            let problem = self.schedule.problem(chrono::Utc::now());
+            problem.map(|_| "Complete the schedule.".to_string())
+        }
+    }
 }
 
 /// One job, as a card shows it.
@@ -451,9 +543,11 @@ impl Card {
     /// The card of `job`, for the project that `app` has open.
     fn new(job: ListedJob, app: &App) -> Self {
         let research_item = match &job.definition {
-            JobDefinition::App(row) if row.agent == RESEARCH_AGENT => {
-                parse_research_job_prompt(&row.prompt).map(|(name, _)| name)
-            }
+            JobDefinition::App(row) if row.agent() == Some(RESEARCH_AGENT) => job
+                .definition
+                .prompt()
+                .and_then(parse_research_job_prompt)
+                .map(|(name, _)| name),
             JobDefinition::App(_) | JobDefinition::Config(_) => None,
         };
         Self {
@@ -470,14 +564,23 @@ fn is_taken(cards: &[Card], id: &str) -> bool {
     jobs.any(|job| job.source() == JobSource::App && job.id() == id)
 }
 
-/// The cells of a run under [`HISTORY_COLUMNS`].
-type HistoryRow = [String; HISTORY_COLUMNS.len()];
+/// One run in the history.
+#[derive(Debug, Clone)]
+struct HistoryRow {
+    /// Its cells under [`HISTORY_COLUMNS`].
+    cells: [String; HISTORY_COLUMNS.len()],
+    /// The workflow run it started.
+    workflow_run: Option<String>,
+}
 
-/// The cells of `run`, each on one line.
+/// The row of `run`, with each cell on one line.
 fn history_row(run: &ScheduledRun) -> HistoryRow {
     let [started, _job, _source, trigger, outcome, backend, reason] = run_cells(run);
     let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-    [started, trigger, outcome, backend, reason]
+    HistoryRow {
+        cells: [started, trigger, outcome, backend, reason],
+        workflow_run: run.workflow_run_id.clone(),
+    }
 }
 
 /// What the dialog holds while it is open.
@@ -489,6 +592,9 @@ struct State {
     config_place: String,
     /// The runs that the history shows, or why they could not be read.
     history: Result<Vec<HistoryRow>, String>,
+    /// The workflow run whose **Show run** was pressed, while the key for it is
+    /// still held.
+    show_run: Option<String>,
     /// Why the last request or read failed, or that the job of the open view is
     /// gone.
     problem: Option<String>,
@@ -505,6 +611,9 @@ struct State {
     agents: Vec<String>,
     /// Set when the form is opened, until its first field takes the keyboard.
     focus: bool,
+    /// Set when the form was refused, until it can be sent again: from this time on,
+    /// and when no key is held any more.
+    refused_until: Option<f64>,
     /// When `rows` was last read, which paces the re-read the cards need so
     /// that a run the engine started while the dialog was open shows up.
     read_at: Instant,
@@ -518,6 +627,7 @@ impl State {
             rows: Vec::new(),
             config_place: String::new(),
             history: Ok(Vec::new()),
+            show_run: None,
             problem: None,
             damaged: Vec::new(),
             message: None,
@@ -525,6 +635,7 @@ impl State {
             form: Form::default(),
             agents,
             focus: false,
+            refused_until: None,
             read_at: Instant::now(),
         }
     }
@@ -538,6 +649,14 @@ impl State {
         self.rows = jobs.map(|job| Card::new(job, app)).collect();
         self.config_place = app.scheduled_config_place();
         Ok(())
+    }
+
+    /// Forgets what was told about the job of the form, which is not wanted any
+    /// more. What stands there may also be that the jobs cannot be read: that is still
+    /// true in the list, so they are read again.
+    fn leave_form(&mut self, app: &App) {
+        self.form.workflow.leave();
+        self.problem = self.read(app).err();
     }
 
     /// Read the jobs again once the card clock has come round, so a card says
@@ -685,6 +804,63 @@ pub fn reload(ctx: &egui::Context, app: &App, outcome: Result<String, String>) {
     ctx.request_repaint();
 }
 
+/// Wait for `check` with the form that asked for it, which cannot be changed or
+/// sent again until then.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `check` - the check of the job that the form describes.
+pub fn await_check(ctx: &egui::Context, check: WorkflowJobCheck) {
+    let Some(mut state) = ctx.data(|data| data.get_temp::<State>(state_id())) else {
+        return;
+    };
+    state.message = None;
+    state.problem = None;
+    state.form.workflow.await_check(check);
+    ctx.data_mut(|data| data.insert_temp(state_id(), state));
+}
+
+/// Create the job whose check ([`await_check`]) is over, and say in the dialog what
+/// happened. A refused one stays in the form, which gives the keyboard to the field
+/// that it is about.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `app` - the App that has the project of the job.
+pub fn settle_check(ctx: &egui::Context, app: &mut App) {
+    let Some(mut state) = ctx.data(|data| data.get_temp::<State>(state_id())) else {
+        return;
+    };
+    let workflow = &mut state.form.workflow;
+    let Some(check) = workflow.check.take_if(|check| check.is_over()) else {
+        return;
+    };
+    let before = workflow.shown(app);
+    let mut outcome = app.finish_workflow_job(&check);
+    if matches!(outcome, Some(Err(_))) {
+        state.refused_until = Some(ctx.input(|i| i.time));
+    }
+    match &outcome {
+        Some(Err(WorkflowJobRefusal::Workflow(why))) => {
+            let now = workflow.shown(app);
+            if workflow.refuse(why.clone(), before.as_ref(), now.as_ref()) {
+                // The second click of a double click was meant for what was there before.
+                state.refused_until = state.refused_until.map(|time| time + GRACE_SECS);
+            }
+            outcome = None;
+        }
+        Some(Err(WorkflowJobRefusal::Job(_))) => state.focus = true,
+        Some(Ok(_)) | None => {}
+    }
+    ctx.data_mut(|data| data.insert_temp(state_id(), state));
+    if let Some(outcome) = outcome {
+        reload(ctx, app, outcome.map_err(|e| e.to_string()));
+    }
+    ctx.request_repaint();
+}
+
 /// Draw the dialog while it is open.
 ///
 /// # Arguments
@@ -711,58 +887,53 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> Option<Schedul
     let mut request: Option<ScheduledRequest> = None;
     let view = state.view.clone();
     let shown = view.clone();
-    let (modal, close) = material_modal_closable(
-        ctx,
-        palette,
-        "codemason_scheduled_modal",
-        SCHEDULED_TITLE,
-        WIDTH,
-        CLOSE,
-        |ui| {
-            message_lines(ui, palette, &state);
-            match view {
-                View::List => {
-                    list_ui(ui, palette, &mut state, &mut request);
+    let (should_close, close) = if view == View::Create {
+        create_view(ctx, app, palette, &mut state, &mut request)
+    } else {
+        let (modal, close) =
+            material_modal_closable(ctx, palette, MODAL, SCHEDULED_TITLE, WIDTH, CLOSE, |ui| {
+                message_lines(ui, palette, &state);
+                match view {
+                    View::List => {
+                        list_ui(ui, palette, &mut state, &mut request);
+                    }
+                    // It has a layout of its own.
+                    View::Create => {}
+                    View::ConfirmDelete(key) => {
+                        let detail = delete_detail(&state, &key);
+                        confirm_ui(
+                            ui,
+                            palette,
+                            &mut state,
+                            DELETE_QUESTION,
+                            &detail,
+                            DELETE,
+                            ScheduledRequest::Delete(key),
+                            &mut request,
+                        );
+                    }
+                    View::ConfirmRun(key) => {
+                        // The same id can be that of a job of each source.
+                        let job = key
+                            .split_once(':')
+                            .map(|(source, id)| format!("`{id}` ({source})"))
+                            .unwrap_or_else(|| format!("`{key}`"));
+                        confirm_ui(
+                            ui,
+                            palette,
+                            &mut state,
+                            RUN_QUESTION,
+                            &format!("{job} {RUN_DETAIL}"),
+                            RUN_NOW,
+                            ScheduledRequest::Run(key),
+                            &mut request,
+                        );
+                    }
+                    View::History(key) => history_ui(ui, palette, &mut state, &key),
                 }
-                View::Create => {
-                    create_ui(ui, palette, &mut state, &mut request);
-                }
-                View::ConfirmDelete(key) => {
-                    confirm_ui(
-                        ui,
-                        palette,
-                        &mut state,
-                        DELETE_QUESTION,
-                        &format!(
-                            "`{}` stops running and its prompt is removed. This cannot be undone.",
-                            id_of(&key)
-                        ),
-                        DELETE,
-                        ScheduledRequest::Delete(key),
-                        &mut request,
-                    );
-                }
-                View::ConfirmRun(key) => {
-                    // The same id can be that of a job of each source.
-                    let job = key
-                        .split_once(':')
-                        .map(|(source, id)| format!("`{id}` ({source})"))
-                        .unwrap_or_else(|| format!("`{key}`"));
-                    confirm_ui(
-                        ui,
-                        palette,
-                        &mut state,
-                        RUN_QUESTION,
-                        &format!("{job} {RUN_DETAIL}"),
-                        RUN_NOW,
-                        ScheduledRequest::Run(key),
-                        &mut request,
-                    );
-                }
-                View::History(key) => history_ui(ui, palette, &mut state, &key),
-            }
-        },
-    );
+            });
+        (modal.should_close(), close)
+    };
     // The runs are read once the view has been chosen, and a message about an
     // earlier request does not belong over them.
     if matches!(state.view, View::History(_)) && state.view != shown {
@@ -778,15 +949,33 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> Option<Schedul
         self::close(ctx);
         return request;
     }
-    if request.is_none() && (close || modal.should_close()) {
+    // A held key would go on in what the run is shown with.
+    if state.show_run.is_some() && !is_key_held(ctx) {
+        self::close(ctx);
+        return state.show_run.map(ScheduledRequest::OpenRun);
+    }
+    if request.is_none() && (close || should_close) {
         if state.view == View::List {
             self::close(ctx);
             return None;
+        }
+        if state.view == View::Create {
+            state.leave_form(app);
         }
         state.view = View::List;
     }
     ctx.data_mut(|data| data.insert_temp(state_id(), state));
     request
+}
+
+/// The line under [`DELETE_QUESTION`] for the job `key`.
+fn delete_detail(state: &State, key: &str) -> String {
+    let id = id_of(key);
+    let card = state.rows.iter().find(|card| card.job.key() == key);
+    if card.is_some_and(|card| card.job.definition.workflow().is_some()) {
+        return format!("`{id}` stops running. Its workflow stays. This cannot be undone.");
+    }
+    format!("`{id}` stops running and its prompt is removed. This cannot be undone.")
 }
 
 /// Draw the last message, the read error and the create error, if any.
@@ -864,6 +1053,10 @@ fn list_ui(
             // The first field takes the keyboard, so a name can be typed
             // without finding the field first.
             state.focus = true;
+            // The form keeps what was typed when it is left with Esc.
+            if state.form.workflow.is_on {
+                *request = Some(ScheduledRequest::ReadWorkflows);
+            }
         }
     });
     ui.add_space(space::MD);
@@ -926,12 +1119,14 @@ fn card_ui(
                 BadgeTone::Neutral
             };
             badge(ui, palette, tone, job.state());
-            if job.running {
+            if job.waiting {
+                badge(ui, palette, BadgeTone::Tertiary, WAITING_BADGE);
+            } else if job.running {
                 badge(ui, palette, BadgeTone::Success, RUNNING_BADGE);
             }
             source_badge(ui, palette, job.source().as_str());
             // A research schedule re-runs `/research update`, not an agent.
-            if agent(job) == RESEARCH_AGENT && job.source() == JobSource::App {
+            if work(job) == RESEARCH_AGENT && job.source() == JobSource::App {
                 badge(ui, palette, BadgeTone::Secondary, RESEARCH_BADGE);
             }
         });
@@ -941,7 +1136,12 @@ fn card_ui(
         // reads at the wall clock it will start at.
         let zone = zone_of(job, now);
         schedule_line(ui, palette, job, zone);
-        small(ui, format!("Agent: {}", agent(job)), quiet);
+        // A workflow is named by `work` with its own word in front.
+        let runs = match job.definition.workflow() {
+            Some(_) => work(job),
+            None => format!("Agent: {}", work(job)),
+        };
+        small(ui, runs, quiet);
         if let Some(next) = next_run_summary(job, now, zone) {
             small(ui, format!("Next run: {next}"), quiet);
         }
@@ -959,7 +1159,11 @@ fn card_ui(
         // the item it updates says more, and its report is one click away.
         let preview = match &card.research_item {
             Some(name) => format!("Updates research/{name}"),
-            None => prompt_summary(job.definition.prompt()),
+            None => job
+                .definition
+                .prompt()
+                .map(prompt_summary)
+                .unwrap_or_default(),
         };
         if !preview.is_empty() {
             let preview = RichText::new(preview).size(text_size::SMALL).italics();
@@ -970,6 +1174,8 @@ fn card_ui(
         }
         ui.add_space(space::SM);
         match &job.definition {
+            // Each run of a workflow has a session of its own.
+            JobDefinition::App(row) if row.agent().is_none() => {}
             JobDefinition::App(row) => {
                 session_box(ui, palette, row.reset_session, job.key(), request)
             }
@@ -1061,7 +1267,11 @@ fn history_ui(ui: &mut egui::Ui, palette: &Palette, state: &mut State, key: &str
             dialog_error(ui, palette, problem);
         }
         Ok(rows) if rows.is_empty() => dialog_body(ui, palette, &empty_log(Some(id))),
-        Ok(rows) => history_table(ui, palette, rows),
+        Ok(rows) => {
+            if let Some(run) = history_table(ui, palette, rows) {
+                state.show_run = Some(run);
+            }
+        }
     }
     ui.add_space(space::MD);
     dialog_actions(ui, |ui| {
@@ -1075,24 +1285,49 @@ fn history_ui(ui: &mut egui::Ui, palette: &Palette, state: &mut State, key: &str
 
 /// The table of the history. A window too narrow for every column scrolls it
 /// sideways.
-fn history_table(ui: &mut egui::Ui, palette: &Palette, rows: &[HistoryRow]) {
-    let widths = column_widths(&HISTORY_COLUMNS, ui.available_width());
+///
+/// Returns the workflow run whose **Show run** was pressed.
+fn history_table(ui: &mut egui::Ui, palette: &Palette, rows: &[HistoryRow]) -> Option<String> {
+    let has_runs = rows.iter().any(|row| row.workflow_run.is_some());
+    let columns: &[_] = if has_runs {
+        &WORKFLOW_HISTORY_COLUMNS
+    } else {
+        &HISTORY_COLUMNS
+    };
+    let widths = column_widths(columns, ui.available_width());
     let height = list_height(ui) - HEADER_HEIGHT - SCHEDULE_HEIGHT;
+    let mut pressed = None;
     egui::ScrollArea::horizontal()
         .id_salt("codemason_scheduled_history")
         .show(ui, |ui| {
-            table_header(ui, palette, &HISTORY_COLUMNS, &widths, None);
+            table_header(ui, palette, columns, &widths, None);
             let id = "codemason_scheduled_history_rows";
             table_rows(ui, id, height, rows.len(), |ui, index| {
+                let Some(row) = rows.get(index) else {
+                    return;
+                };
                 table_row(ui, palette, &widths, false, |ui, column| {
-                    let text = rows.get(index).and_then(|row| row.get(column));
-                    let text = RichText::new(text.map_or("", String::as_str))
+                    if has_runs && column == SHOW_RUN_COLUMN {
+                        let Some(run) = &row.workflow_run else {
+                            return;
+                        };
+                        let show = button(ui, palette, ButtonKind::Text, None, SHOW_RUN);
+                        follow_focus(ui, &show);
+                        if show.clicked() {
+                            pressed = Some(run.clone());
+                        }
+                        return;
+                    }
+                    let cell = column - usize::from(has_runs && column > SHOW_RUN_COLUMN);
+                    let text = row.cells.get(cell).map_or("", String::as_str);
+                    let text = RichText::new(text)
                         .size(text_size::SMALL)
                         .color(rgb(palette.m3.on_surface));
                     ui.add(egui::Label::new(text).truncate());
                 });
             });
         });
+    pressed
 }
 
 /// The form view: the `/scheduled add` options, and Create once they are usable.
@@ -1102,12 +1337,15 @@ fn history_table(ui: &mut egui::Ui, palette: &Palette, rows: &[HistoryRow]) {
 /// form from the three the grammar has - so the schedule cannot be spelled in a
 /// way `/scheduled add` refuses. Only the parts the chosen form needs are drawn: an
 /// interval for the two repeating forms, a start time for the two that name one.
+///
+/// Returns what Enter does in its fields.
 fn create_ui(
     ui: &mut egui::Ui,
+    app: &App,
     palette: &Palette,
     state: &mut State,
     request: &mut Option<ScheduledRequest>,
-) {
+) -> FormKeys {
     let cards = state.rows.clone();
     let agents = state.agents.clone();
     let mut form = state.form.clone();
@@ -1123,7 +1361,8 @@ fn create_ui(
         Some(NAME_HINT),
         bad_name,
     );
-    if state.focus {
+    // The key that opened or sent the form would go on in the field, and send it.
+    if state.focus && !is_key_held(ui.ctx()) {
         name.request_focus();
         state.focus = false;
     }
@@ -1139,27 +1378,21 @@ fn create_ui(
                 .color(palette.error),
         );
     }
-    // The fields Enter may submit from, in the order they are drawn.
-    let mut fields: Vec<Response> = vec![name];
+    let mut keys = FormKeys::default();
+    keys.fields.push(name);
     ui.add_space(space::SM);
-    // The agent is one of the roster's names. The shown option is written back
-    // every frame, so the field and the value a job is created from cannot
-    // disagree - even if the roster changed under a form that was already open.
-    let agent_names: Vec<&str> = agents.iter().map(String::as_str).collect();
-    let mut agent_index = agents
-        .iter()
-        .position(|name| *name == form.agent)
-        .unwrap_or(0);
-    select(
-        ui,
-        palette,
-        Id::unique("codemason_scheduled_form_agent"),
-        AGENT_LABEL,
-        &agent_names,
-        &mut agent_index,
-    );
-    if let Some(chosen) = agents.get(agent_index) {
-        form.agent = chosen.clone();
+    if scheduled_workflow::kind_choice(ui, palette, &mut form.workflow) && form.workflow.is_on {
+        *request = Some(ScheduledRequest::ReadWorkflows);
+    }
+    // The label of the field rises over its outline.
+    ui.add_space(space::MD);
+    if form.workflow.is_on {
+        let is_asked = matches!(request, Some(ScheduledRequest::ReadWorkflows));
+        if form.workflow.show(ui, app, palette, is_asked, &mut keys) {
+            *request = Some(ScheduledRequest::ReadWorkflows);
+        }
+    } else {
+        keys.on_list |= agent_field(ui, palette, &agents, &mut form.agent).has_focus();
     }
     ui.add_space(space::SM);
     ui.label(
@@ -1190,7 +1423,7 @@ fn create_ui(
                 egui::vec2(interval_width, text_field::HEIGHT),
                 egui::Layout::top_down(Align::Min),
                 |ui| {
-                    fields.push(outlined_text_field_with_id(
+                    keys.fields.push(outlined_text_field_with_id(
                         ui,
                         palette,
                         Id::unique("codemason_scheduled_form_interval"),
@@ -1206,7 +1439,7 @@ fn create_ui(
                 .iter()
                 .position(|unit| *unit == form.schedule.unit)
                 .unwrap_or(0);
-            select_sized(
+            let unit = select_sized(
                 ui,
                 palette,
                 Id::unique("codemason_scheduled_form_unit"),
@@ -1215,6 +1448,7 @@ fn create_ui(
                 &units,
                 &mut unit_index,
             );
+            keys.on_list |= unit.has_focus();
             if let Some(unit) = DurationUnit::ALL.get(unit_index) {
                 form.schedule.unit = *unit;
             }
@@ -1222,7 +1456,7 @@ fn create_ui(
     }
     if form.schedule.kind.needs_start() {
         ui.add_space(space::SM);
-        fields.push(outlined_text_field_with_id(
+        keys.fields.push(outlined_text_field_with_id(
             ui,
             palette,
             Id::unique("codemason_scheduled_form_start"),
@@ -1252,6 +1486,20 @@ fn create_ui(
         }
     }
     ui.add_space(space::SM);
+    if !form.workflow.is_on {
+        prompt_and_session(ui, palette, &mut form, &mut keys.fields);
+    }
+    state.form = form;
+    keys
+}
+
+/// The two parts of the form that only a job with an agent has.
+fn prompt_and_session(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    form: &mut Form,
+    fields: &mut Vec<Response>,
+) {
     let prompt_missing = form.prompt.trim().is_empty();
     fields.push(outlined_text_field_with_id(
         ui,
@@ -1277,16 +1525,47 @@ fn create_ui(
         form.reset_session = !form.reset_session;
     }
     ui.add_space(space::SM);
-    let draft = form.draft(&cards);
+}
+
+/// The buttons of the form, and under them its keys or, for a workflow, what is
+/// still missing.
+fn create_actions(ui: &mut egui::Ui, app: &App, palette: &Palette, frame: &mut CreateFrame<'_>) {
+    let CreateFrame {
+        state,
+        request,
+        entered,
+        on_list,
+    } = frame;
+    let workflow = &state.form.workflow;
+    let refusal = workflow.is_on.then(|| workflow.refusal(ui, app)).flatten();
+    // Not among the fields, where it could be scrolled out of sight.
+    if let Some(problem) = refusal.as_deref().or(state.problem.as_deref()) {
+        ui.add_space(space::SM);
+        dialog_error_bounded(ui, palette, "codemason_scheduled_form_error", problem);
+    }
+    let is_refused = state.refused_until.is_some_and(|until| {
+        let wait = until - ui.input(|i| i.time);
+        if wait > 0.0 {
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(wait));
+        }
+        wait > 0.0 || is_key_held(ui.ctx())
+    });
+    if !is_refused {
+        state.refused_until = None;
+    }
+    let form = &state.form;
+    let draft = form.draft(&state.rows, app).filter(|_| !is_refused);
     let ready = draft.is_some();
-    // Enter in any field submits, as `spec_create` does: each field is a
-    // single-line editor, so Enter ends its edit rather than inserting a
-    // newline. The selects and radio buttons are the keyboard's own stops and
-    // are not asked here.
-    let entered =
-        fields.iter().any(Response::lost_focus) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let missing = form
+        .workflow
+        .is_on
+        .then(|| form.missing(&state.rows, app))
+        .flatten();
+    ui.add_space(space::SM);
     dialog_actions(ui, |ui| {
         if button(ui, palette, ButtonKind::Text, None, BACK).clicked() {
+            state.leave_form(app);
             state.view = View::List;
             state.form = Form::default();
         }
@@ -1295,18 +1574,101 @@ fn create_ui(
                 button(ui, palette, ButtonKind::Filled, None, CREATE)
             })
             .inner;
-        if (create.clicked() || entered)
+        if (create.clicked() || *entered)
             && let Some(draft) = draft
         {
-            *request = Some(draft);
+            **request = Some(draft);
         }
     });
     ui.add_space(space::MD);
-    crate::dialogs::material_hint(ui, palette, FORM_HINT);
-    // Keep what was typed: the dialog is still open whatever the answer.
-    if state.view != View::List {
-        state.form = form;
+    let keys = if *on_list { FORM_LIST_HINT } else { FORM_HINT };
+    crate::dialogs::material_hint(ui, palette, missing.as_deref().unwrap_or(keys));
+}
+
+/// What the body and the buttons of the form change in a frame.
+struct CreateFrame<'a> {
+    state: &'a mut State,
+    request: &'a mut Option<ScheduledRequest>,
+    /// Whether Enter was pressed in a field.
+    entered: bool,
+    /// Whether a list has the keyboard.
+    on_list: bool,
+}
+
+/// Draw the form with its headline and buttons in place, and the fields scrolling
+/// between them: a workflow can have many inputs and steps.
+///
+/// Returns whether the person leaves it: by a key or a click outside, and by the
+/// close button.
+fn create_view(
+    ctx: &egui::Context,
+    app: &App,
+    palette: &Palette,
+    state: &mut State,
+    request: &mut Option<ScheduledRequest>,
+) -> (bool, bool) {
+    let mut frame = CreateFrame {
+        state,
+        request,
+        entered: false,
+        on_list: false,
+    };
+    let (modal, close) = material_modal_framed(
+        ctx,
+        palette,
+        MODAL,
+        SCHEDULED_TITLE,
+        WIDTH,
+        Headline::Close(CLOSE),
+        &mut frame,
+        |ui, frame| {
+            scrolled(ui, "codemason_scheduled_form", |ui| {
+                if let Some(message) = frame.state.message.as_deref() {
+                    dialog_body(ui, palette, message);
+                    ui.add_space(space::MD);
+                }
+                if frame.state.form.workflow.check.is_some() {
+                    ui.disable();
+                }
+                let keys = create_ui(ui, app, palette, frame.state, frame.request);
+                frame.on_list = keys.on_list;
+                // Enter in any field submits, as `spec_create` does: each field is a
+                // single-line editor, so Enter ends its edit rather than inserting a
+                // newline. The selects and radio buttons are the keyboard's own stops
+                // and are not asked here.
+                frame.entered = keys.fields.iter().any(Response::lost_focus)
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            });
+        },
+        |ui, frame| create_actions(ui, app, palette, frame),
+    );
+    (modal.should_close(), close)
+}
+
+/// The select that names the agent of the job.
+fn agent_field(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    agents: &[String],
+    agent: &mut String,
+) -> Response {
+    // The agent is one of the roster's names. The shown option is written back
+    // every frame, so the field and the value a job is created from cannot
+    // disagree - even if the roster changed under a form that was already open.
+    let agent_names: Vec<&str> = agents.iter().map(String::as_str).collect();
+    let mut agent_index = agents.iter().position(|name| name == agent).unwrap_or(0);
+    let field = select(
+        ui,
+        palette,
+        Id::unique("codemason_scheduled_form_agent"),
+        AGENT_LABEL,
+        &agent_names,
+        &mut agent_index,
+    );
+    if let Some(chosen) = agents.get(agent_index) {
+        *agent = chosen.clone();
     }
+    field
 }
 
 /// The confirmation views: the question, what it costs, and the two answers.

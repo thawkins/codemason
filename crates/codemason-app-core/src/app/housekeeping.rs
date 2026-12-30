@@ -132,6 +132,9 @@ impl App {
             // and those of the windows, and read the runs that are shown.
             self.poll_workflows().await;
 
+            // Read which approvals in jobs wait, for the notice about them.
+            self.poll_job_notices().await;
+
             // Check for completed /swarm LLM decomposition results.
             if !self.selected_has_window() {
                 self.poll_pending_swarm().await;

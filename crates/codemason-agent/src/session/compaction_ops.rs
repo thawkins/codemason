@@ -83,7 +83,8 @@ impl SessionProcessor {
             .find(|m| m.role == Role::Compaction)
             .map(|m| m.text_content());
 
-        let cfg = self.load_config_cached();
+        let rules = self.job_rules(session_id).await?;
+        let cfg = self.config_under(rules.as_ref());
 
         // Resolve the model used for the summarisation call: the explicit
         // `compaction.model` override wins over the session's primary model so
@@ -119,9 +120,15 @@ impl SessionProcessor {
             compaction_agent.temperature = Some(0.2);
             compaction_agent.model = Some(model_ref.clone());
             let never = std::sync::atomic::AtomicBool::new(false);
-            self.prepare_client(session_id, "compaction", &compaction_agent, &never)
-                .await?
-                .client
+            self.prepare_client(
+                session_id,
+                "compaction",
+                &compaction_agent,
+                rules.clone(),
+                &never,
+            )
+            .await?
+            .client
         };
 
         if cancel.load(Ordering::Relaxed) {
@@ -204,7 +211,8 @@ impl SessionProcessor {
             || std::env::current_dir().unwrap_or_default(),
             |s| s.directory,
         );
-        let session_cfg = self.load_config_for(&working_dir);
+        let session_cfg =
+            rules.map_or_else(|| self.load_config_for(&working_dir), |rules| rules.config);
         crate::hooks::fire_compaction_hooks(
             &crate::hooks::session_hook_configs(&session_cfg, &working_dir),
             &working_dir,
@@ -242,6 +250,7 @@ impl SessionProcessor {
             return;
         };
         let aliases = AliasTable::default();
+        let registry = self.session_tool_registry(session_id);
         let prompt = self
             .collect_turn_prompt(
                 session_id,
@@ -251,6 +260,7 @@ impl SessionProcessor {
                 &session.directory,
                 None,
                 &aliases,
+                &registry,
             )
             .await;
         let prompt = match prompt {
@@ -260,7 +270,7 @@ impl SessionProcessor {
                 return;
             }
         };
-        let tools = self.tool_registry_for(&session.directory).definitions();
+        let tools = registry.definitions();
         let fixed = estimate_text_tokens(&prompt) + estimate_tool_tokens(&tools);
         state
             .lock()

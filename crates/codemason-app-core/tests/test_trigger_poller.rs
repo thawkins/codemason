@@ -140,6 +140,65 @@ async fn test_trigger_tick_skips_rules_when_gate_off() {
     assert_eq!(tick(&app, &mut PollerState::default()).await, 0);
 }
 
+/// The condition of a rule that an agent of a scheduled job made is a command of
+/// that job, so the rules of the process do not decide about it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_trigger_tick_checks_a_rule_of_a_job_by_the_rules_of_its_folder() {
+    let (_guard, _env, temp) = slash_support::enter_project(TRIGGERS_ON);
+    let mut app = slash_support::app_with_session();
+    support::attach_leader_runtime(&mut app);
+    let allow = serde_json::json!([
+        { "permission": "bash:execute", "pattern": "**", "action": "allow" }
+    ]);
+    let allow = serde_json::from_value(allow).expect("rules");
+    *app.session_processor.permission_checker.write() =
+        codemason_agent::permission::PermissionChecker::new(allow);
+    let ran = temp.path().join("ran");
+    add_rule(&app, "command test -d . && touch ran succeeds", true);
+    tick(&app, &mut PollerState::default()).await;
+    assert!(ran.exists(), "the rules of the process allow it");
+    std::fs::remove_file(&ran).expect("remove");
+
+    let folder = temp.path().join("job");
+    std::fs::create_dir_all(folder.join(".codemason")).expect("job folder");
+    let run = codemason_storage::ScheduledRun {
+        workflow: Some("flow".into()),
+        ..codemason_storage::ScheduledRun::start(
+            "job-run".into(),
+            codemason_storage::JobSource::App,
+            "job".into(),
+            folder.display().to_string(),
+            codemason_storage::RunTrigger::Manual,
+            "local".into(),
+        )
+    };
+    let owner = codemason_storage::RunOwner {
+        token: "engine",
+        now_ms: 0,
+        stale_before_ms: -1,
+    };
+    assert!(app.storage.start_scheduled_run(&run, owner).expect("run"));
+    let workflow_run = codemason_storage::NewWorkflowRun {
+        id: "wf".into(),
+        name: "flow".into(),
+        source: "{}".into(),
+        inputs_json: "{}".into(),
+        working_dir: folder.display().to_string(),
+        run_session_id: SESSION.into(),
+        starter_session_id: None,
+    };
+    let linked =
+        app.storage
+            .insert_job_workflow_run(&workflow_run, "runner", "job-run", "engine", 0);
+    assert!(linked.expect("link"));
+    // Without a rule for it, and with a config that cannot be read.
+    for config in [TRIGGERS_ON, "{ not json"] {
+        std::fs::write(folder.join(".codemason/codemason.json"), config).expect("config");
+        assert_eq!(tick(&app, &mut PollerState::default()).await, 0);
+        assert!(!ran.exists(), "{config}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_trigger_tick_publishes_notice() {
     let (_guard, _env, temp) = slash_support::enter_project(TRIGGERS_ON);

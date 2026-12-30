@@ -170,7 +170,19 @@ async fn poll_rule(
         }
     };
     let dir = session.directory;
-    if !triggers_enabled(&session_processor.load_config_for(&dir)) {
+    // A rule can come from an agent that works for a scheduled job.
+    let rules = match session_processor.job_rules(&row.session_id).await {
+        Ok(rules) => rules,
+        Err(e) => {
+            tracing::warn!(rule_id, error = %format!("{e:#}"), "a trigger rule was not checked");
+            return false;
+        }
+    };
+    let config = match &rules {
+        Some(rules) => Arc::clone(&rules.config),
+        None => session_processor.load_config_for(&dir),
+    };
+    if !triggers_enabled(&config) {
         return false;
     }
     let condition = match parse_condition(&row.rule.condition) {
@@ -183,11 +195,22 @@ async fn poll_rule(
             return false;
         }
     };
-    let checker = Arc::clone(&session_processor.permission_checker);
+    let checker = Arc::clone(
+        rules
+            .as_ref()
+            .map_or(&session_processor.permission_checker, |it| &it.checker),
+    );
+    let bash_lists = checker
+        .read()
+        .own_lists()
+        .map(|lists| Arc::clone(&lists.commands));
     let command_allowed = move |command: &str| command_allowed_by(&checker.read(), command);
     let mut condition_state = ConditionState::from_stored(row.fingerprint.as_deref());
-    let matched =
-        evaluate_condition(&condition, &dir, &mut condition_state, &command_allowed).await;
+    let matched = codemason_tools_core::bash::with_bash_lists(
+        bash_lists,
+        evaluate_condition(&condition, &dir, &mut condition_state, &command_allowed),
+    )
+    .await;
     let fingerprint = condition_state.to_stored();
     if fingerprint != row.fingerprint {
         // Compare-and-set against the baseline this poller read. Losing means

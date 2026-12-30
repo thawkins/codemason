@@ -1823,7 +1823,7 @@ JSON object (FR-011). Both paths preserve the permission checks (FR-038).
 
 ### 7.39 `scheduled`
 
-Jobs that run an agent on a schedule or for a webhook (spec `openhands` FR-013,
+Jobs that run an agent or a workflow on a schedule or for a webhook (spec `openhands` FR-013,
 FR-014, FR-018, FR-033). Absent by default, and then none of these jobs runs; a
 present block is on unless it sets `enabled: false`. Read from the user-global
 config only. Jobs made in the app (`/scheduled add`) are not listed here; they use
@@ -1854,6 +1854,13 @@ only `scheduler_tick_secs` and `run_history_cap`.
         "trigger": { "kind": "schedule", "schedule": "every 24h" },
         "backend": "local",
         "directory": "~/Projects/site"
+      },
+      {
+        "id": "triage",
+        "trigger": { "kind": "webhook" },
+        "webhook_secret_env": "TRIAGE_WEBHOOK_SECRET",
+        "directory": "~/Projects/shop",
+        "workflow": { "name": "triage-issue", "inputs": { "issue": "{{payload}}" } }
       }
     ]
   }
@@ -1863,7 +1870,7 @@ only `scheduler_tick_secs` and `run_history_cap`.
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
 | `enabled` | `bool` | `true` (only when the block is present) | Master switch: `false` switches every job of the config off, and so does an **absent** block. |
-| `run_history_cap` | `usize` | `500` | Run records kept per job, skipped runs included; older ones are deleted. |
+| `run_history_cap` | `usize` | `500` | Run records kept per job, skipped runs included; older ones are deleted. One whose workflow run has not ended, also an interrupted one, is kept beyond this number. |
 | `scheduler_tick_secs` | `u64` | `30` | How often due jobs are looked for, in seconds. |
 | `output_dir` | `Option<PathBuf>` | `None` | Folder for the replies of successful runs (default `log/scheduled/` in the folder the job runs in). |
 | `jobs` | `Vec<ConfigJob>` | `[]` | The jobs. |
@@ -1876,10 +1883,11 @@ Each job:
 | `name` | `Option<String>` | `None` | Display name (falls back to the id). |
 | `agent` | `Option<String>` | `None` | Agent to run (falls back to `defaultAgent`). The config of the job's folder counts, if it has one. |
 | `prompt` | `String` | `""` | Prompt template; `{{payload}}` is replaced with the trigger payload. |
+| `workflow` | `Option<JobWorkflow>` | `None` | A [workflow](WORKFLOWS.md) to run in place of an agent: `{ "name": "...", "inputs": { "<input>": "<text>" } }`. `{{payload}}` in an input is replaced with the body of the webhook, marked as data and cut at 32 KB. A job that sets it together with `agent`, `prompt` or `backend` never runs, and the lists say so. |
 | `trigger` | `JobTrigger` | required | `{ "kind": "webhook" }` or `{ "kind": "schedule", "schedule": "every 2m" }`. |
-| `backend` | `Option<String>` | `None` (`local`) | Execution backend of the job's agent (FR-033): a kind or the id of a `backends` entry, as for `execution_backend`. Without it the agent works on the host, also when `execution_backend` names a sandbox. Its sub-agents work where the job works. A run whose value matches nothing ends as an error, and so does one with an external ACP agent and a backend other than `local`. |
+| `backend` | `Option<String>` | `None` (`local`) | Execution backend of the job's agent (FR-033): a kind or the id of a `backends` entry, as for `execution_backend`. Without it the agent works on the host, also when `execution_backend` names a sandbox. Its sub-agents work where the job works. A run whose value matches nothing ends as an error, and so does one with an external ACP agent and a backend other than `local`. Not for a job with `workflow`: that one uses the backend of its folder. |
 | `directory` | `Option<PathBuf>` | `None` | Folder the job runs in: an absolute path, or `~/...` for one in your home folder. Default: the folder the app or server was started in for a scheduled run; the focused project, the shell's folder or the server's project for a run started by hand or by a webhook. |
-| `dispatch` | `Vec<DispatchTarget>` | `[]` | Third-party notifications on run completion. |
+| `dispatch` | `Vec<DispatchTarget>` | `[]` | Third-party notifications on run completion, and when an approval of its workflow waits. |
 | `enabled` | `bool` | `true` | `false` switches this job off. |
 | `webhook_secret_env` | `Option<String>` | `None` | Env var holding this job's webhook secret. `POST /scheduled/<id>/webhook` needs `Authorization: Bearer <secret>` or `X-Hub-Signature-256: sha256=<HMAC-SHA256 of the body>`; without a secret every webhook is refused. |
 
@@ -1895,7 +1903,11 @@ What to expect from a job:
 - Its next time is stored in the database and survives a restart. A time that
   passed while nothing was open is made up for by one run at the next start.
 - A run obeys the time limit of background agents
-  (`experimental.background_agent_timeout`).
+  (`experimental.background_agent_timeout`). One of a workflow obeys the `limits` in the
+  workflow file instead.
+- A job with `workflow` does what its file says at the start of each run, by the
+  [rules of its folder](permissions.md#75-jobs-that-run-a-workflow). Its agents change files
+  without asking.
 - The app applies a change to this block at its next check. A running `cdmn serve`
   keeps the config it started with, so restart it after changing a job.
 - A one-time job (`at ...`) runs once overall. To run it again, change its schedule

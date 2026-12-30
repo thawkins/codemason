@@ -264,6 +264,12 @@ async fn dispatch_tool_leaf(
     } else {
         backend_for_call(tool_ctx).await?
     };
+    // `Bash` checks its command against lists of the process otherwise.
+    let bash_lists = tool_ctx
+        .permission_checker
+        .as_ref()
+        .and_then(|checker| checker.read().own_lists())
+        .map(|lists| Arc::clone(&lists.commands));
     // Kept for the shell-created request check below; only `Bash` needs it.
     let command = (tool.name() == "Bash")
         .then(|| tool_input["command"].as_str().map(str::to_string))
@@ -274,8 +280,10 @@ async fn dispatch_tool_leaf(
         ctx: tool_ctx,
     };
     // Starting a sandbox on another system can take minutes, and uses nothing
-    // of this computer that the permit protects.
-    backend.prepare(&call).await?;
+    // of this computer that the permit protects. It checks the command first, so
+    // that is by the same lists.
+    let prepare = backend.prepare(&call);
+    codemason_tools_core::bash::with_bash_lists(bash_lists.clone(), prepare).await?;
     // The process-wide tool concurrency permit covers only the tool's
     // execution: never the security-analyzer request or the interactive
     // permission prompt, which can wait minutes for a human answer and
@@ -283,7 +291,8 @@ async fn dispatch_tool_leaf(
     let _permit = crate::resource::acquire_tool_permit()
         .await
         .map_err(|e| anyhow::anyhow!("tool permit acquisition failed: {e}"))?;
-    let output = backend.execute_tool(call).await;
+    let execute = backend.execute_tool(call);
+    let output = codemason_tools_core::bash::with_bash_lists(bash_lists, execute).await;
     // A pull/merge request opened with `gh pr create` / `glab mr create` is
     // bound to the session like one opened by `github_create_pr`. `Bash`
     // returns `Ok` for a nonzero exit too, so only a successful run counts.
@@ -623,6 +632,35 @@ fn build_project_registry(
     }
     for wrapper in wrappers {
         registry.register(Arc::clone(wrapper));
+    }
+    Arc::new(registry)
+}
+
+/// `base` without the tools of MCP servers that `own` does not have switched on
+/// and defined as they run; `base` itself when there are none.
+///
+/// The servers of plugins and connectors go too: no config defines them.
+fn own_servers_only(
+    base: Arc<ToolRegistry>,
+    own: &HashMap<String, codemason_config::McpServerConfig>,
+) -> Arc<ToolRegistry> {
+    let tools = base.all_tools();
+    if tools.iter().all(|tool| tool.mcp_wrapper_info().is_none()) {
+        return base;
+    }
+    let ledger = crate::mcp::McpEnableLedger::load();
+    let registry = ToolRegistry::new_sharing_lazy_state(&base);
+    for tool in tools {
+        let is_own = tool.mcp_wrapper_info().is_none_or(|(server, _)| {
+            tool.mcp_server_config()
+                .zip(own.get(server))
+                .is_some_and(|(running, own)| {
+                    crate::mcp::is_server_enabled(own, &ledger, server) && running.same_server(own)
+                })
+        });
+        if is_own {
+            registry.register(tool);
+        }
     }
     Arc::new(registry)
 }
@@ -1076,7 +1114,8 @@ impl SessionProcessor {
             tracing::info!(team = %gone.team_name, "unbinding the TeamManager of a team that is gone");
         }
         // Team context resolves only `Active` teams, so a manager already
-        // bound for this session's team is live: nothing to do, no disk read.
+        // bound for this session's team is live: nothing to do. One of another
+        // team with that name stays bound too; see `team_manager_in`.
         if self.team_managers.get(&tc.team_name).is_some() {
             return;
         }
@@ -1099,13 +1138,17 @@ impl SessionProcessor {
             );
             return;
         }
-        let mut manager = crate::team::TeamManager::new(
+        // An error means that the team was replaced since it was loaded.
+        let Ok(mut manager) = crate::team::TeamManager::try_new(
             tc.team_name.clone(),
             store.config.lead_session_id.clone(),
             store.dir.clone(),
             Arc::clone(agent_manager.processor()),
             self.event_bus.clone(),
-        );
+            crate::team::manager::AdoptTeam::Refuse,
+        ) else {
+            return;
+        };
         manager.active_model = Some(model.clone());
         let manager = manager.into_arc();
         // `bind` refuses a live manager for the same team, so one another
@@ -1115,6 +1158,24 @@ impl SessionProcessor {
             Arc::clone(&manager).reconcile_spawning_members();
             manager.start_watchdog();
         }
+    }
+
+    /// The bound manager of the team `team_name` that a session in `working_dir`
+    /// means.
+    ///
+    /// Managers are bound by team name, and two folders can each have a team of
+    /// one name. The manager of the other folder's team would start teammates
+    /// below that team's lead, under the rules that hold there.
+    fn team_manager_in(
+        &self,
+        team_name: &str,
+        working_dir: &std::path::Path,
+    ) -> Option<Arc<crate::team::TeamManager>> {
+        use crate::tool::TeamManagerInterface as _;
+        let manager = self.team_managers.get(team_name)?;
+        crate::team::find_team_dir(working_dir, team_name)
+            .is_none_or(|dir| manager.manages(&dir))
+            .then_some(manager)
     }
 
     /// The team context a tool step runs with.
@@ -2305,11 +2366,7 @@ impl SessionProcessor {
             // The one MCP bridge, so FR-032's namespacing rule is applied by one
             // implementation; a refused tool is reported once and simply does
             // not appear in `wrappers`.
-            let bridged = crate::tool::mcp_tool::bridge_server_tools(
-                &server.id,
-                &server.tools,
-                Arc::clone(client),
-            );
+            let bridged = crate::tool::mcp_tool::bridge_server(server, client);
             if !bridged.refusals.is_empty() {
                 tracing::debug!(
                     server_id = %server.id,
@@ -3134,36 +3191,73 @@ impl SessionProcessor {
     ///
     /// * `working_dir` - a session's working directory.
     pub fn tool_registry_for(&self, working_dir: &std::path::Path) -> Arc<ToolRegistry> {
+        let registry = self.registry_without_plugins(working_dir);
+        self.plugin_hosts.layer(working_dir, registry, None)
+    }
+
+    /// [`Self::tool_registry_for`] a session that goes by `rules`. Below a job's
+    /// run it has no tool that the process brought in: an MCP server counts when
+    /// the job's config has it switched on and defined as it runs, and the
+    /// plugins of the folder when they run with that config's settings.
+    pub(crate) fn tool_registry_under(
+        &self,
+        working_dir: &std::path::Path,
+        rules: Option<&super::job_rules::JobRules>,
+    ) -> Arc<ToolRegistry> {
+        let Some(rules) = rules else {
+            return self.tool_registry_for(working_dir);
+        };
+        let registry = own_servers_only(
+            self.registry_without_plugins(working_dir),
+            &rules.config.mcp,
+        );
+        let plugins = rules.config.plugins.clone().unwrap_or_default();
+        self.plugin_hosts
+            .layer(working_dir, registry, Some(&plugins))
+    }
+
+    /// The registry of `working_dir`'s project before its plugins' tools.
+    fn registry_without_plugins(&self, working_dir: &std::path::Path) -> Arc<ToolRegistry> {
         let root = PathBuf::from(codemason_storage::project_root(
             &working_dir.display().to_string(),
         ));
-        let registry = {
-            let mut projects = self.project_tool_registries.lock();
-            match projects.get_mut(&root) {
-                Some(project) => {
-                    let base_version = self.tool_registry.version();
-                    if project.base_version != base_version {
-                        project.registry =
-                            build_project_registry(&self.tool_registry, &project.wrappers);
-                        project.base_version = base_version;
-                    }
-                    Arc::clone(&project.registry)
+        let mut projects = self.project_tool_registries.lock();
+        match projects.get_mut(&root) {
+            Some(project) => {
+                let base_version = self.tool_registry.version();
+                if project.base_version != base_version {
+                    project.registry =
+                        build_project_registry(&self.tool_registry, &project.wrappers);
+                    project.base_version = base_version;
                 }
-                None => Arc::clone(&self.tool_registry),
+                Arc::clone(&project.registry)
             }
-        };
-        self.plugin_hosts.layer(working_dir, registry)
+            None => Arc::clone(&self.tool_registry),
+        }
     }
 
-    /// The tool registry of a stored session's project; the base registry for a
-    /// session that is not stored.
-    fn session_tool_registry(&self, session_id: &str) -> Arc<ToolRegistry> {
-        match self.session_manager.get_session(session_id) {
-            Ok(Some(session)) => self.tool_registry_for(&session.directory),
+    /// The tool registry of a stored session's project, below a job's run that of
+    /// its rules; the base registry for a session that is not stored. Without the
+    /// tools of any MCP server when that cannot be looked up.
+    pub(crate) fn session_tool_registry(&self, session_id: &str) -> Arc<ToolRegistry> {
+        let found = self
+            .session_manager
+            .get_session(session_id)
+            .and_then(|session| {
+                let Some(session) = session else {
+                    return Ok(None);
+                };
+                let rules = super::job_rules::load(self.session_manager.storage(), session_id)?;
+                Ok(Some((session, rules)))
+            });
+        match found {
+            Ok(Some((session, rules))) => {
+                self.tool_registry_under(&session.directory, rules.as_ref())
+            }
             Ok(None) => Arc::clone(&self.tool_registry),
             Err(e) => {
-                tracing::warn!(error = %e, session_id, "session not read; using the base tools");
-                Arc::clone(&self.tool_registry)
+                tracing::warn!(error = %e, session_id, "session not read; using the built-in tools");
+                own_servers_only(Arc::clone(&self.tool_registry), &HashMap::new())
             }
         }
     }
@@ -3180,16 +3274,27 @@ impl SessionProcessor {
         &self,
         working_dir: &std::path::Path,
     ) -> crate::plugin_host::PluginLease {
+        self.open_plugin_host_under(working_dir, None)
+    }
+
+    /// [`Self::open_plugin_host`] for a session that goes by `rules`. Below a
+    /// job's run they are the settings, and a host that is open already stays as
+    /// it is: other sessions use it.
+    fn open_plugin_host_under(
+        &self,
+        working_dir: &std::path::Path,
+        rules: Option<&super::job_rules::JobRules>,
+    ) -> crate::plugin_host::PluginLease {
         let root = PathBuf::from(codemason_storage::project_root(
             &working_dir.display().to_string(),
         ));
-        let config = self
-            .load_config_for(&root)
-            .plugins
-            .clone()
-            .unwrap_or_default();
+        let config = match rules {
+            Some(rules) => Arc::clone(&rules.config),
+            None => self.load_config_for(&root),
+        };
+        let plugins = config.plugins.clone().unwrap_or_default();
         self.plugin_hosts
-            .open(working_dir, &config, &self.tool_registry)
+            .open(working_dir, &plugins, &self.tool_registry, rules.is_none())
     }
 
     /// Opens the plugin host of `working_dir`'s project when needed and waits
@@ -3209,7 +3314,18 @@ impl SessionProcessor {
         session_id: &str,
         working_dir: &std::path::Path,
     ) -> crate::plugin_host::PluginLease {
-        let lease = self.open_plugin_host(working_dir);
+        self.plugins_ready_under(session_id, working_dir, None)
+            .await
+    }
+
+    /// [`Self::plugins_ready`] for a session that goes by `rules`.
+    pub(crate) async fn plugins_ready_under(
+        &self,
+        session_id: &str,
+        working_dir: &std::path::Path,
+        rules: Option<&super::job_rules::JobRules>,
+    ) -> crate::plugin_host::PluginLease {
+        let lease = self.open_plugin_host_under(working_dir, rules);
         self.plugin_hosts
             .loaded(working_dir, session_id, &self.event_bus)
             .await;
@@ -3218,7 +3334,7 @@ impl SessionProcessor {
         // unreachable or outdated until a compaction.
         let adopted = self.adopted_sets();
         let outdated = adopted.get(session_id).is_some_and(|set| {
-            self.tool_registry_for(working_dir)
+            self.tool_registry_under(working_dir, rules)
                 .definitions()
                 .iter()
                 .filter(|tool| tool.name.starts_with("plugin_"))
@@ -3388,13 +3504,12 @@ impl SessionProcessor {
             c.servers()
                 .iter()
                 .filter(|server| server.status == crate::mcp::McpStatus::Connected)
-                .map(|server| (server.id.clone(), server.tools.clone()))
+                .cloned()
                 .collect::<Vec<_>>()
         };
         let mut wrappers: Vec<Arc<dyn crate::tool::Tool>> = Vec::new();
-        for (server_id, tools) in per_server {
-            let bridged =
-                crate::tool::mcp_tool::bridge_server_tools(&server_id, &tools, Arc::clone(&client));
+        for server in per_server {
+            let bridged = crate::tool::mcp_tool::bridge_server(&server, &client);
             wrappers.extend(
                 bridged
                     .wrappers
@@ -3712,11 +3827,19 @@ impl SessionProcessor {
         let run_id = self.store_turn_user_message(session_id, &user_msg).await?;
         let turn_user_msg_id = user_msg.id.clone();
 
+        // Looked up once, so that the whole turn goes by the same rules.
+        let rules = match self.job_rules(session_id).await {
+            Ok(rules) => rules,
+            Err(e) => return self.refuse_turn(session_id, &user_msg.id, e).await,
+        };
+        let config = self.config_under(rules.as_ref());
+
         // ACP agents (spec `openhands` FR-022): when the active agent is bound to
         // an external ACP agent, relay the turn to it over JSON-RPC on stdio
         // instead of routing it to a local codemason LLM provider. A relay failure
         // fails the turn and never falls back to a local provider (FR-036).
-        if let Some(acp_agent) = self.acp_agent_for_active(agent) {
+        let acp_agent = super::acp_dispatch::acp_agent_for(&config, agent).cloned();
+        if let Some(acp_agent) = acp_agent {
             if let Err(e) = self.refuse_acp_in_confined_job(session_id, agent).await {
                 return self.refuse_turn(session_id, &user_msg.id, e).await;
             }
@@ -3730,7 +3853,7 @@ impl SessionProcessor {
         // and mirror its event stream into the local bus. The turn's tools run on
         // the remote host; a relay failure surfaces in the TUI and never re-runs
         // the turn locally (FR-031, FR-034).
-        let remote = match self.remote_backend_for_active(session_id).await {
+        let remote = match self.remote_backend_for_active(&config, session_id).await {
             Ok(remote) => remote,
             Err(e) => return self.refuse_turn(session_id, &user_msg.id, e).await,
         };
@@ -3746,7 +3869,7 @@ impl SessionProcessor {
         // unrecoverable provider-stage error - terminate an active loop with
         // status `error` and surface the reason; no retry of the stage.
         let turn = match self
-            .prepare_client(session_id, &user_msg.id, agent, &cancel_flag)
+            .prepare_client(session_id, &user_msg.id, agent, rules, &cancel_flag)
             .await
         {
             Ok(turn) => turn,
@@ -3924,6 +4047,7 @@ impl SessionProcessor {
                 &turn.working_dir,
                 turn.team_context.as_ref(),
                 &turn.alias_table,
+                &turn.tool_registry,
             )
             .await?;
         // The prompt with every advertised tool: what each step's tool-budget
@@ -6903,6 +7027,8 @@ impl SessionProcessor {
 
     /// Resolve the security-analyzer LLM client for a turn (FR-006).
     ///
+    /// `cfg` is the config whose `security_analyzer` section applies.
+    ///
     /// Returns `None` when the analyzer is disabled (or the section is absent),
     /// so the caller skips the analyzer entirely. When enabled, resolves the
     /// effective `(provider, model)` - the `security_analyzer.model` override
@@ -6915,9 +7041,9 @@ impl SessionProcessor {
     /// availability).
     pub(crate) async fn security_analyzer_client(
         &self,
+        cfg: &codemason_config::Config,
         session_model_ref: &crate::agent::ModelRef,
     ) -> Option<(Arc<dyn crate::llm::LlmClient>, String, u64)> {
-        let cfg = self.load_config_cached();
         let section = cfg.security_analyzer.as_ref()?;
         if !section.enabled {
             return None;
@@ -7763,7 +7889,7 @@ mod tool_phase {
                 team_context: step_team_context.clone(),
                 team_manager: step_team_context
                     .as_deref()
-                    .and_then(|tc| self.team_managers.get(&tc.team_name))
+                    .and_then(|tc| self.team_manager_in(&tc.team_name, &turn.working_dir))
                     .map(|tm| tm as Arc<dyn crate::tool::TeamManagerInterface>),
                 code_index: self.code_index_for(&turn.working_dir),
                 bg_service: self.bg_service.get().cloned(),
@@ -7779,7 +7905,7 @@ mod tool_phase {
                     .and_then(|m| m.inbox_notify(session_id)),
                 // SEC-codemason-team-001: blueprint seed files must run through
                 // the same permission decision as ordinary tool calls.
-                permission_checker: Some(self.permission_checker.clone()),
+                permission_checker: Some(self.checker_under(turn.job_rules.as_ref())),
                 read_timestamps: self.read_timestamps.clone(),
                 canonical_cache: Arc::new(codemason_tools_core::CanonicalPathCache::new()),
                 tool_registry: turn.tool_registry.clone(),
@@ -8081,7 +8207,12 @@ mod tool_phase {
                     // call, outside the spawned task (the resolve performs async
                     // config + provider I/O). `None` when the analyzer is
                     // disabled, so the task skips it entirely.
-                    let security_analyzer = self.security_analyzer_client(&turn.model_ref).await;
+                    let security_analyzer = self
+                        .security_analyzer_client(
+                            &self.config_under(turn.job_rules.as_ref()),
+                            &turn.model_ref,
+                        )
+                        .await;
                     // T-009 (FR-008/FR-009/FR-021/FR-022): the loop
                     // restriction guard runs inside the pipeline, before hooks
                     // and the permission checker, so a restricted loop
@@ -8206,7 +8337,7 @@ mod tool_phase {
                     // capture above, and the turn's borrows, cloned once here.
                     let dispatch_ctx = ToolDispatchContext {
                         session_id: session_id.to_string(),
-                        permission_checker: self.permission_checker.clone(),
+                        permission_checker: self.checker_under(turn.job_rules.as_ref()),
                         event_bus: self.event_bus.clone(),
                         tool_ctx: tool_ctx.clone(),
                         loop_spec: loop_spec.clone(),

@@ -425,3 +425,25 @@ async fn test_teams_multi_cleanup_while_viewing_the_leader() {
         app.status
     );
 }
+
+/// Two folders can each have a team of one name. Only the session of the lead
+/// tells which one a cleanup was about.
+#[tokio::test]
+async fn test_teams_multi_cleanup_keeps_a_same_named_team_of_another_lead() {
+    let ws = workspace("cleanup_same_name");
+    let mut app = app_with_teams(&ws, 1, 0).app;
+    let sessions = &app.session_processor.session_manager;
+    let other = sessions
+        .create_session(ws.join("other"))
+        .expect("session in another folder")
+        .id;
+    app.switch_to_session(&other).expect("open that session");
+
+    app.handle_event(Event::TeamCleanedUp {
+        session_id: other,
+        team_name: "alpha".to_string(),
+    })
+    .await;
+
+    assert!(app.session_processor.team_managers.get("alpha").is_some());
+}

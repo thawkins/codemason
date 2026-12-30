@@ -16,10 +16,12 @@
 //! [`ToolContext::storage`] handle, by the rules of [`crate::scheduled`] that
 //! `/scheduled` and the Scheduled dialog follow too. A new job belongs to the
 //! folder of the session that adds it. Config jobs are neither listed nor
-//! changed.
+//! changed. A job that runs a workflow can be listed, disabled and removed here,
+//! but only a person can make or enable one.
 
 use anyhow::{Context, Result};
 use chrono::Utc;
+use codemason_types::JobWork;
 use codemason_types::tool_args::no_parameters_schema;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -155,10 +157,7 @@ impl Tool for ScheduledAddTool {
         })?;
 
         let next_due = job.next_due.to_rfc3339();
-        // FR-008: no byte-offset slicing; `truncate_bytes` steps back to a char
-        // boundary so a multi-byte codepoint in the prompt cannot panic, and
-        // leaves the prompt unchanged when it already fits (no stray ellipsis).
-        let prompt_preview = codemason_types::strutil::truncate_bytes(&job.prompt, 80);
+        let (agent, prompt) = shown_work(&job.work, 80);
 
         let content = format!(
             "[ok] Scheduled job created.\n\n\
@@ -168,16 +167,16 @@ impl Tool for ScheduledAddTool {
              | Schedule | `{}` |\n\
              | Session | {} |\n\
              | Next due | {next_due} |\n\
-             | Prompt | \"{prompt_preview}\" |",
+             | Prompt | {prompt} |",
             job.id,
-            job.agent,
+            agent,
             job.schedule,
             session_behaviour(reset_session),
         );
 
         let metadata = json!({
             "id": job.id,
-            "agent": job.agent,
+            "agent": agent,
             "schedule": job.schedule,
             "reset_session": reset_session,
             "next_due": next_due,
@@ -187,6 +186,20 @@ impl Tool for ScheduledAddTool {
             content,
             metadata: Some(metadata),
         })
+    }
+}
+
+/// The agent and prompt cells of `work`, the prompt cut to `len` bytes. A
+/// workflow job shows its workflow and has no prompt.
+fn shown_work(work: &JobWork, len: usize) -> (String, String) {
+    match work {
+        JobWork::Agent { agent, prompt } => {
+            // FR-008: `truncate_bytes` steps back to a char boundary, so a
+            // multi-byte codepoint in the prompt cannot panic.
+            let preview = codemason_types::strutil::truncate_bytes(prompt, len);
+            (agent.clone(), format!("\"{preview}\""))
+        }
+        JobWork::Workflow(workflow) => (format!("Workflow: {}", workflow.name), "-".to_string()),
     }
 }
 
@@ -313,18 +326,17 @@ impl Tool for ScheduledListTool {
         ];
 
         for row in &rows {
-            // FR-008: char-boundary-safe truncation, no byte-offset slicing.
-            let prompt_preview = codemason_types::strutil::truncate_bytes(&row.prompt, 40);
+            let (agent, prompt) = shown_work(&row.work, 40);
             let enabled_str = if row.enabled { "[ok]" } else { "[x]" };
             lines.push(format!(
-                "| `{}` | `{}` | `{}` | {} | {} | {} | \"{}\" |",
+                "| `{}` | `{}` | `{}` | {} | {} | {} | {} |",
                 row.id,
-                row.agent,
+                agent,
                 row.schedule,
                 enabled_str,
                 session_behaviour(row.reset_session),
                 row.next_due.to_rfc3339(),
-                prompt_preview,
+                prompt,
             ));
         }
         for job in &damaged {
@@ -341,13 +353,26 @@ impl Tool for ScheduledListTool {
 // -- scheduled_enable / scheduled_disable -------------------------------------------
 
 /// Switches job `id` on or off. Returns `false` when there is none.
+///
+/// Refuses to switch on a job that runs a workflow: letting one start is the
+/// consent for its agents to change files, which only a person gives.
 async fn switch(storage: Arc<Storage>, id: String, enabled: bool) -> Result<bool> {
     let switched = tokio::task::spawn_blocking(move || {
-        set_app_job_enabled(&storage, &id, enabled, Utc::now())
+        let id = id.trim();
+        if enabled
+            && let Some(job) = storage.app_job(id)?
+            && matches!(job.work, JobWork::Workflow(_))
+        {
+            anyhow::bail!(
+                "`{id}` runs a workflow, so only a person can enable it: with \
+                 `/scheduled enable {id}` or in the Scheduled dialog"
+            );
+        }
+        Ok(set_app_job_enabled(&storage, id, enabled, Utc::now()))
     });
     match switched
         .await
-        .context("scheduled job storage task join error")?
+        .context("scheduled job storage task join error")??
     {
         Ok(_) => Ok(true),
         Err(AppJobError::Unknown(_)) => Ok(false),
@@ -367,7 +392,8 @@ impl Tool for ScheduledEnableTool {
     fn description(&self) -> &'static str {
         "Enable a scheduled job so the scheduler will fire it. REQUIRED \
          parameter: 'id' (string). Returns success if the job was enabled, or a \
-         not-found message if no job with that id exists."
+         not-found message if no job with that id exists. A job that runs a workflow \
+         is refused: only a person can enable it."
     }
 
     fn parameters_schema(&self) -> Value {

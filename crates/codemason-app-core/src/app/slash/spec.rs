@@ -1753,7 +1753,11 @@ impl App {
     ///
     /// * `session_id` - the session, which has no turn in flight.
     /// * `update` - what the first turn left to do.
-    pub(crate) async fn start_spec_add_update(&mut self, session_id: &str, update: SpecAddUpdate) {
+    pub(in crate::app) async fn start_spec_add_update(
+        &mut self,
+        session_id: &str,
+        update: SpecAddUpdate,
+    ) {
         let SpecAddUpdate {
             spec_id,
             specs_root,

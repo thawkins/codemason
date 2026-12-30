@@ -172,6 +172,30 @@ impl Shell {
                 ctx.request_repaint();
                 return;
             }
+            ScheduledRequest::OpenRun(run) => {
+                self.app.request_run_reveal(&run);
+                ctx.request_repaint();
+                return;
+            }
+            ScheduledRequest::ReadWorkflows => {
+                self.app.read_workflow_choices();
+                ctx.request_repaint();
+                return;
+            }
+            // Reads files, so what happened is told in a later frame.
+            ScheduledRequest::AddWorkflow {
+                id,
+                workflow,
+                inputs,
+                schedule,
+            } => {
+                let check = self
+                    .app
+                    .check_workflow_job(&id, &workflow, inputs, &schedule);
+                dialogs::scheduled::await_check(ctx, check);
+                ctx.request_repaint();
+                return;
+            }
             ScheduledRequest::Add {
                 id,
                 agent,

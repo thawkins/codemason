@@ -47,7 +47,7 @@ use crate::session_map::spec_is_paused;
 /// turns apart is the `cancel_flag` that each of them holds until its events are
 /// out, and that each reports its `MessageStart` before anything else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TurnError {
+pub(super) enum TurnError {
     /// No error came since the last start or end of a turn.
     None,
     /// The turn still holds its flag, or has said that it failed, so its own
@@ -68,7 +68,7 @@ pub(crate) enum TurnError {
 /// After a turn that did not finish its task, the next one can be about anything
 /// the user asked, so its good end says nothing about the task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SpecPause {
+pub(super) enum SpecPause {
     /// It does: the turn is the one that the run has sent.
     None,
     /// An error has ended the turn that the run has sent. Unless its own end still
@@ -82,7 +82,7 @@ pub(crate) enum SpecPause {
 /// The second turn of `/spec add`: it writes the plan of the spec anew, once the
 /// first turn has added the feature.
 #[derive(Debug)]
-pub(crate) struct SpecAddUpdate {
+pub(super) struct SpecAddUpdate {
     /// The spec that the feature was added to.
     pub(crate) spec_id: String,
     /// The `specs/` folder that holds it.
@@ -273,7 +273,7 @@ pub struct SessionView {
     /// Pending rollback offer after a terminated loop (FR-020, T-013).
     pub pending_rollback: Option<RollbackOfferState>,
     /// What to put back when the loop that is being resumed does not go on.
-    pub(crate) pending_resume: Option<crate::app::loop_commands::PendingResume>,
+    pub(super) pending_resume: Option<crate::app::loop_commands::PendingResume>,
     /// Pending result from the async loop-rollback task (FR-020/T-013):
     /// `Ok(true)` restored the pre-loop snapshot, `Ok(false)` there was no
     /// pending capture, `Err(reason)` the restore failed (capture kept for
@@ -286,7 +286,7 @@ pub struct SessionView {
     pub(crate) rollback_asks: Arc<std::sync::Mutex<Option<RollbackOfferState>>>,
     /// The second turn of a `/spec add` whose first one runs, consumed by the
     /// `MessageEnd` of that one.
-    pub(crate) pending_spec_add_update: Option<SpecAddUpdate>,
+    pub(super) pending_spec_add_update: Option<SpecAddUpdate>,
     /// Pending `/spec reverse --create <name>` chaining: the spec name is stored
     /// here before the LLM generation task spawns, and consumed by `MessageEnd`
     /// to invoke `/spec create <name> <generated-prompt>` once the LLM
@@ -308,7 +308,7 @@ pub struct SessionView {
     /// completed, dispatches the next task's prompt.
     pub spec_impl_state: Option<SpecImplState>,
     /// Whether that run was paused since it last sent a task.
-    pub(crate) spec_pause: SpecPause,
+    pub(super) spec_pause: SpecPause,
     /// The message that says so after an error, until the end of its turn or the
     /// start of the next one.
     pub(crate) spec_pause_line: Option<String>,
@@ -502,7 +502,7 @@ pub struct SessionView {
     /// survive an error it reported.
     pub(crate) failed_message: Option<String>,
     /// What an `AgentError` meant for the turn it came in.
-    pub(crate) turn_error: TurnError,
+    pub(super) turn_error: TurnError,
     /// The `MessageStart` of the turn in flight was handled, so its `MessageEnd`
     /// can come after the error that has ended it.
     pub(crate) turn_has_started: bool,

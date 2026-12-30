@@ -34,10 +34,11 @@ use super::{
     View, WIDE, count, icon_line, pane_button, severity_icon,
 };
 use crate::dialogs::is_multiple_click;
-use crate::dialogs::workflow_editor::{literal, what_it_does};
+use crate::dialogs::workflow_editor::what_it_does;
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, HEIGHT};
 use crate::material::feedback::notice;
+use crate::material::literal::literal;
 use crate::material::step_card::{ROW_HEIGHT, StepCard, StepTone};
 use crate::material::strip::{Weight, paragraph};
 use crate::material::text_field::{fits_in_field, outlined_text_area, outlined_text_field_with_id};
@@ -603,7 +604,9 @@ impl Pane<'_> {
             is_always_stop: false,
         };
         let palette = self.palette;
-        let place = text_box.show(ui, palette, |ui| literal(ui, palette, text));
+        let place = text_box.show(ui, palette, |ui| {
+            literal(ui, palette, text);
+        });
         self.is_step_entered |= place.is_some_and(|place| is_entered(&place));
     }
 

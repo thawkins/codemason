@@ -40,6 +40,7 @@ impl Shell {
             if let Some(choice) = dialogs::cleanup::show(ctx, palette) {
                 self.run_cleanup(ctx, choice);
             }
+            dialogs::scheduled::settle_check(ctx, &mut self.app);
             if let Some(request) = dialogs::scheduled::show(ctx, &self.app, palette) {
                 self.run_scheduled_request(ctx, request);
             }

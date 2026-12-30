@@ -180,7 +180,17 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// version-33 database takes the fast path and would never create it, and then no
 /// session could be deleted. `tests/test_session_loops.rs` holds a version-33
 /// database to the repair.
-pub const SCHEMA_VERSION: u32 = 34;
+///
+/// Version 35 adds what a job that runs a workflow needs: the columns
+/// `scheduled_jobs.workflow` and `workflow_inputs`, `scheduled_runs.workflow`,
+/// `workflow_run_id` and `announced`, `workflow_runs.from_job`, and an index on
+/// `workflow_runs.run_session_id`. A version-34 database takes the fast path and
+/// would never get them, and then no job could be read.
+/// `tests/test_scheduled_migration.rs` holds a version-32 database to the repair.
+/// Before the merge into `main` this step was version 33 on its branch, so such a
+/// database lacks steps 33 and 34 above; `tests/test_schema_version_35.rs` holds it,
+/// and those of versions 32, 33 and 34, to getting all of them.
+pub const SCHEMA_VERSION: u32 = 35;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -826,12 +836,14 @@ macro_rules! lock_conn_read {
     };
 }
 
+mod job_workflows;
 mod loops;
 #[path = "project_store.rs"]
 mod project_store;
+pub use job_workflows::{JobApproval, SettleRule, Settled, WaitingStep};
 pub use loops::{LoopCounts, LoopRunState, SavedLoop};
 mod scheduled;
-pub use scheduled::{ClaimOutcome, RunOwner, ScheduledTimer, TimerClaim};
+pub use scheduled::{ClaimOutcome, Hold, RunOwner, ScheduledTimer, TimerClaim};
 mod scheduled_jobs;
 pub use scheduled_jobs::{AppJobClaim, DamagedAppJob};
 mod workflow_runs;
@@ -1193,7 +1205,8 @@ const SCHEMA_DDL: &str = "
              active_ms INTEGER NOT NULL DEFAULT 0,
              agent_starts INTEGER NOT NULL DEFAULT 0,
              started_ms INTEGER NOT NULL,
-             ended_ms INTEGER
+             ended_ms INTEGER,
+             from_job INTEGER NOT NULL DEFAULT 0
              );
 
              -- One row per attempt of a step. `finish_order` is the order
@@ -1231,7 +1244,9 @@ const SCHEMA_DDL: &str = "
              reset_session INTEGER NOT NULL,
              next_due TEXT NOT NULL,
              last_fired TEXT,
-             created_at TEXT NOT NULL
+             created_at TEXT NOT NULL,
+             workflow TEXT,
+             workflow_inputs TEXT
              );
 
              -- Scheduled jobs: when each job is next due. `directory` is empty
@@ -1263,7 +1278,10 @@ const SCHEMA_DDL: &str = "
              detail TEXT,
              owner TEXT NOT NULL,
              heartbeat_ms INTEGER NOT NULL,
-             suspended INTEGER NOT NULL DEFAULT 0
+             suspended INTEGER NOT NULL DEFAULT 0,
+             workflow TEXT,
+             workflow_run_id TEXT,
+             announced TEXT NOT NULL DEFAULT '[]'
              );
 
              CREATE INDEX IF NOT EXISTS idx_scheduled_runs_job
@@ -1606,6 +1624,34 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
          );",
     )?;
     loops::create_loops_table(tx)?;
+    Ok(())
+}
+
+/// Adds the columns of jobs that run a workflow, and the index of their runs
+/// (version 35).
+fn add_workflow_job_columns(tx: &Connection) -> Result<()> {
+    for (table, col, ty) in [
+        ("scheduled_jobs", "workflow", "TEXT"),
+        ("scheduled_jobs", "workflow_inputs", "TEXT"),
+        ("scheduled_runs", "workflow", "TEXT"),
+        ("scheduled_runs", "workflow_run_id", "TEXT"),
+        ("scheduled_runs", "announced", "TEXT NOT NULL DEFAULT '[]'"),
+        ("workflow_runs", "from_job", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        let has_col: bool = tx
+            .prepare_cached(&format!(
+                "SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{col}'"
+            ))?
+            .query_row([], |r| r.get::<_, i64>(0))?
+            > 0;
+        if !has_col {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty};"))?;
+        }
+    }
+    // Every turn of every session asks whether it is below a run of a job.
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_workflow_runs_session ON workflow_runs(run_session_id);",
+    )?;
     Ok(())
 }
 
@@ -2411,6 +2457,7 @@ impl Storage {
         add_memory_columns(&tx)?;
         migrate_pr_reviews(&tx)?;
         add_pr_review_owner(&tx)?;
+        add_workflow_job_columns(&tx)?;
         record_schema_version(&tx)?;
         // After `record_schema_version`, which gives the message index the
         // shape that deleting a session relies on.

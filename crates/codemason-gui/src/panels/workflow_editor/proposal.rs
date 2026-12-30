@@ -32,11 +32,11 @@ use super::scroll_box::ScrollBox;
 use super::settings::{AGENT_STARTS, MINUTES, PARALLEL};
 use super::{Command, View, icon_line, pane_button};
 use crate::dialogs::is_multiple_click;
-use crate::dialogs::workflow_editor::literal_box;
 use crate::icons::Icon;
 use crate::material::button::{ButtonKind, HEIGHT};
 use crate::material::checkbox::checkbox;
 use crate::material::feedback::error_banner;
+use crate::material::literal::literal_box;
 use crate::material::step_card::{StepCard, StepTone};
 use crate::material::strip::{Weight, paragraph};
 use crate::metrics::{radius, space, text_size};
@@ -904,7 +904,9 @@ fn effect(ui: &mut egui::Ui, number: &str, line: &EffectLine, palette: &Palette)
                     paragraph(ui, label, text_size::SMALL, supporting);
                 }
                 match text {
-                    Shown::Text(text) => literal_box(ui, palette, text),
+                    Shown::Text(text) => {
+                        literal_box(ui, palette, text);
+                    }
                     Shown::Instead(text) => {
                         paragraph(ui, text, text_size::BODY, supporting);
                     }

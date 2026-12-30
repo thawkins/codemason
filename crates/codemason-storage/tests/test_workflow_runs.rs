@@ -90,6 +90,7 @@ fn run_and_step_records_round_trip() {
             agent_starts: 0,
             started_ms: START,
             ended_ms: None,
+            from_job: false,
         }
     );
     let attempt = storage
@@ -142,6 +143,20 @@ fn heartbeat_adds_active_time() {
         })
     );
     assert_eq!(run(&storage).heartbeat_ms, 4_000);
+}
+
+#[test]
+fn a_run_kept_alive_changes_only_its_heartbeat() {
+    let storage = live_run();
+    let mut expected = stored(&storage);
+    storage.keep_workflow_run_alive("r", "a", 4_000).unwrap();
+    expected.0.heartbeat_ms = 4_000;
+    assert_eq!(stored(&storage), expected);
+
+    // The runner itself was heard of later, or another process has the run now.
+    storage.keep_workflow_run_alive("r", "a", 3_000).unwrap();
+    storage.keep_workflow_run_alive("r", "b", 5_000).unwrap();
+    assert_eq!(stored(&storage), expected);
 }
 
 #[test]

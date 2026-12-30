@@ -16,16 +16,18 @@ use axum::response::IntoResponse;
 use axum::routing::post;
 use chrono::Utc;
 use codemason_agent::mcp::McpClient;
-use codemason_agent::scheduled::{ConfigSource, EngineTiming, JobEngine};
+use codemason_agent::scheduled::{ConfigSource, EngineTiming, JobEngine, StartError};
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
-use codemason_config::{Config, JobTrigger, McpServerConfig, McpTransport};
+use codemason_config::{Config, ConfigJob, JobTrigger, McpServerConfig, McpTransport};
 use codemason_storage::RunOwner;
-use codemason_types::{JobSource, RunOutcome, ScheduledRun};
+use codemason_types::{JobSource, JobWorkflow, RunOutcome, ScheduledRun};
 use serde_json::json;
 use tokio::sync::{RwLock, Semaphore};
 
-use scheduled_fixture::{Process, Script, config_with, definition, process, wait_until};
+use scheduled_fixture::{
+    Process, Script, UserConfig, config_with, definition, process, wait_until,
+};
 
 const TOOL: &str = "mcp_launch_ping";
 
@@ -105,6 +107,31 @@ fn fixture(script: &Script) -> Fixture {
     job.trigger = JobTrigger::Schedule {
         schedule: "at 2020-01-01T00:00:00Z".to_string(),
     };
+    fixture_with(job, script)
+}
+
+/// A process whose job runs a workflow of one approval.
+fn workflow_fixture() -> Fixture {
+    let mut job = definition("job");
+    job.prompt = String::new();
+    job.workflow = Some(JobWorkflow {
+        name: "flow".to_string(),
+        inputs: std::collections::BTreeMap::new(),
+    });
+    let f = fixture_with(job, &Script::replying());
+    let workflows = f.folder.path().join(".codemason").join("workflows");
+    std::fs::create_dir_all(&workflows).expect("folder");
+    let workflow = json!({
+        "version": 1,
+        "name": "flow",
+        "steps": { "accept": { "type": "approval", "message": "Go on?" } },
+        "links": [],
+    });
+    std::fs::write(workflows.join("flow.json"), workflow.to_string()).expect("write");
+    f
+}
+
+fn fixture_with(job: ConfigJob, script: &Script) -> Fixture {
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let folder = crate::test_temp_dir().expect("tempdir");
     let process = process(
@@ -145,6 +172,18 @@ impl Fixture {
                 ..EngineTiming::default()
             },
         )
+    }
+
+    /// Closes every run without a workflow run, also one that is alive.
+    fn take_over(&self) -> usize {
+        let now_ms = Utc::now().timestamp_millis();
+        let owner = RunOwner {
+            token: "second-owner",
+            now_ms,
+            stale_before_ms: now_ms + 60_000,
+        };
+        let taken = self.storage.interrupt_stale_scheduled_runs(owner);
+        taken.expect("interrupt")
     }
 
     /// Closes the runs that were silent for `stale`, as another engine does.
@@ -318,4 +357,125 @@ async fn a_run_lost_while_it_waits_starts_no_agent() {
     assert_eq!(run.outcome, Some(RunOutcome::Error));
     assert_eq!(run.session_id, None);
     assert_eq!(script.requests(), [] as [String; 0]);
+}
+
+/// The run of a workflow is alive before there is a workflow run, and holds the
+/// next webhook back.
+#[tokio::test]
+async fn a_workflow_waits_for_the_tools_and_holds_the_next_start() {
+    let _user = UserConfig::new();
+    let f = workflow_fixture();
+    let gate = Arc::new(Semaphore::new(0));
+    let slow = spawn_server(Arc::clone(&gate)).await;
+    launch(&f.process.processor, vec![("launch", slow)]).await;
+    let engine = f.impatient_engine(Duration::from_secs(20));
+    let started = engine.run_webhook("job", f.folder.path(), "").await;
+    let started = started.expect("it starts");
+
+    // Longer than a silent run is left alone.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(f.interrupt_silent_for(Duration::from_secs(1)), 0);
+    assert_eq!(f.storage.workflow_runs(10).expect("runs"), []);
+    let second = engine.run_webhook("job", f.folder.path(), "").await;
+    assert!(
+        matches!(second, Err(StartError::AlreadyRunning(_))),
+        "{second:?}"
+    );
+
+    gate.add_permits(100);
+    wait_until("it waits for the approval", || {
+        let runs = f.storage.workflow_runs(10).expect("runs");
+        runs.iter().any(|run| run.status.as_str() == "waiting")
+    })
+    .await;
+    let run = f.storage.get_scheduled_run(&started.id).expect("read");
+    let run = run.expect("the run");
+    assert!(
+        run.workflow_run_id.is_some() && !run.is_terminal(),
+        "{run:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_workflow_whose_run_is_lost_while_it_waits_never_starts() {
+    let _user = UserConfig::new();
+    // Found by a heartbeat, and with none in time only by the link.
+    for (heartbeat, connects) in [
+        (Duration::from_millis(50), false),
+        (Duration::from_secs(600), true),
+    ] {
+        let f = workflow_fixture();
+        let gate = Arc::new(Semaphore::new(0));
+        let slow = spawn_server(Arc::clone(&gate)).await;
+        launch(&f.process.processor, vec![("launch", slow)]).await;
+        let engine = JobEngine::with_timing(
+            Arc::clone(&f.process.processor),
+            ConfigSource::Fixed(f.process.engine.config()),
+            f.folder.path().to_path_buf(),
+            EngineTiming {
+                heartbeat,
+                ..EngineTiming::default()
+            },
+        );
+
+        let running = engine.run_by_name_to_end("job", f.folder.path());
+        let taking_over = async {
+            wait_until("the run is recorded", || !f.runs().is_empty()).await;
+            assert_eq!(f.take_over(), 1);
+            if connects {
+                gate.add_permits(100);
+            }
+        };
+        let (finished, ()) = tokio::join!(running, taking_over);
+
+        let run = finished.expect("run").run;
+        assert_eq!(run.outcome, Some(RunOutcome::Error));
+        let detail = run.detail.as_deref().unwrap_or_default();
+        assert!(detail.contains("interrupted"), "{detail}");
+        assert_eq!((run.workflow_run_id, run.session_id), (None, None));
+        assert_eq!(f.storage.workflow_runs(10).expect("runs"), []);
+        assert!(f.storage.list_sessions().expect("sessions").is_empty());
+    }
+}
+
+/// A process that quits before there is a workflow run.
+#[test]
+fn a_workflow_whose_process_ends_while_it_waits_is_closed() {
+    let _user = UserConfig::new();
+    let runtime = || tokio::runtime::Runtime::new().expect("runtime");
+    let first = runtime();
+    let f = workflow_fixture();
+    first.block_on(async {
+        let silent = spawn_server(Arc::new(Semaphore::new(0))).await;
+        launch(&f.process.processor, vec![("launch", silent)]).await;
+        let started = f.process.engine.run_manual("job", f.folder.path()).await;
+        started.expect("it starts");
+    });
+    first.shutdown_background();
+    assert!(!f.runs()[0].is_terminal());
+
+    runtime().block_on(async {
+        let next = process(
+            Arc::clone(&f.storage),
+            ConfigSource::Fixed(f.process.engine.config()),
+            f.folder.path(),
+            None,
+            Config::default(),
+        );
+        let mut started = Err(StartError::AlreadyRunning(String::new()));
+        for _ in 0..1000 {
+            started = next.engine.run_by_name_to_end("job", f.folder.path()).await;
+            if !matches!(started, Err(StartError::AlreadyRunning(_))) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let run = started.expect("the next one starts").run;
+        assert!(run.workflow_run_id.is_some(), "{run:?}");
+        let runs = f.runs();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[1].outcome, Some(RunOutcome::Error));
+        let detail = runs[1].detail.as_deref().unwrap_or_default();
+        assert!(detail.contains("interrupted"), "{detail}");
+    });
 }

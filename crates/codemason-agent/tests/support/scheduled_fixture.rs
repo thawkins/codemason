@@ -6,6 +6,8 @@
 
 // Each test file includes this module and uses only part of it.
 #![allow(dead_code)]
+// `std::env::set_var` is unsafe in edition 2024.
+#![allow(unsafe_code)]
 
 #[path = "processor_fixture.rs"]
 mod processor_fixture;
@@ -27,6 +29,7 @@ use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_agent::task::AgentManager;
 use codemason_agent::tool;
+use codemason_agent::workflow::Timing;
 use codemason_config::{Capabilities, Config, ConfigJob, Cost, JobTrigger, ScheduledConfig};
 use futures::stream;
 use tokio::sync::Semaphore;
@@ -225,6 +228,53 @@ impl Provider for Scripted {
 // Fixtures
 // ---------------------------------------------------------------------------
 
+/// The folder of the user config, empty and of one test: the engine reads the
+/// config of a job's folder together with that of the user.
+pub struct UserConfig {
+    pub dir: tempfile::TempDir,
+    saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl UserConfig {
+    pub fn new() -> Self {
+        let lock = crate::global_env_lock();
+        let dir = crate::test_temp_dir().expect("tempdir");
+        let names = [
+            "XDG_CONFIG_HOME",
+            "CODEMASON_CONFIG",
+            "CODEMASON_CONFIG_CONTENT",
+        ];
+        let saved = names.map(|name| (name, std::env::var_os(name))).into();
+        // SAFETY: changes the process environment under the crate-wide lock,
+        // which this value holds until it has restored it.
+        unsafe {
+            std::env::set_var("XDG_CONFIG_HOME", dir.path());
+            std::env::remove_var("CODEMASON_CONFIG");
+            std::env::remove_var("CODEMASON_CONFIG_CONTENT");
+        }
+        Self {
+            dir,
+            saved,
+            _lock: lock,
+        }
+    }
+}
+
+impl Drop for UserConfig {
+    fn drop(&mut self) {
+        // SAFETY: as in `new`; the lock is released after this.
+        unsafe {
+            for (name, value) in &self.saved {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+}
+
 /// One process that runs scheduled jobs.
 pub struct Process {
     pub engine: Arc<JobEngine>,
@@ -262,18 +312,29 @@ pub fn process(
         Arc::clone(&processor),
         source,
         folder.to_path_buf(),
-        EngineTiming {
-            heartbeat: Duration::from_millis(50),
-            stale: Duration::from_millis(400),
-            poll: Duration::from_millis(10),
-            mcp_wait: Duration::from_secs(20),
-            folder_backend: Duration::from_secs(3),
-        },
+        timing(),
     );
     Process {
         engine,
         manager,
         processor,
+    }
+}
+
+/// Short intervals. The stale time of workflows stays long: a slow machine must
+/// not make a live runner look gone.
+pub fn timing() -> EngineTiming {
+    EngineTiming {
+        heartbeat: Duration::from_millis(50),
+        stale: Duration::from_millis(400),
+        poll: Duration::from_millis(10),
+        mcp_wait: Duration::from_secs(20),
+        folder_backend: Duration::from_secs(3),
+        read_wait: Duration::from_millis(500),
+        workflow: Timing {
+            tick: Duration::from_millis(20),
+            stale_after: Duration::from_secs(60),
+        },
     }
 }
 
@@ -299,6 +360,7 @@ pub fn definition(id: &str) -> ConfigJob {
         enabled: true,
         webhook_secret_env: None,
         directory: None,
+        workflow: None,
     }
 }
 

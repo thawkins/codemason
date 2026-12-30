@@ -28,8 +28,8 @@ use std::sync::Arc;
 use crate::message;
 use crate::scheduled::job::canonical;
 use codemason_storage::storage::{SessionKind, Storage};
-use codemason_types::AppJob;
 use codemason_types::trigger::TriggerRule;
+use codemason_types::{AppJob, JobWork};
 
 /// Manifest version for the archive format.
 const MANIFEST_VERSION: u32 = 1;
@@ -221,7 +221,7 @@ pub fn export_session_archive(
     if config.include_jobs {
         let exports = jobs
             .iter()
-            .map(JobExport::from_job)
+            .filter_map(|job| JobExport::from_job(job).transpose())
             .collect::<Result<Vec<_>>>()?;
 
         let jobs_path = temp_path.join("scheduled_jobs.json");
@@ -1012,16 +1012,20 @@ struct JobExport {
 }
 
 impl JobExport {
-    /// The archive form of `job`.
-    fn from_job(job: &AppJob) -> Result<Self> {
+    /// The archive form of `job`; `None` for a job that runs a workflow, which
+    /// an archive leaves out.
+    fn from_job(job: &AppJob) -> Result<Option<Self>> {
+        let JobWork::Agent { agent, prompt } = &job.work else {
+            return Ok(None);
+        };
         let schedule = job
             .parsed_schedule()
             .with_context(|| format!("Invalid schedule for scheduled job {}", job.id))?;
         let form = serde_json::to_value(schedule.form)?;
-        Ok(Self {
+        Ok(Some(Self {
             id: job.id.clone(),
-            agent_type: job.agent.clone(),
-            prompt: job.prompt.clone(),
+            agent_type: agent.clone(),
+            prompt: prompt.clone(),
             schedule_form: form.as_str().unwrap_or_default().to_string(),
             start_at: job.start_at.map(|at| at.to_rfc3339()),
             duration_secs: schedule.duration_secs,
@@ -1032,7 +1036,7 @@ impl JobExport {
             last_fired: job.last_fired.map(|at| at.to_rfc3339()),
             stateful: job.stateful,
             reset_session: job.reset_session,
-        })
+        }))
     }
 
     /// A job with a new id for `session_id`, in no folder yet.

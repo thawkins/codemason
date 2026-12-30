@@ -1423,6 +1423,24 @@ pub enum Event {
         /// The session whose agent called the tool.
         session_id: String,
     },
+    /// An approval waits in a workflow run that a scheduled job started, here or in
+    /// another process. The job engine publishes it once for each approval it learns
+    /// of. It never holds the text of the approval, which can quote the output of
+    /// steps, and it is not sent to clients.
+    JobApprovalWaiting {
+        /// The job, as `app:<id>` or `config:<id>`.
+        job: String,
+        /// Workflow name.
+        workflow: String,
+        /// The workflow run.
+        run_id: String,
+        /// The approval's step.
+        step: String,
+        /// The attempt of `step` that asks, from 1.
+        attempt: u32,
+        /// Folder the workflow run works in.
+        folder: String,
+    },
 }
 
 /// Which pull/merge request an [`Event::AutofixTrigger`] was published for.
@@ -1703,6 +1721,7 @@ impl Event {
             Self::ModelDownloadFinished { .. } => "ModelDownloadFinished",
             Self::WorkflowRunUpdated { .. } => "WorkflowRunUpdated",
             Self::WorkflowDeskCalled { .. } => "WorkflowDeskCalled",
+            Self::JobApprovalWaiting { .. } => "JobApprovalWaiting",
         }
     }
 
@@ -1804,7 +1823,9 @@ impl Event {
             | Self::WorkflowDeskCalled { session_id } => Some(session_id.as_str()),
             Self::CompressionStarted { session_id, .. }
             | Self::CompressionFinished { session_id, .. } => Some(session_id.as_str()),
-            Self::ProviderLoadingStarted { .. } | Self::ProviderLoadingFinished { .. } => None,
+            Self::ProviderLoadingStarted { .. }
+            | Self::ProviderLoadingFinished { .. }
+            | Self::JobApprovalWaiting { .. } => None,
             Self::RouterClassification { session_id, .. } => Some(session_id.as_str()),
         }
     }

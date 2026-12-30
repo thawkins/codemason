@@ -557,11 +557,17 @@ mod test_scheduled_listing;
 #[path = "test_scheduled_notify.rs"]
 mod test_scheduled_notify;
 
+#[path = "test_scheduled_settle.rs"]
+mod test_scheduled_settle;
+
 #[path = "test_scheduled_tick.rs"]
 mod test_scheduled_tick;
 
 #[path = "test_scheduled_tools.rs"]
 mod test_scheduled_tools;
+
+#[path = "test_scheduled_workflow.rs"]
+mod test_scheduled_workflow;
 
 #[path = "test_security_analyzer.rs"]
 mod test_security_analyzer;
@@ -1046,6 +1052,8 @@ mod test_workflow_runner;
 #[path = "test_workflow_steps.rs"]
 mod test_workflow_steps;
 
+#[path = "test_job_rules.rs"]
+mod test_job_rules;
 #[path = "test_kubernetes_api.rs"]
 mod test_kubernetes_api;
 #[path = "test_kubernetes_backend.rs"]

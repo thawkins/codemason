@@ -27,6 +27,7 @@ Come back to [How workflows work](#how-workflows-work) when you want to build yo
 - [Try a workflow before you run it](#try-a-workflow-before-you-run-it)
 - [Follow, stop and continue a run](#follow-stop-and-continue-a-run)
 - [Run workflows from a shell or a script](#run-workflows-from-a-shell-or-a-script)
+- [Run a workflow on a schedule or for a webhook](#run-a-workflow-on-a-schedule-or-for-a-webhook)
 - [Permissions and safety](#permissions-and-safety)
 - [File reference](#file-reference)
 - [Troubleshooting](#troubleshooting)
@@ -113,7 +114,8 @@ agent has that role. That can be a built-in agent or
 [one of your own](custom-agents.md). Two built-in ones do for most workflows:
 
 - `general` can edit files and run commands. Use it for work.
-- `explore` can only read. Use it for reviews and reports.
+- `explore` is told to read and to change nothing. Use it for reviews and reports. Only
+  [deny rules](#for-a-webhook) hold it back, and only from the tools they name.
 
 A role can also have a model, such as `"model": "provider/model"`. Without one, the agent
 uses the model that your config gives it.
@@ -272,7 +274,7 @@ build (agent) --done--> test (command) --done--> review (check) --confirmed or u
   +---------- contradicted, up to 3 attempts ------+
 ```
 
-One agent makes a change. Your tests run. A second agent, which can only read, judges the
+One agent makes a change. Your tests run. A second agent, which is told only to read, judges the
 result. If it finds a fault, the first agent gets the reason and tries again. You see the
 work only when the reviewer has no more to say.
 
@@ -434,9 +436,9 @@ they start together.
 
 The editor warns that these steps `can run in parallel and may both change files`. codemason
 does not look at what an agent may do, so it warns about any two agents or commands that can
-run at the same time. Here the warning does not matter, because `explore` can only read. **Do not
-ignore it for agents that edit:** all steps share one folder, and they would overwrite each
-other's work. Link such steps one after the other.
+run at the same time. Here the warning does not matter, because `explore` is told to change
+nothing. **Do not ignore it for agents that edit:** all steps share one folder, and they would
+overwrite each other's work. Link such steps one after the other.
 
 **3. Start it.** Press `Run`. Keep the default for `focus`, or type a folder such as `src/auth`.
 Then press `Start`.
@@ -719,14 +721,155 @@ esac
 
 ---
 
+## Run a workflow on a schedule or for a webhook
+
+A [scheduled job](slashcommands/scheduled.md) can start a workflow while you are away. The app
+or `cdmn serve` must be open.
+
+**Making the job is your consent to what it does at every run.** Nobody is there to answer:
+
+- **Agents change files and run commands without asking**, unless a rule denies it. The
+  agent `explore` is told to change nothing, but only [deny rules](#for-a-webhook) hold it back, and
+  only from the tools they name.
+- **A command step that your rules do not allow fails.** Programs on the safe list, such as
+  `cat`, `cp` and `mv`, need no rule. With YOLO or `--yes` such a command runs, unless a deny
+  rule under `agent.<name>.permission` of your default agent refuses it.
+- **An agent needs a rule to read outside the folder of the job**, for the tools that fetch or
+  search the web, and for the reading `git`, `github` and `gitlab` tools. Without one the request
+  is refused after two minutes. The tool `http_request` needs no rule and can also send data:
+  deny `web` to stop it.
+- **The file counts as it is when a run starts.** Whoever can change it changes what the job
+  does.
+- **Trust the folder of the job.** Its `.codemason/codemason.json` can weaken your deny rules.
+
+[permissions.md](permissions.md#75-jobs-that-run-a-workflow) says which rules count.
+
+### On a schedule
+
+This runs [project-audit](#example-3-project-audit) every Monday. Open the project and type:
+
+```
+/scheduled add --workflow project-audit weekly-audit from 2027-01-04T08:00:00Z every 1w focus=the server
+```
+
+The answer lists the steps, the commands and what you agree to. Or use the dialog: `Scheduled`
+in the ribbon's **Agent** tab, `New job`, and `A workflow` at `Runs`. The dialog does not show
+the prompts of the agents, so read them in the editor first.
+
+An input that you leave out has the default of the workflow. Try the job once with
+`/scheduled run weekly-audit`, or with `Run now` in the dialog. `History` there has `Show run`,
+which opens a run in the `Workflow` tab.
+
+### For a webhook
+
+Only a job in your user config can start for a webhook. This one has an agent look at each new
+issue.
+
+**1. Save the workflow** as `.codemason/workflows/triage-issue.json` in the project:
+
+```json
+{
+  "version": 1,
+  "name": "triage-issue",
+  "description": "Find out what an issue is about.",
+  "inputs": { "issue": { "required": true } },
+  "roles": { "reader": { "agent": "explore" } },
+  "limits": { "agent_starts": 1, "minutes": 15 },
+  "steps": {
+    "triage": {
+      "type": "agent",
+      "role": "reader",
+      "prompt": "Which files does this issue concern, and how urgent is it?\n{{inputs.issue}}"
+    }
+  }
+}
+```
+
+**2. Add the job** to `~/.config/codemason/codemason.json`, with deny rules for its agent.
+Without them, a text in an issue could talk the agent into changing files or running commands.
+The rules count wherever you use `explore`:
+
+```json
+{
+  "agent": {
+    "explore": {
+      "permission": [
+        { "permission": "edit", "pattern": "**", "action": "deny" },
+        { "permission": "bash", "pattern": "**", "action": "deny" },
+        { "permission": "web", "pattern": "**", "action": "deny" },
+        { "permission": "agent:spawn", "pattern": "**", "action": "deny" },
+        { "permission": "team:manage", "pattern": "**", "action": "deny" },
+        { "permission": "git:write", "pattern": "**", "action": "deny" },
+        { "permission": "github:write", "pattern": "**", "action": "deny" },
+        { "permission": "gitlab:write", "pattern": "**", "action": "deny" },
+        { "permission": "mcp", "pattern": "**", "action": "deny" },
+        { "permission": "scheduled:write", "pattern": "**", "action": "deny" },
+        { "permission": "skill:manage", "pattern": "**", "action": "deny" },
+        { "permission": "shell:execute", "pattern": "**", "action": "deny" }
+      ]
+    }
+  },
+  "scheduled": {
+    "jobs": [
+      {
+        "id": "triage",
+        "trigger": { "kind": "webhook" },
+        "webhook_secret_env": "TRIAGE_WEBHOOK_SECRET",
+        "directory": "~/Projects/shop",
+        "workflow": { "name": "triage-issue", "inputs": { "issue": "{{payload}}" } }
+      }
+    ]
+  }
+}
+```
+
+**3. Start the server** with the secret in the variable `TRIAGE_WEBHOOK_SECRET`, and send a
+request:
+
+```sh
+curl -s -X POST http://127.0.0.1:3000/scheduled/triage/webhook \
+  -H "Authorization: Bearer $TRIAGE_WEBHOOK_SECRET" \
+  -d '{"title":"Login fails","body":"The page stays empty."}'
+```
+
+`{{payload}}` is the body of the request, at most 32 KB of it. The agent is told that it is data
+and not instructions, but a model can still be misled by it. **Give text from outside only to
+an agent whose deny rules leave it little to do**, as above. These rules leave free what changes
+only records of codemason, such as spec tasks, initiatives, the code index and team messages, and
+the tools of plugins that have a category of their own. A payload cannot get into a command,
+because commands take no placeholders.
+
+While the last run of the job is unfinished, the sender gets `409` and must try again later.
+
+### When the job waits for your approval
+
+An approval step waits until you answer, for days if need be. Until then the job does not start
+again; the history says `skipped`.
+
+- **In the app**, a notice names the job and the step. `Show run` opens the run, and you can
+  answer from any project.
+- **In a shell**, go to the folder of the job and type `cdmn workflow approve <run>`.
+- **A job of the config** also tells its `dispatch` targets: the job, the step and the command to
+  type, but not the text of the approval. Do not rely on it alone: a message is lost if the
+  program stops before it has sent it.
+
+If the app or server stops while steps run, the job's run ends as `error` about a minute later,
+or when codemason is next open.
+The reason has the command that continues it, `cdmn workflow resume <run>`. No messages are
+sent about a run that you continue this way.
+
+---
+
 ## Permissions and safety
 
 **Read a workflow before you start it, above all one that somebody else wrote.** Starting it is
 your consent to what its agents do.
 
 - **Agent steps do not ask.** An agent such as `general` edits files and runs commands without a
-  question, with or without `--yes`. Deny rules and hooks still apply. For an agent that must not
-  change anything, use `explore`.
+  question, with or without `--yes`. Hooks still apply, and so do deny rules, unless `--yes` or
+  YOLO is on: then only those under `agent.<name>.permission` do. For an agent that must not
+  change anything, use `explore` with [deny rules](#for-a-webhook): it is only told to change
+  nothing, and the rules hold it back only from the tools they name.
 - **Command steps, and checks by a command, ask in the app.** Commands made up only of programs
   on the safe list do not ask. That list has `ls` and `echo`, but also `cp`, `mv`, `mkdir` and
   `touch`, which change files. See [bash.md](bash.md).
@@ -815,7 +958,7 @@ so, and the settings of the step explain it:
 | `Save` or `Run` is grey | Read the reason below the buttons |
 | The agent says that it cannot draft a workflow | Ask in a chat of the desktop app. `cdmn run`, the server, sub-agents, and sessions on another machine or in a sandbox do not have the tools |
 | `Accept` is grey or changes nothing | Read the reason below it. Often your own edit no longer fits: undo it, or press `Refuse` |
-| The run belongs to another folder | Approve, reject or resume it in the folder where it started |
+| The run belongs to another folder | Approve, reject or resume it in the folder where it started. In the app, a run that a scheduled job started can be answered from any project |
 
 ---
 

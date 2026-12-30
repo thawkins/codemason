@@ -30,7 +30,8 @@ pub use proposal::{Change, Effect, Item, Mark, Misfit, Preview, Proposal, previe
 pub use splice::{Rename, SpliceError, splice};
 pub use state::{Outcome, OutputView, RunState, StateError};
 pub use template::{
-    InputError, Reference, TemplateError, neutralise_closing_tags, neutralise_opening_tags,
-    references, rename_references, render, resolve_inputs, skipped_output, split_inputs,
+    InputError, Reference, TemplateError, is_invisible, neutralise_closing_tags,
+    neutralise_opening_tags, references, rename_references, render, resolve_inputs, skipped_output,
+    split_inputs, wrap_payload,
 };
 pub use validate::{Issue, Severity, validate};

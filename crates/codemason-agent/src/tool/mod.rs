@@ -658,6 +658,12 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// The definition its MCP server runs with, when this tool is an
+    /// [`McpToolWrapper`] that was bridged from a running server.
+    fn mcp_server_config(&self) -> Option<&codemason_config::McpServerConfig> {
+        None
+    }
+
     /// True when the tool only asks the user something in codemason itself, so
     /// it runs there also when the session's other tools run in a sandbox.
     ///

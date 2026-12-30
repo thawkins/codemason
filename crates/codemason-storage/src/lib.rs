@@ -25,21 +25,21 @@ pub use snapshot::{IncrementalSnapshot, Snapshot};
 pub use storage::{
     AppJobClaim, AutofixBinding, AutofixClaim, AutofixState, AutofixWakeup, BackgroundTaskRow,
     CancelOutcome, ClaimOutcome, ConversationStats, CycleError, DamagedAppJob, DecideOutcome,
-    DedupScope, DiffStats, DriftCheckCounts, DriftCheckRow, Heartbeat, InitiativeMilestone,
-    InitiativeRow, KgEntityRow, KgRelationshipRow, LoopCounts, LoopRunState, MemoryRow,
-    MemoryScope, MessageSearchResult, NOTICE_KIND, NewDriftCheck, NewWorkflowRun,
+    DedupScope, DiffStats, DriftCheckCounts, DriftCheckRow, Heartbeat, Hold, InitiativeMilestone,
+    InitiativeRow, JobApproval, KgEntityRow, KgRelationshipRow, LoopCounts, LoopRunState,
+    MemoryRow, MemoryScope, MessageSearchResult, NOTICE_KIND, NewDriftCheck, NewWorkflowRun,
     PR_REVIEW_ABANDONED_AFTER_MINS, PrReview, PrReviewClaimMode, PrReviewFinish, PrReviewState,
     ProjectSessions, RequestKey, RequestProblem, RunCostSummaryRow, RunEnd, RunKind, RunOwner,
     SCHEMA_VERSION, SESSION_NOTICES_MAX, SavedLoop, ScheduledTimer, SessionKind, SessionPresence,
-    SessionRequest, SessionRow, SessionSearchParams, SidebarSection, Storage, TaskDerived, TaskRow,
-    TaskUpdateParams, TaskView, TimerClaim, TriggerRuleRow, WaitingWorkflowRun, WorkflowRunHead,
-    WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus, compute_task_dag,
-    decrypt_key, detect_cycle, encrypt_key,
+    SessionRequest, SessionRow, SessionSearchParams, SettleRule, Settled, SidebarSection, Storage,
+    TaskDerived, TaskRow, TaskUpdateParams, TaskView, TimerClaim, TriggerRuleRow, WaitingStep,
+    WaitingWorkflowRun, WorkflowRunHead, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
+    WorkflowStepStatus, compute_task_dag, decrypt_key, detect_cycle, encrypt_key,
 };
 
 // The job and run record types of scheduled jobs, re-exported so callers of the
 // storage methods need not depend on `codemason-types` directly.
-pub use codemason_types::{AppJob, JobSource, RunOutcome, RunTrigger, ScheduledRun};
+pub use codemason_types::{AppJob, JobSource, RunOutcome, RunStanding, RunTrigger, ScheduledRun};
 
 // Re-export sanitize module from codemason_types
 pub use codemason_types::sanitize;

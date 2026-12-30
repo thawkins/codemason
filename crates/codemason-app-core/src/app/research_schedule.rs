@@ -46,7 +46,7 @@ use codemason_research::{
     AgeSpan, AgeUnit, ResearchIo, ResearchItem, ResearchManager, ResearchName, ResearchRunRequest,
     RunCancel,
 };
-use codemason_types::JobSource;
+use codemason_types::{JobSource, JobWork};
 use serde::{Deserialize, Serialize};
 
 use super::research_menu::{read_frontmatter_block, report_path};
@@ -819,10 +819,13 @@ impl crate::app::App {
             .unwrap_or_default()
             .0
             .into_iter()
-            .filter(|job| job.agent == RESEARCH_AGENT)
+            .filter(|job| job.agent() == Some(RESEARCH_AGENT))
             .filter(|job| same_folder(Path::new(&job.directory), &self.cwd_path))
             .filter_map(|job| {
-                let (name, _) = parse_research_job_prompt(&job.prompt)?;
+                let JobWork::Agent { prompt, .. } = &job.work else {
+                    return None;
+                };
+                let (name, _) = parse_research_job_prompt(prompt)?;
                 Some((name, crate::scheduled_panel::due_summary(&job, now, zone)))
             })
             .collect()

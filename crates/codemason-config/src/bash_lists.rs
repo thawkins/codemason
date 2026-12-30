@@ -28,6 +28,35 @@ pub struct BashLists {
     pub denylist: Vec<String>,
 }
 
+impl BashLists {
+    /// The lists of `config`.
+    #[must_use]
+    pub fn of(config: &crate::Config) -> Self {
+        Self {
+            allowlist: config.bash.allowlist.clone(),
+            denylist: config.bash.denylist.clone(),
+        }
+    }
+
+    /// Whether the first token of `command` is an allowlist entry.
+    #[must_use]
+    pub fn allows(&self, command: &str) -> bool {
+        let first_token = command.split_whitespace().next().unwrap_or("");
+        self.allowlist
+            .iter()
+            .any(|entry| first_token == entry.as_str())
+    }
+
+    /// The first denylist pattern that appears in `command`, if any.
+    #[must_use]
+    pub fn denied_by(&self, command: &str) -> Option<String> {
+        self.denylist
+            .iter()
+            .find(|p| command.contains(p.as_str()))
+            .cloned()
+    }
+}
+
 static BASH_LISTS: OnceLock<RwLock<BashLists>> = OnceLock::new();
 
 fn global() -> &'static RwLock<BashLists> {
@@ -55,10 +84,7 @@ pub fn load_from_config() {
 /// # Arguments
 /// * `config` - the config whose `bash` lists replace the in-memory state.
 pub fn sync_from_config(config: &crate::Config) {
-    replace(BashLists {
-        allowlist: config.bash.allowlist.clone(),
-        denylist: config.bash.denylist.clone(),
-    });
+    replace(BashLists::of(config));
 }
 
 /// Replace the in-memory lists.
@@ -100,12 +126,8 @@ pub fn get_denylist() -> Vec<String> {
 /// Returns `true` if the command's first token matches any user-defined allowlist entry.
 #[must_use]
 pub fn is_allowlisted(command: &str) -> bool {
-    let first_token = command.split_whitespace().next().unwrap_or("");
     match global().read() {
-        Ok(g) => g
-            .allowlist
-            .iter()
-            .any(|entry| first_token == entry.as_str()),
+        Ok(g) => g.allows(command),
         Err(_) => {
             tracing::warn!("bash_lists: allowlist lock poisoned in is_allowlisted");
             false
@@ -117,11 +139,7 @@ pub fn is_allowlisted(command: &str) -> bool {
 #[must_use]
 pub fn matches_denylist(command: &str) -> Option<String> {
     match global().read() {
-        Ok(g) => g
-            .denylist
-            .iter()
-            .find(|p| command.contains(p.as_str()))
-            .cloned(),
+        Ok(g) => g.denied_by(command),
         Err(_) => {
             tracing::warn!("bash_lists: denylist lock poisoned in matches_denylist");
             None

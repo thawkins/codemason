@@ -168,7 +168,8 @@ fn finish_reason_for(label: &str) -> FinishReason {
 impl SessionProcessor {
     /// Whether the active session should be driven against a remote backend.
     ///
-    /// The session's execution-backend override is applied first (FR-033), so a
+    /// `config` is the one the session runs under without its backend. The
+    /// session's execution-backend override is applied first (FR-033), so a
     /// run of a config job confined to a `remote` backend relays its turn even
     /// when the global configuration does not select `remote`.
     ///
@@ -177,11 +178,10 @@ impl SessionProcessor {
     /// As [`Self::session_config_for`].
     pub(crate) async fn remote_backend_for_active(
         &self,
+        config: &std::sync::Arc<codemason_config::Config>,
         session_id: &str,
     ) -> anyhow::Result<Option<BackendConfig>> {
-        let config = self
-            .session_config_for(&self.load_config_cached(), session_id)
-            .await?;
+        let config = self.session_config_for(config, session_id).await?;
         Ok(remote_backend_for_config(&config))
     }
 

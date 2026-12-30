@@ -22,7 +22,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use codemason_agent::backend::hosted::inventory::{HostedBackend, cleanup_limits, hosted_backends};
 use codemason_config::{Config, ExecutionBackendKind, job_backend};
-use codemason_storage::{JobSource, SessionKind};
+use codemason_storage::{Hold, JobSource, SessionKind};
 
 use super::state::{App, RowAction};
 use crate::scheduled_panel::{card_zone, schedule_summary};
@@ -210,8 +210,11 @@ impl Elsewhere {
     }
 }
 
-/// The refusal while job `id` runs.
-fn running_job((source, id): &(JobSource, String)) -> String {
+/// The refusal while job `id` runs, or its run waits for an approval.
+fn running_job((source, id, hold): &(JobSource, String, Hold)) -> String {
+    if *hold == Hold::Waiting {
+        return format!("scheduled job `{id}` waits for an approval; answer it or cancel its run");
+    }
     let what_to_do = match source {
         JobSource::App => "stop it or wait until it ends",
         // Nothing stops the run of a config job by hand.
@@ -296,7 +299,7 @@ impl App {
         let deleted: Vec<String> = sessions.iter().cloned().chain(below).collect();
         let running = self
             .storage
-            .delete_idle_app_jobs(&jobs, &deleted, self.job_engine.run_owner())
+            .delete_idle_project_jobs(project_id, &jobs, &deleted, self.job_engine.run_owner())
             .map_err(|e| e.to_string())?;
         if let Some(job) = running {
             return Err(running_job(&job));
@@ -329,7 +332,8 @@ impl App {
         }
         let ids: Vec<String> = jobs.iter().map(|job| job.id.clone()).collect();
         let deleted: Vec<String> = trees.iter().flat_map(|(_, tree)| tree.clone()).collect();
-        let running = storage.running_job(&ids, &deleted, self.job_engine.run_owner());
+        let owner = self.job_engine.run_owner();
+        let running = storage.running_project_job(project_id, &ids, &deleted, owner);
         if let Some(job) = running.map_err(text)? {
             return Err(running_job(&job));
         }

@@ -193,8 +193,9 @@ pub enum WorkflowPaneAction {
 pub struct RunView {
     /// The run as stored.
     pub report: RunReport,
-    /// Whether the run belongs to the folder of the focused session. Any other
-    /// run can only be looked at.
+    /// Whether the run belongs to the folder of the focused session, or to a job,
+    /// whose runs go by the rules of their own folder. Any other run can only be
+    /// looked at.
     pub own_folder: bool,
     /// Every step in run order. When the stored file cannot be parsed, only
     /// the steps that have started, in the order they did.
@@ -260,8 +261,8 @@ impl RunView {
         }
     }
 
-    /// Whether `action` can be done with the run as it was read. A run of
-    /// another folder can only be looked at.
+    /// Whether `action` can be done with the run as it was read. One without
+    /// [`Self::own_folder`] can only be looked at.
     #[must_use]
     pub fn allows(&self, action: &WorkflowPaneAction) -> bool {
         let status = self.report.status;

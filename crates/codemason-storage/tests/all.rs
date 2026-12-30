@@ -76,6 +76,8 @@ mod test_initiative_lifecycle;
 mod test_initiatives;
 #[path = "test_installation_id.rs"]
 mod test_installation_id;
+#[path = "test_job_workflows.rs"]
+mod test_job_workflows;
 #[path = "test_knowledge_graph_crud.rs"]
 mod test_knowledge_graph_crud;
 #[path = "test_memory_crud.rs"]
@@ -118,6 +120,8 @@ mod test_scheduled_app_jobs;
 mod test_scheduled_jobs;
 #[path = "test_scheduled_migration.rs"]
 mod test_scheduled_migration;
+#[path = "test_schema_version_35.rs"]
+mod test_schema_version_35;
 #[path = "test_schema_version_fast_path.rs"]
 mod test_schema_version_fast_path;
 #[path = "test_session_delete_fork.rs"]

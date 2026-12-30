@@ -40,6 +40,9 @@ pub fn wake_after(ctx: &egui::Context, id: egui::ViewportId, wait: Duration) {
 }
 
 /// What is done once when the app quits, see [`Shell::finish_quit`].
+// `display_loss` uses it from outside `shell`, which `pub(super)` would not allow, and CI's
+// dead-code lint refuses the `pub` that `redundant_pub_crate` suggests.
+#[allow(clippy::redundant_pub_crate)]
 pub(crate) struct ExitSteps<'a> {
     app: &'a mut App,
     /// The layout, if it has changed.

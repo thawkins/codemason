@@ -556,10 +556,10 @@ the restored values.
 
 | Agent        | Purpose                                    | Mode      |
 |--------------|--------------------------------------------|-----------|
-| `ask`        | Quick Q&A — answers without tools           | primary   |
+| `ask`        | Quick Q&A — told to answer without tools    | primary   |
 | `general`    | General-purpose coding assistant (default) | primary   |
 | `build`      | Build, test, and debug                     | subagent  |
-| `plan`       | Read-only planning and architecture        | subagent  |
+| `plan`       | Planning and architecture                  | subagent  |
 | `explore`    | Fast codebase exploration and search       | subagent  |
 | `title`      | Auto-generate session titles               | internal  |
 | `summary`    | Summarize conversations                    | internal  |
@@ -695,12 +695,11 @@ Write this profile to `~/.codemason/agents/security-reviewer.json` (or to
 }
 ```
 
-This gives you a security reviewer whose prompt tells it that it may read all
-files but not edit them or run shell commands. The `permissions` in an agent
-definition shape that prompt only; they do not stop a tool call. To have edits
-and shell commands refused, add the same deny rules to the agent's entry in
-`codemason.json`, where `deny` rules are enforced (`allow` and `ask` rules there
-are prompt hints too):
+This gives you a security reviewer that is meant only for reading. The `permissions`
+in an agent definition do not stop a tool call; they are only used to describe the
+agent to one that can start it. To have edits and shell commands refused, add the
+same deny rules to the agent's entry in `codemason.json`, where `deny` rules are
+enforced (`allow` and `ask` rules there have no effect):
 
 ```json
 {
@@ -1295,9 +1294,9 @@ Subagents are specialized agents that handle specific tasks. You can invoke them
 |-------|---------|----------|
 | `general` | General-purpose coding (default) | Most tasks |
 | `build` | Build, test, and fix compilation errors | Running tests, debugging failures |
-| `plan` | Read-only analysis and architecture | Code review, design discussion |
+| `plan` | Analysis and architecture | Code review, design discussion |
 | `explore` | Fast codebase search and analysis | Finding code, understanding patterns |
-| `ask` | Quick Q&A without tools | Simple questions |
+| `ask` | Quick Q&A, told to answer without tools | Simple questions |
 
 ### Switching Agents
 
@@ -2775,7 +2774,7 @@ Type `/` in the input to open an autocomplete menu:
 | `/codeindex godnodes [n]` | Show top-N most-connected symbols |
 | `/codeindex help` | Show code index help |
 | `/context refresh` \| `/context help` | Manage the prompt context cache (`refresh` recomputes file tree, git status and README); `Alt+C` brings the pinned context-window tab to the front |
-| `/scheduled [list]\|add\|remove\|enable\|disable\|detail\|run\|log\|help` | Manage the jobs that run an agent on a schedule |
+| `/scheduled [list]\|add\|remove\|enable\|disable\|detail\|run\|log\|help` | Manage the jobs that run an agent or a workflow on a schedule |
 | `/spec create <name> <title> [--from-research <name>]` | Create a new spec (SPEC.md + PLAN.md + TESTPLAN.md) |
 | `/spec specify <name> <feature> [--from-research <name>]` | Generate SPEC.md only (EARS spec with clarification markers) |
 | `/spec plan <name> <tech-context>` | Generate PLAN.md from existing SPEC.md with tech context |
@@ -2837,8 +2836,8 @@ wins over the one stored here.
 
 ## Scheduled Jobs
 
-A scheduled job runs an agent at a time, again and again, or for a webhook. Each time it
-runs is a run, and every run is kept in a history. Jobs run while the app or `cdmn serve`
+A scheduled job runs an agent or a [workflow](#workflows) at a time, again and again, or
+for a webhook. Each time it runs is a run, and every run is kept in a history. Jobs run while the app or `cdmn serve`
 is open. There are two places to define one:
 
 - **In the app**, with `/scheduled add` or the **Scheduled** dialog. The job belongs to
@@ -2872,6 +2871,7 @@ Timestamps are ISO-8601 (e.g. `2027-01-15T09:00:00Z` or
 | `/scheduled` or `/scheduled list` | List all jobs, of the app and of the config |
 | `/scheduled add <name> <agent> <schedule> "<prompt>"` | Create a job in the open project (`name` becomes its id) |
 | `/scheduled add --keep-session <name> <agent> <schedule> "<prompt>"` | The same, but each run continues the session its last run left instead of restarting it |
+| `/scheduled add --workflow <workflow> <name> <schedule> [input=value ...]` | Create a job that runs a workflow: see [Jobs that run a workflow](#jobs-that-run-a-workflow) |
 | `/scheduled remove <id>` | Delete a job of the app |
 | `/scheduled enable <id>` | Resume a paused job of the app |
 | `/scheduled disable <id>` | Pause a job of the app |
@@ -2890,7 +2890,8 @@ cdmn scheduled run nightly   # run it to its end and print the reply
 ```
 
 `cdmn scheduled run` exits with 0 on success, 1 when the run failed or could not
-start, and 2 for an unknown id or one that two jobs share. Started with
+start, 2 for an unknown id or one that two jobs share, and 3 when its workflow waits for
+your approval. It starts a paused job of the app too. Started with
 `--config <file>`, the app and `cdmn scheduled` use the config jobs of that file. See
 [the `/scheduled` page](docs/howtos/slashcommands/scheduled.md) for all the rules.
 
@@ -2919,7 +2920,7 @@ also has:
 
 **New job** asks for a name, agent, schedule, prompt and the same session
 option - the `/scheduled add` arguments - and **Create job** stays disabled until they
-are usable.
+are usable. Choose **A workflow** at **Runs** for a job that runs a workflow.
 
 The dialog closes from the **X** at the right of its headline, or with `Esc`, or
 with a click outside it - all three are the same action, so `Esc` from a
@@ -2956,7 +2957,7 @@ state survive a restart.
   processes open, each due time starts one run.
 - A time that passed while nothing was open is made up for by one run at the next
   start.
-- A job keeps **one** session, listed in the Sessions pane with a clock. By
+- A job that runs an agent keeps **one** session, listed in the Sessions pane with a clock. By
   default each run starts it empty. With `--keep-session`, or with the dialog's
   **Restart the session before each run** box unticked, each run continues it, and
   it grows. If you delete or archive the session, the next run opens a new one.
@@ -2976,9 +2977,36 @@ state survive a restart.
   time passed while it was paused, cannot be resumed: add it again with a new time.
 - `/scheduled log [id]` shows the 100 newest runs: start, job, what started it,
   outcome, backend and the reason of a failed or skipped one, or the result of a research
-  update. The reply of any other run is in the job's session.
+  update. The reply of an agent is in the job's session. A job that runs a workflow has no
+  reply: open its run with **Show run** in the dialog's **History**.
 - `cdmn session export-archive` includes a session's jobs unless you give
   `--no-scheduled`; `cdmn session import` leaves them out.
+
+### Jobs That Run a Workflow
+
+In the dialog, choose **New job** and then **A workflow** at **Runs**. Or type:
+
+```
+/scheduled add --workflow project-audit weekly-audit every 1w focus=the server
+```
+
+**Read what it will run before you create it.** Nobody is there to answer when it runs:
+
+- Agents change files and run commands without asking, unless a rule denies it. The config in
+  the job's folder can weaken your deny rules, so make jobs only in folders that you trust.
+- A command step that your rules do not allow fails. With YOLO or `--yes` it runs, unless a
+  deny rule under `agent.<name>.permission` of your default agent refuses it.
+- The form shows the steps and commands but not the prompts of the agents. Read those in
+  the workflow editor.
+- The workflow file counts as it is when a run starts, so a later change changes the job.
+
+**When an approval waits**, every open app says so in its main window. Press **Show
+run** and answer in the Workflow tab, whichever project is open. In a shell, go to the
+folder of the job and use `cdmn workflow approve <run>`. Until you answer, the job does
+not start again.
+
+[Jobs that run a workflow](docs/howtos/WORKFLOWS.md#run-a-workflow-on-a-schedule-or-for-a-webhook)
+has an example for a schedule and one for a webhook.
 
 ### Jobs in the Config
 
@@ -3035,6 +3063,8 @@ Good to know:
 - `backend` is a kind (`local`, `docker`, `podman`, `remote`, `kubernetes`) or the `id` of an entry
   in `backends`. Any other value fails the run before a tool runs; it never moves to
   the host. The run history gives the reason.
+- `workflow` in place of `agent`, `prompt` and `backend` makes the job run a workflow. A job
+  that sets it together with one of them never runs, and the list says so.
 - A next time of `-` means that no app or server has picked the job up in this folder yet.
 
 The routes of `cdmn serve` know the jobs of the config only:
@@ -3401,7 +3431,9 @@ again every 3 seconds. Two limits:
 - If the run is interrupted, your decision is kept, but the run goes on only after
   `Resume`.
 - A run of another folder can only be viewed. The tab names the folder; open a
-  session there to approve, resume or cancel it in the tab.
+  session there to approve, resume or cancel it in the tab. A run that a
+  [scheduled job](#jobs-that-run-a-workflow) started is the exception: you can answer it
+  from any project.
 
 **7. Make or change a workflow in the app:**
 

@@ -26,7 +26,7 @@ type Changed = BTreeMap<PathBuf, Option<Vec<u8>>>;
 
 /// What is known of the files of a snapshot.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct LoopFiles {
+pub(super) struct LoopFiles {
     /// The snapshot; the record says nothing of another one.
     snapshot_id: String,
     /// The files as the loop left them. `None` while it runs.
@@ -109,7 +109,7 @@ fn changed_since(snapshot: &Snapshot) -> Changed {
 /// # Returns
 ///
 /// `None` when it takes longer.
-pub(crate) fn within<T: Send + 'static>(
+pub(super) fn within<T: Send + 'static>(
     limit: Duration,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {

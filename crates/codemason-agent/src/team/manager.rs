@@ -384,7 +384,12 @@ impl TeammateTurns {
         let mut prompt = std::mem::take(&mut self.prompt);
         let mut prompted: HashSet<String> = HashSet::new();
         loop {
-            if let Err(last_error) = self.attempt_turn(&prompt).await {
+            let turn = self.attempt_turn(&prompt).await;
+            // Whatever is recorded from here on is about the member of the team.
+            if self.team_was_replaced() {
+                return;
+            }
+            if let Err(last_error) = turn {
                 self.record_failure(last_error);
                 return;
             }
@@ -398,6 +403,13 @@ impl TeammateTurns {
                 None => return,
             }
         }
+    }
+
+    /// Whether the team has ended and a later one is in its directory, see
+    /// [`TeamManager::was_replaced_by`].
+    fn team_was_replaced(&self) -> bool {
+        TeamStore::load(&self.manager.team_dir)
+            .is_ok_and(|store| self.manager.was_replaced_by(&store.config))
     }
 
     /// Why the turn that just ended did not finish the member's work, when its
@@ -516,6 +528,9 @@ impl TeammateTurns {
     /// member should exit.
     async fn next_turn(&self, prompted: &mut HashSet<String>) -> Option<String> {
         loop {
+            if self.team_was_replaced() {
+                return None;
+            }
             match self.manager.next_teammate_turn(&self.agent_id, prompted) {
                 TeammateNextTurn::Run(next) => return Some(next),
                 TeammateNextTurn::Exit => return None,
@@ -905,6 +920,10 @@ pub struct TeamManager {
     pub team_name: String,
     /// Lead session ID (used for event routing).
     pub lead_session_id: String,
+    /// The lead that the team's config names while the team is the one this
+    /// manager was built for: [`Self::lead_session_id`], or the owner if
+    /// [`Self::new`] was refused the team. See [`Self::was_replaced_by`].
+    stored_lead: String,
     /// Absolute path to the team directory on disk.
     pub team_dir: PathBuf,
     /// Active teammate handles, indexed by agent ID.
@@ -1141,13 +1160,16 @@ impl TeamManager {
         processor: Arc<SessionProcessor>,
         event_bus: Arc<EventBus>,
     ) -> Self {
+        let lead_sid: String = lead_session_id.into();
+        let previous = Self::previous_lead(&team_dir, &lead_sid);
         Self::build(
             team_name.into(),
-            lead_session_id.into(),
+            lead_sid,
             team_dir,
             processor,
             event_bus,
             AdoptTeam::Refuse,
+            previous,
         )
     }
 
@@ -1175,42 +1197,36 @@ impl TeamManager {
         // FR-023: check before any construction so a refused call leaves the
         // team's files exactly as it found them (no `tasks.json` write, no
         // `config.json` write).
-        Self::refuse_foreign_lead(&name, &team_dir, &lead_sid, adopt)?;
+        let previous = Self::previous_lead(&team_dir, &lead_sid);
+        if let (Some(previous), AdoptTeam::Refuse) = (&previous, adopt) {
+            return Err(Self::refusal(&name, previous, &lead_sid));
+        }
         Ok(Self::build(
-            name, lead_sid, team_dir, processor, event_bus, adopt,
+            name, lead_sid, team_dir, processor, event_bus, adopt, previous,
         ))
     }
 
-    /// FR-023: the refusal check, shared by every constructor.
+    /// The session that leads the team in `team_dir`, unless that is `lead_sid` or
+    /// there is no team.
     ///
-    /// Returns `Ok(Some(previous_lead_session_id))` when the team is owned by a
-    /// different session **and** `adopt` allows the takeover, `Ok(None)` when
-    /// the team is the caller's own or absent (nothing to adopt), and an error
-    /// naming the owning session when the team is foreign and `adopt` does not.
-    fn refuse_foreign_lead(
-        team_name: &str,
-        team_dir: &Path,
-        lead_sid: &str,
-        adopt: AdoptTeam,
-    ) -> Result<Option<String>> {
-        let Ok(store) = TeamStore::load(team_dir) else {
-            return Ok(None);
-        };
-        let previous = store.config.lead_session_id.clone();
-        if previous == lead_sid {
-            return Ok(None);
-        }
-        match adopt {
-            AdoptTeam::Adopt => Ok(Some(previous)),
-            AdoptTeam::Refuse => Err(anyhow!(
-                "team '{team_name}' is owned by lead session '{previous}'; this session \
-                 ('{lead_sid}') may not take it over without explicit adoption (pass \
-                 adopt: true)"
-            )),
-        }
+    /// A constructor asks once and decides by the answer: the lead can change
+    /// between two reads.
+    fn previous_lead(team_dir: &Path, lead_sid: &str) -> Option<String> {
+        let store = TeamStore::load(team_dir).ok()?;
+        Some(store.config.lead_session_id).filter(|previous| previous != lead_sid)
     }
 
-    /// The shared body of [`Self::new`] and [`Self::try_new`].
+    /// FR-023: why the session `lead_sid` does not get the team of `previous`.
+    fn refusal(team_name: &str, previous: &str, lead_sid: &str) -> anyhow::Error {
+        anyhow!(
+            "team '{team_name}' is owned by lead session '{previous}'; this session \
+             ('{lead_sid}') may not take it over without explicit adoption (pass \
+             adopt: true)"
+        )
+    }
+
+    /// The shared body of [`Self::new`] and [`Self::try_new`], where `previous` is
+    /// what [`Self::previous_lead`] said.
     fn build(
         name: String,
         lead_sid: String,
@@ -1218,11 +1234,13 @@ impl TeamManager {
         processor: Arc<SessionProcessor>,
         event_bus: Arc<EventBus>,
         adopt: AdoptTeam,
+        previous: Option<String>,
     ) -> Self {
         // FR-023/FR-024: a foreign team is adopted only on explicit consent, and
         // the takeover resets every orphaned task - not just the old lead's.
-        match Self::refuse_foreign_lead(&name, &team_dir, &lead_sid, adopt) {
-            Ok(Some(previous_lead)) => {
+        let mut stored_lead = lead_sid.clone();
+        match (previous, adopt) {
+            (Some(previous_lead), AdoptTeam::Adopt) => {
                 tracing::info!(
                     team = %name,
                     old_lead = %previous_lead,
@@ -1254,13 +1272,15 @@ impl TeamManager {
                         "failed to persist lead-session hand-off");
                 }
             }
-            Ok(None) => {}
-            Err(e) => {
+            (None, _) => {}
+            (Some(previous_lead), AdoptTeam::Refuse) => {
                 // Only reachable through `Self::new`, which cannot return the
                 // error: log it so the refusal is visible and leave the team
                 // untouched. `Self::try_new` is the reporting constructor.
+                let e = Self::refusal(&name, &previous_lead, &lead_sid);
                 tracing::warn!(team = %name, error = %e,
                     "refusing to open a team owned by another lead session");
+                stored_lead = previous_lead;
             }
         }
 
@@ -1279,6 +1299,7 @@ impl TeamManager {
         Self {
             team_name: name,
             lead_session_id: lead_sid,
+            stored_lead,
             team_dir,
             handles: Arc::new(dashmap::DashMap::new()),
             processor: Arc::downgrade(&processor),
@@ -1720,10 +1741,26 @@ impl TeamManager {
     }
 
     /// Whether this manager's team still exists and is `Active` (its
-    /// `config.json` loads and reports `TeamStatus::Active`).
+    /// `config.json` loads and reports `TeamStatus::Active`) and has not been
+    /// followed by a team of the same name that another session leads.
     #[must_use]
     pub fn team_is_live(&self) -> bool {
-        TeamStore::load(&self.team_dir).is_ok_and(|store| store.config.status.accepts_new_work())
+        TeamStore::load(&self.team_dir).is_ok_and(|store| {
+            store.config.status.accepts_new_work() && !self.was_replaced_by(&store.config)
+        })
+    }
+
+    /// Whether `config`, read from this manager's directory, is of a later team:
+    /// the one of this manager ended, and another session created one of the
+    /// same name there.
+    ///
+    /// Its teammates must not start below the lead of this manager. It can have
+    /// members with the same agent ids, too, whose messages and tasks are not for
+    /// the sessions of this manager. The manager is stopped
+    /// only when the next lead looks for its own, and not at all if another
+    /// process created the team.
+    fn was_replaced_by(&self, config: &TeamConfig) -> bool {
+        self.stored_lead != config.lead_session_id
     }
 
     /// Decide what a teammate's agent loop does after a turn.
@@ -2519,6 +2556,17 @@ impl TeamManager {
                 self.team_name
             );
         }
+        // Before anything is recorded: without the rules of the job that the team
+        // works for, if any, there is no teammate. A dropped processor is refused
+        // below.
+        let rules = match self.processor.upgrade() {
+            Some(processor) => processor.job_rules(&self.lead_session_id).await?,
+            None => None,
+        };
+        let config = rules.map_or_else(
+            || Arc::new(Config::load().unwrap_or_default()),
+            |rules| rules.config,
+        );
         let resolved_agent_type =
             self.resolve_spawn_agent_type(teammate_name, agent_type, working_dir);
 
@@ -2585,6 +2633,7 @@ impl TeamManager {
             teammate_model,
             lead_model,
             working_dir,
+            &config,
         );
         self.add_team_context(
             &mut agent,
@@ -2716,7 +2765,8 @@ impl TeamManager {
     ///
     /// # Errors
     ///
-    /// Fails when the team accepts no new work or is at `max_teammates`.
+    /// Fails when the team accepts no new work, has another lead by now, or is
+    /// at `max_teammates`.
     async fn reserve_member(
         &self,
         teammate_name: &str,
@@ -2741,6 +2791,14 @@ impl TeamManager {
                     "cannot spawn teammate '{teammate_name}' in team '{}': the team is {}",
                     self.team_name,
                     config.status.as_str()
+                );
+            }
+            // The team can have been replaced since this manager was looked up.
+            if self.was_replaced_by(config) {
+                anyhow::bail!(
+                    "cannot spawn teammate '{teammate_name}' in team '{}': another session leads \
+                     the team now",
+                    self.team_name
                 );
             }
             // SEC-codemason-team-004 (SECTASKS T-052): `max_teammates` was
@@ -2866,21 +2924,21 @@ impl TeamManager {
         teammate_model: Option<&crate::agent::ModelRef>,
         lead_model: Option<&crate::agent::ModelRef>,
         working_dir: &Path,
+        config: &Config,
     ) -> Arc<AgentInfo> {
         // The resolved configuration, not `Config::default()`: a teammate's
         // agent profile (its model, prompt and step bounds) comes from
         // `agent.<name>` in the user's config, so a defaulted config left every
         // teammate with no model unless the caller supplied an override and the
         // spawn failed with "Agent 'general' has no model configured".
-        let config = Config::load().unwrap_or_default();
-        let mut agent = teammate_agent_info(agent_type, &config, working_dir);
+        let mut agent = teammate_agent_info(agent_type, config, working_dir);
         apply_teammate_model_override(Arc::make_mut(&mut agent), teammate_model, lead_model);
 
         // Ensure the agent has a model configured. Some custom agent names may
         // not resolve to a configured model; fall back to the built-in "general"
         // agent's model to avoid immediate startup failures in the agent loop.
         if agent.model.is_none()
-            && let Ok(default_agent) = crate::agent::resolve_agent("general", &config)
+            && let Ok(default_agent) = crate::agent::resolve_agent("general", config)
         {
             Arc::make_mut(&mut agent).model = default_agent.model.clone();
             tracing::info!(team = %self.team_name, teammate = %teammate_name, agent_type = %agent_type, "No model on agent; falling back to 'general' model");

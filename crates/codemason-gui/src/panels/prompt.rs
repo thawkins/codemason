@@ -778,6 +778,11 @@ fn completion_open(app: &App) -> bool {
     app.file_menu.is_some() || app.slash_menu.is_some()
 }
 
+/// Whether a menu of the prompt is open. They open above it.
+pub(crate) fn has_menu(ctx: &egui::Context, app: &App) -> bool {
+    completion_open(app) || attach_menu_open(ctx)
+}
+
 /// Remove `\r` from pasted text, as the TUI's paste does.
 fn strip_carriage_returns(events: &mut [Event]) {
     for event in events {

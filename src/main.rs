@@ -230,7 +230,7 @@ enum Commands {
         #[arg(long)]
         client: bool,
     },
-    /// List and run the jobs that run an agent on a schedule
+    /// List and run the jobs that run an agent or a workflow on a schedule
     Scheduled {
         /// Subcommand and arguments: `list|run <id>|log [id]|help`
         #[arg(value_name = "ARGS", trailing_var_arg = true, num_args = 0..)]

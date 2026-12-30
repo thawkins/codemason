@@ -49,6 +49,7 @@ pub mod context_menu;
 pub mod diff_view;
 pub mod dirs;
 pub mod image_view;
+pub mod job_notice;
 pub mod lists;
 pub mod loop_setup;
 pub mod memory_edit;
@@ -80,6 +81,7 @@ pub mod reviews;
 pub mod router;
 pub mod sandboxes;
 pub mod scheduled;
+pub mod scheduled_workflow;
 pub mod session_menu;
 pub mod shortcuts;
 pub mod spec_coverage;
@@ -659,19 +661,22 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     }
     // The run-cost banner is not a modal; it sits above everything. It is about
     // one session, so it is in the window of that.
-    if !app.is_shown_in_own_window() {
-        banner::show(ctx, app);
-    }
+    let has_banner = !app.is_shown_in_own_window() && banner::show(ctx, app);
     // These wait: they would cover the question, or take a click meant for it.
     // They come up by themselves, so they are in the main window.
     let has_own_keyboard = has_own_keyboard(app);
+    let mut has_notice = has_banner;
     if is_main && !has_own_keyboard {
-        research_alert::show(ctx, app);
-        research_plan::show(ctx, app);
+        has_notice |= research_alert::show(ctx, app);
+        has_notice |= research_plan::show(ctx, app);
     }
     // This one is about one session, so it is in the window of that.
     if !has_own_keyboard {
         research_review::show(ctx, app);
+    }
+    // Last, as it waits for all of them.
+    if is_main {
+        job_notice::show(ctx, app, has_notice);
     }
     match dialog {
         Some(ActiveDialog::ConfigSavePicker) => pickers::show_config_saves(ctx, app),

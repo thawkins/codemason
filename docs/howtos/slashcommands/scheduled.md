@@ -1,13 +1,13 @@
 # /scheduled
 
-> Jobs that run an agent on a schedule: list, add, pause, run and look back at them
+> Jobs that run an agent or a workflow on a schedule: list, add, pause, run and look back at them
 
 ## Overview
 
-A **scheduled job** runs an agent on its own: at a time, again and again, or when
-another program sends a webhook. Each time it runs is a **run**, and every run is kept
-in a history. Jobs run while the app or `cdmn serve` is open. `cdmn serve` needs no
-window.
+A **scheduled job** runs an agent or a [workflow](../WORKFLOWS.md) on its own: at a time,
+again and again, or when another program sends a webhook. Each time it runs is a **run**,
+and every run is kept in a history. Jobs run while the app or `cdmn serve` is open.
+`cdmn serve` needs no window.
 
 There are two places to define a job. `/scheduled`, the **Scheduled** dialog and
 `cdmn scheduled` show the jobs of both.
@@ -17,7 +17,7 @@ There are two places to define a job. `/scheduled`, the **Scheduled** dialog and
 | Made with | `/scheduled add`, the dialog, the `scheduled_add` tool, `/research schedule` | The `scheduled` block of your user config |
 | Starts | On a schedule, or by hand | On a schedule, for a webhook, or by hand |
 | Works in | The project it was added in | Its `directory`, or see [Folder](#folder) |
-| Session | One, kept for all its runs | A new one for each run |
+| Session | One, kept for all its runs; for a workflow a new one for each run | A new one for each run |
 | Can notify Slack, GitHub and others | No | Yes |
 | Changed with | `/scheduled`, the dialog, the `scheduled_*` tools | The config file only |
 
@@ -26,6 +26,7 @@ There are two places to define a job. `/scheduled`, the **Scheduled** dialog and
 ```
 /scheduled [list]
 /scheduled add [--keep-session] <name> <agent> <schedule> "<prompt>"
+/scheduled add --workflow <workflow> <name> <schedule> [input=value ...]
 /scheduled remove <id>
 /scheduled enable <id>
 /scheduled disable <id>
@@ -41,10 +42,11 @@ There are two places to define a job. `/scheduled`, the **Scheduled** dialog and
 |------|-------------|
 | `list` | Show all jobs, of all projects. `/scheduled` alone does the same |
 | `add [--keep-session] <name> <agent> <schedule> "<prompt>"` | Create a job in the open project. The prompt must be in double quotes |
+| `add --workflow <workflow> <name> <schedule> [input=value ...]` | Create a job that runs a workflow. See [Jobs that run a workflow](#jobs-that-run-a-workflow) |
 | `remove <id>` | Delete a job of the app. Its runs stay in the history, and a run that is going ends normally |
 | `enable <id>` | Resume a paused job of the app at its next time |
 | `disable <id>` | Pause a job of the app |
-| `detail <id>` | Show everything about a job, with the whole prompt |
+| `detail <id>` | Show everything about a job, with the whole prompt, or the workflow and its inputs |
 | `run <id>` | Start a job now. Its schedule stays as it is |
 | `log [id]` | Show the 100 newest runs, of all jobs or of one, also of a deleted one |
 | `help` | Show the commands and the schedule forms |
@@ -79,7 +81,7 @@ A duration is `<int><unit>`, with the unit `m` (minutes), `h` (hours), `d` (days
   each job still works in its own folder.
 - A job added in a session with a worktree of its own is tied to that folder: once
   the worktree is deleted, its runs end as `error`.
-- Its runs share one session, listed in the Sessions pane with a clock. The session
+- The runs of a job that runs an agent share one session, listed in the Sessions pane with a clock. The session
   restarts empty before each run, unless you add the job with `--keep-session`.
 - A run uses the backend of the project. `/backend` is refused in the job's session;
   change the backend with `/project backend`.
@@ -91,6 +93,25 @@ A duration is `<int><unit>`, with the unit `m` (minutes), `h` (hours), `d` (days
   runs stay in `/scheduled log`.
 - `cdmn session export-archive` includes the jobs of a session, unless you give
   `--no-scheduled`. `cdmn session import` leaves them out.
+
+## Jobs that run a workflow
+
+[WORKFLOWS.md](../WORKFLOWS.md#run-a-workflow-on-a-schedule-or-for-a-webhook) has an example
+for a schedule and one for a webhook, and says what you agree to when you make such a job.
+
+- **With the command:** `--workflow` comes first. Everything after `input=` belongs to that
+  input, up to the next one, so a value needs no quotes. `--keep-session` is refused.
+- **In the config:** `workflow` with a `name` and `inputs`, in place of `agent`, `prompt` and
+  `backend`. A job that sets it together with one of them never runs, and the list says so.
+- **The workflow** is looked up in the job's folder, then in your own, at the start of each
+  run. If it is missing or has errors, the run ends as `error` and the job stays.
+- **A run is unfinished while an approval waits.** Until it ends, the job does not start again:
+  a scheduled run is skipped, a start by hand is refused, and a webhook gets `409` and is
+  recorded as skipped.
+- **Only you can make or enable one.** The tools for agents cannot.
+- **Restart every open codemason after the update that brought these jobs.** An older one ends
+  a waiting run as `error`, though the approval itself stays. It ends a workflow job of the app
+  as `error` too, and runs one of the config as your default agent with an empty prompt.
 
 ## Jobs of the config
 
@@ -177,6 +198,18 @@ target names the environment variable its credential is read from (`token_env`);
 value is never stored in the config. A target with no `url` is inert. A notification
 that fails does not change the outcome of the run.
 
+For a job that runs a workflow, the targets are also told when an approval waits: the job, the
+workflow, the step and the command that answers, but not the text of the approval. In the JSON
+of the `webhook` kind, `outcome` is then `waiting for approval`. Each message is sent once. It
+is lost if:
+
+- the program stops before it has sent it, or the target refuses it;
+- the app or server that started the run has the job without its `dispatch` targets. It closes
+  the run at once, and nobody is told;
+- no app or server that runs has the job with targets, for example because you have removed it
+  from the config. Its run is then closed 5 minutes after it ended;
+- you resumed the run after it ended as `error`. The notice in the app still comes.
+
 ### Backend
 
 `backend` says where the commands of the job's agent run. It is one of:
@@ -225,7 +258,8 @@ Good to know:
 - **While the previous run is still going** a scheduled run is skipped and noted
   in the history. A one-time job is not lost: it starts when the other run has
   ended. A second start by hand is refused. A webhook always starts a run, so that
-  its request is not lost, and such a run does not hold others back.
+  its request is not lost, and such a run does not hold others back. For a job that runs
+  a workflow this is [different](#jobs-that-run-a-workflow).
 - **A run that was interrupted and waits to be resumed** holds back the next run of an
   app job in the same way.
 - **Runs of a config job in different folders** do not hold each other back.
@@ -272,11 +306,13 @@ started it (`schedule`, `manual` or `webhook`), the outcome, the backend and the
 | Outcome | Meaning |
 |---|---|
 | `running` | The run is still going |
+| `waiting for approval` | The workflow of the run waits for your answer |
+| `interrupted` | The workflow of the run was interrupted. The run ends as `error` at the next check |
 | `suspended` | The run was interrupted and waits to be resumed |
-| `success` | The agent gave its full reply |
+| `success` | The agent gave its full reply, or the workflow completed |
 | `error` | The agent failed, its reply was cut off, it reached its step limit or the time limit, or it could not start |
 | `cancelled` | The agent was stopped |
-| `skipped` | The run did not start, because the previous one was still going |
+| `skipped` | The run did not start, because the previous one was still going or waits for an approval |
 
 The reason is that of an `error` or a `skipped` run, or the result of a research
 update. The reply is elsewhere:
@@ -285,13 +321,18 @@ update. The reply is elsewhere:
 - of a config job, in `<run id>.md` in `output_dir`, by default `log/scheduled/` in the
   job's folder. The sessions of these runs are not listed in the Sessions pane.
 
+A job that runs a workflow has no reply. Its result is the run: open it with **Show run** in the
+history of the dialog.
+
 The reason `interrupted: the process running it stopped` means that the app, server
 or shell command was closed or crashed during the run. It is noted about a minute
 later by the next app or server that is open. The run is not repeated, because its
-agent may already have changed something.
+agent may already have changed something. For a workflow the reason has the command that
+continues the run, `cdmn workflow resume <run>`.
 
-A job's newest 500 runs are kept (`run_history_cap`). A run may take as long as any
-background agent: `experimental.background_agent_timeout`, one hour by default.
+A job's newest 500 runs are kept (`run_history_cap`). One whose workflow was interrupted is
+kept longer, until you resume it to its end or cancel it. The run of an agent may take as
+long as any background agent: `experimental.background_agent_timeout`, one hour by default.
 
 ## Output
 
@@ -299,12 +340,12 @@ background agent: `experimental.background_agent_timeout`, one hour by default.
 
 | Column | Shows |
 |---|---|
-| Id, Source, Agent | The job, `app` or `config`, and its agent |
+| Id, Source, Agent | The job, `app` or `config`, and its agent or workflow |
 | Starts | The schedule, a config job's clock time as you typed it, or `Runs on webhook /scheduled/<id>/webhook` |
 | State | `on`, `paused` (app) or `Off in config` (config) |
 | Next due | The next time and the wait |
 | Folder | Where a scheduled run works |
-| Notes | A backend other than `local`, the kinds of its notifications, `running`, and warnings |
+| Notes | A backend other than `local`, the kinds of its notifications, `running` or `waiting for approval`, and warnings |
 
 Next due is `-` for a webhook job, a job that is off, a one-time job that has run, a
 job that repeats the id of an earlier one, and a schedule that cannot be read. For a
@@ -322,8 +363,12 @@ typed it.
 
 - **Run now** and **History** work for every job. **Run now** asks first.
 - **Pause**, **Resume**, **Delete** and **Restart the session before each run** are for
-  jobs of the app. The card of a config job names the file to edit instead.
-- **New job** makes a job of the open project.
+  jobs of the app, the last one only if the job runs an agent. The card of a config job names the file to edit instead.
+- **New job** makes a job of the open project. With **A workflow** at **Runs** it shows the
+  inputs, the steps and their commands, and what you agree to. It does not show the prompts of
+  the agents, and does not notice when one changes while the form is open. If anything else in
+  the workflow changes, the form shows it and you create the job again.
+- **Show run** in the **History** opens the run of a workflow.
 
 ## In a shell
 
@@ -336,13 +381,15 @@ cdmn scheduled help
 
 `cdmn scheduled run <id>` runs a job of either source, waits for it and prints the
 reply. An app job runs in its project, a config job in its `directory` or else the
-current folder. It needs no open app or server. Add and change jobs in the app.
+current folder. It needs no open app or server. A paused app job is started too. Add and
+change jobs in the app.
 
 | Exit code | Meaning |
 |---|---|
 | `0` | The run succeeded |
 | `1` | The run failed, was cancelled or could not start, for example because the job is off in the config; the reason is on stderr |
 | `2` | Wrong usage, no job with this id, or an id that two jobs share |
+| `3` | Its workflow waits for your approval. The output has the folder and the command that answers |
 
 ## Over HTTP
 
@@ -350,10 +397,10 @@ The routes know the jobs of the config only. Times are in UTC.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| `GET` | `/scheduled` | bearer | List the jobs and their next times |
-| `GET` | `/scheduled/runs/<id>` | bearer | List the job's 100 newest runs |
-| `POST` | `/scheduled/<id>/run` | bearer | Start a run. `409` while a scheduled or manual run of the job is going in that folder, `404` for an unknown job or one that is off, `503` when the whole block is off |
-| `POST` | `/scheduled/<id>/webhook` | the job's secret | Start a run with the body as payload. `401` for a wrong secret, an unknown job or one that is off, also when the whole block is off; `403` for a job without a secret |
+| `GET` | `/scheduled` | bearer | List the jobs, their next times and whether they are `running` and `waiting` for an approval |
+| `GET` | `/scheduled/runs/<id>` | bearer | List the job's 100 newest runs. `outcome` is what was stored when a run ended; `standing` is how its workflow stands now, for example after you resumed it |
+| `POST` | `/scheduled/<id>/run` | bearer | Start a run. `409` while a scheduled or manual run of the job is going in that folder or waits for an approval, `404` for an unknown job or one that is off, `503` when the whole block is off |
+| `POST` | `/scheduled/<id>/webhook` | the job's secret | Start a run with the body as payload. `401` for a wrong secret, an unknown job or one that is off, also when the whole block is off; `403` for a job without a secret; `409` while the last run of its workflow is unfinished |
 
 Both `POST` routes answer `200` with `run_id`, `job_id`, `trigger` and `backend` as
 soon as the run has started.
@@ -362,7 +409,8 @@ soon as the run has started.
 
 The tools `scheduled_add`, `scheduled_list`, `scheduled_enable`, `scheduled_disable`
 and `scheduled_remove` see and change jobs of the app only. Their permissions are
-`scheduled:read` and `scheduled:write`, and their answers show times in UTC. See
+`scheduled:read` and `scheduled:write`, and their answers show times in UTC. They cannot make
+or enable a job that runs a workflow. See
 [the tool reference](../tools/scheduling.md).
 
 ## Examples
@@ -380,6 +428,11 @@ Repeats hourly, the first time one hour from now.
 ```
 /scheduled add --keep-session daily-brief general from 9am every 1d "Summarise open tasks."
 Repeats daily from the next 09:00, and each run continues the conversation of the last.
+```
+
+```
+/scheduled add --workflow project-audit weekly-audit every 1w focus=the server
+Runs the workflow `project-audit` weekly, with `the server` as its input `focus`.
 ```
 
 ```

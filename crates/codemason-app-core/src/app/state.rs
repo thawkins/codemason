@@ -1125,7 +1125,7 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     },
     SlashCommandDef {
         trigger: "scheduled",
-        description: "Scheduled jobs: /scheduled [list] | add <name> <agent> <schedule> \"<prompt>\" | remove|enable|disable|detail|run <id> | log [id] | help",
+        description: "Scheduled jobs: /scheduled [list] | add <name> <agent> <schedule> \"<prompt>\" | add --workflow <workflow> <name> <schedule> [input=value ...] | remove|enable|disable|detail|run <id> | log [id] | help",
     },
     SlashCommandDef {
         trigger: "compact",
@@ -4060,6 +4060,9 @@ pub struct App {
     /// The last change alert a scheduled research update raised, until the
     /// user dismisses it or opens its change summary.
     pub research_alert: Option<crate::app::research_schedule::ResearchAlert>,
+    /// The approvals that wait in workflow runs of jobs. Boxed for the same reason
+    /// as `research_ask`.
+    pub(super) job_notices: Box<crate::app::job_notice::JobNotices>,
     /// The Ask thread of the research item open in the viewer. Boxed so the
     /// thread does not grow every `App` future past clippy's large-future
     /// limit.
@@ -4395,6 +4398,8 @@ pub struct App {
     /// The workflow editor, kept current by the housekeeping pass. Boxed for
     /// the same reason.
     pub workflow_editor: Box<super::workflow_editor::WorkflowEditor>,
+    /// The workflows that a new scheduled job could run. Boxed for the same reason.
+    pub(super) workflow_choices: Box<super::scheduled_workflow::WorkflowChoices>,
     /// Which of the two the Workflow tab shows.
     pub workflow_side: crate::workflow_pane::WorkflowSide,
     /// The workflows that are not in the three fields above, and which one is.

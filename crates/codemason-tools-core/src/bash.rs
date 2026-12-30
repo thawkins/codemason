@@ -15,6 +15,7 @@
 //! `cd subdir` and `export FOO=bar` survive between tool calls.
 
 use anyhow::{Context, Result, bail};
+use codemason_config::bash_lists::BashLists;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -1172,6 +1173,36 @@ pub fn build_powershell_wrapper(state_file: &str, script_file: &str) -> String {
     )
 }
 
+tokio::task_local! {
+    /// The lists that [`with_bash_lists`] puts in place of those of the process.
+    static OWN_BASH_LISTS: Arc<BashLists>;
+}
+
+/// Run `fut` with `lists` in place of the bash allowlist and denylist of the
+/// process, for a session that has rules of its own. `None` changes nothing.
+///
+/// The scope covers `fut` itself, not tasks it spawns with `tokio::spawn`.
+pub async fn with_bash_lists<F: Future>(lists: Option<Arc<BashLists>>, fut: F) -> F::Output {
+    match lists {
+        Some(lists) => OWN_BASH_LISTS.scope(lists, fut).await,
+        None => fut.await,
+    }
+}
+
+/// Whether the user allows the banned command `command`.
+fn is_allowlisted(command: &str) -> bool {
+    OWN_BASH_LISTS
+        .try_with(|lists| lists.allows(command))
+        .unwrap_or_else(|_| codemason_config::bash_lists::is_allowlisted(command))
+}
+
+/// The deny pattern of the user that `command` matches, if any.
+fn matches_denylist(command: &str) -> Option<String> {
+    OWN_BASH_LISTS
+        .try_with(|lists| lists.denied_by(command))
+        .unwrap_or_else(|_| codemason_config::bash_lists::matches_denylist(command))
+}
+
 /// Validate a shell command against all seven security layers.
 ///
 /// This is the single canonical implementation of the ordered security checks
@@ -1203,7 +1234,7 @@ pub async fn validate_shell_command(command: &str, working_dir: &std::path::Path
     if contains_banned_command(command) {
         if codemason_config::yolo::is_enabled() {
             tracing::warn!("YOLO mode: allowing banned command tool");
-        } else if codemason_config::bash_lists::is_allowlisted(command) {
+        } else if is_allowlisted(command) {
             // A bypass of the ban list must never be quieter than the YOLO
             // notices on the same code path.
             tracing::warn!("Banned command allowed by user allowlist");
@@ -1247,7 +1278,7 @@ pub async fn validate_shell_command(command: &str, working_dir: &std::path::Path
     }
 
     if !codemason_config::yolo::is_enabled()
-        && let Some(pattern) = codemason_config::bash_lists::matches_denylist(command)
+        && let Some(pattern) = matches_denylist(command)
     {
         bail!(
             "Command rejected: matches user-defined deny pattern '{pattern}'. \

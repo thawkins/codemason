@@ -55,7 +55,7 @@ REST endpoints (all except `/health`, `/openapi.json` and the webhook of a sched
 - **Events** — `GET /events` (SSE).
 - **Memory** (`/memory`) — `GET /search`, `POST /store`, `DELETE /{id}`, `GET /visualisation` (+ `/graph`, `/tags`, `/heatmap`).
 - **Research** (`/research`) — `GET|POST /`, `GET|PUT|DELETE /{name}`, `GET /{name}/events`.
-- **Scheduled jobs** (of the config only) — `GET /scheduled`, `GET /scheduled/runs/{id}`, `POST /scheduled/{id}/run` (`409` while a run of the job is live in the same folder), `POST /scheduled/{id}/webhook` (public, with the secret of the job). Both `POST` routes answer `200` with `run_id`, `job_id`, `trigger` and `backend`.
+- **Scheduled jobs** (of the config only) — `GET /scheduled`, `GET /scheduled/runs/{id}`, `POST /scheduled/{id}/run` (`409` while a run of the job is live in the same folder or waits for an approval), `POST /scheduled/{id}/webhook` (public, with the secret of the job). Both `POST` routes answer `200` with `run_id`, `job_id`, `trigger` and `backend`.
 - **OpenAI-compatible** — `GET /v1/models`, `POST /v1/chat/completions`.
 - **Orchestrator** — `POST /orchestrator/start`, `GET /orchestrator/jobs/{id}`.
 - **Meta** — `GET /health`, `GET /openapi.json`.

@@ -6,12 +6,14 @@
 //! - **Webhook** (FR-013): `POST /scheduled/{id}/webhook` accepts a JSON (or
 //!   plain text) payload from an external system, starts a run of the named job
 //!   with the payload supplied as prompt context, and returns `200 OK` with the
-//!   new run id. The route is **public** (like `/health`) because an external
-//!   system such as a GitHub webhook has no bearer token; the run itself
-//!   executes through the same permission-checked agent loop as any other turn,
-//!   in the job's configured backend (FR-033).
-//! - **Jobs and runs** (FR-018): `GET /scheduled` lists the jobs and their
-//!   next-due times; `GET /scheduled/runs/{id}` lists a job's runs;
+//!   new run id, or `409` while the last run of a workflow is unfinished. The
+//!   route is **public** (like `/health`) because an external system such as a
+//!   GitHub webhook has no bearer token. An agent runs through the same
+//!   permission-checked loop as in any other turn, in the backend that the job
+//!   names (FR-033); a workflow runs in the backend of the job's folder.
+//! - **Jobs and runs** (FR-018): `GET /scheduled` lists the jobs, their
+//!   next-due times and whether they run or wait for an approval;
+//!   `GET /scheduled/runs/{id}` lists a job's runs and how each stands now;
 //!   `POST /scheduled/{id}/run` starts a manual run. These are authenticated
 //!   like the rest of the REST API.
 //!
@@ -87,13 +89,11 @@ pub fn descriptor_for(
     backend_descriptor(config, label)
 }
 
-/// Render a webhook payload as prompt context: the raw JSON (or text) body.
+/// Render a webhook payload as prompt context: the raw JSON (or text) body,
+/// which may be empty.
 fn payload_text(body: &Bytes) -> String {
     let text = String::from_utf8_lossy(body);
     let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return "(empty payload)".to_string();
-    }
     // Re-serialise valid JSON compactly so the model sees a stable shape; a
     // non-JSON body is passed through verbatim.
     match serde_json::from_str::<Value>(trimmed) {
@@ -135,7 +135,11 @@ async fn webhook_ingest(
     if let Some(refusal) = webhook_secret_refusal(&id, secret_env.as_deref(), &headers, &body) {
         return refusal;
     }
-    let payload = payload_text(&body);
+    let mut payload = payload_text(&body);
+    // An agent is told; in the inputs of a workflow nothing is put.
+    if payload.is_empty() && definition.workflow.is_none() {
+        payload = "(empty payload)".to_string();
+    }
     let folder = working_dir(&state);
     match engine.run_webhook(&id, &folder, &payload).await {
         Ok(run) => accepted_run(&run),
@@ -230,6 +234,7 @@ fn refused_start(error: StartError) -> Response {
             StatusCode::CONFLICT,
             format!("job `{id}` is already running"),
         ),
+        e @ StartError::WaitsForApproval(_) => (StatusCode::CONFLICT, e.to_string()),
         StartError::Refused(reason) => (StatusCode::CONFLICT, reason),
         StartError::Name(e) => (StatusCode::NOT_FOUND, e.to_string()),
         StartError::Storage(e) => {
@@ -272,10 +277,11 @@ async fn list_jobs(State(state): State<AppState>) -> Response {
                 "name": def.display_name(),
                 "trigger": def.trigger.label(),
                 "schedule": def.trigger.schedule(),
-                "backend": def.backend_label(),
+                "backend": job.backend,
                 "enabled": def.enabled,
                 "next_due": job.upcoming().map(|due| due.to_rfc3339()),
                 "running": job.running,
+                "waiting": job.waiting,
             })
         })
         .collect();

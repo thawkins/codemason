@@ -18,7 +18,7 @@ use std::time::Instant;
 use codemason_agent::workflow::{
     Decided, DisplayStatus, PromptMode, RunHandle, RunHead, WorkflowError, WorkflowService,
 };
-use codemason_storage::CancelOutcome;
+use codemason_storage::{CancelOutcome, WorkflowRunRow};
 
 use super::App;
 use super::command_place::MainOutcome;
@@ -162,12 +162,12 @@ impl App {
         // A live runner keeps the run, and the session that shows it.
         let continues =
             action != WorkflowPaneAction::Cancel && view.report.status != DisplayStatus::Running;
-        let run_folder = run.working_dir.clone();
+        let run = run.clone();
         let viewer = self.workflow_action_viewer();
         // The service has the folder of now, not the one that the workflow had
         // when the view was read: that of the main tab follows the selection.
         let service = self.workflow_service();
-        let task = runtime.spawn(act(service, run_id.clone(), run_folder, action));
+        let task = runtime.spawn(act(service, run, action));
         self.workflow_pane.action_error = None;
         self.workflow_pane.action = Some(RunningAction {
             run_id,
@@ -261,21 +261,20 @@ impl App {
     }
 }
 
-/// Do `action` on the run `id`, which works in `run_folder`.
+/// Do `action` on `run`, as it was shown.
 ///
 /// # Returns
 ///
 /// A line about what was done, and what the app has to do about it.
 async fn act(
     service: WorkflowService,
-    id: String,
-    run_folder: String,
+    run: WorkflowRunRow,
     action: WorkflowPaneAction,
 ) -> Result<(String, ActionResult), WorkflowError> {
     let service = Arc::new(service);
-    let folder = run_folder.clone();
+    let (id, run_folder) = (run.id.clone(), run.working_dir.clone());
     // `cancel` has no such check of its own.
-    if !blocking(&service, move |service| service.owns_folder(&folder)).await? {
+    if !blocking(&service, move |service| service.may_continue(&run)).await? {
         return Err(WorkflowError::Refused(format!(
             "This run belongs to {run_folder}. Here it can only be viewed."
         )));
@@ -430,7 +429,7 @@ async fn read_run(
         }
     };
     let view = blocking(service, move |service| {
-        let own_folder = service.owns_folder(&report.run.working_dir);
+        let own_folder = service.may_continue(&report.run);
         RunView::new(report, own_folder)
     });
     Ok(Some(view.await?))

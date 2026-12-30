@@ -5,16 +5,29 @@
 #[path = "support/mod.rs"]
 mod support;
 
+use std::path::Path;
+use std::time::{Duration, Instant};
+
 use chrono::{TimeDelta, Utc};
 use codemason_agent::storage::RunOwner;
 use codemason_app_core::app::App;
-use codemason_gui::dialogs::scheduled::{HISTORY, NEW_JOB, RUN_NOW, open, show};
+use codemason_app_core::log_channel::tui_log_channel;
+use codemason_app_core::theme_tokens::ThemeSelection;
+use codemason_gui::dialogs::scheduled::{
+    CREATE, HISTORY, INTERVAL_LABEL, NAME_LABEL, NEW_JOB, RUN_NOW, open, show,
+};
+use codemason_gui::dialogs::scheduled_workflow::{
+    A_WORKFLOW, READ_AGAIN, WILL_RUN, WORKFLOW_LABEL,
+};
+use codemason_gui::{SharedShell, Shell};
 use codemason_types::{AppJob, JobSource, RunOutcome, RunTrigger, ScheduledRun};
 use egui::Vec2;
+use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
 use crate::screenshots::{SMALLEST, Theme, picture};
+use crate::test_scheduled_workflow_gui::{review, store_history};
 
 /// A large window, in points.
 const LARGE: Vec2 = Vec2::new(1280.0, 800.0);
@@ -205,4 +218,158 @@ fn test_picture_scheduled_history() {
 fn test_picture_scheduled_questions() {
     pictures("run-now", true, |harness| press(harness, RUN_NOW, 3));
     pictures("new", true, |harness| press(harness, NEW_JOB, 0));
+}
+
+/// Draws the window over a project with two workflows, one of them with errors, and a
+/// job that waits, with the dialog open, after `steps`, which get the folder of the
+/// workflows.
+fn workflow_pictures(
+    name: &str,
+    sizes: &[(Vec2, &str)],
+    steps: impl Fn(&mut Harness<'static>, &Path),
+) {
+    let _config = support::scratch_global_config("{}");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let _enter = runtime.enter();
+    for (size, suffix) in sizes {
+        for theme in Theme::ALL {
+            let scratch = support::Scratch::new();
+            let folder = scratch.dir().join(".codemason/workflows");
+            std::fs::create_dir_all(&folder).expect("folder");
+            let mut nightly = review("nightly");
+            nightly["steps"]["test"]["run"] = serde_json::json!(
+                "cargo nextest run --workspace --no-fail-fast --profile ci && \
+                 ./scripts/collect-reports.sh --into target/reports --keep 30\u{202e}"
+            );
+            let mut broken = review("weekly");
+            broken["roles"]["builder"]["agent"] = serde_json::json!("reviewer-we-do-not-have");
+            for workflow in [nightly, broken] {
+                let file = format!("{}.json", workflow["name"].as_str().expect("a name"));
+                std::fs::write(folder.join(file), workflow.to_string()).expect("write");
+            }
+            let mut app = support::make_app();
+            app.cwd_path = scratch.dir().to_path_buf();
+            app.cwd = "~/parcels".to_string();
+            let style = match theme {
+                Theme::Light => "document-light",
+                Theme::Dark => "document-dark",
+            };
+            app.theme = ThemeSelection::Named(style.to_string());
+            store_history(&app);
+            let (_agent, events) = tokio::sync::mpsc::unbounded_channel();
+            let (_logs_tx, logs) = tui_log_channel(64);
+            let shell = Shell::new(app)
+                .with_layout_file(scratch.dir().join("gui-layout.json"))
+                .with_sources(events, logs, runtime.handle().clone());
+            let shell = SharedShell::new(shell);
+            let mut opened = false;
+            let draw = move |ui: &mut egui::Ui, _: &_| {
+                if !opened {
+                    open(ui.ctx(), shell.shell().borrow().app());
+                    opened = true;
+                }
+                shell.update(ui);
+            };
+            let name = format!("scheduled-{name}{suffix}");
+            picture(8, &name, *size, theme, draw, |h| {
+                h.run_steps(4);
+                steps(h, &folder);
+            });
+        }
+    }
+}
+
+/// Opens the form for a job of the workflow that the list calls `option`.
+fn choose_workflow(harness: &mut Harness<'static>, option: &str) {
+    press(harness, NEW_JOB, 0);
+    harness.event(egui::Event::Text("nightly-check".to_string()));
+    harness.run_steps(2);
+    press(harness, A_WORKFLOW, 0);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let field = |harness: &Harness<'static>| {
+        let field = harness.query_by_role_and_label(Role::ComboBox, WORKFLOW_LABEL);
+        field.map(|field| field.click_accesskit()).is_some()
+    };
+    while !field(harness) {
+        assert!(Instant::now() < deadline, "never read");
+        std::thread::sleep(Duration::from_millis(5));
+        harness.step();
+    }
+    harness.run_steps(4);
+    harness
+        .get_by_role_and_label(Role::MenuItem, option)
+        .click_accesskit();
+    harness.run_steps(4);
+}
+
+#[test]
+fn test_picture_scheduled_workflow_form() {
+    let sizes = [
+        (LARGE, ""),
+        (SMALLEST, "-small"),
+        (Vec2::new(900.0, 300.0), "-low"),
+        (Vec2::new(500.0, 700.0), "-narrow"),
+    ];
+    workflow_pictures("workflow-form", &sizes, |harness, _| {
+        choose_workflow(harness, "nightly");
+        harness
+            .get_by_role_and_label(Role::TextInput, NAME_LABEL)
+            .scroll_to_me();
+        harness.run_steps(20);
+    });
+    workflow_pictures("workflow-form-steps", &sizes, |harness, _| {
+        choose_workflow(harness, "nightly");
+        harness.get_by_label(WILL_RUN).scroll_to_me();
+        harness.run_steps(20);
+    });
+    workflow_pictures("workflow-form-errors", &sizes[..2], |harness, _| {
+        choose_workflow(harness, "weekly (has errors)");
+        harness.get_by_label(READ_AGAIN).scroll_to_me();
+        harness.run_steps(20);
+    });
+}
+
+/// The workflow file changed after the form showed it, and `Create job` was pressed.
+#[test]
+fn test_picture_scheduled_workflow_changed() {
+    let sizes = [
+        (LARGE, ""),
+        (SMALLEST, "-small"),
+        (Vec2::new(900.0, 300.0), "-low"),
+        (Vec2::new(500.0, 700.0), "-narrow"),
+    ];
+    workflow_pictures("workflow-changed", &sizes, |harness, folder| {
+        choose_workflow(harness, "nightly");
+        for (label, text) in [("goal *", "Update it"), (INTERVAL_LABEL, "30")] {
+            harness
+                .get_by_role_and_label(Role::TextInput, label)
+                .focus();
+            harness.run_steps(2);
+            harness.event(egui::Event::Text(text.to_string()));
+            harness.run_steps(2);
+        }
+        let mut nightly = review("nightly");
+        nightly["steps"]["test"]["run"] = serde_json::json!("rm -r build");
+        std::fs::write(folder.join("nightly.json"), nightly.to_string()).expect("write");
+        press(harness, CREATE, 0);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while harness
+            .query_by_label_contains("`nightly` has changed")
+            .is_none()
+        {
+            assert!(Instant::now() < deadline, "never told");
+            std::thread::sleep(Duration::from_millis(5));
+            harness.step();
+        }
+        harness.run_steps(20);
+    });
+}
+
+#[test]
+fn test_picture_scheduled_workflow_history() {
+    let sizes = [(LARGE, ""), (SMALLEST, "-small")];
+    workflow_pictures("workflow-card", &sizes, |_, _| {});
+    workflow_pictures("workflow-history", &sizes, |harness, _| {
+        press(harness, HISTORY, 0);
+    });
 }

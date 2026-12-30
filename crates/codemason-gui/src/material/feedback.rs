@@ -18,7 +18,8 @@
 //!   [`card_surface`] draws that same card for a caller that has rows of its
 //!   own to put under the facts.
 //! - [`snackbar`] shows a message with an optional action at the bottom
-//!   centre of the window.
+//!   centre of the window; [`snackbar_with_actions`] is the one for a long message
+//!   with several.
 //! - [`error_banner`] states an error in full, wrapped, on an
 //!   `error_container` surface, with room for the actions that answer it.
 //! - [`notice`] says in which mode a pane is, on an `inverse_surface`.
@@ -35,6 +36,7 @@ use egui::{
     Response, Role, Sense, Stroke, Vec2, WidgetInfo, text::LayoutJob,
 };
 
+use super::button::ButtonKind;
 use super::strip::{Weight, line};
 use super::{
     HOVER_OPACITY, content_colour, elevation_shadow, label_font, label_large, paint_focus_ring,
@@ -111,7 +113,16 @@ pub const SWATCH_SIZE: f32 = 10.0;
 pub(crate) const SWATCH_RADIUS: u8 = 2;
 
 /// Distance of the snackbar from the bottom of the window, in points.
-const SNACKBAR_MARGIN: f32 = 16.0;
+pub(crate) const SNACKBAR_MARGIN: f32 = 16.0;
+
+/// The room around what is on a snackbar.
+const SNACKBAR_PADDING: Margin = Margin::symmetric(16, 14);
+
+/// Width of a snackbar whose message is wrapped, in points, where the window has it.
+const SNACKBAR_MAX_WIDTH: f32 = 560.0;
+
+/// How many lines of a wrapped message are drawn.
+const SNACKBAR_MAX_ROWS: usize = 4;
 
 /// Draw a slider.
 ///
@@ -1148,34 +1159,107 @@ pub fn snackbar(
     action: Option<&str>,
 ) -> bool {
     let m3 = &palette.m3;
-    let anchor = ctx.content_rect().center_bottom() - Vec2::new(0.0, SNACKBAR_MARGIN);
+    let bottom = ctx.content_rect().bottom() - SNACKBAR_MARGIN;
+    snackbar_surface(ctx, palette, id, label, bottom, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(text)
+                    .size(text_size::BODY)
+                    .color(rgb(m3.inverse_on_surface)),
+            );
+            action.is_some_and(|action| {
+                ui.add_space(24.0);
+                let label = egui::RichText::new(action)
+                    .font(label_large(ui.ctx()))
+                    .color(rgb(m3.inverse_primary));
+                ui.add(egui::Button::new(label).frame(false)).clicked()
+            })
+        })
+        .inner
+    })
+}
+
+/// Show a snackbar with a longer message and several actions, which are in a row of
+/// their own below it. The message is wrapped, and what is too long even so is cut off
+/// on screen but not in its accessible name.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `palette` - the colours.
+/// * `id` - a stable id for this snackbar. With another one its buttons are new too.
+/// * `label` - the snackbar's accessible name, as for [`snackbar`].
+/// * `text` - the message.
+/// * `bottom` - where its lower edge is, for one that must not cover what is there.
+/// * `actions` - the label of each action, in the order of the Tab key, and whether
+///   they can be pressed.
+///
+/// # Returns
+///
+/// The button of each action.
+pub fn snackbar_with_actions(
+    ctx: &egui::Context,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &str,
+    bottom: f32,
+    (actions, is_enabled): (&[&str], bool),
+) -> Vec<Response> {
+    let window = ctx.content_rect().shrink(SNACKBAR_MARGIN);
+    let width = window.width().min(SNACKBAR_MAX_WIDTH) - SNACKBAR_PADDING.sum().x;
+    // The buttons are on the inverse surface.
+    let mut inverse = *palette;
+    inverse.m3.primary = palette.m3.inverse_primary;
+    inverse.m3.secondary = palette.m3.inverse_primary;
+    inverse.m3.on_surface = palette.m3.inverse_on_surface;
+    snackbar_surface(ctx, palette, id, label, bottom, |ui| {
+        ui.set_width(width);
+        let colour = rgb(palette.m3.inverse_on_surface);
+        let font = FontId::proportional(text_size::BODY);
+        let mut job = LayoutJob::simple(text.to_string(), font, colour, width);
+        job.wrap.max_rows = SNACKBAR_MAX_ROWS;
+        ui.add(egui::Label::new(job).wrap());
+        ui.horizontal(|ui| {
+            let gaps = ui.spacing().item_spacing.x * actions.len() as f32;
+            let row: f32 = actions.iter().map(|it| super::button::width(ui, it)).sum();
+            // At the end of the row, and still drawn from the first to the last.
+            ui.add_space((width - row - gaps).max(0.0));
+            if !is_enabled {
+                ui.disable();
+            }
+            let draw = |action: &&str| {
+                let button = super::button::button(ui, &inverse, ButtonKind::Text, None, action);
+                crate::panels::keyboard_owner::register(ui.ctx(), button.id);
+                button
+            };
+            actions.iter().map(draw).collect()
+        })
+        .inner
+    })
+}
+
+/// Draw `contents` on the surface of a snackbar called `label`, in the middle of the
+/// window with its lower edge at `bottom`.
+fn snackbar_surface<R>(
+    ctx: &egui::Context,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    bottom: f32,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     Area::new(id)
         .order(Order::Foreground)
-        .fixed_pos(anchor)
+        .fixed_pos(Pos2::new(ctx.content_rect().center().x, bottom))
         .pivot(Align2::CENTER_BOTTOM)
         .show(ctx, |ui| {
             let shown = Frame::new()
-                .fill(rgb(m3.inverse_surface))
+                .fill(rgb(palette.m3.inverse_surface))
                 .corner_radius(CornerRadius::same(radius::XS))
-                .inner_margin(Margin::symmetric(16, 14))
+                .inner_margin(SNACKBAR_PADDING)
                 .shadow(super::elevation_shadow(3, palette))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(text)
-                                .size(text_size::BODY)
-                                .color(rgb(m3.inverse_on_surface)),
-                        );
-                        action.is_some_and(|action| {
-                            ui.add_space(24.0);
-                            let label = egui::RichText::new(action)
-                                .font(label_large(ui.ctx()))
-                                .color(rgb(m3.inverse_primary));
-                            ui.add(egui::Button::new(label).frame(false)).clicked()
-                        })
-                    })
-                    .inner
-                });
+                .show(ui, contents);
             shown
                 .response
                 .widget_info(|| WidgetInfo::labeled(Role::Status, true, label));

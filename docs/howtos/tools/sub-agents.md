@@ -34,9 +34,10 @@ below:
 A sub-agent receives the completion protocol instead: it cannot spawn, so the
 block is scoped to primary agents.
 
-Available agents: `explore` (fast, read-only codebase understanding),
-`build` (compile/test/fix), `plan` (implementation plans, read-only),
-`general` (full-capability fallback).
+Available agents: `explore` (fast codebase understanding), `build`
+(compile/test/fix), `plan` (implementation plans), `general` (full-capability
+fallback). `explore` and `plan` are meant for reading, but
+[nothing enforces it](../custom-agents.md#permission-rules).
 
 ### Strict parameters
 
@@ -93,8 +94,9 @@ regardless of the global `/yolo` flag (SPEC 4.7.1; see
 - A tool is write-capable unless its `permission_category()` is read-only
   (`file:read`, `codeindex`, `web`, `network`, `model`, ...). An uncategorised
   tool counts as write-capable.
-- A read-only run - `explore`, a plan reviewer, a loop restricted to reads -
+- A run that is offered only read tools, such as a loop restricted to reads,
   gets no automatic scope at all and keeps the ordinary prompt policy.
+  `explore` is offered all tools; only its instructions tell it to change nothing.
 - Only the *prompt* is skipped. The loop tool-set restriction, the path guards,
   the bash `is_safe_command` stage, the tool-repeat guard, every pre-tool hook
   and an explicit policy `Deny` still apply, and a forced destructive-action

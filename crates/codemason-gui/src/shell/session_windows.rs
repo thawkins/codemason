@@ -424,6 +424,7 @@ pub(super) fn main_messages_ui(
 /// Draw the Prompt pane of the main window: the prompt of the selected session with
 /// its queue, or nothing while that has a window of its own.
 pub(super) fn main_prompt_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
+    crate::dialogs::job_notice::keep_clear_of(ui.ctx(), ui.max_rect());
     if is_in_own_window(ui.ctx(), app) {
         // They are drawn with the queue, and would take all keys unseen.
         app.queue_menu_open = false;

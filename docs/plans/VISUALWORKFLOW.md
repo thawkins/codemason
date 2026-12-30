@@ -5,11 +5,12 @@ Status: direction agreed 2026-12-21 (section 7). Phase 1 (file format, runner,
 and documented in SPEC.md section 19H; a run with a real model completed on
 2026-12-22. Phase 2 (live view) was merged on 2026-12-23 (pull request 319) and is
 documented in SPEC.md section 19H.7. Phase 3: the editor was merged (pull request 335)
-and the dry run was merged (thawkins/codemason#389). Drafting by an agent is built, not
-merged. All three are documented in SPEC.md section 19H.8. The dry run was
+and the dry run was merged (thawkins/codemason#389), and so was drafting by an agent
+(2026-12-29). All three are documented in SPEC.md section 19H.8. The dry run was
 tried in a real window on 2026-12-28; a noted look at the rest of phases 2 and 3 there
-is still to be done. Phases 4 and 5 are planned in
-section 6.
+is still to be done. Phase 4a (triggers) is built on branch `claude/workflow-triggers`, not
+merged, and documented in SPEC.md sections 16A and 19F.7. The rest of phase 4 and phase 5
+are planned in section 6.
 Reviewed: [DeskDive](https://github.com/lymvista/DeskDive) v0.4.1 on 2026-12-21
 (README, architecture and CLI docs, `SKILL.md`, and parts of `src/control`,
 `src/daemon`, `src/models` and `src/mcp.rs`). It was read, not installed or run.
@@ -269,13 +270,23 @@ and treat its published performance figures as unverified.
 | 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built and merged 2026-12-22 |
 | 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Built and merged 2026-12-23; look in a real window still to be done |
 | 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Merged: editor, dry run, and drafting by an agent (2026-12-29) |
-| 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Not started |
-| 5. Desktop | MCP image support, DeskDive step | A workflow checks a real application window and stops cleanly | Not started |
+| 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Triggers (4a) built 2026-12-30, not merged; the rest not started |
+| 5. Desktop | Images in tool results, a tool to look at windows with the `DESK` switch, DeskDive step | A workflow checks a real application window and stops cleanly | Not started |
+| 6. Richer steps | The major functions of Copilot Studio flows that CodeMason lacks (6.7) | Each function is usable in the editor, in a run and in a job, by mouse and by keyboard | Not started |
 
 Phase 1 comes before the canvas because the canvas is only as useful as what it
 can run. Phase 2 comes before editing because it tests the drawing approach
 cheaply. Phase 4 needs only phase 1, so it can move ahead of phase 3 if triggers
 matter more than editing. Phase 5 needs only phase 1 and its own first step.
+
+**Order after triggers** (decided by the owner on 2026-12-30):
+
+1. The deny-rule fixes, a pull request of its own.
+2. Images in tool results, then the tool to look at windows with the `DESK` switch (6.5,
+   point 1).
+3. Team and For each steps (4b).
+4. Save a swarm as a workflow (4c).
+5. The rest of phase 5: the review of DeskDive and the desktop step. Phase 6 follows.
 
 The sections below set scope and order. Each phase still gets its own approved
 design in `docs/superpowers/specs/` and its own pull request, as phase 1 did.
@@ -356,7 +367,7 @@ events; a run owned by another process; `egui_kittest` tests of the pane by keyb
 
 **Not included:** any change to a workflow file.
 
-### 6.3 Phase 3: editor (editor and dry run merged, drafting built)
+### 6.3 Phase 3: editor (built)
 
 Design: [2026-12-23-workflow-editor-design.md](../superpowers/specs/2026-12-23-workflow-editor-design.md).
 Design of the dry run:
@@ -417,9 +428,13 @@ file, as in phase 1.
 **Goal:** run whole teams and lists of work as steps, and start workflows without a
 person at the keyboard.
 
-This is three separate pieces. Design and ship them one at a time, in this order.
+This is three separate pieces. Design and ship them one at a time. Point 1 of phase 5 comes
+between 4a and 4b (see the order in section 6).
 
-**4a. Triggers**
+**4a. Triggers** (built, not merged; design:
+`docs/superpowers/specs/2026-12-29-workflow-triggers-design.md`). Jobs made in the app can run
+a workflow too. For point 5: a job starts no new run while its last one is unfinished. A
+schedule and a webhook record a skipped run, and the sender of the webhook gets `409`.
 
 1. `ConfigJob` gains an optional `workflow` with `inputs`, as an
    alternative to `agent` and `prompt`; setting both is an error.
@@ -471,13 +486,38 @@ resume halfway and an over-long list; a saved swarm that validates and runs.
 **Goal:** a workflow can look at and operate a real application window, with
 DeskDive's own safety gates left in place. Section 5.6 has the rules.
 
+Point 1 comes before 4b, the other points after 4c (see the order in section 6).
+
 1. **MCP images**, useful without DeskDive and shipped on its own.
    `McpToolWrapper` still turns the whole result into JSON text
    (`tool/mcp_tool.rs:147`). Image content must reach models that accept images as an
    image, and be described in text to those that do not, with a size limit.
+   No tool result can carry an image today, so this is new for every tool, not only MCP.
+   **A tool to look at a window** (asked for by the owner on 2026-12-29) comes right after
+   it: any model in a chat can use it, not only a workflow step. It only looks; it does not
+   click or type. It is off until a person turns it on, and a person decides which window
+   is seen. Whether it is our own code or `desktop_observe` of DeskDive is for its design.
+   Before that design, a small test program shows whether GNOME on Wayland lets the app
+   capture another window without asking each time.
+   **The switch is a `DESK` chip** (asked for by the owner on 2026-12-29) beside `LAZY` and
+   `YOLO` in the status bar's Details (`Service` in `panels/status_bar.rs`), with a
+   `/desk on|off` command. One switch covers looking at windows and, later, operating them.
+   It is off by default, saved in the user's `codemason.json` with the same helper as `yolo`
+   (`RuntimeFlag::persist_to_global`), and a project file cannot turn it on. While it is off
+   no model is offered the desktop tools. It is a caution chip. It allows the tools to be
+   used; it does not replace the confirmation of a click or of typing. The chip ships
+   together with the first desktop tool, so that it never switches nothing.
+   **Only a person can turn it on** (asked for by the owner on 2026-12-29): with a click on
+   the chip or by typing the command. No tool, agent, workflow step, trigger, HTTP route or
+   ACP client can, and YOLO and `--yes` do not. The saved value alone is not trusted, because
+   a model that can edit files could write it: the app saves a proof with it that only the app
+   makes, and a value without a valid proof counts as off and is reported. A running app never
+   takes "on" from the file. Its design must say how the proof is made and state the limit: a
+   program that runs as the user with no restrictions can get past any check of this kind.
+   Each of these ways needs a test.
 2. **Review DeskDive again** before building on it: its current release, tool names,
    licence and Windows signing. Section 2 describes v0.4.1 only. Pin the version.
-3. **Setup and consent:** desktop steps are off by default. Turning them on says that
+3. **Setup and consent:** desktop steps are off by default, behind the `DESK` switch. Turning them on says that
    screenshots go to the configured model.
 4. **Desktop step:** a goal, the application it concerns and a time limit, with exits
    `confirmed`, `contradicted` and `uncertain`. "Acted, but could not check" is
@@ -505,6 +545,46 @@ section 5.6. Step 1 keeps its value either way.
   what runs next.
 - Existing version 1 files keep working.
 - SPEC.md, QUICKSTART.md and CHANGELOG.md are updated in the same pull request.
+
+### 6.7 Phase 6: richer steps, compared with Copilot Studio
+
+Asked for by the owner on 2026-12-29. Source: the
+[flows overview](https://learn.microsoft.com/en-us/microsoft-copilot-studio/flows-overview)
+and seven pages around it, read that day. They name conditions, loops, error handling and
+requests to a person without describing how they behave, so the design of each function
+below starts by reading its own page.
+
+**Already there or planned:** the canvas, checking while editing, drafting by an agent,
+approvals, a path for a failed step, stopping and resuming (built); schedules and webhooks
+(4a); loops over a list (4b).
+
+**To add,** one design and one pull request each, in this order. All need a newer file
+`version`, as in 4b:
+
+1. **Condition step.** Chooses a path by comparing an input or a step's output with text or
+   a number, or a field of a JSON output. No model is used, so the same values always take
+   the same path. A value that cannot be compared is an exit of its own, never a pass.
+2. **Ask for information step.** Stops and shows a person a small form: text, number,
+   choice, yes or no. Later steps read the answers. Only a person can answer, under the same
+   rules as an approval, and a triggered run waits and notifies as in 4a.
+3. **Outputs and workflows inside workflows.** A workflow names its results. A step runs
+   another workflow, waits for it and reads them. Its agents count towards the limits of the
+   outer run, its approvals still go to a person, and a workflow cannot contain itself.
+4. **Tool step.** Calls one tool of a connected MCP server without an agent; this takes the
+   place of connectors. The permission rules apply, and in a triggered run a tool without a
+   rule fails at once. Inputs and outputs reach it only as argument values.
+5. **An agent can start a workflow** as a tool and read its outputs. Starting one is consent
+   for its agents to change files, so a person agrees to each start after seeing its steps.
+   YOLO and `--yes` do not replace that, and an unattended agent cannot start one.
+6. **Run again and figures.** Start an ended run again with the same inputs, as a new run.
+   For each workflow: runs, share that succeeded, duration, tokens and cost.
+7. **Versions.** Keep earlier saved versions, compare them and restore one as an unsaved
+   change. A run already keeps its own copy.
+
+**Left out:** billing by action, the hosted packaging and publishing, conversion of Power
+Automate flows and the time-limited express mode belong to Microsoft's service. AI actions
+are covered by the agent step, and data operations and the Python code node by the command
+step.
 
 ## 7. Decisions
 

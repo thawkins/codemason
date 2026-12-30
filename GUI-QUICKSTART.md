@@ -1531,7 +1531,8 @@ when a Kubernetes backend is configured and a session is not on it now. Push or 
 out what you want to keep first ([sandbox-backends.md](docs/howtos/sandbox-backends.md), section 6.5).
 
 Stop running sessions and scheduled runs first, and wait until a running config job
-ends; the only project in the list cannot be deleted.
+ends; the only project in the list cannot be deleted. A job whose workflow waits for an
+approval counts as running: answer it or cancel its run.
 
 New session (`N`) and New session on branch (`B`) open the **New session**
 dialog: one field, already holding a fresh random name such as
@@ -1826,6 +1827,20 @@ Good to know:
 - If the same file has two names on the disk (a hard link), codemason takes it for two
   files. Do not edit both.
 
+### When a scheduled job waits for you
+
+A [scheduled job can run a workflow](QUICKSTART.md#jobs-that-run-a-workflow). When it reaches
+an approval, the main window says ``Job `<name>` waits for approval``, with the step and the
+folder. This also comes for a job of another project, or one that `cdmn serve` started.
+
+- `Show run` opens the run in the `Workflow` tab. Choose `Approve` or `Reject` there; you do
+  not have to open the project of the job.
+- `Dismiss` hides the notice until the app starts again. The approval still waits: the card of
+  the job in the **Scheduled** dialog says `waiting for approval`, and its **History** has
+  `Show run`.
+
+The job does not start again until you have answered.
+
 ### Session map
 
 The `Session map` tab, beside `Workflow`, shows what all your active sessions do, and which
@@ -1851,7 +1866,7 @@ you look at something else.
   `failed` too. A card without room for all of it uses fewer words, such as
   `needs: permission, approval`.
 - **Jobs** made with `/scheduled` have a card for their session. It works while the job runs,
-  also when you have not opened the session.
+  also when you have not opened the session. A job that runs a workflow has no card.
 - **Look around:** drag to move the map, zoom with `Ctrl` | `Cmd` and the wheel, and press `Fit` to
   see all of it. Rest the pointer on a loop or a spec run for its details.
 - **`Update every`** sets how often the map looks at the sessions, from 1 to 30 seconds.
@@ -1884,7 +1899,7 @@ Deleting the session removes the card, and archiving hides it.
 task.
 
 The sessions of scheduled jobs that you made in the app are on the map. Runs of jobs from
-the config file are not.
+the config file are not, and neither are runs of jobs that run a workflow.
 
 For a key of its own, or one that opens it in a window, add this to `gui-keys.json`:
 

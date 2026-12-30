@@ -956,7 +956,7 @@ call's output, not a refusal.
 
 | Agent | Role |
 |-------|------|
-| `ask` | Quick Q&A agent with read-only permissions (tools stay available; the prompt asks it to answer directly) |
+| `ask` | Quick Q&A agent, meant for reading (tools stay available; the prompt asks it to answer directly) |
 | `general` | General-purpose coding agent |
 | `build` | Build and test agent with full tool access |
 | `plan` | Planning agent that creates implementation plans |
@@ -977,7 +977,9 @@ call's output, not a refusal.
   set. A tool is absent only when the subsystem that registers it is inactive
   (the code index registers its ten tools only while enabled), so there is no
   per-family filter to configure.
-- **Permissions** — Per-agent permission rules merge with global config
+- **Permissions** — The `deny` rules of `agent.<name>.permission` in the config are checked before
+  a tool runs. The `permissions` of a profile are not: they only describe the agent to one that
+  can start it
 - **Custom prompts** — Markdown/OASF profiles in `~/.codemason/agents/` or `.codemason/agents/`
 
 ### 3.3.1 Git Platform Integrations
@@ -1519,7 +1521,7 @@ Each guard is a named helper or an explicit bound.
 | `unpack_archive_checked` | `codemason-agent::session::archive` | session-archive import rejects escaping entry paths and caps entries (10 000) and total decompressed bytes (512 MiB); `manifest.session_directory` is accepted only inside the working directory |
 | `exec_guard` (`is_allowed_fixture_program`) | `codemason-bench` | a benchmark fixture may only spawn an allowlisted toolchain program (bare name, no path, no shell) |
 | `index_file` containment | `codemason-codeindex` | the watcher-driven path canonicalises and refuses anything outside the project root, refuses symlinks, and enforces `max_file_size` |
-| Project-config privilege stripping | `codemason-config` | the cwd `.codemason/codemason.json` may not enable YOLO, remove a global deny rule, or widen `allowed_roots`/bash allow-lists |
+| Project-config privilege stripping | `codemason-config` | the cwd `.codemason/codemason.json` may not enable YOLO, add `allow` rules, or widen `allowed_roots`/bash allow-lists. It can weaken deny rules of the user: its `ask` rules come later in the list, and an `agent.<name>` entry replaces the user's |
 | `x-goog-api-key` header | `codemason-llm::providers::gemini` | the Gemini key is sent as a header, registered with the secret registry, and never interpolated into a logged URL |
 | `redirect::Policy::none()` | `codemason-llm::providers` | authenticated LLM requests do not follow redirects, so a non-standard auth header cannot be replayed cross-host |
 | `child_process::run_with_deadline` | `codemason-agent` | hooks, verification scripts and the OS-info probe run under one deadline: stdin is written on its own thread, output is drained while waiting, and on timeout the whole process tree is killed (process group on Unix, `taskkill /T /F` on Windows). A hook's environment values are capped at 64 KiB (16 KiB on Windows) with a `_TRUNCATED=1` marker |
@@ -1771,9 +1773,9 @@ surface that run was offered:
 | What does that buy? | the interactive **prompt** is skipped, exactly where the global flag skips it | `session/permissions.rs::check_permission_with_prompt` |
 
 The membership set is built per turn from the run's model-facing tool surface
-(`SessionProcessor::write_capable_tools`), so a read-only run (`explore`, a plan
-reviewer, a loop restricted to reads) yields an empty set and keeps the ordinary
-policy, and a name the run was never offered cannot be waved through.
+(`SessionProcessor::write_capable_tools`), so a run that is offered only read tools (a loop
+restricted to reads; not `explore`, which is offered all) yields an empty set and keeps
+the ordinary policy, and a name the run was never offered cannot be waved through.
 
 `READ_ONLY_PERMISSION_CATEGORIES` is the whole answer to "can a run offered this
 tool mutate the workspace?", and its failure mode is silent in the unsafe
@@ -3142,7 +3144,7 @@ the project's menu. Greyed items cannot run now and do nothing.
 | Select all | `S` | Selects every session listed under the heading |
 | Collapse all / Expand all | `C` / `E` | Collapses or expands every section |
 | Archive all (N) | `A` | Archives the N sessions listed under the heading (pinned and sectioned ones are not listed there); a running one is skipped and reported |
-| Delete project | `D` | Asks first (default Cancel). The dialog lists by name all that is deleted, in groups with their number: active sessions, archived sessions, sessions of config jobs, other sessions (a sub-agent session without its parent), and the project's scheduled jobs (`/scheduled`), paused ones and research updates included; the sub-sessions of a session are given as a number, and a long list scrolls, also with `PageUp` / `PageDown`. When the project has active sessions - every one the sidebar lists for it, pinned, sectioned and filtered-out ones included - a second question (default Cancel) says how many; declining either keeps everything. Both questions name the sessions and the scheduled jobs. What is listed is what is deleted: something added while a question is open, or a scheduled job that was replaced, changed or resumed, brings the dialog up again with the new list. Then the scheduled jobs are deleted in one transaction, every session of the project is deleted as `Delete` does, and the project leaves the list (`App::request_delete_project`, `Storage::delete_idle_app_jobs`, `ProjectManager::remove`). A scheduled job belongs to the project of its session, or without one to the project its folder is in (`Storage::list_app_jobs_of_project`). Its folder, its sessions' worktrees, the run history (in `/scheduled log`), its Docker and Podman volumes, the copies of its sessions on a remote server and its workflow sessions stay (a workflow session below another session goes with that one); the dialog names those that the project has. The workspace files of sessions on Kubernetes do not stay: the cleanup deletes them `keep_workspace_days` after their session (7 by default, 0 = at once), and the dialog says for how many sessions and when, by the backend each session has now. A session that was moved off Kubernetes (`/backend`) may have left a workspace there, which is deleted likewise: when a configured Kubernetes entry is not the backend of one of the sessions, one more line says that any files left there go too, and when. The cluster is not asked. While the config cannot be read the deletion is refused, because that cannot be told. The project is listed again, with its settings and memories, when a session is next created in the folder. If the focused session is in the project, the focus first moves to another project. Refused while one of its sessions or scheduled jobs, or a config job in one of its sessions, is running, the latter two also in another process, and for the only project |
+| Delete project | `D` | Asks first (default Cancel). The dialog lists by name all that is deleted, in groups with their number: active sessions, archived sessions, sessions of config jobs, other sessions (a sub-agent session without its parent), and the project's scheduled jobs (`/scheduled`), paused ones and research updates included; the sub-sessions of a session are given as a number, and a long list scrolls, also with `PageUp` / `PageDown`. When the project has active sessions - every one the sidebar lists for it, pinned, sectioned and filtered-out ones included - a second question (default Cancel) says how many; declining either keeps everything. Both questions name the sessions and the scheduled jobs. What is listed is what is deleted: something added while a question is open, or a scheduled job that was replaced, changed or resumed, brings the dialog up again with the new list. Then the scheduled jobs are deleted in one transaction, every session of the project is deleted as `Delete` does, and the project leaves the list (`App::request_delete_project`, `Storage::delete_idle_app_jobs`, `ProjectManager::remove`). A scheduled job belongs to the project of its session, or without one to the project its folder is in (`Storage::list_app_jobs_of_project`). Its folder, its sessions' worktrees, the run history (in `/scheduled log`), its Docker and Podman volumes, the copies of its sessions on a remote server and its workflow sessions stay (a workflow session below another session goes with that one); the dialog names those that the project has. The workspace files of sessions on Kubernetes do not stay: the cleanup deletes them `keep_workspace_days` after their session (7 by default, 0 = at once), and the dialog says for how many sessions and when, by the backend each session has now. A session that was moved off Kubernetes (`/backend`) may have left a workspace there, which is deleted likewise: when a configured Kubernetes entry is not the backend of one of the sessions, one more line says that any files left there go too, and when. The cluster is not asked. While the config cannot be read the deletion is refused, because that cannot be told. The project is listed again, with its settings and memories, when a session is next created in the folder. If the focused session is in the project, the focus first moves to another project. Refused while one of its sessions or scheduled jobs, or a config job in one of its sessions, is running, the latter two also in another process or while the workflow of a job waits for an approval, and for the only project |
 
 **Project Properties.** A modal dialog (`crates/codemason-app-core/src/project_properties.rs`)
 with three settings; a setting left unset follows the global configuration.
@@ -3980,7 +3982,7 @@ spec runs as one picture, says what waits for the person, and goes there. Design
 - **Jobs.** The session of a job that was made in the app (19F.6, `/scheduled`) has a card. It is
   `working` while this process runs the job, also when the session is not open; that can
   take an update or two to appear (`App::poll_active_tasks_reconcile`). Runs of jobs from
-  the config file are not shown.
+  the config file and of jobs that run a workflow are not shown.
 - **Lines.** `opened` (session to request), session to agent, `forked from` (dashed) and
   `waits for`: a request waits for another open one of the same repository when its target
   is the branch the other comes from, unless that is the default branch. A fork
@@ -4045,8 +4047,8 @@ spec runs as one picture, says what waits for the person, and goes there. Design
   folder of the selected session. A session with a window of its own is not selected; if
   the session that is selected then has another folder, the tab can only view the run, and
   the approval is given with `/workflow approve` in the window of the session. A run
-  without a session can also only be viewed from another folder. The keyboard is on the list
-  of steps, not on `Approve`.
+  without a session can also only be viewed from another folder, unless a job started it
+  (19F.7). The keyboard is on the list of steps, not on `Approve`.
 - **Older versions.** `gui-layout.json` names the new pane. A version without the map
   cannot read that layout and starts with the default one.
 - **Not included.** What sessions and jobs of another codemason process do: these are shown
@@ -4339,10 +4341,10 @@ cdmn serve --addr 127.0.0.1:3000   # --addr defaults to 127.0.0.1:3000
 | GET | `/providers` | List providers |
 | GET | `/v1/models` | OpenAI-compatible model list (spec `openhands` FR-003) |
 | POST | `/v1/chat/completions` | OpenAI-compatible chat completion; `stream:false` returns JSON, `stream:true` returns `chat.completion.chunk` SSE (spec `openhands` FR-003, FR-011, FR-012) |
-| POST | `/scheduled/{id}/webhook` | Public webhook of a scheduled job: start a run with the request body as context (spec `openhands` FR-013) |
-| GET | `/scheduled` | List the scheduled jobs of the config (bearer) |
-| GET | `/scheduled/runs/{id}` | List the newest runs of a config job (bearer) |
-| POST | `/scheduled/{id}/run` | Start a manual run now; `409` while one is live in the same folder (bearer) |
+| POST | `/scheduled/{id}/webhook` | Public webhook of a scheduled job: start a run with the request body as context (spec `openhands` FR-013); `409` while the last run of its workflow is unfinished |
+| GET | `/scheduled` | List the scheduled jobs of the config: the backend of the next run, whether a run is `running` and whether it is `waiting` for an approval (bearer) |
+| GET | `/scheduled/runs/{id}` | List the newest runs of a config job; `standing` is how the workflow run of each stands now: `running`, `waiting`, `interrupted` or `{"ended": <outcome>}` (bearer) |
+| POST | `/scheduled/{id}/run` | Start a manual run now; `409` while one is live in the same folder, or waits for an approval (bearer) |
 | GET | `/research` | List research items; `?all` (also `?all=true` or `?all=1`) includes archived items, `?q=` keeps those whose name, title, topic or status contains the text |
 | POST | `/research` | Create + run a research session of `type` `report` (default), `compare` or `track` (returns `202 Accepted` with `Location` header; `503` when a comparison or tracker has no model) |
 | GET | `/research/{name}` | Show one research item (supports `?full=true` for extended metadata) |
@@ -6293,8 +6295,9 @@ session (team-leader-agent design):
   that already runs a team is refused (`leader_has_team`). Teams never
   nest: a teammate always runs with the standard role, whatever its
   `agent_type`. A custom leader always runs as a sub-agent (a `primary` or
-  `all` mode is overridden with a warning) and always gets the leader tool
-  policy; its own `permissions` are appended after it.
+  `all` mode is overridden with a warning). The leader tool policy, with its
+  own `permissions` after it, is attached to it but not checked when a tool
+  runs.
 - `/team create <blueprint> [name] [context]` and `/swarm` launch a leader
   child session of the primary; the team is created with that session as
   lead and seeded before the leader's first step. A seed step the
@@ -7093,10 +7096,10 @@ token counters.
 
 ## 16A. Scheduled
 
-A scheduled job runs an agent at a time, again and again, or for a webhook; each time
-it runs is a run. Jobs are created in the app or declared in the user config. The job
-engine (19F) stores and runs both. This section holds the schedule grammar, the
-commands and the dialog, which show the jobs of both sources.
+A scheduled job runs an agent or a workflow (19H) at a time, again and again, or for a webhook;
+each time it runs is a run. Jobs are created in the app or declared in the user config. The job
+engine (19F) stores and runs both. This section holds the schedule grammar, the commands and
+the dialog, which show the jobs of both sources.
 
 ### 16A.1 Schedule Grammar
 
@@ -7137,12 +7140,22 @@ the user's local timezone:
 |---------|-------------|
 | `/scheduled` or `/scheduled list` | List the jobs of both sources and of all projects |
 | `/scheduled add [--keep-session] <name> <agent> <schedule> "<prompt>"` | Create a job in the open project; `name` becomes its id. With `--keep-session` each run continues the session its last run left instead of restarting it |
+| `/scheduled add --workflow <workflow> <name> <schedule> [input=value ...]` | Create a job in the open project that runs a workflow |
 | `/scheduled remove <id>` | Delete a job of the app |
 | `/scheduled enable <id>` / `disable <id>` | Resume or pause a job of the app |
-| `/scheduled detail <id>` | Show everything about a job (untruncated prompt) |
+| `/scheduled detail <id>` | Show everything about a job (untruncated prompt, or the workflow and its inputs) |
 | `/scheduled run <id>` | Start a job now, without moving its schedule |
 | `/scheduled log [id]` | Show the 100 newest runs of all jobs, or of one, also of a deleted one |
 | `/scheduled help` | Show usage |
+
+**Adding a workflow job.** `--workflow` comes first, and `--keep-session` is refused. The
+schedule ends before the first `input=` of an input that the workflow declares; after it
+the rest of the line belongs to the value, up to the next such input. The workflow is
+read and checked as a run of the job does it (19F.7), and a file with errors, a missing
+or an unknown input is refused. The answer shows the inputs, with the defaults of those
+left out, every step with its whole command, the warnings, and the text of
+`App::unattended()` (19F.7). It is only shown and never part of a conversation, because it
+quotes a workflow file.
 
 `cdmn scheduled` has `list` (also without a sub-command), `run`, `log` and `help`
 (`src/scheduled_cli.rs`). Both take their columns from
@@ -7159,8 +7172,9 @@ the app job of that id cannot be read. Config ids ignore ASCII case, app ids do 
 |-----------------|-----|
 | Source and state | `app` or `config`; `on`, `paused` (app) or `Off in config` (config) |
 | Webhook | `Runs on webhook /scheduled/<id>/webhook` in place of a schedule |
-| Notes | A backend other than `local`, the kinds of the notifications, `running` |
-| Warnings | No webhook secret named, or its variable not set; an id that an earlier config job has; the id `runs`, which cannot be reached over HTTP |
+| Agent | The agent, or `Workflow: <name>` |
+| Notes | A backend other than `local`, the kinds of the notifications, `running` or `waiting for approval` |
+| Warnings | A job that never runs, because it sets `workflow` together with a field of an agent job (19F.1); no webhook secret named, or its variable not set; an id that an earlier config job has; the id `runs`, which cannot be reached over HTTP |
 
 Only the name of a secret's variable and whether it is set are shown, never the value.
 `remove`, `enable` and `disable` refuse a config job and name the file to change it in
@@ -7169,7 +7183,9 @@ Only the name of a secret's variable and whether it is set are shown, never the 
 The model manages the jobs of the app with the tools `scheduled_add`,
 `scheduled_remove`, `scheduled_list`, `scheduled_enable` and `scheduled_disable`
 (permissions `scheduled:read` and `scheduled:write`). They neither list nor change
-config jobs, and show times in UTC.
+config jobs, and show times in UTC. They can list, pause and delete a job that runs a
+workflow, but not make or enable one: `scheduled_add` has no option for it and
+`scheduled_enable` refuses it. Only a person gives the consent of 19F.7.
 
 ### 16A.2a Scheduled Dialog
 
@@ -7177,28 +7193,29 @@ The ribbon's **Agent** tab ends with a **Schedule** group carrying **Scheduled**
 which opens a Material modal (`codemason_gui::dialogs::scheduled`) over the jobs that
 `/scheduled list` reports, read through `App::scheduled_jobs`:
 
-- one card per job, with badges for its source and state (and `running` or
-  `Research`), a labelled line **Schedule:** in full words (`every 2 weeks`), its
-  agent, next and last run, folder, a backend other than `local`, its notifications, its
-  prompt as a one-line preview, and its warnings. A config job that starts at a clock
-  time shows its schedule as it was typed, here and in `/scheduled` and
+- one card per job, with badges for its source and state (and `running`, `waiting for approval`
+  or `Research`), a labelled line **Schedule:** in full words (`every 2 weeks`), its agent or
+  `Workflow: <name>`, next and last run, folder, a backend other than `local`, its
+  notifications, its prompt as a one-line preview, and its warnings. A config job that starts
+  at a clock time shows its schedule as it was typed, here and in `/scheduled` and
   `cdmn scheduled`, because its stored time is that of the next run;
 - **Run now** asks first, then starts one run through `App::scheduled_run_now`. A
   manual run does not move the schedule: `next_due` is unchanged and a one-shot is not
   disabled. A stateful job carries its cross-run loop state, as a scheduled run does;
-- **History** shows the 50 newest runs of the job (`App::scheduled_runs`).
+- **History** shows the 50 newest runs of the job (`App::scheduled_runs`). A row whose run
+  started a workflow run has **Show run**, which closes the dialog and opens that run in
+  the Workflow tab.
 
 The card of a config job names the file to edit. That of an app job also has:
 
 - **Pause** / **Resume**, which writes the enabled flag immediately through
   `App::scheduled_set_enabled`, the same backend `/scheduled disable` and
   `/scheduled enable` reach - it is reversible, so it does not ask;
-- **Restart the session before each run** (`material::checkbox`'s two-line
-  row), the job's stored session option, which acts at once like Pause
-  (`App::scheduled_set_reset_session`): ticked, each run of the job starts from an
-  empty transcript; clear, each run continues the history its last run left.
-  The change takes effect at the next run, so ticking it never deletes a
-  transcript that is being read;
+- **Restart the session before each run** (`material::checkbox`'s two-line row; not for a
+  workflow, which has a session for each run), the job's stored session option, which acts at
+  once like Pause (`App::scheduled_set_reset_session`): ticked, each run of the job starts from
+  an empty transcript; clear, each run continues the history its last run left. The change
+  takes effect at the next run, so ticking it never deletes a transcript that is being read;
 - **Delete**, which asks first (Enter confirms, Esc returns), then removes the job
   through `App::scheduled_delete`, the backend `/scheduled remove` reaches.
 
@@ -7216,6 +7233,25 @@ the grammar refuses. **Create job** stays disabled until the name passes the nam
 and is not taken, the schedule has every part its form needs and parses, and the agent
 and prompt are filled; `App::scheduled_add` applies the same rules again, so the
 dialog and the command refuse the same invocations.
+
+**A workflow in the form.** The choice `Runs` has `An agent` and `A workflow`. With `A
+workflow` the agent, the prompt and the session option make way for
+(`dialogs/scheduled_workflow.rs`):
+
+- the workflows of the open project and of the user (`(your own)`). One with errors is
+  marked `(has errors)`, shows them, and cannot be used;
+- a field for each input. A required one is marked `*` and must be filled in. One that is
+  left empty is not stored, so the default of the workflow counts at each run;
+- `This will run:` with each step: its agent, its whole command, or `asks you`. Hidden
+  characters and line breaks are written out;
+- the text of `App::unattended()`, asked for in each frame, so it follows the YOLO switch.
+
+The files are read in the background. `Create job` reads the chosen one once more
+(`App::check_workflow_job`, `App::finish_workflow_job`). If its steps, inputs or defaults,
+or whose file it is, are not what the form shows, no job is made: the form shows the new
+ones and says that the workflow has changed. The prompts of agent steps are not shown, so a
+change of one while the form is open is not noticed. The warnings of a workflow are not
+shown here either; `/scheduled add --workflow` and `cdmn workflow validate` show them.
 
 While the dialog is open it reads the jobs again once a second. When the job of an open
 confirmation or history is gone by then, it says so and returns to the cards.
@@ -8508,12 +8544,14 @@ cdmn acp-server
 
 ## 19F. Scheduled Jobs (`codemason-agent/src/scheduled/`)
 
-The job engine runs two kinds of job. A job of the user config runs an agent on a
+The job engine runs jobs of two sources. A job of the user config runs on a
 schedule, for a webhook or by hand (spec `openhands` T-016; FR-013, FR-014, FR-018,
 FR-033). A job created in the app (`/scheduled`, the Scheduled dialog, the
 `scheduled_*` tools, `/research schedule`) runs on a schedule or by hand (19F.6). 19F.1 to 19F.5
-describe config jobs unless they say otherwise. Design:
-`docs/superpowers/specs/2026-12-23-scheduled-jobs-design.md`. Both kinds use the
+describe config jobs that run an agent unless they say otherwise. A job of either source
+can run a workflow instead, which 19F.7 describes. Designs:
+`docs/superpowers/specs/2026-12-23-scheduled-jobs-design.md` and
+`docs/superpowers/specs/2026-12-29-workflow-triggers-design.md`. Both sources use the
 schedule grammar of 16A.1.
 
 ### 19F.1 Definitions and triggers
@@ -8525,7 +8563,11 @@ project config may not set it. Config jobs are off when the block is absent or s
 While it is off no config job runs, a manual start is refused, a webhook is answered like an
 unknown id and the lists show no next time. Each `ConfigJob` carries an id, an agent, a prompt
 template (`{{payload}}` is the webhook body), a trigger, a backend, an optional
-`directory` and optional dispatch targets:
+`directory` and optional dispatch targets. In place of the agent, the prompt and the
+backend it can have `workflow`, with a `name` and `inputs` (19F.7). A job that sets
+`workflow` together with `agent`, `prompt` or `backend` never runs
+(`ConfigJob::conflict`): the lists, the log (once) and a manual start say why, and the
+other jobs are not affected. The triggers are:
 
 | Trigger | Starts from |
 | ------- | ----------- |
@@ -8550,6 +8592,8 @@ is compacted to JSON and supplied to the run as prompt context.
   enumerate jobs.
 - **Rate limit.** It is per job (`webhook:{id}`), so flooding one id does not
   lock out the others.
+- **Unfinished workflow.** For a job that runs a workflow the answer is `409` while its
+  last run is unfinished (19F.7).
 
 ### 19F.2 The engine
 
@@ -8563,19 +8607,19 @@ the agents, the model and the `backends` entries of a run come from the normal c
 files, and the folders it may use (`dirs`) from the `--config` file. The shell command
 builds an engine that never ticks.
 
-A tick runs every `scheduler_tick_secs`. It closes interrupted runs, then claims and
-starts each due job. While there are no jobs of either kind, a tick only reads the
-config and the list of app jobs. The id of a config job is the same job in any ASCII
-letter case, also for its timers and runs. A stored app job that cannot be read never
-runs and is logged once; the lists name it apart from the others, and
+A tick runs every `scheduler_tick_secs`. It settles the runs of workflow jobs (19F.7), closes
+interrupted runs, then claims and starts each due job. While there are no jobs of either kind,
+a tick only settles, and reads the config and the list of app jobs. The id of a config job is
+the same job in any ASCII letter case, also for its timers and runs. A stored app job that
+cannot be read never runs and is logged once; the lists name it apart from the others, and
 `/scheduled remove app:<id>` deletes it. Three tables hold the state (`codemason-storage`,
 `storage/scheduled.rs` and `storage/scheduled_jobs.rs`):
 
 | Table | Holds |
 | ----- | ----- |
-| `scheduled_jobs` | The app jobs (19F.6); schema version 31 |
+| `scheduled_jobs` | The app jobs (19F.6); schema version 31. `workflow` and `workflow_inputs` for one that runs a workflow |
 | `scheduled_timers` | `id`, `directory` (empty for a one-shot), the `schedule` text, `next_due`, `done`, `last_fired`; key `(id, directory)` |
-| `scheduled_runs` | Job source and id, folder, trigger, start, end, outcome, backend, output, session, `detail` (the reason), `owner`, `heartbeat_ms`, `suspended` |
+| `scheduled_runs` | Job source and id, folder, trigger, start, end, outcome, backend, output, session, `detail` (the reason), `owner`, `heartbeat_ms`, `suspended`; for a workflow `workflow`, `workflow_run_id` and `announced` |
 
 The upgrade to version 29 drops the table that held the earlier history of config jobs,
 and deletes the sessions of those runs with their sub-agent sessions. The upgrade to
@@ -8595,6 +8639,8 @@ of the job in the same folder, records the run and moves the timer on. If the ch
 fails, another process has the job. A due time of a timer therefore starts at most
 once. A repeating job without `directory` has a timer for each launch folder (19F.3),
 so it runs once in each.
+
+For a job that runs an agent (for a workflow see 19F.7):
 
 | Start | While a scheduled or manual run is live | While a webhook run is live |
 | ----- | --------------------------------------- | --------------------------- |
@@ -8692,9 +8738,10 @@ The override covers the session of the run. The rest follows from these rules:
 | `skipped` | The run did not start because another one was live |
 
 The reply of a successful run is written to `<run id>.md` in `output_dir`, by default
-`log/scheduled/` in the job's folder. Then the outcome is stored, the dispatch
-targets are told and the history is pruned to `run_history_cap` runs per job, skipped
-ones included. A skipped run prunes it too, since the live run may go on for long.
+`log/scheduled/` in the job's folder. Then the outcome is stored, the dispatch targets are told
+and the history is pruned to `run_history_cap` runs per job, skipped ones included. A run whose
+workflow run has not ended is kept beyond that number (19F.7). A skipped run prunes it too,
+since the live run may go on for long.
 
 ### 19F.4 Notifications (FR-013)
 
@@ -8704,7 +8751,8 @@ supported kinds are `slack`, `github`, `linear`, `notion`, and `webhook` (a
 generic JSON POST that names the job `job_id`). A target names its credential's environment variable
 (`token_env`); the value is read at dispatch time and never stored or logged
 (FR-035). A target with no `url` is inert. A failed notification is logged without
-its URL and does not change the outcome. A skipped or interrupted run sends none.
+its URL and does not change the outcome. A skipped or interrupted run of an agent sends
+none. For a workflow the targets are also told of an approval that waits (19F.7).
 
 ### 19F.5 Surfaces
 
@@ -8717,11 +8765,14 @@ its URL and does not change the outcome. A skipped or interrupted run sends none
 
 The commands and the dialog cover both kinds of job, HTTP config jobs only.
 
-`cdmn scheduled run` waits for the run and prints the reply. It exits with 0 on
-success, 1 when the run failed or could not start, and 2 for wrong usage, an unknown
-id or one that two jobs share. Both `POST` routes answer `200` once the run has
-started. The lists show the stored next time: `-` until an app or server has picked a
-config job up in that folder.
+`cdmn scheduled run` waits for the run and prints the reply. It exits with 0 on success, 1 when
+the run failed, was cancelled or could not start, 2 for wrong usage, an unknown id or one that
+two jobs share, and 3 when its workflow waits for an approval. It then prints the folder and
+the command that answers, with the step if several wait, and not the text of the approval. It
+also starts a paused job of the app, whoever types it, as **Run now** does; a config job that
+is switched off is refused. Both `POST` routes answer `200` once the run has started. The lists
+show the stored next time: `-` until an app or server has picked a config job up in that
+folder.
 
 See `docs/howtos/slashcommands/scheduled.md` for the full manual.
 
@@ -8748,17 +8799,17 @@ agent the folder does not have ends a scheduled run the same way, while a manual
 start is refused and records no run. A job added in a session's own worktree has that
 folder, so its runs end as `error` once the worktree is deleted.
 
-**Session.** All runs of a job use one session of kind `scheduled`, titled with the
-job id and listed with the person's sessions. A deleted or archived one is replaced
-at the next run. A research update has no session; its result is the `detail` of the
-run. When a run opens the session, after its claim, the session takes the backend its
-project has then, so `/backend` is refused in it. With `reset_session` the history is
-deleted first, under the session's reservation and in one transaction with the check
-that the engine still owns the run, and `Event::SessionHistoryReset` empties an open
-view. Only agent runs reserve a session,
-so a chat turn of the user in it does not hold a job back. A stateful job keeps its
-loop state and inbox in its folder. No reply file is written and no notification
-sent; the run's `output_ref` is its session.
+**Session.** All runs of a job use one session of kind `scheduled`, titled with the job id and
+listed with the person's sessions. A deleted or archived one is replaced at the next run. A job
+that runs a workflow does not use it: each run has a session of kind `workflow`, which the
+session lists and the session map leave out. A research update has no session; its result is
+the `detail` of the run. When a run opens the session, after its claim, the session takes the
+backend its project has then, so `/backend` is refused in it. With `reset_session` the history
+is deleted first, under the session's reservation and in one transaction with the check that
+the engine still owns the run, and `Event::SessionHistoryReset` empties an open view. Only
+agent runs reserve a session, so a chat turn of the user in it does not hold a job back. A
+stateful job keeps its loop state and inbox in its folder. No reply file is written and no
+notification sent; the run's `output_ref` is its session.
 
 **Pausing.** An engine moves a paused repeating job to its next time without the
 grace of config jobs, because the switch is in the shared database. Resuming moves a
@@ -8774,9 +8825,163 @@ whole run.
 **`cdmn serve`** runs the app jobs of all projects, each in its own folder, with no
 window open.
 
+**Workflow jobs in older versions.** The row of one has the agent `workflow:<name>`, which
+does not exist, and an empty prompt. A version that does not know the `workflow` column
+therefore ends its runs as `error`.
+
 **Archives.** A session export includes the session's jobs (`scheduled_jobs.json`),
 unless `cdmn session export-archive` is given `--no-scheduled`; `cdmn session import`
-leaves them out.
+leaves them out. Jobs that run a workflow have no session and are in no export.
+
+### 19F.7 Jobs that run a workflow
+
+Code: `scheduled/workflow_run.rs` (a run), `scheduled/settle.rs` (what follows it),
+`session/job_rules.rs` (its rules) and `codemason-storage`, `storage/job_workflows.rs`.
+
+```json
+{
+  "id": "triage",
+  "trigger": { "kind": "webhook" },
+  "webhook_secret_env": "TRIAGE_WEBHOOK_SECRET",
+  "directory": "~/Projects/shop",
+  "workflow": { "name": "triage-issue", "inputs": { "issue": "{{payload}}" } }
+}
+```
+
+**Consent.** Whoever makes such a job agrees to what it runs without being asked again.
+`App::unattended()` says so in the form and in the answer of `/scheduled add --workflow`,
+as it is at that moment:
+
+| State | Text |
+| ----- | ---- |
+| Neither | Nobody is there to answer: a command step that your permission rules do not allow fails. Agents can change files and run commands without asking, unless a rule denies it. |
+| YOLO on | Nobody is there to answer for a command step that your permission rules do not allow. YOLO is on: these rules are not checked, so such a command runs. Agents can change files and run commands without asking. |
+| Started with `--yes` | The same, with "The app was started with `--yes`" in place of "YOLO is on" |
+
+The state at each run counts, and that of the process that runs it, not that at the time
+the job was made.
+
+**A run.** The engine checks the folder, waits for MCP servers as in 19F.3, and then reads
+the config of the folder and the workflow. **The file as it is at that moment counts**, so
+a later change of the file also changes what the job runs. A folder, config, workflow or
+input that cannot be used ends the run as `error` with the reason, and the job stays. The
+workflow run and its link to the job's run are stored in one transaction. The run uses the
+backend of its folder: the setting of the project, or else the folder's config. The limits
+of the workflow apply (19H.3), not `experimental.background_agent_timeout`. No reply file
+is written.
+
+**Payload.** `{{payload}}` in an input value of a config job is replaced once by the body
+of the webhook, wrapped in `<webhook-payload>` with a line that says it is data, not
+instructions, and cut at 32 KB with a note. A closing tag in the body is changed so that it
+does not close the wrapping, also one with characters in it that are drawn as nothing, and templates in it stay text. An empty body, a schedule and a
+manual start insert nothing. Commands take no templates (19H.2), so a payload cannot reach
+one. In a job of the app `{{payload}}` is ordinary text.
+
+**Overlap.** A run is unfinished while its workflow runs or waits for an approval. It holds
+back every other start of the job, whatever started either: of a config job in the same
+folder, of an app job in any.
+
+| Start | While the last run is unfinished |
+| ----- | -------------------------------- |
+| Schedule | Recorded as `skipped` with the reason; a one-shot stays due |
+| Webhook | Recorded as `skipped`; the sender gets `409` |
+| Manual | Refused with the reason (HTTP `409`); nothing is recorded |
+
+**Rules.** Every session below the run, those of sub-agents, teammates and resumed agents
+included, goes by the user's config plus that of the job's folder, read anew for each
+turn, command and spawn (`Config::load_own`, `SessionProcessor::job_rules`). The config of
+the folder the process was started in, a `--config` file and an "Always" answer given in
+the app do not count; `CODEMASON_CONFIG` and `CODEMASON_CONFIG_CONTENT` do. This holds
+after an approval, a restart and in every process. If the config cannot be read, the step
+fails; it does not go on under other rules. A session that is not stored any more does no
+work, because nobody can say whose rules apply to it.
+
+The folder's config is trusted only in part (`Config::merge_project`). Its `allow` rules are
+dropped, but it can weaken the user's deny rules. An `agent.<name>` entry replaces the user's
+whole entry. Its `ask` rules come after the user's rules and the last match wins; for the
+write-capable tools of an agent, `ask` counts as no rule, so the call goes ahead, and so does
+a read inside the folder. Its `default_agent` decides whose deny rules a command step obeys.
+
+- A command step never asks, also after an approval or a `Resume` in the app. 19H.5 says
+  what lets it run; programs on the built-in safe list need no rule.
+- What an agent runs follows the sub-agent rule of 19H.5: no question for changing files
+  or running commands. A deny rule counts in `permission` and in
+  `agent.<name>.permission`. One in `permission` does not stop a command whose programs are
+  all on the safe list. The `permissions` of an agent's profile file are not checked
+  when a tool runs.
+- A tool of a read-only category (`READ_ONLY_PERMISSION_CATEGORIES`) raises a permission
+  request, unless a rule covers it, it is auto-approved (`is_hardwired_auto_approved_tool`)
+  or it reads inside the job's folder. Examples are a read outside the folder, the tools
+  that fetch or search the web, and those of `git:read`, `github:read` and `gitlab:read`.
+  Nobody is there to answer, so it is refused after 120 seconds. `http_request`
+  (`network:fetch`) is not in a read-only category: it needs no rule and can send data. A
+  deny rule for `web` stops it.
+- **MCP servers.** A session of the run is offered the tools of a server only if these rules
+  have it switched on, defined as it runs. A project config cannot define servers, so these
+  are the user's own. Servers of plugins and connectors are left out, because no config
+  defines them. No server is started for a job. A stdio server works in the folder its
+  process was started in, or in the job's project while that one is open in the app.
+- **Teams.** Team runtimes are bound by name in a process. A team of a job whose name a live
+  team of another folder or lead has gets none, and `team_spawn` says so.
+
+These rules are not a sandbox. An agent that may write in the job's folder can change its
+`.codemason/codemason.json`, which is read anew, and with it the rules as above. One that may
+write outside it can also change the user's config and the session database, and with them
+jobs and rules.
+
+**Settling.** The job's run follows what is stored of its workflow run
+(`Storage::settle_job_run`), so any process can close it. The engine that ran the workflow
+settles when its runner stops; every engine settles all open runs at each tick, also when
+it has no jobs.
+
+| Workflow run | Run of the job |
+| ------------ | -------------- |
+| Running | Open |
+| Waiting | Open, shown as `waiting for approval`. Each approval is announced once |
+| Completed, failed, cancelled | Closed as `success`, `error`, `cancelled` with the reason |
+| Interrupted: no heartbeat for 60 seconds, or not taken up within 60 seconds after the last answer | Closed as `error`; the reason names `cdmn workflow resume <run>` |
+
+- A process does not take a run that it is running itself as interrupted, also when the
+  computer slept or the database did not answer for longer than 60 seconds
+  (`workflow::live`). Other processes know only the heartbeat.
+- Closing an interrupted run takes the workflow run from its owner, so a runner of another
+  process that only slept stops. The run no longer holds anything back, until a person resumes it.
+- The start of a run, whatever starts it, takes the interrupted workflow runs of the same job
+  and folder (an app job: of every folder) from their owners in the same transaction. So a
+  runner that wakes up stops, though the run may still be open for the process that tells its
+  end.
+- The lists read the state of the workflow run itself, so they are right before the next
+  tick, and show how a run stands that was resumed after its `error`.
+- An interrupted run stays in the history beyond `run_history_cap` until it is resumed to
+  its end or cancelled. Else nothing would tell that a resumed one holds back the next.
+- Deleting the job, or giving it other work, leaves a run that is going alone: its approval
+  can still be answered.
+- **Older versions** that share the database cannot be made safe. One closes a waiting run
+  as `error`, though the approval survives, and runs a workflow job of the config as the
+  default agent with an empty prompt.
+
+**Telling of an approval.** Only a person answers one, in the app or at a real terminal
+(19H.5). No tool, route, event or notification can.
+
+- **In the app** (`App::job_notice`): the main window shows
+  ``Job `<job>` waits for approval: step `<step>` in <folder>`` with `Show run` and
+  `Dismiss`, whichever project is open and whichever process started the run. Each approval
+  is shown until it is answered or dismissed, and again after a restart. It waits while a
+  dialog is open.
+- **Dispatch targets** get the job, the workflow, the step, the short id of the run and
+  `cdmn workflow approve <run>`, with the step if several wait. The text of the approval is
+  not sent, because it can quote the output of steps. At the end they get the usual message.
+- **Sent once, never twice.** The write that marks an approval, or closes a run, comes before
+  the message, and only the process whose write it was sends. If it dies in between, the
+  message is lost. One that a target refuses is logged and not repeated.
+  A target that is slow to answer holds up neither the event for the app nor the other jobs.
+- A process whose config lacks the job, or has no targets for it, leaves the message to
+  others: at a tick it closes a run only 5 minutes after it ended. The lists show the end at
+  once, and the next run does not wait for it. If no process has targets for the job, nobody
+  is told. The engine that ran the workflow goes by its own config and closes at once, unless
+  it lacks the job. One that started a run which is interrupted now closes it at once, too.
+- A run that was closed as `error` and is resumed sends no more messages. The notice in the
+  app still comes.
 
 ---
 
@@ -8850,7 +9055,8 @@ is off, the stored checks and labels are kept, and `/drift`, `/drift label` and
 
 A workflow is one JSON file that describes a multi-agent process: steps, the
 links between them, checks, limited retries and human approval. It is run from
-the app (`/workflow`) or from a shell (`cdmn workflow`) with no window needed.
+the app (`/workflow`), from a shell (`cdmn workflow`) with no window needed, or by a
+scheduled job (19F.7).
 Design: `docs/superpowers/specs/2026-12-21-workflow-runner-design.md`; plan:
 `docs/plans/VISUALWORKFLOW.md`. Built so far: the file, the runner and the
 commands (phase 1), a live view of a run in the app (phase 2, 19H.7; design:
@@ -9001,7 +9207,8 @@ foreground while they advance a run. Log lines go to standard error; add
 | 130 | Interrupted with Ctrl+C |
 
 `--yes` is not remembered: pass it again on each command that advances a run.
-Closing the application interrupts its runs.
+Closing the application interrupts its runs. `cdmn scheduled run` uses 0 to 3 in the same
+way (19F.5).
 
 ### 19H.5 Permissions
 
@@ -9036,6 +9243,9 @@ Closing the application interrupts its runs.
   itself from codemason and makes its own terminal, or edits the session
   database, gets past them.
 
+- **A run that a job started** goes by the rules of its own folder, wherever it is advanced,
+  and its command steps never ask, in the app either (19F.7).
+
 ### 19H.6 Storage, ownership and recovery
 
 Runs are stored in the session database (`workflow_runs`, `workflow_steps`),
@@ -9047,7 +9257,9 @@ that folder continues it: `approve`, `reject` and `resume` (in the app and in
 `cdmn workflow`) from any other folder are refused, in the CLI with exit code 2
 and "This run belongs to <folder>. Run this command there.", because the
 config, permission rules and agents of the folder that advances a run apply to
-its steps. `status`, `runs` and `cancel` work from any folder.
+its steps. `status`, `runs` and `cancel` work from any folder. A run that a job started
+(`workflow_runs.from_job`) brings the rules of its folder along (19F.7), so the app
+continues it whichever project is open; a shell still has to be in its folder.
 
 Run status: `running`, `waiting` (only approvals remain; nothing is held in
 memory), `interrupted`, `completed`, `failed`, `cancelled`. One runner owns a
@@ -9126,7 +9338,8 @@ without a graph.
 
 The buttons use the same service calls and rules as the commands, with three
 differences: `Cancel run` asks first; a run of another folder can only be
-viewed, so it cannot be cancelled there either (`/workflow cancel` can); and a
+viewed, so it cannot be cancelled there either (`/workflow cancel` can), unless a job
+started it: the pane then names the folder whose rules hold; and a
 decision counts only for the attempt on screen, so it is refused when the step
 has been asked again since. A decision on an interrupted run is stored, and the
 run goes on only after `Resume`. Only a click or key press of a person decides;

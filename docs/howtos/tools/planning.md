@@ -1,10 +1,10 @@
 # Tools — Planning
 
-Delegate read-only analytical work to the plan agent.
+Delegate analytical work to the plan agent.
 
 | Tool | Description |
 |------|-------------|
-| `EnterPlanMode` | Delegate to the plan agent for read-only analysis. |
+| `EnterPlanMode` | Delegate to the plan agent for analysis. |
 | `ExitPlanMode` | Return the plan result to the previous agent. |
 
 **Visibility switch:** `plan`.
@@ -13,9 +13,9 @@ Delegate read-only analytical work to the plan agent.
 
 ## EnterPlanMode
 
-Enter plan mode / delegate analysis to the plan agent. The plan agent is
-read-only: it explores the codebase and produces a structured implementation
-plan without making any changes.
+Enter plan mode / delegate analysis to the plan agent. The plan agent
+explores the codebase and produces a structured implementation plan. It is told to
+make no changes, but [nothing enforces it](../custom-agents.md#permission-rules).
 
 **Arguments**
 

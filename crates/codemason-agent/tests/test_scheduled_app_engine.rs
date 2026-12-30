@@ -15,13 +15,16 @@ use chrono::{DateTime, TimeDelta, Utc};
 use codemason_agent::event::Event;
 use codemason_agent::loop_state::read_inbox;
 use codemason_agent::scheduled::{
-    AppJobError, ConfigSource, NewAppJob, StartError, add_app_job, set_app_job_enabled,
+    AppJobError, ConfigSource, NewAppJob, NewAppWorkflow, StartError, add_app_job,
+    add_app_workflow, set_app_job_enabled,
 };
 use codemason_agent::storage::Storage;
 use codemason_agent::task::TaskStatus;
 use codemason_config::{Config, ScheduledConfig};
 use codemason_storage::{AppJobClaim, ClaimOutcome, RunOwner, SessionCheckout, SessionKind};
-use codemason_types::{AppJob, JobSource, RunOutcome, RunTrigger, ScheduledRun};
+use codemason_types::{
+    AppJob, JobSource, JobWork, JobWorkflow, RunOutcome, RunTrigger, ScheduledRun,
+};
 
 use scheduled_fixture::{Process, Script, config_with, process, wait_until};
 
@@ -181,7 +184,11 @@ fn a_job_is_added_trimmed_in_its_canonical_folder() {
 
     assert_eq!(world.job("report"), job);
     assert_eq!(
-        (&*job.agent, &*job.schedule, &*job.prompt),
+        (
+            agent_and_prompt(&job).0,
+            &*job.schedule,
+            agent_and_prompt(&job).1
+        ),
         ("general", "every 1h", "do it")
     );
     assert_eq!(job.directory, stored(world.a.path()));
@@ -1101,4 +1108,65 @@ async fn a_run_that_was_taken_over_saves_nothing() {
         assert!(!world.a.path().join("loop-state").exists());
         assert!(read_inbox(world.a.path()).expect("inbox").is_empty());
     }
+}
+
+/// The agent and prompt of the stored agent job `job`.
+fn agent_and_prompt(job: &codemason_types::AppJob) -> (&str, &str) {
+    match &job.work {
+        codemason_types::JobWork::Agent { agent, prompt } => (agent, prompt),
+        codemason_types::JobWork::Workflow(_) => panic!("a workflow job"),
+    }
+}
+
+#[tokio::test]
+async fn a_workflow_job_is_added_by_the_rules_of_every_job() {
+    let world = World::new();
+    let add = |id: &str, workflow: &str, schedule: &str| {
+        let new = NewAppWorkflow {
+            id,
+            schedule,
+            folder: world.a.path(),
+            workflow: JobWorkflow {
+                name: workflow.to_string(),
+                inputs: [("issue".to_string(), " 7 ".to_string())].into(),
+            },
+        };
+        add_app_workflow(&world.storage, &new, world.start)
+    };
+    let refused = |id: &str, workflow: &str, schedule: &str| {
+        let refused = add(id, workflow, schedule).expect_err("refused");
+        assert_eq!(world.storage.list_app_jobs().expect("jobs"), []);
+        refused
+    };
+    let no_workflow = refused("tides", " \t", "every 1h");
+    assert!(
+        matches!(no_workflow, AppJobError::NoWorkflow),
+        "{no_workflow:?}"
+    );
+    let bad_id = refused("a b", "flow", "every 1h");
+    assert!(
+        matches!(&bad_id, AppJobError::BadId(id) if id == "a b"),
+        "{bad_id:?}"
+    );
+    let bad_schedule = refused("tides", "flow", " sometimes ");
+    assert!(
+        matches!(&bad_schedule, AppJobError::BadSchedule { text, .. } if text == "sometimes"),
+        "{bad_schedule:?}"
+    );
+
+    let job = add(" tides ", " flow ", " every 1h ").expect("add the job");
+    assert_eq!((&*job.id, &*job.schedule), ("tides", "every 1h"));
+    let JobWork::Workflow(workflow) = &job.work else {
+        panic!("{job:?}");
+    };
+    assert_eq!(workflow.name, "flow");
+    assert_eq!(workflow.inputs["issue"], " 7 ", "a value is kept as given");
+    assert_eq!(world.storage.list_app_jobs().expect("jobs"), [job]);
+
+    let taken = add("tides", "other", "every 1h").expect_err("taken");
+    assert!(
+        matches!(&taken, AppJobError::Taken { id, .. } if id == "tides"),
+        "{taken:?}"
+    );
+    assert_eq!(world.storage.list_app_jobs().expect("jobs").len(), 1);
 }

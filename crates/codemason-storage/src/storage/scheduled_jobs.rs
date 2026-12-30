@@ -5,20 +5,25 @@
 //! module), and a due time is claimed the same way. Depends on `rusqlite`,
 //! `chrono` and the connections of [`Storage`].
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use codemason_types::{AppJob, JobSource, ScheduledRun};
+use codemason_types::{AppJob, JobSource, JobWork, JobWorkflow, ScheduledRun};
+use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use super::Storage;
+use super::job_workflows::{job_workflow_sessions_on, standing_sql};
 use super::project_store::known_project_id_on;
-use super::scheduled::{ClaimOutcome, RunOwner, record_claimed_run, required_time, time_column};
+use super::scheduled::{
+    ClaimOutcome, Hold, RunOwner, record_claimed_run, required_time, time_column,
+};
 
 /// Column list for [`job_from_row`].
 const JOB_COLUMNS: &str = "id, agent, prompt, directory, schedule, start_at, session_id, \
-     enabled, stateful, reset_session, next_due, last_fired, created_at";
+     enabled, stateful, reset_session, next_due, last_fired, created_at, workflow, \
+     workflow_inputs";
 
 /// A request to start the run of one due time of an app job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,17 +53,28 @@ impl Storage {
     ///
     /// Returns an error if the write fails.
     pub fn insert_app_job(&self, job: &AppJob) -> Result<bool> {
+        // A workflow job also gets an agent that does not exist, so that a
+        // version that knows no `workflow` column fails it.
+        let (agent, prompt, workflow, inputs) = match &job.work {
+            JobWork::Agent { agent, prompt } => (agent.clone(), prompt.as_str(), None, None),
+            JobWork::Workflow(workflow) => (
+                format!("workflow:{}", workflow.name),
+                "",
+                Some(workflow.name.as_str()),
+                Some(serde_json::to_string(&workflow.inputs)?),
+            ),
+        };
         let conn = lock_conn!(self)?;
         let changed = conn.execute(
             &format!(
                 "INSERT INTO scheduled_jobs ({JOB_COLUMNS}) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
                  ON CONFLICT(id) DO NOTHING"
             ),
             params![
                 job.id,
-                job.agent,
-                job.prompt,
+                agent,
+                prompt,
                 job.directory,
                 job.schedule,
                 job.start_at.map(|at| at.to_rfc3339()),
@@ -69,6 +85,8 @@ impl Storage {
                 job.next_due.to_rfc3339(),
                 job.last_fired.map(|at| at.to_rfc3339()),
                 job.created_at.to_rfc3339(),
+                workflow,
+                inputs,
             ],
         )?;
         Ok(changed > 0)
@@ -189,7 +207,9 @@ impl Storage {
 
     /// The first job that is running now, in this process or another, as seen by
     /// `owner`: one of the app's jobs `ids`, or any job, also one of the config,
-    /// whose run works in one of `sessions`. A suspended run does not count.
+    /// whose run works in one of `sessions`. A suspended run does not count. A
+    /// run that started a workflow run counts for as long as that one runs or
+    /// waits for an approval, also after it has ended itself.
     /// Returned with its source, as only a job of the app can be stopped by hand.
     ///
     /// # Errors
@@ -202,7 +222,33 @@ impl Storage {
         owner: RunOwner<'_>,
     ) -> Result<Option<(JobSource, String)>> {
         let conn = lock_conn_read!(self)?;
-        running_job_on(&conn, ids, sessions, owner)
+        let running = running_job_on(&conn, ids, sessions, owner)?;
+        Ok(running.map(|(source, id, _)| (source, id)))
+    }
+
+    /// The first job whose run stands in the way of deleting project
+    /// `project_id`, as seen by `owner`: one that [`Self::running_job`] finds with
+    /// `ids`, `sessions` and the sessions of the workflows that jobs started in
+    /// the project, or one that is still starting its workflow in a folder of
+    /// the project.
+    ///
+    /// # Returns
+    ///
+    /// The source and id of the job, and whether its run waits for an approval
+    /// or is running.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a query fails.
+    pub fn running_project_job(
+        &self,
+        project_id: &str,
+        ids: &[String],
+        sessions: &[String],
+        owner: RunOwner<'_>,
+    ) -> Result<Option<(JobSource, String, Hold)>> {
+        let conn = lock_conn_read!(self)?;
+        running_project_job_on(&conn, project_id, ids, sessions, owner)
     }
 
     /// Deletes the jobs `ids`, keeping their runs, unless one of them or a job in
@@ -224,9 +270,44 @@ impl Storage {
         sessions: &[String],
         owner: RunOwner<'_>,
     ) -> Result<Option<(JobSource, String)>> {
+        let running =
+            self.delete_jobs_unless(ids, |conn| running_job_on(conn, ids, sessions, owner))?;
+        Ok(running.map(|(source, id, _)| (source, id)))
+    }
+
+    /// [`Self::delete_idle_app_jobs`] for the jobs `ids` of project `project_id`,
+    /// which is to be deleted: they also stay while [`Self::running_project_job`]
+    /// finds a job.
+    ///
+    /// # Returns
+    ///
+    /// What [`Self::running_project_job`] found, and then nothing was deleted;
+    /// else `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the transaction fails; nothing is deleted then.
+    pub fn delete_idle_project_jobs(
+        &self,
+        project_id: &str,
+        ids: &[String],
+        sessions: &[String],
+        owner: RunOwner<'_>,
+    ) -> Result<Option<(JobSource, String, Hold)>> {
+        self.delete_jobs_unless(ids, |conn| {
+            running_project_job_on(conn, project_id, ids, sessions, owner)
+        })
+    }
+
+    /// Deletes the jobs `ids` unless `running` finds a job, in one transaction.
+    fn delete_jobs_unless(
+        &self,
+        ids: &[String],
+        running: impl FnOnce(&Connection) -> Result<Option<(JobSource, String, Hold)>>,
+    ) -> Result<Option<(JobSource, String, Hold)>> {
         let mut conn = lock_conn!(self)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let running = running_job_on(&tx, ids, sessions, owner)?;
+        let running = running(&tx)?;
         if running.is_none() {
             tx.execute(
                 "DELETE FROM scheduled_jobs WHERE id IN (SELECT value FROM json_each(?1))",
@@ -412,43 +493,123 @@ impl Storage {
     }
 }
 
+/// See [`Storage::running_project_job`].
+fn running_project_job_on(
+    conn: &Connection,
+    project_id: &str,
+    ids: &[String],
+    sessions: &[String],
+    owner: RunOwner<'_>,
+) -> Result<Option<(JobSource, String, Hold)>> {
+    // First: without a transaction, a run that gets its workflow run meanwhile is
+    // found below.
+    if let Some((source, id)) = starting_job_on(conn, project_id, owner)? {
+        return Ok(Some((source, id, Hold::Running)));
+    }
+    let mut sessions = sessions.to_vec();
+    sessions.extend(job_workflow_sessions_on(conn, project_id)?);
+    running_job_on(conn, ids, &sessions, owner)
+}
+
+/// The first job of any source with a live run in project `project_id` that has
+/// yet to get its workflow run. It has no session, so its folder tells the
+/// project.
+fn starting_job_on(
+    conn: &Connection,
+    project_id: &str,
+    owner: RunOwner<'_>,
+) -> Result<Option<(JobSource, String)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT source, job_id, directory FROM scheduled_runs \
+         WHERE workflow IS NOT NULL AND workflow_run_id IS NULL AND ended_at IS NULL \
+         AND (owner = ?1 OR heartbeat_ms >= ?2) ORDER BY started_at",
+    )?;
+    let runs = stmt
+        .query_map(params![owner.token, owner.stale_before_ms], |row| {
+            let source: String = row.get(0)?;
+            Ok((JobSource::from_label(&source), row.get(1)?, row.get(2)?))
+        })?
+        .collect::<rusqlite::Result<Vec<(JobSource, String, String)>>>()?;
+    for (source, id, folder) in runs {
+        if known_project_id_on(conn, &folder)?.as_deref() == Some(project_id) {
+            return Ok(Some((source, id)));
+        }
+    }
+    Ok(None)
+}
+
 /// The first job of the app in `ids`, or of any source with a run in one of
 /// `sessions`, whose run has not ended, is not suspended and belongs to `owner`
-/// or has a recent heartbeat.
+/// or has a recent heartbeat. A run linked to a workflow run is judged by that
+/// one instead: it must run or wait.
 fn running_job_on(
     conn: &Connection,
     ids: &[String],
     sessions: &[String],
     owner: RunOwner<'_>,
-) -> Result<Option<(JobSource, String)>> {
+) -> Result<Option<(JobSource, String, Hold)>> {
+    let standing = standing_sql("?6", "?4");
     Ok(conn
         .query_row(
-            "SELECT source, job_id FROM scheduled_runs \
-             WHERE ((source = ?1 AND job_id IN (SELECT value FROM json_each(?2))) \
-                 OR session_id IN (SELECT value FROM json_each(?5))) \
-             AND ended_at IS NULL AND suspended = 0 AND (owner = ?3 OR heartbeat_ms >= ?4) \
-             ORDER BY started_at LIMIT 1",
+            &format!(
+                "SELECT r.source, r.job_id, \
+                     r.workflow_run_id IS NOT NULL AND {standing} = 'waiting' \
+                 FROM scheduled_runs r LEFT JOIN workflow_runs w ON w.id = r.workflow_run_id \
+                 WHERE ((r.source = ?1 AND r.job_id IN (SELECT value FROM json_each(?2))) \
+                     OR r.session_id IN (SELECT value FROM json_each(?5))) \
+                 AND CASE WHEN r.workflow_run_id IS NULL \
+                     THEN r.ended_at IS NULL AND r.suspended = 0 \
+                         AND (r.owner = ?3 OR r.heartbeat_ms >= ?4) \
+                     ELSE {standing} IN ('running', 'waiting') END \
+                 ORDER BY r.started_at LIMIT 1"
+            ),
             params![
                 JobSource::App.as_str(),
                 serde_json::to_string(ids)?,
                 owner.token,
                 owner.stale_before_ms,
-                serde_json::to_string(sessions)?
+                serde_json::to_string(sessions)?,
+                owner.now_ms
             ],
             |row| {
                 let source: String = row.get(0)?;
-                Ok((JobSource::from_label(&source), row.get(1)?))
+                let hold = if row.get(2)? {
+                    Hold::Waiting
+                } else {
+                    Hold::Running
+                };
+                Ok((JobSource::from_label(&source), row.get(1)?, hold))
             },
         )
         .optional()?)
+}
+
+/// What the job of `row` does. The `workflow` column decides, not the agent.
+fn work_from_row(row: &Row<'_>) -> rusqlite::Result<JobWork> {
+    let Some(name) = row.get::<_, Option<String>>("workflow")? else {
+        return Ok(JobWork::Agent {
+            agent: row.get("agent")?,
+            prompt: row.get("prompt")?,
+        });
+    };
+    let inputs = match row.get::<_, Option<String>>("workflow_inputs")? {
+        Some(text) => serde_json::from_str(&text).map_err(|e| {
+            let column = row
+                .as_ref()
+                .column_index("workflow_inputs")
+                .unwrap_or_default();
+            rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(e))
+        })?,
+        None => BTreeMap::new(),
+    };
+    Ok(JobWork::Workflow(JobWorkflow { name, inputs }))
 }
 
 /// Maps a row selected as [`JOB_COLUMNS`].
 fn job_from_row(row: &Row<'_>) -> rusqlite::Result<AppJob> {
     Ok(AppJob {
         id: row.get("id")?,
-        agent: row.get("agent")?,
-        prompt: row.get("prompt")?,
+        work: work_from_row(row)?,
         directory: row.get("directory")?,
         schedule: row.get("schedule")?,
         start_at: time_column(row, "start_at")?,

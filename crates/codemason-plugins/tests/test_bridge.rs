@@ -210,6 +210,8 @@ fn scanned_plugin_skill_dirs_only_include_enabled_plugins() {
     assert_eq!(dirs, vec![plugin.join("skills")]);
 }
 
+// `assert_eq!` would need the whole tuple type spelled out to say "empty".
+#[allow(clippy::assert_is_empty)]
 #[test]
 fn scanned_plugin_mcp_servers_prefix_ids_and_only_include_enabled() {
     let tree = TempTree::new("mcp");

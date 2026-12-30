@@ -343,6 +343,8 @@ mod test_input_queue_slash;
 mod test_input_transition_spool;
 #[path = "test_input_unicode.rs"]
 mod test_input_unicode;
+#[path = "test_job_notice.rs"]
+mod test_job_notice;
 #[path = "test_late_results.rs"]
 mod test_late_results;
 #[path = "test_layout_extra.rs"]
@@ -599,6 +601,8 @@ mod test_scheduled_add_positional;
 mod test_scheduled_command;
 #[path = "test_scheduled_panel.rs"]
 mod test_scheduled_panel;
+#[path = "test_scheduled_workflow.rs"]
+mod test_scheduled_workflow;
 #[path = "test_scrolling.rs"]
 mod test_scrolling;
 #[path = "test_search_field_caret.rs"]

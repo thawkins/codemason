@@ -329,3 +329,77 @@ fn opening_a_current_database_does_not_wait_for_a_writer() {
     // An opener that needs the lock gives up only after 30 s.
     assert!(since.elapsed() < Duration::from_secs(15));
 }
+
+#[test]
+fn a_version_32_database_gets_the_columns_and_keeps_its_jobs() {
+    let dir = crate::test_temp_dir().unwrap();
+    let path = dir.path().join("codemason.db");
+    drop(Storage::open(&path).unwrap());
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch(
+        "ALTER TABLE scheduled_jobs DROP COLUMN workflow;
+         ALTER TABLE scheduled_jobs DROP COLUMN workflow_inputs;
+         ALTER TABLE scheduled_runs DROP COLUMN workflow;
+         ALTER TABLE scheduled_runs DROP COLUMN workflow_run_id;
+         ALTER TABLE scheduled_runs DROP COLUMN announced;
+         ALTER TABLE workflow_runs DROP COLUMN from_job;
+         INSERT INTO scheduled_jobs (id, agent, prompt, directory, schedule, enabled,
+             stateful, reset_session, next_due, created_at)
+             VALUES ('tides', 'general', 'check the tides', '/work', 'every 1h', 1, 0, 1,
+             '2027-01-15T08:00:00+00:00', '2027-01-15T06:00:00+00:00');
+         INSERT INTO scheduled_runs (id, source, job_id, directory, trigger, started_at,
+             backend, owner, heartbeat_ms)
+             VALUES ('r', 'app', 'tides', '/work', 'manual', '2027-01-15T07:00:00+00:00',
+             'local', 'o', 0);
+         INSERT INTO workflow_runs (id, name, source, inputs_json, working_dir,
+             run_session_id, status, heartbeat_ms, started_ms)
+             VALUES ('w', 'n', 's', '{}', '/work', 'session', 'waiting', 0, 0);
+         UPDATE settings SET value = '32' WHERE key = 'schema_version';",
+    )
+    .unwrap();
+    drop(old);
+
+    let storage = Storage::open(&path).unwrap();
+
+    let job = storage.app_job("tides").unwrap().unwrap();
+    assert_eq!(job.agent(), Some("general"));
+    assert_eq!(job.next_due.to_rfc3339(), "2027-01-15T08:00:00+00:00");
+    for (sql, value) in [
+        ("SELECT id FROM scheduled_runs WHERE workflow IS NULL", "r"),
+        (
+            "SELECT id FROM scheduled_runs WHERE workflow_run_id IS NULL",
+            "r",
+        ),
+        ("SELECT announced FROM scheduled_runs", "[]"),
+        ("SELECT CAST(from_job AS TEXT) FROM workflow_runs", "0"),
+        (
+            "SELECT id FROM scheduled_jobs WHERE workflow_inputs IS NULL",
+            "tides",
+        ),
+    ] {
+        assert_eq!(
+            column(&storage, sql),
+            BTreeSet::from([value.to_string()]),
+            "{sql}"
+        );
+    }
+}
+
+#[test]
+fn a_version_32_database_finds_the_run_of_a_session_by_index() {
+    let dir = crate::test_temp_dir().unwrap();
+    let path = dir.path().join("codemason.db");
+    drop(Storage::open(&path).unwrap());
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch(
+        "DROP INDEX idx_workflow_runs_session;
+         UPDATE settings SET value = '32' WHERE key = 'schema_version';",
+    )
+    .unwrap();
+    drop(old);
+
+    let storage = Storage::open(&path).unwrap();
+
+    let indexes = "SELECT name FROM sqlite_master WHERE type = 'index'";
+    assert!(column(&storage, indexes).contains("idx_workflow_runs_session"));
+}

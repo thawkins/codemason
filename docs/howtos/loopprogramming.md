@@ -649,11 +649,13 @@ Dialog values:
 
 - `agent`: `general`
 - `goal`: `produce a migration risk list for every TODO in src/`
-- `read-only`: `**` (nothing writable)
+- `read-only`: `**`
+- `tools`: `Read, Grep, Glob`
 - `max steps`: `30`
 
-With nothing writable the loop cannot mutate the workspace; the final tool-free
-answer is the deliverable and ends the loop with `completed`.
+The list of `tools` is what keeps the loop to reading. `read-only` alone refuses the file tools and
+the shell writes it recognises, but not a program that writes files itself. The final
+tool-free answer is the deliverable and ends the loop with `completed`.
 
 ### 13.4 Budgeted doc-coverage pass (curl-driven session, then GUI loop)
 

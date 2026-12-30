@@ -631,6 +631,9 @@ pub struct AgentManager {
     /// a repair never reads are cleared on the way in), so the cap bounds the
     /// memory.
     recently_finished: Arc<parking_lot::Mutex<RecentFinishLog>>,
+    /// The workflow runs that this process is advancing, with the agents of this
+    /// manager.
+    pub(crate) live_workflow_runs: crate::workflow::live::LiveRuns,
 }
 
 /// The reaped-task records kept for the frontend repair pass, and the count of
@@ -901,6 +904,7 @@ impl AgentManager {
             background_timeout_secs,
             has_pending_background: Arc::new(AtomicBool::new(false)),
             recently_finished: Arc::new(parking_lot::Mutex::new(RecentFinishLog::default())),
+            live_workflow_runs: crate::workflow::live::LiveRuns::default(),
         }
     }
 
@@ -975,6 +979,8 @@ impl AgentManager {
         // e.g., "explore-a1b2c3d4" instead of full UUID
         let task_id = make_task_id(agent_name);
         let start = Instant::now();
+        // An error fails the run below, once the task is registered.
+        let config = self.processor.agent_config(parent_session_id).await;
         // Create isolated session
         let child_session = self.processor.session_manager.create_child_session(
             working_dir.to_path_buf(),
@@ -984,13 +990,15 @@ impl AgentManager {
         let child_sid = child_session.id.clone();
 
         // Register task entry
-        let model = self.resolve_subagent_model(
-            agent_name,
-            model_override,
-            working_dir,
-            &self.processor.load_config_cached(),
-            "sub-agent",
-        );
+        let model = config.as_ref().ok().and_then(|config| {
+            self.resolve_subagent_model(
+                agent_name,
+                model_override,
+                working_dir,
+                config,
+                "sub-agent",
+            )
+        });
         let entry = build_task_entry(
             &task_id,
             parent_session_id,
@@ -1042,6 +1050,7 @@ impl AgentManager {
         // (FR-017, FR-034). The foreground path has no configured total-run
         // bound, so an absent per-call bound leaves it unbounded as before.
         let run = self.run_subagent(
+            config,
             &child_sid,
             agent_name,
             task_prompt,
@@ -1212,7 +1221,7 @@ impl AgentManager {
             false,
             time_bound_secs,
             None,
-            self.processor.load_config_cached(),
+            self.processor.agent_config(parent_session_id).await,
             |_| std::future::ready(Ok(())),
         )
         .await
@@ -1257,7 +1266,7 @@ impl AgentManager {
             false,
             time_bound_secs,
             None,
-            self.processor.load_config_cached(),
+            self.processor.agent_config(parent_session_id).await,
             setup,
         )
         .await
@@ -1290,7 +1299,7 @@ impl AgentManager {
             false,
             time_bound_secs,
             None,
-            self.processor.load_config_cached(),
+            self.processor.agent_config(parent_session_id).await,
             |_| std::future::ready(Ok(())),
         )
         .await
@@ -1331,7 +1340,7 @@ impl AgentManager {
             true,
             None,
             None,
-            self.processor.load_config_cached(),
+            self.processor.agent_config(parent_session_id).await,
             |_| std::future::ready(Ok(())),
         )
         .await
@@ -1379,7 +1388,7 @@ impl AgentManager {
                 false,
                 None,
                 Some(session_id),
-                self.processor.load_config_for(working_dir),
+                Ok(self.processor.load_config_for(working_dir)),
                 |_| std::future::ready(Ok(())),
             )
             .await;
@@ -1502,7 +1511,7 @@ impl AgentManager {
                 false,
                 None,
                 Some(child_session_id.to_string()),
-                self.processor.load_config_cached(),
+                self.processor.agent_config(child_session_id).await,
                 |_| std::future::ready(Ok(())),
             )
             .await?;
@@ -1513,7 +1522,8 @@ impl AgentManager {
     /// [`spawn_background_with_setup`]. `detached` toggles whether the task
     /// participates in the wait/list surface (see [`TaskEntry::detached`]);
     /// `watched` registers it with a waiter (see [`Self::spawn_detached_watched`]);
-    /// `setup` runs on the new child session id before the task is registered.
+    /// `setup` runs on the new child session id before the task is registered. An error
+    /// in `config` refuses the task, but only after the limit has.
     #[allow(clippy::too_many_arguments)]
     async fn spawn_background_mode<F, Fut>(
         &self,
@@ -1526,7 +1536,7 @@ impl AgentManager {
         watched: bool,
         time_bound_secs: Option<u64>,
         existing_child: Option<String>,
-        config: Arc<Config>,
+        config: anyhow::Result<Arc<Config>>,
         setup: F,
     ) -> anyhow::Result<TaskEntry>
     where
@@ -1565,6 +1575,8 @@ impl AgentManager {
                 )
             );
         }
+
+        let config = config?;
 
         // D4 fix: Generate human-readable task ID based on agent name
         // e.g., "explore-a1b2c3d4" instead of full UUID
@@ -2599,8 +2611,10 @@ impl AgentManager {
     }
 
     /// Internal helper: resolve agent and run through the processor loop.
+    /// Fails when `config`, which it is resolved in, could not be looked up.
     async fn run_subagent(
         &self,
+        config: anyhow::Result<Arc<Config>>,
         child_session_id: &str,
         agent_name: &str,
         task_prompt: &str,
@@ -2609,7 +2623,7 @@ impl AgentManager {
         working_dir: &std::path::Path,
         allowed_tools: Option<&[&str]>,
     ) -> anyhow::Result<Message> {
-        let config = self.processor.load_config_cached();
+        let config = config?;
         let agent = crate::agent::resolve_agent_with_customs_and_model(
             agent_name,
             &config,

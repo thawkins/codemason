@@ -143,8 +143,8 @@ fn test_research_schedule_creates_a_research_job() {
         .app_job("research-ai-tools")
         .expect("read")
         .expect("stored");
-    assert_eq!(row.agent, RESEARCH_AGENT);
-    assert_eq!(row.prompt, "/research update ai-tools");
+    assert_eq!(agent_and_prompt(&row).0, RESEARCH_AGENT);
+    assert_eq!(agent_and_prompt(&row).1, "/research update ai-tools");
     assert_eq!(row.schedule, "every 7d");
     let schedules = app.research_schedules();
     assert_eq!(schedules.len(), 1);
@@ -165,7 +165,7 @@ fn test_research_schedule_replaces_an_existing_schedule() {
         .expect("read")
         .expect("stored");
     assert_eq!(row.schedule, "every 30d");
-    assert!(row.prompt.ends_with(NOTIFY_ALWAYS_FLAG));
+    assert!(agent_and_prompt(&row).1.ends_with(NOTIFY_ALWAYS_FLAG));
 }
 
 #[test]
@@ -723,4 +723,12 @@ async fn test_schedule_command_warns_and_still_schedules() {
     );
     let row = app.storage.app_job("research-ai-tools");
     assert_eq!(row.expect("read").expect("stored").schedule, "every 30d");
+}
+
+/// The agent and prompt of the stored agent job `job`.
+fn agent_and_prompt(job: &codemason_types::AppJob) -> (&str, &str) {
+    match &job.work {
+        codemason_types::JobWork::Agent { agent, prompt } => (agent, prompt),
+        codemason_types::JobWork::Workflow(_) => panic!("a workflow job"),
+    }
 }

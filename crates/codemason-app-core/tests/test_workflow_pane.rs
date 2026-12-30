@@ -20,9 +20,10 @@ use codemason_app_core::workflow_pane::{
     RunView, StepState, StepView, WorkflowPaneAction, shown_text,
 };
 use codemason_storage::{
-    DecideOutcome, NewWorkflowRun, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
+    DecideOutcome, NewWorkflowRun, RunOwner, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
     WorkflowStepStatus,
 };
+use codemason_types::{JobSource, RunTrigger, ScheduledRun};
 use codemason_workflow::Exit;
 use serde_json::{Value, json};
 
@@ -55,6 +56,7 @@ fn report(source: &str, status: DisplayStatus, steps: Vec<WorkflowStepRow>) -> R
             agent_starts: 0,
             started_ms: 1,
             ended_ms: None,
+            from_job: false,
         },
         status,
         steps,
@@ -883,6 +885,50 @@ async fn folder_is_checked_when_the_action_runs() {
     }
     assert_eq!(f.stored(&id, "accept"), STILL_WAITING);
     assert_eq!(f.run_status(&id), WorkflowRunStatus::Waiting);
+}
+
+/// The run of a job goes by the rules of its own folder, so it does not matter which
+/// one is open.
+#[tokio::test]
+async fn the_run_of_a_job_can_be_answered_in_any_folder() {
+    let mut f = Fixture::new();
+    let mut job_run = ScheduledRun::start(
+        "job-run".to_string(),
+        JobSource::App,
+        "nightly".to_string(),
+        f.folder().display().to_string(),
+        RunTrigger::Schedule,
+        "local".to_string(),
+    );
+    job_run.workflow = Some("flow".to_string());
+    let owner = RunOwner {
+        token: "other",
+        now_ms: 1,
+        stale_before_ms: 0,
+    };
+    let storage = &f.app.storage;
+    assert!(storage.start_scheduled_run(&job_run, owner).expect("start"));
+    let run = NewWorkflowRun {
+        id: "run".to_string(),
+        name: "flow".to_string(),
+        source: approvals(&["accept"]).to_string(),
+        inputs_json: "{}".to_string(),
+        working_dir: f.folder().display().to_string(),
+        run_session_id: "session-run".to_string(),
+        starter_session_id: None,
+    };
+    let linked = storage.insert_job_workflow_run(&run, "other", "job-run", "other", 1);
+    assert!(linked.expect("link"));
+    f.start_step("run", "accept", WorkflowStepStatus::Waiting);
+    let parked = f.app.storage.park_workflow_run("run", "other", 1);
+    assert!(parked.expect("park"));
+
+    f.focus_another_folder();
+    f.show("run").await;
+    assert_eq!(allowed(&f.app, "accept"), [true, true, true, false]);
+    f.act(approve("accept", "")).await;
+    assert_eq!(f.action_error(), "");
+    assert_eq!(f.stored("run", "accept").1, "approved");
 }
 
 #[tokio::test]

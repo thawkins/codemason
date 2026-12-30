@@ -901,7 +901,8 @@ async fn export_scopes_jobs_to_the_session() {
     let imported = target.list_app_jobs().expect("list jobs");
     assert_eq!(imported.len(), 1);
     assert_eq!(
-        imported[0].prompt, "session A's job",
+        agent_and_prompt(&imported[0]).1,
+        "session A's job",
         "the other session's job must not be exported"
     );
     assert_eq!(
@@ -1523,4 +1524,12 @@ async fn a_failed_import_removes_the_session_folder_it_made() {
     assert!(storage.list_sessions().expect("sessions").is_empty());
     assert!(into.path().join("kept").is_dir());
     assert!(!into.path().join("kept/made").exists());
+}
+
+/// The agent and prompt of the stored agent job `job`.
+fn agent_and_prompt(job: &codemason_types::AppJob) -> (&str, &str) {
+    match &job.work {
+        codemason_types::JobWork::Agent { agent, prompt } => (agent, prompt),
+        codemason_types::JobWork::Workflow(_) => panic!("a workflow job"),
+    }
 }

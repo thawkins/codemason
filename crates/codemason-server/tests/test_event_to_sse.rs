@@ -803,6 +803,30 @@ fn test_workflow_run_updated() {
     );
 }
 
+#[test]
+fn test_job_approval_waiting() {
+    let (name, v) = parse_data(&Event::JobApprovalWaiting {
+        job: "config:nightly".into(),
+        workflow: "release".into(),
+        run_id: "r1".into(),
+        step: "accept".into(),
+        attempt: 2,
+        folder: "/work".into(),
+    });
+    assert_eq!(name, "job_approval_waiting");
+    assert_eq!(
+        v,
+        serde_json::json!({
+            "job": "config:nightly",
+            "workflow": "release",
+            "run_id": "r1",
+            "step": "accept",
+            "attempt": 2,
+            "folder": "/work",
+        })
+    );
+}
+
 // ---------------------------------------------------------------------------
 // event_to_sse wrapper coverage (audit gap: only the inner event_to_parts was
 // exercised; the public wrapper that actually builds the `SseEvent` was not).

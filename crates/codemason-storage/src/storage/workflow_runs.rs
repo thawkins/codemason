@@ -69,6 +69,8 @@ pub struct WorkflowRunRow {
     pub started_ms: i64,
     /// When the run ended.
     pub ended_ms: Option<i64>,
+    /// A scheduled job started the run.
+    pub from_job: bool,
 }
 
 /// What a list of runs needs of one run, without the stored texts.
@@ -263,7 +265,7 @@ pub enum CancelOutcome {
 /// Column list for [`run_from_row`].
 const RUN_COLUMNS: &str = "id, name, source, inputs_json, working_dir, run_session_id, \
      starter_session_id, status, reason, cancel_requested, owner, heartbeat_ms, active_ms, \
-     agent_starts, started_ms, ended_ms";
+     agent_starts, started_ms, ended_ms, from_job";
 
 /// Column list for [`step_from_row`].
 const STEP_COLUMNS: &str = "run_id, step, attempt, status, exit, output, reason, session_id, \
@@ -282,23 +284,7 @@ impl Storage {
         now_ms: i64,
     ) -> Result<()> {
         let conn = lock_conn!(self)?;
-        conn.execute(
-            "INSERT INTO workflow_runs \
-             (id, name, source, inputs_json, working_dir, run_session_id, starter_session_id, \
-              status, owner, heartbeat_ms, started_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'running', ?8, ?9, ?9)",
-            params![
-                run.id,
-                run.name,
-                run.source,
-                run.inputs_json,
-                run.working_dir,
-                run.run_session_id,
-                run.starter_session_id,
-                owner,
-                now_ms,
-            ],
-        )?;
+        insert_run_on(&conn, run, owner, now_ms, false)?;
         Ok(())
     }
 
@@ -405,6 +391,23 @@ impl Storage {
             .optional()?;
         tx.commit()?;
         Ok(beat)
+    }
+
+    /// Records that the run `id` is alive at `now_ms`, if `owner` owns it, for a
+    /// process that knows this without a word of the runner. Unlike
+    /// [`Self::heartbeat_workflow_run`] it never moves the heartbeat back.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn keep_workflow_run_alive(&self, id: &str, owner: &str, now_ms: i64) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "UPDATE workflow_runs SET heartbeat_ms = ?3 \
+             WHERE id = ?1 AND owner = ?2 AND heartbeat_ms < ?3",
+            params![id, owner, now_ms],
+        )?;
+        Ok(())
     }
 
     /// Records a new attempt of `step` and returns its number.
@@ -823,8 +826,38 @@ impl Storage {
     }
 }
 
+/// [`Storage::insert_workflow_run`] on `conn`, which may be a transaction.
+/// `from_job` records that a scheduled job starts the run.
+pub(super) fn insert_run_on(
+    conn: &Connection,
+    run: &NewWorkflowRun,
+    owner: &str,
+    now_ms: i64,
+    from_job: bool,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO workflow_runs \
+         (id, name, source, inputs_json, working_dir, run_session_id, starter_session_id, \
+          status, owner, heartbeat_ms, started_ms, from_job) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'running', ?8, ?9, ?9, ?10)",
+        params![
+            run.id,
+            run.name,
+            run.source,
+            run.inputs_json,
+            run.working_dir,
+            run.run_session_id,
+            run.starter_session_id,
+            owner,
+            now_ms,
+            from_job,
+        ],
+    )?;
+    Ok(())
+}
+
 /// Marks the steps that were running as `interrupted`: their runner is gone.
-fn interrupt_steps(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+pub(super) fn interrupt_steps(conn: &Connection, id: &str) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE workflow_steps SET status = 'interrupted' \
          WHERE run_id = ?1 AND status = 'running'",
@@ -878,6 +911,7 @@ fn run_from_row(row: &Row<'_>) -> rusqlite::Result<WorkflowRunRow> {
         agent_starts: row.get("agent_starts")?,
         started_ms: row.get("started_ms")?,
         ended_ms: row.get("ended_ms")?,
+        from_job: row.get("from_job")?,
     })
 }
 

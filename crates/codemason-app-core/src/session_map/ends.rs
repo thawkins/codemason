@@ -406,6 +406,9 @@ impl App {
 /// # Errors
 ///
 /// Returns a message when the spec cannot be read.
+// `session_map` re-exports it for `/spec coverage`, which `pub(super)` would not allow, and CI's
+// dead-code lint refuses the `pub` that `redundant_pub_crate` suggests.
+#[allow(clippy::redundant_pub_crate)]
 pub(crate) fn read_coverage(manager: &SpecManager, id: &SpecId) -> Result<String, String> {
     let rt = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
     // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1

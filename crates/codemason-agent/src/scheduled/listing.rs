@@ -12,7 +12,9 @@
 use chrono::{DateTime, FixedOffset, Utc};
 use codemason_config::{ConfigJob, ExecutionBackendKind, JobTrigger};
 use codemason_types::schedule::{Schedule, parse_schedule};
-use codemason_types::{AppJob, JobSource, ScheduledRun};
+use codemason_types::{AppJob, JobSource, JobWork, JobWorkflow, RunStanding, ScheduledRun};
+
+use super::notify::WAITING;
 
 /// The path segment that the routes of single runs take, so that no config job
 /// with this id can be reached there.
@@ -46,12 +48,27 @@ impl JobDefinition {
         }
     }
 
-    /// What its agent is asked to do.
+    /// What its agent is asked to do; `None` for a job that runs a workflow.
     #[must_use]
-    pub fn prompt(&self) -> &str {
+    pub fn prompt(&self) -> Option<&str> {
         match self {
-            Self::App(job) => &job.prompt,
-            Self::Config(job) => &job.prompt,
+            Self::App(job) => match &job.work {
+                JobWork::Agent { prompt, .. } => Some(prompt),
+                JobWork::Workflow(_) => None,
+            },
+            Self::Config(job) => job.workflow.is_none().then_some(job.prompt.as_str()),
+        }
+    }
+
+    /// The workflow it runs, if it runs one.
+    #[must_use]
+    pub fn workflow(&self) -> Option<&JobWorkflow> {
+        match self {
+            Self::App(job) => match &job.work {
+                JobWork::Agent { .. } => None,
+                JobWork::Workflow(workflow) => Some(workflow),
+            },
+            Self::Config(job) => job.workflow.as_ref(),
         }
     }
 
@@ -122,6 +139,9 @@ pub struct ListedJob {
     /// [`Self::directory`], of an app job one in any folder, suspended or not.
     /// Never true for a config job that repeats the id of an earlier one.
     pub running: bool,
+    /// The run that holds it back waits for a person to answer an approval.
+    /// [`Self::running`] is true as well.
+    pub waiting: bool,
     /// An earlier job of the config has the same id. Whatever names this one
     /// then means that one.
     pub repeated: bool,
@@ -258,6 +278,11 @@ impl ListedJob {
             let warning = "an earlier job has the same id: only that one runs";
             warnings.push(warning.to_string());
         }
+        if let JobDefinition::Config(job) = &self.definition
+            && let Some(conflict) = job.conflict()
+        {
+            warnings.push(format!("it never runs: it {conflict}"));
+        }
         if self.source() == JobSource::Config && self.id() == RUNS_SEGMENT {
             warnings.push(format!(
                 "the id `{RUNS_SEGMENT}` cannot be reached over HTTP: choose another"
@@ -325,13 +350,20 @@ pub(super) fn split_name(name: &str) -> Option<(JobSource, &str)> {
         .map(|source| (source, id))
 }
 
-/// How `run` stands: `success`, `error`, `cancelled`, `skipped`, `suspended` or
-/// `running`.
+/// How `run` stands: `success`, `error`, `cancelled`, `skipped`, `suspended`,
+/// `running`, `waiting for approval` or `interrupted`.
+///
+/// Where a reader has filled in how its workflow run stands, that counts: it can
+/// have ended since, or have been resumed after the run was closed.
 #[must_use]
 pub fn run_state(run: &ScheduledRun) -> &'static str {
-    match run.outcome {
-        Some(outcome) => outcome.as_str(),
-        None if run.suspended => "suspended",
-        None => "running",
+    match (run.standing, run.outcome) {
+        (Some(RunStanding::Waiting), _) => WAITING,
+        (Some(RunStanding::Running), _) => "running",
+        (Some(RunStanding::Ended(outcome)), _) => outcome.as_str(),
+        (Some(RunStanding::Interrupted) | None, Some(outcome)) => outcome.as_str(),
+        (Some(RunStanding::Interrupted), None) => "interrupted",
+        (None, None) if run.suspended => "suspended",
+        (None, None) => "running",
     }
 }

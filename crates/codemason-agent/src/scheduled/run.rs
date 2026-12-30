@@ -23,12 +23,12 @@ use chrono::Utc;
 use codemason_config::{Config, ExecutionBackendKind, ScheduledConfig};
 use codemason_storage::SessionKind;
 use codemason_types::sanitize::redact_secrets;
-use codemason_types::{RunOutcome, ScheduledRun};
+use codemason_types::{JobSource, RunOutcome, ScheduledRun};
 use futures::FutureExt;
 
 use super::backend::{SessionBackendGuard, backend_descriptor, stored_label};
 use super::notify::notify;
-use super::{FinishedRun, Job, JobEngine, JobKind, Prepared, StartedRun, app_run};
+use super::{FinishedRun, Job, JobEngine, JobKind, Prepared, StartedRun, Work, app_run};
 use crate::agent::resolve_agent_with_customs_and_model;
 use crate::session::processor::SessionProcessor;
 use crate::task::{
@@ -120,12 +120,9 @@ pub(super) async fn execute(
         Ending::Lost => return Ok(lost(&engine, run).await),
         Ending::Unanswered(e) => return Err(e),
     };
-    run.outcome = Some(outcome);
     run.detail = detail;
     run.output_ref = output_ref;
-    run.ended_at = Some(Utc::now());
-    let store = || store_outcome(&engine, &run, outcome);
-    let stored = until_stored(&engine, &run.id, patience, store).await;
+    let stored = conclude(&engine, &started, &mut run, outcome, patience).await;
     if !matches!(stored, Ok(true)) {
         if let (JobKind::Config { .. }, Some(_), Some(output)) =
             (&job.kind, &reply, &run.output_ref)
@@ -135,14 +132,37 @@ pub(super) async fn execute(
         stored?;
         return Ok(lost(&engine, run).await);
     }
-    match &job.kind {
+    Ok(FinishedRun { run, reply })
+}
+
+/// Ends `run`, the record of `started`, now with `outcome`, tells the job's
+/// targets and prunes its history. Returns `false`, having told nobody, when
+/// this engine has lost the run.
+///
+/// # Errors
+///
+/// Returns an error when the database fails for longer than `patience`.
+pub(super) async fn conclude(
+    engine: &JobEngine,
+    started: &StartedRun,
+    run: &mut ScheduledRun,
+    outcome: RunOutcome,
+    patience: Option<Duration>,
+) -> anyhow::Result<bool> {
+    run.outcome = Some(outcome);
+    run.ended_at = Some(Utc::now());
+    let store = || store_outcome(engine, run, outcome);
+    if !until_stored(engine, &run.id, patience, store).await? {
+        return Ok(false);
+    }
+    match &started.job.kind {
         JobKind::Config {
             notify: targets, ..
-        } => notify(targets, &run).await,
+        } => notify(targets, run).await,
         JobKind::App { .. } => {}
     }
-    prune(&engine, job, config.run_history_cap).await;
-    Ok(FinishedRun { run, reply })
+    prune(engine, &started.job, started.config.run_history_cap).await;
+    Ok(true)
 }
 
 /// Starts the agent of `started`, whose record is `run`, and waits until it has
@@ -162,7 +182,11 @@ async fn work(
     }
     let processor = &engine.processor;
     let config = processor.load_config_for(folder);
-    let agent = job.agent.as_deref().unwrap_or(&config.default_agent);
+    let agent = match &job.work {
+        Work::Agent { agent, .. } => agent.as_deref().unwrap_or(&config.default_agent),
+        // `workflow_run` does those.
+        Work::Workflow(_) => return Ending::Failed("the job runs a workflow".to_string()),
+    };
     let is_acp = is_acp_agent(processor, &config, agent, folder);
     // Resolving an unknown name would silently give a blank agent.
     if !crate::agent::agent_exists(agent, &config, folder) && !is_acp {
@@ -236,7 +260,9 @@ async fn work(
         }
     }
     let prompt = match &job.kind {
-        JobKind::App { stateful: true, .. } => app_run::prompt_with_notes(job).await,
+        JobKind::App { stateful: true, .. } => {
+            app_run::prompt_with_notes(job, &started.prompt).await
+        }
         JobKind::App {
             stateful: false, ..
         }
@@ -281,7 +307,7 @@ async fn work(
 }
 
 /// Why no run can work in `folder`, if none can.
-fn unusable_folder(folder: &Path) -> Option<String> {
+pub(super) fn unusable_folder(folder: &Path) -> Option<String> {
     let shown = folder.display();
     if !folder.is_absolute() {
         return Some(format!("folder `{shown}` is not an absolute path"));
@@ -328,7 +354,7 @@ async fn beat_until_lost(engine: &JobEngine, run_id: &str) {
 /// reporting the run as alive. An agent gets its tools when it starts, and a
 /// missed job starts together with the process. Returns `false` when the run was
 /// lost.
-async fn wait_for_mcp(engine: &JobEngine, run_id: &str) -> bool {
+pub(super) async fn wait_for_mcp(engine: &JobEngine, run_id: &str) -> bool {
     let settled = engine.processor.mcp_launch.settled();
     let limit = tokio::time::sleep(engine.timing.mcp_wait);
     tokio::pin!(settled, limit);
@@ -512,19 +538,19 @@ async fn store_outcome(
 /// Repeats `write` until the database takes it, and returns its answer. Giving
 /// up leaves a run open that holds back its job until this engine is silent for
 /// long enough, so only a caller with `patience` gets the error, after that time.
-async fn until_stored<F>(
+pub(super) async fn until_stored<T, F>(
     engine: &JobEngine,
     run_id: &str,
     patience: Option<Duration>,
     write: impl Fn() -> F,
-) -> anyhow::Result<bool>
+) -> anyhow::Result<T>
 where
-    F: Future<Output = anyhow::Result<bool>>,
+    F: Future<Output = anyhow::Result<T>>,
 {
     let since = Instant::now();
     loop {
         match write().await {
-            Ok(owned) => return Ok(owned),
+            Ok(answer) => return Ok(answer),
             Err(e) if patience.is_some_and(|limit| since.elapsed() >= limit) => {
                 return Err(e.context("the end of the run could not be stored"));
             }
@@ -536,8 +562,9 @@ where
     }
 }
 
-/// The answer for a run this engine has lost: the record as its new owner left it.
-async fn lost(engine: &JobEngine, run: ScheduledRun) -> FinishedRun {
+/// The answer for a run that is stored without this engine's record of it: one
+/// that it has lost, as the new owner left it, or one that was settled.
+pub(super) async fn lost(engine: &JobEngine, run: ScheduledRun) -> FinishedRun {
     let stored = engine.get_run(&run.id).await.unwrap_or_else(|e| {
         tracing::warn!(run = %run.id, error = %e, "scheduled run: could not read the record");
         None
@@ -584,12 +611,17 @@ async fn remove_output(run_id: &str, path: &str) {
 
 /// Deletes the runs of `job` beyond its `keep` newest.
 pub(super) async fn prune(engine: &JobEngine, job: &Job, keep: usize) {
-    let (source, id) = (job.source(), job.id.clone());
+    prune_runs(engine, job.source(), &job.id, keep).await;
+}
+
+/// [`prune`] for a job that is known by its id only.
+pub(super) async fn prune_runs(engine: &JobEngine, source: JobSource, job_id: &str, keep: usize) {
+    let id = job_id.to_string();
     let pruned = engine
         .processor
         .storage_op(move |s| s.prune_scheduled_runs(source, &id, keep))
         .await;
     if let Err(e) = pruned {
-        tracing::warn!(job = %job.id, error = %e, "scheduled run: could not prune the history");
+        tracing::warn!(job = %job_id, error = %e, "scheduled run: could not prune the history");
     }
 }

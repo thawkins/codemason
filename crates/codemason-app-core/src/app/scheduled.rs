@@ -45,12 +45,13 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
 
 /// What to tell about `error`: its own text, after `failed` when it is one of
 /// the database.
-fn refusal(error: &AppJobError, failed: &str) -> String {
+pub(super) fn refusal(error: &AppJobError, failed: &str) -> String {
     match error {
         AppJobError::Storage(e) => format!("{failed}: {e}"),
         AppJobError::BadId(_)
         | AppJobError::NoAgent
         | AppJobError::NoPrompt
+        | AppJobError::NoWorkflow
         | AppJobError::BadSchedule { .. }
         | AppJobError::Taken { .. }
         | AppJobError::Unknown(_)
@@ -66,6 +67,7 @@ fn start_refusal(error: &StartError, failed: &str) -> String {
         StartError::Disabled
         | StartError::UnknownJob(_)
         | StartError::AlreadyRunning(_)
+        | StartError::WaitsForApproval(_)
         | StartError::Refused(_)
         | StartError::Name(_) => error.to_string(),
     }
@@ -229,7 +231,7 @@ impl App {
             format!(
                 "scheduled add: job {} agent={} schedule={} session={}",
                 job.id,
-                job.agent,
+                job.agent().unwrap_or_default(),
                 job.schedule,
                 if reset_session { "restart" } else { "continue" }
             ),
@@ -448,6 +450,6 @@ impl App {
             .session_processor
             .storage_op(move |s| s.app_job(&id))
             .await;
-        matches!(job, Ok(Some(job)) if job.agent == RESEARCH_AGENT)
+        matches!(job, Ok(Some(job)) if job.agent() == Some(RESEARCH_AGENT))
     }
 }

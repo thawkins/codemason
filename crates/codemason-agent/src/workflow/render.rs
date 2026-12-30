@@ -16,7 +16,7 @@ use std::fmt::Write as _;
 use codemason_storage::{WorkflowStepRow, WorkflowStepStatus};
 use codemason_types::sanitize_terminal::sanitize_terminal;
 use codemason_types::strutil::{format_duration_compact, short_prefix, truncate_chars};
-use codemason_workflow::{Issue, Role, Severity, Step, Workflow};
+use codemason_workflow::{Issue, Role, Severity, Step, Workflow, is_invisible};
 
 use super::discovery::{LoadedWorkflow, Scope, WorkflowError, WorkflowInfo};
 use super::runner::now_ms;
@@ -49,33 +49,6 @@ pub fn visible(text: &str) -> String {
         }
     }
     out
-}
-
-/// Whether `c` is usually drawn as nothing: what egui does not draw
-/// (`invisible_char` in epaint), what Unicode calls `Default_Ignorable_Code_Point`,
-/// the separators and controls that have no picture, and the blank of Braille.
-const fn is_invisible(c: char) -> bool {
-    matches!(
-        c,
-        '\r' | '\u{ad}'
-            | '\u{34f}'
-            | '\u{61c}'
-            | '\u{115f}'..='\u{1160}'
-            | '\u{17b4}'..='\u{17b5}'
-            | '\u{180b}'..='\u{180f}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{2800}'
-            | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}'
-            | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fffb}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0000}'..='\u{e0fff}'
-    )
 }
 
 /// Untrusted `text` as a code span on one line, cut to a readable length.

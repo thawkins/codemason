@@ -582,7 +582,10 @@ fn jobs_are_listed_by_due_time_with_every_field() {
     early.next_due = at(100);
     let mut middle = job("b-middle", "from 5pm every 1mo");
     middle.next_due = at(200);
-    middle.agent = "coder".into();
+    middle.work = codemason_types::JobWork::Agent {
+        agent: "coder".into(),
+        prompt: "check the tides".into(),
+    };
     middle.reset_session = false;
     for job in [&late, &early, &middle] {
         assert!(storage.insert_app_job(job).unwrap());
@@ -599,7 +602,10 @@ fn a_prompt_is_stored_unchanged() {
         ("long", "x".repeat(10_240)),
     ] {
         let mut job = job(id, "every 1h");
-        job.prompt = prompt;
+        job.work = codemason_types::JobWork::Agent {
+            agent: "general".into(),
+            prompt,
+        };
         assert!(storage.insert_app_job(&job).unwrap());
         assert_eq!(storage.app_job(id).unwrap(), Some(job));
     }
@@ -794,4 +800,35 @@ fn a_damaged_job_does_not_hide_the_others() {
     assert_eq!(damaged.len(), 1);
     assert_eq!(damaged[0].id, "broken");
     assert_ne!(damaged[0].reason, "");
+}
+
+#[test]
+fn a_workflow_job_is_stored_and_read_back() {
+    let inputs = [
+        ("goal", "say \"hello\"\nthen 'bye'"),
+        ("place", "K\u{f6}ln \u{65e5}\u{672c}"),
+    ];
+    let workflow = codemason_types::JobWorkflow {
+        name: "nightly".to_string(),
+        inputs: inputs
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into(),
+    };
+    let added = AppJob::for_workflow(
+        "tides".into(),
+        workflow.clone(),
+        "/work".into(),
+        "every 1h",
+        at(-7200),
+    )
+    .unwrap();
+    let storage = Storage::open_in_memory().unwrap();
+    assert!(storage.insert_app_job(&added).unwrap());
+
+    let job = stored(&storage);
+    assert_eq!(job, added);
+    assert_eq!(job.work, codemason_types::JobWork::Workflow(workflow));
+    assert_eq!(job.agent(), None);
+    assert!(!job.stateful);
+    assert_eq!(job.session_id, None);
 }

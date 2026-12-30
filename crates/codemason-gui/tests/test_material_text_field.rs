@@ -43,6 +43,32 @@ fn test_material_text_field_takes_typed_text_and_keeps_its_height() {
     assert_eq!(harness.state(), "notes");
 }
 
+/// A long supporting text takes more lines under the field, inside its width. A short
+/// one stays where it was: on one line, in from the edge.
+#[test]
+fn test_material_text_field_supporting_text_wraps() {
+    let palette = support_material::palette();
+    let long = "Default: ".to_string() + &"a longer value ".repeat(12);
+    let shown = long.clone();
+    let harness = support_material::builder()
+        .with_size(egui::vec2(320.0, 400.0))
+        .build_ui(move |ui| {
+            ui.set_width(280.0);
+            let (mut one, mut two) = (String::new(), String::new());
+            outlined_text_field(ui, &palette, "Short", &mut one, Some("Help"), false);
+            outlined_text_field(ui, &palette, "Long", &mut two, Some(&shown), false);
+            ui.label("after");
+        });
+    let rect = |label: &str| harness.get_by_label(label).rect();
+    let (short, wrapped, after) = (rect("Help"), rect(&long), rect("after"));
+    assert!(wrapped.height() > short.height() * 2.5, "{wrapped}");
+    assert!((wrapped.left() - short.left()).abs() < 0.5, "{wrapped}");
+    assert!(wrapped.width() <= 280.0, "{wrapped}");
+    let field = rect("Long");
+    assert!(wrapped.top() >= field.bottom(), "{wrapped} under {field}");
+    assert!(after.top() >= wrapped.bottom(), "{after} under {wrapped}");
+}
+
 #[test]
 fn test_material_text_field_padding_click_focuses_the_editor() {
     let palette = support_material::palette();

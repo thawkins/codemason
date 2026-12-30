@@ -148,7 +148,8 @@ impl App {
             // its table.
             || self.research_list_scan_outstanding()
             || self.autofix_panel_reading()
-            || self.workflows_pending();
+            || self.workflows_pending()
+            || self.job_notices.is_reading();
         let sessions = std::iter::once(&self.session)
             .chain(self.background.iter())
             .any(|view| session_outstanding(view) || self.queue_can_go_on(view));
@@ -175,8 +176,9 @@ impl App {
 
     /// When a periodic housekeeping step is next due while nothing is
     /// pending: the sidebar's pull/merge request count sweep (every
-    /// `REQUEST_SWEEP_INTERVAL` while the sidebar is shown), or the next read of
-    /// a workflow run that is shown, in the Workflow tab or in a window.
+    /// `REQUEST_SWEEP_INTERVAL` while the sidebar is shown), the next read of
+    /// a workflow run that is shown, in the Workflow tab or in a window, or that of
+    /// the approvals in jobs.
     ///
     /// # Returns
     ///
@@ -192,7 +194,7 @@ impl App {
         });
         // The step runs inside a pass, which runs no sooner than its gate.
         let pane_read = self.next_workflow_read();
-        [sweep, pane_read]
+        [sweep, pane_read, self.job_notices.next_read()]
             .into_iter()
             .flatten()
             .min()

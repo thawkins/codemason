@@ -1422,7 +1422,7 @@ pub struct CommandDef {
 /// `Debug` is hand-written (not derived) so the `env` and `headers` maps,
 /// which routinely hold API tokens and `Authorization`/`PRIVATE-TOKEN` values
 /// for HTTP/SSE transports, are redacted before they are printed.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpServerConfig {
     /// Transport mechanism used to communicate with the server.
     ///
@@ -1454,6 +1454,18 @@ pub struct McpServerConfig {
     /// and routes them through the trigger runtime. Default: `none`.
     #[serde(default)]
     pub notification: crate::trigger::McpNotificationMode,
+}
+
+impl McpServerConfig {
+    /// Whether `other` defines the same server, switched on or not.
+    #[must_use]
+    pub fn same_server(&self, other: &Self) -> bool {
+        let other = Self {
+            disabled: self.disabled,
+            ..other.clone()
+        };
+        *self == other
+    }
 }
 
 redacted_debug_impl!(McpServerConfig);
@@ -2032,6 +2044,36 @@ impl Config {
         }
         let xdg = read_env("XDG_CONFIG_HOME").map(std::ffi::OsString::from);
         Self::load_cached_in(directory.to_path_buf(), directory, xdg)
+    }
+
+    /// The user's configuration plus that of `folder`: what a run of a scheduled
+    /// job goes by, whichever process it runs in. Unlike [`Config::load_for`] it
+    /// never falls back to the launch folder. It does not contain a `--config`
+    /// file either; `CODEMASON_CONFIG` and `CODEMASON_CONFIG_CONTENT` count as there.
+    ///
+    /// Reads the files every time: rules must not come from an outdated cache.
+    ///
+    /// # Arguments
+    ///
+    /// * `folder` - the folder; it need not have a configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming the file when a config file cannot be read or
+    /// contains invalid JSON.
+    pub fn load_own(folder: &Path) -> anyhow::Result<Self> {
+        // Never empty, which would mean the launch folder.
+        let folder = std::path::absolute(folder)
+            .map_err(|e| anyhow::anyhow!("Invalid folder '{}': {e}", folder.display()))?;
+        let project = folder.join(".codemason").join("codemason.json");
+        // The loader takes a file that it cannot look at for a missing one, and
+        // would go on without its deny rules.
+        for path in Self::global_config_path().into_iter().chain([project]) {
+            path.try_exists().map_err(|e| {
+                anyhow::anyhow!("Failed to read config file '{}': {e}", path.display())
+            })?;
+        }
+        Self::load_uncached_in(&folder)
     }
 
     /// The configuration that a reload applies: the `--config` file alone when
