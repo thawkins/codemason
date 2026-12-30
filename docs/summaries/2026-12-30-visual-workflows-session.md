@@ -14,7 +14,9 @@ this page**, because work went on after it was written (see "Check the state fir
 - **Images in tool results** (thawkins/codemason#423) and the **path rules**
   (thawkins/codemason#424) are merged. **Next step:** the pull request of the `DESK` tool,
   thawkins/codemason#426 (branch `claude/desk-tool`), is open: CI, then the merge on the owner's
-  word. The owner tried it in the app: it went fine. After the merge: Team and For each steps (4b).
+  word. The owner tried it in the app: it went fine. Beside it, three small
+  items for the desktop app wait on `claude/session-map-cards` for the owner's trial. After both
+  merges: Team and For each steps (4b).
   Rulings are in the ledger `.superpowers/sdd/2026-12-30-desk-tool/progress.md` of the worktree.
 
 ## Log, newest first
@@ -22,6 +24,14 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **04:15 on 2026-12-31** Three small items for the desktop app, asked for by the owner, are built on
+  the branch `claude/session-map-cards` (from `main`, commit `7622ab38`, not pushed): the menu of a
+  session row also opens on its card on the session map; the tooltip of an active agent's card has
+  its prompt; rows of finished agents are dimmer. A fourth (double click on a pull request card) was
+  dropped by the owner. The 8,004 tests of the two changed crates, clippy and the guards pass; the
+  other checks are running. Two choices the owner may still change: agent cards get their row's menu
+  too, and finished teams and shell tasks are dimmed too. Next: the owner tries it, then a pull
+  request on their word.
 - **03:32 on 2026-12-31** The owner tried the `DESK` tool in the app: "It went fine".
 - **03:31 on 2026-12-31** The pull request of the `DESK` tool is open: thawkins/codemason#426.
 - **00:13 on 2026-12-31** The `DESK` tool passed all checks: 23,496 tests, doc tests, clippy,
