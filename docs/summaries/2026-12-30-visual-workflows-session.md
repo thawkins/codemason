@@ -25,6 +25,12 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **04:53 on 2026-12-31** The owner chose **way A** for Team and For each steps (4b): one step with
+  parts, so the rules engine does not change. The design is written and waits for approval:
+  `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md` on the local branch
+  `claude/workflow-for-each` (commit `2018c451`, not pushed). Next after approval: the build
+  plan. thawkins/codemason#426 and thawkins/codemason#427 have auto-merge on; #427 also has
+  Auto-fix. The first test job of #426 ran out of time and was started again.
 - **04:44 on 2026-12-31** The owner tried the three items of the session map: "all three are good".
   Their pull request is open: thawkins/codemason#427. All 23,429 tests and the other checks passed.
 - **04:15 on 2026-12-31** Three small items for the desktop app, asked for by the owner, are built on
