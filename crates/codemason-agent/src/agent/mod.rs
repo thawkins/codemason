@@ -612,8 +612,14 @@ pub struct AgentInfo {
     /// (constructed once via `OnceLock` and cloned via `Arc<AgentInfo>`) never
     /// duplicate the prompt text (FR-013).
     pub prompt: Option<Arc<str>>,
-    /// Permission rules governing tool access.
+    /// What the agent is meant to do; shapes the prompt's capability hints.
+    /// See `file_rules` for the rules that are enforced.
     pub permission: PermissionRuleset,
+    /// The rules of every agent file with this name, one ruleset per file. A
+    /// `deny` in any of them refuses the call
+    /// ([`AgentRules`](crate::session::permissions::AgentRules)).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub file_rules: Vec<PermissionRuleset>,
     /// Maximum number of agentic loop iterations.
     pub max_steps: Option<u32>,
     /// Skill names this agent should preload into its prompt context.
@@ -689,6 +695,7 @@ impl AgentInfo {
             model: None,
             prompt: None,
             permission: Vec::new(),
+            file_rules: Vec::new(),
             max_steps: None,
             skills: Vec::new(),
             allowed_tools: None,
@@ -1114,6 +1121,7 @@ fn builtin_agent(
         model: None,
         prompt: Some(Arc::from(prompt)),
         permission,
+        file_rules: Vec::new(),
         max_steps: Some(1024),
         skills: Vec::new(),
         memory: crate::team::config::MemoryScope::None,

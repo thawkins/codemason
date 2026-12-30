@@ -257,9 +257,19 @@ fn scan_file(
         Ok(def) => {
             let key = def.agent_info.name.clone();
             // Project-local always wins; global only inserts if not already present.
-            if is_project_local || !agents.contains_key(&key) {
-                agents.insert(key, def);
+            // The rules of the other one still count, so that a project cannot
+            // cancel those of the user by a file with the same name.
+            let (mut winner, loser) = match agents.remove(&key) {
+                Some(first) if is_project_local => (def, Some(first)),
+                Some(first) => (first, Some(def)),
+                None => (def, None),
+            };
+            if let Some(loser) = loser {
+                Arc::make_mut(&mut winner.agent_info)
+                    .file_rules
+                    .extend(loser.agent_info.file_rules.iter().cloned());
             }
+            agents.insert(key, winner);
         }
         Err(err) => {
             diagnostics.push(format!("{}: {}", path.display(), err));
@@ -626,6 +636,7 @@ pub fn record_to_agent_info(
         top_p: payload.top_p,
         model,
         prompt: Some(Arc::from(payload.system_prompt.clone())),
+        file_rules: vec![permission.clone()],
         permission,
         max_steps: Some(payload.max_steps.unwrap_or(1024)),
         skills: payload.skills,

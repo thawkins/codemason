@@ -153,9 +153,9 @@ pub(crate) struct ToolDispatchContext {
     pub agent_is_subagent: bool,
     /// Whether the session goes without the tools of the workflow editor.
     pub editor_tools_withheld: bool,
-    /// The deny rules of the run's `agent.<name>.permission` config entry,
-    /// compiled once per turn; `None` when the entry has none (CO-19).
-    pub agent_deny_rules: Option<Arc<crate::permission::PermissionChecker>>,
+    /// The deny rules of the run's agent, from its config entry (CO-19) and its
+    /// agent file, compiled once per turn; `None` when it has none.
+    pub agent_deny_rules: Option<Arc<crate::session::permissions::AgentRules>>,
     /// The names of the tools this run can call that mutate the workspace -
     /// the automatic sub-agent YOLO scope's membership test.
     ///
@@ -390,20 +390,12 @@ impl ToolDispatchPipeline {
             && crate::session::permissions::is_destructive_tool(&tc.name, &tool_input);
 
         // Stage 8b: the agent's own deny rules (`agent.<name>.permission`,
-        // CO-19). They only tighten: a match refuses the call before any
+        // CO-19, and its agent file). They only tighten: a match refuses the call before any
         // prompt, auto-approve or YOLO path can allow it.
         if let Some(rules) = ctx.agent_deny_rules.as_deref()
-            && crate::session::permissions::agent_rules_deny(
-                rules,
-                tool.permission_category(),
-                &tc.name,
-                &tool_input,
-            )
+            && rules.deny(tool.permission_category(), &tc.name, &tool_input)
         {
-            let err_msg = format!(
-                "Permission denied by this agent's permission rules (agent.<name>.permission) for {}",
-                tc.name
-            );
+            let err_msg = rules.refusal(&tc.name);
             return Self::denial(tc, &err_msg, tool_input, event_bus, session_id);
         }
 

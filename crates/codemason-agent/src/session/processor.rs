@@ -8354,7 +8354,8 @@ mod tool_phase {
                             turn.session_config.effective_execution_backend(),
                         ),
                         agent_deny_rules: tool_ctx.config.as_deref().and_then(|config| {
-                            crate::session::permissions::agent_deny_checker(config, &agent.name)
+                            crate::session::permissions::AgentRules::for_agent(config, agent)
+                                .map(Arc::new)
                         }),
                         // The automatic sub-agent YOLO scope's membership test,
                         // resolved once from the surface this turn was offered. A
