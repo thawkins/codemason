@@ -361,3 +361,31 @@ async fn test_wait_agents_mixed_running_and_suspended_are_reported_separately() 
         "neither task settled, so neither may be reported as completed"
     );
 }
+
+/// Two running sub-agents of the same kind are named by ids that differ: cut to
+/// 8 characters, both read `general-` and neither could be cancelled.
+#[tokio::test]
+async fn test_wait_agents_tells_two_running_tasks_of_one_agent_apart() {
+    let event_bus = Arc::new(EventBus::new(16));
+    let manager = Arc::new(AgentManager::new(
+        event_bus.clone(),
+        test_processor(),
+        4,
+        300,
+    ));
+    let ids = ["general-96c996dc", "general-954eb15d"];
+    for id in ids {
+        seed_task(&manager, "parent-sess", id, TaskStatus::Running).await;
+    }
+
+    let ctx = make_ctx("parent-sess", event_bus.clone(), Arc::clone(&manager));
+    let output = WaitAgentsTool
+        .execute(json!({"task_ids": ids, "timeout_secs": 1}), &ctx)
+        .await
+        .expect("wait_agents should succeed");
+
+    let headline = output.content.lines().next().unwrap_or_default();
+    for id in ids {
+        assert!(headline.contains(id), "{headline}");
+    }
+}

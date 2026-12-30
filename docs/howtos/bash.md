@@ -198,10 +198,9 @@ if contains_banned_command(command) {
 
 `is_directory_escape_attempt(command, &ctx.working_dir)` rejects commands that `cd` or
 `pushd` out of the working directory via `..`, `~`, `$HOME`, `${HOME}`, or absolute `/`
-paths (and, on Windows, `C:\` / `\` drive roots). Absolute paths that stay inside the
-working directory are allowed after canonicalization, and single-segment slash-prefixed
-tokens (e.g. `/help`, `/start`) are treated as commands rather than paths. This keeps the
-agent's filesystem view inside its sandbox. This layer is **never** overridden.
+paths such as `/tmp`, quoted or not (and, on Windows, `C:\` / `\` drive roots). Absolute paths that stay
+inside the working directory are allowed after canonicalization. This keeps the agent's
+filesystem view inside its sandbox. This layer is **never** overridden.
 
 ### Layer 4 — Syntax validation
 

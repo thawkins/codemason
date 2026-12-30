@@ -148,6 +148,17 @@ fn test_every_bundle_is_non_empty_and_sorted_by_name() {
     }
 }
 
+/// Every sub-agent must end its run with `agent_complete`, and the agent that
+/// started it follows it with `wait_agents` and `list_agents`, so lazy mode
+/// sends them from the first request instead of making the model load them.
+#[test]
+fn test_agent_run_tools_are_always_sent() {
+    let catalogue = ToolCatalogue::build(&create_default_registry());
+    for tool in ["agent_complete", "list_agents", "wait_agents"] {
+        assert_eq!(catalogue.bundle_of(tool), Some(CORE_BUNDLE_NAME), "{tool}");
+    }
+}
+
 #[test]
 fn test_core_bundle_is_pinned_to_the_core_tools() {
     let registry = create_default_registry();

@@ -88,7 +88,7 @@ Ambiguous prefix (refused, every match listed):
 ```
 [err] Ambiguous task prefix `explore-` - 2 tasks match.
 
-explore- (explore, running), explore- (plan, running)
+explore-a1b2c3d4 (explore, running), explore-e5f6a7b8 (explore, running)
 ```
 
 No match (the live ids are listed, not just the prefix):
@@ -96,31 +96,31 @@ No match (the live ids are listed, not just the prefix):
 ```
 [err] No live task matches `zzzz`.
 
-Live tasks: a1b2c3d4 (coder), e5f6a7b8 (explore)
+Live tasks: coder-a1b2c3d4 (coder), explore-e5f6a7b8 (explore)
 ```
 
 Already finished:
 
 ```
-[warn] Task a1b2c3d4 (coder) is already `completed` - there is nothing to cancel.
+[warn] Task coder-a1b2c3d4 (coder) is already `completed` - there is nothing to cancel.
 ```
 
 ## Output
 
 - On benchmark cancel: status bar `bench: cancellation requested`, Info log
   `Benchmark cancellation requested for <prefix>`.
-- On task cancel: status bar `Cancellation requested for <8-char id> (<agent>)`,
-  Info log `[stop] Cancel requested for task <8-char id> (<agent>)` attributed to
-  the child session, and an assistant bubble `From: /cancel <8-char id>` stating
+- On task cancel: status bar `Cancellation requested for <task id> (<agent>)`,
+  Info log `[stop] Cancel requested for task <task id> (<agent>)` attributed to
+  the child session, and an assistant bubble `From: /cancel <task id>` stating
   that the task keeps running until its next step boundary. The row is **not**
   removed; the Sessions pane updates when the registry reports the transition.
 - On an ambiguous prefix: status bar `Ambiguous task prefix '<prefix>'`, a Warn
   log naming every match, and an assistant bubble listing them as
-  `<short id> (<agent>, <status>)` asking for a longer prefix. Nothing is
+  `<task id> (<agent>, <status>)` asking for a longer prefix. Nothing is
   cancelled.
 - On no match: status bar `No task matching '<prefix>'`, a Warn log, and an
   assistant bubble listing the live task ids (or saying there are none).
-- On a finished task: status bar `Task <short id> is already <status>`, a Warn
+- On a finished task: status bar `Task <task id> is already <status>`, a Warn
   log, and an assistant bubble saying there is nothing to cancel.
 - `/cancel help` appends an assistant bubble `From: /cancel help` with the
   subcommand table; status shows `cancel: help`.

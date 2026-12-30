@@ -912,10 +912,10 @@ fn is_directory_escape_attempt_inner(
         .unwrap_or_else(|_| working_dir.to_path_buf());
 
     for token in &["cd ", "pushd "] {
-        // Find each occurrence of the token in the command
-        let mut search_start = 0;
-        while let Some(pos) = cmd[search_start..].find(token) {
-            let abs_pos = search_start + pos;
+        // Find each occurrence of the token in the command. The iterator always
+        // moves on: this runs before the command's timeout starts, so a loop
+        // that stood still here would hang the agent for ever.
+        for (abs_pos, _) in cmd.match_indices(token) {
             // Only treat it as a cd if it's at the start or after a shell separator
             let before = if abs_pos == 0 {
                 b';'
@@ -931,6 +931,11 @@ fn is_directory_escape_attempt_inner(
                     .next()
                     .unwrap_or("")
                     .trim();
+                // A quoted folder is judged by what is inside the quotes.
+                let arg = match arg.chars().next() {
+                    Some(quote @ ('"' | '\'')) => arg[1..].split(quote).next().unwrap_or(""),
+                    _ => arg,
+                };
 
                 if arg.starts_with("..") {
                     return true;
@@ -939,12 +944,6 @@ fn is_directory_escape_attempt_inner(
                     return true;
                 }
                 if arg.starts_with('/') {
-                    // Single-segment slash-prefixed tokens (e.g., /help, /start)
-                    // are likely commands, not file paths - exclude from escape check.
-                    if arg.len() > 1 && !arg.strip_prefix('/').unwrap_or(arg).contains('/') {
-                        // Single segment after / - treat as command, not a file path
-                        continue;
-                    }
                     // Allow if the absolute path resolves to the working directory or a subdirectory
                     let target = std::path::Path::new(arg);
                     let canonical_target = target
@@ -972,7 +971,6 @@ fn is_directory_escape_attempt_inner(
                     }
                 }
             }
-            search_start = abs_pos + 1;
         }
     }
     false

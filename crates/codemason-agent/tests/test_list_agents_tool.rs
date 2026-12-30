@@ -725,3 +725,25 @@ async fn a_finished_task_never_reports_waiters() {
         detail.content
     );
 }
+
+/// Two sub-agents of the same kind differ only at the end of their ids, so the
+/// table must show it: cut to 8 characters, both read `general-`.
+#[tokio::test]
+async fn list_mode_tells_two_tasks_of_one_agent_apart() {
+    let mgr = manager(4);
+    for id in ["general-96c996dc", "general-954eb15d"] {
+        mgr.seed_completed_for_test(entry_full(id, TaskStatus::Running, "parent", true, false))
+            .await;
+    }
+    let mut ctx = base_ctx();
+    ctx.agent_manager = Some(mgr);
+
+    let out = ListAgentsTool.execute(json!({}), &ctx).await.expect("list");
+    for id in ["general-96c996dc", "general-954eb15d"] {
+        assert!(
+            out.content.contains(&format!("| {id} |")),
+            "{}",
+            out.content
+        );
+    }
+}

@@ -120,13 +120,13 @@ pub(crate) fn short_session_id(session_id: &str) -> String {
 /// Truncate any identifier to a stable short prefix for compact display.
 ///
 /// Returns the leading 8 characters of `id`, or the whole value unchanged
-/// when it is shorter. Delegates to [`codemason_types::strutil::short_prefix`] so
-/// every id abbreviation in the workspace comes from one helper (FR-008), and
-/// takes its cut on a char boundary so a multi-byte UTF-8 sequence straddling
-/// the cut point cannot panic.
+/// when it is shorter. A sub-agent task id such as `explore-a1b2c3d4` is kept
+/// whole: its first 8 characters are the same for every task of one agent.
+/// Delegates to [`codemason_agent::task::display_task_id`], so the app and the
+/// model are shown the same id.
 #[doc(hidden)]
 pub fn short_id(id: &str) -> String {
-    codemason_types::strutil::short_prefix(id, 8)
+    codemason_agent::task::display_task_id(id)
 }
 
 /// Whether a sub-agent task in `status` can still accept a cancellation

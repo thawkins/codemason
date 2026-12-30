@@ -1109,10 +1109,10 @@ the entry stays `running` until the agent loop observes the cooperative cancel f
 at its next step boundary, and the row is retired by the `SubagentCancelled` event
 or the registry reconciliation, so the window cannot show a cancellation that did
 not happen. A prefix matching more than one live task is refused with every match
-listed as `<short id> (<agent>, <status>)` (FR-024); a prefix matching none reports
+listed as `<task id> (<agent>, <status>)` (FR-024); a prefix matching none reports
 `No task matching '<prefix>'` and lists the live ids, or says plainly that there are
 none (FR-041). A prefix matching one *finished* task reports
-`Task <short id> is already <status>` rather than a cancellation. Only `running`,
+`Task <task id> is already <status>` rather than a cancellation. Only `running`,
 `suspended` and `terminating` count as live; `completed`, `failed`, `cancelled` and
 `timed_out` are never offered as cancel targets. The benchmark-first dispatch
 (`/cancel <prefix>` against an active `/bench` run) is unchanged and still takes
