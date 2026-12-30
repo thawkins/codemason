@@ -26,13 +26,14 @@ use codemason_agent::team::MemberStatus;
 use codemason_storage::{ProjectSessions, RequestKey, RunKind};
 use serde::{Deserialize, Serialize};
 
-use crate::agent_rows::{PendingKind, awaits_user, pending_kind, view_of};
+use crate::agent_rows::{AgentTarget, PendingKind, awaits_user, pending_kind, target_of, view_of};
 use crate::app::{App, SessionView, SpecImplState, SpecOutcome};
 use crate::message_blocks::SpecTaskRow;
 use crate::sessions_sidebar_state::{
     LeaderState, SidebarRow, agent_depth, display_title, leader_label, ordered_projects,
     project_labels, refresh_if_dirty, session_agents,
 };
+use crate::text_utils::truncate_str;
 
 mod approvals;
 mod ends;
@@ -321,6 +322,10 @@ pub struct MapAgent {
     pub name: String,
     /// What it is doing.
     pub work: Work,
+    /// What it was told to do, on one line and cut if long, while it does it.
+    pub prompt: Option<String>,
+    /// What its menu acts on.
+    pub target: Option<AgentTarget>,
     /// The teammates it waits for.
     pub waits_for: Vec<String>,
     /// 1 directly below the session, 2 below another agent, and so on.
@@ -1166,14 +1171,45 @@ fn map_agent(app: &App, row: &SidebarRow) -> Option<MapAgent> {
     let pending = session_id
         .filter(|_| awaits_user(app, row))
         .and_then(|id| pending_kind(app, id));
+    let work = pending.map_or(work, needs);
+    let is_active = work == Work::Working || needs_answer(work);
     Some(MapAgent {
         key,
         session_id: session_id.cloned(),
         name,
-        work: pending.map_or(work, needs),
+        work,
+        prompt: is_active.then(|| prompt_of(app, row)).flatten(),
+        target: target_of(row),
         waits_for,
         depth: agent_depth(row),
     })
+}
+
+/// How much of an agent's prompt is kept, in characters.
+const PROMPT_LENGTH: usize = 400;
+
+/// What the agent in `row` was told to do, on one line and cut if long. Of a teammate
+/// that is the task it is on.
+fn prompt_of(app: &App, row: &SidebarRow) -> Option<String> {
+    let running = |session: &String| {
+        let mut tasks = app.active_tasks.iter();
+        let task = tasks.find(|task| task.child_session_id == *session)?;
+        Some(task.task_prompt.as_str())
+    };
+    let prompt = match row {
+        SidebarRow::SubAgent { id, .. } => running(id)?,
+        SidebarRow::TeamLeader { session_id, .. } => running(session_id)?,
+        SidebarRow::Teammate { task, .. } => task,
+        SidebarRow::Session { .. }
+        | SidebarRow::FinishedSubAgent { .. }
+        | SidebarRow::ShellTask { .. }
+        | SidebarRow::NewSession
+        | SidebarRow::Spacer
+        | SidebarRow::Search
+        | SidebarRow::Header { .. } => return None,
+    };
+    let words: Vec<&str> = prompt.split_whitespace().collect();
+    (!words.is_empty()).then(|| truncate_str(&words.join(" "), PROMPT_LENGTH))
 }
 
 /// Whether `work` is a wait for the user's answer in the session itself. An approval

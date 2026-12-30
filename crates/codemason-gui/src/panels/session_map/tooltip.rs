@@ -1,5 +1,5 @@
 //! The tooltip of a loop or a spec run on the session map, with every task of a
-//! spec.
+//! spec, and that of an active agent.
 //!
 //! Dependencies: `egui` and the tooltip card of [`crate::material::feedback`].
 

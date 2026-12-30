@@ -1897,7 +1897,10 @@ you look at something else.
 - **Jobs** made with `/scheduled` have a card for their session. It works while the job runs,
   also when you have not opened the session. A job that runs a workflow has no card.
 - **Look around:** drag to move the map, zoom with `Ctrl` | `Cmd` and the wheel, and press `Fit` to
-  see all of it. Rest the pointer on a loop or a spec run for its details.
+  see all of it. Rest the pointer on a loop or a spec run for its details, and on an agent
+  that is active for the prompt it works on.
+- **Right-click** a session or an agent for the same menu as on its row in the Sessions
+  panel.
 - **`Update every`** sets how often the map looks at the sessions, from 1 to 30 seconds.
   `Pause` stops it until you press `Resume`; the number in the tab goes on.
 - **`Events`** lists what Auto-fix, loops and spec runs have reported since the start, such

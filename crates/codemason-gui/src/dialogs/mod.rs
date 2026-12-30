@@ -588,11 +588,11 @@ impl Front {
     }
 }
 
-/// [`active`] for the window being drawn: the menu of the session list is only in
-/// the one with that list.
+/// [`active`] for the window being drawn: the menu of a session is only in the one
+/// where it was opened.
 fn active_here(ctx: &egui::Context, app: &App) -> Option<ActiveDialog> {
-    let has_list = ctx.viewport_id() == session_menu::home(ctx);
-    active(app).filter(|it| has_list || *it != ActiveDialog::SessionMenu)
+    let has_menu = ctx.viewport_id() == session_menu::home(ctx);
+    active(app).filter(|it| has_menu || *it != ActiveDialog::SessionMenu)
 }
 
 /// Draw the active dialog ([`active`]), if any.

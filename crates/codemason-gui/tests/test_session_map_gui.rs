@@ -10,12 +10,14 @@ use std::time::{Duration, Instant};
 
 use codemason_agent::event::{Event, FinishReason};
 use codemason_agent::session::loop_state::{LoopSpec, StopCondition};
+use codemason_app_core::agent_rows::AgentTarget;
 use codemason_app_core::app::{App, SessionView, SpecImplState, SpecOutcome};
 use codemason_app_core::message_blocks::{SpecTaskRow, SpecTaskState};
 use codemason_app_core::session_map::{
     Counts, LoopEnd, MapAgent, MapApproval, MapEvent, MapLoop, MapProject, MapRequest, MapSession,
     MapSpec, Outcome, RequestStatus, Snapshot, SpecRunState, Work,
 };
+use codemason_app_core::session_menu::MenuTarget;
 use codemason_gui::panels::session_map::session_map_ui;
 use codemason_storage::RequestKey;
 use egui::accesskit::Role;
@@ -170,6 +172,8 @@ fn agent(name: &str, work: Work, waits_for: &[&str]) -> MapAgent {
         session_id: None,
         name: name.to_string(),
         work,
+        prompt: None,
+        target: None,
         waits_for: waits_for.iter().map(ToString::to_string).collect(),
         depth: 1,
     }
@@ -1344,4 +1348,58 @@ async fn a_hundred_sessions_draw_in_time() {
         );
         assert!(most <= Duration::from_millis(8), "{series}: {most:?}");
     }
+}
+
+/// Presses the secondary button on `label` and draws what comes of it.
+fn right_click(harness: &mut Harness<'_, App>, label: &str) {
+    harness.get_by_label(label).click_secondary();
+    harness.run_steps(4);
+}
+
+#[tokio::test]
+async fn a_card_has_the_menu_of_its_row() {
+    let mut s = session("s", Work::Idle);
+    let target = AgentTarget::SubAgent {
+        task_id: "t".to_string(),
+        session_id: "a".to_string(),
+    };
+    s.agents = vec![MapAgent {
+        target: Some(target.clone()),
+        ..agent("explore", Work::Working, &[])
+    }];
+    let (_temp, mut harness) = harness_of(map(vec![s], Vec::new()), false);
+
+    right_click(&mut harness, "s, idle");
+    let menu = harness.state_mut().sidebar.menu.take().expect("a menu");
+    assert_eq!(menu.target, MenuTarget::Session("s".to_string()));
+    let labels: Vec<&str> = menu.items.iter().map(|i| i.label.as_str()).collect();
+    assert!(labels.contains(&"Rename"), "{labels:?}");
+
+    right_click(&mut harness, "explore, running");
+    let menu = harness.state_mut().sidebar.menu.take().expect("a menu");
+    assert_eq!(menu.target, MenuTarget::Agent(target));
+    assert_eq!(
+        harness.state_mut().take_reveal_request(),
+        None,
+        "stays here"
+    );
+}
+
+#[tokio::test]
+async fn the_tooltip_of_an_active_agent_has_its_prompt() {
+    const PROMPT: &str = "Read the docs and list the broken links.";
+    let mut s = session("s", Work::Working);
+    s.agents = vec![
+        MapAgent {
+            prompt: Some(PROMPT.to_string()),
+            ..agent("explore", Work::Working, &[])
+        },
+        agent("review", Work::Done, &[]),
+    ];
+    let (_temp, mut harness) = harness_of(map(vec![s], Vec::new()), false);
+    assert!(!says(&harness, PROMPT));
+    rest_on(&mut harness, "explore, running");
+    assert!(says(&harness, PROMPT), "{:#?}", names(&harness));
+    rest_on(&mut harness, "review, done");
+    assert!(!says(&harness, PROMPT), "{:#?}", names(&harness));
 }
