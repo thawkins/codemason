@@ -1,30 +1,31 @@
 # Session summary: visual workflows
 
-Written on 2026-12-30 and updated the same day after the merge of `main`, for an agent that
-takes over this work. It describes the state at that moment. **Trust git and the ledger over
+Written on 2026-12-30 and last updated that day at about 08:35 (+07), during the full test run,
+for an agent that takes over this work. It describes the state at that moment. **Trust git and the ledger over
 this page**, because work went on after it was written (see "Check the state first").
 
 ## In short
 
 - The owner is building a visual workflow capability, by the plan in
   [VISUALWORKFLOW.md](../plans/VISUALWORKFLOW.md). Phases 1 to 3 are merged into `main`.
-- **Now:** phase 4a, *triggers*: jobs (schedule, webhook, by hand) that run a workflow. All
-  nine build tasks are written, on the local branch `claude/workflow-triggers`. It is
+- **Now:** phase 4a, *triggers*: jobs (schedule, webhook, by hand) that run a workflow. It is
+  built, reviewed and corrected, on the local branch `claude/workflow-triggers`. It is
   **not pushed** and has no pull request.
-- `main` is merged into the branch, and the documentation of Task 9 is corrected.
-- **Next steps:** final review, one round of fixes, full test run, the owner tries it, and a
-  pull request only when the owner says so.
+- The newest `main` (`ac8185af`) is merged into the branch.
+- **Next steps:** the full test run ends, the last checks, the owner tries it, and a pull
+  request only when the owner says so.
 
 ## Where things are
 
 | What | Where |
 | --- | --- |
 | Worktree | `.claude/worktrees/tear-off-tabs` below the main checkout; run everything from its root |
-| Branch | `claude/workflow-triggers`, with `main` merged at `89d515af` |
+| Branch | `claude/workflow-triggers`, with `main` merged at `89d515af` and again at `ac8185af` |
 | Design | [workflow-triggers-design](../superpowers/specs/2026-12-29-workflow-triggers-design.md) |
 | Build plan | [workflow-triggers plan](../superpowers/plans/2026-12-29-workflow-triggers.md), 9 tasks |
 | Ledger | `.superpowers/sdd/2026-12-29-workflow-triggers/progress.md` in the worktree: every task, ruling and open point |
-| Reports, rules | same folder: `task-N-brief.md`, `task-N-report.md`, `house-rules.md` (implementers), `reviewer-rules.md` (reviewers) |
+| Reports, rules | same folder: `task-N-brief.md`, `task-N-report.md`, `house-rules.md` (implementers), `reviewer-rules.md` (reviewers), `final-fix-report.md` |
+| Full test run | `target/temp/final/suite.txt`; the commit it ran on is in `suite-head.txt` beside it |
 | Pictures of the GUI | `target/temp/screenshots/task-07/` and `task-08/` |
 
 The `.superpowers/` and `target/` folders are ignored by git. They exist only on this
@@ -33,7 +34,7 @@ computer, and `git clean -fdx` would destroy them.
 ## Check the state first
 
 1. Read `AGENTS.md` and `AGENTS-LANGUAGE.md`. They bind every change.
-2. In the worktree: `git status -sb`, `git log --oneline 89d515af..HEAD`, `git worktree list`.
+2. In the worktree: `git status -sb`, `git log --oneline ac8185af..HEAD`, `git worktree list`.
 3. Read the ledger to its end.
 4. Look whether the session that wrote this page is still working in the worktree. **Only one
    writer at a time.**
@@ -74,43 +75,65 @@ What exists, by task:
    `d9f60b4d`; `crates/codemason-gui/src/dialogs/scheduled_workflow.rs`).
 9. Clippy warnings (`12c46186`) and documentation (`56144e81`, corrected in three rounds).
 
-**Merge of `main`:** `c4eb7275`. Both sides had used database version 33, so the step of this
-branch is now `SCHEMA_VERSION` 35. Tests cover the four old databases: 32, 33 and 34 of
-`main`, and 33 of this branch (`8f831a25`). `872a6171` clears clippy warnings from `main`.
+**Merges of `main`:** `c4eb7275` and `094a274c`. Both sides had used database version 33, so
+the step of this branch is now `SCHEMA_VERSION` 35; `main` has 34. Tests cover the four old
+databases: 32, 33 and 34 of `main`, and 33 of this branch (`8f831a25`). `872a6171` clears
+clippy warnings from `main`.
 
-**Reviews:** tasks 1 to 8 are clean. The review of Task 9 found sentences that promised more
-protection than the code gives; the ledger says how its last round ended.
+**Task reviews:** tasks 1 to 8 are clean. The review of Task 9 found sentences that promised
+more protection than the code gives; the last of them were corrected in `dc84d093`.
 
-**Tests, as reported by the agents that ran them:** 3701 of 3701 focused tests after the merge,
-and no known failing test. **Not run yet:** the complete suite, and anything on Windows.
+**Final review:** no critical and no important fault. It read the code and ran nothing. One
+round of fixes followed:
+
+| Commit | What |
+| --- | --- |
+| `af27e4d3` | An engine knows its own runs after the computer slept; slow notification targets hold up nothing; an end message is left to a process that has targets; a session that is gone gets no rules |
+| `45b5b617` | `GET /scheduled` and `/scheduled/runs/{id}` show the right backend and that a job waits |
+| `7e38db6c` | Unseen characters no longer hide a closing tag in a payload |
+| `78e7bda4` | The lead of a team is read once |
+| `be41b31a` | The `New job` form scrolls to what changed, clears an old error, and has a true hint |
+| `fb50bb74` | A fault made by `af27e4d3`: two runs of a job could work in one folder. A start now takes interrupted runs of the job from their owners |
+
+The check of the first five found the fault that `fb50bb74` fixes. The check of `fb50bb74`
+was clean, with three minor points.
+
+**Tests:** after `fb50bb74`, storage 595 of 595, workflow 166 of 166, and 1416 of 1416 related
+tests in agent and app-core. The complete suite (23,317 tests) was running when this was
+written; at 08:35, 13,789 had passed and none had failed. **Not run:** anything on Windows, a
+real model, and a loop beside a workflow job. Nobody has looked at pictures of the form since
+`be41b31a`.
 
 ## What to do next, in order
 
-1. **Final review of the whole branch** on the most capable model, and the
-   `material-reviewer` for the GUI. Then **one** round of fixes, with the list below. Look in
-   the ledger first: the review may be running or done.
-2. **Checks:** the `guards` skill, CI's dead-code lint and rustdoc check, then the complete
-   suite once, with its output in a file.
-3. **The owner tries it** in a real window. A real model is used only if the owner says so.
-4. **Pull request** only when the owner asks. Offer Auto-fix afterwards; approval for
-   Auto-fix or merging counts for one pull request only.
+1. **Read the result of the full test run** in `target/temp/final/suite.txt`. Do not run it
+   again only to read it.
+2. **Correct one sentence** in `docs/howtos/slashcommands/scheduled.md` ("It is lost if"). The
+   process that started a run closes it at once by its own config. So the message is also lost
+   when only that process lacks the targets. For a job removed from the config it waits 5
+   minutes too, unless the run was interrupted.
+3. **Last checks:** the `guards` skill, CI's clippy flags, dead-code lint, rustdoc check, doc
+   tests (`cargo test --workspace --doc`) and doc links.
+4. **The owner tries it** in a real window, with a workflow that has an approval step and a job
+   that runs it. A real model is used only if the owner says so.
+5. **Tell the owner** all rulings and all `minor (deferred)` lines of the ledger, and ask the
+   questions below. Then a pull request, only when the owner asks. Offer Auto-fix afterwards;
+   approval for Auto-fix or merging counts for one pull request only.
 
-### Small points for the round of fixes
+### Known limits
 
-- **Notifications:** a target that hangs can delay scheduled starts by up to 10 s (send from
-  a spawned task); `publish_waiting` comes after the sends in `workflow_run.rs`; `READ_WAIT`
-  (500 ms) is not part of `EngineTiming`; five tests were not shown to fail, the one for
-  server-sent events matters most.
-- **Payload:** zero-width characters inside a closing tag pass the neutralising in
-  `template.rs` (`after_closing_tag_name`); a payload into a role check and into an approval
-  message is untested.
-- **Form:** after a change of only an input or default it scrolls to unchanged steps; a
-  refused job name stays visible after the form was left; the hint says "Enter create" while
-  the Workflow field has the focus.
-- **Server texts:** the doc line at `crates/codemason-server/src/routes/scheduled.rs:10` is
-  wrong about the backend; the 409 text of `/scheduled/{id}/run` lacks the waiting case.
-- **Other:** `TeamManager::try_new(Refuse)` reads the config twice; `RunView::own_folder`
-  needs a better name; `unreadable_choice` splits a message at ": ". The ledger has the rest.
+- A run that slept notices after about 2 s that it was replaced, and stopping its agent can
+  take up to 10 s more. Until then it can change files beside the new run.
+- Another copy of the app can still end a run as interrupted while the computer of that run
+  sleeps, because it knows only the heartbeat.
+- `cdmn workflow resume` does not warn when a newer run of the same job works in the folder.
+  This is older, and a question of design.
+- A message is lost if the program ends before it has sent it. With a slow target, two
+  messages of one run can arrive in the wrong order.
+- A `/loop` typed in the session of a job's run takes its limits from the config of the
+  process, not of the job's folder.
+
+The ledger has the other small points, with the final review's choice of what can wait.
 
 ### Needs the owner's word
 
@@ -162,7 +185,7 @@ pull request on their word.
 - An unfinished run holds back the next run of the same job.
 - The workflow file as it is at the start of a run counts. A changed agent prompt is not
   noticed in the form (accepted, ruling R12).
-- Rulings R1 to R15 in the ledger give the reasons for the rest.
+- Rulings R1 to R17 in the ledger give the reasons for the rest.
 
 ## How to work here
 
