@@ -25,9 +25,15 @@
   workflow job of the app as `error`, and runs one of the config as the default agent with an
   empty prompt. The first start updates the database to version 35.
 - A project cannot be deleted while the workflow of one of its jobs waits for an approval.
+- **Lazy tools:** `agent_complete` is always sent, so a sub-agent no longer has to load the tool
+  that ends its run.
 
 ### Fixed
 
+- **Bash:** a command with `cd` or `pushd` to a one-part absolute path, such as `cd /tmp`, no
+  longer hangs its agent for ever. The check for leaving the working directory looped before the
+  command started, so neither the timeout nor a cancel could end it. Such a command is now
+  refused, as `cd /tmp/x` already was, and so is a quoted folder such as `cd "/tmp"`.
 - **Loops:** when two codemasons start a loop in one session at almost the same moment, only
   one runs. The other says that the session has another loop. Before, it ran without being
   stored, and could replace the files that a rollback goes back to.

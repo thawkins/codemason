@@ -122,6 +122,60 @@ fn test_directory_escape_absolute() {
     assert!(is_directory_escape_attempt("cd /etc/passwd", wd));
 }
 
+/// `cd /tmp` once made the check loop for ever: the command never started, so
+/// its timeout never did either. A thread runs the check so that a loop fails
+/// this test instead of blocking it.
+#[test]
+fn test_directory_escape_ends_and_refuses_every_outside_folder() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let tmp = target_temp::test_temp_dir().expect("tempdir");
+        let wd = tmp.path();
+        std::fs::create_dir(wd.join("src")).expect("src folder");
+        let inside = wd.display();
+        let refused = [
+            "cd /".to_string(),
+            "cd /tmp".to_string(),
+            "cd /tmp/".to_string(),
+            "cd /tmp && curl -sL x".to_string(),
+            "cd /etc; ls".to_string(),
+            "cd /no-such-folder".to_string(),
+            "cd /usr/lib".to_string(),
+            "pushd /var".to_string(),
+            "cd src && cd /opt".to_string(),
+            format!("cd {inside} && cd /tmp"),
+            "(cd /tmp)".to_string(),
+            "cd \"/tmp\" && ls".to_string(),
+            "cd '/usr/lib'".to_string(),
+            "cd \"$HOME\"".to_string(),
+            "cd \"..\"".to_string(),
+        ];
+        let allowed = [
+            format!("cd {inside}"),
+            format!("cd \"{inside}\" && ls"),
+            format!("cd '{inside}/src' 2>/dev/null"),
+            "cd src && cd 'my folder'".to_string(),
+            "cd \"\"".to_string(),
+        ];
+        let judge = |cmds: &[String]| -> Vec<(String, bool)> {
+            cmds.iter()
+                .map(|cmd| (cmd.clone(), is_directory_escape_attempt(cmd, wd)))
+                .collect()
+        };
+        // INTENTIONAL: the receiver is gone only when the test already failed
+        let _ = tx.send((judge(&refused), judge(&allowed)));
+    });
+    let (refused, allowed) = rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the directory-escape check must end");
+    for (cmd, is_escape) in refused {
+        assert!(is_escape, "`{cmd}` leaves the working directory");
+    }
+    for (cmd, is_escape) in allowed {
+        assert!(!is_escape, "`{cmd}` stays in the working directory");
+    }
+}
+
 #[test]
 fn test_directory_escape_subpath_ok() {
     let wd = std::path::Path::new("/home/user/project");

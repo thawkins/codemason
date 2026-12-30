@@ -52,7 +52,7 @@ A bundle is a coarse group derived from the registry: the permission family of
 the tools (the leading segment of `permission_category()`, e.g. `git`, `file`,
 `team`, `none`), `mcp:<server-id>` for a bridged MCP server, `plugin:<id>` for a
 plugin, and `core` for the always-sent tools (the everyday file, shell and search
-tools, `AskUserQuestion` and `Skill`).
+tools, `AskUserQuestion`, `Skill` and `agent_complete`).
 
 ## Modes
 
