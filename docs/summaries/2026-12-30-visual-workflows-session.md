@@ -21,6 +21,7 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **08:50** Added how to make the worktree again from the backup on GitHub.
 - **08:43** Full test run on `fb50bb74` finished: exit 0, no failure. The sentence in
   `scheduled.md` is corrected. The last checks run; output in `target/temp/final/`.
 - **08:41** The owner agreed: push this branch after each update of this file, as a backup.
@@ -37,8 +38,9 @@ right. Times are +07, 2026-12-30.
 - Work in the same folder on this computer:
   `/home/thawkins/Projects/codemason/.claude/worktrees/tear-off-tabs`. The branch
   is on GitHub as a backup, but the ledger and reports are not in git: a new clone lacks them.
-- Background commands and agents of the old session end with it. If `suite.txt` has no
-  `Summary` line, the full test run was cut off: run it again (command below).
+- If that folder is gone, see "Make the worktree again from the backup" below.
+- Background commands and agents of the old session end with it. The full test run is done; to
+  run it again after a change of code, use the command below.
 - The superpowers skills may be missing. What they amount to: design, the owner's approval,
   build plan, approval, then for each task: failing test, code, a review by a fresh agent that
   did not write it, fixes, a line in the ledger. At the end one review of the whole branch.
@@ -48,6 +50,83 @@ right. Times are +07, 2026-12-30.
 ```bash
 cargo nextest run --workspace --features codemason-tools-extended/test-ssrf-bypass --no-fail-fast --build-jobs 4 > target/temp/final/suite.txt 2>&1
 ```
+
+### Make the worktree again from the backup
+
+**First look whether it is still there.** If the folder exists, use it: it can hold work that
+is not in the backup, and git allows a branch in only one worktree.
+
+```bash
+git -C /home/thawkins/Projects/codemason worktree list
+```
+
+**A. The folder is gone, the main checkout is still there.** Run in the main checkout. It stays
+on `main`; do not switch its branch.
+
+1. Get the backup:
+
+   ```bash
+   git fetch origin
+   ```
+
+2. Compare the local branch with it. The first number counts commits that only the local
+   branch has, the second those that only GitHub has:
+
+   ```bash
+   git rev-list --left-right --count claude/workflow-triggers...origin/claude/workflow-triggers
+   ```
+
+3. Make the worktree from the local branch. `-f` is only for the old entry of the folder that
+   is gone:
+
+   ```bash
+   git worktree add -f .claude/worktrees/tear-off-tabs claude/workflow-triggers
+   ```
+
+   If step 2 said that the local branch does not exist, use this instead:
+
+   ```bash
+   git worktree add -f --track -b claude/workflow-triggers .claude/worktrees/tear-off-tabs origin/claude/workflow-triggers
+   ```
+
+4. If GitHub had more commits in step 2 and the local branch had none of its own:
+
+   ```bash
+   git -C .claude/worktrees/tear-off-tabs merge --ff-only origin/claude/workflow-triggers
+   ```
+
+   If both had commits, stop and ask the owner. Never force-push or reset.
+
+**B. A new computer.** Clone, keep the worktree folder out of `git status`, and make the
+worktree:
+
+```bash
+git clone https://github.com/thawkins/codemason.git
+```
+
+```bash
+cd codemason && echo '**/.claude/worktrees/' >> .git/info/exclude
+```
+
+```bash
+git worktree add --track -b claude/workflow-triggers .claude/worktrees/tear-off-tabs origin/claude/workflow-triggers
+```
+
+It needs Rust (`rust-toolchain.toml` picks the version) and `cargo-nextest`; `TOOLCHAIN.md` and
+`QUICKSTART.md` say how to install them.
+
+**Check it**, in the worktree. The first lines of the log at the top of this page must match
+the newest commits:
+
+```bash
+git status -sb && git log --oneline -5 && cargo check --workspace --all-targets -j 4
+```
+
+**What the backup does not have:** `.superpowers/sdd/2026-12-29-workflow-triggers/` (ledger,
+rulings, reports) and `target/temp/` (test output, pictures). If the old folder can still be
+read, copy the first one to the same place in the new worktree. If not, this page and the
+messages of the commits are the record; the pictures can be made again with the
+`screenshots` feature of `codemason-gui`.
 
 ## Where things are
 
