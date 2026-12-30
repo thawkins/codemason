@@ -90,13 +90,36 @@ pub(super) struct WorkflowForm {
     reveal: Option<Reveal>,
 }
 
+/// What Enter does in the fields of the form that a frame has drawn.
+#[derive(Debug, Default)]
+pub(super) struct FormKeys {
+    /// The text fields, from which it submits the form, in the order they are drawn.
+    pub(super) fields: Vec<Response>,
+    /// Whether a list has the keyboard, which it opens.
+    pub(super) on_list: bool,
+}
+
 /// What a refusal scrolls to.
 #[derive(Debug, Clone, Copy)]
 enum Reveal {
     /// Why the workflow cannot run, if it cannot.
     Problem,
+    /// The field that names the workflow.
+    Workflow,
+    /// The field of this input.
+    Input(usize),
     /// This step, under [`WILL_RUN`].
     Step(usize),
+}
+
+/// Where `before` and `now` begin to differ, as an index in `now`: the last one when
+/// only what comes after it is gone. `None` when they are equal or `now` is empty.
+fn first_change<T: PartialEq>(before: &[T], now: &[T]) -> Option<usize> {
+    if before == now {
+        return None;
+    }
+    let same = before.iter().zip(now).take_while(|(a, b)| a == b).count();
+    Some(same.min(now.len().checked_sub(1)?))
 }
 
 impl WorkflowForm {
@@ -168,12 +191,14 @@ impl WorkflowForm {
         let is_changed = before != now;
         if is_changed && let Some(now) = now {
             let runs = before.map_or(&[][..], |before| &before.runs);
-            let same = runs.iter().zip(&now.runs).take_while(|(a, b)| a == b);
+            let inputs = before.map_or(&[][..], |before| &before.inputs);
+            let step = first_change(runs, &now.runs).map(Reveal::Step);
+            let input = || first_change(inputs, &now.inputs).map(Reveal::Input);
             self.reveal = Some(match now.problem {
                 Some(_) => Reveal::Problem,
-                None if runs == now.runs => Reveal::Step(0),
-                // The last one when only steps after it are gone.
-                None => Reveal::Step(same.count().min(now.runs.len().saturating_sub(1))),
+                // What it runs matters most. Without another input either, it is the
+                // owner that the field names, or that it has no inputs any more.
+                None => step.or_else(input).unwrap_or(Reveal::Workflow),
             });
         }
         is_changed
@@ -202,7 +227,7 @@ impl WorkflowForm {
     /// * `app` - the App that has read the workflows.
     /// * `palette` - the colours.
     /// * `is_asked` - whether they are asked for in this frame.
-    /// * `fields` - gets the fields from which Enter submits the form.
+    /// * `keys` - gets what Enter does in the fields drawn here.
     ///
     /// # Returns
     ///
@@ -213,7 +238,7 @@ impl WorkflowForm {
         app: &App,
         palette: &Palette,
         is_asked: bool,
-        fields: &mut Vec<Response>,
+        keys: &mut FormKeys,
     ) -> bool {
         // Its own ids: how much is drawn here must not move those of what follows,
         // and with them the focus.
@@ -226,7 +251,7 @@ impl WorkflowForm {
                     line(ui, palette, NO_WORKFLOWS);
                     button(ui, palette, ButtonKind::Tonal, None, READ_AGAIN).clicked()
                 }
-                Some(choices) => self.workflow(ui, app, palette, choices, fields),
+                Some(choices) => self.workflow(ui, app, palette, choices, keys),
                 None if app.workflow_choices_failed() && !is_asked => {
                     dialog_error(ui, palette, NOT_READ);
                     button(ui, palette, ButtonKind::Tonal, None, READ_AGAIN).clicked()
@@ -251,7 +276,7 @@ impl WorkflowForm {
         app: &App,
         palette: &Palette,
         choices: &[WorkflowChoice],
-        fields: &mut Vec<Response>,
+        keys: &mut FormKeys,
     ) -> bool {
         let labels: Vec<_> = choices.iter().map(label).collect();
         let labels: Vec<_> = labels.iter().map(String::as_str).collect();
@@ -263,6 +288,7 @@ impl WorkflowForm {
         let mut index = at.unwrap_or(choices.len());
         let id = Id::unique("codemason_scheduled_form_workflow");
         let field = select(ui, palette, id, WORKFLOW_LABEL, &labels, &mut index);
+        keys.on_list |= field.has_focus();
         // Not while the key is held that sent the form: it would open the menu.
         let takes_focus = self.focus && !is_key_held(ui.ctx());
         if takes_focus {
@@ -275,6 +301,9 @@ impl WorkflowForm {
         } else {
             self.reveal.take()
         };
+        if matches!(reveal, Some(Reveal::Workflow)) {
+            field.scroll_to_me(None);
+        }
         if field.changed() {
             self.chosen = choices.get(index).map(|choice| choice.name.clone());
             self.refusal = None;
@@ -293,9 +322,19 @@ impl WorkflowForm {
             ui.add_space(space::SM);
             return again;
         }
-        for input in &choice.inputs {
+        for (at, input) in choice.inputs.iter().enumerate() {
             let typed = self.typed.entry(input.name.clone()).or_default();
-            fields.push(input_field(ui, palette, input, typed));
+            let top = ui.cursor().top();
+            let field = input_field(ui, palette, input, typed);
+            if matches!(reveal, Some(Reveal::Input(changed)) if changed == at) {
+                // With the default, which is under the field and matters most where
+                // there is no room for both.
+                let drawn = field.rect.with_min_y(top).with_max_y(ui.cursor().top());
+                let fits = drawn.height() <= ui.clip_rect().height();
+                let align = if fits { Align::TOP } else { Align::BOTTOM };
+                ui.scroll_to_rect(drawn, Some(align));
+            }
+            keys.fields.push(field);
             ui.add_space(space::SM);
         }
         let top = ui.cursor().top();

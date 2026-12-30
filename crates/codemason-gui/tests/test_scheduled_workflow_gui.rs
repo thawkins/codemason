@@ -706,6 +706,141 @@ fn the_first_changed_step_of_many_is_in_sight() {
     assert_among_the_fields(&rig, "rm step-20");
 }
 
+/// A workflow with one step and twelve inputs, `in-00` to `in-11`.
+fn many_inputs() -> Value {
+    let mut workflow = command("wide", "true");
+    for at in 0..12 {
+        workflow["inputs"][format!("in-{at:02}")] = json!({ "default": "old" });
+    }
+    workflow
+}
+
+/// An input that is another now is what a person must look at, not the first step.
+#[test]
+fn the_first_changed_input_is_in_sight() {
+    for size in SMALL_WINDOWS {
+        for input in ["in-01", "in-08"] {
+            let mut rig = rig_with(&[many_inputs()]);
+            open_form(&mut rig);
+            fill_form(&mut rig, "nightly", "wide");
+            rig.harness.set_size(size);
+            rig.steps(5);
+            let mut changed = many_inputs();
+            changed["inputs"][input]["default"] = json!("changed");
+            changed["inputs"]["in-11"]["default"] = json!("later");
+            save(&rig, &changed);
+            create(&mut rig);
+            rig.steps(10);
+            assert_eq!(jobs(&rig), [], "{size} {input}");
+            assert_among_the_fields(&rig, "Default: changed");
+        }
+    }
+}
+
+/// The inputs before the ones that are gone are the same.
+#[test]
+fn where_an_input_is_gone_is_in_sight() {
+    let mut rig = rig_with(&[many_inputs()]);
+    open_form(&mut rig);
+    fill_form(&mut rig, "nightly", "wide");
+    rig.harness.set_size(vec2(640.0, 420.0));
+    rig.steps(5);
+    let mut changed = many_inputs();
+    let inputs = changed["inputs"].as_object_mut().expect("inputs");
+    inputs.remove("in-10");
+    inputs.remove("in-11");
+    save(&rig, &changed);
+    create(&mut rig);
+    rig.steps(10);
+    let last = find(&rig, Role::TextInput, "in-09").expect("in-09").rect();
+    let top = find(&rig, Role::Button, CLOSE).expect(CLOSE).rect();
+    let buttons = find(&rig, Role::Button, CREATE).expect(CREATE).rect();
+    assert!(last.top() >= top.bottom(), "{last}");
+    assert!(last.bottom() <= buttons.top(), "{last}");
+}
+
+/// The file of the project is gone, and one of the user with the same text and name
+/// takes its place.
+#[test]
+fn another_owner_is_told_at_the_workflow_field() {
+    let mut rig = rig_with(&[many_inputs()]);
+    let of_user = codemason_config::user_dirs::global_workflows_dir().expect("a scratch config");
+    std::fs::create_dir_all(&of_user).expect("folder");
+    open_form(&mut rig);
+    fill_form(&mut rig, "nightly", "wide");
+    rig.harness.set_size(vec2(640.0, 420.0));
+    rig.steps(5);
+    let file = rig.dir.path().join(".codemason/workflows/wide.json");
+    std::fs::rename(file, of_user.join("wide.json")).expect("move");
+    create(&mut rig);
+    rig.steps(10);
+    assert_eq!(jobs(&rig), []);
+    assert_eq!(
+        value(&rig, Role::ComboBox, WORKFLOW_LABEL),
+        "wide (your own)"
+    );
+    let field = find(&rig, Role::ComboBox, WORKFLOW_LABEL).expect("a field");
+    let top = find(&rig, Role::Button, CLOSE).expect(CLOSE).rect();
+    let buttons = find(&rig, Role::Button, CREATE).expect(CREATE).rect();
+    let field = field.rect();
+    assert!(field.top() >= top.bottom(), "{field}");
+    assert!(field.bottom() <= buttons.top(), "{field}");
+}
+
+/// Why a job was refused is about the form, so it goes with it.
+#[test]
+fn the_reason_of_a_refused_job_is_gone_with_the_form() {
+    let refused = "`nightly` already exists";
+    for leave in [Some(BACK), Some(CLOSE), None] {
+        let mut rig = rig_with(&[review("review")]);
+        open_form(&mut rig);
+        fill_form(&mut rig, "nightly", "review");
+        fill(&mut rig, "goal *", "Update it");
+        let go = hold_reads(&mut rig);
+        click(&mut rig, Role::Button, CREATE);
+        let taken = rig
+            .app_mut()
+            .scheduled_add("nightly", "general", "every 1h", "Hi", true);
+        taken.expect("stored");
+        go.send(()).expect("go on");
+        until(&mut rig, "it is refused", |rig| shows(rig, refused));
+        match leave {
+            Some(button) => click(&mut rig, Role::Button, button),
+            None => rig.press_with(Modifiers::NONE, Key::Escape),
+        }
+        rig.steps(4);
+        assert!(has(&rig, Role::Button, NEW_JOB), "{leave:?}");
+        assert!(!shows(&rig, refused), "{leave:?}: in the list");
+        click(&mut rig, Role::Button, NEW_JOB);
+        assert!(!shows(&rig, refused), "{leave:?}: in the next form");
+    }
+}
+
+/// Enter in a list opens it, and only in a text field creates the job.
+#[test]
+fn the_hint_says_what_enter_does() {
+    let mut rig = rig_with(&[command("tidy", "git gc")]);
+    open_form(&mut rig);
+    fill_form(&mut rig, "nightly", "tidy");
+    for (role, label) in [
+        (Role::ComboBox, WORKFLOW_LABEL),
+        (Role::ComboBox, "Unit"),
+        (Role::TextInput, NAME_LABEL),
+        (Role::TextInput, INTERVAL_LABEL),
+    ] {
+        tab_to(&mut rig, role, label);
+        let opens = role == Role::ComboBox;
+        assert_eq!(shows(&rig, "Enter open the list"), opens, "{label}");
+        assert_eq!(shows(&rig, "Enter create"), !opens, "{label}");
+        assert!(shows(&rig, "Esc back"), "{label}");
+    }
+    tab_to(&mut rig, Role::ComboBox, WORKFLOW_LABEL);
+    rig.press_with(Modifiers::NONE, Key::Enter);
+    let menu = rig.harness.query_by_role_and_label(Role::MenuItem, "tidy");
+    assert!(menu.is_some(), "Enter opens it");
+    assert_eq!(jobs(&rig), []);
+}
+
 /// What is wrong with a file that broke since is in sight too, beside the workflow.
 #[test]
 fn a_workflow_that_broke_shows_its_problem() {

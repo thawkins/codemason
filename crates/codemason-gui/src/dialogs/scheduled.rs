@@ -85,7 +85,7 @@ use egui::{Align, Id, Response, RichText};
 use crate::dialogs::job_notice::{SHOW_RUN, is_key_held};
 use crate::dialogs::research_create::scrolled;
 use crate::dialogs::research_review::GRACE_SECS;
-use crate::dialogs::scheduled_workflow::{self, WorkflowForm};
+use crate::dialogs::scheduled_workflow::{self, FormKeys, WorkflowForm};
 use crate::dialogs::{Headline, material_modal_closable, material_modal_framed};
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
@@ -243,6 +243,9 @@ const LIST_HINT: &str = "Esc close";
 
 /// The keyboard hint of the form.
 const FORM_HINT: &str = "Enter create  Esc back";
+
+/// The keyboard hint of the form while one of its lists has the keyboard.
+const FORM_LIST_HINT: &str = "Enter open the list  Esc back";
 
 /// The keyboard hint of the history.
 const HISTORY_HINT: &str = "Esc back";
@@ -648,6 +651,14 @@ impl State {
         Ok(())
     }
 
+    /// Forgets what was told about the job of the form, which is not wanted any
+    /// more. What stands there may also be that the jobs cannot be read: that is still
+    /// true in the list, so they are read again.
+    fn leave_form(&mut self, app: &App) {
+        self.form.workflow.leave();
+        self.problem = self.read(app).err();
+    }
+
     /// Read the jobs again once the card clock has come round, so a card says
     /// what is stored rather than what was when the dialog opened: the engine
     /// moves a job's next time and starts runs behind it. The history is read
@@ -948,9 +959,10 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> Option<Schedul
             self::close(ctx);
             return None;
         }
+        if state.view == View::Create {
+            state.leave_form(app);
+        }
         state.view = View::List;
-        // The job of a form that was left is not wanted any more.
-        state.form.workflow.leave();
     }
     ctx.data_mut(|data| data.insert_temp(state_id(), state));
     request
@@ -1326,14 +1338,14 @@ fn history_table(ui: &mut egui::Ui, palette: &Palette, rows: &[HistoryRow]) -> O
 /// way `/scheduled add` refuses. Only the parts the chosen form needs are drawn: an
 /// interval for the two repeating forms, a start time for the two that name one.
 ///
-/// Returns whether Enter was pressed in a field that submits the form.
+/// Returns what Enter does in its fields.
 fn create_ui(
     ui: &mut egui::Ui,
     app: &App,
     palette: &Palette,
     state: &mut State,
     request: &mut Option<ScheduledRequest>,
-) -> bool {
+) -> FormKeys {
     let cards = state.rows.clone();
     let agents = state.agents.clone();
     let mut form = state.form.clone();
@@ -1366,8 +1378,8 @@ fn create_ui(
                 .color(palette.error),
         );
     }
-    // The fields Enter may submit from, in the order they are drawn.
-    let mut fields: Vec<Response> = vec![name];
+    let mut keys = FormKeys::default();
+    keys.fields.push(name);
     ui.add_space(space::SM);
     if scheduled_workflow::kind_choice(ui, palette, &mut form.workflow) && form.workflow.is_on {
         *request = Some(ScheduledRequest::ReadWorkflows);
@@ -1376,11 +1388,11 @@ fn create_ui(
     ui.add_space(space::MD);
     if form.workflow.is_on {
         let is_asked = matches!(request, Some(ScheduledRequest::ReadWorkflows));
-        if form.workflow.show(ui, app, palette, is_asked, &mut fields) {
+        if form.workflow.show(ui, app, palette, is_asked, &mut keys) {
             *request = Some(ScheduledRequest::ReadWorkflows);
         }
     } else {
-        agent_field(ui, palette, &agents, &mut form.agent);
+        keys.on_list |= agent_field(ui, palette, &agents, &mut form.agent).has_focus();
     }
     ui.add_space(space::SM);
     ui.label(
@@ -1411,7 +1423,7 @@ fn create_ui(
                 egui::vec2(interval_width, text_field::HEIGHT),
                 egui::Layout::top_down(Align::Min),
                 |ui| {
-                    fields.push(outlined_text_field_with_id(
+                    keys.fields.push(outlined_text_field_with_id(
                         ui,
                         palette,
                         Id::unique("codemason_scheduled_form_interval"),
@@ -1427,7 +1439,7 @@ fn create_ui(
                 .iter()
                 .position(|unit| *unit == form.schedule.unit)
                 .unwrap_or(0);
-            select_sized(
+            let unit = select_sized(
                 ui,
                 palette,
                 Id::unique("codemason_scheduled_form_unit"),
@@ -1436,6 +1448,7 @@ fn create_ui(
                 &units,
                 &mut unit_index,
             );
+            keys.on_list |= unit.has_focus();
             if let Some(unit) = DurationUnit::ALL.get(unit_index) {
                 form.schedule.unit = *unit;
             }
@@ -1443,7 +1456,7 @@ fn create_ui(
     }
     if form.schedule.kind.needs_start() {
         ui.add_space(space::SM);
-        fields.push(outlined_text_field_with_id(
+        keys.fields.push(outlined_text_field_with_id(
             ui,
             palette,
             Id::unique("codemason_scheduled_form_start"),
@@ -1474,14 +1487,10 @@ fn create_ui(
     }
     ui.add_space(space::SM);
     if !form.workflow.is_on {
-        prompt_and_session(ui, palette, &mut form, &mut fields);
+        prompt_and_session(ui, palette, &mut form, &mut keys.fields);
     }
     state.form = form;
-    // Enter in any field submits, as `spec_create` does: each field is a
-    // single-line editor, so Enter ends its edit rather than inserting a
-    // newline. The selects and radio buttons are the keyboard's own stops and
-    // are not asked here.
-    fields.iter().any(Response::lost_focus) && ui.input(|i| i.key_pressed(egui::Key::Enter))
+    keys
 }
 
 /// The two parts of the form that only a job with an agent has.
@@ -1525,6 +1534,7 @@ fn create_actions(ui: &mut egui::Ui, app: &App, palette: &Palette, frame: &mut C
         state,
         request,
         entered,
+        on_list,
     } = frame;
     let workflow = &state.form.workflow;
     let refusal = workflow.is_on.then(|| workflow.refusal(ui, app)).flatten();
@@ -1555,6 +1565,7 @@ fn create_actions(ui: &mut egui::Ui, app: &App, palette: &Palette, frame: &mut C
     ui.add_space(space::SM);
     dialog_actions(ui, |ui| {
         if button(ui, palette, ButtonKind::Text, None, BACK).clicked() {
+            state.leave_form(app);
             state.view = View::List;
             state.form = Form::default();
         }
@@ -1570,7 +1581,8 @@ fn create_actions(ui: &mut egui::Ui, app: &App, palette: &Palette, frame: &mut C
         }
     });
     ui.add_space(space::MD);
-    crate::dialogs::material_hint(ui, palette, missing.as_deref().unwrap_or(FORM_HINT));
+    let keys = if *on_list { FORM_LIST_HINT } else { FORM_HINT };
+    crate::dialogs::material_hint(ui, palette, missing.as_deref().unwrap_or(keys));
 }
 
 /// What the body and the buttons of the form change in a frame.
@@ -1579,6 +1591,8 @@ struct CreateFrame<'a> {
     request: &'a mut Option<ScheduledRequest>,
     /// Whether Enter was pressed in a field.
     entered: bool,
+    /// Whether a list has the keyboard.
+    on_list: bool,
 }
 
 /// Draw the form with its headline and buttons in place, and the fields scrolling
@@ -1597,6 +1611,7 @@ fn create_view(
         state,
         request,
         entered: false,
+        on_list: false,
     };
     let (modal, close) = material_modal_framed(
         ctx,
@@ -1615,7 +1630,14 @@ fn create_view(
                 if frame.state.form.workflow.check.is_some() {
                     ui.disable();
                 }
-                frame.entered = create_ui(ui, app, palette, frame.state, frame.request);
+                let keys = create_ui(ui, app, palette, frame.state, frame.request);
+                frame.on_list = keys.on_list;
+                // Enter in any field submits, as `spec_create` does: each field is a
+                // single-line editor, so Enter ends its edit rather than inserting a
+                // newline. The selects and radio buttons are the keyboard's own stops
+                // and are not asked here.
+                frame.entered = keys.fields.iter().any(Response::lost_focus)
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
             });
         },
         |ui, frame| create_actions(ui, app, palette, frame),
@@ -1624,13 +1646,18 @@ fn create_view(
 }
 
 /// The select that names the agent of the job.
-fn agent_field(ui: &mut egui::Ui, palette: &Palette, agents: &[String], agent: &mut String) {
+fn agent_field(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    agents: &[String],
+    agent: &mut String,
+) -> Response {
     // The agent is one of the roster's names. The shown option is written back
     // every frame, so the field and the value a job is created from cannot
     // disagree - even if the roster changed under a form that was already open.
     let agent_names: Vec<&str> = agents.iter().map(String::as_str).collect();
     let mut agent_index = agents.iter().position(|name| name == agent).unwrap_or(0);
-    select(
+    let field = select(
         ui,
         palette,
         Id::unique("codemason_scheduled_form_agent"),
@@ -1641,6 +1668,7 @@ fn agent_field(ui: &mut egui::Ui, palette: &Palette, agents: &[String], agent: &
     if let Some(chosen) = agents.get(agent_index) {
         *agent = chosen.clone();
     }
+    field
 }
 
 /// The confirmation views: the question, what it costs, and the two answers.
