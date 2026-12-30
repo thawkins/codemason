@@ -21,6 +21,10 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **09:20** The owner tries it in a window, with the trial database. Seen in its records: an
+  approval from the notice ends the run, **Run now** works, a job with a workflow made in the
+  form waits for its approval, and an approval outlives a restart. The owner's word on the
+  look and on the notice is still open, and so is the pull request.
 - **08:56** Tried from the command line with a config and database of its own, without a model:
   the job waits (exit 3) and a second start is refused. The owner's trial in a window starts
   with `target/temp/try/start.sh` (not in git).
