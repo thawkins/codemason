@@ -168,6 +168,13 @@ lowers it. A version 1 file that uses one of them has an error that names the fi
 - `cdmn workflow status` prints the count, and the parts that failed or run.
 - The editor adds both kinds from the same menus as the others, by keyboard too. For a Team it
   offers the blueprints it finds; an unknown one is an error that names where it looked.
+- **Session map** (asked for by the owner on 2026-12-31). A team of a workflow is shown as any other
+  team is: the leader's card below the session where the run's questions are answered, and a card
+  for each teammate below it, with its state, tooltip and menu. The leader's card is there from the
+  start of the team to its end, also after a restart of the run. When the team has ended and is
+  removed, its leader stays as a finished agent. Items that run an agent have a card each while they
+  run; of finished agents the 3 newest stay, as today. Runs of a job are not on the map today, so
+  their teams are not either.
 - The dry run treats each as one step: the person chooses `done` or `failed`. It counts agents
   as "up to" the maximum.
 
@@ -203,6 +210,9 @@ Each is shown to fail without its code.
 - The cost limit, and a model without a price.
 - A run of a job in folder B under B's deny rules, for an item and for a teammate.
 - A database of the version before opens, and its runs still resume.
+- The session map and the Sessions panel with a team of a workflow: leader and teammates below the
+  session of the run, a teammate that asks for permission, the state after the team is removed, and
+  no cards of the old team after a resume.
 - Editor, canvas and list of parts by keyboard only.
 
 SPEC, QUICKSTART, GUI-QUICKSTART, CHANGELOG, the plan and the workflow how-to are updated in the
@@ -211,7 +221,8 @@ same pull request as the code.
 ## Delivery
 
 1. **For each**: format version 2, parts, items, limits with cost, canvas, editor, dry run, CLI.
-2. **Team**: the step, the blueprint list, its card. It uses the parts and limits of the first.
+2. **Team**: the step, the blueprint list, its card, the
+   session map. It uses the parts and limits of the first.
 
 ## Left to the builder
 

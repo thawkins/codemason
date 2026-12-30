@@ -25,6 +25,10 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **05:57 on 2026-12-31** thawkins/codemason#426 (`DESK`) is merged. Its conflict with
+  thawkins/codemason#427 is fixed and pushed (`5e41d34e`); #427 merges when its checks pass. The
+  owner asked that teams are on the session map: added to the design of For each and Team, which
+  still waits for approval.
 - **04:53 on 2026-12-31** The owner chose **way A** for Team and For each steps (4b): one step with
   parts, so the rules engine does not change. The design is written and waits for approval:
   `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md` on the local branch
