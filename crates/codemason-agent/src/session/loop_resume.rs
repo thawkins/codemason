@@ -17,7 +17,7 @@ use crate::event::Event;
 use crate::goal::check_as_data;
 use crate::session::loop_capture::{LoopCapture, git_state};
 use crate::session::loop_state::{LoopSpec, LoopTracker, StopCondition};
-use crate::session::loop_store::{LoopStore, PAUSED_BY_CRASH, stale_before_ms};
+use crate::session::loop_store::{LoopStore, PAUSED_BY_CRASH};
 use crate::session::processor::SessionProcessor;
 use crate::storage::{LoopRunState, SavedLoop, Storage};
 
@@ -234,14 +234,26 @@ impl SessionProcessor {
     ///
     /// Returns an error when the database cannot be read or written.
     pub fn pause_abandoned_loops(&self) -> anyhow::Result<usize> {
+        self.pause_abandoned_loops_at(chrono::Utc::now().timestamp_millis())
+    }
+
+    /// [`Self::pause_abandoned_loops`] at `now_ms`, in epoch milliseconds; tests
+    /// choose the time.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database cannot be read or written.
+    #[doc(hidden)]
+    pub fn pause_abandoned_loops_at(&self, now_ms: i64) -> anyhow::Result<usize> {
+        let stale_before_ms = self.loop_store.note_look(now_ms);
         let storage = self.session_manager.storage();
         // The window calls this every few seconds, and a write can wait for another
         // process.
-        if !storage.has_abandoned_loops(stale_before_ms())? {
+        if !storage.has_abandoned_loops(stale_before_ms)? {
             return Ok(0);
         }
         self.loop_store.beat_all(storage)?;
-        storage.pause_abandoned_loops(stale_before_ms(), PAUSED_BY_CRASH)
+        storage.pause_abandoned_loops(stale_before_ms, PAUSED_BY_CRASH)
     }
 
     /// The stored loop of `session_id`, whoever runs it.

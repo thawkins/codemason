@@ -4067,10 +4067,12 @@ The code is `codemason-agent::session::{loop_store, loop_resume, loop_capture}`.
   `Esc` or `/loop stop`. Nothing resumes by itself.
 - **Several processes.** A running loop belongs to the process that runs it, which reports
   every 10 seconds. One that was silent for 60 seconds is paused by any other process, as
-  `codemason stopped unexpectedly`. Resuming claims the row in one transaction, so a loop
-  runs once. A process that lost its loop stops at its next step, and until then its calls of
-  tools that write are refused. An offer to roll back that was answered in one process is
-  closed in the others too.
+  `codemason stopped unexpectedly`. A process that did not look for silent loops for 30
+  seconds, as when the computer slept or its window was idle, first gives the others 20
+  seconds to report again.
+  Resuming claims the row in one transaction, so a loop runs once. A process that lost its
+  loop stops at its next step, and until then its calls of tools that write are refused. An
+  offer to roll back that was answered in one process is closed in the others too.
 - **Resuming.** A paused, stopped or failed loop goes on with its steps and tokens; one
   whose budget was used up gets the same budget once more, from 0. The count of goal checks
   starts again. The agent is told that the loop was interrupted, that files may have changed
@@ -4088,9 +4090,11 @@ The code is `codemason-agent::session::{loop_store, loop_resume, loop_capture}`.
   not be read within a second of closing the app. New files are never removed. If the stored file
   is missing or cannot be read, the offer after a resume says that it goes back to the
   resume only.
-- **One for each session.** A new loop is refused while the session has a paused one. While
-  it is paused, messages are ordinary turns without the limits of the loop. A fork gets no
-  loop, a session export does not contain it, and deleting the session removes it.
+- **One for each session.** A new loop is refused while the session has one that is not
+  over, also when another process stored it at almost the same moment: then nothing runs and
+  the transcript line is taken back. While it is paused, messages are ordinary turns without
+  the limits of the loop. A fork gets no loop, a session export does not contain it, and
+  deleting the session removes it.
 - **Failures of the storage** are logged and the loop goes on. One that cannot be stored at
   its start says that it will not survive a restart.
 - **Events.** `Event::LoopPaused` (`loop_paused`: `reason`, `iterations`) and

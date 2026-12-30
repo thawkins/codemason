@@ -55,16 +55,19 @@ impl LoopWord {
     }
 }
 
-/// What [`App::resume_loop`] changed before it knows that the loop goes on.
+/// What a loop that starts or goes on changed before it is known that it does.
 #[derive(Debug, Clone)]
 pub(super) struct PendingResume {
     /// The message that it showed.
     message_id: Option<String>,
     /// The offer to roll back that it withdrew.
     rollback: Option<RollbackOfferState>,
-    /// Raised when the loop does not go on.
+    /// Raised when the loop does not start or go on.
     refused: Arc<AtomicBool>,
 }
+
+/// Why a new loop does not start: the session got one since it was looked at.
+const LOOP_WAS_FASTER: &str = "this session has another loop; `/loop status` says more";
 
 /// How the loop of a turn begins.
 pub(super) enum LoopStart {
@@ -222,25 +225,15 @@ impl App {
         self.note_loop_start(session_id, &progress);
         let shown = format!("[loop resumed] {}", progress.spec.goal);
         let agent = self.loop_dispatch_agent(&progress.spec);
-        let refused = self.run_loop_turn(session_id, agent, shown, start);
-        let message_id = self
-            .session
-            .messages
-            .last()
-            .map(|message| message.id.clone());
-        self.session.pending_resume = Some(PendingResume {
-            message_id,
-            rollback,
-            refused,
-        });
+        self.run_loop_turn(session_id, agent, shown, start, rollback);
     }
 
-    /// Takes back what [`Self::resume_loop`] showed, when the loop did not go on:
-    /// another process was faster, or it could not be read.
+    /// Takes back what [`Self::run_loop_turn`] showed, when the loop did not start
+    /// or go on: another process was faster, or it could not be read.
     ///
     /// # Returns
     ///
-    /// Whether a resume was refused.
+    /// Whether it was refused.
     pub(super) fn undo_refused_resume(&mut self) -> bool {
         let is_refused = |pending: &mut PendingResume| pending.refused.load(Ordering::Relaxed);
         let Some(pending) = self.session.pending_resume.take_if(is_refused) else {
@@ -251,10 +244,12 @@ impl App {
             .messages
             .retain(|message| Some(&message.id) != shown.as_ref());
         self.reset_message_cache();
-        self.session.pending_rollback = pending.rollback.map(|offer| RollbackOfferState {
-            overwrite: None,
-            ..offer
-        });
+        if let Some(offer) = pending.rollback {
+            self.session.pending_rollback = Some(RollbackOfferState {
+                overwrite: None,
+                ..offer
+            });
+        }
         if let Some(id) = self.session.session_id.clone() {
             self.forget_loop_start(&id);
         }
@@ -321,22 +316,21 @@ impl App {
     /// * `agent` - what drives the loop.
     /// * `shown` - the message as the transcript shows it.
     /// * `start` - how the loop begins.
-    ///
-    /// # Returns
-    ///
-    /// A flag that is raised when it is refused, before the error is published.
+    /// * `rollback` - the withdrawn offer to roll back, which is open again when the
+    ///   loop is refused.
     pub(super) fn run_loop_turn(
         &mut self,
         session_id: &str,
         agent: AgentInfo,
         shown: String,
         start: LoopStart,
-    ) -> Arc<AtomicBool> {
+        rollback: Option<RollbackOfferState>,
+    ) {
         let short = crate::app::helpers::truncate_to_char_boundary(&shown, 120).to_string();
         self.push_log_no_agent(LogLevel::Info, format!("loop started: {short}"));
-        self.session
-            .messages
-            .push(Message::user_text(session_id, shown));
+        let message = Message::user_text(session_id, shown);
+        let message_id = Some(message.id.clone());
+        self.session.messages.push(message);
         self.schedule_context_snapshot_refresh();
         self.set_status_working("loop running");
         self.session.stream_in_bytes = 0;
@@ -353,20 +347,30 @@ impl App {
         self.session.cancel_flag = Some(Arc::clone(&flag));
         let was_refused = Arc::new(AtomicBool::new(false));
         let refusal = Arc::clone(&was_refused);
+        self.session.pending_resume = Some(PendingResume {
+            message_id,
+            rollback,
+            refused: was_refused,
+        });
         tokio::spawn(async move {
             let message = match start {
                 LoopStart::New(spec) => {
                     let goal = spec.goal.clone();
-                    processor.start_loop(&id, spec).await;
-                    Ok(goal)
+                    if processor.start_loop(&id, spec).await {
+                        Ok(goal)
+                    } else {
+                        Err(LOOP_WAS_FASTER.to_string())
+                    }
                 }
                 LoopStart::Paused => {
                     let from = processor.resume_paused_loop(&id).await;
                     from.map(|from| resume_prompt(&from))
+                        .map_err(|refused| refused.to_string())
                 }
                 LoopStart::Ended(from) => {
                     let from = processor.resume_ended_loop(&id, from).await;
                     from.map(|from| resume_prompt(&from))
+                        .map_err(|refused| refused.to_string())
                 }
             };
             let message = match message {
@@ -377,7 +381,7 @@ impl App {
                     refusal.store(true, Ordering::Relaxed);
                     processor.event_bus.publish(Event::AgentError {
                         session_id: id,
-                        error: refused.to_string(),
+                        error: refused,
                     });
                     return;
                 }
@@ -389,7 +393,6 @@ impl App {
                 tracing::error!(error = %e, "Failed to process loop goal message");
             }
         });
-        was_refused
     }
 
     /// Writes what is known of the loop of session `id` to the transcript.

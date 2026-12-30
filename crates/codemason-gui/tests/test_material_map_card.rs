@@ -12,6 +12,7 @@ use codemason_gui::material::map_card::{
 };
 use codemason_gui::material::run_card::{Part, RunAction, RunCard, run_card};
 use codemason_gui::palette::Palette;
+use codemason_gui::panels::session_map::layout::HIGH_RUN_CARD;
 use codemason_gui::theme::{AA_CONTRAST, contrast_ratio};
 use egui::accesskit::Role;
 use egui::{Color32, Rect, Vec2, pos2, vec2};
@@ -33,6 +34,11 @@ const SMALL: Vec2 = vec2(222.0, 32.0);
 const RUN: Vec2 = vec2(400.0, 74.0);
 
 const LONG: &str = "a name that goes on and on\nuntil it is far longer than any card is wide";
+
+/// More than fits a card on all the lines it has.
+const VERY_LONG: &str = "a finding that goes on and on, with one test after the other that \
+    still fails and what each of them expected, what it got in its place, where it is and \
+    since when, so that no card of the session map has the room to show all of it at once";
 
 fn place(size: Vec2) -> Rect {
     Rect::from_min_size(pos2(40.0, 30.0), size)
@@ -361,6 +367,102 @@ fn test_material_run_card_long_text_stays_inside_in_every_theme() {
                     assert!(place(RUN).contains_rect(at), "{name}: {text:?} at {at:?}");
                     assert!(!button.intersects(at), "{text:?} is under the button");
                 }
+            }
+        }
+    }
+}
+
+/// The texts of a high run card with two buttons, and the place of the first one.
+fn high_card(
+    detail: &'static str,
+    facts: &'static str,
+    progress: Option<f32>,
+) -> (Vec<(String, Color32, Rect)>, Rect) {
+    let palette = support_material::palette();
+    let harness = support_material::builder().build_ui(move |ui| {
+        let action = |label, is_outlined| RunAction {
+            label,
+            icon: Some(Icon::ChevronRight),
+            is_outlined,
+        };
+        let card = RunCard {
+            title: "Loop paused",
+            detail: &[Part::Text(detail.to_string())],
+            progress,
+            facts,
+            tone: MapTone::Waiting,
+            actions: &[action("Open session", true), action("Resume", false)],
+        };
+        run_card(ui, &palette, place(HIGH_RUN_CARD), &card, 0.0);
+    });
+    let button = harness.get_by_label("Open session Loop paused").rect();
+    (texts(&harness), button)
+}
+
+/// Its last line ends at the button, whether or not it would fit above.
+#[test]
+fn test_material_run_card_with_one_button_stays_as_it_was() {
+    let palette = support_material::palette();
+    let harness = support_material::builder().build_ui(move |ui| {
+        let action = RunAction {
+            label: "Open session",
+            icon: Some(Icon::ChevronRight),
+            is_outlined: false,
+        };
+        let card = RunCard {
+            title: "Loop paused",
+            detail: &[Part::Text("why".to_string())],
+            progress: None,
+            facts: VERY_LONG,
+            tone: MapTone::Waiting,
+            actions: &[action],
+        };
+        run_card(ui, &palette, place(RUN), &card, 0.0);
+    });
+    let button = harness.get_by_label("Open session Loop paused").rect();
+    let texts = texts(&harness);
+    let facts = texts
+        .iter()
+        .find(|(text, ..)| text.starts_with("a finding"));
+    let (.., at) = facts.expect("the facts");
+    assert!(at.right() <= button.left(), "{at:?} reaches {button:?}");
+}
+
+/// Whether one of `texts` is all of `text`, whatever its line breaks.
+fn is_whole(texts: &[(String, Color32, Rect)], text: &str) -> bool {
+    let words = |text: &str| text.split_whitespace().collect::<String>();
+    texts.iter().any(|(seen, ..)| words(seen) == words(text))
+}
+
+#[test]
+fn test_material_run_card_with_two_buttons_shows_its_long_lines() {
+    let why = "the goal was not met in 10 checks; the last one said: 3 tests of the \
+               parser still fail";
+    let count = "step 41 of 512 - 1200k of 5000k tokens";
+    for progress in [None, Some(0.4)] {
+        let (texts, _) = high_card(why, count, progress);
+        assert!(is_whole(&texts, why), "{texts:?}");
+        assert!(is_whole(&texts, count), "{texts:?}");
+    }
+    let goal = "every page builds";
+    let count = "18 steps, check failed, stopped while the tests of the parser were \
+                 running for the third time";
+    let (texts, _) = high_card(goal, count, Some(0.4));
+    assert!(is_whole(&texts, count), "{texts:?}");
+}
+
+#[test]
+fn test_material_run_card_with_two_buttons_keeps_its_text_clear() {
+    for progress in [None, Some(0.4)] {
+        for (detail, facts) in [(VERY_LONG, VERY_LONG), ("short", "short"), ("", "short")] {
+            let (texts, button) = high_card(detail, facts, progress);
+            // Of the buttons: their labels and icons.
+            let own = |at: &Rect| at.top() < button.top() || at.left() < button.left();
+            let lines: Vec<Rect> = texts.iter().map(|(.., at)| *at).filter(own).collect();
+            assert!(lines.len() >= 3, "the icon, the title and the facts");
+            for at in &lines {
+                assert!(place(HIGH_RUN_CARD).contains_rect(*at), "{at:?}");
+                assert!(at.bottom() <= button.top(), "{at:?} reaches {button:?}");
             }
         }
     }

@@ -33,6 +33,9 @@ mod test_screenshots_delete_project;
 #[path = "test_screenshots_job_notice.rs"]
 mod test_screenshots_job_notice;
 #[cfg(feature = "screenshots")]
+#[path = "test_screenshots_loops.rs"]
+mod test_screenshots_loops;
+#[cfg(feature = "screenshots")]
 #[path = "test_screenshots_readme.rs"]
 mod test_screenshots_readme;
 #[cfg(feature = "screenshots")]

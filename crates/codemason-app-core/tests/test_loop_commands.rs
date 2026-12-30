@@ -341,6 +341,36 @@ async fn test_resume_that_is_refused_leaves_no_trace() {
     assert_eq!(failed, 0, "no turn has run");
 }
 
+/// Another process stores a loop between the look and the start of this one.
+#[tokio::test]
+async fn test_new_loop_that_is_refused_leaves_no_trace() {
+    let (mut app, captured) = make_scripted_app();
+    let id = view_id(&app);
+    let offer = RollbackOfferState {
+        session_id: id.clone(),
+        iterations: 3,
+        ..RollbackOfferState::default()
+    };
+    app.session.pending_rollback = Some(offer);
+    let mut rx = app.event_bus.subscribe();
+    app.execute_slash_command("/loop general the new goal")
+        .await;
+    assert!(transcript(&app).contains("[loop general] the new goal"));
+    store_running(&app, &id, "the goal of the other");
+    events_until(&mut app, &mut rx, "AgentError").await;
+
+    let text = transcript(&app);
+    assert!(!text.contains("the new goal"), "{text}");
+    assert!(app.status.contains("another loop"), "{}", app.status);
+    assert!(!app.session.is_processing);
+    assert!(app.session.cancel_flag.is_none(), "the next message can go");
+    let offer = app.session.pending_rollback.as_ref();
+    assert_eq!(offer.expect("still open").iterations, 3);
+    assert_eq!(asked(&captured), [""; 0]);
+    let row = app.storage.saved_loops().expect("loops").remove(0);
+    assert!(row.spec.contains("the goal of the other"), "{}", row.spec);
+}
+
 /// Another error at that moment says nothing of the loop.
 #[tokio::test]
 async fn test_resume_is_not_undone_by_another_error() {

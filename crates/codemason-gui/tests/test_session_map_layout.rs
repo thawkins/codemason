@@ -403,6 +403,27 @@ fn no_request_stands_beside_a_loop_or_spec_card() {
     });
 }
 
+/// Two buttons take the room of the last line, which goes above them.
+#[test]
+fn a_run_card_with_two_buttons_is_higher() {
+    let mut s = session("s");
+    let mut run = a_loop();
+    run.paused = Some("paused by you".to_string());
+    s.loop_run = Some(run);
+    let mut spec = a_spec();
+    spec.state = SpecRunState::Stopped("it failed".to_string());
+    s.spec_run = Some(spec);
+    s.agents = vec![agent("a", 1, Work::Done)];
+    let snapshot = snapshot_of(vec![project("p", vec![s], Vec::new())]);
+    let layout = lay_out(&snapshot, 1);
+    let run = rect(&layout, &CardId::Loop("s".to_string()));
+    let spec = rect(&layout, &CardId::Spec("s".to_string()));
+    assert_eq!(run.size(), vec2(400.0, 108.0));
+    assert_eq!(spec.size(), vec2(400.0, 108.0));
+    let agent = rect(&layout, &CardId::Agent("a".to_string()));
+    assert!(run.bottom() < spec.top() && spec.bottom() < agent.top());
+}
+
 #[test]
 fn a_session_has_its_run_cards_and_agents_below_and_requests_beside() {
     let mut s = session("s");

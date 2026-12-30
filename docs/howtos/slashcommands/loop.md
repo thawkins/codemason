@@ -44,11 +44,11 @@ Flag rules:
 | `resume` | Goes on with the paused loop, or with an ended one that did not reach its goal. |
 | `stop` | Ends the running or the paused loop. |
 | `status` | Shows the goal, the state, the steps, the tokens and the last check. |
-| `<agent>` | Agent preset that runs the loop (e.g. `coder`, `general`). |
+| `<agent>` | Agent preset that runs the loop (e.g. `general`, `rust-coder`). An unknown name runs an empty agent without instructions. |
 | `<goal>` | The goal text the loop works toward. Required. |
 | `--max-steps N` | Step budget override for this run (non-negative integer). |
-| `--cost_limit N` | Cost budget override (alias `--cost-limit`). |
-| `--timeout N` | Run timeout in seconds (non-negative integer). |
+| `--cost_limit N` | Token budget override, input and output together (alias `--cost-limit`). |
+| `--timeout N` | Seconds that a checkpoint question waits for an answer; without one it counts as denied. |
 
 `pause`, `resume`, `stop` and `status` are commands only when nothing follows them:
 `/loop status fix the header` starts the agent `status`. `pause`, `stop` and `status` also
@@ -75,7 +75,7 @@ Bare `/loop` opens the setup dialog with these fields:
 | Read-only | Read-only globs the loop may read but not modify |
 | Tool set | Restricts the tool set available to the loop |
 | Max steps | Step budget override |
-| Cost limit | Cost budget override |
+| Cost limit | Token budget override |
 | Checkpoints | Toggles pre-loop snapshot capture on or off |
 
 Dialog keys:
@@ -111,19 +111,19 @@ the `Session map` tab.
 Opens the setup dialog.
 
 ```
-/loop coder Fix the failing unit tests in crates/codemason-storage
+/loop general Fix the failing unit tests in crates/codemason-storage
 ```
 
 ```
-/loop coder --max-steps 64 Refactor parse_flags into smaller functions
+/loop rust-coder --max-steps 64 Refactor parse_flags into smaller functions
 ```
 
 ```
-/loop coder --max-steps=100 --cost_limit=5 --timeout=1800 Make cargo test green
+/loop rust-coder --max-steps=100 --cost_limit=5000000 --timeout=1800 Make cargo test green
 ```
 
 ```
-/loop debug --cost-limit 2 Diagnose the intermittent GUI scroll panic
+/loop general --cost-limit 2000000 Diagnose the intermittent GUI scroll panic
 ```
 
 ```
@@ -156,6 +156,7 @@ Opens the setup dialog.
 
 ## Related
 
+- [Loops How-To](../loops.md) -- three examples to run, step by step with pictures
 - `/autopilot` -- autonomous operation with auto-approved permissions
 - `/resume` -- continue a halted agent run
 - `/undo` -- snapshot rollback for file edits

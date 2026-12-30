@@ -5663,7 +5663,10 @@ impl App {
     /// comes back with its second question, but not over a turn that has started
     /// since: rolling back would take the files from under it.
     pub fn poll_rollback_result(&mut self) {
-        let is_busy = self.session.is_processing || self.session.pending_resume.is_some();
+        // Until its turn starts, or has failed, a loop can be about to run.
+        let is_starting =
+            self.session.pending_resume.is_some() && self.session.cancel_flag.is_some();
+        let is_busy = self.session.is_processing || is_starting;
         let asks = if is_busy {
             None
         } else {
