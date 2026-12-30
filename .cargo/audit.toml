@@ -19,12 +19,6 @@ ignore = [
     # `zvariant_derive` is unmaintained (not a vulnerability); transitive via egui/eframe (accesskit_unix/atspi/zbus a11y).
     # No safe upgrade is available; revisit when egui is bumped.
     "RUSTSEC-2026-0372",
-    # `zbus` 5.x: a message with an unknown header field makes it stop reading from
-    # D-Bus (local denial of service, no data exposed). Transitive via egui/eframe
-    # (accesskit_unix/atspi a11y), so only the link to a screen reader is affected,
-    # until the app is restarted. The fix is in 6.9.0 only, and every accesskit_unix
-    # still needs zbus 5. Remove this as soon as accesskit moves to zbus >= 6.9.0.
-    "RUSTSEC-2026-0724",
     # `rustybuzz` is unmaintained (not a vulnerability); transitive via
     # usvg/resvg (SVG text shaping for the GUI and PDF figure rendering) and
     # egui_extras. No fixed upgrade exists - the advisory names no patched
