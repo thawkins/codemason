@@ -1,6 +1,6 @@
 # Session summary: visual workflows
 
-Written on 2026-12-30 and last updated that day at about 08:35 (+07), during the full test run,
+Written on 2026-12-30 and last updated that day at about 13:50 (+07),
 for an agent that takes over this work. It describes the state at that moment. **Trust git and the ledger over
 this page**, because work went on after it was written (see "Check the state first").
 
@@ -10,14 +10,26 @@ this page**, because work went on after it was written (see "Check the state fir
   [VISUALWORKFLOW.md](../plans/VISUALWORKFLOW.md). Phases 1 to 3 are merged into `main`.
 - **Phase 4a, triggers, is merged** (pull request 420, `dda6c271`): jobs (schedule, webhook, by
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
-- **Next step:** the deny-rule fixes, a pull request of their own. A short design first; start it
-  when the owner says so, on a new branch from `main`. See "After triggers".
+- **The deny-rule fixes are built** on the branch `claude/deny-rules` (from `main` at
+  `dda6c271`), all five tasks and the fixes of the final review. There is no pull request yet.
+- **Next step:** the owner tries it; push and pull request only on their word.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **13:59** All checks pass and the work is committed. The final review found nothing critical and five important points. Four are fixed,
+  each with a test that failed before: a plan accepted after a rejected one ran as `plan`,
+  which only reads; the rules of an agent file were lost where the agent is looked up by its
+  name alone (`--agent`, loops, skills, server); a team blueprint could run a tool that the
+  leader may not use; a project could bind the user's agent to an ACP program, where no rule
+  holds. The fifth, the forms of a path, gets a pull request of its own (see "After
+  triggers"). The owner said yes to changing two existing tests: the marker in
+  `load_own_is_the_user_and_the_folder_alone` (`username`), and the agent in
+  `a_team_of_that_name_in_another_folder_is_not_its_team` (`team-leader`, because `ask` now
+  only reads). Task 2 is no longer held up. Full test run before that second change: 23,352
+  of 23,353 passed, all but that test.
 - **12:36** The owner approved the build plan; it is built in this session, without subagents,
   with one fresh reviewer at the end. On `claude/deny-rules`: Tasks 1, 3 and 4 and the documents
   of Task 5 are committed. **Task 2 (`default_agent`) is written but waits for the owner:** the
@@ -256,8 +268,8 @@ real model, and a loop beside a workflow job. Nobody has looked at pictures of t
 
 ## What to do next, in order
 
-1. **Deny-rule fixes:** a short design, the owner's approval, failing tests, the fix. See
-   "After triggers".
+1. **Deny-rule fixes:** built on `claude/deny-rules`. The owner tries it, then the pull
+   request on their word.
 
 ### Known limits
 
@@ -327,21 +339,17 @@ Each can be changed; behind it is what that costs. The ledger has the reasons.
 
 ## After triggers, in the order the owner decided on 2026-12-30
 
-1. **Deny-rule fixes**, a pull request of its own. Older gaps:
-   - The config of a project can cancel deny rules of the user: its `agent.<name>` entry
-     replaces the user's whole entry (`base.agent.extend(agent)` in
-     `crates/codemason-config/src/config.rs`). Also check an `ask` rule of the project after a
-     `deny` of the user, and `default_agent`.
-   - `permissions` in an agent's profile file (`.codemason/agents/`) are not checked when a
-     tool runs. `agent_deny_checker` in `session/permissions.rs` reads only the config.
-   - The built-in `explore` is not limited to reading: it is offered the same tools as
-     `general` and, as a sub-agent, changes files without asking. Fixing it is agreed.
-   - For its design to propose: `plan`, `ask` and `security-auditor` have the same gap, the
-     tool policy of a team leader is not checked, and `/plan` in a chat does not ask.
-   - Found by reading the code, not reproduced yet: begin with failing tests. The owner
-     expects a short design first.
-   - Related, offered to the owner and not answered: jobs that run an *agent* still take
-     allow and deny rules from the folder in which the app was started.
+1. **Deny-rule fixes**, a pull request of its own: built, see the design
+   `docs/superpowers/specs/2026-12-30-deny-rules-design.md`. Known and not part of it:
+   - **Forms of a path**, to propose as the next pull request: a pattern is compared with the
+     path as the model writes it. `./secrets/x` gets past `secrets/**`, and `docs/../src/x`
+     uses an exception for `docs/**`. `move_file` is judged by its destination only.
+   - `--agent`, loops, skills and the server run an agent of a file without its own prompt and
+     settings. Its rules do count now.
+   - A project can bind an agent of its own, with a new name, to an ACP agent that the user
+     enabled, if the user has no general `deny` rule.
+   - Offered to the owner and not answered: jobs that run an *agent* still take allow and deny
+     rules from the folder in which the app was started.
 2. **Images in tool results, then a tool to look at windows with the `DESK` switch** (first
    part of phase 5, moved up). Nothing of it is built. Before the design of the window tool, a
    small test program shows whether GNOME on Wayland lets the app capture another window
