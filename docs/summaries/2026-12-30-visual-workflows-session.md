@@ -11,14 +11,20 @@ this page**, because work went on after it was written (see "Check the state fir
 - **Phase 4a, triggers, is merged** (pull request 420, `dda6c271`): jobs (schedule, webhook, by
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
-- **Next step:** the design of images in tool results, on `claude/tool-images`. The forms of a
-  path were proposed first and are still open.
+- **Images in tool results are built** on `claude/tool-images`, not merged. **Next step:** the
+  complete check of the build plan, a fresh review, and the owner's trial. A small pull request
+  for the forms of a path was proposed and is still open.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **16:43** The owner approved the build plan of images in tool results with its three changes. It
+  is built in this session, without subagents, with one fresh reviewer at the end. All six tasks
+  are committed on `claude/tool-images`. Found on the way: the store of the pictures had to move
+  beside the database, or a second profile could delete the pictures of the first. Still to do:
+  the complete check, the final review, the owner's trial, then a pull request at their word.
 - **15:55** The owner approved the design of images in tool results. The build plan is
   written, six tasks: `docs/superpowers/plans/2026-12-30-tool-images.md`. It changes three points
   of the design. It waits for the owner's approval and choice of the way to build.

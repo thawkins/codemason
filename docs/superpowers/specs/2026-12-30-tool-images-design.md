@@ -1,7 +1,7 @@
 # Images in tool results
 
-Date: 2026-12-30. Status: approved by the owner; three points changed
-while the plan was written (marked *changed*), which wait for their approval with the plan. Part of phase 5 of
+Date: 2026-12-30. Status: approved by the owner, and the three points that changed
+while the plan was written (marked *changed*) with the plan. Part of phase 5 of
 [VISUALWORKFLOW.md](../../plans/VISUALWORKFLOW.md) (6.5, point 1).
 
 ## Why
@@ -33,8 +33,9 @@ picture. The owner chose scope B: MCP tools, and `read`.
 1. **The tool** hands the bytes to an image store and puts the entries into the metadata of its
    result: `"images": [{ "path", "mime_type", "width", "height" }]`. The type `ToolOutput` stays
    as it is.
-2. **The store** keeps the file in the app's data folder, `tool_images/<hash>.<ext>`, not in
-   the project. The database keeps the path only. *Changed:* one folder for all sessions, because
+2. **The store** keeps the file beside the database, `tool_images/<hash>.<ext>`, not in
+   the project. (Not the older data folder: with a second profile, the sweep of one would remove
+   the pictures of the other.) The database keeps the path only. *Changed:* one folder for all sessions, because
    a copied session (Fork) uses the same pictures. A sweep at the start of the app and after a
    deletion removes the files that no message names and that are older than an hour.
    `read` stores a copy, so that a later change of the file does not change the conversation.

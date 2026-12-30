@@ -6,7 +6,7 @@ working-directory root.
 
 | Tool | Description |
 |------|-------------|
-| `read` | Read file contents with optional line range. |
+| `read` | Read file contents with optional line range. A PNG, JPEG, GIF or WebP file is given as a picture. |
 | `Write` | Create or overwrite a file. |
 | `create` | Create a new file (preferred for new files). |
 | `Edit` | Replace one exact text occurrence in a file. |

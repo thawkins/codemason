@@ -582,7 +582,7 @@ has a JSON schema, a permission category, and an async `execute` method.
 | Tool | Purpose |
 |------|---------|
 | `apply_patch` | Apply a Codex-style patch with add/delete/update and file moves |
-| `read` | Read file contents with line-range support |
+| `read` | Read file contents with line-range support; an image file as a picture (3.11.1) |
 | `Write` / `create` | Create or overwrite a file |
 | `Edit` | Replace one exact string occurrence; optional `collapse_whitespace` relaxes matching (whitespace-run collapse + `\t`/`\n`/`\r`/`\\` escape decoding) |
 | `multiedit` | Apply multiple edits atomically across one or more files; each edit honours its own `collapse_whitespace` flag |
@@ -1363,6 +1363,31 @@ Two honesty rules go with them: an image that has vanished by send time is
 logged rather than silently skipped, and when the active model's catalogue entry
 says it has no vision (`App::selected_model_vision`), sending an image logs the
 model name instead of leaving the user to conclude the attachment was broken.
+
+#### 3.11.1 Pictures in tool results
+
+An MCP tool, and `read` on a PNG, JPEG, GIF or WebP file (told by its first bytes), can give
+pictures. The tool's metadata, and so the recorded output of the call, names them:
+`"images": [{ "path", "mime_type", "width", "height" }]`.
+
+- **Store** (`codemason_tools_core::tool_image`). Files named by their content in `tool_images/`
+  beside the database, for all sessions. A picture is decoded before it is stored: at most 20 MB
+  and 64 megapixels, made smaller to 2,000 pixels and 2 MB, a GIF as a PNG of its first frame, at
+  most 5 per result. What does not fit becomes a note in the text. Only a path directly in the
+  store is ever sent or shown, so a hook or a plugin cannot send another file.
+- **Request** (`session::history`). The pictures follow all results of the step in the same
+  message, each behind a text that names its tool and call; the guidance of hooks comes last. Only
+  the newest 5 are sent; an older one is a text that says so. Attached images are not counted.
+- **Model.** Decided for each request: a model whose entry says that it has no vision gets a text
+  in place of the picture, one that is not known gets the picture. The router sends the
+  continuation to a model that sees, if it has one. A local Ollama is asked for the vision of each
+  model (`/api/show`).
+- **Compaction** counts a picture as `IMAGE_TOKEN_ESTIMATE`. After one, the pictures of the
+  shortened part are gone, and those of the current turn too; their result says so.
+- **Transcript.** A picture stands under its call, drawn like an attached one.
+- **Lifetime.** A sweep at the start of the app and after a deletion of sessions or a project
+  removes the files that no message names and that are over an hour old
+  (`clipboard::sweep_tool_images`). It removes nothing if a message cannot be read.
 
 ## 4. Security & Permissions
 
