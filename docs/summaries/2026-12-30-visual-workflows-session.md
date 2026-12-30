@@ -18,6 +18,9 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **10:55** The owner said yes to the design of the deny-rule fixes. Work is on the local
+  branch `claude/deny-rules`. The code is read, no code is changed. The owner is asked to choose
+  the scope (A, B or C); after that comes the design in `docs/superpowers/specs/`.
 - **10:54** The main checkout is at `dda6c271`.
 - **10:31** Pull request 420 merged into `main` (`dda6c271`), at the owner's word. Next: the
   design of the deny-rule fixes, when the owner says so.
