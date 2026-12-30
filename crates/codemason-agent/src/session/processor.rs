@@ -6767,7 +6767,7 @@ impl SessionProcessor {
                         let mut text = format!(
                             "[Background Task {status_label}: {} - {}]\n\n{body}",
                             task.agent_name,
-                            codemason_types::strutil::short_prefix(&task.id, 8)
+                            crate::task::display_task_id(&task.id)
                         );
                         if task.report_status == crate::task::ReportStatus::Truncated {
                             text.push_str("\n\n");

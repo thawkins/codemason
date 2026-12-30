@@ -47,7 +47,7 @@ pub const REASON_TASK_DETACHED: &str = "task_detached";
 /// was written), so the message can name the exact file rather than only
 /// suggest that one might exist.
 fn detached_refusal(task: &TaskEntry) -> anyhow::Error {
-    let short_id = codemason_types::strutil::short_prefix(&task.id, 8);
+    let short_id = crate::task::display_task_id(&task.id);
     // A detached run writes its report to `log/subagents/<task-id>.md` when the
     // write succeeds, so that path is named whether or not `output_file` has
     // been recorded yet - a still-running task has not attempted the write, and
@@ -209,10 +209,10 @@ fn in_flight_breakdown(in_flight: &[&TaskEntry]) -> (Vec<String>, Vec<String>) {
     (running, suspended)
 }
 
-/// Compose the ids of an id list as comma-separated 8-character prefixes.
+/// Compose the ids of an id list, comma-separated, as the model is shown them.
 fn short_ids(ids: &[String]) -> String {
     ids.iter()
-        .map(|id| codemason_types::strutil::short_prefix(id, 8))
+        .map(|id| crate::task::display_task_id(id))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -692,7 +692,7 @@ impl Tool for WaitAgentsTool {
             let status_label = settled.status_label();
 
             let icon = if success { "[ok]" } else { "[x]" };
-            let short_id: String = codemason_types::strutil::short_prefix(task_id, 8);
+            let short_id = crate::task::display_task_id(task_id);
 
             // Report integrity: sub-agent tasks track whether the final
             // reply was fully generated, salvaged via the continuation

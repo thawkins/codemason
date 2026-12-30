@@ -146,6 +146,27 @@ fn make_task_id(agent_name: &str) -> String {
     format!("{}-{}", sanitize_for_id(agent_name), short)
 }
 
+/// The form of a task id that the model and the user are shown.
+///
+/// An id of the form `<agent>-<8 hex digits>` is shown whole: it is short, and only
+/// its end tells two tasks of one agent apart. Any other id is cut to its first
+/// 8 characters.
+///
+/// # Arguments
+///
+/// * `id` - the full task id.
+#[must_use]
+pub fn display_task_id(id: &str) -> String {
+    let is_named = id.rsplit_once('-').is_some_and(|(name, unique)| {
+        !name.is_empty() && unique.len() == 8 && unique.bytes().all(|b| b.is_ascii_hexdigit())
+    });
+    if is_named {
+        id.to_string()
+    } else {
+        codemason_types::strutil::short_prefix(id, 8)
+    }
+}
+
 /// Build a `TaskEntry` for a newly spawned sub-agent task.
 fn build_task_entry(
     task_id: &str,

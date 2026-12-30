@@ -32,6 +32,8 @@
   workflow job of the app as `error`, and runs one of the config as the default agent with an
   empty prompt. The first start updates the database to version 35.
 - A project cannot be deleted while the workflow of one of its jobs waits for an approval.
+- **Lazy tools:** `agent_complete`, `list_agents` and `wait_agents` are always sent. A sub-agent no
+  longer has to load the tool that ends its run, nor its parent the tools that follow it.
 - **The agents `ask`, `plan`, `explore`, `security-auditor` and `team-leader` can now only read.**
   They no longer have the shell, skills, MCP and plugin tools, `http_request` or the tools that
   start other agents (`team-leader` keeps those for its team). No setting changes that. Use
@@ -52,6 +54,14 @@
   question under YOLO or `--yes`, or as a sub-agent.
 - Text and pictures that stand beside tool results in a request, such as the guidance of a
   hook, are no longer dropped for OpenAI-compatible providers and Ollama.
+- **Bash:** a command with `cd` or `pushd` to a one-part absolute path, such as `cd /tmp`, no
+  longer hangs its agent for ever. The check for leaving the working directory looped before the
+  command started, so neither the timeout nor a cancel could end it. Such a command is now
+  refused, as `cd /tmp/x` already was, and so is a quoted folder such as `cd "/tmp"`.
+- **Sub-agents:** the whole task id is shown, such as `general-96c996dc`: to the model by
+  `list_agents`, `wait_agents` and the note of a finished background task, and to you in the log,
+  the chat and the answers of `/cancel`. Cut to 8 characters, every task of one agent read
+  `general-`, so nobody could tell which one was stuck.
 - **Loops:** when two codemasons start a loop in one session at almost the same moment, only
   one runs. The other says that the session has another loop. Before, it ran without being
   stored, and could replace the files that a rollback goes back to.

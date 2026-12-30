@@ -122,8 +122,13 @@ async fn cancel_refuses_an_ambiguous_prefix_and_lists_the_matches() {
         text.contains("Ambiguous task prefix `explore-`"),
         "text: {text}"
     );
-    // Both candidates are named with their short ids so the user can pick one.
-    assert!(text.contains("explore-"), "text: {text}");
+    // Both candidates are named with ids that differ so the user can pick one.
+    for id in ["explore-aaaa1111", "explore-bbbb2222"] {
+        assert!(
+            text.contains(&format!("{id} (explore, running)")),
+            "text: {text}"
+        );
+    }
     assert!(text.contains("2 tasks match"), "text: {text}");
     // An ambiguous prefix must not cancel anything: both rows survive.
     assert_eq!(app.active_tasks.len(), 2);
