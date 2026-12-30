@@ -18,6 +18,9 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **11:26** The owner approved the deny-rule design. The build plan is written, five tasks:
+  `docs/superpowers/plans/2026-12-30-deny-rules.md`. It waits for the owner's approval and choice
+  of the way to build (subagents, or in the session itself).
 - **11:17** The owner chose scope B (first A, then B): gaps 1 to 4. The design is written:
   `docs/superpowers/specs/2026-12-30-deny-rules-design.md`. It waits for the owner's approval.
 - **10:55** The owner said yes to the design of the deny-rule fixes. Work is on the local

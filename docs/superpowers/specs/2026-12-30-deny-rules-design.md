@@ -1,6 +1,6 @@
 # Deny rules that hold: design
 
-Date: 2026-12-30. Status: waiting for the owner's approval. Branch: `claude/deny-rules`.
+Date: 2026-12-30. Status: approved 2026-12-30. Branch: `claude/deny-rules`.
 
 ## Why
 
@@ -50,10 +50,12 @@ allowed tools is used, because a new tool then stays blocked until someone adds 
 
 A project's `default_agent` is ignored, with a warning in the log, if one of these is true:
 
-- the user chose a default agent in their own config;
+- the default agent of the user's own config is another one than `general`. The name `general`
+  alone does not count as a choice, because codemason writes it in every new config file;
 - the user's config has `deny` rules for the default agent in force.
 
-The first condition covers a default agent whose `deny` rules are in an agent file.
+The first condition covers a default agent whose `deny` rules are in an agent file: such an agent
+never has the bare name `general`.
 
 ### 3. Agent files
 
@@ -89,13 +91,15 @@ and a call to it is refused before any prompt, YOLO or `--yes`.
   could write.
 - Settings cannot lift this list. Someone who wants an `explore` with a shell makes an agent file.
 - `build` and the coding agents do not change.
+- A command step of a workflow is written by a person, so the list does not apply to it. The
+  `deny` rules of the default agent do, those of its agent file included.
 
 ## What the user notices
 
 - `explore` and `plan` no longer run commands, use skills or use MCP tools.
 - `/plan` in a chat cannot edit.
 - Agent files with `deny` rules start to refuse calls. The changelog says so under "Changed".
-- A project's default agent has no effect for a user who chose one.
+- A project's default agent has no effect for a user whose own is another one than `general`.
 
 ## Not included
 
@@ -114,8 +118,8 @@ and a call to it is refused before any prompt, YOLO or `--yes`.
 
 ## Documents
 
-`docs/howtos/permissions.md`, `docs/howtos/custom-agents.md`, `docs/howtos/scheduled.md` if it
-repeats the old rules, `SPEC.md`, `CHANGELOG.md`, and the code comments that describe the old
+`docs/howtos/permissions.md`, `docs/howtos/custom-agents.md`, `docs/howtos/WORKFLOWS.md`,
+`SPEC.md`, `CHANGELOG.md`, and the code comments that describe the old
 behaviour.
 
 ## Left to the builder
