@@ -58,7 +58,7 @@ chat can look at a window that the person has chosen. It only looks: no click, n
   turn it on. (Changed in the build plan: at first the typed command counted too.) YOLO, Autopilot and `--yes` change nothing. **Off** is
   accepted from anywhere.
 - **Saved** in the user's `codemason.json` as `desk`: `{"on": true, "proof": "..."}`. The proof
-  is an HMAC-SHA256, under a key derived from the installation's credential key, of a random
+  is a keyed hash (BLAKE3), under a key derived from the installation's credential key, of a random
   number that the app keeps in its database. Turning `DESK` off deletes the number, so an old
   proof copied back is not valid.
 - A value without a valid proof counts as off, and the app says so once at the start. A project

@@ -836,6 +836,7 @@ macro_rules! lock_conn_read {
     };
 }
 
+mod desk;
 mod job_workflows;
 mod loops;
 #[path = "project_store.rs"]

@@ -40,6 +40,8 @@ mod test_codeindex_permission_matching;
 mod test_codeindex_toggle_persistence;
 #[path = "test_config_source_edit.rs"]
 mod test_config_source_edit;
+#[path = "test_desk_switch.rs"]
+mod test_desk_switch;
 #[path = "test_drift_watch.rs"]
 mod test_drift_watch;
 #[path = "test_load_cache_new_file.rs"]
