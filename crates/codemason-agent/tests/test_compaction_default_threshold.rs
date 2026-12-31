@@ -551,7 +551,7 @@ async fn the_second_compaction_on_200k_comes_near_the_limit_too() {
 async fn a_cut_off_summary_is_tried_again_before_the_window_is_full() {
     let mut rig = Rig::new(200_000);
     rig.model.cuts_summaries.store(true, Ordering::SeqCst);
-    rig.converse(130_000);
+    rig.converse(128_000);
     let (compactions, size) = rig.turn().await;
     assert!((181_000..186_000).contains(&size), "{size}");
     assert_eq!(compactions, 1);
