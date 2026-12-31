@@ -13,16 +13,17 @@ may have gone on after the last line of the log.
   `.claude/worktrees/turn-costing`. It is pushed as a backup after each update of this file.
   **No pull request and no merge without the owner's word.**
 - **State:** Tasks 1 to 5 are done and reviewed. Task 6 (banner, `/cost`, `/stats`, export) is built
-  (`c8dc9b4c`) but **not reviewed**: the review was cut off.
-- **Next step:** review `26adba46..c8dc9b4c` against Task 6 of the plan and fix what it finds. Look
-  hard at `/cost`: a turn counted twice or missed (late write, aborted turn, switched session, a
-  session opened while its turn runs). Also add a line below the `/stats` table that says when costs
-  are estimates; the cells stay plain numbers, because an existing test pins them. Then **stop**. Tasks 7 to 9 wait for the owner's word.
+  (`c8dc9b4c`) and
+  reviewed; the findings are being fixed.
+- **Next step:** finish the fixes of Task 6 and have them checked, then **stop**. Tasks 7 to 9 wait for the owner's word.
 
 ## Log, newest first
 
 One line for each significant event. Times are +07, 2026-12-31.
 
+- **17:07** The owner had the review restarted and it got through. One thing to fix: `/cost` shows too
+  little for a running turn when its session was opened after the turn began. No turn is counted
+  twice. The fixes are being made.
 - **17:05** The review of Task 6 was cut off by the owner's Claude usage limit, without a verdict. The
   weekly limit resets on 2027-01-01 at 18:00. Work is paused.
 - **17:04** Task 6 is built (`c8dc9b4c`): costs in the banner, `/cost`, `/stats` and the session export.
@@ -83,6 +84,8 @@ They add to the plan, or replace what it says.
 
 - **Task 6:** a test of the `/stats` filters with parts, by date and folder; say in the comment of
   `CostDetail` that its default is "estimated"; `/stats` still prints 0.0000 for an unknown cost.
+- **Task 8:** the design wants `/cost` to say so when an Ollama reply does not report cached tokens; a
+  stored request cannot tell "none" from "not reported" yet.
 - **Task 9:** `docs/howtos/slashcommands/cost.md` and its `INDEX.md`, the dead-code lint of `ci.yml`, the download path of the snapshot script (never run),
   and a changelog line that Bedrock Converse input now counts towards `loop.cost_limit`.
 - **Final review decides:** a live price with its own cache rate but no tiers takes the cache rate of
