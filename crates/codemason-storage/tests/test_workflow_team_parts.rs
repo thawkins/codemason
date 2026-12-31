@@ -143,7 +143,7 @@ fn another_owner_can_write_nothing() {
         &[state(1, WorkflowPartStatus::Running)],
         START
     ));
-    assert!(storage.workflow_parts("r").unwrap().is_empty());
+    assert_eq!(storage.workflow_parts("r").unwrap(), []);
     let start = storage.take_agent_start("r", "b", 50).unwrap();
     assert_eq!(start, AgentStart::NotOwner);
     assert_eq!(storage.workflow_run("r").unwrap().unwrap().agent_starts, 1);
@@ -158,16 +158,14 @@ fn the_last_agent_start_is_given_once() {
     let path = dir.join("one.db");
     with_team(&Storage::open(&path).unwrap(), None);
     // The step itself took the first of five.
-    let takers: Vec<_> = (0..4)
-        .map(|_| {
-            let path = path.clone();
-            std::thread::spawn(move || {
-                let storage = Storage::open(&path).unwrap();
-                let take = || storage.take_agent_start("r", "a", 5).unwrap();
-                [take(), take(), take()]
-            })
+    let takers = [(); 4].map(|()| {
+        let path = path.clone();
+        std::thread::spawn(move || {
+            let storage = Storage::open(&path).unwrap();
+            let take = || storage.take_agent_start("r", "a", 5).unwrap();
+            [take(), take(), take()]
         })
-        .collect();
+    });
     let got: Vec<AgentStart> = takers
         .into_iter()
         .flat_map(|taker| taker.join().unwrap())

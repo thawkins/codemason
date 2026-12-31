@@ -358,7 +358,7 @@ fn a_database_of_the_version_before_opens_and_its_run_goes_on() {
         )
         .unwrap();
     }
-    assert!(SCHEMA_VERSION > 35);
+    const { assert!(SCHEMA_VERSION > 35) };
     let storage = Storage::open(&path).unwrap();
     storage
         .claim_workflow_run("r", "a", STALE, STALE)
