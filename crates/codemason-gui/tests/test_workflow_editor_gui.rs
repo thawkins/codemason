@@ -26,8 +26,8 @@ use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::workflow_editor::settings::{ADD_LINK, COMMAND};
 use codemason_gui::panels::workflow_editor::{
-    ADD_AGENT, ADD_APPROVAL, ADD_CHECK, ADD_COMMAND, ARRANGE, CREATE, FIT, NAME_LABEL, NO_PROBLEMS,
-    REDO, RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL, UNDO, UNSAVED, workflow_editor_ui,
+    ADD_AGENT, ADD_APPROVAL, ADD_CHECK, ADD_COMMAND, ADD_TEAM, ARRANGE, CREATE, FIT, NAME_LABEL,
+    NO_PROBLEMS, REDO, RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL, UNDO, UNSAVED, workflow_editor_ui,
 };
 use craft_keymap::Platform;
 use craft_ui::docking::{Action, Layout, PanelState, Placement, Zone};
@@ -2136,4 +2136,18 @@ fn a_press_on_a_row_brings_the_whole_list_into_view() {
     assert!(rig.list_has_focus());
     let shown = rig.node_rect(Role::ListBox, STEPS_LABEL);
     assert!(shown.top() >= header, "{shown} {header}");
+}
+
+/// A Team step is added from the buttons by keyboard, and the file becomes version 2.
+#[test]
+fn a_team_is_added_from_the_menu_by_keyboard() {
+    let mut rig = open();
+    rig.tab_to(Role::Button, ADD_TEAM);
+    rig.press(Key::Enter);
+    let file: Value = serde_json::from_str(&rig.document().text().to_string()).expect("json");
+    assert_eq!(file["version"], 2);
+    assert!(
+        file["steps"].to_string().contains("\"type\":\"team\""),
+        "{file}"
+    );
 }
