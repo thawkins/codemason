@@ -272,7 +272,7 @@ and treat its published performance figures as unverified.
 | 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built and merged 2026-12-22 |
 | 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Built and merged 2026-12-23; look in a real window still to be done |
 | 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Merged: editor, dry run, and drafting by an agent (2026-12-29) |
-| 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Triggers (4a) merged 2026-12-30; For each (4b) built, not merged; Team (4b) and 4c not started |
+| 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Triggers (4a) merged 2026-12-30; For each (4b) built, not merged; Team (4b) not started; 4c built, not merged (SPEC.md 19H.11) |
 | 5. Desktop | Images in tool results, a tool to look at windows with the `DESK` switch, DeskDive step | A workflow checks a real application window and stops cleanly | Images in tool results merged 2026-12-30; `DESK` and `desk_look` built 2026-12-30, not merged; the rest not started |
 | 6. Richer steps | The major functions of Copilot Studio flows that CodeMason lacks (6.7) | Each function is usable in the editor, in a run and in a job, by mouse and by keyboard | Not started |
 

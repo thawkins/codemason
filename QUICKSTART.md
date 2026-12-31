@@ -787,7 +787,7 @@ Use `team_spawn` with a role-specific prompt:
 ### Swarms
 
 `/swarm <goal>` splits a goal into subtasks and runs one teammate per subtask
-(`/swarm status`, `/swarm cancel`, `/swarm help`; `/swarm test` and
+(`/swarm status`, `/swarm cancel`, `/swarm save <name>`, `/swarm help`; `/swarm test` and
 `/team test` run a live self-test of the swarm and team runtimes). Like `/team create`, it
 runs through a team leader, which supervises the subtasks and combines
 their results. In the GUI, **Agent > Swarm**
