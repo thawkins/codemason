@@ -12,8 +12,9 @@
 - **Workflows: Team steps** (first part). One step runs a team blueprint: its teammates, tasks and
   leader. It is `done` only if every task is completed and every teammate has finished without a
   failure. Teammates count for the agent and cost limits of the run, and the team is removed when
-  the step ends. For now you write such a step in the file; the editor shows it but cannot add or
-  change it. See SPEC.md section 19H.10.
+  the step ends. The editor adds and edits such a step, the start lists each teammate, the run shows
+  the leader, teammates and tasks, and the session map shows the team under its run. See SPEC.md
+  section 19H.10.
 - **Workflows: a cost limit.** `cost_usd` in the limits stops a run that gets too expensive, and a
   run shows what it has cost.
 - Scheduled jobs can run a workflow, on a schedule, by hand or for a webhook. Make one in the

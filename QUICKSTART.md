@@ -3372,8 +3372,9 @@ that gets too expensive. See
 "review": { "type": "team", "blueprint": "code-review", "context": "Review the last commit." }
 ```
 
-It succeeds only if every task of the team is completed and no teammate failed. The editor cannot add
-or change it yet, so write it in the file. See SPEC.md section 19H.10.
+It succeeds only if every task of the team is completed and no teammate failed. Add it from the
+editor's Add team button, then set its blueprint, context, model and time limit. See SPEC.md section
+19H.10.
 
 **2. Check it:**
 

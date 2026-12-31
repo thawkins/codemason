@@ -451,8 +451,8 @@ schedule and a webhook record a skipped run, and the sender of the webhook gets 
 
 **4b. Team and For each steps** (design, approved 2026-12-31:
 `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`, which replaces points 4
-and 5 where they differ; For each is merged; a Team step runs, and its texts, editor and session
-map follow)
+and 5 where they differ; For each and Team steps are merged, with their texts, editor and session
+map)
 
 1. **Format:** both are new step types. A file that uses one declares `"version": 2`,
    so an older CodeMason refuses it with a clear message. Version 1 files stay valid.

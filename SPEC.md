@@ -9771,9 +9771,12 @@ A `team` step runs a team blueprint and waits for the team.
 - **Jobs.** In a job the leader and the teammates follow the rules of the job's folder like every
   agent of a job (19F.7).
 
-The step is written in the file. Not built yet: adding and changing it in the editor, a list of the
-teammates at the question before the start and in the details of a run, and the team on the session
-map.
+The editor adds a Team step from its buttons (by mouse or keyboard) and edits its blueprint, context,
+model and time limit; the start lists each teammate with its agent. A run shows the leader, each
+teammate and each task as items of the step (the card says how many tasks are done), and a note
+beside Resume says that a resume starts the team again. On the session map the leader is listed
+below the session that started the run, each teammate below the leader, and a team of a job is left
+off the map with its job. The Sessions panel lists every finished leader; the map keeps the 3 newest.
 
 ## 20. Auto-Update Mechanism
 
