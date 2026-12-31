@@ -550,11 +550,20 @@ fn item_lines(report: &RunReport, step: &WorkflowStepRow, interrupted: bool) -> 
     } else {
         "running"
     };
-    let is_team = report.is_team(&step.step);
-    let noun = if is_team && !report.team_parts(&step.step, step.attempt).is_empty() {
-        "tasks"
-    } else {
-        "items"
+    // A team counts its tasks, or its teammates when it has no tasks; see `part_count`.
+    let team = report
+        .is_team(&step.step)
+        .then(|| report.team_parts(&step.step, step.attempt));
+    let noun = match &team {
+        Some(parts)
+            if parts
+                .iter()
+                .any(|(part, _)| matches!(part, TeamPart::Task { .. })) =>
+        {
+            "tasks"
+        }
+        Some(_) => "teammates",
+        None => "items",
     };
     let mut out = format!("  - {} of {} {noun} done", count.done, count.total);
     for (number, what) in [(count.failed, "failed"), (count.running, running)] {
@@ -563,7 +572,7 @@ fn item_lines(report: &RunReport, step: &WorkflowStepRow, interrupted: bool) -> 
         }
     }
     out.push('\n');
-    if is_team {
+    if team.is_some() {
         out.push_str(&team_lines(report, step, running));
         return out;
     }

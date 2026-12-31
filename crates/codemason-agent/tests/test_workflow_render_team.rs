@@ -240,3 +240,37 @@ fn an_agent_can_propose_a_team_step() {
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+/// A team with no tasks counts its teammates, and the text says so.
+#[test]
+fn status_counts_teammates_when_there_are_no_tasks() {
+    let mate = |id: &str| TeamPart::Teammate {
+        id: id.into(),
+        name: id.into(),
+        agent: "general".into(),
+        state: "idle".into(),
+    };
+    let parts = vec![
+        part(
+            "team",
+            &TeamPart::Leader {
+                agent: "team-leader".into(),
+            },
+            WorkflowPartStatus::Running,
+            None,
+        ),
+        part(
+            "team",
+            &mate("al"),
+            WorkflowPartStatus::Finished,
+            Some("done"),
+        ),
+        part("team", &mate("bo"), WorkflowPartStatus::Running, None),
+    ];
+    let text = status(
+        &report(DisplayStatus::Running, parts, source()),
+        "/workflow",
+    );
+    assert!(text.contains("1 of 2 teammates done"), "{text}");
+    assert!(!text.contains("tasks done"), "{text}");
+}
