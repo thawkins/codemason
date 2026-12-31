@@ -12,13 +12,14 @@ this page**, because work went on after it was written (see "Check the state fir
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
 - **Images in tool results** (thawkins/codemason#423) and the **path rules**
-  (thawkins/codemason#424) are merged. **Next step:** wait for the owner's trial of For each. On their word, merge main, push `claude/workflow-for-each` and open the pull request. Then write the build plan of the Team step (design: `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`). The code is only on the local branch `claude/workflow-for-each` in the worktree `tear-off-tabs`: **it is not in this backup**. Decisions are in the ledger `.superpowers/sdd/2026-12-31-workflow-for-each/progress.md` there.
+  (thawkins/codemason#424) are merged. **Next step:** follow pull request thawkins/codemason#429 (Auto-fix and merging only on the owner's word for this one). Then write the build plan of the Team step (design: `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`), with teams on the session map. The code is on the branch `claude/workflow-for-each`, pushed.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **13:39 on 2026-12-31** The owner tried For each (run to the approval; closing and resuming not tried by hand) and had it pushed: pull request thawkins/codemason#429, open.
 - **12:44 on 2026-12-31** For each is finished on the local branch (`36a47283`): documents, one fresh review (four faults, all fixed), 23,617 tests and all CI checks pass. The owner tries it next with `target/temp/try/foreach.sh`.
 - **11:46 on 2026-12-31** Task 9 done (`c08c647d`): a run lists the items of a For each step, and finished agents of workflow steps stay on the session map. 1110 tests pass.
 - **10:45 on 2026-12-31** Task 8 of the For each step (the editor) is committed on the local branch as `f6f62131`. Next is Task 9: the items in a run and on the session map.
