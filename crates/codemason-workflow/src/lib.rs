@@ -14,6 +14,7 @@
 
 pub mod dry_run;
 pub mod edit;
+pub mod items;
 pub mod layout;
 pub mod model;
 pub mod proposal;
