@@ -31,6 +31,8 @@ use codemason_agent::message::Message;
 use codemason_agent::permission::PermissionRequest;
 use codemason_agent::team::{SwarmState, TeamConfig, TeamMember};
 
+use codemason_types::cost::RequestCost;
+
 use super::state::{
     ContextPartitionSnapshot, InputRenderCache, LlmRequestStat, MessageLineGroup, MessageOrigin,
     PendingForceCleanup, PendingQuestion, PlanApprovalState, QueuedInput, RoleMode,
@@ -89,6 +91,17 @@ pub(super) struct SpecAddUpdate {
     pub(crate) specs_root: std::path::PathBuf,
     /// The agent of both turns.
     pub(crate) agent: AgentInfo,
+}
+
+/// The requests of a turn that have ended, collected from
+/// `Event::RequestCosted`.
+#[derive(Debug, Clone)]
+pub(super) struct RecentTurn {
+    /// The session of the turn: a view can go on with another one.
+    pub(super) session_id: String,
+    /// The turn, which is also the id of its stored row.
+    pub(super) run_id: String,
+    pub(super) requests: Vec<RequestCost>,
 }
 
 /// State owned by one open session.
@@ -386,6 +399,9 @@ pub struct SessionView {
     pub token_usage: (u64, u64),
     /// Completed LLM request samples used to compute `/llmstats`.
     pub llm_request_stats: Vec<LlmRequestStat>,
+    /// The turns that `/cost` can know before they are stored: the running one and
+    /// the one before it, newest last.
+    pub(super) recent_turns: Vec<RecentTurn>,
     /// Input token count from the most recent LLM request (used for context-window % display).
     pub last_input_tokens: u64,
     /// Bytes received from the current LLM streaming response (reset per request).
@@ -698,6 +714,7 @@ impl SessionView {
             workflow_cards: Vec::new(),
             token_usage: (0, 0),
             llm_request_stats: Vec::new(),
+            recent_turns: Vec::new(),
             last_input_tokens: 0,
             stream_in_bytes: 0,
             stream_out_bytes: 0,

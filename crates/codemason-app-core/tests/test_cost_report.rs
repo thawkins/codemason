@@ -1,0 +1,518 @@
+//! `/cost`: the text of the report, which turns it counts, and the switch of the
+//! daily price refresh.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, Local, TimeDelta, Utc};
+use codemason_agent::cost::{Attempts, Catalog, RefreshSource, install_catalog};
+use codemason_agent::event::Event;
+use codemason_app_core::app::App;
+use codemason_app_core::cost_report::CostReport;
+use codemason_app_core::status_text;
+use codemason_config::price_refresh;
+use codemason_storage::storage::{RunCostSummaryRow, SessionKind, Storage};
+use codemason_types::cost::{CostDetail, CostPart, CostPurpose, CostState, RequestCost};
+
+mod support;
+
+const SESSION: &str = "s1";
+
+fn part(provider: &str, cost_usd: f64, state: CostState) -> CostPart {
+    CostPart {
+        provider_id: provider.to_string(),
+        model_id: "m".to_string(),
+        requests: 2,
+        input_tokens: 1_000,
+        output_tokens: 100,
+        cost_usd,
+        state,
+        ..CostPart::default()
+    }
+}
+
+/// A download of a past day, at a time that is `2026-12-31` for the reader.
+fn new_year_eve() -> DateTime<Utc> {
+    let noon = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).and_then(|d| d.and_hms_opt(12, 0, 0));
+    let local = noon.and_then(|noon| noon.and_local_timezone(Local).earliest());
+    local.expect("noon").to_utc()
+}
+
+fn report(parts: Vec<CostPart>, subagents: Vec<CostPart>) -> CostReport {
+    CostReport {
+        parts,
+        subagents,
+        duration: Some("00:41:07".to_string()),
+        prices_from: new_year_eve(),
+        refresh_on: true,
+        refresh_failed: false,
+    }
+}
+
+// -- The text --------------------------------------------------------
+
+#[test]
+fn test_report_reads_like_the_example() {
+    let mut chat = part("ollama_cloud", 0.4, CostState::Estimated);
+    chat.requests = 11;
+    chat.input_tokens = 900_000;
+    chat.output_tokens = 20_000;
+    chat.cache_read_tokens = 688_100;
+    let mut check = part("ollama_cloud", 0.01, CostState::Estimated);
+    check.purpose = CostPurpose::GoalCheck;
+    check.requests = 1;
+    check.input_tokens = 12_400;
+    check.output_tokens = 311;
+
+    assert_eq!(
+        report(vec![chat, check], Vec::new()).render(),
+        "From: /cost\n\
+         Samples: 12\n\
+         Session duration: 00:41:07\n\
+         Total tokens: 912400 input (688100 cached) / 20311 output\n\
+         Estimated cost: ~$0.41\n\
+         By provider:\n  \
+           - ollama_cloud: ~$0.41 (912400 in / 20311 out, 12 samples)\n\
+         Prices: models.dev, 2026-12-31. Daily refresh: on\n"
+    );
+}
+
+#[test]
+fn test_report_groups_by_provider_and_marks_what_is_not_known() {
+    let text = report(
+        vec![
+            part("zeta", 0.0, CostState::Unknown),
+            part("alpha", 0.25, CostState::Actual),
+            part("ollama", 0.0, CostState::NotBilled),
+            part("gratis", 0.0, CostState::Free),
+            part("", 0.5, CostState::Estimated),
+            part("alpha", 0.25, CostState::Actual),
+        ],
+        Vec::new(),
+    )
+    .render();
+
+    assert!(
+        text.contains("Total tokens: 6000 input / 600 output\n"),
+        "{text}"
+    );
+    assert!(text.contains("Estimated cost: at least $1.00\n"), "{text}");
+    let providers: Vec<_> = text.lines().filter(|l| l.starts_with("  - ")).collect();
+    assert_eq!(
+        providers,
+        [
+            "  - alpha: $0.50 (2000 in / 200 out, 4 samples)",
+            "  - gratis: free (1000 in / 100 out, 2 samples)",
+            "  - ollama: 1000 in / 100 out, 2 samples",
+            "  - provider not recorded: ~$0.50 (1000 in / 100 out, 2 samples)",
+            "  - zeta: cost unknown (1000 in / 100 out, 2 samples)",
+        ]
+    );
+}
+
+/// Where nothing is billed only the tokens are shown.
+#[test]
+fn test_report_of_a_local_model_has_no_cost() {
+    let text = report(vec![part("ollama", 0.0, CostState::NotBilled)], Vec::new()).render();
+    assert!(
+        text.contains("Total tokens: 1000 input / 100 output\n"),
+        "{text}"
+    );
+    assert!(!text.contains("cost:"), "{text}");
+    assert!(!text.contains('$'), "{text}");
+}
+
+#[test]
+fn test_report_shows_subagents_apart_and_a_total_with_them() {
+    let own = vec![part("alpha", 0.25, CostState::Actual)];
+    let text = report(own.clone(), Vec::new()).render();
+    assert!(!text.to_lowercase().contains("sub-agents"), "{text}");
+
+    let text = report(own.clone(), vec![part("alpha", 0.5, CostState::Estimated)]).render();
+    assert!(text.contains("Samples: 2\n"), "{text}");
+    assert!(text.contains("Estimated cost: $0.25\n"), "{text}");
+    assert!(
+        text.contains("Sub-agents: ~$0.50 (1000 in / 100 out, 2 samples)\n"),
+        "{text}"
+    );
+    assert!(text.contains("Total with sub-agents: ~$0.75\n"), "{text}");
+
+    let text = report(own, vec![part("beta", 0.0, CostState::Unknown)]).render();
+    assert!(text.contains("Sub-agents: cost unknown ("), "{text}");
+    assert!(
+        text.contains("Total with sub-agents: at least $0.25\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn test_report_ends_with_the_prices() {
+    let mut report = report(vec![part("a", 1.0, CostState::Actual)], Vec::new());
+    let last = |report: &CostReport| report.render().lines().last().map(str::to_string);
+    report.refresh_failed = true;
+    assert_eq!(
+        last(&report).as_deref(),
+        Some("Prices: models.dev, 2026-12-31. Daily refresh: on, last refresh failed")
+    );
+
+    let built_in = Catalog::snapshot().fetched_at();
+    report.prices_from = built_in;
+    report.refresh_failed = false;
+    report.refresh_on = false;
+    assert_eq!(
+        last(&report),
+        Some(format!(
+            "Prices: built in, {}. Daily refresh: off",
+            built_in.format("%Y-%m-%d")
+        ))
+    );
+    report.duration = None;
+    assert!(report.render().contains("Session duration: unknown\n"));
+}
+
+// -- What is counted -------------------------------------------------
+
+fn app_on(storage: &Arc<Storage>) -> App {
+    let mut app = support::make_app_with_storage(Arc::clone(storage));
+    app.session.session_id = Some(SESSION.to_string());
+    app
+}
+
+fn new_storage() -> Arc<Storage> {
+    let storage = Storage::open_in_memory().expect("storage");
+    storage
+        .create_session(SESSION, "/tmp/cost")
+        .expect("create_session");
+    Arc::new(storage)
+}
+
+fn request(cost_usd: f64) -> RequestCost {
+    RequestCost {
+        provider_id: "alpha".to_string(),
+        model_id: "m".to_string(),
+        input_tokens: 1_000,
+        output_tokens: 100,
+        cost_usd: Some(cost_usd),
+        state: CostState::Estimated,
+        ..RequestCost::default()
+    }
+}
+
+/// A request of the turn `run` of `session` ends.
+async fn costed(app: &mut App, session: &str, run: &str, cost_usd: f64) {
+    app.handle_event(Event::RequestCosted {
+        session_id: session.to_string(),
+        run_id: run.to_string(),
+        cost: request(cost_usd),
+    })
+    .await;
+}
+
+/// Stores the turn `run` of `session` with one request.
+fn store(storage: &Storage, session: &str, run: &str, cost_usd: f64) {
+    let part = CostPart {
+        requests: 1,
+        ..part("alpha", cost_usd, CostState::Estimated)
+    };
+    let row = RunCostSummaryRow {
+        id: run.to_string(),
+        session_id: session.to_string(),
+        model_id: "m".to_string(),
+        input_tokens: 1_000,
+        output_tokens: 100,
+        total_cost_usd: cost_usd,
+        duration_ms: 1_000,
+        created_at: Utc::now().to_rfc3339(),
+        detail: CostDetail {
+            run_id: run.to_string(),
+            requests: 1,
+            ..CostDetail::default()
+        },
+    };
+    storage.create_run_cost(&row, &[part]).expect("store");
+}
+
+async fn cost(app: &mut App) -> String {
+    app.execute_slash_command("/cost").await;
+    app.session
+        .messages
+        .last()
+        .expect("a message")
+        .text_content()
+}
+
+/// The number of requests and the cost that `/cost` shows for the session.
+async fn shown(app: &mut App) -> (String, String) {
+    let text = cost(app).await;
+    let line = |label: &str| {
+        let line = text.lines().find_map(|line| line.strip_prefix(label));
+        line.unwrap_or_else(|| panic!("no {label} in {text}"))
+            .to_string()
+    };
+    (line("Samples: "), line("Estimated cost: "))
+}
+
+fn both(samples: &str, cost: &str) -> (String, String) {
+    (samples.to_string(), cost.to_string())
+}
+
+/// The requests of a running turn count as they end, the ones without any text
+/// too: no `ModelResponse` is sent here.
+#[tokio::test]
+async fn test_running_turn_is_included() {
+    let mut app = app_on(&new_storage());
+    costed(&mut app, SESSION, "r1", 0.1).await;
+    assert_eq!(shown(&mut app).await, both("1", "~$0.10"));
+    assert_eq!(app.status, status_text::COST_SUMMARY);
+    costed(&mut app, SESSION, "r1", 0.2).await;
+    assert_eq!(shown(&mut app).await, both("2", "~$0.30"));
+}
+
+/// A turn is there once: before it is stored, when it is, and while the next one
+/// runs. No summary arrives, as after a turn that failed.
+#[tokio::test]
+async fn test_ended_turn_is_counted_once() {
+    let storage = new_storage();
+    let mut app = app_on(&storage);
+    costed(&mut app, SESSION, "r1", 0.1).await;
+    costed(&mut app, SESSION, "r2", 0.2).await;
+    assert_eq!(shown(&mut app).await, both("2", "~$0.30"));
+
+    store(&storage, SESSION, "r1", 0.1);
+    assert_eq!(shown(&mut app).await, both("2", "~$0.30"));
+    store(&storage, SESSION, "r2", 0.2);
+    assert_eq!(shown(&mut app).await, both("2", "~$0.30"));
+    costed(&mut app, SESSION, "r3", 0.4).await;
+    assert_eq!(shown(&mut app).await, both("3", "~$0.70"));
+}
+
+/// The summary arrives before the row is stored.
+#[tokio::test]
+async fn test_turn_with_a_summary_is_counted_before_it_is_stored() {
+    let storage = new_storage();
+    let mut app = app_on(&storage);
+    costed(&mut app, SESSION, "r1", 0.1).await;
+    app.handle_event(Event::RunCostSummary {
+        session_id: SESSION.to_string(),
+        model_id: "m".to_string(),
+        input_tokens: 1_000,
+        output_tokens: 100,
+        total_cost_usd: 0.1,
+        duration_ms: 1_000,
+        detail: CostDetail {
+            run_id: "r1".to_string(),
+            requests: 1,
+            ..CostDetail::default()
+        },
+    })
+    .await;
+    assert_eq!(shown(&mut app).await, both("1", "~$0.10"));
+    store(&storage, SESSION, "r1", 0.1);
+    assert_eq!(shown(&mut app).await, both("1", "~$0.10"));
+}
+
+#[tokio::test]
+async fn test_total_is_the_same_after_a_restart() {
+    let storage = new_storage();
+    let mut app = app_on(&storage);
+    for (run, usd) in [("r1", 0.1), ("r2", 0.2)] {
+        costed(&mut app, SESSION, run, usd).await;
+        store(&storage, SESSION, run, usd);
+    }
+    // A manual `/compact`.
+    storage
+        .create_cost_parts(SESSION, &[part("alpha", 0.4, CostState::Estimated)])
+        .expect("store");
+    let before = shown(&mut app).await;
+    assert_eq!(before, both("4", "~$0.70"));
+
+    let mut app = app_on(&storage);
+    assert_eq!(shown(&mut app).await, before);
+}
+
+/// A view goes on with another session; what it knows of the first stays out.
+#[tokio::test]
+async fn test_turns_of_other_sessions_do_not_count() {
+    let storage = new_storage();
+    storage.create_session("s2", "/tmp/cost").expect("session");
+    let mut app = app_on(&storage);
+    costed(&mut app, SESSION, "r1", 0.1).await;
+    costed(&mut app, "s2", "r2", 0.2).await;
+    assert_eq!(shown(&mut app).await, both("1", "~$0.10"));
+
+    app.load_session("s2").expect("load");
+    cost(&mut app).await;
+    assert_eq!(app.status, status_text::COST_UNAVAILABLE);
+}
+
+/// A turn from before there were parts counts as one sample. One that sent
+/// nothing does not count.
+#[tokio::test]
+async fn test_turns_without_parts() {
+    let storage = new_storage();
+    let row = |id: &str, input_tokens, total_cost_usd, state| RunCostSummaryRow {
+        id: id.to_string(),
+        session_id: SESSION.to_string(),
+        model_id: "m".to_string(),
+        input_tokens,
+        output_tokens: 0,
+        total_cost_usd,
+        duration_ms: 1_000,
+        created_at: Utc::now().to_rfc3339(),
+        detail: CostDetail {
+            state,
+            ..CostDetail::default()
+        },
+    };
+    let empty = row("empty", 0, 0.0, CostState::NotBilled);
+    storage.create_run_cost_summary(&empty).expect("store");
+    let mut app = app_on(&storage);
+    cost(&mut app).await;
+    assert_eq!(app.status, status_text::COST_UNAVAILABLE);
+
+    let old = row("old", 500, 0.0, CostState::Unknown);
+    storage.create_run_cost_summary(&old).expect("store");
+    assert_eq!(shown(&mut app).await, both("1", "cost unknown"));
+}
+
+#[tokio::test]
+async fn test_cost_has_the_subagents_of_the_session() {
+    let storage = new_storage();
+    storage
+        .create_session_with("child", "/tmp/cost", Some(SESSION), SessionKind::Subagent)
+        .expect("child");
+    store(&storage, SESSION, "r1", 0.1);
+    store(&storage, "child", "c1", 0.5);
+    let mut app = app_on(&storage);
+    let text = cost(&mut app).await;
+    assert!(text.contains("Estimated cost: ~$0.10\n"), "{text}");
+    assert!(text.contains("Sub-agents: ~$0.50 ("), "{text}");
+    assert!(text.contains("Total with sub-agents: ~$0.60\n"), "{text}");
+}
+
+// -- The prices and the switch ---------------------------------------
+
+/// Puts the switch back as other tests expect it.
+struct Switch;
+
+impl Drop for Switch {
+    fn drop(&mut self) {
+        price_refresh::set_enabled(true);
+    }
+}
+
+fn last_message(app: &App) -> String {
+    let last = app.session.messages.last();
+    last.expect("a message").text_content()
+}
+
+#[tokio::test]
+async fn test_refresh_switch_is_saved_and_used_at_once() {
+    let config = crate::scratch_config_target();
+    let _switch = Switch;
+    price_refresh::set_enabled(true);
+    install_catalog(Catalog::snapshot());
+    let storage = new_storage();
+    store(&storage, SESSION, "r1", 0.1);
+    let mut app = app_on(&storage);
+
+    app.execute_slash_command("/cost refresh off").await;
+    assert!(!price_refresh::is_enabled());
+    assert_eq!(app.status, status_text::COST_REFRESH_OFF);
+    let text = last_message(&app);
+    assert!(text.starts_with("From: /cost refresh off\n"), "{text}");
+    assert!(text.contains("Daily price refresh is off."), "{text}");
+    let saved = || std::fs::read_to_string(config.path()).expect("config");
+    assert!(saved().contains("\"price_refresh\": false"), "{}", saved());
+    let text = cost(&mut app).await;
+    assert!(text.ends_with(". Daily refresh: off\n"), "{text}");
+
+    app.execute_slash_command("/cost refresh").await;
+    assert!(!price_refresh::is_enabled());
+    assert_eq!(app.status, status_text::COST_REFRESH);
+    let text = last_message(&app);
+    assert!(
+        text.starts_with("From: /cost refresh\nPrices: built in, "),
+        "{text}"
+    );
+    assert!(text.ends_with(". Daily refresh: off\n"), "{text}");
+
+    app.execute_slash_command("/cost refresh ON").await;
+    assert!(price_refresh::is_enabled());
+    assert_eq!(app.status, status_text::COST_REFRESH_ON);
+    let text = last_message(&app);
+    assert!(text.contains("Daily price refresh is on."), "{text}");
+    assert!(saved().contains("\"price_refresh\": true"), "{}", saved());
+}
+
+/// A switch that cannot be saved is not changed, and the message says so.
+#[tokio::test]
+async fn test_refresh_switch_that_cannot_be_saved() {
+    let config = crate::scratch_config_target();
+    let _switch = Switch;
+    price_refresh::set_enabled(true);
+    std::fs::write(config.path(), "{ not json").expect("damage the config");
+    let mut app = app_on(&new_storage());
+    app.execute_slash_command("/cost refresh off").await;
+    assert!(price_refresh::is_enabled());
+    assert_eq!(app.status, status_text::COST_REFRESH_FAILED);
+    let text = last_message(&app);
+    assert!(text.contains("[warn]"), "{text}");
+}
+
+#[tokio::test]
+async fn test_other_arguments_show_the_usage() {
+    let config = crate::scratch_config_target();
+    let mut app = app_on(&new_storage());
+    for args in ["wat", "refresh maybe", "refresh on now", "on"] {
+        app.execute_slash_command(&format!("/cost {args}")).await;
+        assert_eq!(app.status, status_text::COST_USAGE, "{args}");
+        let text = last_message(&app);
+        assert!(
+            text.contains("Usage: `/cost [refresh [on|off]]`"),
+            "{args}: {text}"
+        );
+    }
+    assert!(price_refresh::is_enabled());
+    assert!(!config.path().exists(), "nothing is saved");
+}
+
+/// `/cost` takes the date and the outcome of the last refresh from the process.
+#[tokio::test]
+// The catalog and the switch belong to the process, so the lock covers the test.
+#[allow(clippy::await_holding_lock)]
+async fn test_cost_shows_the_prices_in_use() {
+    let _lock = crate::global_env_lock();
+    let _switch = Switch;
+    price_refresh::set_enabled(true);
+    let document = br#"{"openai": {"models": {"m": {"cost": {"input": 1, "output": 2}}}}}"#;
+    let catalog = Catalog::from_models_dev(document, new_year_eve(), None).expect("catalog");
+    let dir = crate::scratch_tempdir("cost-prices-");
+    let file = dir.path().join("prices.json");
+    std::fs::write(&file, catalog.to_file().expect("json")).expect("file");
+    install_catalog(catalog);
+    let storage = new_storage();
+    store(&storage, SESSION, "r1", 0.1);
+    let mut app = app_on(&storage);
+    let text = cost(&mut app).await;
+    assert!(
+        text.ends_with("Prices: models.dev, 2026-12-31. Daily refresh: on\n"),
+        "{text}"
+    );
+
+    // Nothing listens there.
+    let source = RefreshSource {
+        url: "http://127.0.0.1:1".to_string(),
+        connect: Duration::from_millis(200),
+        total: Duration::from_millis(200),
+        ..RefreshSource::default()
+    };
+    let later = new_year_eve() + TimeDelta::days(2);
+    let mut attempts = Attempts::default();
+    attempts.refresh_if_due(&source, &file, later).await;
+    let text = cost(&mut app).await;
+    assert!(
+        text.ends_with("2026-12-31. Daily refresh: on, last refresh failed\n"),
+        "{text}"
+    );
+}

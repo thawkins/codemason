@@ -4972,6 +4972,7 @@ impl App {
             "team" => Some("<subcommand>".to_string()),
             "memory" => Some("<subcommand> [<arg>]".to_string()),
             "db" => Some("[prune [--days N] [--dry-run]|help]".to_string()),
+            "cost" => Some("[refresh [on|off]]".to_string()),
             "stats" => Some("[--days N] [--project] [--json] | help".to_string()),
             "agent" => Some("[<name>]".to_string()),
             "codeindex" => Some("[on|off|show|sync|reindex|help]".to_string()),

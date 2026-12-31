@@ -141,6 +141,87 @@ fn test_report_total_counts_a_turn_on_two_models_once() {
     assert_eq!(value["total"]["state"], "partial");
 }
 
+/// Stores a turn of a session of its own on `model`.
+fn seed_state(storage: &codemason_storage::Storage, model: &str, cost: f64, state: CostState) {
+    let session = format!("of-{model}");
+    storage
+        .create_session(&session, "/p")
+        .expect("create_session");
+    storage
+        .create_run_cost_summary(&RunCostSummaryRow {
+            id: session.clone(),
+            session_id: session,
+            model_id: model.to_string(),
+            input_tokens: 1_000,
+            output_tokens: 200,
+            total_cost_usd: cost,
+            duration_ms: 5_000,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            detail: CostDetail {
+                state,
+                cache_read_tokens: 300,
+                ..CostDetail::default()
+            },
+        })
+        .expect("create_run_cost_summary");
+}
+
+/// The cost column of the row of `model`.
+fn cost_cell(storage: &codemason_storage::Storage, model: &str) -> String {
+    let report = usage_stats_report(storage, &StatsArgs::default(), std::path::Path::new("/p"))
+        .expect("report");
+    let start = format!("| {model} |");
+    let row = report.lines().find(|line| line.starts_with(&start));
+    let row = row.unwrap_or_else(|| panic!("no {model} in {report}"));
+    row.split('|').nth(6).expect("cost").trim().to_string()
+}
+
+#[test]
+fn test_report_table_shows_what_is_not_known() {
+    let storage = codemason_storage::Storage::open_in_memory().expect("storage");
+    seed_state(&storage, "charged", 0.5, CostState::Actual);
+    seed_state(&storage, "tiny", 0.000_01, CostState::Actual);
+    seed_state(&storage, "gratis", 0.0, CostState::Free);
+    seed_state(&storage, "local", 0.0, CostState::NotBilled);
+    assert_eq!(cost_cell(&storage, "charged"), "0.5000");
+    assert_eq!(cost_cell(&storage, "tiny"), "<0.0001");
+    assert_eq!(cost_cell(&storage, "gratis"), "free");
+    assert_eq!(cost_cell(&storage, "local"), "not billed");
+    assert_eq!(cost_cell(&storage, "Total"), "0.5000");
+
+    seed_state(&storage, "new", 0.0, CostState::Unknown);
+    assert_eq!(cost_cell(&storage, "new"), "cost unknown");
+    assert_eq!(cost_cell(&storage, "Total"), "at least $0.5000");
+}
+
+#[test]
+fn test_report_total_of_unknown_costs_is_unknown() {
+    let storage = codemason_storage::Storage::open_in_memory().expect("storage");
+    seed_state(&storage, "new", 0.0, CostState::Unknown);
+    assert_eq!(cost_cell(&storage, "Total"), "cost unknown");
+}
+
+#[test]
+fn test_report_json_has_the_state_and_the_cached_tokens() {
+    let storage = codemason_storage::Storage::open_in_memory().expect("storage");
+    seed_state(&storage, "charged", 0.5, CostState::Actual);
+    seed_state(&storage, "new", 0.0, CostState::Unknown);
+    let args = StatsArgs {
+        json: true,
+        ..StatsArgs::default()
+    };
+    let report = usage_stats_report(&storage, &args, std::path::Path::new("/p")).expect("report");
+    let value: serde_json::Value = serde_json::from_str(&report).expect("valid JSON");
+    for (row, state, cached) in [
+        (&value["models"][0], "actual", 300),
+        (&value["models"][1], "unknown", 300),
+        (&value["total"], "partial", 600),
+    ] {
+        assert_eq!(row["state"], state, "{report}");
+        assert_eq!(row["cache_read_tokens"], cached, "{report}");
+    }
+}
+
 #[test]
 fn test_report_project_filter_and_json() {
     let storage = codemason_storage::Storage::open_in_memory().expect("storage");

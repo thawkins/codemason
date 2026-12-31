@@ -213,7 +213,7 @@ impl App {
             UiCommand::Theme => self.open_theme_picker(),
             UiCommand::Cost => {
                 // INTENTIONAL: an empty summary is reported in the message window.
-                let _ = self.slash_cost();
+                let _ = self.slash_cost("");
             }
             UiCommand::Stats => self.handle_stats_command(""),
             UiCommand::Doctor => {

@@ -1141,7 +1141,7 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     },
     SlashCommandDef {
         trigger: "cost",
-        description: "Show session token usage and estimated cost",
+        description: "Show session token usage and cost: /cost [refresh [on|off]]",
     },
     SlashCommandDef {
         trigger: "help",

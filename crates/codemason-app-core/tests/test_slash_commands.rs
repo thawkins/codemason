@@ -880,21 +880,36 @@ async fn test_slash_llmstats_no_samples_shows_message() {
 
 #[tokio::test]
 async fn test_slash_cost_shows_estimated_cost() {
+    use codemason_types::cost::{CostPart, CostState};
+
     let mut app = make_app();
-    app.session.llm_request_stats = vec![
-        codemason_app_core::app::LlmRequestStat {
-            model_ref: "openai/gpt-4o".to_string(),
-            elapsed_ms: 1000,
+    app.storage
+        .create_session("costed", "/tmp/cost")
+        .expect("create_session");
+    app.session.session_id = Some("costed".to_string());
+    let parts = [
+        CostPart {
+            provider_id: "openai".to_string(),
+            model_id: "gpt-4o".to_string(),
+            requests: 1,
             input_tokens: 1000,
             output_tokens: 500,
+            cost_usd: 0.0075,
+            ..CostPart::default()
         },
-        codemason_app_core::app::LlmRequestStat {
-            model_ref: "ollama/llama3.2".to_string(),
-            elapsed_ms: 750,
+        CostPart {
+            provider_id: "ollama".to_string(),
+            model_id: "llama3.2".to_string(),
+            requests: 1,
             input_tokens: 800,
             output_tokens: 400,
+            state: CostState::NotBilled,
+            ..CostPart::default()
         },
     ];
+    app.storage
+        .create_cost_parts("costed", &parts)
+        .expect("create_cost_parts");
 
     app.execute_slash_command("/cost").await;
 

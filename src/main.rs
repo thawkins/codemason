@@ -367,7 +367,7 @@ enum SessionCommands {
         /// Exclude loop state files from the archive
         #[arg(long)]
         no_loop_state: bool,
-        /// Include run-cost summaries in the transcript
+        /// Include what the turns cost, as cost.json
         #[arg(long)]
         include_cost: bool,
     },
@@ -1348,16 +1348,15 @@ async fn run_session_command(
             no_triggers,
             no_scheduled,
             no_loop_state,
-            include_cost: _,
+            include_cost,
         } => {
-            run_session_export(
-                &ctx.storage,
-                id,
-                output,
-                no_triggers,
-                no_scheduled,
-                no_loop_state,
-            )?;
+            let config = codemason_agent::session::archive::ArchiveConfig {
+                include_triggers: !no_triggers,
+                include_jobs: !no_scheduled,
+                include_loop_state: !no_loop_state,
+                include_cost,
+            };
+            run_session_export(&ctx.storage, &id, &output, &config)?;
         }
         SessionCommands::Import { file } => {
             run_session_import(&ctx.storage, file).await?;
@@ -2670,24 +2669,14 @@ fn run_session_list(storage: &Arc<Storage>, project: Option<String>, json: bool)
 /// Returns an error when stdout cannot be written.
 fn run_session_export(
     storage: &Arc<Storage>,
-    id: String,
-    output: String,
-    no_triggers: bool,
-    no_scheduled: bool,
-    no_loop_state: bool,
+    id: &str,
+    output: &str,
+    config: &codemason_agent::session::archive::ArchiveConfig,
 ) -> Result<()> {
-    use codemason_agent::session::archive::{ArchiveConfig, export_session_archive};
+    use codemason_agent::session::archive::export_session_archive;
     use std::path::Path;
 
-    let config = ArchiveConfig {
-        include_triggers: !no_triggers,
-        include_jobs: !no_scheduled,
-        include_loop_state: !no_loop_state,
-        include_cost: false,
-    };
-
-    let output_path = Path::new(&output);
-    match export_session_archive(&storage, &id, output_path, &config) {
+    match export_session_archive(storage, id, Path::new(output), config) {
         Ok(archive_path) => {
             writeln!(
                 std::io::stdout(),

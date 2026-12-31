@@ -12,8 +12,9 @@ use std::sync::Arc;
 use codemason_agent::session::archive::{
     ArchiveConfig, ImportConfig, export_session_archive, import_session_archive,
 };
-use codemason_agent::storage::Storage;
+use codemason_agent::storage::{RunCostSummaryRow, Storage};
 use codemason_types::AppJob;
+use codemason_types::cost::{CostDetail, CostPart, CostState};
 use codemason_types::message::Message;
 
 /// Restores `XDG_CONFIG_HOME` on drop.
@@ -327,4 +328,102 @@ async fn test_archive_round_trips_trigger_rules() {
             .all(|row| originals.iter().all(|o| o.rule.id != row.rule.id)),
         "imported rules get fresh ids"
     );
+}
+
+/// The JSON of `name` in the archive at `path`.
+fn archived_json(path: &std::path::Path, name: &str) -> serde_json::Value {
+    let file = std::fs::File::open(path).expect("open archive");
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    let entries = archive.entries().expect("archive entries");
+    let entry = entries
+        .map(|entry| entry.expect("valid archive entry"))
+        .find(|entry| entry.path().is_ok_and(|path| path.ends_with(name)));
+    serde_json::from_reader(entry.expect("the file is in the archive")).expect("valid JSON")
+}
+
+/// Only an export that asks for the costs has them, and an import leaves them
+/// alone: the imported session has cost nothing here.
+#[tokio::test]
+async fn test_archive_has_the_costs_only_on_request() {
+    let (storage, session_id) = seeded_storage();
+    let part = |requests, cost_usd, state| CostPart {
+        provider_id: "ollama_cloud".to_string(),
+        model_id: "m".to_string(),
+        requests,
+        input_tokens: 900,
+        output_tokens: 90,
+        cache_read_tokens: 700,
+        cost_usd,
+        state,
+        ..CostPart::default()
+    };
+    let turn = RunCostSummaryRow {
+        id: "run-1".to_string(),
+        session_id: session_id.clone(),
+        model_id: "m".to_string(),
+        input_tokens: 900,
+        output_tokens: 90,
+        total_cost_usd: 0.25,
+        duration_ms: 1_000,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        detail: CostDetail {
+            run_id: "run-1".to_string(),
+            state: CostState::Partial,
+            requests: 3,
+            cache_read_tokens: 700,
+            cache_write_tokens: 0,
+        },
+    };
+    storage
+        .create_run_cost(&turn, &[part(3, 0.25, CostState::Partial)])
+        .expect("store the turn");
+    storage
+        .create_cost_parts(&session_id, &[part(1, 0.5, CostState::Actual)])
+        .expect("store a manual compaction");
+
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let export = |name: &str, include_cost| {
+        let path = dir.path().join(name);
+        let config = ArchiveConfig {
+            include_cost,
+            ..ArchiveConfig::default()
+        };
+        export_session_archive(&storage, &session_id, &path, &config).expect("export");
+        path
+    };
+
+    let without = export("without.tar.gz", false);
+    let mut entries = archive_entries(&without);
+    assert!(!entries.iter().any(|name| name.contains("cost")));
+    let files = archived_json(&without, "manifest.json")["files"].clone();
+    assert!(files.get("cost.json").is_none(), "{files}");
+
+    let with = export("with.tar.gz", true);
+    entries.push("cost.json".to_string());
+    entries.sort();
+    let mut with_entries = archive_entries(&with);
+    with_entries.sort();
+    assert_eq!(with_entries, entries);
+    let files = archived_json(&with, "manifest.json")["files"].clone();
+    assert!(files["cost.json"].is_string(), "{files}");
+    let cost = archived_json(&with, "cost.json");
+    assert_eq!(cost["turns"].as_array().map(Vec::len), Some(1));
+    assert_eq!(cost["turns"][0]["id"], "run-1");
+    assert_eq!(cost["turns"][0]["total_cost_usd"], 0.25);
+    assert_eq!(cost["turns"][0]["detail"]["state"], "partial");
+    assert_eq!(cost["turns"][0]["detail"]["requests"], 3);
+    assert_eq!(cost["turns"][0]["detail"]["cache_read_tokens"], 700);
+    assert_eq!(cost["parts"].as_array().map(Vec::len), Some(2));
+    assert_eq!(cost["parts"][0]["run_id"], "run-1");
+    assert_eq!(cost["parts"][0]["part"]["provider_id"], "ollama_cloud");
+    assert_eq!(cost["parts"][0]["part"]["state"], "partial");
+    assert_eq!(cost["parts"][1]["run_id"], serde_json::Value::Null);
+    assert_eq!(cost["parts"][1]["part"]["cost_usd"], 0.5);
+
+    let imported = import_session_archive(&storage, &with, &ImportConfig::default())
+        .await
+        .expect("import");
+    assert_eq!(imported.messages_imported, 2);
+    let parts = storage.session_cost_parts(&imported.session_id);
+    assert_eq!(parts.expect("parts"), []);
 }

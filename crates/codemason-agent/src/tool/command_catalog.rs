@@ -314,8 +314,8 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
     },
     CommandCatalogEntry {
         trigger: "cost",
-        description: "Show session token usage and estimated cost",
-        subcommands: EMPTY,
+        description: "Show session token usage and cost: /cost [refresh [on|off]]",
+        subcommands: &["refresh"],
         flags: EMPTY,
     },
     CommandCatalogEntry {

@@ -186,6 +186,11 @@ pub struct RequestCost {
 }
 
 /// What a turn records about its cost besides the tokens and the amount.
+///
+/// The default says "estimated": it stands for a turn recorded without a state,
+/// whose cost came from a price list. That holds only for a cost above zero, so
+/// code that reads such a turn takes the state from
+/// [`CostState::of_unlabelled_cost`], which calls a cost of zero unknown.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CostDetail {
     /// The turn: the id of its stored row.

@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use codemason_storage::storage::{Storage, UsageStatsRow};
-use codemason_types::cost::combine_states;
+use codemason_types::cost::{CostState, combine_states, format_cost};
 
 /// Usage line shared by the help page and the argument errors.
 pub const STATS_USAGE: &str = "/stats [--days N] [--project] [--json] | /stats help";
@@ -115,13 +115,13 @@ pub fn usage_stats_report(
         // Writing to a `String` cannot fail.
         let _ = writeln!(
             out,
-            "| {} | {} | {} | {} | {} | {:.4} | {} |",
+            "| {} | {} | {} | {} | {} | {} | {} |",
             row.model_id,
             row.runs,
             row.sessions,
             row.input_tokens,
             row.output_tokens,
-            row.total_cost_usd,
+            cost_cell(row),
             format_duration(row.duration_ms),
         ); // INTENTIONAL: fmt::Write on String is infallible
     }
@@ -154,6 +154,23 @@ fn total_row(rows: &[UsageStatsRow]) -> UsageStatsRow {
             acc
         },
     )
+}
+
+/// Writes the cost of `row` for a column in USD: a plain number when all of it
+/// is known, else how much is known.
+fn cost_cell(row: &UsageStatsRow) -> String {
+    const DECIMALS: usize = 4;
+    let shown = |state| format_cost(state, row.total_cost_usd, DECIMALS);
+    match row.state {
+        // The heading has the currency.
+        CostState::Actual | CostState::Estimated => shown(CostState::Actual)
+            .unwrap_or_default()
+            .replace('$', ""),
+        CostState::Partial | CostState::Unknown | CostState::Free => {
+            shown(row.state).unwrap_or_default()
+        }
+        CostState::NotBilled => "not billed".to_string(),
+    }
 }
 
 /// Formats milliseconds as `1h 02m`, `3m 04s` or `5s`.
