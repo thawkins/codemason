@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use codemason_agent::StartupTimings;
+use codemason_agent::cost::RefreshSource;
 use codemason_app_core::app::StartupSession;
 use codemason_gui::{GuiOptions, main_thread_channel, run_gui};
 
@@ -105,13 +106,15 @@ async fn launched_with<T: Send + 'static>(
     startup: impl FnOnce(&str) -> StartupSession,
     inspect: impl FnMut(&mut codemason_gui::GuiLaunch) -> Option<T> + Send + 'static,
 ) -> ((Option<String>, Option<T>), String) {
-    launched_with_jobs(startup, None, inspect).await
+    launched_from(startup, None, None, inspect).await
 }
 
-/// [`launched_with`] with the config jobs `scheduled` of a `--config` file.
-async fn launched_with_jobs<T: Send + 'static>(
+/// [`launched_with`] with the config jobs `scheduled` of a `--config` file, and
+/// the source of the list prices. Without one no price is downloaded.
+async fn launched_from<T: Send + 'static>(
     startup: impl FnOnce(&str) -> StartupSession,
     scheduled: Option<codemason_config::ScheduledConfig>,
+    price_source: Option<RefreshSource>,
     mut inspect: impl FnMut(&mut codemason_gui::GuiLaunch) -> Option<T> + Send + 'static,
 ) -> ((Option<String>, Option<T>), String) {
     let seed = support::make_app();
@@ -156,6 +159,7 @@ async fn launched_with_jobs<T: Send + 'static>(
         db_path: PathBuf::new(),
         config_paths: Vec::new(),
         scheduled,
+        price_source,
         timings: StartupTimings::new(),
         launcher,
     }))
@@ -227,9 +231,10 @@ async fn test_run_gui_lists_the_jobs_of_an_explicit_config() {
         serde_json::from_str(block).expect("block");
     scheduled.file = Some(PathBuf::from("/given/custom.json"));
 
-    let ((_, seen), _) = Box::pin(launched_with_jobs(
+    let ((_, seen), _) = Box::pin(launched_from(
         |_| StartupSession::New,
         Some(scheduled),
+        None,
         |launch| {
             let jobs = launch.app.scheduled_jobs().expect("jobs");
             let ids: Vec<String> = jobs.iter().map(|job| job.id().to_string()).collect();
@@ -243,4 +248,28 @@ async fn test_run_gui_lists_the_jobs_of_an_explicit_config() {
         "`/given/custom.json`".to_string(),
     );
     assert_eq!(seen, Some(expected));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins DISPLAY/HOME for the whole launch
+async fn test_run_gui_refreshes_prices_from_the_given_source() {
+    let _env = scratch_env("prices");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
+    let listener = listener.expect("a port");
+    let source = RefreshSource {
+        url: format!("http://{}/", listener.local_addr().expect("address")),
+        ..RefreshSource::default()
+    };
+
+    let ((_, refreshes), _) = Box::pin(launched_from(
+        |_| StartupSession::New,
+        None,
+        Some(source),
+        |launch| Some(launch.app.price_refresh.is_some()),
+    ))
+    .await;
+    assert_eq!(refreshes, Some(true));
+    let patience = std::time::Duration::from_secs(10);
+    let connection = tokio::time::timeout(patience, listener.accept()).await;
+    assert!(connection.is_ok(), "no download");
 }

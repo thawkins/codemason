@@ -18,6 +18,7 @@ use codemason_llm::provider::ProviderRegistry;
 
 /// A `SessionProcessor` over in-memory storage with no provider.
 pub fn test_processor() -> Arc<SessionProcessor> {
+    crate::pin_catalog();
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let event_bus = Arc::new(EventBus::new(16));
     let session_manager = Arc::new(SessionManager::new(storage, event_bus.clone()));

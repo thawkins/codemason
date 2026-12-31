@@ -13,6 +13,7 @@ fn request(provider_id: &str, model_id: &str, input: u64, output: u64) -> Reques
         {"model": "gemini-2.0-flash", "input_per_1m": 0.1, "output_per_1m": 0.4},
         {"model": "custom-model", "input_per_1m": 1.0, "output_per_1m": 4.0},
     ]});
+    crate::pin_catalog();
     let book = PriceBook::new(&serde_json::from_value(config).expect("config"));
     let usage = RequestUsage {
         provider_id: provider_id.to_string(),

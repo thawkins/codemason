@@ -2265,6 +2265,7 @@ async fn launch_gui(
         db_path,
         config_paths,
         scheduled,
+        price_source: Some(RefreshSource::default()),
         timings,
         launcher,
     }))

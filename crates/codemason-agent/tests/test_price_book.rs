@@ -40,6 +40,7 @@ fn catalog(sourced_input: f64) -> Catalog {
 /// installed under the lock of this test binary.
 fn book(config: serde_json::Value) -> PriceBook {
     let _guard = crate::global_env_lock();
+    crate::pin_catalog();
     install_catalog(catalog(1.0));
     PriceBook::new(&serde_json::from_value::<Config>(config).expect("config"))
 }
@@ -210,6 +211,7 @@ fn test_model_cost_of_a_project_is_not_used() {
     .expect("config");
     let merged = Config::merge_project(Config::default(), project);
     let request = usage("generic_openai", "m", 1_000_000, 0);
+    crate::pin_catalog();
     assert_eq!(
         PriceBook::new(&merged).price(&request, now()),
         (None, CostState::Unknown)
@@ -253,6 +255,7 @@ fn test_book_keeps_its_catalog() {
         Catalog::from_models_dev(json.to_string().as_bytes(), now(), None).expect("catalog")
     };
     let _guard = crate::global_env_lock();
+    crate::pin_catalog();
     install_catalog(priced(1.0));
     let old = PriceBook::new(&Config::default());
     install_catalog(priced(2.0));
@@ -267,6 +270,7 @@ fn test_book_keeps_its_catalog() {
 #[test]
 fn test_unusable_prices_of_the_user_are_skipped() {
     let _guard = crate::global_env_lock();
+    crate::pin_catalog();
     install_catalog(catalog(1.0));
     let request = usage("openrouter", "test/sourced", 1_000_000, 0);
     let model_cost = |input: f64| {

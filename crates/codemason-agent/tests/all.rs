@@ -60,6 +60,16 @@ pub fn global_env_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Makes the prices that ship in the binary the ones in use, whatever the config
+/// directory holds (`profile_isolation` already gives each process an empty one).
+/// It acts only once: later calls leave the catalog alone that a test has
+/// installed, so such a test calls this first.
+pub fn pin_catalog() {
+    use codemason_agent::cost::{Catalog, install_catalog};
+    static PINNED: std::sync::Once = std::sync::Once::new();
+    PINNED.call_once(|| install_catalog(Catalog::snapshot()));
+}
+
 /// Stores a session with the given `id`, for a test that starts agents from it.
 /// A session cannot be started from one that does not exist.
 pub fn store_session(processor: &codemason_agent::session::processor::SessionProcessor, id: &str) {

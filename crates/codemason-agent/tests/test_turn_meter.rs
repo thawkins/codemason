@@ -51,6 +51,7 @@ fn meter() -> (TurnMeter, Arc<Mutex<Vec<RequestCost>>>) {
         "model": "priced", "input_per_1m": 1.0, "output_per_1m": 10.0,
         "cache_read_per_1m": 0.1,
     }]});
+    crate::pin_catalog();
     let book = PriceBook::new(&serde_json::from_value(config).expect("config"));
     let reported = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&reported);
@@ -421,6 +422,7 @@ async fn test_callback_can_read_the_meter() {
     let slot: Arc<Mutex<Option<TurnMeter>>> = Arc::default();
     let seen = Arc::new(Mutex::new(0));
     let (inner, count) = (Arc::clone(&slot), Arc::clone(&seen));
+    crate::pin_catalog();
     let book = PriceBook::new(&codemason_config::Config::default());
     let meter = TurnMeter::new(book, move |_| {
         let meter = inner.lock().expect("lock").clone().expect("a meter");

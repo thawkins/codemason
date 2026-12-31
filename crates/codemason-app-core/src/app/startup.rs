@@ -291,8 +291,9 @@ impl super::App {
     /// Refreshes the list prices from `source` once a day. Call it before
     /// [`Self::run_startup`], which starts the refresh.
     ///
-    /// Without this call an app downloads no prices, so that no test can reach
-    /// models.dev by starting the services.
+    /// Without this call an app downloads no prices. Only `main` names the real
+    /// source, so a test that starts the services, also by way of `run_gui`,
+    /// cannot reach models.dev.
     pub fn refresh_prices_from(&mut self, source: codemason_agent::cost::RefreshSource) {
         self.price_source = Some(source);
     }

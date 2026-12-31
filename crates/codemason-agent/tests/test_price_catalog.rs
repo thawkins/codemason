@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
-use codemason_agent::cost::{Catalog, current_catalog, forget_catalog};
+use codemason_agent::cost::{Catalog, current_catalog, forget_catalog, install_catalog};
 use codemason_types::cost::PriceTier;
 
 /// A small part of `https://models.dev/api.json`, with one provider that
@@ -329,7 +329,7 @@ impl std::io::Write for Log {
     }
 }
 
-/// Puts `XDG_CONFIG_HOME` back when dropped, and forgets the catalog from there.
+/// Puts `XDG_CONFIG_HOME` back when dropped, and the snapshot to use.
 struct ConfigHome(Option<std::ffi::OsString>);
 
 impl ConfigHome {
@@ -338,6 +338,7 @@ impl ConfigHome {
         let before = std::env::var_os("XDG_CONFIG_HOME");
         // SAFETY: see above.
         unsafe { std::env::set_var("XDG_CONFIG_HOME", dir) };
+        crate::pin_catalog();
         forget_catalog();
         Self(before)
     }
@@ -351,7 +352,7 @@ impl Drop for ConfigHome {
             // SAFETY: the test still holds the env lock.
             None => unsafe { std::env::remove_var("XDG_CONFIG_HOME") },
         }
-        forget_catalog();
+        install_catalog(Catalog::snapshot());
     }
 }
 

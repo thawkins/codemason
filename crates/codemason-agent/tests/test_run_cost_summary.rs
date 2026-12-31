@@ -745,11 +745,11 @@ async fn test_manual_compaction_stores_its_cost_without_a_turn() {
 #[tokio::test]
 #[allow(clippy::await_holding_lock)] // the lock pins the process-wide catalog
 async fn a_turn_does_not_wait_for_the_price_refresh() {
-    use codemason_agent::cost::{Catalog, RefreshSource, install_catalog, start};
+    use codemason_agent::cost::{RefreshSource, start};
 
     let (task, connected) = {
         let _lock = crate::global_env_lock();
-        install_catalog(Catalog::snapshot());
+        crate::pin_catalog();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
         let listener = listener.expect("a port");
         let source = RefreshSource {

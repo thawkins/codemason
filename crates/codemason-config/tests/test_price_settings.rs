@@ -139,3 +139,38 @@ fn test_price_refresh_is_saved_in_the_users_config() {
     codemason_config::sync_runtime_flags(&saved);
     assert!(!price_refresh::is_enabled());
 }
+
+/// Whatever switches it on, the refresh hears of it.
+#[test]
+#[serial_test::serial]
+fn test_every_way_to_switch_the_refresh_on_is_reported() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use codemason_config::price_refresh;
+
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let _restore = Restore(std::env::var_os("XDG_CONFIG_HOME"));
+    let dir = crate::test_temp_dir().expect("temp dir");
+    // SAFETY: as in `Restore`.
+    unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
+    price_refresh::set_enabled(true);
+    price_refresh::on_switched_on(|| {
+        CALLS.fetch_add(1, Ordering::SeqCst);
+    });
+    price_refresh::set_enabled(true);
+    assert_eq!(CALLS.load(Ordering::SeqCst), 0, "it was on");
+
+    let ways: [fn(); 5] = [
+        || price_refresh::set_enabled(true),
+        || price_refresh::sync_from_config_value(true),
+        || codemason_config::sync_runtime_flags(&Config::default()),
+        || price_refresh::persist_price_refresh(true).expect("persist"),
+        || assert!(price_refresh::toggle_persist().expect("persist")),
+    ];
+    for (index, switch_on) in ways.into_iter().enumerate() {
+        price_refresh::set_enabled(false);
+        assert_eq!(CALLS.load(Ordering::SeqCst), index);
+        switch_on();
+        assert_eq!(CALLS.load(Ordering::SeqCst), index + 1);
+    }
+}

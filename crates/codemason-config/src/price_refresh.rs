@@ -19,6 +19,12 @@ pub fn set_enabled(enabled: bool) {
     PRICE_REFRESH.set_enabled(enabled);
 }
 
+/// Calls `call` from now on each time the refresh is switched from off to on, in
+/// whatever way. Only the first call of this function counts.
+pub fn on_switched_on(call: fn()) {
+    PRICE_REFRESH.on_switched_on(call);
+}
+
 /// Persist the requested price-refresh state to the config file and update the
 /// runtime flag.
 ///

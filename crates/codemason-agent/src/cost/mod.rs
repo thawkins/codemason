@@ -22,8 +22,8 @@ pub use catalog::{
 pub use meter::TurnMeter;
 pub use price::{PriceBook, RequestUsage};
 pub use refresh::{
-    RefreshError, RefreshOutcome, RefreshSource, last_refresh_failed, next_delay, refresh_once,
-    start,
+    Attempts, RefreshError, RefreshOutcome, RefreshSource, last_refresh_failed, next_delay,
+    refresh_once, start,
 };
 
 /// What a completed agent run used and cost: the numbers of
