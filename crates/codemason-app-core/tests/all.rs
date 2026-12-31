@@ -942,6 +942,8 @@ mod test_workflow_drafting;
 mod test_workflow_dry_run;
 #[path = "test_workflow_editor.rs"]
 mod test_workflow_editor;
+#[path = "test_workflow_foreach_run.rs"]
+mod test_workflow_foreach_run;
 #[path = "test_workflow_pane.rs"]
 mod test_workflow_pane;
 #[path = "test_workflow_proposals.rs"]

@@ -598,6 +598,103 @@ async fn a_session_that_works_can_wait_too() {
     assert_eq!((map.counts.working, map.counts.needs_you), (1, 1));
 }
 
+/// The agent `child` of session `above` has ended well.
+fn completed(above: &str, task_id: &str, child: &str) -> Event {
+    Event::SubagentComplete {
+        session_id: above.to_string(),
+        task_id: task_id.to_string(),
+        child_session_id: child.to_string(),
+        summary: "done".to_string(),
+        success: true,
+        duration_ms: 1,
+        finish_reason: "stop".to_string(),
+        status: "completed".to_string(),
+        output_file: None,
+    }
+}
+
+/// The agents of items have cards below the session of the run while they run; of those
+/// that have ended the three newest stay.
+#[tokio::test]
+async fn running_items_have_cards_on_the_session_map() {
+    let mut f = Fixture::new();
+    let run = f.ask_in_a_window("one").await;
+    let item_event = |number: u32, status: &str| Event::WorkflowRunUpdated {
+        session_id: SESSION.to_string(),
+        run_id: run.id.clone(),
+        run_session_id: run.run_session_id.clone(),
+        workflow: "flow".to_string(),
+        step_id: Some("each".to_string()),
+        step_session_id: Some(format!("item-{number}")),
+        item: Some(number),
+        status: status.to_string(),
+        message: None,
+    };
+    for number in 1..=6 {
+        f.app.handle_event(item_event(number, "running")).await;
+        let start = Event::SubagentStart {
+            session_id: run.run_session_id.clone(),
+            task_id: format!("task-{number}"),
+            child_session_id: format!("item-{number}"),
+            agent: "general".to_string(),
+            task: format!("look at item {number}"),
+            background: false,
+            detached: false,
+        };
+        f.app.handle_event(start).await;
+    }
+    let cards = |app: &mut App, work: Work| -> Vec<String> {
+        let map = updated(app);
+        let agents = session(&map, SESSION).agents.iter();
+        let agents = agents.filter(|agent| agent.work == work);
+        let mut ids: Vec<_> = agents
+            .filter_map(|agent| agent.session_id.clone())
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let all: Vec<String> = (1..=6).map(|number| format!("item-{number}")).collect();
+    assert_eq!(cards(&mut f.app, Work::Working), all);
+
+    for number in 1..=5 {
+        let (task_id, child) = (format!("task-{number}"), format!("item-{number}"));
+        let end = completed(&run.run_session_id, &task_id, &child);
+        f.app.handle_event(end).await;
+        f.app.handle_event(item_event(number, "done")).await;
+    }
+    assert_eq!(cards(&mut f.app, Work::Working), ["item-6"]);
+    let newest = ["item-3", "item-4", "item-5"];
+    assert_eq!(cards(&mut f.app, Work::Done), newest);
+
+    // An agent that one of them started is there once, also when both have ended.
+    let (task_id, child) = ("task-deep".to_string(), "deep".to_string());
+    let start = Event::SubagentStart {
+        session_id: "item-6".to_string(),
+        task_id: task_id.clone(),
+        child_session_id: child.clone(),
+        agent: "general".to_string(),
+        task: "look closer".to_string(),
+        background: false,
+        detached: false,
+    };
+    f.app.handle_event(start).await;
+    assert_eq!(cards(&mut f.app, Work::Working), ["deep", "item-6"]);
+    for (above, task_id, child) in [
+        ("item-6".to_string(), task_id, child),
+        (
+            run.run_session_id.clone(),
+            "task-6".to_string(),
+            "item-6".to_string(),
+        ),
+    ] {
+        f.app
+            .handle_event(completed(&above, &task_id, &child))
+            .await;
+    }
+    f.app.handle_event(item_event(6, "done")).await;
+    assert_eq!(cards(&mut f.app, Work::Done), ["deep", "item-5", "item-6"]);
+}
+
 #[tokio::test]
 async fn a_command_that_runs_is_work_of_the_session() {
     let mut f = Fixture::new();

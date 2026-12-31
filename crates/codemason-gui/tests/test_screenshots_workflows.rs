@@ -29,6 +29,7 @@ use codemason_agent::task::AgentManager;
 use codemason_agent::workflow::DisplayStatus;
 use codemason_app_core::app::{App, ConfiguredProvider, ProviderSource};
 use codemason_app_core::theme_tokens::ThemeSelection;
+use codemason_app_core::workflow_pane::ItemText;
 use codemason_config::{Capabilities, Cost};
 use codemason_gui::Shell;
 use codemason_gui::bridge::spawn_event_bridge;
@@ -951,4 +952,39 @@ fn test_picture_workflows_dry_run() {
     me.picture("dry-run-2-end");
     let runs = me.app().storage.workflow_runs(10).expect("runs");
     assert!(runs.is_empty(), "nothing was started");
+}
+
+/// The items of a For each step, of which one failed, dark and light.
+#[test]
+fn test_picture_workflows_for_each() {
+    let mut me = window(&[], Vec::new());
+    let files = r#"["README.md","docs/install.md","docs/usage.md","docs/faq.md","LICENSE"]"#;
+    let workflow = json!({
+        "version": 2,
+        "name": "check-files",
+        "inputs": { "files": { "default": files } },
+        "steps": {
+            "check": {
+                "type": "foreach", "items": "{{inputs.files}}", "max_items": 20,
+                "run": "echo \"Checking $CODEMASON_ITEM\" && test \"$CODEMASON_ITEM\" != docs/install.md",
+            },
+            "report": { "type": "approval", "message": "One file has mistakes. Go on?" },
+        },
+        "links": [{ "from": "check", "on": "failed", "to": "report" }],
+    });
+    let path = me.project.join(".codemason/workflows/check-files.json");
+    std::fs::write(path, workflow.to_string()).expect("workflow");
+    me.command("/workflow run check-files");
+    me.command("/workflow view");
+    me.allow_until(DisplayStatus::Waiting);
+    me.card("check");
+    me.click(Role::ListBoxOption, "2 docs/install.md");
+    me.step_until("the output is read", |app| {
+        app.workflow_pane.item_output() != ItemText::NotRead
+    });
+    me.picture("for-each-1-dark");
+    let app = me.harness.state_mut().app_mut();
+    app.theme = ThemeSelection::Named("document-light".to_string());
+    me.harness.run_steps(20);
+    me.picture("for-each-2-light");
 }

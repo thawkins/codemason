@@ -422,6 +422,7 @@ impl Pane<'_> {
                 .collect(),
             at,
             first_is_apart: false,
+            only_in_view: false,
             height,
         };
         let (response, to) = list.show(ui, self.palette);

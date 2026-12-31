@@ -1016,6 +1016,7 @@ fn step_list(
             .collect(),
         at,
         first_is_apart: true,
+        only_in_view: false,
         height,
     };
     let (response, to) = list.show(ui, palette);

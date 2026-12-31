@@ -15,8 +15,9 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use codemason_storage::{
-    CancelOutcome, DecideOutcome, NewWorkflowRun, SessionKind, Storage, TreeCost, WorkflowPartRow,
-    WorkflowPartStatus, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
+    CancelOutcome, DecideOutcome, NewWorkflowRun, SessionKind, Storage, TreeCost, WorkflowPart,
+    WorkflowPartRow, WorkflowPartStatus, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
+    WorkflowStepStatus,
 };
 use codemason_workflow::{Exit, Outcome, Step, Workflow, resolve_inputs};
 use tokio::task::JoinHandle;
@@ -957,6 +958,30 @@ impl WorkflowService {
             std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
         };
         canonical(std::path::Path::new(folder)) == canonical(&self.working_dir)
+    }
+
+    /// All that one item of a For each step wrote; `None` when it has not finished.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError::Internal`] when storage fails.
+    pub async fn item_output(
+        &self,
+        run_id: &str,
+        step: &str,
+        attempt: u32,
+        number: u32,
+    ) -> Result<Option<String>, WorkflowError> {
+        let (run_id, step) = (run_id.to_string(), step.to_string());
+        let read = move |storage: &Storage| {
+            storage.workflow_part_output(&WorkflowPart {
+                run_id: &run_id,
+                step: &step,
+                attempt,
+                number,
+            })
+        };
+        Ok(self.processor.storage_op(read).await?)
     }
 
     /// Whether this service can continue `run`: when it belongs to its folder, or
