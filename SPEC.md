@@ -425,6 +425,7 @@ Key event types include:
 | `SubagentSpawned` / `SubagentCompleted` / `SubagentKilled` | Background agents |
 | `SubagentSuspended` / `SubagentResumed` | Cooperative suspension of a background sub-agent (spec `agentui` FR-035) |
 | `RouterClassification` / `RouterTierSelected` | Model-router routing decisions |
+| `RequestCosted` | What one request of a turn used and cost, when it ends (section 21.2) |
 | `RunCostSummary` | Per-run token/cost summary emitted at session run end |
 | `FromFileBodyPreview` | Preview of text extracted from a `--from-file` research seed |
 | `SynthesizeResult` | Research LLM synthesis outcome (success/fallback/error) |
@@ -4137,7 +4138,8 @@ The code is `codemason-agent::session::{loop_store, loop_resume, loop_capture}`.
 | `/verbosity` | Set how much the transcript shows: `/verbosity low\|medium\|high` (default `low`); a bare `/verbosity` reports it. The `verbosity` config key sets the startup level; `/verbosity` does not write it |
 | `/thinking-display` | Set how thinking text shows: `/thinking-display show\|hide\|collapse` (expanded, hidden, collapsed; default collapsed); a bare form reports it. The `thinking_display` config key (`collapsed`, `expanded`, `hidden`) sets the startup mode. Distinct from `/thinking`, which sets the model's thinking level |
 | `/undo` / `/redo` | `/undo` removes the last turn from the conversation and the session database and restores the work tree to the snapshot taken before that turn's first tool call; `/redo` puts the messages and files back while nothing has been sent since (section 3.10) |
-| `/stats` | Usage and cost per model across sessions, from the persisted run-cost summaries: `/stats [--days N] [--project] [--json]`, `/stats help`; `/cost` covers the current session only. CLI parity via `cdmn stats` |
+| `/cost` | Tokens and cost of this session, also after a restart: by provider, sub-agents, the date of the prices and, for Ollama Cloud, the credit left. `/cost refresh` shows the prices in use, `/cost refresh on\|off` switches their daily download (`price_refresh`). Section 21.2 |
+| `/stats` | Usage and cost per model across sessions, from the stored costs of the turns: `/stats [--days N] [--project] [--json]`, `/stats help`; `/cost` covers the current session only. A line below the table says when costs are estimates. CLI parity via `cdmn stats` |
 | `/yolo` | Toggle YOLO mode (`on`/`off` set and persist the state, `status` reports it, a bare `/yolo` toggles; the toggle writes the user-global config, or the `--config` file when one was loaded) |
 | `/task` | Toggle the TASKS side panel (also Alt+I); `/task list`, `/task help` |
 | `/team create <name>` | Create a team |
@@ -9650,15 +9652,73 @@ files, and tool lists) are loaded lazily when a skill is invoked.
 
 ### 21.2 Per-Run Cost Summary (`RunCostSummary`)
 
-At the end of each `process_user_message` turn, the agent accumulates token
-usage records, applies the built-in (or configured) per-model price table, and
-publishes `Event::RunCostSummary` on the event bus. Consumers such as the GUI
-and the HTTP SSE stream use this event to surface per-run spend without having
-to accumulate per-request `TokenUsage` events themselves. The summary includes
-input tokens, output tokens, estimated USD cost, model identifier, and
-wall-clock duration. The goal checks of a loop are in its tokens and its cost, each at the
-price of the model that was asked; the model identifier is that of the turn. They publish no
-`TokenUsage`, which stands for the size of the context.
+Every request of a turn goes through a `TurnMeter` (`codemason-agent/src/cost/meter.rs`): the
+steps of the conversation, compactions, goal checks and security checks, each at the price of
+the model that answered. A failed or cancelled request counts too, since it can be billed; one that
+the provider refused does not. `Event::RequestCosted` is published when a request ends, and
+`Event::RunCostSummary` when the turn does: input and output tokens, the known cost in USD, the
+model of the turn, wall-clock duration, and the run id, state, number of requests and cached
+tokens (`CostDetail`). The HTTP SSE stream sends both events. A turn that fails or is aborted is
+stored but publishes no summary. The checks publish no `TokenUsage`, which stands for the size of
+the context.
+
+**Tokens.** Input is the whole prompt; cache reads and writes are parts of it. Output includes
+thinking tokens.
+
+**Price of a request.** `PriceBook` (`cost/price.rs`) takes the first source that has one:
+
+1. the charge that the provider reports (OpenRouter, xAI). OpenRouter's is not used for a request
+   on the user's own provider key, where it is only the fee;
+2. the user's `prices`, an entry with a `provider` before one without;
+3. the user's `provider.<id>.models.<model>.cost`. A project's config counts for neither;
+4. the provider's live model list (OpenRouter, Hugging Face), if it was fetched in this process.
+   Cache rates and tiers it lacks come from the catalog while both have the same base rates;
+5. the models.dev catalog, from the last download or else from the binary, with corrections for
+   Ollama Cloud (`assets/price-corrections.json`: DeepSeek peak prices from 12:00 to 18:00 UTC on
+   weekdays, and models that models.dev lacks or has wrong). A correction applies only while
+   models.dev shows the price it was written against.
+
+Model ids must match exactly, except that dated DeepSeek variants on Ollama Cloud follow their
+family. A price can have tiers by prompt size. Without a cache rate, cached tokens cost the input
+rate. `generic_openai` has only sources 2 and 3.
+
+**State.** A cost that is not known is never shown as $0:
+
+| `CostState` | Meaning | Shown as |
+| --- | --- | --- |
+| `actual` | The provider reported every charge | `$0.0123` |
+| `estimated` | Every request has a price, at least one from a price list | `~$0.0123` |
+| `partial` | Some requests have no price | `at least $0.0123` |
+| `unknown` | No price is known | `cost unknown` |
+| `free` | The price list says that the model is free | `free` |
+| `not_billed` | `ollama` or `openai_account`: no charge per token | tokens only |
+
+**Daily refresh.** `cost/refresh.rs` downloads <https://models.dev/api.json> in the background
+of the app and of `cdmn serve`, a day after the last success, and keeps the prices in
+`price-catalog.json` in the user's config directory. Nothing waits for it. Limits: 5 s to connect,
+60 s in total, 32 MB. After a failure the prices in use stay, one line goes to the log, and the
+next attempt comes an hour later, or a day later after three failures in a row. The request says
+nothing about the user, the project or the models. `price_refresh` (default `true`) and
+`/cost refresh on|off` switch it; off means that models.dev is not contacted.
+`scripts/update-price-snapshot.py` renews the prices in the binary.
+
+**Storage** (schema version 36). `run_cost_summaries` has one row per turn, and `run_cost_parts` one
+per provider, model and purpose of a turn, or of a manual `/compact`, which has no turn. The cost
+is fixed when the turn is stored. Older rows count as estimated, or as unknown if their cost
+was 0.
+
+**Where it is shown.** The banner and the log line that end a turn, `/cost`, and `/stats` read the
+same numbers. The banner adds the sub-agents that ended during the turn:
+`~$0.0462 + sub-agents ~$0.1130`. `/cost` covers the stored session and the running turn, and has
+the sub-agents on a line of their own. `cdmn session export-archive --include-cost` writes
+`cost.json`, without the costs of sub-agents.
+
+**Ollama Cloud account** (`cost/ollama_account.rs`). When the session itself used `ollama_cloud`,
+`/cost` prints its report and asks `https://ollama.com` in the background, 5 s at most, for the
+credit left and the total of the last 24 hours. The lines come as a message of their own; an
+answer is used again for one minute. The key is that of the turns. Nothing is asked with another
+base URL or without a key. On any failure one line says `Ollama account figures not available`.
+`price_refresh` does not govern this.
 
 ### 21.3 Dry-Run Readiness Report
 

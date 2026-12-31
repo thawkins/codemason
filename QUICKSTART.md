@@ -1415,6 +1415,7 @@ cdmn session resume <session-id>
 
 # Export a session to a portable archive (default: session_archive.tar.gz)
 cdmn session export-archive <session-id> -o session_archive.tar.gz
+cdmn session export-archive <session-id> --include-cost   # with what its turns cost (cost.json)
 
 # Import a session from an archive written by export-archive
 cdmn session import session_archive.tar.gz
@@ -2731,6 +2732,8 @@ Type `/` in the input to open an autocomplete menu:
 | `/undo` | Remove the last turn and restore the files it changed |
 | `/redo` | Put back the turn the last `/undo` removed |
 | `/editor` | Edit the prompt of this session in `$VISUAL` or `$EDITOR` (GUI; leader `e`) |
+| `/cost` | Tokens and cost of this session: `~` marks an estimate from list prices, `at least` a cost of which a part is not known. With Ollama Cloud also the credit left |
+| `/cost refresh [on\|off]` | Show which prices are in use, or switch their daily download from models.dev (config key `price_refresh`, on by default) |
 | `/stats [--days N] [--project] [--json]` | Usage and cost per model across sessions (CLI: `cdmn stats`) |
 | `/model` | Switch model |
 | `/thinking auto|off|low|medium|high` | Switch reasoning level for the active model |
