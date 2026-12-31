@@ -11,6 +11,7 @@
 use std::time::{Duration, Instant};
 
 use codemason_agent::cost::ollama_account::{self, OLLAMA_CLOUD_URL};
+use codemason_agent::session::processor::env_or_stored_key;
 use tokio::sync::oneshot;
 use tokio::sync::oneshot::error::TryRecvError;
 
@@ -61,7 +62,8 @@ impl App {
         }
         let base = self.ollama_account.base.clone()?;
         let session_id = self.session.session_id.clone()?;
-        let key = self.ollama_cloud_api_key()?;
+        // The key of the turns: another one could be of another account.
+        let key = env_or_stored_key(&self.storage, PROVIDER)?;
         if !self.uses_ollamas_own_server() {
             return None;
         }

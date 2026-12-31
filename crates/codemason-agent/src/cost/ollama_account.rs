@@ -5,6 +5,9 @@
 //! server only: no redirect is followed. Neither an error nor a log line has the
 //! key or quotes an answer.
 //!
+//! The shape of the answers is taken from the schema in Ollama's repository
+//! (`docs/openapi.yaml`). It was not checked against the live service.
+//!
 //! Dependencies: `reqwest`, `codemason_types::cost` (how an amount is written).
 
 use std::sync::Arc;
@@ -169,6 +172,9 @@ pub async fn fetch(
 }
 
 /// Reads the JSON at `url`.
+///
+/// Assumes that the answers follow the published schema, `BalanceResponse` and
+/// `UsageResponse`. One that does not is [`AccountError::Invalid`].
 async fn get<T: DeserializeOwned>(
     client: &Client,
     api_key: &str,

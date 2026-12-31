@@ -5,8 +5,8 @@
 // sanctioned test use (AGENTS-LANGUAGE.md, Core Code Rules).
 #![allow(unsafe_code)]
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::ffi::OsString;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, TimeDelta, Utc};
@@ -617,31 +617,76 @@ async fn test_cost_shows_the_prices_in_use() {
 const CREDIT: &str = "Ollama account: $72.50 of $100.00 included credit left, $25.00 purchased\n\
                       Ollama total, last 24 hours, all programs: $0.02\n";
 
+const STORED_KEY: &str = "not-a-real-key-stored";
+
+/// The variables that can have a key of Ollama Cloud, unset until this is
+/// dropped: no test uses, or shows, a key of the machine it runs on.
+struct Keys {
+    before: Vec<(&'static str, Option<OsString>)>,
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl Keys {
+    fn unset() -> Self {
+        let lock = crate::global_env_lock();
+        let names = ["OLLAMA_CLOUD_API_KEY", "OLLAMA_API_KEY"];
+        let before = names.map(|name| (name, std::env::var_os(name))).into();
+        for name in names {
+            // SAFETY: under the crate-wide env lock.
+            unsafe { std::env::remove_var(name) };
+        }
+        Self {
+            before,
+            _lock: lock,
+        }
+    }
+
+    fn set(&self, name: &str, key: &str) {
+        assert!(self.before.iter().any(|(known, _)| *known == name));
+        // SAFETY: `self` holds the crate-wide env lock.
+        unsafe { std::env::set_var(name, key) };
+    }
+}
+
+impl Drop for Keys {
+    fn drop(&mut self) {
+        for (name, value) in &self.before {
+            match value {
+                // SAFETY: `self` holds the crate-wide env lock.
+                Some(value) => unsafe { std::env::set_var(name, value) },
+                // SAFETY: as above.
+                None => unsafe { std::env::remove_var(name) },
+            }
+        }
+    }
+}
+
 /// A stand-in for Ollama on this machine, which answers once it is told to.
 struct Account {
     base: String,
-    /// How often the balance was asked for.
-    asked: Arc<AtomicUsize>,
+    /// The `Authorization` header of each request for the balance.
+    seen: Arc<Mutex<Vec<String>>>,
     answers: tokio::sync::watch::Sender<bool>,
     server: tokio::task::JoinHandle<()>,
 }
 
 impl Account {
     async fn start(answers: bool) -> Self {
-        use axum::{Json, Router, routing::get};
+        use axum::{Json, Router, http::HeaderMap, routing::get};
         use serde_json::json;
 
-        let asked = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::new(Mutex::new(Vec::new()));
         let (answers, told) = tokio::sync::watch::channel(answers);
-        let (count, told_too) = (Arc::clone(&asked), told.clone());
+        let (record, told_too) = (Arc::clone(&seen), told.clone());
         let wait = |mut told: tokio::sync::watch::Receiver<bool>| async move {
             told.wait_for(|answers| *answers).await.expect("a test");
         };
         let router = Router::new()
             .route(
                 "/api/balance",
-                get(move || {
-                    count.fetch_add(1, Ordering::SeqCst);
+                get(move |headers: HeaderMap| {
+                    let sent = headers["authorization"].to_str().expect("text");
+                    record.lock().expect("seen").push(sent.to_string());
                     let told = told.clone();
                     async move {
                         wait(told).await;
@@ -670,14 +715,14 @@ impl Account {
         });
         Self {
             base,
-            asked,
+            seen,
             answers,
             server,
         }
     }
 
     fn asked(&self) -> usize {
-        self.asked.load(Ordering::SeqCst)
+        self.seen.lock().expect("seen").len()
     }
 }
 
@@ -698,7 +743,7 @@ fn app_asking(account: &Account, storage: &Arc<Storage>, provider: &str) -> App 
 
 fn with_key(storage: &Storage) {
     storage
-        .set_provider_auth("ollama_cloud", "not-a-real-key-4711")
+        .set_provider_auth("ollama_cloud", STORED_KEY)
         .expect("key");
 }
 
@@ -721,6 +766,7 @@ fn transcript(app: &App) -> String {
 /// The report does not wait, and the answer goes to the session that asked.
 #[tokio::test]
 async fn test_account_comes_later_to_the_session_that_asked() {
+    let _keys = Keys::unset();
     let account = Account::start(false).await;
     let storage = new_storage();
     storage.create_session("s2", "/tmp/cost").expect("session");
@@ -748,6 +794,7 @@ async fn test_account_comes_later_to_the_session_that_asked() {
 /// Within a minute the answer is used again, at once.
 #[tokio::test]
 async fn test_account_is_asked_once_a_minute() {
+    let _keys = Keys::unset();
     let account = Account::start(true).await;
     let storage = new_storage();
     with_key(&storage);
@@ -777,6 +824,7 @@ async fn assert_not_asked(app: &mut App, account: &Account) {
 
 #[tokio::test]
 async fn test_account_is_not_asked_without_a_cloud_request() {
+    let _keys = Keys::unset();
     let account = Account::start(true).await;
     let storage = new_storage();
     with_key(&storage);
@@ -787,6 +835,7 @@ async fn test_account_is_not_asked_without_a_cloud_request() {
 /// Any test may use an app, so one by itself asks nobody.
 #[tokio::test]
 async fn test_account_is_not_asked_by_an_app_without_its_address() {
+    let _keys = Keys::unset();
     let account = Account::start(true).await;
     let storage = new_storage();
     with_key(&storage);
@@ -796,26 +845,61 @@ async fn test_account_is_not_asked_by_an_app_without_its_address() {
 }
 
 #[tokio::test]
-#[allow(clippy::await_holding_lock)] // the lock pins the variable
 async fn test_account_is_not_asked_without_a_key() {
-    let _lock = crate::global_env_lock();
-    let before = std::env::var_os("OLLAMA_API_KEY");
-    // SAFETY: under the crate-wide env lock.
-    unsafe { std::env::remove_var("OLLAMA_API_KEY") };
+    let _keys = Keys::unset();
     let account = Account::start(true).await;
     let mut app = app_asking(&account, &new_storage(), "ollama_cloud");
     assert_not_asked(&mut app, &account).await;
-    if let Some(before) = before {
-        // SAFETY: as above.
-        unsafe { std::env::set_var("OLLAMA_API_KEY", before) };
-    }
+}
+
+/// The key is the one that the turns use, in their order: otherwise the figures
+/// could be those of another account.
+#[tokio::test]
+async fn test_account_is_asked_with_the_key_of_the_turns() {
+    let keys = Keys::unset();
+    let account = Account::start(true).await;
+    let storage = new_storage();
+    let mut app = app_asking(&account, &storage, "ollama_cloud");
+
+    keys.set("OLLAMA_CLOUD_API_KEY", "not-a-real-key-cloud");
+    cost(&mut app).await;
+    settle(&mut app).await;
+    assert_eq!(last_message(&app), format!("From: /cost\n{CREDIT}"));
+
+    // With all of them set, the same one is sent.
+    keys.set("OLLAMA_API_KEY", "not-a-real-key-general");
+    with_key(&storage);
+    app.expire_ollama_account();
+    cost(&mut app).await;
+    settle(&mut app).await;
+
+    drop(keys);
+    let keys = Keys::unset();
+    keys.set("OLLAMA_API_KEY", "not-a-real-key-general");
+    app.expire_ollama_account();
+    cost(&mut app).await;
+    settle(&mut app).await;
+
+    drop(keys);
+    let _keys = Keys::unset();
+    app.expire_ollama_account();
+    cost(&mut app).await;
+    settle(&mut app).await;
+    assert_eq!(
+        *account.seen.lock().expect("seen"),
+        [
+            "Bearer not-a-real-key-cloud",
+            "Bearer not-a-real-key-cloud",
+            "Bearer not-a-real-key-general",
+            "Bearer not-a-real-key-stored",
+        ]
+    );
 }
 
 /// With another base URL the key is not one for Ollama's own server.
 #[tokio::test]
-#[allow(clippy::await_holding_lock)] // the lock pins the config
 async fn test_account_is_not_asked_with_another_base_url() {
-    let _lock = crate::global_env_lock();
+    let _keys = Keys::unset(); // its lock also pins the config
     let account = Account::start(true).await;
     let storage = new_storage();
     with_key(&storage);

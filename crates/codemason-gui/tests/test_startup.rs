@@ -18,6 +18,7 @@ use codemason_agent::StartupTimings;
 use codemason_agent::cost::RefreshSource;
 use codemason_app_core::app::StartupSession;
 use codemason_gui::{GuiOptions, main_thread_channel, run_gui};
+use codemason_types::cost::CostPart;
 
 /// Restores the environment variables and the cwd a test changed, even if
 /// it panics, then releases the env lock it holds (the lock field is
@@ -74,7 +75,13 @@ fn scratch_env(tag: &str) -> EnvRestore {
         r#"{ "code_index": { "enabled": false } }"#,
     )
     .expect("scratch project config");
-    let names = ["DISPLAY", "XDG_CONFIG_HOME", "HOME"];
+    let names = [
+        "DISPLAY",
+        "XDG_CONFIG_HOME",
+        "HOME",
+        "OLLAMA_CLOUD_API_KEY",
+        "OLLAMA_API_KEY",
+    ];
     let restore = EnvRestore {
         vars: names.iter().map(|n| (*n, std::env::var_os(n))).collect(),
         cwd: std::env::current_dir().ok(),
@@ -86,6 +93,9 @@ fn scratch_env(tag: &str) -> EnvRestore {
         std::env::set_var("DISPLAY", ":99");
         std::env::set_var("XDG_CONFIG_HOME", scratch.join("config"));
         std::env::set_var("HOME", scratch.join("home"));
+        // No test sends a key of the machine it runs on.
+        std::env::remove_var("OLLAMA_CLOUD_API_KEY");
+        std::env::remove_var("OLLAMA_API_KEY");
     }
     restore
 }
@@ -106,15 +116,17 @@ async fn launched_with<T: Send + 'static>(
     startup: impl FnOnce(&str) -> StartupSession,
     inspect: impl FnMut(&mut codemason_gui::GuiLaunch) -> Option<T> + Send + 'static,
 ) -> ((Option<String>, Option<T>), String) {
-    launched_from(startup, None, None, inspect).await
+    launched_from(startup, None, None, None, inspect).await
 }
 
 /// [`launched_with`] with the config jobs `scheduled` of a `--config` file, and
-/// the source of the list prices. Without one no price is downloaded.
+/// the source of the list prices. Without one no price is downloaded, and without
+/// an `ollama_account_url` `/cost` asks nobody about an account.
 async fn launched_from<T: Send + 'static>(
     startup: impl FnOnce(&str) -> StartupSession,
     scheduled: Option<codemason_config::ScheduledConfig>,
     price_source: Option<RefreshSource>,
+    ollama_account_url: Option<String>,
     mut inspect: impl FnMut(&mut codemason_gui::GuiLaunch) -> Option<T> + Send + 'static,
 ) -> ((Option<String>, Option<T>), String) {
     let seed = support::make_app();
@@ -160,7 +172,7 @@ async fn launched_from<T: Send + 'static>(
         config_paths: Vec::new(),
         scheduled,
         price_source,
-        ollama_account_url: None,
+        ollama_account_url,
         timings: StartupTimings::new(),
         launcher,
     }))
@@ -236,6 +248,7 @@ async fn test_run_gui_lists_the_jobs_of_an_explicit_config() {
         |_| StartupSession::New,
         Some(scheduled),
         None,
+        None,
         |launch| {
             let jobs = launch.app.scheduled_jobs().expect("jobs");
             let ids: Vec<String> = jobs.iter().map(|job| job.id().to_string()).collect();
@@ -266,6 +279,7 @@ async fn test_run_gui_refreshes_prices_from_the_given_source() {
         |_| StartupSession::New,
         None,
         Some(source),
+        None,
         |launch| Some(launch.app.price_refresh.is_some()),
     ))
     .await;
@@ -273,4 +287,40 @@ async fn test_run_gui_refreshes_prices_from_the_given_source() {
     let patience = std::time::Duration::from_secs(10);
     let connection = tokio::time::timeout(patience, listener.accept()).await;
     assert!(connection.is_ok(), "no download");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins DISPLAY/HOME for the whole launch
+async fn test_run_gui_asks_the_given_server_about_the_ollama_account() {
+    let _env = scratch_env("account");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
+    let listener = listener.expect("a port");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+
+    let ((_, asks), _) = Box::pin(launched_from(
+        |_| StartupSession::New,
+        None,
+        None,
+        Some(url),
+        |launch| {
+            let app = &mut launch.app;
+            let session = app.session.session_id.clone().expect("a session");
+            let used = CostPart {
+                provider_id: "ollama_cloud".to_string(),
+                requests: 1,
+                ..CostPart::default()
+            };
+            let stored = app.storage.create_cost_parts(&session, &[used]);
+            stored.expect("store the cost");
+            let key = app.storage.set_provider_auth("ollama_cloud", "not-a-key");
+            key.expect("store the key");
+            launch.runtime.block_on(app.execute_slash_command("/cost"));
+            Some(app.ollama_account_pending())
+        },
+    ))
+    .await;
+    assert_eq!(asks, Some(true));
+    let patience = std::time::Duration::from_secs(10);
+    let connection = tokio::time::timeout(patience, listener.accept()).await;
+    assert!(connection.is_ok(), "no request");
 }

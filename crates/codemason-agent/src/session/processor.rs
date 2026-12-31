@@ -7158,22 +7158,12 @@ impl SessionProcessor {
                 }
             }
         }
-        // Environment resolution goes through the single provider->env-key
-        // resolver (audit T-403) so the variable set, precedence, and
-        // blank/trim policy live in one place across the agent, router, and
-        // research paths.
-        if let Some(key) = crate::provider::env_key::provider_env_key(provider_id) {
-            return Ok(key);
-        }
-
-        // Check the database for a stored API key
+        let pid = provider_id.to_string();
+        if let Ok(Some(key)) = self
+            .storage_op(move |s| Ok(env_or_stored_key(s, &pid)))
+            .await
         {
-            let pid = provider_id.to_string();
-            if let Ok(Some(key)) = self.storage_op(move |s| s.get_provider_auth(&pid)).await
-                && !key.is_empty()
-            {
-                return Ok(key);
-            }
+            return Ok(key);
         }
 
         bail!(
@@ -7181,6 +7171,24 @@ impl SessionProcessor {
              or run `codemason auth {provider_id} <key>` to store one."
         )
     }
+}
+
+/// The API key that a turn uses for a provider without rules of its own: the one
+/// in the environment, else the stored one.
+///
+/// Whatever has to be about the same account as the turns, such as the account
+/// lines of `/cost`, takes its key from here too. Reads the database, so it
+/// blocks. Returns `None` when there is no key, or the stored one cannot be read.
+#[must_use]
+pub fn env_or_stored_key(storage: &crate::storage::Storage, provider_id: &str) -> Option<String> {
+    // Environment resolution goes through the single provider->env-key
+    // resolver (audit T-403) so the variable set, precedence, and
+    // blank/trim policy live in one place across the agent, router, and
+    // research paths.
+    crate::provider::env_key::provider_env_key(provider_id).or_else(|| {
+        let stored = storage.get_provider_auth(provider_id);
+        stored.ok()?.filter(|key| !key.is_empty()) // no-error-ok: the turn says it has no key
+    })
 }
 
 /// A warm LLM client in [`SessionProcessor::llm_client_cache`], with
