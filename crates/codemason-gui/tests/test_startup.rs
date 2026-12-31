@@ -160,6 +160,7 @@ async fn launched_from<T: Send + 'static>(
         config_paths: Vec::new(),
         scheduled,
         price_source,
+        ollama_account_url: None,
         timings: StartupTimings::new(),
         launcher,
     }))

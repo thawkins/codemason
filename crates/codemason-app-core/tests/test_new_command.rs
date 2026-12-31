@@ -82,7 +82,8 @@ where
     let prev = std::env::current_dir().expect("cwd");
     std::env::set_current_dir(temp.path()).expect("set cwd");
     let _guard = CwdGuard { prev };
-    f(temp.path()).await
+    // On the heap: a test that keeps an `App` in it is large.
+    Box::pin(f(temp.path())).await
 }
 
 #[test]

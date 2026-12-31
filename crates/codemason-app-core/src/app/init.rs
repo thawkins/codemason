@@ -436,6 +436,7 @@ impl App {
             job_engine_handle: None,
             sandbox_janitor: None,
             unstored_costs: Default::default(),
+            ollama_account: Default::default(),
             price_source: None,
             price_refresh: None,
             spec_manager: None,

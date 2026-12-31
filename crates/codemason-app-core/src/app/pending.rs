@@ -149,7 +149,8 @@ impl App {
             || self.research_list_scan_outstanding()
             || self.autofix_panel_reading()
             || self.workflows_pending()
-            || self.job_notices.is_reading();
+            || self.job_notices.is_reading()
+            || self.ollama_account_pending();
         let sessions = std::iter::once(&self.session)
             .chain(self.background.iter())
             .any(|view| session_outstanding(view) || self.queue_can_go_on(view));

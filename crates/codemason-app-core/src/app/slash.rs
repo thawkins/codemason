@@ -5054,7 +5054,11 @@ Be concise but comprehensive. This will be injected into future agent sessions a
     fn show_cost(&mut self) -> std::ops::ControlFlow<()> {
         match self.cost_report() {
             Ok(Some(report)) => {
-                self.append_assistant_text(&report.render());
+                let mut text = report.render();
+                if let Some(account) = self.ollama_account_lines(&report) {
+                    text.push_str(&account);
+                }
+                self.append_assistant_text(&text);
                 self.status = crate::status_text::COST_SUMMARY.to_string();
                 std::ops::ControlFlow::Continue(())
             }

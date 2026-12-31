@@ -3,16 +3,18 @@
 //! [`TurnMeter`] records every request of a turn, [`PriceBook`] prices each of
 //! them from the first source that has a price, and [`RunCostSummary`] adds up a
 //! turn. A cost without a price is unknown; it is never counted as $0.
-//! [`start`] keeps the list prices up to date in the background.
+//! [`start`] keeps the list prices up to date in the background, and
+//! [`ollama_account`] reads what is left on an Ollama Cloud account.
 //!
 //! Dependencies: `codemason_config` (the user's prices), `codemason_llm` (the
 //! client trait, live prices), `codemason_types::cost` (the shared types),
-//! `reqwest` (the refresh).
+//! `reqwest` (the refresh, the account).
 
 use codemason_types::cost::{CostDetail, CostState, RequestCost, combine_states};
 
 mod catalog;
 mod meter;
+pub mod ollama_account;
 mod price;
 mod refresh;
 

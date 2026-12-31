@@ -1,8 +1,13 @@
-//! `/cost`: the text of the report, which turns it counts, and the switch of the
-//! daily price refresh.
+//! `/cost`: the text of the report, which turns it counts, the switch of the
+//! daily price refresh, and the lines about the Ollama account.
+
+// Rust 2024 makes `std::env::set_var`/`remove_var` unsafe; this is the one
+// sanctioned test use (AGENTS-LANGUAGE.md, Core Code Rules).
+#![allow(unsafe_code)]
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, TimeDelta, Utc};
 use codemason_agent::cost::{Attempts, Catalog, RefreshSource, install_catalog};
@@ -605,4 +610,231 @@ async fn test_cost_shows_the_prices_in_use() {
         text.ends_with("2026-12-31. Daily refresh: on, last refresh failed\n"),
         "{text}"
     );
+}
+
+// -- The Ollama account ----------------------------------------------
+
+const CREDIT: &str = "Ollama account: $72.50 of $100.00 included credit left, $25.00 purchased\n\
+                      Ollama total, last 24 hours, all programs: $0.02\n";
+
+/// A stand-in for Ollama on this machine, which answers once it is told to.
+struct Account {
+    base: String,
+    /// How often the balance was asked for.
+    asked: Arc<AtomicUsize>,
+    answers: tokio::sync::watch::Sender<bool>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl Account {
+    async fn start(answers: bool) -> Self {
+        use axum::{Json, Router, routing::get};
+        use serde_json::json;
+
+        let asked = Arc::new(AtomicUsize::new(0));
+        let (answers, told) = tokio::sync::watch::channel(answers);
+        let (count, told_too) = (Arc::clone(&asked), told.clone());
+        let wait = |mut told: tokio::sync::watch::Receiver<bool>| async move {
+            told.wait_for(|answers| *answers).await.expect("a test");
+        };
+        let router = Router::new()
+            .route(
+                "/api/balance",
+                get(move || {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let told = told.clone();
+                    async move {
+                        wait(told).await;
+                        Json(json!({
+                            "included": {"balance_usd": 72.5, "allowance_usd": 100.0},
+                            "purchased": {"balance_usd": 25.0}
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/api/usage",
+                get(move || {
+                    let told = told_too.clone();
+                    async move {
+                        wait(told).await;
+                        Json(json!({"totals": {"request_count": 1, "usage_usd": 0.02}}))
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
+        let listener = listener.expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("address"));
+        let server = tokio::spawn(async move {
+            axum::serve(listener, router).await.expect("serve");
+        });
+        Self {
+            base,
+            asked,
+            answers,
+            server,
+        }
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Account {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+/// An app that asks `account`, in a session that used `provider`.
+fn app_asking(account: &Account, storage: &Arc<Storage>, provider: &str) -> App {
+    let used = part(provider, 0.1, CostState::Estimated);
+    storage.create_cost_parts(SESSION, &[used]).expect("store");
+    let mut app = app_on(storage);
+    app.ask_ollama_account_at(account.base.clone());
+    app
+}
+
+fn with_key(storage: &Storage) {
+    storage
+        .set_provider_auth("ollama_cloud", "not-a-real-key-4711")
+        .expect("key");
+}
+
+/// Runs the housekeeping until no answer is waited for.
+async fn settle(app: &mut App) {
+    let processor = Arc::clone(&app.session_processor);
+    let since = Instant::now();
+    while app.ollama_account_pending() {
+        assert!(since.elapsed() < Duration::from_secs(20), "no answer");
+        app.housekeeping(&processor).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn transcript(app: &App) -> String {
+    let texts = app.session.messages.iter().map(|m| m.text_content());
+    texts.collect::<Vec<_>>().join("\n")
+}
+
+/// The report does not wait, and the answer goes to the session that asked.
+#[tokio::test]
+async fn test_account_comes_later_to_the_session_that_asked() {
+    let account = Account::start(false).await;
+    let storage = new_storage();
+    storage.create_session("s2", "/tmp/cost").expect("session");
+    with_key(&storage);
+    let mut app = app_asking(&account, &storage, "ollama_cloud");
+
+    let text = cost(&mut app).await;
+    assert!(text.contains("Prices: "), "{text}");
+    assert!(!text.contains("Ollama account"), "{text}");
+    assert!(app.ollama_account_pending());
+    assert!(app.has_pending_work(), "the window stays awake for it");
+    // Nobody asks twice while an answer is on its way.
+    cost(&mut app).await;
+
+    app.switch_to_session("s2").expect("switch");
+    account.answers.send_replace(true);
+    settle(&mut app).await;
+    assert!(!transcript(&app).contains("Ollama account"));
+    app.switch_to_session(SESSION).expect("switch back");
+    assert_eq!(last_message(&app), format!("From: /cost\n{CREDIT}"));
+    assert_eq!(transcript(&app).matches("Ollama account").count(), 1);
+    assert_eq!(account.asked(), 1);
+}
+
+/// Within a minute the answer is used again, at once.
+#[tokio::test]
+async fn test_account_is_asked_once_a_minute() {
+    let account = Account::start(true).await;
+    let storage = new_storage();
+    with_key(&storage);
+    let mut app = app_asking(&account, &storage, "ollama_cloud");
+    cost(&mut app).await;
+    settle(&mut app).await;
+
+    let text = cost(&mut app).await;
+    assert!(text.ends_with(CREDIT), "{text}");
+    assert!(!app.ollama_account_pending());
+    assert_eq!(account.asked(), 1);
+
+    app.expire_ollama_account();
+    cost(&mut app).await;
+    settle(&mut app).await;
+    assert_eq!(account.asked(), 2);
+}
+
+/// `/cost` asks nobody, and says nothing of an account.
+async fn assert_not_asked(app: &mut App, account: &Account) {
+    let text = cost(app).await;
+    assert!(text.contains("Prices: "), "{text}");
+    assert!(!app.ollama_account_pending());
+    assert!(!transcript(app).contains("Ollama account"));
+    assert_eq!(account.asked(), 0);
+}
+
+#[tokio::test]
+async fn test_account_is_not_asked_without_a_cloud_request() {
+    let account = Account::start(true).await;
+    let storage = new_storage();
+    with_key(&storage);
+    let mut app = app_asking(&account, &storage, "ollama");
+    assert_not_asked(&mut app, &account).await;
+}
+
+/// Any test may use an app, so one by itself asks nobody.
+#[tokio::test]
+async fn test_account_is_not_asked_by_an_app_without_its_address() {
+    let account = Account::start(true).await;
+    let storage = new_storage();
+    with_key(&storage);
+    app_asking(&account, &storage, "ollama_cloud");
+    let mut app = app_on(&storage);
+    assert_not_asked(&mut app, &account).await;
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // the lock pins the variable
+async fn test_account_is_not_asked_without_a_key() {
+    let _lock = crate::global_env_lock();
+    let before = std::env::var_os("OLLAMA_API_KEY");
+    // SAFETY: under the crate-wide env lock.
+    unsafe { std::env::remove_var("OLLAMA_API_KEY") };
+    let account = Account::start(true).await;
+    let mut app = app_asking(&account, &new_storage(), "ollama_cloud");
+    assert_not_asked(&mut app, &account).await;
+    if let Some(before) = before {
+        // SAFETY: as above.
+        unsafe { std::env::set_var("OLLAMA_API_KEY", before) };
+    }
+}
+
+/// With another base URL the key is not one for Ollama's own server.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // the lock pins the config
+async fn test_account_is_not_asked_with_another_base_url() {
+    let _lock = crate::global_env_lock();
+    let account = Account::start(true).await;
+    let storage = new_storage();
+    with_key(&storage);
+    let mut app = app_asking(&account, &storage, "ollama_cloud");
+    let dir = crate::scratch_tempdir("cost-base-url-");
+    let config = |base: &str| {
+        let config = serde_json::json!({
+            "provider": {"ollama_cloud": {"api": {"base_url": base}}}
+        });
+        support::GlobalConfigGuard::install(dir.path(), &config.to_string())
+    };
+    {
+        let _config = config("https://proxy.example");
+        app.session_processor.invalidate_config_cache();
+        assert_not_asked(&mut app, &account).await;
+    }
+    let _config = config("https://ollama.com/");
+    app.session_processor.invalidate_config_cache();
+    cost(&mut app).await;
+    settle(&mut app).await;
+    assert_eq!(account.asked(), 1, "that is its own address");
 }

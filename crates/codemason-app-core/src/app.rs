@@ -108,6 +108,7 @@ pub use self::sessions::title_from_prompt;
 pub mod check_it;
 pub mod job_notice;
 pub mod merge_it;
+mod ollama_account;
 pub mod research_ask;
 pub mod research_collection;
 pub mod research_documents;

@@ -18,6 +18,7 @@ use clap::{Parser, Subcommand};
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
 use codemason_agent::backend::hosted::janitor::SandboxJanitor;
+use codemason_agent::cost::ollama_account::OLLAMA_CLOUD_URL;
 use codemason_agent::cost::{self, RefreshSource, catalog_file};
 use codemason_agent::scheduled::{ConfigSource, JobEngine, service_config};
 use codemason_agent::{
@@ -2265,6 +2266,7 @@ async fn launch_gui(
         config_paths,
         scheduled,
         price_source: Some(RefreshSource::default()),
+        ollama_account_url: Some(OLLAMA_CLOUD_URL.to_string()),
         timings,
         launcher,
     }))

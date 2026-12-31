@@ -439,6 +439,8 @@ mod test_no_percall_regex;
 #[path = "test_openai_account_credential_resolution.rs"]
 mod test_openai_account_credential_resolution;
 
+#[path = "test_ollama_account.rs"]
+mod test_ollama_account;
 #[path = "test_one_shot.rs"]
 mod test_one_shot;
 

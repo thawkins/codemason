@@ -193,7 +193,7 @@ async fn on_thread<T: Send + 'static>(
 }
 
 /// Looks up names with [`RefreshSource::lookup`], off the runtime's threads.
-struct Lookup(fn(&str) -> io::Result<Vec<SocketAddr>>);
+pub(super) struct Lookup(pub(super) fn(&str) -> io::Result<Vec<SocketAddr>>);
 
 impl Resolve for Lookup {
     fn resolve(&self, name: Name) -> Resolving {
