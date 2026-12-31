@@ -77,6 +77,8 @@ pub enum StepKind {
     Check,
     /// The same for every item of a list, at first by an agent.
     Foreach,
+    /// A team of agents from a blueprint, which is chosen afterwards.
+    Team,
     /// A question to a person.
     Approval,
 }
@@ -1085,6 +1087,13 @@ impl Document {
                 role: Some(role()),
                 prompt: Some(String::new()),
                 run: None,
+                timeout_secs: None,
+            },
+            // Empty until a blueprint and its context are chosen.
+            StepKind::Team => Step::Team {
+                blueprint: String::new(),
+                context: String::new(),
+                model: None,
                 timeout_secs: None,
             },
             StepKind::Approval => Step::Approval {

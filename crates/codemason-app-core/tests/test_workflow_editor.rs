@@ -1649,3 +1649,22 @@ async fn nothing_changes_while_a_question_is_open() {
     assert_eq!(f.document().text(), before);
     assert!(f.app.change_workflow(|d| d.add_step(StepKind::Command)));
 }
+
+/// A Team step is added empty, and the file becomes version 2 with it.
+#[tokio::test]
+async fn a_team_step_is_added_as_a_version_2_file() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    assert!(f.app.change_workflow(|d| d.add_step(StepKind::Team)));
+    let file: Value = serde_json::from_str(f.document().text()).expect("json");
+    assert_eq!(file["version"], 2);
+    let teams: Vec<&Value> = file["steps"]
+        .as_object()
+        .expect("steps")
+        .values()
+        .filter(|step| step["type"] == "team")
+        .collect();
+    assert_eq!(teams.len(), 1, "{file}");
+    assert_eq!(teams[0]["blueprint"], "");
+    assert_eq!(teams[0]["context"], "");
+}
