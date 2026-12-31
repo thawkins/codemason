@@ -183,6 +183,7 @@ async fn test_trigger_tick_checks_a_rule_of_a_job_by_the_rules_of_its_folder() {
         name: "flow".into(),
         source: "{}".into(),
         inputs_json: "{}".into(),
+        blueprints_json: None,
         working_dir: folder.display().to_string(),
         run_session_id: SESSION.into(),
         starter_session_id: None,

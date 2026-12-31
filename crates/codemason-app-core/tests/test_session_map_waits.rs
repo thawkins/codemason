@@ -274,6 +274,7 @@ fn waiting_run(app: &App, id: &str, starter: &str) {
         name: "flow".to_string(),
         source: "{}".to_string(),
         inputs_json: "{}".to_string(),
+        blueprints_json: None,
         working_dir: "/work/app".to_string(),
         run_session_id: format!("{id}-session"),
         starter_session_id: Some(starter.to_string()),

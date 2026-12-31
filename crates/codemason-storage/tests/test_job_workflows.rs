@@ -65,6 +65,7 @@ fn workflow_run(id: &str) -> NewWorkflowRun {
         name: "release".into(),
         source: "{}".into(),
         inputs_json: "{}".into(),
+        blueprints_json: None,
         working_dir: "/work".into(),
         run_session_id: format!("session-{id}"),
         starter_session_id: None,

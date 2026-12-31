@@ -185,6 +185,7 @@ impl World {
             name: "flow".to_string(),
             source: std::fs::read_to_string(file).expect("read"),
             inputs_json: "{}".to_string(),
+            blueprints_json: None,
             working_dir: run.directory.clone(),
             run_session_id: "gone".to_string(),
             starter_session_id: None,

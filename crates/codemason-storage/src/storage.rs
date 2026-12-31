@@ -195,7 +195,12 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// and `run_cost_summaries.unpriced_model`. A version-35 database takes the fast
 /// path and would never get them, and then no workflow could end and no cost be
 /// stored. `tests/test_workflow_parts.rs` holds a version-35 database to the repair.
-pub const SCHEMA_VERSION: u32 = 36;
+///
+/// Version 37 adds `workflow_runs.blueprints_json`, the team blueprints a run was
+/// started with. A version-36 database takes the fast path and would never get it,
+/// and then no run could be read. `tests/test_workflow_team_parts.rs` holds a
+/// version-36 database to the repair.
+pub const SCHEMA_VERSION: u32 = 37;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -853,7 +858,9 @@ pub use scheduled::{ClaimOutcome, Hold, RunOwner, ScheduledTimer, TimerClaim};
 mod scheduled_jobs;
 pub use scheduled_jobs::{AppJobClaim, DamagedAppJob};
 mod workflow_parts;
-pub use workflow_parts::{WorkflowPart, WorkflowPartRow, WorkflowPartStatus};
+pub use workflow_parts::{
+    AgentStart, PartState, WorkflowPart, WorkflowPartRow, WorkflowPartStatus,
+};
 mod workflow_runs;
 pub use workflow_runs::{
     CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, WaitingWorkflowRun, WorkflowRunHead,
@@ -1214,7 +1221,8 @@ const SCHEMA_DDL: &str = "
              agent_starts INTEGER NOT NULL DEFAULT 0,
              started_ms INTEGER NOT NULL,
              ended_ms INTEGER,
-             from_job INTEGER NOT NULL DEFAULT 0
+             from_job INTEGER NOT NULL DEFAULT 0,
+             blueprints_json TEXT
              );
 
              -- One row per attempt of a step. `finish_order` is the order
@@ -1237,7 +1245,8 @@ const SCHEMA_DDL: &str = "
              CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_steps_finish_order
              ON workflow_steps(run_id, finish_order);
 
-             -- One row per item of an attempt of a For each step. `item` is JSON.
+             -- One row per item of an attempt of a For each step, or per leader,
+             -- teammate and task of a Team step. `item` is JSON.
              CREATE TABLE IF NOT EXISTS workflow_step_parts (
              run_id TEXT NOT NULL,
              step TEXT NOT NULL,
@@ -1653,7 +1662,8 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
 }
 
 /// Adds the columns of jobs that run a workflow, and the index of their runs
-/// (version 35), and the model without a price of a stored cost (version 36).
+/// (version 35), the model without a price of a stored cost (version 36), and the
+/// blueprints of a run (version 37).
 fn add_workflow_columns(tx: &Connection) -> Result<()> {
     for (table, col, ty) in [
         ("scheduled_jobs", "workflow", "TEXT"),
@@ -1663,6 +1673,7 @@ fn add_workflow_columns(tx: &Connection) -> Result<()> {
         ("scheduled_runs", "announced", "TEXT NOT NULL DEFAULT '[]'"),
         ("workflow_runs", "from_job", "INTEGER NOT NULL DEFAULT 0"),
         ("run_cost_summaries", "unpriced_model", "TEXT"),
+        ("workflow_runs", "blueprints_json", "TEXT"),
     ] {
         let has_col: bool = tx
             .prepare_cached(&format!(

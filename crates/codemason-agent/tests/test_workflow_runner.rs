@@ -75,6 +75,7 @@ fn stored_run(id: &str, working_dir: &str) -> NewWorkflowRun {
         name: "flow".into(),
         source: "{}".into(),
         inputs_json: "{}".into(),
+        blueprints_json: None,
         working_dir: working_dir.into(),
         run_session_id: "run-session".into(),
         starter_session_id: None,

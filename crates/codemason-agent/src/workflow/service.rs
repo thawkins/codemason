@@ -504,6 +504,7 @@ impl WorkflowService {
                     name,
                     source,
                     inputs_json,
+                    blueprints_json: None,
                     working_dir: folder,
                     run_session_id: session.id,
                     starter_session_id: starter,
