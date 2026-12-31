@@ -134,6 +134,43 @@ async fn at_the_limit_nothing_new_starts() {
     assert_eq!(report.cost.unpriced, Vec::<String>::new());
 }
 
+/// An agent that asks the model once and then does not end well: `provider` says how.
+async fn cost_after(mut provider: ScriptedProvider, last: ScriptedReply) {
+    let think = ScriptedReply::ToolCallNamed {
+        name: "think",
+        args: r#"{"thought":"go on"}"#.to_string(),
+    };
+    provider.replies = Arc::new(std::sync::Mutex::new(vec![think, last]));
+    let storage = Arc::new(Storage::open_in_memory().unwrap());
+    let w = with_agents(open_with_config(folder(), provider, storage, priced()), 4);
+    let mut workflow = three_items(Some(10.0));
+    workflow["steps"]["each"]["timeout_secs"] = json!(2);
+    let handle = w.start(&workflow).await;
+    let run = handle.run_id.clone();
+    assert_eq!(handle.wait().await, cost_limit());
+    let parts = w.storage.workflow_parts(&run).unwrap();
+    let states: Vec<_> = parts.iter().map(|part| part.status).collect();
+    use WorkflowPartStatus::{Cancelled, Finished};
+    assert_eq!(states, [Finished, Cancelled, Cancelled]);
+    assert_eq!(parts[0].exit.as_deref(), Some("failed"));
+    let report = w.service.status(Some(&run)).await.unwrap();
+    assert_eq!(report.cost.usd, 15.0, "the first answer, once");
+}
+
+#[tokio::test]
+async fn an_agent_that_runs_out_of_time_still_costs() {
+    let one_answer = ScriptedProvider {
+        gate: Some(Arc::new(tokio::sync::Semaphore::new(1))),
+        ..Default::default()
+    };
+    cost_after(one_answer, ScriptedReply::TextOnly("never")).await;
+}
+
+#[tokio::test]
+async fn an_agent_that_ends_with_an_error_still_costs() {
+    cost_after(ScriptedProvider::default(), ScriptedReply::Refused).await;
+}
+
 /// What reaches the limit last has done the work, so the run did not fail.
 #[tokio::test]
 async fn a_run_that_ends_at_the_limit_is_completed() {

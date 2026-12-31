@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
 use codemason_storage::{WorkflowRunRow, WorkflowStepRow};
+use codemason_types::sanitize::REDACTION_PLACEHOLDER;
 use codemason_workflow::items::ListSource;
 use codemason_workflow::{
     Exit, ItemText, OutputView, Reference, RunState, Step, Workflow, references, render,
@@ -147,6 +148,13 @@ impl Progress {
                     )
                     | None => ListSource::Text,
                 };
+                // A path with a hidden part names another file, or none.
+                if source == ListSource::Command && text.contains(REDACTION_PLACEHOLDER) {
+                    return Err(anyhow!(
+                        "the list has a part that was hidden because it looks like a secret \
+                         ({REDACTION_PLACEHOLDER}); leave that item out or rename it"
+                    ));
+                }
                 Ok((text, source))
             }
             Reference::Item => Err(anyhow!("the list cannot be an item")),

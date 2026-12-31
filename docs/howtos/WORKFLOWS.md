@@ -1025,6 +1025,7 @@ so, and the settings of the step explain it:
 | `templates ({{) are not allowed in run` | Give the text to an agent instead. Commands take no placeholders. An item of a list is in `CODEMASON_ITEM` |
 | `needs a newer file format` | Set `"version": 2` |
 | `the list is not a JSON array` | Make the step or input give only a list such as `["a", "b"]` |
+| `the list has a part that was hidden` | codemason hides what looks like a secret in the output of a command, and a file name can look like one. Leave that item out of the list or rename the file |
 | `missing required input: goal` | Add `goal=...` after the name of the workflow |
 | `Permission denied for one or more sub-commands` | You are in a shell: add `--yes` or a [rule](#permissions-and-safety) |
 | `the agent did not reply with a verdict` | The check is `uncertain`. Ask one clear question in its prompt, or use a stronger model |

@@ -20,7 +20,7 @@ use crate::metrics::text_size;
 use crate::palette::{Palette, rgb};
 
 /// Shown until the output of the selected item is read.
-pub const READING_OUTPUT: &str = "Reading the output...";
+const READING_OUTPUT: &str = "Reading the output...";
 
 /// The most rows of the list before it scrolls.
 const LIST_ROWS: usize = 8;

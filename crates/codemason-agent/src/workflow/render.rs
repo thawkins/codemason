@@ -57,6 +57,15 @@ pub fn visible(text: &str) -> String {
     out
 }
 
+/// [`visible`] on one line: a line break in untrusted text could pass for the start of a
+/// line of the app.
+#[must_use]
+pub fn visible_line(text: &str) -> String {
+    visible(text)
+        .replace('\n', "\\u{a}")
+        .replace('\t', "\\u{9}")
+}
+
 /// Untrusted `text` as a code span on one line, cut to a readable length.
 #[must_use]
 pub fn code(text: &str) -> String {

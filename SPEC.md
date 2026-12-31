@@ -9698,7 +9698,8 @@ A `foreach` step runs one agent or one command for every item of a list.
 - **The list** is a JSON array of texts, numbers, booleans or objects. From an agent it is the
   whole reply or one code fence; from a command, its standard output. A list that is cut off, is
   not an array, holds `null` or an array, or is longer than `max_items` fails the step before
-  anything runs.
+  anything runs. So does a list from a command with `[REDACTED]` in it: `Bash` hides what looks
+  like a secret, some file names do, and the item would be another file.
 - **An item is data.** In a prompt it is wrapped in a tag that says so and cut at 32 KB with a
   note. A command gets it only in its environment: `CODEMASON_ITEM` (a text as it is, anything else
   as JSON) and `CODEMASON_ITEM_NUMBER`, from 1. They are not arguments of the tool, so no model
@@ -9716,7 +9717,8 @@ A `foreach` step runs one agent or one command for every item of a list.
 
 **`limits.cost_usd`** is more than 0. The cost of a run is that of all sessions below its own. When
 it reaches the limit nothing new starts, what is running may finish, and the run fails with `cost
-limit reached`. Cost is known only after a turn, so a run can end above the limit. A model without
+limit reached`. Cost is known only after a turn, also one that timed out or ended with an error,
+so a run can end above the limit. A model without
 a known price is not counted as free: the run says `at least $1.20; no price for <model>`, and the
 question before the start names such models if there is a limit. Models of Ollama count as free.
 

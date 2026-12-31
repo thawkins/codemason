@@ -307,7 +307,7 @@ impl CommandItem {
         format!(
             "Item {}: {}\n\"Always\" covers this command for every item.",
             self.number,
-            super::render::visible(&text)
+            super::render::visible_line(&text)
         )
     }
 }

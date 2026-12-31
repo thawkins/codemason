@@ -55,6 +55,8 @@ pub enum ScriptedReply {
     SilentEof,
     /// The client panics instead of answering.
     Panic,
+    /// The provider refuses the request for good.
+    Refused,
 }
 
 /// The mock provider. Build it with a struct literal and
@@ -160,6 +162,7 @@ impl LlmClient for ScriptedClient {
         }
         let mut events: Vec<StreamEvent> = match reply {
             ScriptedReply::Panic => panic!("scripted panic"),
+            ScriptedReply::Refused => anyhow::bail!("API error (400): bad request"),
             ScriptedReply::TextOnly(text) => vec![
                 StreamEvent::TextDelta {
                     text: text.to_string(),

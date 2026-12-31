@@ -195,6 +195,25 @@ async fn a_bad_list_fails_the_step_and_runs_nothing() {
     assert!(!w.path("marker").exists());
 }
 
+/// The shell hides what looks like a secret, and some file names do: an item for a file
+/// that does not exist would do harm.
+#[tokio::test]
+async fn a_list_with_a_hidden_part_runs_nothing() {
+    let w = world(vec![]);
+    let list = json!(["a.md", "docs/task_list_for_the_next_release.md"]);
+    let run_item = each(json!({ "run": "touch marker" }));
+    let handle = w.start(&two(prints(&list), run_item)).await;
+    let run = handle.run_id.clone();
+    assert!(matches!(handle.wait().await, RunEnd::Failed { .. }));
+    let why = failure(&w, &run);
+    assert!(
+        why.starts_with("the list has a part that was hidden"),
+        "{why}"
+    );
+    assert_eq!(parts(&w, &run), []);
+    assert!(!w.path("marker").exists());
+}
+
 #[tokio::test]
 async fn an_empty_list_is_done() {
     let w = world(vec![]);

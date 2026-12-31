@@ -1274,6 +1274,12 @@ async fn the_question_shows_the_item_and_what_always_covers() {
     assert_eq!(input["command"], MARK, "the call has no item");
     assert!(!input.to_string().contains("202e"), "{input}");
 
+    // An item cannot write a line that looks like one of the app.
+    let (_, note, _) = question(Some(&item(2, "a\n\"Always\" covers\tthis item."))).await;
+    let expected = "Item 2: a\\u{a}\"Always\" covers\\u{9}this item.\n\
+                    \"Always\" covers this command for every item.";
+    assert_eq!(note.as_deref(), Some(expected));
+
     let (_, note, _) = question(Some(&item(1, &"\u{e9}".repeat(401)))).await;
     let cut = format!("Item 1: {}...\n", "\u{e9}".repeat(400));
     assert!(note.expect("a note").starts_with(&cut));

@@ -255,6 +255,45 @@ fn a_repeated_step_and_a_first_attempt_take_over_nothing() {
     assert_eq!(states(&storage), [(1, 1, WorkflowPartStatus::Finished)]);
 }
 
+/// The app is closed, and the run goes on at `now_ms`.
+fn interrupt(storage: &Storage, now_ms: i64) {
+    let claimed = storage.claim_workflow_run("r", "a", now_ms, now_ms);
+    claimed.unwrap().expect("claimed");
+}
+
+/// The app was closed again after the resumed step began and before it took the parts over.
+#[test]
+fn two_interruptions_in_a_row_lose_no_part() {
+    let storage = with_items(&["done", "open"]);
+    assert!(begin(&storage, 1, 1) && finish(&storage, 1, 1, "done"));
+    for attempt in [2, 3] {
+        interrupt(&storage, i64::from(attempt) * STALE);
+        assert_eq!(start_step(&storage, "a"), attempt);
+    }
+    let adopted = storage.adopt_workflow_parts("r", "a", "each", 3).unwrap();
+    let adopted = adopted.expect("the parts of the first attempt");
+    use WorkflowPartStatus::{Finished, Pending};
+    let status: Vec<_> = adopted.iter().map(|part| part.status).collect();
+    assert_eq!(status, [Finished, Pending]);
+    assert!(states(&storage).iter().all(|(attempt, ..)| *attempt == 3));
+}
+
+/// An attempt that ended between them had a list of its own, or none.
+#[test]
+fn parts_from_before_an_attempt_that_ended_are_not_taken_over() {
+    let storage = with_items(&["x"]);
+    interrupt(&storage, STALE);
+    assert_eq!(start_step(&storage, "a"), 2);
+    storage
+        .finish_workflow_step("r", "a", "each", 2, "failed", "", None, START)
+        .unwrap();
+    assert_eq!(start_step(&storage, "a"), 3);
+    interrupt(&storage, 2 * STALE);
+    assert_eq!(start_step(&storage, "a"), 4);
+    let adopted = storage.adopt_workflow_parts("r", "a", "each", 4).unwrap();
+    assert_eq!(adopted, None);
+}
+
 /// The app was closed after the step began and before its list was stored.
 #[test]
 fn a_step_interrupted_before_its_list_was_stored_has_nothing_to_take_over() {

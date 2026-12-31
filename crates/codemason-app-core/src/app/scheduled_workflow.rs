@@ -451,7 +451,7 @@ fn unreadable_choice(line: &str) -> WorkflowChoice {
     let path = Path::new(line.split_once(": ").map_or(line, |(path, _)| path));
     let name = path.file_stem().unwrap_or(path.as_os_str());
     WorkflowChoice {
-        name: one_line(&name.to_string_lossy()),
+        name: render::visible_line(&name.to_string_lossy()),
         of_user: global_workflows_dir().is_some_and(|dir| path.starts_with(dir)),
         problem: Some(render::visible(line)),
         inputs: Vec::new(),
@@ -501,7 +501,7 @@ fn runs_of(workflow: &Workflow) -> Vec<String> {
             }
             Step::Approval { .. } => "asks you".to_string(),
         };
-        Some(one_line(&format!("{id}: {what}")))
+        Some(render::visible_line(&format!("{id}: {what}")))
     });
     // The models of a job are known only when it runs, so none is named here.
     let limit = workflow.limits.cost_usd.map(|limit| {
@@ -511,13 +511,6 @@ fn runs_of(workflow: &Workflow) -> Vec<String> {
         )
     });
     steps.chain(limit).collect()
-}
-
-/// Untrusted `text` with hidden characters written out, on one line: a line break
-/// in a command could pass for the next step.
-fn one_line(text: &str) -> String {
-    let text = render::visible(text);
-    text.replace('\n', "\\u{a}").replace('\t', "\\u{9}")
 }
 
 /// Why a workflow cannot be used, as plain text.

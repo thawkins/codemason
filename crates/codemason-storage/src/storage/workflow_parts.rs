@@ -141,8 +141,10 @@ impl Storage {
         Ok(true)
     }
 
-    /// Takes over the parts of the attempt before `attempt` when that one was
-    /// interrupted. Finished parts keep their result; the others can start again.
+    /// Takes over the parts of the last attempt before `attempt` that has any, when
+    /// that one and all since were interrupted: the app can be closed again before a
+    /// resumed step has taken them over. Finished parts keep their result; the others
+    /// can start again.
     ///
     /// Returns the parts without their outputs, or `None`, changing nothing, when
     /// there are none to take over or `owner` does not own the run.
@@ -159,14 +161,23 @@ impl Storage {
     ) -> Result<Option<Vec<WorkflowPartRow>>> {
         let mut conn = lock_conn!(self)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let from: Option<u32> = tx.query_row(
+            "SELECT MAX(attempt) FROM workflow_step_parts \
+             WHERE run_id = ?1 AND step = ?2 AND attempt < ?3",
+            params![run_id, step, attempt],
+            |row| row.get(0),
+        )?;
+        let Some(from) = from else {
+            return Ok(None);
+        };
         let moved = tx.execute(
             &format!(
                 "UPDATE workflow_step_parts SET attempt = ?4 \
-                 WHERE run_id = ?1 AND step = ?3 AND attempt = ?4 - 1 AND {OWNED} \
-                 AND EXISTS (SELECT 1 FROM workflow_steps WHERE run_id = ?1 AND step = ?3 \
-                             AND attempt = ?4 - 1 AND status = 'interrupted')"
+                 WHERE run_id = ?1 AND step = ?3 AND attempt = ?5 AND {OWNED} \
+                 AND NOT EXISTS (SELECT 1 FROM workflow_steps WHERE run_id = ?1 AND step = ?3 \
+                                 AND attempt >= ?5 AND attempt < ?4 AND status <> 'interrupted')"
             ),
-            params![run_id, owner, step, attempt],
+            params![run_id, owner, step, attempt, from],
         )?;
         if moved == 0 {
             return Ok(None);
