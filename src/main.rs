@@ -18,6 +18,7 @@ use clap::{Parser, Subcommand};
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
 use codemason_agent::backend::hosted::janitor::SandboxJanitor;
+use codemason_agent::cost::{self, RefreshSource, catalog_file};
 use codemason_agent::scheduled::{ConfigSource, JobEngine, service_config};
 use codemason_agent::{
     Config, ModelInfo, StartupTimings, agent,
@@ -2583,7 +2584,12 @@ async fn serve(
     let _job_engine_handle = job_engine.start();
     let _sandbox_janitor =
         SandboxJanitor::start(move || processor.load_config_in_force(), sandbox_sessions);
-    codemason_server::routes::serve_on(listener, state).await
+    let price_refresh = catalog_file().map(|file| cost::start(RefreshSource::default(), file));
+    let served = codemason_server::routes::serve_on(listener, state).await;
+    if let Some(refresh) = price_refresh {
+        refresh.abort();
+    }
+    served
 }
 
 /// Run a `codemason project` subcommand.

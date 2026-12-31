@@ -435,6 +435,8 @@ impl App {
             job_engine,
             job_engine_handle: None,
             sandbox_janitor: None,
+            price_source: None,
+            price_refresh: None,
             spec_manager: None,
             startup_timings: Some(sub),
             config_paths: app_config.config_paths.clone(),

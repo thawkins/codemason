@@ -195,6 +195,51 @@ async fn the_sandbox_cleanup_runs_until_the_app_quits() {
     assert!(app.sandbox_janitor.is_none());
 }
 
+/// The price source accepts the connection and never answers. Neither the start
+/// nor the exit waits for it.
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn the_price_refresh_runs_until_the_app_quits() {
+    let _env = scratch_env("prices");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
+    let listener = listener.expect("a port");
+    let mut app = offline_app();
+    app.refresh_prices_from(codemason_agent::cost::RefreshSource {
+        url: format!("http://{}/", listener.local_addr().expect("address")),
+        ..Default::default()
+    });
+    assert!(app.price_refresh.is_none(), "not before the services");
+    app.start_background_services();
+
+    let patience = Duration::from_secs(10);
+    let accepted = tokio::time::timeout(patience, listener.accept()).await;
+    let (mut connection, _) = accepted.expect("no download").expect("a connection");
+    let refresh = app.price_refresh.as_ref().expect("the refresh runs");
+    assert!(!refresh.is_finished());
+
+    let processor = Arc::clone(&app.session_processor);
+    let since = std::time::Instant::now();
+    app.stop_services_on_quit_within(&processor, Duration::from_secs(5))
+        .await;
+    assert!(since.elapsed() < Duration::from_secs(2));
+    assert!(app.price_refresh.is_none());
+    // The connection ends with the download.
+    let mut request = Vec::new();
+    let read = tokio::io::AsyncReadExt::read_to_end(&mut connection, &mut request);
+    let ended = tokio::time::timeout(patience, read).await;
+    assert!(ended.is_ok(), "the download goes on");
+}
+
+/// Any test may start the services, so an app by itself has no price source.
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn an_app_without_a_price_source_downloads_no_prices() {
+    let _env = scratch_env("no-prices");
+    let mut app = offline_app();
+    app.start_background_services();
+    assert!(app.price_refresh.is_none());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
 async fn quitting_empties_the_code_index_log() {

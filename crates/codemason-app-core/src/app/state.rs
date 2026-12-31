@@ -4568,6 +4568,10 @@ pub struct App {
     pub job_engine_handle: Option<codemason_agent::scheduled::EngineHandle>,
     /// Cleans up hosted sandboxes from launch on; ended on quit.
     pub sandbox_janitor: Option<codemason_agent::backend::hosted::janitor::SandboxJanitor>,
+    /// Where the list prices are downloaded from; `None`: they are not.
+    pub(super) price_source: Option<codemason_agent::cost::RefreshSource>,
+    /// Downloads the list prices once a day from launch on; aborted on quit.
+    pub price_refresh: Option<tokio::task::JoinHandle<()>>,
     /// Active MCP discovery dialog, if any.
     pub mcp_discover: Option<McpDiscoverState>,
     /// Active `/plugins list` dialog, if any (spec `plugins` FR-009).

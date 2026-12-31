@@ -2,7 +2,7 @@
 """Regenerate the model prices that ship in the binary, from models.dev.
 
 Usage:
-    scripts/update-price-snapshot.py [MODELS_DEV_JSON] [--fetched-at YYYY-MM-DD]
+    scripts/update-price-snapshot.py [MODELS_DEV_JSON] [--fetched-at YYYY-MM-DD] [--out FILE]
 
 Reads a downloaded copy of https://models.dev/api.json, or downloads it when no
 file is given, and writes crates/codemason-agent/assets/price-snapshot.json. That
@@ -65,14 +65,22 @@ def list_price(cost: object) -> dict | None:
     price = rates(cost)
     if price is None:
         return None
+    # A tier that cannot be read makes the whole price unusable, as in `parse_cost`
+    # of catalog.rs: the model would cost too little above the limit.
     tiers = []
-    for entry in cost.get("tiers") or []:
-        if entry["tier"]["type"] != "context":
-            continue
-        tier = rates(entry)
-        if tier is None:
+    entries = cost.get("tiers", [])
+    if not isinstance(entries, list):
+        return None
+    for entry in entries:
+        limit = entry.get("tier") if isinstance(entry, dict) else None
+        if not isinstance(limit, dict) or not isinstance(limit.get("type"), str):
             return None
-        tiers.append({"above_input_tokens": entry["tier"]["size"], **tier})
+        if limit["type"] != "context":
+            continue
+        tier, size = rates(entry), limit.get("size")
+        if tier is None or type(size) is not int or size < 0:
+            return None
+        tiers.append({"above_input_tokens": size, **tier})
     if tiers:
         price["tiers"] = tiers
     return price
@@ -99,6 +107,7 @@ def main() -> None:
         default=datetime.datetime.now(datetime.timezone.utc).date(),
         help="the day the file was downloaded (default: today, UTC)",
     )
+    parser.add_argument("--out", type=Path, default=OUT, help="the file to write")
     args = parser.parse_args()
 
     source = json.loads(read_source(args.file))
@@ -117,13 +126,13 @@ def main() -> None:
         count += len(lines)
         providers.append(f"    {json.dumps(provider)}: {{\n" + ",\n".join(lines) + "\n    }")
 
-    OUT.write_text(
+    args.out.write_text(
         '{\n  "format": 1,\n'
         f'  "fetched_at": "{args.fetched_at}T00:00:00Z",\n'
         '  "prices": {\n' + ",\n".join(providers) + "\n  }\n}\n",
         encoding="utf-8",
     )
-    print(f"{OUT}: {count} prices, {OUT.stat().st_size} bytes")
+    print(f"{args.out}: {count} prices, {args.out.stat().st_size} bytes")
 
 
 if __name__ == "__main__":

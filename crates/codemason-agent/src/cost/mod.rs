@@ -3,19 +3,28 @@
 //! [`TurnMeter`] records every request of a turn, [`PriceBook`] prices each of
 //! them from the first source that has a price, and [`RunCostSummary`] adds up a
 //! turn. A cost without a price is unknown; it is never counted as $0.
+//! [`start`] keeps the list prices up to date in the background.
 //!
 //! Dependencies: `codemason_config` (the user's prices), `codemason_llm` (the
-//! client trait, live prices), `codemason_types::cost` (the shared types).
+//! client trait, live prices), `codemason_types::cost` (the shared types),
+//! `reqwest` (the refresh).
 
 use codemason_types::cost::{CostDetail, CostState, RequestCost, combine_states};
 
 mod catalog;
 mod meter;
 mod price;
+mod refresh;
 
-pub use catalog::{Catalog, CatalogError, current_catalog, install_catalog};
+pub use catalog::{
+    Catalog, CatalogError, catalog_file, current_catalog, forget_catalog, install_catalog,
+};
 pub use meter::TurnMeter;
 pub use price::{PriceBook, RequestUsage};
+pub use refresh::{
+    RefreshError, RefreshOutcome, RefreshSource, last_refresh_failed, next_delay, refresh_once,
+    start,
+};
 
 /// What a completed agent run used and cost: the numbers of
 /// `Event::RunCostSummary`.

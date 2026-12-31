@@ -250,6 +250,7 @@ pub async fn run_gui(opts: GuiOptions) -> anyhow::Result<()> {
     if let Some(scheduled) = scheduled {
         app.use_scheduled_config(scheduled);
     }
+    app.refresh_prices_from(codemason_agent::cost::RefreshSource::default());
     // Before startup, which can start the first turn.
     app.offer_workflow_drafting();
     // Runs here, on the runtime thread and inside its context, before the

@@ -298,6 +298,10 @@ pub struct Config {
     /// Prices are in USD per 1,000,000 tokens.
     #[serde(default)]
     pub prices: Vec<PriceEntry>,
+    /// Whether the list prices are downloaded from models.dev once a day
+    /// (default: `true`). A project's config cannot change it.
+    #[serde(default = "default_true")]
+    pub price_refresh: bool,
     /// Spec-Driven Development (SDD) capability toggles (FR-019).
     ///
     /// All flags default to `false` (opt-in). New SDD artifacts and gates are
@@ -496,6 +500,7 @@ impl Default for Config {
             edit_log: false,
             activity_log: true,
             prices: Vec::new(),
+            price_refresh: true,
             sdd: SddConfig::default(),
             trigger: crate::trigger::TriggerConfig::default(),
             piegap: PieGapConfig::default(),
@@ -3620,7 +3625,7 @@ impl Config {
     /// - search API keys: a project key routes the user's queries into the
     ///   project's vendor account.
     /// - budgets and safety switches: `loop` (steps, cost, retries,
-    ///   checkpoints), `prices`, `input_queue_capacity`, the background-agent
+    ///   checkpoints), `prices`, `price_refresh`, `input_queue_capacity`, the background-agent
     ///   limits, `activity_log` and `edit_log`.
     /// - `storage`: retention deletes messages across every session.
     /// - `memory`: `cross_project` exposes other projects' memories.
@@ -3682,6 +3687,11 @@ impl Config {
         if !self.prices.is_empty() {
             self.prices.clear();
             rejected.push("prices");
+        }
+        // Only `false` overrides the base, as with `activity_log` below.
+        if !self.price_refresh {
+            self.price_refresh = true;
+            rejected.push("price_refresh");
         }
         if self.input_queue_capacity.take().is_some() {
             rejected.push("input_queue_capacity");
@@ -3773,6 +3783,7 @@ impl Config {
             edit_log,
             activity_log,
             prices,
+            price_refresh,
             sdd,
             trigger,
             piegap,
@@ -3895,6 +3906,11 @@ impl Config {
         // makes `/alog off` stick); an omitted key leaves the lower layer alone.
         if !activity_log {
             base.activity_log = false;
+        }
+
+        // The same holds for `price_refresh`, which also defaults to `true`.
+        if !price_refresh {
+            base.price_refresh = false;
         }
 
         // SDD flags: OR semantics - a flag enabled in either base or overlay

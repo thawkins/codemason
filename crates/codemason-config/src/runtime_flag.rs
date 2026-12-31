@@ -142,6 +142,7 @@ impl RuntimeFlag {
             "activity_log" => config.activity_log,
             "edit_log" => config.edit_log,
             "gcf" => config.gcf.enabled,
+            "price_refresh" => config.price_refresh,
             "yolo" => config.yolo,
             other => {
                 debug_assert!(false, "unhandled runtime flag name: {other}");
@@ -156,6 +157,7 @@ impl RuntimeFlag {
             "activity_log" => &["activity_log"],
             "edit_log" => &["edit_log"],
             "gcf" => &["gcf", "enabled"],
+            "price_refresh" => &["price_refresh"],
             "yolo" => &["yolo"],
             other => {
                 debug_assert!(false, "unhandled runtime flag name: {other}");
@@ -173,6 +175,7 @@ impl RuntimeFlag {
         match self.name {
             "activity_log" => Some("activity_log"),
             "edit_log" => Some("edit_log"),
+            "price_refresh" => Some("price_refresh"),
             "yolo" => Some("yolo"),
             // `gcf` is nested under `gcf.enabled`, which a single top-level key
             // cannot address; `/gcf on|off` therefore edits that key in the

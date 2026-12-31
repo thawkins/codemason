@@ -301,6 +301,10 @@ impl App {
             engine.stop();
         }
         drop(self.sandbox_janitor.take());
+        // A download that is going on is not waited for.
+        if let Some(refresh) = self.price_refresh.take() {
+            refresh.abort();
+        }
         // Dropping a job aborts it (`Drop for SwarmAutoComplete`); doing it
         // here rather than when the App drops also covers a platform whose
         // process ends without dropping the App (macOS `terminate:`).

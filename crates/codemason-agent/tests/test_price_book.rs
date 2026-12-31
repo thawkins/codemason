@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use codemason_agent::cost::{Catalog, PriceBook, RequestUsage, install_catalog};
-use codemason_config::Config;
+use codemason_config::{Config, PriceEntry};
 use codemason_llm::provider::live_prices;
 use codemason_types::cost::{CostState, ListPrice};
 
@@ -261,4 +261,46 @@ fn test_book_keeps_its_catalog() {
         estimated(&PriceBook::new(&Config::default()), &request),
         2.0,
     );
+}
+
+/// A price that cannot be charged is skipped as if it were not there.
+#[test]
+fn test_unusable_prices_of_the_user_are_skipped() {
+    let _guard = crate::global_env_lock();
+    install_catalog(catalog(1.0));
+    let request = usage("openrouter", "test/sourced", 1_000_000, 0);
+    let model_cost = |input: f64| {
+        let mut config = serde_json::from_value::<Config>(serde_json::json!({"provider": {
+            "openrouter": {"models": {"test/sourced": {"cost": {"input": 3.0, "output": 0.0}}}}
+        }}))
+        .expect("config");
+        let provider = config.provider.get_mut("openrouter").expect("provider");
+        let model = provider.models.get_mut("test/sourced").expect("model");
+        model.cost.as_mut().expect("cost").input = input;
+        config
+    };
+    let entry = |provider: Option<&str>, input: f64| PriceEntry {
+        provider: provider.map(str::to_string),
+        model: "test/sourced".to_string(),
+        input_per_1m: input,
+        output_per_1m: 0.0,
+        cache_read_per_1m: None,
+        cache_write_per_1m: None,
+    };
+    for bad in [-9.0, f64::NAN, f64::INFINITY] {
+        let mut config = model_cost(bad);
+        assert_usd(estimated(&PriceBook::new(&config), &request), 1.0);
+
+        config = model_cost(3.0);
+        config.prices = vec![entry(None, bad)];
+        assert_usd(estimated(&PriceBook::new(&config), &request), 3.0);
+
+        // An entry behind the bad one still counts.
+        config.prices = vec![entry(None, 4.0), entry(Some("openrouter"), bad)];
+        assert_usd(estimated(&PriceBook::new(&config), &request), 4.0);
+
+        config.prices = vec![entry(None, 4.0)];
+        config.prices[0].cache_read_per_1m = Some(bad);
+        assert_usd(estimated(&PriceBook::new(&config), &request), 3.0);
+    }
 }

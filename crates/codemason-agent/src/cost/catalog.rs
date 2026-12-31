@@ -9,7 +9,7 @@
 //! Dependencies: `chrono`, `serde_json`, `codemason_types::cost`.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use chrono::{DateTime, Datelike, Timelike, Utc, Weekday};
@@ -65,14 +65,24 @@ pub enum CatalogError {
 }
 
 /// List prices of the providers codemason has, by models.dev provider and model.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Catalog {
     format: u32,
     fetched_at: DateTime<Utc>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     etag: Option<String>,
     // Sorted, so two versions of the file compare well.
     prices: BTreeMap<String, ModelPrices>,
+}
+
+/// The file as [`Catalog::to_file`] writes it, with the prices not yet checked.
+#[derive(Deserialize)]
+struct CatalogFile {
+    format: u32,
+    fetched_at: DateTime<Utc>,
+    #[serde(default)]
+    etag: Option<String>,
+    prices: BTreeMap<String, Value>,
 }
 
 impl Catalog {
@@ -93,12 +103,9 @@ impl Catalog {
             .iter()
             .filter(|(name, _)| PROVIDERS.iter().any(|(_, known)| known == name))
             .filter_map(|(name, provider)| {
-                let models = provider.get("models")?.as_object()?;
-                let prices: ModelPrices = models
-                    .iter()
-                    .filter_map(|(id, model)| Some((id.clone(), parse_cost(model.get("cost")?)?)))
-                    .collect();
-                (!prices.is_empty()).then(|| (name.clone(), prices))
+                let models = provider.get("models")?;
+                let prices = usable_prices(models, |model| parse_cost(model.get("cost")?))?;
+                Some((name.clone(), prices))
             })
             .collect();
         let catalog = Self {
@@ -110,13 +117,27 @@ impl Catalog {
         catalog.checked()
     }
 
-    /// Reads the format that [`Self::to_file`] writes.
+    /// Reads the format that [`Self::to_file`] writes. Entries that are not usable
+    /// are left out, as from the models.dev document.
     ///
     /// # Errors
     ///
     /// Returns an error when `json` does not have that format or has no price.
     pub fn from_file(json: &[u8]) -> Result<Self, CatalogError> {
-        serde_json::from_slice::<Self>(json)?.checked()
+        let file: CatalogFile = serde_json::from_slice(json)?;
+        let prices = file.prices.iter().filter_map(|(name, models)| {
+            let prices = usable_prices(models, |price| {
+                ListPrice::deserialize(price).ok() // no-error-ok: a bad entry is skipped
+            })?;
+            Some((name.clone(), prices))
+        });
+        let catalog = Self {
+            format: file.format,
+            fetched_at: file.fetched_at,
+            etag: file.etag,
+            prices: prices.collect(),
+        };
+        catalog.checked()
     }
 
     /// Writes the catalog in the format of the file on disk.
@@ -165,7 +186,15 @@ impl Catalog {
         Self::snapshot()
     }
 
-    /// When the prices were downloaded.
+    /// The same prices, found at `at` to be still those of the source.
+    pub(super) fn confirmed(&self, at: DateTime<Utc>) -> Self {
+        Self {
+            fetched_at: at,
+            ..self.clone()
+        }
+    }
+
+    /// When the prices were downloaded, or last found to be unchanged.
     #[must_use]
     pub const fn fetched_at(&self) -> DateTime<Utc> {
         self.fetched_at
@@ -211,8 +240,22 @@ impl Catalog {
     }
 }
 
+/// The prices that `read` finds in `models` and that can be charged, or `None` if
+/// there is none.
+fn usable_prices(
+    models: &Value,
+    read: impl Fn(&Value) -> Option<ListPrice>,
+) -> Option<ModelPrices> {
+    let prices: ModelPrices = models
+        .as_object()?
+        .iter()
+        .filter_map(|(id, model)| Some((id.clone(), read(model).filter(ListPrice::is_usable)?)))
+        .collect();
+    (!prices.is_empty()).then_some(prices)
+}
+
 /// Reads a models.dev `cost`, or returns `None` when a rate in it is missing or
-/// not usable: a price with a wrong part would give a wrong cost.
+/// not a number.
 ///
 /// `context_over_200k` is not read, because `tiers` repeats it.
 fn parse_cost(cost: &Value) -> Option<ListPrice> {
@@ -240,22 +283,17 @@ fn parse_cost(cost: &Value) -> Option<ListPrice> {
 /// cache rates may be missing.
 fn parse_rates(cost: &Value) -> Option<ListPrice> {
     let mut price = ListPrice {
-        input: rate(cost.get("input")?)?,
-        output: rate(cost.get("output")?)?,
+        input: cost.get("input")?.as_f64()?,
+        output: cost.get("output")?.as_f64()?,
         ..ListPrice::default()
     };
     if let Some(value) = cost.get("cache_read").filter(|v| !v.is_null()) {
-        price.cache_read = Some(rate(value)?);
+        price.cache_read = Some(value.as_f64()?);
     }
     if let Some(value) = cost.get("cache_write").filter(|v| !v.is_null()) {
-        price.cache_write = Some(rate(value)?);
+        price.cache_write = Some(value.as_f64()?);
     }
     Some(price)
-}
-
-/// A rate that can be charged: a finite number that is not negative.
-fn rate(value: &Value) -> Option<f64> {
-    value.as_f64().filter(|r| r.is_finite() && *r >= 0.0)
 }
 
 /// The family of a dated DeepSeek model, such as `deepseek-v4.1-flash:1214`.
@@ -307,6 +345,13 @@ static CORRECTIONS: LazyLock<Vec<Correction>> = LazyLock::new(|| {
     })
 });
 
+/// The file of the last good refresh, or `None` when the user has no config
+/// directory.
+#[must_use]
+pub fn catalog_file() -> Option<PathBuf> {
+    codemason_config::Config::global_config_dir().map(|dir| dir.join(FILE_NAME))
+}
+
 /// The catalog in use; `None` until the first use.
 static CURRENT: RwLock<Option<Arc<Catalog>>> = RwLock::new(None);
 
@@ -320,10 +365,16 @@ pub fn current_catalog() -> Arc<Catalog> {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
     // Another thread may have been first; the closure runs only if not.
     let catalog = current.get_or_insert_with(|| {
-        let dir = codemason_config::Config::global_config_dir();
-        Arc::new(dir.map_or_else(Catalog::snapshot, |dir| Catalog::load(&dir.join(FILE_NAME))))
+        Arc::new(catalog_file().map_or_else(Catalog::snapshot, |file| Catalog::load(&file)))
     });
     Arc::clone(catalog)
+}
+
+/// Forgets the catalog in use, so that the next use reads the file again, as a
+/// new process does.
+#[doc(hidden)]
+pub fn forget_catalog() {
+    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// Makes `catalog` the one this process uses from now on. A [`PriceBook`] that

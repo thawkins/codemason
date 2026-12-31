@@ -740,3 +740,32 @@ async fn test_manual_compaction_stores_its_cost_without_a_turn() {
         assert!(summaries.is_empty() && requests.is_empty());
     }
 }
+
+/// The price source accepts the connection and never answers.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // the lock pins the process-wide catalog
+async fn a_turn_does_not_wait_for_the_price_refresh() {
+    use codemason_agent::cost::{Catalog, RefreshSource, install_catalog, start};
+
+    let (task, connected) = {
+        let _lock = crate::global_env_lock();
+        install_catalog(Catalog::snapshot());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
+        let listener = listener.expect("a port");
+        let source = RefreshSource {
+            url: format!("http://{}/", listener.local_addr().expect("address")),
+            ..RefreshSource::default()
+        };
+        let dir = crate::test_temp_root().join("no-price-catalog-here");
+        let task = start(source, dir.join("price-catalog.json"));
+        (task, listener.accept().await.expect("a download"))
+    };
+    let mut rig = Rig::new(json!({}), 100_000, |_| done());
+    let since = std::time::Instant::now();
+    rig.send().await;
+    assert!(since.elapsed() < Duration::from_secs(2));
+    assert!((rig.summary().await.0.cost - 0.000_75).abs() < 1e-9);
+    assert!(!task.is_finished(), "the download still hangs");
+    task.abort();
+    drop(connected);
+}

@@ -67,6 +67,9 @@ mod test_serve_job_mcp;
 #[path = "test_serve_openai_gate.rs"]
 mod test_serve_openai_gate;
 
+#[path = "test_serve_price_refresh.rs"]
+mod test_serve_price_refresh;
+
 #[path = "test_research_deck_cli_command.rs"]
 mod test_research_deck_cli_command;
 

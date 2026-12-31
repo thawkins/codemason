@@ -2,7 +2,8 @@
 
 use codemason_types::cost::CostState::*;
 use codemason_types::cost::{
-    CostPurpose, CostState, ListPrice, RequestCost, combine_states, format_cost, group_parts,
+    CostPurpose, CostState, ListPrice, PriceTier, RequestCost, combine_states, format_cost,
+    group_parts,
 };
 
 #[test]
@@ -142,4 +143,29 @@ fn test_group_parts_by_provider_model_and_purpose() {
         (150, 15)
     );
     assert_eq!(group_parts(&[]), []);
+}
+
+#[test]
+fn test_a_price_with_a_bad_rate_is_not_usable() {
+    let good = ListPrice {
+        input: 1.0,
+        cache_read: Some(0.0),
+        tiers: vec![PriceTier::default()],
+        ..ListPrice::default()
+    };
+    assert!(good.is_usable());
+    for bad in [-1.0, f64::NAN, f64::INFINITY] {
+        let changes: [fn(&mut ListPrice, f64); 5] = [
+            |price, bad| price.input = bad,
+            |price, bad| price.output = bad,
+            |price, bad| price.cache_read = Some(bad),
+            |price, bad| price.cache_write = Some(bad),
+            |price, bad| price.tiers[0].cache_write = Some(bad),
+        ];
+        for change in changes {
+            let mut price = good.clone();
+            change(&mut price, bad);
+            assert!(!price.is_usable(), "{price:?}");
+        }
+    }
 }

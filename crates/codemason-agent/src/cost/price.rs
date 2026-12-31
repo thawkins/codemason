@@ -52,7 +52,8 @@ pub struct PriceBook {
 }
 
 impl PriceBook {
-    /// Collects the user's prices from `config` and takes the current catalog. A
+    /// Collects the user's prices from `config`, without those that cannot be
+    /// charged ([`ListPrice::is_usable`]), and takes the current catalog. A
     /// refresh of the catalog does not change an existing price book.
     #[must_use]
     pub fn new(config: &Config) -> Self {
@@ -67,13 +68,18 @@ impl PriceBook {
                         output: cost.output,
                         ..ListPrice::default()
                     };
-                    Some((model_id.clone(), price))
+                    price.is_usable().then(|| (model_id.clone(), price))
                 });
                 (provider_id.clone(), costs.collect())
             })
             .collect();
         Self {
-            entries: config.prices.clone(),
+            entries: config
+                .prices
+                .iter()
+                .filter(|entry| price_of(entry).is_usable())
+                .cloned()
+                .collect(),
             model_costs,
             catalog: current_catalog(),
         }
@@ -114,14 +120,18 @@ impl PriceBook {
                 .rev()
                 .find(|e| e.provider.as_deref() == provider && e.model == model_id)
         };
-        let entry = find(Some(provider_id)).or_else(|| find(None))?;
-        Some(ListPrice {
-            input: entry.input_per_1m,
-            output: entry.output_per_1m,
-            cache_read: entry.cache_read_per_1m,
-            cache_write: entry.cache_write_per_1m,
-            tiers: Vec::new(),
-        })
+        find(Some(provider_id)).or_else(|| find(None)).map(price_of)
+    }
+}
+
+/// The price that an entry of the user's `prices` sets.
+fn price_of(entry: &PriceEntry) -> ListPrice {
+    ListPrice {
+        input: entry.input_per_1m,
+        output: entry.output_per_1m,
+        cache_read: entry.cache_read_per_1m,
+        cache_write: entry.cache_write_per_1m,
+        tiers: Vec::new(),
     }
 }
 

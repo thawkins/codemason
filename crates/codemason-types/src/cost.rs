@@ -125,6 +125,26 @@ pub struct ListPrice {
     pub tiers: Vec<PriceTier>,
 }
 
+impl ListPrice {
+    /// Whether every rate can be charged: a finite number that is not negative.
+    /// A price with a wrong part would give a wrong cost, so it is no price.
+    #[must_use]
+    pub fn is_usable(&self) -> bool {
+        let usable = |rates: [Option<f64>; 4]| {
+            let mut rates = rates.into_iter().flatten();
+            rates.all(|rate| rate.is_finite() && rate >= 0.0)
+        };
+        let base = [
+            Some(self.input),
+            Some(self.output),
+            self.cache_read,
+            self.cache_write,
+        ];
+        let tier = |t: &PriceTier| [Some(t.input), Some(t.output), t.cache_read, t.cache_write];
+        usable(base) && self.tiers.iter().all(|t| usable(tier(t)))
+    }
+}
+
 /// The rates of a request whose whole prompt is larger than a limit.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct PriceTier {

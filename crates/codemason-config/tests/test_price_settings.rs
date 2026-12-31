@@ -1,4 +1,9 @@
-//! The user's prices: the `prices` list and the `cost` of a configured model.
+//! The user's prices: the `prices` list, the `cost` of a configured model and
+//! the switch of the daily refresh.
+
+// Rust 2024 makes `std::env::set_var`/`remove_var` unsafe; this is the one
+// sanctioned test use (AGENTS-LANGUAGE.md, Core Code Rules).
+#![allow(unsafe_code)]
 
 use codemason_config::Config;
 
@@ -72,4 +77,65 @@ fn test_user_model_cost_sees_a_user_layer_after_the_project() {
     let merged = Config::merge_project(model_cost(1.0), model_cost(9.0));
     let merged = Config::merge(merged, model_cost(3.0));
     assert_eq!(user_input(&merged), Some(3.0));
+}
+
+#[test]
+fn test_price_refresh_is_on_by_default() {
+    assert!(config(serde_json::json!({})).price_refresh);
+    assert!(Config::default().price_refresh);
+}
+
+#[test]
+fn test_a_project_cannot_change_price_refresh() {
+    for user in [true, false] {
+        for project in [true, false] {
+            let merged = Config::merge_project(
+                config(serde_json::json!({"price_refresh": user})),
+                config(serde_json::json!({"price_refresh": project})),
+            );
+            assert_eq!(merged.price_refresh, user, "project: {project}");
+        }
+    }
+    // A later layer of the user's own can switch it off.
+    let off = config(serde_json::json!({"price_refresh": false}));
+    assert!(!Config::merge(Config::default(), off).price_refresh);
+}
+
+/// Restores `XDG_CONFIG_HOME`, and the switch, when dropped.
+struct Restore(Option<std::ffi::OsString>);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        // SAFETY: the test is `#[serial]`, as every one here that sets a variable.
+        match &self.0 {
+            Some(value) => unsafe { std::env::set_var("XDG_CONFIG_HOME", value) },
+            None => unsafe { std::env::remove_var("XDG_CONFIG_HOME") },
+        }
+        codemason_config::price_refresh::set_enabled(true);
+    }
+}
+
+#[test]
+#[serial_test::serial]
+fn test_price_refresh_is_saved_in_the_users_config() {
+    use codemason_config::price_refresh;
+
+    let _restore = Restore(std::env::var_os("XDG_CONFIG_HOME"));
+    let dir = crate::test_temp_dir().expect("temp dir");
+    // SAFETY: as in `Restore`.
+    unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
+    let file = dir.path().join("codemason/codemason.json");
+    std::fs::create_dir_all(dir.path().join("codemason")).expect("config dir");
+    std::fs::write(&file, r#"{"username": "kept"}"#).expect("write");
+
+    price_refresh::persist_price_refresh(false).expect("persist");
+    assert!(!price_refresh::is_enabled());
+    let saved: Config =
+        serde_json::from_slice(&std::fs::read(&file).expect("read")).expect("config");
+    assert!(!saved.price_refresh);
+    assert_eq!(saved.username.as_deref(), Some("kept"));
+
+    price_refresh::set_enabled(true);
+    codemason_config::sync_runtime_flags(&saved);
+    assert!(!price_refresh::is_enabled());
 }
