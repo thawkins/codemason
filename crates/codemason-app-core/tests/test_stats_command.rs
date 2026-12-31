@@ -194,6 +194,44 @@ fn test_report_table_shows_what_is_not_known() {
     assert_eq!(cost_cell(&storage, "Total"), "at least $0.5000");
 }
 
+/// The cells have plain numbers, so a line says which of them are estimates.
+#[test]
+fn test_report_says_that_costs_are_estimates() {
+    const LINE: &str =
+        "\n\nCosts are estimates from list prices unless the provider reported the charge.\n";
+    let report = |storage: &codemason_storage::Storage| {
+        usage_stats_report(storage, &StatsArgs::default(), std::path::Path::new("/p"))
+            .expect("report")
+    };
+    let storage = codemason_storage::Storage::open_in_memory().expect("storage");
+    assert!(!report(&storage).contains("estimates"));
+    // The total is partial here, and still without any estimate.
+    seed_state(&storage, "charged", 0.5, CostState::Actual);
+    seed_state(&storage, "gratis", 0.0, CostState::Free);
+    seed_state(&storage, "new", 0.0, CostState::Unknown);
+    seed_state(&storage, "local", 0.0, CostState::NotBilled);
+    let text = report(&storage);
+    assert!(!text.contains("estimates"), "{text}");
+
+    seed_state(&storage, "listed", 0.25, CostState::Estimated);
+    let text = report(&storage);
+    assert!(text.ends_with(LINE), "{text}");
+    assert_eq!(cost_cell(&storage, "listed"), "0.2500");
+}
+
+/// A cost that is known in part can have an estimate in it.
+#[test]
+fn test_report_says_that_a_partial_cost_can_be_an_estimate() {
+    let storage = codemason_storage::Storage::open_in_memory().expect("storage");
+    seed_state(&storage, "listed", 0.25, CostState::Partial);
+    let text = usage_stats_report(&storage, &StatsArgs::default(), std::path::Path::new("/p"))
+        .expect("report");
+    assert!(
+        text.contains("Costs are estimates from list prices"),
+        "{text}"
+    );
+}
+
 #[test]
 fn test_report_total_of_unknown_costs_is_unknown() {
     let storage = codemason_storage::Storage::open_in_memory().expect("storage");

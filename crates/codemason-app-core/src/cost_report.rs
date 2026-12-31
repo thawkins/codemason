@@ -7,6 +7,7 @@
 //! built-in prices), `codemason_types::cost` (states and amounts).
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use chrono::{DateTime, Local, Utc};
 use codemason_agent::cost::Catalog;
@@ -14,6 +15,9 @@ use codemason_types::cost::{CostPart, CostState, combine_states, format_cost};
 
 /// Decimals of the amounts in the report.
 const DECIMALS: usize = 2;
+
+/// The date of the built-in prices. Reading it parses all of them.
+static BUILT_IN_FROM: LazyLock<DateTime<Utc>> = LazyLock::new(|| Catalog::snapshot().fetched_at());
 
 /// Everything that `/cost` shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -93,7 +97,7 @@ impl CostReport {
 /// Says which prices are in use: those `from` a download, or the ones in the
 /// binary, and whether they are refreshed.
 pub(crate) fn prices_line(from: DateTime<Utc>, refresh_on: bool, refresh_failed: bool) -> String {
-    let source = if from == Catalog::snapshot().fetched_at() {
+    let source = if from == *BUILT_IN_FROM {
         // A date only, which another time zone must not change.
         format!("built in, {}", from.format("%Y-%m-%d"))
     } else {
@@ -110,16 +114,19 @@ pub(crate) fn prices_line(from: DateTime<Utc>, refresh_on: bool, refresh_failed:
 }
 
 /// Writes the cost field of the line that ends a turn: what the turn cost, and
-/// what the `subagents` cost that ended during it. `None` when nothing of it is
-/// billed.
+/// what the `subagents` cost that ended during it, where `None` stands for costs
+/// that could not be read. Returns `None` when nothing of it is billed.
 pub(crate) fn turn_cost(
     state: CostState,
     usd: f64,
-    subagents: &[CostPart],
+    subagents: Option<&[CostPart]>,
     decimals: usize,
 ) -> Option<String> {
     let own = format_cost(state, usd, decimals);
-    let theirs = Usage::of(subagents).cost(decimals);
+    let theirs = match subagents {
+        Some(parts) => Usage::of(parts).cost(decimals),
+        None => format_cost(CostState::Unknown, 0.0, decimals),
+    };
     let theirs = theirs.map(|cost| format!("sub-agents {cost}"));
     let fields: Vec<String> = own.into_iter().chain(theirs).collect();
     (!fields.is_empty()).then(|| fields.join(" + "))

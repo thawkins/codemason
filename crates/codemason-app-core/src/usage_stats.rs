@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use codemason_storage::storage::{Storage, UsageStatsRow};
-use codemason_types::cost::{CostState, combine_states, format_cost};
+use codemason_types::cost::{CostState, combine_states, format_amount, format_cost};
 
 /// Usage line shared by the help page and the argument errors.
 pub const STATS_USAGE: &str = "/stats [--days N] [--project] [--json] | /stats help";
@@ -125,6 +125,15 @@ pub fn usage_stats_report(
             format_duration(row.duration_ms),
         ); // INTENTIONAL: fmt::Write on String is infallible
     }
+    // The cells do not mark an estimate. A partial cost can have one in it; that
+    // of the total says nothing, since the rows above have it apart.
+    let estimated =
+        |row: &UsageStatsRow| matches!(row.state, CostState::Estimated | CostState::Partial);
+    if rows.iter().any(estimated) {
+        out.push_str(
+            "\nCosts are estimates from list prices unless the provider reported the charge.\n",
+        );
+    }
     Ok(out)
 }
 
@@ -160,14 +169,11 @@ fn total_row(rows: &[UsageStatsRow]) -> UsageStatsRow {
 /// is known, else how much is known.
 fn cost_cell(row: &UsageStatsRow) -> String {
     const DECIMALS: usize = 4;
-    let shown = |state| format_cost(state, row.total_cost_usd, DECIMALS);
     match row.state {
         // The heading has the currency.
-        CostState::Actual | CostState::Estimated => shown(CostState::Actual)
-            .unwrap_or_default()
-            .replace('$', ""),
+        CostState::Actual | CostState::Estimated => format_amount(row.total_cost_usd, DECIMALS),
         CostState::Partial | CostState::Unknown | CostState::Free => {
-            shown(row.state).unwrap_or_default()
+            format_cost(row.state, row.total_cost_usd, DECIMALS).unwrap_or_default()
         }
         CostState::NotBilled => "not billed".to_string(),
     }

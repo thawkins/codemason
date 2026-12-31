@@ -123,6 +123,7 @@ pub(crate) mod slash;
 pub mod spec_menu;
 mod team_event_routing;
 mod ui_command;
+mod unstored_costs;
 pub use self::ui_command::UiCommand;
 pub mod websearch_probe;
 pub use self::websearch_probe::{WebsearchEngineProbe, probe_websearch_engines};

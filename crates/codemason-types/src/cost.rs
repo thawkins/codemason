@@ -314,11 +314,25 @@ pub fn format_cost(state: CostState, usd: f64, decimals: usize) -> Option<String
         CostState::Free => return Some("free".to_string()),
         CostState::NotBilled => return None,
     };
+    let (below, amount) = rounded(usd, decimals);
+    Some(format!("{prefix}{below}${amount}"))
+}
+
+/// Writes `usd` dollars like [`format_cost`] does, without the currency and
+/// without how much is known: for a column that says those itself.
+#[must_use]
+pub fn format_amount(usd: f64, decimals: usize) -> String {
+    let (below, amount) = rounded(usd, decimals);
+    format!("{below}{amount}")
+}
+
+/// Rounds `usd` to `decimals` decimals. An amount above zero that rounds to zero
+/// is `<` and the smallest amount.
+fn rounded(usd: f64, decimals: usize) -> (&'static str, String) {
     let amount = format!("{usd:.decimals$}");
-    let rounds_to_zero = usd > 0.0 && !amount.contains(|c| matches!(c, '1'..='9'));
-    if rounds_to_zero {
+    if usd > 0.0 && !amount.contains(|c| matches!(c, '1'..='9')) {
         let smallest = 0.1_f64.powf(decimals as f64);
-        return Some(format!("{prefix}<${smallest:.decimals$}"));
+        return ("<", format!("{smallest:.decimals$}"));
     }
-    Some(format!("{prefix}${amount}"))
+    ("", amount)
 }

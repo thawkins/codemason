@@ -435,6 +435,7 @@ impl App {
             job_engine,
             job_engine_handle: None,
             sandbox_janitor: None,
+            unstored_costs: Default::default(),
             price_source: None,
             price_refresh: None,
             spec_manager: None,

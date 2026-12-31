@@ -367,7 +367,7 @@ enum SessionCommands {
         /// Exclude loop state files from the archive
         #[arg(long)]
         no_loop_state: bool,
-        /// Include what the turns cost, as cost.json
+        /// Include what the turns cost, as cost.json (without the costs of sub-agents)
         #[arg(long)]
         include_cost: bool,
     },

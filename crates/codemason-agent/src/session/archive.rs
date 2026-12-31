@@ -102,7 +102,8 @@ pub struct ArchiveConfig {
     pub include_jobs: bool,
     /// Include loop state files in the export.
     pub include_loop_state: bool,
-    /// Include what the turns cost, as `cost.json`. An import ignores it.
+    /// Include what the turns of the session cost, as `cost.json`, without the
+    /// costs of its sub-agents. An import ignores it.
     pub include_cost: bool,
 }
 
@@ -135,7 +136,8 @@ struct CostExport {
 /// - `triggers.json` - trigger rules (if enabled)
 /// - `scheduled_jobs.json` - scheduled job definitions (if enabled)
 /// - `loop-state/` - loop state files for stateful scheduled jobs (if enabled)
-/// - `cost.json` - the turns of the session and the parts of their cost (if enabled)
+/// - `cost.json` - the turns of the session and the parts of their cost (if enabled). The costs of
+///   its sub-agents are left out: they belong to sessions of their own.
 ///
 /// # Arguments
 ///

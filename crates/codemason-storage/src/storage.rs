@@ -6987,6 +6987,17 @@ impl Storage {
         query_cost_parts(&conn, "session_id = ?1", params![session_id])
     }
 
+    /// Whether the cost of the turn `run_id` is stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn has_run_cost(&self, run_id: &str) -> Result<bool> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached("SELECT 1 FROM run_cost_summaries WHERE id = ?1")?;
+        Ok(stmt.exists(params![run_id])?)
+    }
+
     /// The parts of all sessions below `session_id`, at any depth, without the
     /// session itself, oldest first.
     ///

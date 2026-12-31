@@ -330,7 +330,7 @@ async fn test_total_is_the_same_after_a_restart() {
     assert_eq!(shown(&mut app).await, before);
 }
 
-/// A view goes on with another session; what it knows of the first stays out.
+/// A view goes on with another session: each has its own turns.
 #[tokio::test]
 async fn test_turns_of_other_sessions_do_not_count() {
     let storage = new_storage();
@@ -341,8 +341,98 @@ async fn test_turns_of_other_sessions_do_not_count() {
     assert_eq!(shown(&mut app).await, both("1", "~$0.10"));
 
     app.load_session("s2").expect("load");
+    assert_eq!(shown(&mut app).await, both("1", "~$0.20"));
+}
+
+/// Creates the sub-agent session `id` of the session.
+fn subagent(storage: &Storage, id: &str) {
+    storage
+        .create_session_with(id, "/tmp/cost", Some(SESSION), SessionKind::Subagent)
+        .expect("sub-agent");
+}
+
+/// A sub-agent is opened while its turn runs: the requests from before count.
+#[tokio::test]
+async fn test_session_opened_during_its_turn_has_all_of_it() {
+    let storage = new_storage();
+    subagent(&storage, "child");
+    let mut app = app_on(&storage);
+    costed(&mut app, "child", "c1", 0.1).await;
+    costed(&mut app, "child", "c1", 0.2).await;
+
+    app.switch_to_session("child").expect("open");
+    assert_eq!(shown(&mut app).await, both("2", "~$0.30"));
+    costed(&mut app, "child", "c1", 0.4).await;
+    assert_eq!(shown(&mut app).await, both("3", "~$0.70"));
+
+    store(&storage, "child", "c1", 0.7);
+    assert_eq!(shown(&mut app).await, both("1", "~$0.70"));
+}
+
+/// What a session in the background uses is there when it is focused again.
+#[tokio::test]
+async fn test_parked_session_keeps_counting() {
+    let storage = new_storage();
+    storage.create_session("s2", "/tmp/cost").expect("session");
+    let mut app = app_on(&storage);
+    costed(&mut app, SESSION, "r1", 0.1).await;
+    app.switch_to_session("s2").expect("park the first");
+    assert!(app.background.position(SESSION).is_some());
+    costed(&mut app, SESSION, "r1", 0.2).await;
     cost(&mut app).await;
     assert_eq!(app.status, status_text::COST_UNAVAILABLE);
+
+    app.switch_to_session(SESSION).expect("focus");
+    assert_eq!(shown(&mut app).await, both("2", "~$0.30"));
+}
+
+/// Of the turns of a session that never get stored, the last two are kept.
+#[tokio::test]
+async fn test_unstored_turns_of_a_session_are_bounded() {
+    let mut app = app_on(&new_storage());
+    for (run, usd) in [("r1", 0.1), ("r2", 0.2), ("r3", 0.4)] {
+        costed(&mut app, SESSION, run, usd).await;
+    }
+    assert_eq!(shown(&mut app).await, both("2", "~$0.60"));
+}
+
+/// Unstored turns are kept for 64 sessions. The one that was silent for longest
+/// makes room for another.
+#[tokio::test]
+async fn test_sessions_with_unstored_turns_are_bounded() {
+    let storage = new_storage();
+    let mut app = app_on(&storage);
+    let id = |n: usize| format!("child-{n}");
+    for n in 0..64 {
+        subagent(&storage, &id(n));
+        costed(&mut app, &id(n), &format!("run-{n}"), 0.1).await;
+    }
+    costed(&mut app, &id(0), "run-0", 0.1).await;
+    subagent(&storage, &id(64));
+    costed(&mut app, &id(64), "run-64", 0.1).await;
+
+    for (n, samples) in [(0, "2"), (2, "1"), (64, "1")] {
+        app.switch_to_session(&id(n)).expect("open");
+        assert_eq!(shown(&mut app).await.0, samples, "{n}");
+    }
+    app.switch_to_session(&id(1)).expect("open");
+    cost(&mut app).await;
+    assert_eq!(app.status, status_text::COST_UNAVAILABLE);
+}
+
+/// However many sub-agents end, a turn that still runs is kept.
+#[tokio::test]
+async fn test_stored_turns_make_room_for_the_running_one() {
+    let storage = new_storage();
+    let mut app = app_on(&storage);
+    costed(&mut app, SESSION, "r1", 0.1).await;
+    for n in 0..200 {
+        let (id, run) = (format!("child-{n}"), format!("run-{n}"));
+        subagent(&storage, &id);
+        costed(&mut app, &id, &run, 0.1).await;
+        store(&storage, &id, &run, 0.1);
+    }
+    assert_eq!(shown(&mut app).await, both("1", "~$0.10"));
 }
 
 /// A turn from before there were parts counts as one sample. One that sent

@@ -23,7 +23,7 @@ use crate::app::state::{
 // Helpers
 use crate::app::helpers::{hard_break_lines, short_id, short_session_id, summarise_error};
 use crate::app::session_ops::recover_poisoned;
-use crate::app::session_view::{RecentTurn, SpecPause, TurnError};
+use crate::app::session_view::{SpecPause, TurnError};
 use crate::cost_report::turn_cost;
 // The header the transcript recognises a progress message by lives beside its
 // detector, so the writer and the reader of the line cannot drift apart.
@@ -31,7 +31,7 @@ use crate::message_blocks::RESEARCH_PROGRESS_HEADER;
 use crate::session_map::{Outcome, spec_is_paused};
 use crate::text_utils::truncate_str;
 use codemason_research::RecipeEvent;
-use codemason_types::cost::{CostDetail, CostPart, RequestCost};
+use codemason_types::cost::{CostDetail, CostPart};
 
 /// Maximum number of characters of an error string shown in the log/status
 /// before it is truncated, so a multi-kilobyte provider error cannot flood the
@@ -61,10 +61,6 @@ pub(super) const MAX_FINISHED_RESEARCH_TRACKERS: usize = 16;
 /// The least time between two rewrites of a run's message within one phase
 /// (R-24).
 const RESEARCH_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
-
-/// Turns whose requests a view keeps for `/cost` until they are stored: the
-/// running one and the one before it.
-const RECENT_TURNS: usize = 2;
 
 /// The exact first line of the progress message for run `name`.
 fn research_progress_header_line(name: &str) -> String {
@@ -600,13 +596,6 @@ impl App {
                     duration_ms,
                     detail,
                 );
-            }
-            Event::RequestCosted {
-                ref session_id,
-                ref run_id,
-                ref cost,
-            } if self.is_current_session(session_id) => {
-                self.on_request_costed(session_id, run_id, cost);
             }
             Event::HookWarning {
                 ref session_id,
@@ -2707,24 +2696,6 @@ impl App {
         self.status = crate::status_text::LOOP_ROLLBACK_OFFER.to_string();
     }
 
-    /// Handle [`Event::RequestCosted`] for the focused session: keep the request
-    /// for `/cost` until its turn is stored.
-    fn on_request_costed(&mut self, session_id: &str, run_id: &str, cost: &RequestCost) {
-        let turns = &mut self.session.recent_turns;
-        if let Some(turn) = turns.iter_mut().find(|turn| turn.run_id == run_id) {
-            turn.requests.push(cost.clone());
-            return;
-        }
-        if turns.len() == RECENT_TURNS {
-            turns.remove(0);
-        }
-        turns.push(RecentTurn {
-            session_id: session_id.to_string(),
-            run_id: run_id.to_string(),
-            requests: vec![cost.clone()],
-        });
-    }
-
     /// Handle [`Event::RunCostSummary`] for the focused session.
     fn on_run_cost_summary(
         &mut self,
@@ -2739,7 +2710,7 @@ impl App {
         let subagents = self.subagent_costs_of_turn(session_id, duration_ms);
         // Followed by the separator, or nothing at all where nothing is billed.
         let cost = |decimals| {
-            turn_cost(detail.state, total_cost_usd, &subagents, decimals)
+            turn_cost(detail.state, total_cost_usd, subagents.as_deref(), decimals)
                 .map(|cost| format!("{cost} * "))
                 .unwrap_or_default()
         };
@@ -2773,23 +2744,19 @@ impl App {
     }
 
     /// What the sub-agents of `session_id` cost that ended during its turn, which
-    /// took `duration_ms` and has just ended.
-    fn subagent_costs_of_turn(&self, session_id: &str, duration_ms: u64) -> Vec<CostPart> {
-        let took = i64::try_from(duration_ms).ok(); // no-error-ok: checked below
-        let began = took
-            .and_then(chrono::TimeDelta::try_milliseconds)
-            .and_then(|took| chrono::Utc::now().checked_sub_signed(took));
-        let Some(began) = began else {
-            return Vec::new();
-        };
+    /// took `duration_ms` and has just ended. `None` when that cannot be read.
+    fn subagent_costs_of_turn(&self, session_id: &str, duration_ms: u64) -> Option<Vec<CostPart>> {
+        let took = i64::try_from(duration_ms).ok()?; // no-error-ok: None says that it is unknown
+        let took = chrono::TimeDelta::try_milliseconds(took)?;
+        let began = chrono::Utc::now().checked_sub_signed(took)?;
         match self
             .storage
             .subagent_cost_parts(session_id, Some(&began.to_rfc3339()))
         {
-            Ok(stored) => stored.into_iter().map(|stored| stored.part).collect(),
+            Ok(stored) => Some(stored.into_iter().map(|stored| stored.part).collect()),
             Err(error) => {
                 tracing::warn!(%error, "the costs of the sub-agents could not be read");
-                Vec::new()
+                None
             }
         }
     }

@@ -2128,17 +2128,16 @@ impl App {
             return Ok(None);
         };
         let stored = self.storage.session_cost_parts(session_id)?;
+        let is_stored = |run: &str| {
+            stored
+                .iter()
+                .any(|part| part.run_id.as_deref() == Some(run))
+        };
         let unstored: Vec<CostPart> = self
-            .session
-            .recent_turns
-            .iter()
-            .filter(|turn| turn.session_id == session_id)
-            .filter(|turn| {
-                !stored
-                    .iter()
-                    .any(|part| part.run_id.as_ref() == Some(&turn.run_id))
-            })
-            .flat_map(|turn| group_parts(&turn.requests))
+            .unstored_costs
+            .of_session(session_id)
+            .filter(|(run_id, _)| !is_stored(run_id))
+            .flat_map(|(_, requests)| group_parts(requests))
             .collect();
         let subagents = self.storage.subagent_cost_parts(session_id, None)?;
         // A turn that sent nothing is stored too.

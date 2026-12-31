@@ -284,3 +284,24 @@ async fn test_run_cost_banner_has_the_subagents_of_the_turn() {
         "{banner}"
     );
 }
+
+/// Costs of sub-agents that cannot be read are not left out in silence.
+#[tokio::test]
+async fn test_run_cost_banner_says_that_the_subagents_are_not_known() {
+    let mut app = support::make_app();
+    let storage = std::sync::Arc::clone(&app.storage);
+    storage
+        .conn_lock_for_test()
+        .expect("connection")
+        .execute_batch("ALTER TABLE run_cost_parts RENAME TO gone")
+        .expect("break the table");
+    let (banner, logged) = summarised(&mut app, 0.0462, CostState::Estimated, 0).await;
+    assert!(
+        banner.contains(" * ~$0.0462 + sub-agents cost unknown * "),
+        "{banner}"
+    );
+    assert!(
+        logged.contains(" * ~$0.046200 + sub-agents cost unknown * "),
+        "{logged}"
+    );
+}
