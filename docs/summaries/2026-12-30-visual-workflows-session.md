@@ -12,15 +12,26 @@ this page**, because work went on after it was written (see "Check the state fir
   hand) that run a workflow. The owner tried it in a window: "it looks fine".
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
 - **Images in tool results** (thawkins/codemason#423) and the **path rules**
-  (thawkins/codemason#424) are merged. **Next step:** get the build plan `docs/superpowers/plans/2026-12-31-workflow-for-each.md`
-approved (and how to build it), then start with its Task 0. thawkins/codemason#427 merges by
-itself when its checks pass.
+  (thawkins/codemason#424) are merged. **Next step:** go on with the build
+plan `docs/superpowers/plans/2026-12-31-workflow-for-each.md` at Task 8 (the editor). It is approved
+and is built in the session itself, with one fresh review at the end. The code is only on the local
+branch `claude/workflow-for-each` in the worktree `tear-off-tabs`: **it is not in this backup** and is
+pushed only on the owner's word. Decisions are in the ledger
+`.superpowers/sdd/2026-12-31-workflow-for-each/progress.md` there.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **10:15 on 2026-12-31** Tasks 0 to 7 of the For each step are committed on the local branch
+  `claude/workflow-for-each` (last commit `5ae455af`): the file format (version 2), lists and
+  results, stored items, items in commands (only by environment variables), the runner with resume,
+  the cost limit, and the texts of start, status and drafts. Left: Task 8 (editor), Task 9 (a run on
+  the screen, session map), Task 10 (documents, all checks, one review). Then the owner tries it.
+- **06:10 on 2026-12-31** thawkins/codemason#427 is merged. The owner approved the build plan of For
+  each and chose "One session". They allowed changes to exactly four existing tests of
+  `codemason-workflow` for the new format version.
 - **06:00 on 2026-12-31** The owner approved the design of For each and Team. The build plan of the
   first pull request is written, `docs/superpowers/plans/2026-12-31-workflow-for-each.md` (10 tasks,
   local branch `claude/workflow-for-each`, nothing built yet). It waits for the owner's approval and
