@@ -1,6 +1,6 @@
 # Session summary: visual workflows
 
-Written on 2026-12-30, last updated at 14:30 on 2026-12-31 (+07), for an agent that takes over this
+Written on 2026-12-30, last updated at 16:06 on 2026-12-31 (+07), for an agent that takes over this
 work. **Trust git and the ledger over this page** (see "Check the state first").
 
 ## In short
@@ -8,15 +8,17 @@ work. **Trust git and the ledger over this page** (see "Check the state first").
 - The owner is building a visual workflow capability, by the plan in
   [VISUALWORKFLOW.md](../plans/VISUALWORKFLOW.md). Phases 1 to 3, triggers (4a), the deny and
   path rules, images in tool results, `DESK` and three GUI items are merged into `main`.
-- **Phase 4b is in two parts.** The For each step is pull request thawkins/codemason#429. The
-  Team step has an approved design and a written build plan (not approved yet), and no code.
-- **Next step:** wait for the owner's approval of the build plan of the Team step and their choice of method, then build it on `claude/workflow-team`. Follow pull request thawkins/codemason#429: Auto-fix is on, merging needs the owner's word.
+- **Phase 4b is in two parts.** The For each step is merged (thawkins/codemason#429, 2026-12-31). The
+  Team step is being built from its approved plan, by one agent in one session, on the local
+  branch `claude/workflow-team` (not pushed). Its ledger says which tasks are done.
+- **Next step:** finish Task 5 of `docs/superpowers/plans/2026-12-31-workflow-team.md` (`cargo nextest run -p codemason-agent -E 'test(test_workflow_team_setup::)'`), commit it, then Tasks 6 to 11.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07; a line without a date is from 2026-12-30.
 
+- **16:07 on 2026-12-31** thawkins/codemason#429 (For each) is merged. The owner approved the build plan of the Team step: one agent builds it in one session. `main` is merged into `claude/workflow-team`. Tasks 1 to 4 are done: the file format, blueprints as data, storage (database version 37) and loading. The owner allowed changes in three existing tests: a filter line in `test_list_installed_blueprints_sorts_and_scopes` and in `blueprints_list_finds_the_project_blueprint`, and `SCHEMA_VERSION > 35` in `a_database_of_the_version_before_opens_and_its_run_goes_on`. Task 5 (start a team from the stored blueprint) is written and its tests are being run.
 - **14:30 on 2026-12-31** The build plan of the Team step is written: `docs/superpowers/plans/2026-12-31-workflow-team.md` (tasks 0 to 11), on the new local branch `claude/workflow-team` (commit `898ef3d3`, not pushed), which starts from `claude/workflow-for-each`. No code yet.
 - **14:16 on 2026-12-31** This page was rewritten where it still described the triggers work; the log was right. The owner asked again to keep it current: update the log and the sections together.
 - **14:16 on 2026-12-31** Auto-fix is on for pull request thawkins/codemason#429, on the owner's word. Merging it still needs their word.
@@ -259,11 +261,12 @@ record.
 | What | Where |
 | --- | --- |
 | Worktree | `.claude/worktrees/tear-off-tabs` below the main checkout; run everything from its root |
-| Branch | `claude/workflow-for-each`, with `main` merged at `ec6af3b8` |
+| Branch | `claude/workflow-team`, cut from the For each branch, with `main` merged at `4ae7f0ef`. Local only |
 | Design of 4b | `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`, on that branch |
-| Build plan of Team | `docs/superpowers/plans/2026-12-31-workflow-team.md`, tasks 0 to 11, on the local branch `claude/workflow-team` (commit `898ef3d3`, not pushed) |
+| Build plan of Team | `docs/superpowers/plans/2026-12-31-workflow-team.md`, tasks 0 to 11, approved |
+| Ledger of Team | `.superpowers/sdd/2026-12-31-workflow-team/progress.md`: tasks, rulings and the test changes the owner allowed |
 | Build plan of For each | `docs/superpowers/plans/2026-12-31-workflow-for-each.md`, 10 tasks, all done |
-| Ledger | `.superpowers/sdd/2026-12-31-workflow-for-each/progress.md`: every task, ruling and deferred point |
+| Ledger of For each | `.superpowers/sdd/2026-12-31-workflow-for-each/progress.md`: every task, ruling and deferred point |
 | Trial for the owner | `target/temp/try/foreach.sh`: the app with settings and a database of its own; workflow `try-items` |
 | Script for this page | `target/temp/upd_summary.sh "<line for the log>" "<next step>"`: commits it to the local branch `claude/desk-tool` and pushes that to `claude/workflow-triggers` |
 
@@ -299,9 +302,9 @@ record.
 Phase 1 (model and runner, 311) was merged before the live view. All numbers are of
 `thawkins/codemason`.
 
-## The For each step (pull request 429, open)
+## The For each step (pull request 429, merged)
 
-- **What it is:** SPEC.md 19H.9 on the branch. File format version 2, database version 36, table
+- **What it is:** SPEC.md 19H.9. File format version 2, database version 36, table
   `workflow_step_parts`.
 - **Checked:** 23,617 tests and all checks of CI before the last merge of `main`, 1,022 tests of
   the GUI after it. One fresh review found four faults, all fixed in `36a47283`.
@@ -381,11 +384,11 @@ Each can be changed; behind it is what that costs. The ledger has the reasons.
 
 ## What to do next, in the owner's order
 
-1. **Pull request 429:** follow it. Merging needs the owner's word.
-2. **Team step** (second part of 4b): build plan written; the owner's approval, then build. It includes the list
-   of blueprints and teams of a workflow on the session map.
-3. **Save a swarm as a workflow** (4c): opens as an unsaved draft in the editor.
-4. **The rest of phase 5:** review of DeskDive, then the desktop step.
+1. **Team step** (second part of 4b): finish the build plan, then one fresh review of the whole
+   branch, then the owner tries it (ask before a run with a real model), then a pull request on
+   their word. It includes the teams of a workflow on the session map.
+2. **Save a swarm as a workflow** (4c): opens as an unsaved draft in the editor.
+3. **The rest of phase 5:** review of DeskDive, then the desktop step.
 
 Offered to the owner and not answered: jobs that run an *agent* still take allow and deny rules
 from the folder in which the app was started; searches (`Grep`, `Glob`) that start above a denied
