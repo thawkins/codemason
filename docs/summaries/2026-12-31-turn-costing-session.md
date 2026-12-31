@@ -12,15 +12,15 @@ may have gone on after the last line of the log.
 - Branch `claude/turn-costing`, from `main` at `ff1f43dc`, in the worktree
   `.claude/worktrees/turn-costing`. It is pushed as a backup after each update of this file.
   **No pull request and no merge without the owner's word.**
-- **State:** Tasks 1 to 5 are done and reviewed. Task 6 (banner, `/cost`, `/stats`, export) is built
-  (`c8dc9b4c`) and
-  reviewed; the findings are being fixed.
-- **Next step:** finish the fixes of Task 6 and have them checked, then **stop**. Tasks 7 to 9 wait for the owner's word.
+- **State:** Tasks 1 to 6 are done and reviewed. Work is halted at the owner's request.
+- **Next step:** wait for the owner's word on Task 7 (banner at the top). Tasks 8 and 9 follow.
 
 ## Log, newest first
 
 One line for each significant event. Times are +07, 2026-12-31.
 
+- **17:58** Task 6 complete (`c8dc9b4c`, `79bb08bd`): the fix round passed its check. Work stops here,
+  as the owner asked. Task 7 waits for their word.
 - **17:07** The owner had the review restarted and it got through. One thing to fix: `/cost` shows too
   little for a running turn when its session was opened after the turn began. No turn is counted
   twice. The fixes are being made.
