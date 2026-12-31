@@ -284,23 +284,30 @@ pub const FORMAT_EXAMPLE: &str = format_example!();
 pub const FORMAT: &str = concat!(
     r#"A workflow is one JSON object. Unknown fields are errors.
 
-- `version`: 1.
+- `version`: 1, or 2 when it has a `foreach` step or `cost_usd`.
 - `name`, and every step id, role name and input name: lowercase letters, digits, `-`, `_`.
 - `description`: optional text.
 - `inputs`: by name, what the person gives at the start: `required` (true or false) or a
   `default` text.
 - `roles`: by name, who does agent work: `agent` (one of the agent names), and optional
   `model` ("provider/model"; leave it out unless the person asks for one).
-- `limits`: optional: `agent_starts` (default 50), `minutes` (240), `parallel` (4 steps at
-  once).
+- `limits`: optional: `agent_starts` (default 50), `minutes` (240), `parallel` (4 steps or
+  items at once), `cost_usd` (no default; after it nothing new starts and the run fails).
 - `steps`: by id, at most 50. `type` says which kind:
   - `agent`: `role`, `prompt`. Exits: `done`, `failed`.
   - `command`: `run`, a shell command. Exits: `done` (exit code 0), `failed`.
   - `check`: either `role` and `prompt`, or `run`. Exits: `confirmed`, `contradicted`,
     `uncertain`. Optional `repeat`: when contradicted, run again `from` that earlier step up
     to this check, with `max_attempts` (2 to 10) in total.
+  - `foreach`: does the same for every item of a list. `items`, one placeholder whose text
+    is a JSON array; `max_items` (1 to 500, a longer list fails); optional `parallel`
+    (default 1); and either `role` and `prompt`, where `{{item}}` is the item, or `run`,
+    which reads the item from the environment variable CODEMASON_ITEM. Exits: `done`,
+    `failed` (an item failed; the others still ran). Its output is a JSON array of
+    {"item", "exit", "output"}, a list for another `foreach`.
   - `approval`: `message`, a question to the person. Exits: `approved`, `rejected`.
-  - `timeout_secs`: optional for `agent` (default 3600), `command` and `check`.
+  - `timeout_secs`: optional for `agent` (default 3600), `command`, `check` and `foreach`,
+    where it is for each item.
 - `links`: `from` a step, `on` one of its exits, `to` the step that runs next.
 
 Rules:
@@ -328,7 +335,7 @@ Changes for workflow_propose, a list of at most 200 that is made in order and as
 - {"op": "delete_link", "from": ..., "on": ..., "to": ...}
 - {"op": "set_description", "text": ...}
 - {"op": "set_limits", "limits": {...}} replaces all limits: one that is left out gets its
-  default (50, 240, 4), not its present value.
+  default (50, 240, 4, no `cost_usd`), not its present value.
 - {"op": "set_input", "name": ..., "input": {...}} adds it or replaces all of it: without
   `required` it is optional, and a `default` that is left out is gone.
 - {"op": "delete_input", "name": ...}

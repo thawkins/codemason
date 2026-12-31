@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use codemason_storage::{
-    CancelOutcome, DecideOutcome, NewWorkflowRun, SessionKind, Storage, TreeCost, WorkflowRunRow,
-    WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
+    CancelOutcome, DecideOutcome, NewWorkflowRun, SessionKind, Storage, TreeCost, WorkflowPartRow,
+    WorkflowPartStatus, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
 };
 use codemason_workflow::{Exit, Outcome, Step, Workflow, resolve_inputs};
 use tokio::task::JoinHandle;
@@ -136,6 +136,48 @@ pub struct RunReport {
     pub waiting: Vec<WaitingApproval>,
     /// What all sessions of the run have cost so far.
     pub cost: TreeCost,
+    /// The items of every For each step, in order and without their outputs.
+    pub parts: Vec<WorkflowPartRow>,
+}
+
+/// How far the items of a For each step are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PartCount {
+    /// All items of the list.
+    pub total: u32,
+    /// Those that ended well.
+    pub done: u32,
+    /// Those that failed.
+    pub failed: u32,
+    /// Those that were started and have not ended.
+    pub running: u32,
+}
+
+impl RunReport {
+    /// The items of one attempt of a step, in order.
+    pub fn parts_of(&self, step: &str, attempt: u32) -> impl Iterator<Item = &WorkflowPartRow> {
+        let parts = self.parts.iter();
+        parts.filter(move |part| part.step == step && part.attempt == attempt)
+    }
+
+    /// How far the items of one attempt of a step are, or `None` when it has none.
+    pub fn part_count(&self, step: &str, attempt: u32) -> Option<PartCount> {
+        let mut count = PartCount::default();
+        for part in self.parts_of(step, attempt) {
+            count.total += 1;
+            match part.status {
+                WorkflowPartStatus::Finished if part.exit.as_deref() == Some("done") => {
+                    count.done += 1;
+                }
+                WorkflowPartStatus::Finished => count.failed += 1,
+                WorkflowPartStatus::Running => count.running += 1,
+                WorkflowPartStatus::Pending
+                | WorkflowPartStatus::Interrupted
+                | WorkflowPartStatus::Cancelled => {}
+            }
+        }
+        (count.total > 0).then_some(count)
+    }
 }
 
 /// A run as shown in a list of runs.
@@ -1023,8 +1065,10 @@ fn read_report(
         !waiting.is_empty(),
     );
     let cost = storage.session_tree_cost(&row.run_session_id)?;
+    let parts = storage.workflow_parts(&row.id)?;
     Ok(RunReport {
         cost,
+        parts,
         run: row,
         status,
         steps,

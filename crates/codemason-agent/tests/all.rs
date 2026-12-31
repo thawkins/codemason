@@ -1068,6 +1068,8 @@ mod test_workflow_files;
 mod test_workflow_foreach;
 #[path = "test_workflow_render.rs"]
 mod test_workflow_render;
+#[path = "test_workflow_render_foreach.rs"]
+mod test_workflow_render_foreach;
 #[path = "test_workflow_runner.rs"]
 mod test_workflow_runner;
 #[path = "test_workflow_steps.rs"]

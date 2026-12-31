@@ -40,6 +40,7 @@ const REFRESH: Duration = Duration::from_secs(3);
 fn report(source: &str, status: DisplayStatus, steps: Vec<WorkflowStepRow>) -> RunReport {
     RunReport {
         cost: Default::default(),
+        parts: Vec::new(),
         run: WorkflowRunRow {
             id: "run".to_string(),
             name: "flow".to_string(),

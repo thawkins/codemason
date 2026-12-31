@@ -162,9 +162,10 @@ impl App {
             .await?;
         // Starting is the consent, so what was agreed to comes first.
         let mut text = format!(
-            "Workflow {} uses:\n\n{}{}",
+            "Workflow {} uses:\n\n{}{}{}",
             render::code(&loaded.workflow.name),
             render::steps(&loaded.workflow),
+            render::cost_limit(&loaded.workflow, &service.unpriced_models(&loaded.workflow)),
             render::warnings(&loaded)
         );
         let run = render::short_run_id(&handle.run_id);

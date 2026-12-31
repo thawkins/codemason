@@ -1101,6 +1101,7 @@ fn view(source: &str, status: DisplayStatus, steps: Vec<WorkflowStepRow>, own: b
         .collect();
     let report = RunReport {
         cost: Default::default(),
+        parts: Vec::new(),
         run: WorkflowRunRow {
             id: "run".to_string(),
             name: "flow".to_string(),

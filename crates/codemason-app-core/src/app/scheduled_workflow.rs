@@ -76,7 +76,7 @@ pub struct WorkflowChoice {
     /// Its inputs, by name.
     pub inputs: Vec<InputField>,
     /// What it runs, one line for each step in order, with hidden characters and
-    /// line breaks written out.
+    /// line breaks written out. The last line is for a cost limit, if it has one.
     pub runs: Vec<String>,
 }
 
@@ -503,7 +503,14 @@ fn runs_of(workflow: &Workflow) -> Vec<String> {
         };
         Some(one_line(&format!("{id}: {what}")))
     });
-    steps.collect()
+    // The models of a job are known only when it runs, so none is named here.
+    let limit = workflow.limits.cost_usd.map(|limit| {
+        format!(
+            "cost limit: ${limit:.2}, known only after a turn of an agent; a model with no known \
+             price does not count"
+        )
+    });
+    steps.chain(limit).collect()
 }
 
 /// Untrusted `text` with hidden characters written out, on one line: a line break
