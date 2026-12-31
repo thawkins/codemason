@@ -39,6 +39,7 @@ const REFRESH: Duration = Duration::from_secs(3);
 /// A report of a run of `source` with these attempts.
 fn report(source: &str, status: DisplayStatus, steps: Vec<WorkflowStepRow>) -> RunReport {
     RunReport {
+        cost: Default::default(),
         run: WorkflowRunRow {
             id: "run".to_string(),
             name: "flow".to_string(),

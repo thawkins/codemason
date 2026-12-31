@@ -50,7 +50,7 @@ pub struct UsageRecord {
 ///
 /// This is the value published by `Event::RunCostSummary` and surfaced in the
 /// TUI run-complete banner.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RunCostSummary {
     /// Total input/prompt tokens across all usage records.
     pub total_input_tokens: u64,
@@ -58,6 +58,8 @@ pub struct RunCostSummary {
     pub total_output_tokens: u64,
     /// Estimated total cost in USD.
     pub total_cost_usd: f64,
+    /// The first model that was used and has no price. The total leaves it out.
+    pub unpriced: Option<String>,
 }
 
 impl Default for RunCostSummary {
@@ -66,6 +68,7 @@ impl Default for RunCostSummary {
             total_input_tokens: 0,
             total_output_tokens: 0,
             total_cost_usd: 0.0,
+            unpriced: None,
         }
     }
 }
@@ -137,11 +140,16 @@ pub fn merged_prices(overrides: &[codemason_config::PriceEntry]) -> PriceTable {
     table
 }
 
+/// Whether models of `provider` run on this computer and so cost nothing.
+pub(crate) fn is_free_provider(provider: &str) -> bool {
+    provider == "ollama"
+}
+
 /// Computes a [`RunCostSummary`] from a sequence of [`UsageRecord`]s and a
 /// [`PriceTable`].
 ///
 /// Models not present in `prices` contribute zero cost but still count toward
-/// token totals. This is intentional: cost estimation should never block a
+/// token totals, and the first of them is named in the summary. This is intentional: cost estimation should never block a
 /// run because a provider returned an unfamiliar model identifier.
 ///
 /// # Type parameters
@@ -179,6 +187,8 @@ where
             let output_rate = output_per_1m / 1_000_000.0;
             summary.total_cost_usd += (record.output_tokens as f64)
                 .mul_add(output_rate, (record.input_tokens as f64) * input_rate);
+        } else if record.input_tokens + record.output_tokens > 0 {
+            summary.unpriced.get_or_insert(record.model_id);
         }
     }
 

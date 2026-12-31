@@ -453,7 +453,8 @@ async fn dispatch_command(
     let log = processor
         .permission_log_sink(&codemason_types::id::RunId::new())
         .await;
-    let dispatch = dispatch_tool_with_permissions(
+    // Boxed, because the scopes below would copy the large future.
+    let dispatch = Box::pin(dispatch_tool_with_permissions(
         &bash,
         input.clone(),
         &call,
@@ -470,7 +471,7 @@ async fn dispatch_command(
         false,
         false,
         false,
-    );
+    ));
     // Around the call only: hooks do not get the item.
     let dispatch = with_command_env(
         item.map(CommandItem::env).unwrap_or_default(),

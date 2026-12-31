@@ -59,6 +59,9 @@ const STOP_AGAIN: Duration = Duration::from_millis(250);
 /// How often a storage operation is tried, one tick apart.
 const STORAGE_TRIES: u32 = 3;
 
+const AGENT_LIMIT: &str = "agent limit reached";
+const COST_LIMIT: &str = "cost limit reached";
+
 /// How often a runner reports being alive, and when others count it as gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timing {
@@ -330,7 +333,10 @@ pub(super) struct Runner {
     /// after the step ended, which can have left agents in the background.
     sessions: Vec<Arc<OnceLock<String>>>,
     agent_starts: u32,
-    agent_limit_reached: bool,
+    /// The limit after which nothing new starts, once one is reached.
+    limit_reached: Option<&'static str>,
+    /// The highest cost of the run seen so far: deleting a session frees nothing.
+    cost_usd: f64,
     time_limit_reached: bool,
     stop: watch::Sender<bool>,
     last_beat: Instant,
@@ -372,7 +378,8 @@ impl Runner {
             running: HashMap::new(),
             item_steps: HashMap::new(),
             sessions: Vec::new(),
-            agent_limit_reached: false,
+            limit_reached: None,
+            cost_usd: 0.0,
             time_limit_reached: false,
             stop: watch::Sender::new(false),
             last_beat: Instant::now(),
@@ -451,9 +458,8 @@ impl Runner {
                         return Ok(halt);
                     }
                     if self.running.is_empty() {
-                        if self.agent_limit_reached {
-                            let reason = "agent limit reached".to_string();
-                            return Ok(Halt::End(Final::Failed(reason)));
+                        if let Some(limit) = self.limit_reached {
+                            return Ok(Halt::End(Final::Failed(limit.to_string())));
                         }
                         if self.park().await? {
                             return Ok(Halt::Parked);
@@ -531,7 +537,7 @@ impl Runner {
     /// Start every step that should run now and may.
     async fn start_steps(&mut self) -> anyhow::Result<Option<Halt>> {
         for step in self.progress.state.active() {
-            if self.agent_limit_reached {
+            if self.limit_reached.is_some() {
                 break;
             }
             if let Some(Step::Foreach { .. }) = self.progress.workflow.steps.get(&step) {
@@ -542,6 +548,9 @@ impl Runner {
             }
             if self.waiting.contains(&step) || self.running.values().any(|r| r.step == step) {
                 continue;
+            }
+            if self.is_cost_reached().await? {
+                break;
             }
             let work = match self.work(&step) {
                 Ok(work) => work,
@@ -562,7 +571,7 @@ impl Runner {
                 Work::Command { is_check, .. } => (false, *is_check),
             };
             if is_agent && self.agent_starts >= self.progress.workflow.limits.agent_starts {
-                self.agent_limit_reached = true;
+                self.limit_reached = Some(AGENT_LIMIT);
                 break;
             }
             // Later approvals can still be asked.
@@ -581,6 +590,25 @@ impl Runner {
             self.spawn(step, attempt, None, work, is_check);
         }
         Ok(None)
+    }
+
+    /// Whether the run has used up `limits.cost_usd`. Then nothing new starts.
+    async fn is_cost_reached(&mut self) -> anyhow::Result<bool> {
+        let Some(limit) = self.progress.workflow.limits.cost_usd else {
+            return Ok(false);
+        };
+        // What just ended counts before anything else starts.
+        self.run.processor.session_manager.flush_cost_writes().await;
+        let cost = self
+            .run
+            .store(|s, run| s.session_tree_cost(&run.row.run_session_id))
+            .await?;
+        self.cost_usd = self.cost_usd.max(cost.usd);
+        let is_reached = self.cost_usd >= limit;
+        if is_reached {
+            self.limit_reached = Some(COST_LIMIT);
+        }
+        Ok(is_reached)
     }
 
     /// Whether the run may do one more thing at the same time.
@@ -633,25 +661,28 @@ impl Runner {
     /// Begin the For each step `step` if it has not begun, and start as many of
     /// its items as may run now.
     async fn start_items(&mut self, step: &str) -> anyhow::Result<Option<Halt>> {
-        if !self.item_steps.contains_key(step)
-            && let Some(halt) = self.begin_items(step).await?
-        {
-            return Ok(Some(halt));
+        if !self.item_steps.contains_key(step) {
+            if self.is_cost_reached().await? {
+                return Ok(None);
+            }
+            if let Some(halt) = self.begin_items(step).await? {
+                return Ok(Some(halt));
+            }
         }
-        while self.has_place()
-            && let Some(items) = self.item_steps.get_mut(step)
-            && items.has_next()
-        {
+        while self.has_place() && self.item_steps.get(step).is_some_and(ItemStep::has_next) {
+            if self.is_cost_reached().await? {
+                break;
+            }
             let is_agent = matches!(
                 self.progress.workflow.steps.get(step),
                 Some(Step::Foreach { run: None, .. })
             );
             if is_agent && self.agent_starts >= self.progress.workflow.limits.agent_starts {
-                self.agent_limit_reached = true;
+                self.limit_reached = Some(AGENT_LIMIT);
                 break;
             }
-            let attempt = items.attempt;
-            let Some(item) = items.next() else {
+            let next = self.item_steps.get_mut(step);
+            let Some((attempt, item)) = next.and_then(|i| Some((i.attempt, i.next()?))) else {
                 break;
             };
             let work = match self.item_work(step, &item) {

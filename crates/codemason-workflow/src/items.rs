@@ -60,7 +60,7 @@ pub enum ItemsError {
 }
 
 /// The result of one item.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ItemResult {
     /// The item as it is in the list.
     pub item: Value,

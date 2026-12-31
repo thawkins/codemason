@@ -6775,11 +6775,26 @@ impl Storage {
     /// assert_eq!(summaries[0].model_id, "gpt-4o");
     /// ```
     pub fn create_run_cost_summary(&self, row: &RunCostSummaryRow) -> Result<()> {
+        self.create_run_cost_summary_naming(row, None)
+    }
+
+    /// [`Self::create_run_cost_summary`] that also names a model which was used
+    /// and has no known price, so that the stored cost is too low.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the insert fails.
+    pub fn create_run_cost_summary_naming(
+        &self,
+        row: &RunCostSummaryRow,
+        unpriced_model: Option<&str>,
+    ) -> Result<()> {
         let conn = lock_conn!(self)?;
         conn.execute(
             "INSERT INTO run_cost_summaries \
-             (id, session_id, model_id, input_tokens, output_tokens, total_cost_usd, duration_ms, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             (id, session_id, model_id, input_tokens, output_tokens, total_cost_usd, duration_ms, created_at, \
+              unpriced_model) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 row.id,
                 row.session_id,
@@ -6789,9 +6804,37 @@ impl Storage {
                 row.total_cost_usd,
                 row.duration_ms as i64,
                 row.created_at,
+                unpriced_model,
             ],
         )?;
         Ok(())
+    }
+
+    /// What the session `root` and all sessions below it have cost so far.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn session_tree_cost(&self, root: &str) -> Result<TreeCost> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "WITH RECURSIVE tree(id) AS ( \
+                 SELECT ?1 \
+                 UNION SELECT s.id FROM sessions s JOIN tree t ON s.parent_id = t.id) \
+             SELECT r.unpriced_model, SUM(r.total_cost_usd) \
+             FROM run_cost_summaries r JOIN tree t ON r.session_id = t.id \
+             GROUP BY r.unpriced_model ORDER BY r.unpriced_model",
+        )?;
+        let rows = stmt.query_map(params![root], |row| {
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, f64>(1)?))
+        })?;
+        let mut cost = TreeCost::default();
+        for row in rows {
+            let (unpriced, usd) = row?;
+            cost.usd += usd;
+            cost.unpriced.extend(unpriced);
+        }
+        Ok(cost)
     }
 
     /// Retrieves all run-cost summaries for a session, ordered chronologically
@@ -11306,6 +11349,16 @@ fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
         metadata: metadata_str,
         blocked_by,
     })
+}
+
+/// What a session and all sessions below it have cost.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TreeCost {
+    /// The sum in US dollars, without what is not known.
+    pub usd: f64,
+    /// Models that were used and have no known price, by name. With any, the cost
+    /// is higher than `usd`.
+    pub unpriced: Vec<String>,
 }
 
 /// Per-model usage totals aggregated from `run_cost_summaries`.

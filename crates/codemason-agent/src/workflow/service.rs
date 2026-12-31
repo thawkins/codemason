@@ -9,16 +9,16 @@
 //! run), `super::progress` (rebuilding a run from its records),
 //! `codemason-storage` (run records), `codemason-workflow` (inputs).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
 use codemason_storage::{
-    CancelOutcome, DecideOutcome, NewWorkflowRun, SessionKind, Storage, WorkflowRunRow,
+    CancelOutcome, DecideOutcome, NewWorkflowRun, SessionKind, Storage, TreeCost, WorkflowRunRow,
     WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
 };
-use codemason_workflow::{Exit, Outcome, resolve_inputs};
+use codemason_workflow::{Exit, Outcome, Step, Workflow, resolve_inputs};
 use tokio::task::JoinHandle;
 
 use super::discovery::{
@@ -29,6 +29,8 @@ use super::live::LiveRun;
 use super::progress::Progress;
 use super::runner::{Claim, RunEnd, Runner, Timing, now_ms, publish_update};
 use super::steps::{PromptMode, StepEnv};
+use crate::agent::ModelRef;
+use crate::cost::is_free_provider;
 use crate::session::processor::SessionProcessor;
 
 /// A run that this process is advancing. Dropping it does not stop the run.
@@ -132,6 +134,8 @@ pub struct RunReport {
     pub steps: Vec<WorkflowStepRow>,
     /// The approvals that wait for a decision.
     pub waiting: Vec<WaitingApproval>,
+    /// What all sessions of the run have cost so far.
+    pub cost: TreeCost,
 }
 
 /// A run as shown in a list of runs.
@@ -220,6 +224,46 @@ impl WorkflowService {
             &self.working_dir,
             &self.processor.load_config_cached(),
         )
+    }
+
+    /// The models that agents of `workflow` would use now and that have no known
+    /// price, by name. `limits.cost_usd` does not cover them.
+    pub fn unpriced_models(&self, workflow: &Workflow) -> Vec<String> {
+        let config = self.processor.load_config_cached();
+        let prices = crate::cost::merged_prices(&config.prices);
+        let used = workflow.steps.values().filter_map(|step| match step {
+            Step::Agent { role, .. } => Some(role),
+            Step::Check {
+                role, run: None, ..
+            }
+            | Step::Foreach {
+                role, run: None, ..
+            } => role.as_ref(),
+            Step::Check { run: Some(_), .. }
+            | Step::Foreach { run: Some(_), .. }
+            | Step::Command { .. }
+            | Step::Approval { .. } => None,
+        });
+        let models: BTreeSet<String> = used
+            .filter_map(|name| {
+                let role = workflow.roles.get(name)?;
+                let model = match self.processor.agent_manager.get() {
+                    Some(manager) => manager.resolve_subagent_model(
+                        &role.agent,
+                        role.model.as_deref(),
+                        &self.working_dir,
+                        &config,
+                        "workflow step",
+                    ),
+                    None => role.model.clone(),
+                };
+                let model = ModelRef::split_slash_or_colon(&model?)?;
+                let is_known =
+                    is_free_provider(&model.provider_id) || prices.contains_key(&model.model_id);
+                (!is_known).then_some(model.model_id)
+            })
+            .collect();
+        models.into_iter().collect()
     }
 
     /// Find the workflow called `name` as [`Self::load`] does, and read it.
@@ -978,7 +1022,9 @@ fn read_report(
         is_live(row.owner.as_deref(), row.heartbeat_ms, stale_before),
         !waiting.is_empty(),
     );
+    let cost = storage.session_tree_cost(&row.run_session_id)?;
     Ok(RunReport {
+        cost,
         run: row,
         status,
         steps,

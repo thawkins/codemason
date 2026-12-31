@@ -6031,9 +6031,10 @@ impl SessionProcessor {
     ) -> impl Fn(u64) + use<> {
         let prices = merged_prices(&turn.session_config.prices);
         let bus = self.event_bus.clone();
-        let storage = self.session_manager.storage().clone();
+        let sessions = Arc::clone(&self.session_manager);
         let sid = session_id.to_string();
         let model_id = turn.model_ref.model_id.clone();
+        let is_free = crate::cost::is_free_provider(&turn.model_ref.provider_id);
         move |duration_ms: u64| {
             let (input_tokens, output_tokens) = accum
                 .lock()
@@ -6062,14 +6063,10 @@ impl SessionProcessor {
                 duration_ms,
                 created_at: chrono::Utc::now().to_rfc3339(),
             };
-            let storage_for_persist = storage.clone();
-            tokio::task::spawn_blocking(move || {
-                // Best-effort persist: a failure silently breaks the
-                // `--include-cost` export, so at least log it.
-                if let Err(e) = storage_for_persist.create_run_cost_summary(&row) {
-                    tracing::warn!(error = %e, "run cost summary persist failed");
-                }
-            });
+            let unpriced = summary
+                .unpriced
+                .filter(|model| !(is_free && *model == model_id));
+            sessions.write_cost(row, unpriced);
             bus.publish(Event::RunCostSummary {
                 session_id: sid.clone(),
                 model_id: model_id.clone(),

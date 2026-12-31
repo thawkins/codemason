@@ -131,7 +131,11 @@ pub fn open(
     storage: Arc<Storage>,
     max_agents: usize,
 ) -> World {
-    let w = open_without_agents(dir, provider, storage);
+    with_agents(open_without_agents(dir, provider, storage), max_agents)
+}
+
+/// Gives the process of `w` an agent manager.
+pub fn with_agents(w: World, max_agents: usize) -> World {
     let event_bus = Arc::clone(&w.processor.event_bus);
     let manager = AgentManager::new(event_bus, Arc::clone(&w.processor), max_agents, 600);
     assert!(w.processor.agent_manager.set(Arc::new(manager)).is_ok());
@@ -143,6 +147,16 @@ pub fn open_without_agents(
     dir: Arc<tempfile::TempDir>,
     provider: ScriptedProvider,
     storage: Arc<Storage>,
+) -> World {
+    open_with_config(dir, provider, storage, Config::default())
+}
+
+/// A process with `config` that has no agent manager.
+pub fn open_with_config(
+    dir: Arc<tempfile::TempDir>,
+    provider: ScriptedProvider,
+    storage: Arc<Storage>,
+    config: Config,
 ) -> World {
     let requests = Arc::clone(&provider.shared_captured);
     let mut providers = ProviderRegistry::new();
@@ -158,7 +172,7 @@ pub fn open_without_agents(
         Arc::new(create_default_registry()),
         Arc::new(parking_lot::RwLock::new(PermissionChecker::new(Vec::new()))),
         event_bus,
-        Some(Config::default()),
+        Some(config),
     );
     processor.stream_config.retry_backoff_secs = 0;
     processor.auto_approve = true;
