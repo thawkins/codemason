@@ -449,6 +449,7 @@ fn test_run_cost_summary() {
         output_tokens: 50,
         total_cost_usd: 0.00075,
         duration_ms: 1234,
+        detail: codemason_types::cost::CostDetail::default(),
     });
     assert_eq!(name, "run_cost_summary");
     assert_eq!(v["session_id"], "s1");
@@ -458,6 +459,60 @@ fn test_run_cost_summary() {
     let cost = v["total_cost_usd"].as_f64().unwrap();
     assert!((cost - 0.00075).abs() < 1e-9);
     assert_eq!(v["duration_ms"], 1234);
+}
+
+/// The details are beside the fields that were there before.
+#[test]
+fn test_run_cost_summary_details() {
+    let (_, v) = parse_data(&Event::RunCostSummary {
+        session_id: "s1".into(),
+        model_id: "gpt-4o".into(),
+        input_tokens: 100,
+        output_tokens: 50,
+        total_cost_usd: 0.5,
+        duration_ms: 1234,
+        detail: codemason_types::cost::CostDetail {
+            run_id: "r1".into(),
+            state: codemason_types::cost::CostState::Partial,
+            requests: 3,
+            cache_read_tokens: 40,
+            cache_write_tokens: 4,
+        },
+    });
+    let expected = serde_json::json!({
+        "session_id": "s1", "model_id": "gpt-4o", "input_tokens": 100, "output_tokens": 50,
+        "total_cost_usd": 0.5, "duration_ms": 1234, "run_id": "r1", "state": "partial",
+        "requests": 3, "cache_read_tokens": 40, "cache_write_tokens": 4,
+    });
+    assert_eq!(v, expected);
+}
+
+#[test]
+fn test_request_costed() {
+    let (name, v) = parse_data(&Event::RequestCosted {
+        session_id: "s1".into(),
+        run_id: "r1".into(),
+        cost: codemason_types::cost::RequestCost {
+            provider_id: "openai".into(),
+            model_id: "gpt-4o".into(),
+            purpose: codemason_types::cost::CostPurpose::GoalCheck,
+            input_tokens: 100,
+            output_tokens: 50,
+            cache_read_tokens: 40,
+            cache_write_tokens: 4,
+            cost_usd: None,
+            state: codemason_types::cost::CostState::Unknown,
+        },
+    });
+    assert_eq!(name, "request_costed");
+    let expected = serde_json::json!({
+        "session_id": "s1", "run_id": "r1", "cost": {
+            "provider_id": "openai", "model_id": "gpt-4o", "purpose": "goal_check",
+            "input_tokens": 100, "output_tokens": 50, "cache_read_tokens": 40,
+            "cache_write_tokens": 4, "cost_usd": null, "state": "unknown",
+        },
+    });
+    assert_eq!(v, expected);
 }
 
 #[test]

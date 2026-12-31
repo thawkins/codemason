@@ -26,6 +26,8 @@ use futures::StreamExt;
 use tracing::debug;
 use uuid::Uuid;
 
+use codemason_types::cost::CostPurpose;
+
 /// Upper bound on a single tool call's accumulated `args_json` (1 MiB).
 ///
 /// Deltas past the cap are dropped so the malformed buffer fails the
@@ -40,6 +42,7 @@ const MAX_TOOL_CALL_ARGS_BYTES: usize = 1024 * 1024;
 const TRUNCATED_ARGS_SENTINEL: &str = "\" __args_truncated__";
 
 use crate::agent::AgentInfo;
+use crate::cost::TurnMeter;
 use crate::event::{Event, FinishReason};
 use crate::llm::{ChatContent, ChatMessage, ChatRequest, StreamEvent, ToolDefinition};
 use crate::session::history::{
@@ -67,8 +70,13 @@ async fn cancelled(flag: &std::sync::atomic::AtomicBool) {
 pub(crate) struct TurnClient {
     /// The agent's model reference (provider id + model id).
     pub model_ref: crate::agent::ModelRef,
-    /// The created LLM client.
+    /// The client for the steps of the conversation.
     pub client: Arc<dyn crate::llm::LlmClient>,
+    /// The same client, for compactions.
+    pub compaction_client: Arc<dyn crate::llm::LlmClient>,
+    /// The created LLM client. Its requests are not metered: a check that uses
+    /// the turn's model wraps it for a purpose of its own.
+    pub unmetered: Arc<dyn crate::llm::LlmClient>,
     /// The per-turn config wrapped in `Arc` for cheap cloning into `ToolContext`.
     pub session_config: Arc<codemason_config::Config>,
     /// The rules of the job this session works for, if any. `session_config` is
@@ -97,6 +105,22 @@ pub(crate) struct TurnClient {
     /// the base registry, or the project's own when it opened its MCP
     /// servers. Every list, lookup and dispatch in the turn reads this one.
     pub tool_registry: Arc<crate::tool::ToolRegistry>,
+}
+
+impl TurnClient {
+    /// Sends the requests of the turn through `meter` from now on.
+    pub(crate) fn meter_with(&mut self, meter: &TurnMeter) {
+        let wrap = |purpose| {
+            meter.wrap(
+                Arc::clone(&self.unmetered),
+                &self.model_ref.provider_id,
+                purpose,
+            )
+        };
+        let (client, compaction_client) = (wrap(CostPurpose::Chat), wrap(CostPurpose::Compaction));
+        self.client = client;
+        self.compaction_client = compaction_client;
+    }
 }
 
 /// Mutable state shared across loop iterations.
@@ -530,7 +554,9 @@ impl SessionProcessor {
 
         Ok(TurnClient {
             model_ref,
-            client,
+            client: Arc::clone(&client),
+            compaction_client: Arc::clone(&client),
+            unmetered: client,
             session_config,
             job_rules,
             parsed_hook_configs,
@@ -1510,7 +1536,7 @@ impl SessionProcessor {
                                 output_tokens,
                             });
                         }
-                        // Only of use for costing.
+                        // Only of use for costing: the meter of the client has them.
                         StreamEvent::UsageDetails { .. } | StreamEvent::ServedBy { .. } => {}
                         StreamEvent::Error { message } => {
                             // Redact once at receipt: the message is published
@@ -2046,7 +2072,7 @@ impl SessionProcessor {
             context_window,
             self.resolve_max_output(&turn.model_ref).await,
             &self.fitted_compaction(session_id, &turn.session_config.compaction, context_window),
-            &turn.client,
+            &turn.compaction_client,
             &self.event_bus,
             &self.stream_config,
             // Emergency compaction runs after the LLM call

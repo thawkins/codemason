@@ -584,6 +584,7 @@ impl App {
                 output_tokens,
                 total_cost_usd,
                 duration_ms,
+                ..
             } if self.is_current_session(session_id) => {
                 self.on_run_cost_summary(
                     model_id,

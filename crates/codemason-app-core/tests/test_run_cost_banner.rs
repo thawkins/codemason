@@ -26,6 +26,7 @@ async fn test_run_cost_summary_sets_banner_and_logs() {
         output_tokens: 567,
         total_cost_usd: 0.012_345_6,
         duration_ms: 4_250,
+        detail: codemason_types::cost::CostDetail::default(),
     })
     .await;
 
@@ -83,6 +84,7 @@ async fn test_run_cost_summary_other_session_is_ignored() {
         output_tokens: 50,
         total_cost_usd: 0.01,
         duration_ms: 1_000,
+        detail: codemason_types::cost::CostDetail::default(),
     })
     .await;
 

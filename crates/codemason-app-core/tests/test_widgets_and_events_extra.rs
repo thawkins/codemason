@@ -897,6 +897,7 @@ async fn event_run_cost_summary_sets_banner() {
         output_tokens: 250,
         total_cost_usd: 0.0123,
         duration_ms: 4321,
+        detail: codemason_types::cost::CostDetail::default(),
     })
     .await;
     assert!(app.session.run_cost_banner.is_some());

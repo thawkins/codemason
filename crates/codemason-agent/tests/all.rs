@@ -1082,3 +1082,5 @@ mod test_sandbox_lease;
 mod test_sandbox_prompt;
 #[path = "test_sandbox_timeout.rs"]
 mod test_sandbox_timeout;
+#[path = "test_turn_meter.rs"]
+mod test_turn_meter;

@@ -23,9 +23,11 @@ use std::sync::Arc;
 
 use crate::agent::{AgentInfo, AgentMode, ModelRef};
 use crate::compaction::{CompactionOutcome, estimate_text_tokens, estimate_tool_tokens};
+use crate::cost::{PriceBook, TurnMeter};
 use crate::message::Role;
 use crate::session::processor::SessionProcessor;
 use crate::tool::alias_table::AliasTable;
+use codemason_types::cost::{CostPurpose, group_parts};
 
 impl SessionProcessor {
     /// Compact a session's history via the dedicated compaction runner.
@@ -128,8 +130,15 @@ impl SessionProcessor {
                 &never,
             )
             .await?
-            .client
+            .unmetered
         };
+        // This is no turn, so its cost is stored but not published as one.
+        let meter = TurnMeter::new(PriceBook::new(&cfg), |_| {});
+        let compaction_client = meter.wrap(
+            compaction_client,
+            &effective_model_ref.provider_id,
+            CostPurpose::Compaction,
+        );
 
         if cancel.load(Ordering::Relaxed) {
             bail!("compaction cancelled");
@@ -158,7 +167,18 @@ impl SessionProcessor {
             &self.stream_config,
             cancel,
         )
-        .await?;
+        .await;
+        // Before the outcome is looked at: a compaction that failed can have
+        // been billed too.
+        let parts = group_parts(&meter.requests());
+        if !parts.is_empty() {
+            let sid = session_id.to_string();
+            let stored = self.storage_op(move |s| s.create_cost_parts(&sid, &parts));
+            if let Err(e) = stored.await {
+                tracing::warn!(session_id, error = %e, "compaction cost persist failed");
+            }
+        }
+        let outcome = outcome?;
 
         // Replace the persisted history with the compacted form so the next
         // turn loads `[compaction_message, ...recent]` and not the full

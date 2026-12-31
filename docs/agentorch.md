@@ -114,13 +114,15 @@ per-step methods in `session/processor.rs`.
 The incoming `Message` is written via `storage_op(s.create_message)`, then
 `Event::MessageStart` is published.
 
-### 4.2 Run-cost accumulator listener (`spawn_usage_listener`)
+### 4.2 Run-cost meter (`cost/meter.rs`)
 
-Once `prepare_client` (§4.3) has returned, a background task subscribes to
-`Event::TokenUsage` and accumulates input/output tokens for the turn. The closure
-built by `run_cost_summary_publisher` computes `compute_run_cost`
-(`cost/mod.rs`) and publishes `Event::RunCostSummary` at the end. Cost
-persistence uses `RunCostSummaryRow` (FR-018).
+Once `prepare_client` (§4.3) has returned, the turn's client is wrapped in a
+`TurnMeter`, which records and prices every request that goes through it: the
+steps of the conversation, compactions, goal checks and security checks. Each
+request is published as `Event::RequestCosted` when it ends. The closure built by
+`run_cost_summary_publisher` adds them up (`RunCostSummary` in `cost/mod.rs`),
+publishes `Event::RunCostSummary` at the end, and stores the turn with its parts
+(`RunCostSummaryRow`, FR-018).
 
 ### 4.3 prepare_client (`session/loop_steps.rs`)
 

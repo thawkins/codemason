@@ -36,6 +36,10 @@ pub const MET: &str = r#"{"met": true, "reason": "42 passed"}"#;
 /// An answer of the check.
 pub const NOT_MET: &str = r#"{"met": false, "reason": "3 tests still fail."}"#;
 
+/// A provider that follows the same script and is billed, which `ollama` is not.
+/// Its model `gpt-4o` has a price.
+pub const BILLED: &str = "testprov";
+
 /// An answer of the agent.
 #[derive(Clone)]
 pub enum Reply {
@@ -68,7 +72,8 @@ pub struct Script {
     release: tokio::sync::Notify,
 }
 
-struct ScriptedProvider(Arc<Script>);
+/// A provider with this id.
+struct ScriptedProvider(&'static str, Arc<Script>);
 struct ScriptedClient(Arc<Script>);
 
 /// The text of the message of `request` at `index`.
@@ -173,7 +178,7 @@ impl LlmClient for ScriptedClient {
 #[async_trait::async_trait]
 impl Provider for ScriptedProvider {
     fn id(&self) -> &'static str {
-        "ollama"
+        self.0
     }
 
     fn name(&self) -> &'static str {
@@ -183,7 +188,7 @@ impl Provider for ScriptedProvider {
     fn default_models(&self) -> Vec<ModelInfo> {
         vec![ModelInfo {
             id: "qwen3:latest".to_string(),
-            provider_id: "ollama".to_string(),
+            provider_id: self.0.to_string(),
             name: "Qwen3".to_string(),
             cost: Cost {
                 input: 0.0,
@@ -214,7 +219,7 @@ impl Provider for ScriptedProvider {
         _base_url: Option<&str>,
         _options: &HashMap<String, Value>,
     ) -> Result<Box<dyn LlmClient>> {
-        Ok(Box::new(ScriptedClient(Arc::clone(&self.0))))
+        Ok(Box::new(ScriptedClient(Arc::clone(&self.1))))
     }
 }
 
@@ -261,12 +266,18 @@ impl Rig {
             ..Script::default()
         });
         let mut providers = ProviderRegistry::new();
-        providers.register(Box::new(ScriptedProvider(Arc::clone(&script))));
+        providers.register(Box::new(ScriptedProvider("ollama", Arc::clone(&script))));
+        providers.register(Box::new(ScriptedProvider(BILLED, Arc::clone(&script))));
+        storage
+            .set_provider_auth(BILLED, "no-key")
+            .expect("a stored key");
         let bus = Arc::new(EventBus::new(256));
         let events = bus.subscribe();
         let sessions = Arc::new(SessionManager::new(storage, Arc::clone(&bus)));
-        let config: Config =
-            serde_json::from_value(json!({ "loop": settings })).expect("a valid config");
+        let config: Config = serde_json::from_value(json!({ "loop": settings, "prices": [
+            {"model": "gpt-4o", "input_per_1m": 2.5, "output_per_1m": 10.0},
+        ]}))
+        .expect("a valid config");
         let mut processor = processor_fixture::processor(
             sessions,
             Arc::new(providers),

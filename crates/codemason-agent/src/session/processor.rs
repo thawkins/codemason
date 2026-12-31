@@ -15,7 +15,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::LazyLock;
-use std::sync::Mutex;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -23,10 +22,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use serde_json::Value;
 use tracing::{debug, warn};
-use uuid::Uuid;
 
 use crate::agent::AgentInfo;
-use crate::cost::{UsageRecord, compute_run_cost, merged_prices};
+use crate::cost::{PriceBook, RunCostSummary, TurnMeter};
 use crate::error::classify_message;
 use crate::event::{CutOff, Event, EventBus, FinishReason};
 use crate::llm::{ChatContent, ChatMessage, ContentPart, ToolDefinition};
@@ -46,6 +44,7 @@ use crate::session::permissions::{
 };
 use crate::tool::alias_table::AliasTable;
 use crate::tool::{ToolContext, ToolRegistry};
+use codemason_types::cost::{CostPurpose, group_parts};
 
 // Re-export the public helpers that external callers (tests, benches) import
 // from `session::processor::...` so the extraction does not break those paths.
@@ -3875,7 +3874,7 @@ impl SessionProcessor {
         // model/provider, unusable key, client construction failure) is an
         // unrecoverable provider-stage error - terminate an active loop with
         // status `error` and surface the reason; no retry of the stage.
-        let turn = match self
+        let mut turn = match self
             .prepare_client(session_id, &user_msg.id, agent, rules, &cancel_flag)
             .await
         {
@@ -3918,24 +3917,14 @@ impl SessionProcessor {
             }
         }
 
-        // T-012: per-run cost tracking. Set up a listener for `Event::TokenUsage`
-        // so we can accumulate usage across all loop iterations, then publish a single `Event::RunCostSummary` when the
-        // run ends. The listener is aborted on return so it never leaks.
-        let usage_accum = Arc::new(Mutex::new((0u64, 0u64)));
-        let usage_listener = self.spawn_usage_listener(session_id, usage_accum.clone());
-        use crate::session::AbortOnDrop;
-        let _usage_guard = AbortOnDrop(usage_listener);
-
-        // The checks of a loop's goal are requests too, but not of the agent, and
-        // can be of another model: as `Event::TokenUsage` they would count for the
-        // size of the context.
-        let check_usage = Arc::new(Mutex::new(Vec::new()));
-        let publish_run_cost_summary = self.run_cost_summary_publisher(
-            session_id,
-            &turn,
-            usage_accum.clone(),
-            Arc::clone(&check_usage),
-        );
+        // T-012: per-run cost tracking. Every request of the turn goes through a
+        // client of this meter, the checks and compactions too. They publish no
+        // `Event::TokenUsage`, which would count for the size of the context. A
+        // single `Event::RunCostSummary` is published when the run ends.
+        let meter = self.turn_meter(session_id, &run_id, &turn.session_config);
+        turn.meter_with(&meter);
+        let publish_run_cost_summary =
+            self.run_cost_summary_publisher(session_id, &run_id, &turn, meter.clone());
 
         // 3-5. System prompt, chat history, and the agent-loop setup.
         let setup_msg_id = turn_user_msg_id.clone();
@@ -3949,7 +3938,7 @@ impl SessionProcessor {
                 run_id,
                 turn_user_msg_id,
                 publish_run_cost_summary: &publish_run_cost_summary,
-                check_usage: &check_usage,
+                meter: &meter,
             })
             .await
         {
@@ -4048,7 +4037,7 @@ impl SessionProcessor {
             run_id,
             turn_user_msg_id,
             publish_run_cost_summary,
-            check_usage,
+            meter,
         } = scope;
 
         // 3. Build system prompt
@@ -4156,7 +4145,7 @@ impl SessionProcessor {
             run_id,
             turn_user_msg_id,
             publish_run_cost_summary,
-            check_usage,
+            meter,
             system_prompt: std::sync::Arc::clone(&system_prompt),
             turn_prompt,
             context_window,
@@ -4510,7 +4499,6 @@ impl SessionProcessor {
                 &env.run_id,
             )
             .await;
-            tokio::task::yield_now().await;
             (env.publish_run_cost_summary)(total_elapsed_ms);
             return std::ops::ControlFlow::Break(StepExit::Return(Ok(Message::new(
                 session_id,
@@ -5529,7 +5517,6 @@ impl SessionProcessor {
                     Some(checked)
                 }
             };
-            env.record_check_usage(tokens);
             if let Some(tracker) = state.loop_tracker.as_mut() {
                 tracker.record_tokens(tokens.0, tokens.1);
                 self.persist_loop_tracker(session_id, tracker, None).await;
@@ -5615,7 +5602,7 @@ impl SessionProcessor {
         let config = &env.turn.session_config;
         let check = async {
             let (model, client) = match &config.r#loop.judge_model {
-                None => (env.turn.model_ref.clone(), Arc::clone(&env.turn.client)),
+                None => (env.turn.model_ref.clone(), Arc::clone(&env.turn.unmetered)),
                 Some(model) => {
                     let model = crate::agent::ModelRef {
                         provider_id: model.provider_id.clone(),
@@ -5628,6 +5615,9 @@ impl SessionProcessor {
                     (model, client)
                 }
             };
+            let client = env
+                .meter
+                .wrap(client, &model.provider_id, CostPurpose::GoalCheck);
             let checker = crate::goal::GoalChecker::new(model, client);
             checker.check(goal, evidence, tokens).await
         };
@@ -5787,7 +5777,6 @@ impl SessionProcessor {
             let total_elapsed_ms = total_start.elapsed().as_millis() as u64;
             self.finish_cancelled_turn(session_id, assistant_parts, assistant_msg_id, run_id)
                 .await;
-            tokio::task::yield_now().await;
             publish_run_cost_summary(total_elapsed_ms);
             return Ok(Message::new(session_id, Role::Assistant, vec![]));
         }
@@ -5799,7 +5788,6 @@ impl SessionProcessor {
             let total_elapsed_ms = total_start.elapsed().as_millis() as u64;
             self.finish_cancelled_turn(session_id, assistant_parts, assistant_msg_id, run_id)
                 .await;
-            tokio::task::yield_now().await;
             publish_run_cost_summary(total_elapsed_ms);
             // T-007 (FR-011): a watchdog abort is an unrecoverable tool-stage
             // failure - terminate an active loop with status `error`.
@@ -5845,15 +5833,6 @@ impl SessionProcessor {
             "Agent loop finished - timing breakdown: total={}ms, model_wait={}ms, other={}ms",
             total_elapsed_ms, cumulative_model_wait_ms, other_ms
         );
-        // Yield once before publishing the cost summary: the accumulator task
-        // is driven by `Event::TokenUsage` events on the bus, so on a fully
-        // mocked (fast) provider the loop can reach this point having been the
-        // only task polled since the final usage event. The yield lets the
-        // accumulator drain those events so the summary reports real tokens
-        // instead of zero. A single yield keeps the summary synchronous with
-        // the rest of the teardown (which the callers rely on) and cannot
-        // deadlock.
-        tokio::task::yield_now().await;
         publish_run_cost_summary(total_elapsed_ms);
         let end_reason = state.last_finish_reason.unwrap_or(FinishReason::Stop);
         let cut_off = state.step_limit_reached.then_some(CutOff::StepLimit);
@@ -5946,84 +5925,47 @@ impl SessionProcessor {
         std::ops::ControlFlow::Continue(())
     }
 
-    /// Subscribe to `Event::TokenUsage` for one session and accumulate its
-    /// input/output token totals into `accum` until the session's
-    /// `Event::MessageEnd` (T-012). The caller aborts the task on return.
-    fn spawn_usage_listener(
+    /// Create the meter of a turn, which publishes each of its requests as an
+    /// `Event::RequestCosted`.
+    fn turn_meter(
         &self,
         session_id: &str,
-        accum: Arc<Mutex<(u64, u64)>>,
-    ) -> tokio::task::JoinHandle<()> {
+        run_id: &codemason_types::id::RunId,
+        config: &codemason_config::Config,
+    ) -> TurnMeter {
         let bus = self.event_bus.clone();
-        let sid = session_id.to_string();
-        // Subscribe synchronously BEFORE spawning the task. `tokio::spawn`
-        // only queues the future; the task may not be polled until after a
-        // fast LLM exchange has already published its `TokenUsage` events.
-        // Subscribing here closes that window so no usage is missed.
-        let mut rx = bus.subscribe();
-        tokio::spawn(async move {
-            loop {
-                match rx.recv().await {
-                    Ok(Event::TokenUsage {
-                        session_id,
-                        input_tokens,
-                        output_tokens,
-                    }) if session_id == sid => {
-                        let mut locked = accum
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        locked.0 += input_tokens;
-                        locked.1 += output_tokens;
-                    }
-                    Ok(Event::MessageEnd { session_id, .. }) if session_id == sid => break,
-                    Ok(_) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
-                        tracing::debug!(
-                            dropped,
-                            session_id = %sid,
-                            "usage listener lagged; continuing to accumulate token usage"
-                        );
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
+        let (session_id, run_id) = (session_id.to_string(), run_id.to_string());
+        TurnMeter::new(PriceBook::new(config), move |cost| {
+            bus.publish(Event::RequestCosted {
+                session_id: session_id.clone(),
+                run_id: run_id.clone(),
+                cost: cost.clone(),
+            });
         })
     }
 
     /// Build the closure that publishes (and persists) this run's
-    /// `Event::RunCostSummary` from the accumulated token usage (T-012).
+    /// `Event::RunCostSummary` from what `meter` has recorded (T-012).
     fn run_cost_summary_publisher(
         &self,
         session_id: &str,
+        run_id: &codemason_types::id::RunId,
         turn: &crate::session::loop_steps::TurnClient,
-        accum: Arc<Mutex<(u64, u64)>>,
-        check_usage: Arc<Mutex<Vec<UsageRecord>>>,
+        meter: TurnMeter,
     ) -> impl Fn(u64) + use<> {
-        let prices = merged_prices(&turn.session_config.prices);
         let bus = self.event_bus.clone();
         let storage = self.session_manager.storage().clone();
         let sid = session_id.to_string();
+        let run_id = run_id.to_string();
         let model_id = turn.model_ref.model_id.clone();
         move |duration_ms: u64| {
-            let (input_tokens, output_tokens) = accum
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            let mut usage = check_usage
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            usage.push(UsageRecord {
-                model_id: model_id.clone(),
-                input_tokens,
-                output_tokens,
-            });
-            let summary = compute_run_cost(usage, &prices);
+            let requests = meter.requests();
+            let summary = RunCostSummary::new(&run_id, &requests);
             // Persist the summary so it can be attached to an explicit
             // `--include-cost` session export (FR-018). Stored separately
             // from the transcript so the default export never leaks cost.
             let row = crate::storage::RunCostSummaryRow {
-                id: Uuid::new_v4().to_string(),
+                id: run_id.clone(),
                 session_id: sid.clone(),
                 model_id: model_id.clone(),
                 input_tokens: summary.total_input_tokens,
@@ -6031,19 +5973,14 @@ impl SessionProcessor {
                 total_cost_usd: summary.total_cost_usd,
                 duration_ms,
                 created_at: chrono::Utc::now().to_rfc3339(),
-                // A model without a price counts as $0 here, so $0 is unknown.
-                detail: codemason_types::cost::CostDetail {
-                    state: codemason_types::cost::CostState::of_unlabelled_cost(
-                        summary.total_cost_usd,
-                    ),
-                    ..Default::default()
-                },
+                detail: summary.detail.clone(),
             };
             let storage_for_persist = storage.clone();
             tokio::task::spawn_blocking(move || {
                 // Best-effort persist: a failure silently breaks the
                 // `--include-cost` export, so at least log it.
-                if let Err(e) = storage_for_persist.create_run_cost_summary(&row) {
+                let parts = group_parts(&requests);
+                if let Err(e) = storage_for_persist.create_run_cost(&row, &parts) {
                     tracing::warn!(error = %e, "run cost summary persist failed");
                 }
             });
@@ -6054,6 +5991,7 @@ impl SessionProcessor {
                 output_tokens: summary.total_output_tokens,
                 total_cost_usd: summary.total_cost_usd,
                 duration_ms,
+                detail: summary.detail,
             });
         }
     }
@@ -6345,7 +6283,7 @@ impl SessionProcessor {
             self.resolve_max_output(&turn.model_ref).await,
             &config,
             previous_summary.as_deref(),
-            &turn.client,
+            &turn.compaction_client,
             &self.event_bus,
             "auto",
             &self.stream_config,
@@ -7054,7 +6992,7 @@ impl SessionProcessor {
     /// so the caller skips the analyzer entirely. When enabled, resolves the
     /// effective `(provider, model)` - the `security_analyzer.model` override
     /// wins over the session's primary model - and returns the warm client plus
-    /// the model id and the configured timeout.
+    /// the model and the configured timeout.
     ///
     /// A failure to resolve the provider, API key, or client is logged and
     /// degrades to `None`; the caller then falls back to the normal permission
@@ -7064,7 +7002,7 @@ impl SessionProcessor {
         &self,
         cfg: &codemason_config::Config,
         session_model_ref: &crate::agent::ModelRef,
-    ) -> Option<(Arc<dyn crate::llm::LlmClient>, String, u64)> {
+    ) -> Option<(Arc<dyn crate::llm::LlmClient>, crate::agent::ModelRef, u64)> {
         let section = cfg.security_analyzer.as_ref()?;
         if !section.enabled {
             return None;
@@ -7076,6 +7014,10 @@ impl SessionProcessor {
                 session_model_ref.provider_id.clone(),
                 session_model_ref.model_id.clone(),
             ),
+        };
+        let model = crate::agent::ModelRef {
+            provider_id: provider_id.clone(),
+            model_id: model_id.clone(),
         };
         let timeout_secs = section.timeout_secs;
 
@@ -7153,7 +7095,7 @@ impl SessionProcessor {
                         .and_then(|entry| entry.client_for(own_fingerprint, None))
                 })
         } {
-            return Some((cached, model_id, timeout_secs));
+            return Some((cached, model, timeout_secs));
         }
         match provider.create_client(&api_key, None, &options).await {
             Ok(c) => {
@@ -7161,7 +7103,7 @@ impl SessionProcessor {
                 // A client built with the empty fallback key is not cached, so
                 // the analyzer recovers once the key becomes resolvable.
                 if !key_resolved {
-                    return Some((arc, model_id, timeout_secs));
+                    return Some((arc, model, timeout_secs));
                 }
                 let mut cache = self.llm_client_cache.write();
                 const MAX_LLM_CLIENTS: usize = 8;
@@ -7174,7 +7116,7 @@ impl SessionProcessor {
                     cache_key,
                     CachedLlmClient::new(Arc::clone(&arc), own_fingerprint, None),
                 );
-                Some((arc, model_id, timeout_secs))
+                Some((arc, model, timeout_secs))
             }
             Err(e) => {
                 tracing::warn!(provider = %provider_id, model = %model_id, error = %e, "security analyzer client creation failed; analyzer disabled for this turn");
@@ -7421,8 +7363,8 @@ struct TurnScope<'a> {
     turn_user_msg_id: String,
     /// Publishes the turn's `Event::RunCostSummary` for a run duration.
     publish_run_cost_summary: &'a (dyn Fn(u64) + Sync),
-    /// What the goal checks of the turn used, for that summary.
-    check_usage: &'a Mutex<Vec<UsageRecord>>,
+    /// Records the turn's requests, for that summary.
+    meter: &'a TurnMeter,
 }
 
 /// The read-only context every phase of the agent loop consults; built once
@@ -7447,8 +7389,8 @@ struct TurnEnv<'a> {
     turn_user_msg_id: String,
     /// Publishes the turn's `Event::RunCostSummary` for a run duration.
     publish_run_cost_summary: &'a (dyn Fn(u64) + Sync),
-    /// What the goal checks of the turn used, for that summary.
-    check_usage: &'a Mutex<Vec<UsageRecord>>,
+    /// Records the turn's requests, for that summary.
+    meter: &'a TurnMeter,
     /// The turn's system prompt with every advertised tool (the surface each
     /// step's fit renders from).
     system_prompt: Arc<str>,
@@ -7473,23 +7415,6 @@ struct TurnEnv<'a> {
 }
 
 impl TurnEnv<'_> {
-    /// Counts the input and output `tokens` of a goal check for the cost summary,
-    /// at the price of the model that was asked.
-    fn record_check_usage(&self, tokens: (u64, u64)) {
-        let judge = self.turn.session_config.r#loop.judge_model.as_ref();
-        let turn_model = &self.turn.model_ref.model_id;
-        let usage = UsageRecord {
-            model_id: judge.map_or(turn_model, |model| &model.model_id).clone(),
-            input_tokens: tokens.0,
-            output_tokens: tokens.1,
-        };
-        let mut checks = self
-            .check_usage
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        checks.push(usage);
-    }
-
     /// Waits until the user has asked this turn to stop.
     async fn interrupted(&self) {
         while !self.interrupt_requested() {
@@ -7670,7 +7595,7 @@ mod tool_phase {
     use tracing::warn;
 
     use super::{
-        ChatContent, ChatMessage, ContentPart, Event, MessagePart, PendingToolCall,
+        ChatContent, ChatMessage, ContentPart, CostPurpose, Event, MessagePart, PendingToolCall,
         SessionProcessor, StepExit, TOOL_QUESTION_WINDOW, TOOL_WATCHDOG_TIMEOUT, ToolCallState,
         ToolCallStatus, ToolContext, ToolDispatchContext, ToolDispatchPipeline, ToolTaskError,
         TurnEnv, TurnState, WatchdogIdentity, canonical_dispatch_name, resolve_tool_call,
@@ -8244,7 +8169,12 @@ mod tool_phase {
                             &self.config_under(turn.job_rules.as_ref()),
                             &turn.model_ref,
                         )
-                        .await;
+                        .await
+                        .map(|(client, model, timeout)| {
+                            let purpose = CostPurpose::SecurityCheck;
+                            let client = env.meter.wrap(client, &model.provider_id, purpose);
+                            (client, model.model_id, timeout)
+                        });
                     // T-009 (FR-008/FR-009/FR-021/FR-022): the loop
                     // restriction guard runs inside the pipeline, before hooks
                     // and the permission checker, so a restricted loop

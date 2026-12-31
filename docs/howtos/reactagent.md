@@ -54,9 +54,9 @@ Location: `process_user_message` in `processor.rs`, before the `loop {`.
    client, model reference, session config, working directory and team context.
    Failure here is an unrecoverable provider-stage error: the run is terminated
    with status `error` and `Err` is returned.
-5. **Per-run cost tracking** — a `TokenUsage` listener accumulates
-   `(input, output)` tokens for the turn; when the turn ends a
-   `RunCostSummary` row is computed from merged price entries and published as
+5. **Per-run cost tracking** — a `TurnMeter` around the client records and
+   prices every request of the turn, its checks and compactions too; when the
+   turn ends they are added up, stored and published as
    `Event::RunCostSummary`.
 6. **System prompt build** — `build_turn_system_prompt` assembles the agent
    preset, initiatives, tool reference, codeindex guidance and team guidance.
@@ -461,9 +461,10 @@ exhausted, or `/autopilot off` is issued.
 
 ## 11. Observability
 
-- **Run cost** — every turn publishes `Event::RunCostSummary` with accumulated
-  input/output tokens and cost derived from merged `prices` entries
-  (`PriceEntry { model, input_per_1m, output_per_1m }`, USD per 1M tokens).
+- **Run cost** — every request publishes `Event::RequestCosted`, and every turn
+  `Event::RunCostSummary` with its tokens, its cost and how much of that is
+  known. `prices` entries (`PriceEntry`, USD per 1M tokens) come before every
+  price list.
 - **Activity log** — append-only JSONL event store keyed by `RunId`; every
   user/assistant message and termination reason is recorded.
 - **LLM request stats** — `llmstats` slash command shows request statistics
