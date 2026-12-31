@@ -1,5 +1,5 @@
-//! The About dialog: the CodeMason logo, the version and a link to the
-//! GitHub repository.
+//! The About dialog: the CodeMason logo, the version, a link to the GitHub
+//! repository, the author with their email address, and the license.
 //!
 //! The Help tab's About ([`crate::ribbon`]) and the macOS app menu's About
 //! ([`crate::platform::menu`]) open it ([`open`]); [`show`] draws it in a
@@ -35,6 +35,25 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The GitHub repository the dialog links to.
 pub const REPOSITORY_URL: &str = env!("CARGO_PKG_REPOSITORY");
+
+/// Who wrote CodeMason, as the workspace's `authors` has it.
+pub const AUTHOR: &str = "Tim Hawkins";
+
+/// The author's email address, as the workspace's `authors` has it.
+pub const AUTHOR_EMAIL: &str = "tim.thawkins@gmail.com";
+
+/// The license's name, the link to its text.
+pub const LICENSE_NAME: &str = "MIT License";
+
+/// The copyright line of the `LICENSE` file.
+pub const COPYRIGHT: &str = "Copyright (c) 2026 Tim Hawkins";
+
+/// What the license allows and asks, in short.
+pub const LICENSE_SUMMARY: &str = "You may use, copy, change, share and sell CodeMason, as long as \
+     copies keep the copyright and license notice. It comes without warranty.";
+
+/// Where the license's full text is.
+pub const LICENSE_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/LICENSE");
 
 /// The logo drawn on a dark theme: light lettering on a dark ground.
 const LOGO_DARK: &[u8] =
@@ -127,14 +146,24 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> bool {
             );
             ui.add_space(space::LG);
             ui.vertical_centered(|ui| {
-                ui.label(
-                    egui::RichText::new(format!("Version {VERSION}"))
-                        .size(text_size::BODY)
-                        .color(rgb(palette.m3.on_surface_variant)),
-                );
+                let line = |ui: &mut egui::Ui, text: &str| {
+                    ui.label(
+                        egui::RichText::new(text)
+                            .size(text_size::BODY)
+                            .color(rgb(palette.m3.on_surface_variant)),
+                    );
+                };
+                line(ui, &format!("Version {VERSION}"));
                 // Material has no link component; egui's hyperlink takes
                 // the theme's link colour (crate::theme).
                 ui.hyperlink_to(REPOSITORY_URL, REPOSITORY_URL);
+                ui.add_space(space::MD);
+                line(ui, &format!("Author: {AUTHOR}"));
+                ui.hyperlink_to(AUTHOR_EMAIL, format!("mailto:{AUTHOR_EMAIL}"));
+                ui.add_space(space::MD);
+                ui.hyperlink_to(LICENSE_NAME, LICENSE_URL);
+                line(ui, COPYRIGHT);
+                line(ui, LICENSE_SUMMARY);
             });
             ui.add_space(space::LG);
             material_hint(ui, palette, HINT);

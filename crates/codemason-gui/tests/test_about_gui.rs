@@ -1,6 +1,6 @@
 //! Tests for the About dialog (`codemason_gui::dialogs::about`): the Help
-//! tab's About opens it, it shows the version and the repository link, the
-//! logo follows the theme, Close, Esc or a click outside dismisses it, it
+//! tab's About opens it, it shows the version, the repository link, the author
+//! and the license, the logo follows the theme, Close, Esc or a click outside dismisses it, it
 //! fits the smallest window, and app shortcuts do not act behind it.
 
 #[path = "support/mod.rs"]
@@ -10,7 +10,8 @@ use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::about::{
-    ABOUT_TITLE, CLOSE_ABOUT, REPOSITORY_URL, VERSION, is_open, logo_uri,
+    ABOUT_TITLE, AUTHOR, AUTHOR_EMAIL, CLOSE_ABOUT, COPYRIGHT, LICENSE_NAME, LICENSE_SUMMARY,
+    LICENSE_URL, REPOSITORY_URL, VERSION, is_open, logo_uri,
 };
 use codemason_gui::keys::default_keymap;
 use codemason_gui::ribbon::TABS;
@@ -74,6 +75,63 @@ fn test_about_shows_version_and_repository_link() {
     assert!(harness.query_all_by_label(&version).next().is_some());
     assert!(harness.query_all_by_label(REPOSITORY_URL).next().is_some());
     assert_eq!(REPOSITORY_URL, "https://github.com/thawkins/codemason");
+}
+
+#[test]
+fn test_about_shows_author_and_license() {
+    let (_runtime, harness) = opened("codemason-dark");
+    let author = format!("Author: {AUTHOR}");
+    for text in [
+        author.as_str(),
+        AUTHOR_EMAIL,
+        LICENSE_NAME,
+        COPYRIGHT,
+        LICENSE_SUMMARY,
+    ] {
+        assert!(
+            harness.query_all_by_label(text).next().is_some(),
+            "{text:?} is not shown"
+        );
+    }
+}
+
+#[test]
+fn test_about_author_and_license_match_the_repository() {
+    let manifest = include_str!("../../../Cargo.toml");
+    assert!(manifest.contains(&format!("authors = [\"{AUTHOR} <{AUTHOR_EMAIL}>\"]")));
+    let license = include_str!("../../../LICENSE");
+    assert_eq!(license.lines().next(), Some(LICENSE_NAME));
+    assert!(license.lines().any(|line| line == COPYRIGHT));
+    assert_eq!(
+        LICENSE_URL,
+        "https://github.com/thawkins/codemason/blob/main/LICENSE"
+    );
+}
+
+/// The address the links ask to have opened after `label` is clicked.
+fn opened_by(harness: &mut Harness<'static, Shell>, label: &str) -> Vec<String> {
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Link, label)
+        .click();
+    harness.step();
+    harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn test_about_links_open_an_email_and_the_license() {
+    let (_runtime, mut harness) = opened("codemason-dark");
+    let email = format!("mailto:{AUTHOR_EMAIL}");
+    assert_eq!(opened_by(&mut harness, AUTHOR_EMAIL), [email]);
+    assert_eq!(opened_by(&mut harness, LICENSE_NAME), [LICENSE_URL]);
 }
 
 #[test]

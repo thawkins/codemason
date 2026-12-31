@@ -487,10 +487,11 @@ once, while **Cancel** opens nothing. **Config > Setup > Dirs** lists those
 roots and adds another folder the same way, as `/dirs add roots <path> --global`
 does, with no reload needed.
 The **Help** tab's **About** opens a dialog with the
-CodeMason logo, the version and a link to the repository; the `X` in its
-headline, `Esc` or a click outside dismisses it, it fits the smallest window,
-and the app's shortcuts do not act behind it. On macOS the menu bar also
-carries About and Quit (`Cmd+Q`).
+CodeMason logo, the version, a link to the repository, the author with their
+email address, and the license with a link to its text; the `X` in its headline,
+`Esc` or a click outside dismisses it, it fits the smallest window, and the
+app's shortcuts do not act behind it. On macOS the menu bar also carries About
+and Quit (`Cmd+Q`).
 
 The ribbon's **View** tab holds **Theme**. The side panels are their own tabs in
 the left column (Sessions, Context, Auto-fix, Log, Tasks, Memory), each with its
