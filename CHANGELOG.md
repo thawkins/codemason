@@ -43,6 +43,8 @@
 
 ### Changed
 
+- CI no longer runs the feature-gated ACP server tests (`test_acp_server`) as a separate step.
+  The tests stay in the repository and run locally with `--features acp-server`.
 - In the Sessions panel, the rows of agents and shell tasks that are done are dimmer. In some
   themes they looked almost like those at work.
 - **Restart every running codemason after this update**, `cdmn serve` too. An older one that is
