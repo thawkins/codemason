@@ -1,0 +1,80 @@
+# Session summary: costing each turn
+
+Started on 2026-12-31, for an agent that takes over this work. **Trust git over this page**: work
+may have gone on after the last line of the log.
+
+## In short
+
+- The owner wants every turn to show what it cost, from current prices, first of all on Ollama Cloud.
+- Design: [2026-12-31-turn-costing-design.md](../superpowers/specs/2026-12-31-turn-costing-design.md),
+  approved. Build plan, nine tasks:
+  [2026-12-31-turn-costing.md](../superpowers/plans/2026-12-31-turn-costing.md), approved.
+- Branch `claude/turn-costing`, from `main` at `ff1f43dc`, in the worktree
+  `.claude/worktrees/turn-costing`. **Local commits only: no push and no pull request without the
+  owner's word.**
+- **State:** Tasks 1 to 4 are done and reviewed. Task 5 (daily refresh) is being built.
+- **Next step:** finish and review Task 5, then Tasks 6 to 9 in order.
+
+## Log, newest first
+
+One line for each significant event. Times are +07, 2026-12-31.
+
+- **14:16** The owner asked to keep this file updated. Task 5 is being built; its changes are not
+  committed yet.
+- Task 4 done (`17a704ea`, `24821b5b`, `234b9a7e`): every request of a turn is metered. The review
+  found four gaps, all fixed: timed-out requests, failed turns, a security "deny" that could become
+  "ask" while waiting for usage, and output reported after the finish.
+- Task 3 done (`604c15bf`): the parts of a turn are stored, database version 36. No fix needed.
+- Task 2 done (`718fae7c`, `f7e6313b`): cached tokens and reported charges are read. Fixed after
+  review: thinking tokens of xAI.
+- With the owner's yes, two test requests went to Ollama Cloud: `prompt_eval_cached_count` is there
+  and is part of `prompt_eval_count`. That yes is used up.
+- Task 1 done (`d65688b2`, `df602330`): price book, bundled prices, Ollama corrections. Fixed after
+  review: live prices take missing cache rates from the catalog.
+- **09:25** The owner chose to build with subagents: one implementer per task, a fresh reviewer after
+  each, and a review of the whole branch at the end.
+- The owner had the turn banner moved to the top of the window (Task 7), chose to show sub-agent costs
+  separately, and chose models.dev with a daily refresh, a switch, default on, that never hangs.
+
+## Ask the owner first
+
+- Task 9 step 4: one real turn in the app, which uses their Ollama credit.
+- Any other request with one of their keys, a push, a pull request, a merge.
+
+## Decisions made while building
+
+They add to the plan, or replace what it says.
+
+- The `prices` setting is merged by provider and model together.
+- The router names the model that answered with the first real event, not earlier.
+- Free and unknown requests together are "unknown". Old rows and old JSON with $0 are "unknown".
+- A live price takes cache rates and tiers from the catalog only if both base rates are equal.
+- xAI and Gemini: the total in the reply decides whether thinking tokens are already in the output.
+- A request that timed out counts as unknown. One that was refused does not count.
+- A turn that fails or is aborted stores its cost, but sends no "run complete" event.
+- Checks and compaction hold the finish for up to 2 s until an output count arrives. A complete
+  "deny" of the security check stands even at its time limit.
+- `--include-cost` of the session export does nothing today. Task 6 makes it work: `cost.json` in the
+  archive, which an import ignores.
+
+## Left for later tasks
+
+- **Task 5:** rate checks when the price file is read and for the user's own prices, bad tiers in
+  `scripts/update-price-snapshot.py`, tests of the price file in the config directory.
+- **Task 6:** a test of the `/stats` filters with parts, by date and folder; say in the comment of
+  `CostDetail` that its default is "estimated"; `/stats` still prints 0.0000 for an unknown cost.
+- **Task 9:** the dead-code lint of `ci.yml`, the download path of the snapshot script (never run),
+  and a changelog line that Bedrock Converse input now counts towards `loop.cost_limit`.
+- **Final review decides:** a live price with its own cache rate but no tiers takes the cache rate of
+  the catalog's tier; `create_run_cost_summary` is used only by tests; a turn that is running while the
+  app shuts down can lose its cost; a test in `test_usage_details.rs` removes `AWS_*` variables instead
+  of restoring them.
+
+## Facts worth knowing
+
+- An older build can use the upgraded database, and its turns still count. This comes from the code
+  and tests; no old build was run.
+- The full test suite has not been run on this branch. Each task ran the tests of its own crates. The
+  full run is in Task 9.
+- `.superpowers/sdd/2026-12-31-turn-costing/` in the worktree holds the ledger, briefs, reports and
+  review diffs. Git ignores it.
