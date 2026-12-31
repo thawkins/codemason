@@ -31,6 +31,7 @@ use super::progress::Progress;
 use super::runner::{Claim, RunEnd, Runner, Timing, now_ms, publish_update};
 use super::steps::{PromptMode, StepEnv};
 use super::team_step;
+use super::team_step::TeamPart;
 use crate::agent::ModelRef;
 use crate::cost::is_free_provider;
 use crate::session::processor::SessionProcessor;
@@ -164,24 +165,76 @@ impl RunReport {
         parts.filter(move |part| part.step == step && part.attempt == attempt)
     }
 
-    /// How far the items of one attempt of a step are, or `None` when it has none.
-    pub fn part_count(&self, step: &str, attempt: u32) -> Option<PartCount> {
-        let mut count = PartCount::default();
-        for part in self.parts_of(step, attempt) {
-            count.total += 1;
-            match part.status {
-                WorkflowPartStatus::Finished if part.exit.as_deref() == Some("done") => {
-                    count.done += 1;
-                }
-                WorkflowPartStatus::Finished => count.failed += 1,
-                WorkflowPartStatus::Running => count.running += 1,
-                WorkflowPartStatus::Pending
-                | WorkflowPartStatus::Interrupted
-                | WorkflowPartStatus::Cancelled => {}
-            }
-        }
-        (count.total > 0).then_some(count)
+    /// Whether `step` is a Team step of this run's workflow.
+    pub fn is_team(&self, step: &str) -> bool {
+        let workflow = serde_json::from_str::<Workflow>(&self.run.source);
+        workflow.is_ok_and(|workflow| matches!(workflow.steps.get(step), Some(Step::Team { .. })))
     }
+
+    /// The parts of one attempt of a Team step with what they are: the leader, then
+    /// the teammates, then the tasks, each in its order. Parts that cannot be read
+    /// are left out.
+    pub fn team_parts(&self, step: &str, attempt: u32) -> Vec<(TeamPart, &WorkflowPartRow)> {
+        let mut parts: Vec<(u8, TeamPart, &WorkflowPartRow)> = self
+            .parts_of(step, attempt)
+            .filter_map(|row| {
+                let part: TeamPart = serde_json::from_str(&row.item).ok()?;
+                let rank = match part {
+                    TeamPart::Leader { .. } => 0,
+                    TeamPart::Teammate { .. } => 1,
+                    TeamPart::Task { .. } => 2,
+                };
+                Some((rank, part, row))
+            })
+            .collect();
+        parts.sort_by_key(|(rank, _, row)| (*rank, row.number));
+        parts
+            .into_iter()
+            .map(|(_, part, row)| (part, row))
+            .collect()
+    }
+
+    /// How far the items of one attempt of a step are, or `None` when it has none.
+    /// Of a Team step these are its tasks, or its teammates when it has no tasks.
+    pub fn part_count(&self, step: &str, attempt: u32) -> Option<PartCount> {
+        if !self.is_team(step) {
+            return count_of(self.parts_of(step, attempt));
+        }
+        let team = self.team_parts(step, attempt);
+        let is_task = |part: &TeamPart| matches!(part, TeamPart::Task { .. });
+        let tasks: Vec<&WorkflowPartRow> = team
+            .iter()
+            .filter(|(part, _)| is_task(part))
+            .map(|(_, row)| *row)
+            .collect();
+        if !tasks.is_empty() {
+            return count_of(tasks.into_iter());
+        }
+        let teammates = team
+            .iter()
+            .filter(|(part, _)| matches!(part, TeamPart::Teammate { .. }))
+            .map(|(_, row)| *row);
+        count_of(teammates)
+    }
+}
+
+/// The counts of the parts in `rows`, or `None` when there are none.
+fn count_of<'a>(rows: impl Iterator<Item = &'a WorkflowPartRow>) -> Option<PartCount> {
+    let mut count = PartCount::default();
+    for part in rows {
+        count.total += 1;
+        match part.status {
+            WorkflowPartStatus::Finished if part.exit.as_deref() == Some("done") => {
+                count.done += 1;
+            }
+            WorkflowPartStatus::Finished => count.failed += 1,
+            WorkflowPartStatus::Running => count.running += 1,
+            WorkflowPartStatus::Pending
+            | WorkflowPartStatus::Interrupted
+            | WorkflowPartStatus::Cancelled => {}
+        }
+    }
+    (count.total > 0).then_some(count)
 }
 
 /// A run as shown in a list of runs.

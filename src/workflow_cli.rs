@@ -269,7 +269,7 @@ async fn start(
     cliprintln!(
         "Workflow {} uses:\n\n{}{}{}",
         render::code(&loaded.workflow.name),
-        render::steps(&loaded.workflow),
+        render::steps_of(&loaded),
         render::cost_limit(&loaded.workflow, &service.unpriced_in(&loaded)),
         render::warnings(&loaded)
     );

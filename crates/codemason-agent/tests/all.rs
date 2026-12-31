@@ -1072,6 +1072,8 @@ mod test_workflow_foreach;
 mod test_workflow_render;
 #[path = "test_workflow_render_foreach.rs"]
 mod test_workflow_render_foreach;
+#[path = "test_workflow_render_team.rs"]
+mod test_workflow_render_team;
 #[path = "test_workflow_runner.rs"]
 mod test_workflow_runner;
 #[path = "test_workflow_steps.rs"]

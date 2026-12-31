@@ -350,7 +350,7 @@ impl App {
             "[ok] Scheduled job created.\n\n{}{}\nThis will run:\n\n{}{}{}",
             added_table(&job),
             given,
-            render::steps(workflow),
+            render::steps_of(&loaded),
             render::warnings(&loaded),
             self.unattended(),
         ))
