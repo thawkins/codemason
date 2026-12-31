@@ -1112,7 +1112,8 @@ pub async fn with_question_note<F: std::future::Future>(note: Option<String>, fu
 
 /// The note of the [`with_question_note`] around the caller.
 pub(crate) fn question_note() -> Option<String> {
-    QUESTION_NOTE.try_with(Clone::clone).ok().flatten()
+    let note = QUESTION_NOTE.try_with(Clone::clone).ok(); // INTENTIONAL: unset means no note
+    note.flatten()
 }
 
 /// Run `fut` with nobody to answer permission prompts: a
