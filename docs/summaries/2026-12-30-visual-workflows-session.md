@@ -10,13 +10,14 @@ work. **Trust git and the ledger over this page** (see "Check the state first").
   path rules, images in tool results, `DESK` and three GUI items are merged into `main`.
 - **Phase 4b is in two parts.** The For each step is pull request thawkins/codemason#429. The
   Team step has an approved design, but no build plan and no code.
-- **Next step:** follow pull request thawkins/codemason#429: Auto-fix is on, merging needs the owner's word. Then write the build plan of the Team step (design: `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`), with teams on the session map. The code is on the branch `claude/workflow-for-each`, pushed.
+- **Next step:** follow pull request thawkins/codemason#429: Auto-fix is on, merging needs the owner's word. Then write the build plan of the Team step (design: `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`), with teams on the session map.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07; a line without a date is from 2026-12-30.
 
+- **14:16 on 2026-12-31** This page was rewritten where it still described the triggers work; the log was right. The owner asked again to keep it current: update the log and the sections together.
 - **14:16 on 2026-12-31** Auto-fix is on for pull request thawkins/codemason#429, on the owner's word. Merging it still needs their word.
 - **13:39 on 2026-12-31** The owner tried For each (run to the approval; closing and resuming not tried by hand) and had it pushed: pull request thawkins/codemason#429, open.
 - **12:44 on 2026-12-31** For each is finished on the local branch (`36a47283`): documents, one fresh review (four faults, all fixed), 23,617 tests and all CI checks pass. The owner tries it next with `target/temp/try/foreach.sh`.
