@@ -300,9 +300,10 @@ impl TeamParts {
             let exit = match member.status {
                 MemberStatus::Failed => Some(Exit::Failed),
                 MemberStatus::Stopped => Some(Exit::Done),
-                status if is_over => Some(match is_at_rest(status) {
-                    true => Exit::Done,
-                    false => Exit::Failed,
+                status if is_over => Some(if is_at_rest(status) {
+                    Exit::Done
+                } else {
+                    Exit::Failed
                 }),
                 _ => None,
             };

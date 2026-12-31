@@ -314,7 +314,7 @@ fn the_leader_and_teammates_count_as_agent_starts() {
         let handle = w.start(&workflow).await;
         let run = handle.run_id.clone();
         assert_eq!(handle.wait().await, limit("agent limit reached"));
-        assert!(w.attempts(&run, "next").is_empty());
+        assert_eq!(w.attempts(&run, "next"), []);
     });
 }
 
@@ -342,7 +342,7 @@ fn a_blueprint_with_more_teammates_than_starts_are_left_starts_nothing() {
         assert_eq!(handle.wait().await, limit("agent limit reached"));
         assert_eq!(w.request_count(), 1);
         assert_eq!(w.run(&run).agent_starts, 1);
-        assert!(w.attempts(&run, "team").is_empty());
+        assert_eq!(w.attempts(&run, "team"), []);
     });
 }
 

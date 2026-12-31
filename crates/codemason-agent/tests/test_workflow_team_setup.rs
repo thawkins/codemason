@@ -393,8 +393,8 @@ fn a_closed_gate_starts_no_teammate() {
         ];
         let w = process(&json!([]), calls);
         run_with(&w, &of, 1).await.result.unwrap();
-        assert!(!requests(&w, "no start is left").is_empty());
-        assert!(requests(&w, "## Your Role\\nagain").is_empty());
+        assert_ne!(requests(&w, "no start is left"), [] as [String; 0]);
+        assert_eq!(requests(&w, "## Your Role\\nagain"), [] as [String; 0]);
     });
 }
 

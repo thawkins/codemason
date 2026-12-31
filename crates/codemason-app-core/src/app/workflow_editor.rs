@@ -1729,7 +1729,7 @@ async fn load_to_ask(
         let unpriced = service.unpriced_in(&loaded);
         (loaded, unpriced)
     });
-    with_models.await
+    Ok(with_models.await?)
 }
 
 /// Start a run of `text`, which the person agreed to.

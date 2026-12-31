@@ -195,7 +195,7 @@ fn a_missing_file_is_an_empty_list() {
 #[test]
 fn a_blueprint_survives_json() {
     let blueprint = read(&json!([spawn("a")]), &json!([{"title": "T"}])).expect("read");
-    assert!(blueprint.found_in.ends_with("b"));
+    assert!(blueprint.found_in.ends_with('b'));
     let text = serde_json::to_string(&blueprint).expect("written");
     let again: Blueprint = serde_json::from_str(&text).expect("read again");
     assert_eq!(again, blueprint);

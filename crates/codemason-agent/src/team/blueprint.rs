@@ -46,7 +46,7 @@ pub struct BlueprintPlace {
 }
 
 /// What a blueprint holds, read at one moment.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Blueprint {
     /// Its name.
     pub name: String,
