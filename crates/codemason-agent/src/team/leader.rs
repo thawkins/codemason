@@ -24,7 +24,7 @@ use super::manager::TeamManager;
 use super::store::TeamStore;
 
 /// Name of the built-in agent a leader launch runs.
-const TEAM_LEADER_AGENT: &str = "team-leader";
+pub(crate) const TEAM_LEADER_AGENT: &str = "team-leader";
 
 /// The outcome of [`launch_leader_for_team`].
 #[derive(Debug, Clone)]

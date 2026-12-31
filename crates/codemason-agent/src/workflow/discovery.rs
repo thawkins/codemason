@@ -6,6 +6,7 @@
 //! when it is broken: loading reports its error rather than quietly using the
 //! user's copy.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,6 +14,9 @@ use codemason_config::Config;
 use codemason_workflow::{
     InputError, Issue, ParseError, Severity, Workflow, is_valid_id, validate,
 };
+
+use super::team_step::load_blueprints;
+use crate::team::blueprint::Blueprint;
 
 /// Where a workflow file was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +49,9 @@ pub struct LoadedWorkflow {
     pub source: String,
     /// Warnings from validation; errors would have failed the load.
     pub warnings: Vec<Issue>,
+    /// The blueprints of its Team steps, by name. A run goes by these, whatever
+    /// their files hold by then.
+    pub blueprints: BTreeMap<String, Blueprint>,
 }
 
 /// Why a workflow could not be found, loaded or run.
@@ -276,11 +283,16 @@ pub(super) fn parse_and_check(
         path: path.to_path_buf(),
         source,
     })?;
-    let (errors, warnings): (Vec<Issue>, Vec<Issue>) = check(&workflow, name, |agent| {
-        crate::agent::agent_exists(agent, config, working_dir)
-    })
-    .into_iter()
-    .partition(|i| i.severity == Severity::Error);
+    let is_agent = |agent: &str| crate::agent::agent_exists(agent, config, working_dir);
+    let is_error = |issue: &Issue| issue.severity == Severity::Error;
+    let mut issues = check(&workflow, name, is_agent);
+    let has_error = |step: &str| {
+        let mut errors = issues.iter().filter(|issue| is_error(issue));
+        errors.any(|issue| issue.step.as_deref() == Some(step))
+    };
+    let (blueprints, more) = load_blueprints(&workflow, has_error, working_dir, is_agent);
+    issues.extend(more);
+    let (errors, warnings): (Vec<Issue>, Vec<Issue>) = issues.into_iter().partition(is_error);
     if !errors.is_empty() {
         return Err(WorkflowError::Invalid(errors));
     }
@@ -288,6 +300,7 @@ pub(super) fn parse_and_check(
         workflow: Arc::new(workflow),
         source,
         warnings,
+        blueprints,
     })
 }
 

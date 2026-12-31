@@ -704,6 +704,7 @@ fn nothing_in_the_start_question_is_hidden() {
             severity: Severity::Warning,
             message: sly("careful"),
         }],
+        blueprints: Default::default(),
     };
     let inputs = [("goal", sly("calm")), ("plain", "calm".to_string())];
     let inputs = inputs.map(|(name, value)| (name.to_string(), value));

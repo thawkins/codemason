@@ -270,7 +270,7 @@ async fn start(
         "Workflow {} uses:\n\n{}{}{}",
         render::code(&loaded.workflow.name),
         render::steps(&loaded.workflow),
-        render::cost_limit(&loaded.workflow, &service.unpriced_models(&loaded.workflow)),
+        render::cost_limit(&loaded.workflow, &service.unpriced_in(&loaded)),
         render::warnings(&loaded)
     );
     let ctrl_c = listen_for_ctrl_c();

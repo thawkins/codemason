@@ -33,6 +33,8 @@ use super::steps::{PromptMode, StepEnv};
 use crate::agent::ModelRef;
 use crate::cost::is_free_provider;
 use crate::session::processor::SessionProcessor;
+use crate::team::blueprint::Blueprint;
+use crate::team::leader::TEAM_LEADER_AGENT;
 
 /// A run that this process is advancing. Dropping it does not stop the run.
 #[derive(Debug)]
@@ -269,37 +271,52 @@ impl WorkflowService {
         )
     }
 
-    /// The models that agents of `workflow` would use now and that have no known
-    /// price, by name. `limits.cost_usd` does not cover them.
+    /// The models that the agents of `workflow` would use now and that have no
+    /// known price, by name. `limits.cost_usd` does not cover them. The agents of
+    /// Team steps are left out; see [`Self::unpriced_in`].
     pub fn unpriced_models(&self, workflow: &Workflow) -> Vec<String> {
+        self.unpriced(&role_agents(workflow))
+    }
+
+    /// [`Self::unpriced_models`] of `loaded`, with the leaders and teammates of its
+    /// Team steps.
+    pub fn unpriced_in(&self, loaded: &LoadedWorkflow) -> Vec<String> {
+        let mut agents = role_agents(&loaded.workflow);
+        for step in loaded.workflow.steps.values() {
+            let Step::Team {
+                blueprint, model, ..
+            } = step
+            else {
+                continue;
+            };
+            agents.push((TEAM_LEADER_AGENT.to_string(), model.clone()));
+            let blueprint = loaded.blueprints.get(blueprint);
+            let teammates = blueprint.map(Blueprint::teammates).unwrap_or_default();
+            agents.extend(teammates.into_iter().map(|mate| {
+                let model = mate.model.or_else(|| model.clone());
+                (mate.agent, model)
+            }));
+        }
+        self.unpriced(&agents)
+    }
+
+    /// The models without a known price that `agents` would use, each given by name
+    /// and with the model that is set for it.
+    fn unpriced(&self, agents: &[(String, Option<String>)]) -> Vec<String> {
         let config = self.processor.load_config_cached();
         let prices = crate::cost::merged_prices(&config.prices);
-        let used = workflow.steps.values().filter_map(|step| match step {
-            Step::Agent { role, .. } => Some(role),
-            Step::Check {
-                role, run: None, ..
-            }
-            | Step::Foreach {
-                role, run: None, ..
-            } => role.as_ref(),
-            Step::Check { run: Some(_), .. }
-            | Step::Foreach { run: Some(_), .. }
-            | Step::Command { .. }
-            | Step::Team { .. }
-            | Step::Approval { .. } => None,
-        });
-        let models: BTreeSet<String> = used
-            .filter_map(|name| {
-                let role = workflow.roles.get(name)?;
+        let models: BTreeSet<String> = agents
+            .iter()
+            .filter_map(|(agent, model)| {
                 let model = match self.processor.agent_manager.get() {
                     Some(manager) => manager.resolve_subagent_model(
-                        &role.agent,
-                        role.model.as_deref(),
+                        agent,
+                        model.as_deref(),
                         &self.working_dir,
                         &config,
                         "workflow step",
                     ),
-                    None => role.model.clone(),
+                    None => model.clone(),
                 };
                 let model = ModelRef::split_slash_or_colon(&model?)?;
                 let is_known =
@@ -481,6 +498,11 @@ impl WorkflowService {
     ) -> Result<Option<(Claim, Progress)>, WorkflowError> {
         let inputs = resolve_inputs(&loaded.workflow, inputs)?;
         let inputs_json = serde_json::to_string(&inputs).context("cannot store the inputs")?;
+        let blueprints = loaded.blueprints.clone();
+        let blueprints_json = (!blueprints.is_empty())
+            .then(|| serde_json::to_string(&blueprints))
+            .transpose()
+            .context("cannot store the blueprints")?;
         let sessions = Arc::clone(&self.processor.session_manager);
         let working_dir = self.working_dir.clone();
         let (name, source) = (loaded.workflow.name.clone(), loaded.source.clone());
@@ -504,7 +526,7 @@ impl WorkflowService {
                     name,
                     source,
                     inputs_json,
-                    blueprints_json: None,
+                    blueprints_json,
                     working_dir: folder,
                     run_session_id: session.id,
                     starter_session_id: starter,
@@ -525,7 +547,7 @@ impl WorkflowService {
         let Some(row) = row else {
             return Ok(None);
         };
-        let progress = Progress::new(Arc::clone(&loaded.workflow), inputs);
+        let progress = Progress::new(Arc::clone(&loaded.workflow), inputs, blueprints);
         let claim = Claim {
             row,
             token,
@@ -1144,4 +1166,25 @@ pub fn split_note<'a>(waiting: &[String], words: &'a str) -> (Option<&'a str>, &
     } else {
         (None, words)
     }
+}
+
+/// The agent and the model that is set for it, of each step that has a role.
+fn role_agents(workflow: &Workflow) -> Vec<(String, Option<String>)> {
+    let used = workflow.steps.values().filter_map(|step| match step {
+        Step::Agent { role, .. } => Some(role),
+        Step::Check {
+            role, run: None, ..
+        }
+        | Step::Foreach {
+            role, run: None, ..
+        } => role.as_ref(),
+        Step::Check { run: Some(_), .. }
+        | Step::Foreach { run: Some(_), .. }
+        | Step::Command { .. }
+        | Step::Team { .. }
+        | Step::Approval { .. } => None,
+    });
+    let roles = used.filter_map(|name| workflow.roles.get(name));
+    let agents = roles.map(|role| (role.agent.clone(), role.model.clone()));
+    agents.collect()
 }

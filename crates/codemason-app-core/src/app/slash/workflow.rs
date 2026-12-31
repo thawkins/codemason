@@ -165,7 +165,7 @@ impl App {
             "Workflow {} uses:\n\n{}{}{}",
             render::code(&loaded.workflow.name),
             render::steps(&loaded.workflow),
-            render::cost_limit(&loaded.workflow, &service.unpriced_models(&loaded.workflow)),
+            render::cost_limit(&loaded.workflow, &service.unpriced_in(&loaded)),
             render::warnings(&loaded)
         );
         let run = render::short_run_id(&handle.run_id);
