@@ -7,12 +7,13 @@
 //! a frame 30 times a second while something moves, else for the next update
 //! only. A press on a session, an agent, an event or what waits only asks to go to
 //! its session or its workflow run (`App::request_reveal`,
-//! `App::request_run_reveal`); the shell does it, which knows the windows.
+//! `App::request_run_reveal`); the shell does it, which knows the windows. The secondary
+//! button on a session or an agent opens the menu of its row in the session list.
 //!
 //! - [`layout`] turns a snapshot into the rectangles and lines of the map.
 //! - [`words`] says what the cards say.
 //! - `draw` draws the map, `view` keeps which part of it is shown, and `tooltip`
-//!   shows all there is to say about a run.
+//!   shows all there is to say about a run, and the prompt of an active agent.
 //!
 //! Dependencies: `egui`, `codemason-app-core` for the state, and the components
 //! of [`crate::material`].
@@ -21,13 +22,14 @@ use std::time::{Duration, Instant};
 
 use codemason_app_core::app::App;
 use codemason_app_core::session_map::{Counts, Filters, Snapshot, UPDATE_RATES};
+use codemason_app_core::session_menu;
 use codemason_storage::RunKind;
 use egui::{
     Align, CornerRadius, CursorIcon, Frame, Id, Layout, Margin, Panel, Role, Sense, Stroke,
     StrokeKind, UiBuilder, ViewportId, WidgetInfo, vec2,
 };
 
-use crate::dialogs::spec_coverage;
+use crate::dialogs::{self, spec_coverage};
 use crate::dock::PaneId;
 use crate::icons::Icon;
 use crate::material::button::{ButtonKind, button};
@@ -228,9 +230,25 @@ fn act(ctx: &egui::Context, app: &mut App, action: MapAction, now: Instant) {
             let answering = app.answering_session(&session_id);
             app.request_reveal(&answering);
         }
+        MapAction::SessionMenu(session_id) => {
+            note_menu(ctx);
+            session_menu::open(app, &session_id, 0);
+        }
+        MapAction::AgentMenu(target) => {
+            note_menu(ctx);
+            session_menu::open_agent(app, target, 0);
+        }
         MapAction::ResumeLoop(session_id) => app.request_loop_resume(&session_id),
         MapAction::RevealRun(run_id) => app.request_run_reveal(&run_id),
     }
+}
+
+/// Have the menu that is about to open come up at the pointer, in this window.
+fn note_menu(ctx: &egui::Context) {
+    if let Some(at) = ctx.pointer_latest_pos() {
+        dialogs::session_menu::note_pointer(ctx, at);
+    }
+    ctx.request_repaint();
 }
 
 /// The events to draw on the map, newest first. One is drawn for

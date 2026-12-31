@@ -294,7 +294,9 @@ fn call_paths(input: &Value, tool_name: &str) -> Vec<String> {
         "patch" => patch::permission_paths(input),
         "apply_patch" => apply_patch::permission_paths(input),
         // These read neither field.
-        name if name == "Bash" || MEMORY_TOOLS.contains(&name) => Vec::new(),
+        name if name == "Bash" || name == crate::desk::TOOL || MEMORY_TOOLS.contains(&name) => {
+            Vec::new()
+        }
         _ => ["path", "file_path", "destination"]
             .iter()
             .filter_map(|field| input.get(field)?.as_str())
@@ -329,6 +331,11 @@ pub fn extract_resource_from_input(input: &Value, tool_name: &str) -> String {
             ("memory_recall", Some(query)) => query.to_string(),
             _ => format!("tool:{tool_name}"),
         };
+    }
+    // Likewise `desk_look` reads only `window`.
+    if tool_name == crate::desk::TOOL {
+        let window = input.get("window").and_then(Value::as_str);
+        return window.map_or_else(|| format!("tool:{tool_name}"), str::to_string);
     }
     // `Bash` executes `command` and nothing else. Reading `path`/`file_path`
     // first let a call carrying an extra, ignored field (e.g. `path: "ls"`)
@@ -556,6 +563,8 @@ pub const READ_ONLY_PERMISSION_CATEGORIES: &[&str] = &[
     "scheduled:read",
     "agent:read",
     "team:read",
+    // A look at a window that the person shares.
+    crate::desk::TOOL,
     // `TaskList`/`TaskGet` (the session task tracker) and the read-only
     // plan-mode and system introspection tools. `task` is declared by all four
     // `Task*` tools; three of them only read the session task list, and the
@@ -737,8 +746,12 @@ pub fn is_editor_tool(tool_name: &str) -> bool {
 /// [`EDITOR_TOOLS`]: every backend but `Local`, and any turn inside
 /// [`without_editor_tools`]. Sub-agents are covered by [`INTERACTIVE_TOOLS`].
 pub fn editor_tools_withheld(backend: codemason_config::ExecutionBackendKind) -> bool {
-    backend != codemason_config::ExecutionBackendKind::Local
-        || NO_EDITOR_TOOLS.try_with(|()| ()).is_ok()
+    backend != codemason_config::ExecutionBackendKind::Local || is_turn_of_server()
+}
+
+/// Whether this runs inside [`without_editor_tools`].
+pub(crate) fn is_turn_of_server() -> bool {
+    NO_EDITOR_TOOLS.try_with(|()| ()).is_ok()
 }
 
 /// Return `true` when `tool_name` waits on live user interaction and must
@@ -1470,6 +1483,15 @@ pub(crate) async fn check_resource_with_prompt(
                     "a hook or security analyzer approval satisfied the permission prompt"
                 );
                 return Ok(PermissionAction::Allow);
+            }
+            // The person has chosen the window, which is the consent. Only a rule can
+            // want a question for each look.
+            if tool_name == crate::desk::TOOL && !checkpoint_forced {
+                let rules = checker.read();
+                let has_rule = |place: &Place| rules.has_rule(permission, &place.spellings);
+                if !places.iter().any(has_rule) {
+                    return Ok(PermissionAction::Allow);
+                }
             }
             // The automatic sub-agent YOLO scope: a write-capable sub-agent
             // run has no user to answer a prompt, so the prompt would only

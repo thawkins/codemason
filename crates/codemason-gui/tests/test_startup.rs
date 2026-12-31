@@ -154,6 +154,7 @@ async fn launched_with_jobs<T: Send + 'static>(
         startup: startup(&stored),
         log_rx,
         db_path: PathBuf::new(),
+        desk: Default::default(),
         config_paths: Vec::new(),
         scheduled,
         timings: StartupTimings::new(),

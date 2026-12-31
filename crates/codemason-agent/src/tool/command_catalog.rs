@@ -70,6 +70,7 @@ const TEAM_SUBS: &[&str] = &[
     "test",
     "help",
 ];
+const DESK_SUBS: &[&str] = &["on", "off", "windows", "status", "help"];
 const SWARM_SUBS: &[&str] = &["status", "cancel", "test", "help"];
 const MEMORY_SUBS: &[&str] = &["show", "clear", "help"];
 const AGENT_SUBS: &[&str] = &["list", "switch", "help"];
@@ -244,6 +245,12 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
         trigger: "backend",
         description: "Execution backend: /backend [<kind>] | open the switcher, or switch to a kind",
         subcommands: BACKEND_SUBS,
+        flags: EMPTY,
+    },
+    CommandCatalogEntry {
+        trigger: "desk",
+        description: "Let models look at windows you share: /desk | on | off | windows | help",
+        subcommands: DESK_SUBS,
         flags: EMPTY,
     },
     CommandCatalogEntry {

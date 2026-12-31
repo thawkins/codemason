@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -297,6 +297,9 @@ pub struct PermissionChecker {
     /// Wildcard rules (`Permission::Custom("*")`) that apply to all permissions,
     /// paired with their position in the original ruleset.
     wildcard_rules: Vec<(usize, globset::GlobMatcher, PermissionAction)>,
+    /// The permissions of `ask` rules without a usable pattern. They match nothing,
+    /// but whoever wrote one wants to be asked ([`Self::has_rule`]).
+    lost_asks: HashSet<Permission>,
     /// Permanent "always allow" grants recorded at runtime.
     always_grants: HashMap<Permission, Vec<globset::GlobMatcher>>,
     /// See [`Self::own_lists`].
@@ -336,10 +339,14 @@ impl PermissionChecker {
             Vec<(usize, globset::GlobMatcher, PermissionAction)>,
         > = HashMap::new();
         let mut wildcard_rules: Vec<(usize, globset::GlobMatcher, PermissionAction)> = Vec::new();
+        let mut lost_asks = HashSet::new();
 
         // Pre-compile and index rules by permission type
         for (index, rule) in ruleset.into_iter().enumerate() {
             let Some(pattern) = &rule.pattern else {
+                if rule.action == PermissionAction::Ask {
+                    lost_asks.insert(rule.permission.clone());
+                }
                 // A patternless deny is fail-closed (a missing pattern matches
                 // all), mirroring the malformed-deny handling below.
                 if rule.action == PermissionAction::Deny
@@ -371,6 +378,9 @@ impl PermissionChecker {
                         error = %e,
                         "permission rule has an invalid glob pattern"
                     );
+                    if rule.action == PermissionAction::Ask {
+                        lost_asks.insert(rule.permission.clone());
+                    }
                     // A literal `**` glob always compiles; the `if let` keeps the
                     // path unwrap-free without changing behaviour.
                     if rule.action == PermissionAction::Deny
@@ -404,6 +414,7 @@ impl PermissionChecker {
         Self {
             rules_by_permission,
             wildcard_rules,
+            lost_asks,
             always_grants: HashMap::new(),
             own_lists: None,
             project: None,
@@ -517,6 +528,31 @@ impl PermissionChecker {
             }
             (None, None) => PermissionAction::Ask,
         }
+    }
+
+    /// Whether a rule says something about this resource. [`Self::check_spellings`]
+    /// answers [`PermissionAction::Ask`] both for an `ask` rule and for no rule; this
+    /// is for a permission that is granted without one. An `ask` rule whose pattern is
+    /// missing or invalid counts.
+    #[must_use]
+    pub fn has_rule(&self, permission: &str, spellings: &[Spelling]) -> bool {
+        let matches = |matcher: &globset::GlobMatcher| {
+            spellings.iter().any(|spelling| spelling.matches(matcher))
+        };
+        let targets = [
+            Permission::Custom(permission.to_string()),
+            Permission::from(permission),
+        ];
+        let any = Permission::Custom("*".to_string());
+        targets
+            .iter()
+            .chain([&any])
+            .any(|it| self.lost_asks.contains(it))
+            || self.last_match(&targets, &matches).is_some()
+            || self
+                .project
+                .as_ref()
+                .is_some_and(|rules| rules.has_rule(permission, spellings))
     }
 
     /// The action of the last rule for one of `targets` whose pattern `matches`,

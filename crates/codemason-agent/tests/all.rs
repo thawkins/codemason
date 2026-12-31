@@ -25,6 +25,10 @@ pub use target_temp::{test_temp_dir, test_temp_root};
 // `crate::tool`, and a `#[path]`-included module resolves `crate::` against
 // THIS binary root rather than the codemason-agent crate. Re-export the public
 // crate paths here so those references resolve. See AGENTS.md ("Test Layout").
+/// Crate-root `desk` shim (see the note above).
+pub mod desk {
+    pub use codemason_agent::desk::*;
+}
 /// Crate-root `event` shim (see the note above).
 pub mod event {
     pub use codemason_agent::event::*;
@@ -182,6 +186,10 @@ mod test_custom_agent;
 #[path = "test_custom_agent_dirs.rs"]
 mod test_custom_agent_dirs;
 
+#[path = "test_desk_look.rs"]
+mod test_desk_look;
+#[path = "test_desk_windows.rs"]
+mod test_desk_windows;
 #[path = "test_dispatch_resolution.rs"]
 mod test_dispatch_resolution;
 

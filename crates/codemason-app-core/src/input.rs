@@ -449,6 +449,15 @@ fn browse_panel_key(app: &mut App, key: KeyInput) -> KeyResult {
         return KeyResult::Done(None);
     }
 
+    // The dialog of the `DESK` switch: `Esc` closes it, and its own controls take the
+    // other keys.
+    if app.is_desk_open() {
+        if key.key == Key::Esc {
+            app.close_desk();
+        }
+        return KeyResult::Done(None);
+    }
+
     // The Sandboxes panel: `Esc` withdraws the question before a deletion, then
     // closes the panel. The dialog's own controls take the other keys.
     if let Some(panel) = app.sandbox_panel.as_mut() {

@@ -15,6 +15,7 @@ pub mod compaction;
 pub mod config;
 pub mod connectors;
 pub mod credential_env;
+pub mod desk;
 pub mod dir_lists;
 pub mod drift_watch;
 pub mod edit_log;
@@ -57,6 +58,7 @@ pub use connectors::{
     ConnectorCredentialsConfig, ConnectorMarketplaceEntry, ConnectorStoreEndpoint,
     ConnectorStoresConfig, ConnectorsConfig,
 };
+pub use desk::DeskConfig;
 pub use formatter::{FormatterConfig, FormatterEntry};
 pub use gcf::GcfConfig;
 pub use hosted::{KubernetesBackendConfig, SandboxLimits};
@@ -84,6 +86,7 @@ pub use websearch::{SEARCH_ENGINES, WebsearchConfig};
 /// left un-synchronised at a second call site.
 pub fn sync_runtime_flags(config: &Config) {
     yolo::sync_from_config_value(config.yolo);
+    // Not `desk`: only a person turns that on, never a file that is read again.
     edit_log::sync_from_config_value(config.edit_log);
     activity_log::sync_from_config_value(config.activity_log);
     gcf::sync_from_config_value(config.gcf.enabled);

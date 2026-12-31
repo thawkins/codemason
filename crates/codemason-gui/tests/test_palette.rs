@@ -4,7 +4,9 @@
 use codemason_app_core::context_panel::ContextCategory;
 use codemason_app_core::styled::ThemeColor;
 use codemason_app_core::theme_tokens::{Rgb, ThemeCatalog, ThemeSelection, contrast_ratio};
-use codemason_gui::palette::{Palette, TEXT_CONTRAST, mix, readable_text, rgb, to_rgb};
+use codemason_gui::palette::{
+    Palette, TEXT_CONTRAST, dimmed_text, mix, readable_text, rgb, to_rgb,
+};
 use codemason_gui::panels::context::category_colour;
 use codemason_gui::panels::sessions::row_ink;
 use egui::Color32;
@@ -290,5 +292,22 @@ fn test_palette_context_categories_have_a_colour_each() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn test_palette_dimmed_text_steps_back_and_reads() {
+    for name in ThemeCatalog::builtin().names() {
+        let p = palette(name);
+        let list = rgb(p.m3.surface_container_low);
+        for ink in [p.muted, rgb(p.m3.on_surface_variant)] {
+            let contrast = |ink| contrast_ratio(to_rgb(ink), to_rgb(list));
+            let dimmed = contrast(dimmed_text(list, ink));
+            assert!(dimmed >= TEXT_CONTRAST, "{name}: {dimmed:.2}");
+            assert!(dimmed < TEXT_CONTRAST + 1.0, "{name}: {dimmed:.2}");
+            assert!(dimmed < contrast(ink) * 0.85, "{name}: {dimmed:.2}");
+        }
+        // One that hardly reads is left as it is.
+        assert_eq!(dimmed_text(list, list), list);
     }
 }

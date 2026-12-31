@@ -13,6 +13,7 @@ Per-command reference documents for the codemason GUI slash commands. Each docum
 | `/bench` | [bench](bench.md) | Benchmark runner: /bench list\|init <suite-or-all-or-full>\|show\|run <target>\|status\|open last\|cancel |
 | `/backend` | [backend](backend.md) | Execution backend: /backend [<kind>] - open the switcher, or switch to a kind |
 | `/sandboxes` | [sandbox-backends, 6.6](../sandbox-backends.md#66-the-sandboxes-command) | Sandboxes on Kubernetes clusters: /sandboxes \| list \| stop <session> \| delete <session> [--yes] \| cleanup [--yes] \| help |
+| `/desk` | [GUI-QUICKSTART](../../../GUI-QUICKSTART.md#let-a-model-look-at-a-window) | Let models look at windows that you choose: /desk [status] \| on \| off \| windows \| help |
 | `/scheduled` | [scheduled](scheduled.md) | Jobs that run an agent or a workflow on a schedule: /scheduled [list] \| add <name> <agent> <schedule> "<prompt>" \| add --workflow <workflow> <name> <schedule> [input=value ...] \| remove\|enable\|disable\|detail\|run <id> \| log [id] \| help |
 | `/workflow` | [SPEC 19H](../../../SPEC.md#19h-workflows-codemason-workflow-codemason-agentsrcworkflow) | Saved workflows: /workflow [list] \| show\|validate\|run <name> \| runs \| status\|approve\|reject\|cancel\|resume <run> \| help |
 | `/clear` | [clear](clear.md) | Clear message history for the current session |

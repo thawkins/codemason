@@ -16,6 +16,9 @@ use crate::storage::Storage;
 
 /// The runs that this process owns, by their owner token.
 #[derive(Debug, Clone, Default)]
+// reason: crate-internal by design; `pub` here trips the CI dead-code gate
+// (-D unreachable_pub), so keep pub(crate) and silence the opposing lint.
+#[allow(clippy::redundant_pub_crate)]
 pub(crate) struct LiveRuns(Arc<Mutex<HashMap<String, String>>>);
 
 impl LiveRuns {

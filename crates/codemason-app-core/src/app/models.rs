@@ -2388,8 +2388,11 @@ impl App {
             forge,
             &aliases,
         );
+        let sent = codemason_agent::tool::filter_editor_tools(sent, backend, &aliases);
+        // Its next turn is one of the app, whoever started the latest.
+        let desk_is_off = !codemason_config::desk::is_on();
         let sent: std::collections::HashSet<String> =
-            codemason_agent::tool::filter_editor_tools(sent, backend, &aliases)
+            codemason_agent::tool::filter_desk_tool(sent, desk_is_off, &aliases)
                 .iter()
                 .filter(|def| self.session.agent_info.tool_limit.allows(&def.name))
                 .map(|def| def.name.clone())

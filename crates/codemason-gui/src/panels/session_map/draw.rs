@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use codemason_app_core::agent_rows::AgentTarget;
 use codemason_app_core::message_blocks::SpecTaskRow;
 use codemason_app_core::session_map::{
     MapAgent, MapEvent, MapProject, MapRequest, MapSession, RequestStatus, Snapshot, SpecRunState,
@@ -108,6 +109,10 @@ pub(super) enum MapAction {
     Coverage { session_id: String, spec_id: String },
     /// Goes to this session, or for that of an agent to where it is answered.
     Reveal(String),
+    /// Asks for the menu of this session.
+    SessionMenu(String),
+    /// Asks for the menu of this agent.
+    AgentMenu(AgentTarget),
     /// Goes to this session, where its loop goes on.
     ResumeLoop(String),
     /// Goes to this workflow run, where it is shown.
@@ -484,7 +489,7 @@ impl Content<'_> {
             let action = needs_answer(session.work).then_some(ANSWER);
             // The others are reached one after the other from the toolbar.
             let approval = session.approvals.first();
-            let (is_pressed, goes_to_run) = self.card(ui, &id, |ui| {
+            let (is_pressed, goes_to_run, has_menu) = self.card(ui, &id, |ui| {
                 let card = MapCard {
                     title: &session.title,
                     detail: session.branch.as_deref().unwrap_or_default(),
@@ -501,10 +506,14 @@ impl Content<'_> {
                 let mut drawn = map_card(ui, palette, rect, &card, pulse);
                 let workflow = drawn.other_action.take();
                 let goes_to_run = workflow.as_ref().is_some_and(Response::clicked);
+                let has_menu = asks_for_menu(ui, &drawn.card);
                 let (is_pressed, mut controls) = pressed(drawn);
                 controls.extend(workflow);
-                ((is_pressed, goes_to_run), controls)
+                ((is_pressed, goes_to_run, has_menu), controls)
             });
+            if has_menu {
+                self.action = Some(MapAction::SessionMenu(session.id.clone()));
+            }
             if is_pressed {
                 self.action = Some(MapAction::Reveal(session.id.clone()));
             }
@@ -610,7 +619,7 @@ impl Content<'_> {
         let pulse = self.pulse(ui, rect, tone, false);
         let palette = self.palette;
         let action = has_answer(agent).then_some(ANSWER);
-        let is_pressed = self.card(ui, &id, |ui| {
+        let (is_pressed, card) = self.card(ui, &id, |ui| {
             let card = MapCard {
                 title: &agent.name,
                 detail: "",
@@ -624,8 +633,17 @@ impl Content<'_> {
                 action,
                 other_action: None,
             };
-            pressed(map_card(ui, palette, rect, &card, pulse))
+            let drawn = map_card(ui, palette, rect, &card, pulse);
+            let card = drawn.card.clone();
+            let (is_pressed, controls) = pressed(drawn);
+            ((is_pressed, card), controls)
         });
+        if let Some(tip) = words::agent_tip(agent) {
+            self.tip = RunTip::of(ui, &card, &tip, &[], self.tip.take());
+        }
+        if let Some(target) = agent.target.as_ref().filter(|_| asks_for_menu(ui, &card)) {
+            self.action = Some(MapAction::AgentMenu(target.clone()));
+        }
         if let Some(session_id) = agent.session_id.as_ref().filter(|_| is_pressed) {
             self.action = Some(MapAction::Reveal(session_id.clone()));
         }
@@ -778,6 +796,12 @@ fn pressed(drawn: MapCardResponse) -> (bool, Vec<Response>) {
     };
     let controls: Vec<Response> = std::iter::once(card).chain(drawn.action).collect();
     (controls.iter().any(Response::clicked), controls)
+}
+
+/// Whether the secondary button was pressed on `card`, also on one that does nothing
+/// else when it is pressed.
+fn asks_for_menu(ui: &egui::Ui, card: &Response) -> bool {
+    card.contains_pointer() && ui.input(|i| i.pointer.secondary_clicked())
 }
 
 /// Draw an outline around a card that something has just happened to.

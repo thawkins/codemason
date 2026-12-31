@@ -301,6 +301,8 @@ impl App {
             engine.stop();
         }
         drop(self.sandbox_janitor.take());
+        // No window stays shared once the app is gone.
+        codemason_agent::desk::desk().stop_all().await;
         // Dropping a job aborts it (`Drop for SwarmAutoComplete`); doing it
         // here rather than when the App drops also covers a platform whose
         // process ends without dropping the App (macOS `terminate:`).

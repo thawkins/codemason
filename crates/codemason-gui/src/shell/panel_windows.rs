@@ -22,7 +22,7 @@ use crate::keys::{Focus, take_keyboard_input};
 use crate::material::sheet;
 use crate::metrics::space;
 use crate::palette::{Palette, rgb};
-use crate::panel_windows::{TearOff, forget_old_focus};
+use crate::panel_windows::{TearOff, forget_old_focus, viewport_id};
 use crate::panels::workflow_tab::workflow_tab_ui;
 use crate::panels::{autofix, context, diff, log, memory, prompt, session_map, sessions, tasks};
 use crate::platform::clipboard;
@@ -70,6 +70,10 @@ impl Shell {
             return;
         }
         self.windows.remove(&pane.into());
+        if dialogs::session_menu::home(ctx) == viewport_id(pane) {
+            // Nothing would draw it, and it would keep the keys.
+            self.app.sidebar.menu = None;
+        }
         if pane.is_left_tab() || pane == PaneId::Sessions {
             // As after a click on its tab.
             sessions_sidebar_state::unfocus(&mut self.app);
@@ -183,13 +187,8 @@ impl Shell {
     }
 
     /// Take the keyboard from the session list when something is typed in a window,
-    /// as a press outside the list does. It would get the keys otherwise. The menu of a
-    /// list that has a window of its own closes, as it does not cover this one.
+    /// as a press outside the list does. It would get the keys otherwise.
     pub(super) fn leave_session_list(&mut self, ctx: &egui::Context) {
-        let is_used = ctx.input(|i| i.pointer.any_pressed() || i.events.iter().any(is_typed));
-        if is_used && dialogs::session_menu::home(ctx) != ctx.viewport_id() {
-            self.app.sidebar.menu = None;
-        }
         if ctx.input(|i| i.events.iter().any(is_typed))
             && self.app.sidebar.focused
             && !dialogs::is_in_front(ctx, &self.app)
@@ -197,6 +196,15 @@ impl Shell {
             sessions_sidebar_state::unfocus(&mut self.app);
             // A shortcut that gives it back at once is noticed.
             self.list_had_keys = false;
+        }
+    }
+
+    /// Close the menu of a session that is open in another window when this one is used,
+    /// which it does not cover.
+    pub(super) fn close_menu_elsewhere(&mut self, ctx: &egui::Context) {
+        let is_used = ctx.input(|i| i.pointer.any_pressed() || i.events.iter().any(is_typed));
+        if is_used && dialogs::session_menu::home(ctx) != ctx.viewport_id() {
+            self.app.sidebar.menu = None;
         }
     }
 
@@ -215,8 +223,9 @@ impl Shell {
     }
 
     /// Route the keys of the window of the session list to the list, as while it has the
-    /// keyboard in the main window. Typing there gives it the keyboard.
-    fn route_list_keys(&mut self, ctx: &egui::Context) {
+    /// keyboard in the main window. Typing there gives it the keyboard. In a window that
+    /// has only the menu of a session (`has_list` is false), they go to the menu.
+    fn route_list_keys(&mut self, ctx: &egui::Context, has_list: bool) {
         if dialogs::blocks_panel_windows(ctx, &self.app) {
             ctx.input_mut(|input| drop(take_keyboard_input(input)));
             return;
@@ -228,9 +237,11 @@ impl Shell {
         if !ctx.input(|i| i.events.iter().any(is_typed)) {
             return;
         }
-        self.app.sidebar.focused = true;
-        // It is here already.
-        self.list_had_keys = true;
+        if has_list {
+            self.app.sidebar.focused = true;
+            // It is here already.
+            self.list_had_keys = true;
+        }
         let focus = Focus::Modal {
             field_focused: false,
             field_selection: false,
@@ -307,12 +318,13 @@ impl Shell {
     ) {
         forget_old_focus(ui.ctx());
         let has_list = pane == PaneId::Sessions;
+        self.close_menu_elsewhere(ui.ctx());
         if !has_list {
             self.leave_session_list(ui.ctx());
         }
         let before = self.shown_in_main();
-        if has_list {
-            self.route_list_keys(ui.ctx());
+        if has_list || dialogs::session_menu::is_open_here(ui.ctx(), &self.app) {
+            self.route_list_keys(ui.ctx(), has_list);
         } else {
             self.route_window_keys(ui.ctx(), pane);
         }
@@ -322,10 +334,13 @@ impl Shell {
             if pane == PaneId::Sessions {
                 sheet::drawer_style(ui.style_mut(), palette);
                 shell.sessions.show(ui, &mut shell.app, palette);
-                // Its menu opens over it, and not in the main window.
-                dialogs::session_menu::show(ui.ctx(), &mut shell.app);
             } else {
                 panel_body(ui, &mut shell.app, pane, palette);
+            }
+            // The menu of a session opens over its row or its card, and not in the main
+            // window.
+            if dialogs::session_menu::is_open_here(ui.ctx(), &shell.app) {
+                dialogs::session_menu::show(ui.ctx(), &mut shell.app);
             }
         });
         // A key or a press here may have led to a panel in the main window.

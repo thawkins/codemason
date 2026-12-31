@@ -157,6 +157,8 @@ pub(crate) struct ToolDispatchContext {
     pub tool_limit: crate::agent::ToolLimit,
     /// Whether the session goes without the tools of the workflow editor.
     pub editor_tools_withheld: bool,
+    /// Whether the session may not look at the windows that the person shares.
+    pub desk_withheld: bool,
     /// The deny rules of the run's agent, from its config entry (CO-19) and its
     /// agent file, compiled once per turn; `None` when it has none.
     pub agent_deny_rules: Option<Arc<crate::session::permissions::AgentRules>>,
@@ -312,6 +314,10 @@ impl ToolDispatchPipeline {
             );
             tracing::warn!(tool = %tc.name, "editor tool denied in this session");
             return Self::denial(tc, &reason, input, event_bus, session_id);
+        }
+        if ctx.desk_withheld && tool.name() == crate::desk::TOOL {
+            tracing::warn!(tool = %tc.name, "a look at a window denied in this session");
+            return Self::denial(tc, crate::desk::REFUSAL, input, event_bus, session_id);
         }
 
         // Stage 8: pre-tool hooks, handed the decode this pipeline already
