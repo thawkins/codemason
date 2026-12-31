@@ -165,26 +165,8 @@ pub fn parse_verdict(raw: &str) -> SecurityVerdict {
         return SecurityVerdict::fail_safe("empty response");
     }
 
-    if let Some(obj) = extract_json_object(trimmed) {
-        let verdict = obj
-            .get("verdict")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .map(str::to_ascii_lowercase);
-        let rationale = obj
-            .get("rationale")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or("")
-            .to_string();
-        if let Some(decision) = verdict.as_deref().and_then(decision_from_label) {
-            let rationale_text = if rationale.is_empty() {
-                format!("analyzer verdict: {}", verdict_label(&decision))
-            } else {
-                rationale
-            };
-            return SecurityVerdict::new(decision, rationale_text);
-        }
+    if let Some(verdict) = json_verdict(trimmed) {
+        return verdict;
     }
 
     // Keyword fallback: scan the whole response. Order matters - an explicit
@@ -205,6 +187,18 @@ pub fn parse_verdict(raw: &str) -> SecurityVerdict {
     }
 
     SecurityVerdict::fail_safe("unrecognised response")
+}
+
+/// The verdict of the first complete JSON object in `text`, if it has one.
+fn json_verdict(text: &str) -> Option<SecurityVerdict> {
+    let obj = extract_json_object(text)?;
+    let field = |name| obj.get(name).and_then(Value::as_str).map(str::trim);
+    let decision = decision_from_label(&field("verdict")?.to_ascii_lowercase())?;
+    let rationale = match field("rationale") {
+        None | Some("") => format!("analyzer verdict: {}", verdict_label(&decision)),
+        Some(rationale) => rationale.to_string(),
+    };
+    Some(SecurityVerdict::new(decision, rationale))
 }
 
 /// Find the first balanced `{...}` JSON object in `text` and parse it.
@@ -262,6 +256,8 @@ fn verdict_label(decision: &PermissionAction) -> &'static str {
 /// or unparseable output yields a fail-safe `ask` verdict so the caller falls
 /// back to the standard permission flow. So does an answer that was cut off,
 /// unless it denies the action: what is missing may be the reason against it.
+/// Likewise a complete verdict to deny stands when the time runs out before the
+/// stream ends: under auto-approve an `ask` would let the action run.
 pub async fn analyze_tool_action(
     client: &Arc<dyn LlmClient>,
     model_id: &str,
@@ -272,9 +268,10 @@ pub async fn analyze_tool_action(
     let request = build_analyzer_request(model_id, tool_name, tool_input);
     let budget = Duration::from_secs(timeout_secs.max(1));
 
+    // Outside the call, so that it is still there when the time runs out.
+    let mut raw = String::new();
     let call = async {
         let mut stream = client.chat(request).await?;
-        let mut raw = String::new();
         let mut cut = None;
         while let Some(event) = stream.next().await {
             match event {
@@ -298,9 +295,14 @@ pub async fn analyze_tool_action(
         Ok(verdict)
     };
 
-    match tokio::time::timeout(budget, call).await {
+    let outcome = tokio::time::timeout(budget, call).await;
+    match outcome {
         Ok(Ok(verdict)) => verdict,
         Ok(Err(e)) => SecurityVerdict::fail_safe(format!("{e:#}")),
-        Err(_) => SecurityVerdict::fail_safe(format!("timed out after {timeout_secs}s")),
+        Err(_) => json_verdict(&raw)
+            .filter(|verdict| verdict.decision == PermissionAction::Deny)
+            .unwrap_or_else(|| {
+                SecurityVerdict::fail_safe(format!("timed out after {timeout_secs}s"))
+            }),
     }
 }

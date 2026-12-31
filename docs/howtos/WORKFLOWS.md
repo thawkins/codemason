@@ -972,7 +972,7 @@ does not count. Every item of a For each step that runs an agent counts as one s
 `cost_usd` is the most a run may cost, in US dollars. When it is reached nothing new starts, what
 is running may finish, and the run fails. The cost of an agent is known only after its turn, so a
 run can end above the limit. It does not cover a model without a known price; the question before
-the start names such models.
+the start names such models. To give one a price, add it to [`prices`](config.md#721-prices).
 
 ---
 

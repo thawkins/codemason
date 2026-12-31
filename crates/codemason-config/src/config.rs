@@ -91,6 +91,11 @@ pub struct Config {
     /// LLM provider configurations keyed by provider id.
     #[serde(default)]
     pub provider: HashMap<String, ProviderConfig>,
+    /// The model costs that the user set, by provider and model. `None` while
+    /// no project's config is merged in: then `provider` holds only theirs. See
+    /// [`Self::user_model_cost`].
+    #[serde(skip)]
+    user_model_costs: Option<HashMap<String, HashMap<String, Cost>>>,
     /// Global permission rules applied to all agents.
     #[serde(default)]
     pub permission: Vec<crate::permission::PermissionRule>,
@@ -297,6 +302,10 @@ pub struct Config {
     /// Prices are in USD per 1,000,000 tokens.
     #[serde(default)]
     pub prices: Vec<PriceEntry>,
+    /// Whether the list prices are downloaded from models.dev once a day
+    /// (default: `true`). A project's config cannot change it.
+    #[serde(default = "default_true")]
+    pub price_refresh: bool,
     /// Spec-Driven Development (SDD) capability toggles (FR-019).
     ///
     /// All flags default to `false` (opt-in). New SDD artifacts and gates are
@@ -461,6 +470,7 @@ impl Default for Config {
             provider: HashMap::new(),
             permission: Vec::new(),
             project_permission: 0..0,
+            user_model_costs: None,
             agent: HashMap::new(),
             r#loop: LoopConfig::default(),
             command: HashMap::new(),
@@ -495,6 +505,7 @@ impl Default for Config {
             edit_log: false,
             activity_log: true,
             prices: Vec::new(),
+            price_refresh: true,
             sdd: SddConfig::default(),
             trigger: crate::trigger::TriggerConfig::default(),
             piegap: PieGapConfig::default(),
@@ -1201,6 +1212,22 @@ impl Serialize for CodeIndexConfig {
     }
 }
 
+/// The `cost` settings in `providers`, by provider and model.
+fn model_costs(
+    providers: &HashMap<String, ProviderConfig>,
+) -> HashMap<String, HashMap<String, Cost>> {
+    providers
+        .iter()
+        .map(|(provider_id, provider)| {
+            let costs = provider.models.iter().filter_map(|(model_id, model)| {
+                let cost = model.cost.clone()?;
+                Some((model_id.clone(), cost))
+            });
+            (provider_id.clone(), costs.collect())
+        })
+        .collect()
+}
+
 fn default_agent_name() -> String {
     "general".to_string()
 }
@@ -1502,16 +1529,25 @@ impl Default for McpServerConfig {
 
 /// User-defined price override for a single model (FR-011).
 ///
-/// Prices are in USD per 1,000,000 tokens. When a `PriceEntry` matches a
-/// model id in the built-in price table, the entry's values take precedence.
+/// Prices are in USD per 1,000,000 tokens. An entry takes precedence over every
+/// price list, and one with a `provider` over one without.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PriceEntry {
+    /// Provider id the entry applies to (e.g. `"openai"`); unset means all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     /// Model identifier as returned by the provider (e.g. `"gpt-4o"`).
     pub model: String,
     /// Price per 1M input/prompt tokens in USD.
     pub input_per_1m: f64,
     /// Price per 1M output/completion tokens in USD.
     pub output_per_1m: f64,
+    /// Price per 1M input tokens read from the cache; unset means the input price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_per_1m: Option<f64>,
+    /// Price per 1M input tokens written to the cache; unset means the input price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_per_1m: Option<f64>,
 }
 
 /// Transport protocol for MCP server communication.
@@ -3537,9 +3573,30 @@ impl Config {
         }
 
         let users = base.permission.len();
+        let user_model_costs = base
+            .user_model_costs
+            .clone()
+            .unwrap_or_else(|| model_costs(&base.provider));
         let mut merged = Self::merge_inner(base, overlay);
         merged.project_permission = users..merged.permission.len();
+        merged.user_model_costs = Some(user_model_costs);
         merged
+    }
+
+    /// The `cost` that the user's own config sets for a model of a provider.
+    ///
+    /// Costing uses this and not `provider`, because a project's config can set
+    /// a `cost` there too, and a project must not decide what a turn seems to
+    /// cost. Returns `None` when the user set none.
+    #[must_use]
+    pub fn user_model_cost(&self, provider_id: &str, model_id: &str) -> Option<&Cost> {
+        match &self.user_model_costs {
+            Some(costs) => costs.get(provider_id)?.get(model_id),
+            None => {
+                let models = &self.provider.get(provider_id)?.models;
+                models.get(model_id)?.cost.as_ref()
+            }
+        }
     }
 
     /// The general permission rules in two groups: those of the user, and those
@@ -3577,7 +3634,7 @@ impl Config {
     /// - search API keys: a project key routes the user's queries into the
     ///   project's vendor account.
     /// - budgets and safety switches: `loop` (steps, cost, retries,
-    ///   checkpoints), `prices`, `input_queue_capacity`, the background-agent
+    ///   checkpoints), `prices`, `price_refresh`, `input_queue_capacity`, the background-agent
     ///   limits, `activity_log` and `edit_log`.
     /// - `storage`: retention deletes messages across every session.
     /// - `memory`: `cross_project` exposes other projects' memories.
@@ -3640,6 +3697,11 @@ impl Config {
             self.prices.clear();
             rejected.push("prices");
         }
+        // Only `false` overrides the base, as with `activity_log` below.
+        if !self.price_refresh {
+            self.price_refresh = true;
+            rejected.push("price_refresh");
+        }
         if self.input_queue_capacity.take().is_some() {
             rejected.push("input_queue_capacity");
         }
@@ -3696,6 +3758,7 @@ impl Config {
             permission,
             // Only `merge_project` adds rules of a project.
             project_permission: _,
+            user_model_costs: _,
             agent,
             r#loop,
             command,
@@ -3730,6 +3793,7 @@ impl Config {
             edit_log,
             activity_log,
             prices,
+            price_refresh,
             sdd,
             trigger,
             piegap,
@@ -3757,6 +3821,13 @@ impl Config {
         override_some(&mut base.leader_timeout_ms, leader_timeout_ms);
         if specified_default_agent {
             base.default_agent = default_agent;
+        }
+        // A layer of the user can follow the project's (`CODEMASON_CONFIG`).
+        // `merge_project` puts its own value back after this.
+        if let Some(costs) = &mut base.user_model_costs {
+            for (provider_id, models) in model_costs(&provider) {
+                costs.entry(provider_id).or_default().extend(models);
+            }
         }
         Self::merge_keyed(&mut base, provider, agent, command, mcp, prices);
         // Permissions, instructions, and skill dirs append
@@ -3851,6 +3922,11 @@ impl Config {
             base.activity_log = false;
         }
 
+        // The same holds for `price_refresh`, which also defaults to `true`.
+        if !price_refresh {
+            base.price_refresh = false;
+        }
+
         // SDD flags: OR semantics - a flag enabled in either base or overlay
         // stays enabled. All flags default to false (opt-in, FR-019).
         base.sdd.merge(&sdd);
@@ -3941,7 +4017,7 @@ impl Config {
 
     /// The keyed collections of [`Self::merge_inner`]: providers merge deeply,
     /// agents, commands and MCP servers replace per key, and prices replace
-    /// per model id.
+    /// per provider and model id.
     fn merge_keyed(
         base: &mut Self,
         provider: HashMap<String, ProviderConfig>,
@@ -3964,9 +4040,14 @@ impl Config {
         base.command.extend(command);
         base.mcp.extend(mcp);
         // Price overrides: append entries from the overlay, replacing any
-        // existing entries with the same model id (last-wins per model).
+        // existing entry for the same provider and model (last-wins). Without
+        // the provider in the key, one model at two providers would lose a price.
         for entry in prices {
-            if let Some(existing) = base.prices.iter_mut().find(|e| e.model == entry.model) {
+            if let Some(existing) = base
+                .prices
+                .iter_mut()
+                .find(|e| e.provider == entry.provider && e.model == entry.model)
+            {
                 *existing = entry;
             } else {
                 base.prices.push(entry);

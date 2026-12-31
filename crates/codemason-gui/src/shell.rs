@@ -684,6 +684,7 @@ impl Shell {
                 chosen = ribbon_ui(ui, &palette, &mut self.ribbon, &self.app).or(chosen);
             });
         });
+        dialogs::banner::set_content_top(ui.ctx(), ui.available_rect_before_wrap().top());
         if self.ribbon.collapsed != was_collapsed
             && let Some(path) = &self.ribbon_file
             && let Err(err) = crate::ribbon::save_ribbon(path, &self.ribbon)

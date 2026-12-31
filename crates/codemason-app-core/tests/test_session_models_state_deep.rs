@@ -42,6 +42,7 @@ use codemason_codeindex::types::{CodeIndexConfig, ScanConfig};
 use codemason_config::{Capabilities, Cost};
 use codemason_connectors::{CatalogueBrowser, ConnectorSession, store_and_config};
 use codemason_plugins::{StoreEntry, StoreKind};
+use codemason_types::cost::{CostPart, CostState, RequestCost};
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -1668,20 +1669,35 @@ async fn provider_show_skips_the_router_for_invalid_json() {
 #[tokio::test]
 async fn cost_summary_groups_by_provider_and_uses_known_costs() {
     let (_g, _e, _t, mut app) = isolated_app();
-    app.session.llm_request_stats = vec![
-        codemason_app_core::app::LlmRequestStat {
-            model_ref: "gemini/gemini-2.5-flash-preview-05-20".to_string(),
-            elapsed_ms: 1_000,
-            input_tokens: 1_000,
-            output_tokens: 500,
+    app.storage
+        .create_session("costed", "/tmp/cost")
+        .expect("create_session");
+    app.session.session_id = Some("costed".to_string());
+    let part = |provider: &str, model: &str, input_tokens, output_tokens, state| CostPart {
+        provider_id: provider.to_string(),
+        model_id: model.to_string(),
+        requests: 1,
+        input_tokens,
+        output_tokens,
+        state,
+        ..CostPart::default()
+    };
+    let parts = [
+        CostPart {
+            cost_usd: 0.0016,
+            ..part(
+                "gemini",
+                "gemini-2.5-flash-preview-05-20",
+                1_000,
+                500,
+                CostState::Estimated,
+            )
         },
-        codemason_app_core::app::LlmRequestStat {
-            model_ref: "unknown-model".to_string(),
-            elapsed_ms: 500,
-            input_tokens: 100,
-            output_tokens: 100,
-        },
+        part("other", "unknown-model", 100, 100, CostState::Unknown),
     ];
+    app.storage
+        .create_cost_parts("costed", &parts)
+        .expect("create_cost_parts");
 
     app.execute_slash_command("/cost").await;
 
@@ -1695,19 +1711,21 @@ async fn cost_summary_groups_by_provider_and_uses_known_costs() {
 #[tokio::test]
 async fn cost_summary_without_a_session_reports_unknown_duration() {
     let (_g, _e, _t, mut app) = isolated_app();
-    app.session.llm_request_stats = vec![codemason_app_core::app::LlmRequestStat {
-        model_ref: "gemini/gemini-2.5-pro-preview-05-06".to_string(),
-        elapsed_ms: 10,
-        input_tokens: 10,
-        output_tokens: 10,
-    }];
-
-    // `/cost` ensures a session first, so point the app at a session id the
-    // store does not hold: the duration lookup then reports "unknown".
-    app.execute_slash_command("/cost").await;
-    // `/cost` re-arms only the status timer; pointing the app at a session the
-    // store does not hold makes the duration lookup report "unknown".
+    // Pointing the app at a session the store does not hold makes the duration
+    // lookup report "unknown". Its running turn has a request to report on.
     app.session.session_id = Some("no-such-session".to_string());
+    app.handle_event(Event::RequestCosted {
+        session_id: "no-such-session".to_string(),
+        run_id: "run".to_string(),
+        cost: RequestCost {
+            provider_id: "gemini".to_string(),
+            model_id: "gemini-2.5-pro-preview-05-06".to_string(),
+            input_tokens: 10,
+            output_tokens: 10,
+            ..RequestCost::default()
+        },
+    })
+    .await;
     app.execute_slash_command("/cost").await;
     let text = last_message(&app);
     assert!(text.contains("Session duration: unknown"), "text: {text}");

@@ -784,3 +784,48 @@ async fn test_openrouter_metadata_skips_entries_missing_id() {
     let _ = shutdown_tx.send(());
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), server).await;
 }
+
+/// Discovery remembers list prices, and tells "no price" from "free".
+#[tokio::test]
+async fn test_openrouter_discovery_records_live_prices() {
+    let _guard = lock_and_clear_env();
+
+    let body = serde_json::json!({
+        "data": [
+            { "id": "live/full", "pricing": {
+                "prompt": "0.000004", "completion": "0.00002",
+                "input_cache_read": "0.0000002", "input_cache_write": "0.000005" } },
+            { "id": "live/free", "pricing": { "prompt": "0", "completion": "0" } },
+            { "id": "live/no-completion", "pricing": { "prompt": "0.000001" } },
+            { "id": "live/variable", "pricing": { "prompt": "-1", "completion": "-1" } },
+            { "id": "live/bad-cache", "pricing": {
+                "prompt": 0.000_001, "completion": 0.000_002, "input_cache_read": "-1" } },
+            { "id": "live/no-pricing" }
+        ]
+    })
+    .to_string();
+
+    let (local_addr, server, shutdown_tx) = spawn_json_server(body).await;
+    let provider = OpenRouterProvider::with_url(&format!("http://{}", local_addr));
+    let models = provider.discover_models().await.expect("parse fixture");
+    assert_eq!(models.len(), 6, "a model without a price is still listed");
+
+    let lookup = |id: &str| codemason_llm::provider::live_prices::lookup("openrouter", id);
+    let full = lookup("live/full").expect("price");
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    assert!(
+        close(full.input, 4.0) && close(full.output, 20.0),
+        "{full:?}"
+    );
+    assert!(close(full.cache_read.expect("read"), 0.2), "{full:?}");
+    assert!(close(full.cache_write.expect("write"), 5.0), "{full:?}");
+    let free = lookup("live/free").expect("a free model has a price");
+    assert_eq!((free.input, free.output), (0.0, 0.0));
+    assert_eq!(lookup("live/no-completion"), None);
+    assert_eq!(lookup("live/variable"), None);
+    assert_eq!(lookup("live/bad-cache").expect("price").cache_read, None);
+    assert_eq!(lookup("live/no-pricing"), None);
+
+    let _ = shutdown_tx.send(());
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), server).await;
+}

@@ -233,6 +233,8 @@ pub async fn send_one_shot_reply(
                 } => {
                     codemason_research::run_counters::record_llm_usage(input_tokens, output_tokens);
                 }
+                // Only of use for costing.
+                StreamEvent::UsageDetails { .. } | StreamEvent::ServedBy { .. } => {}
                 // Normal from a thinking model, thousands of times in a call.
                 StreamEvent::ReasoningStart
                 | StreamEvent::ReasoningDelta { .. }

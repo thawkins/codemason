@@ -668,9 +668,14 @@ async fn analyze(
     else {
         return Ok(());
     };
-    let verdict =
-        crate::security::analyze_tool_action(&client, &model, &call.name, &call.args_json, timeout)
-            .await;
+    let verdict = crate::security::analyze_tool_action(
+        &client,
+        &model.model_id,
+        &call.name,
+        &call.args_json,
+        timeout,
+    )
+    .await;
     processor.event_bus.publish(Event::SecurityVerdict {
         session_id: session_id.to_string(),
         tool: call.name.clone(),

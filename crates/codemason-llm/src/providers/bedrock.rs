@@ -43,6 +43,7 @@ use super::thinking::{
     request_uses_unsupported_anthropic_display,
 };
 use super::tool_cache::{ToolFormat, cached_tools};
+use super::usage;
 use super::wire::decode::{StreamKey, ToolCallAccumulator};
 use super::wire::encode::{MessageContext, encode_messages};
 use super::wire::profile_table::{ANTHROPIC_MESSAGES, BEDROCK_CONVERSE};
@@ -686,11 +687,9 @@ impl LlmClient for BedrockAnthropicClient {
                             }
                             "message_start" => {
                                 if let Some(usage) = parsed["message"].get("usage") {
-                                    let input_tokens = usage["input_tokens"].as_u64().unwrap_or(0);
-                                    yield StreamEvent::Usage {
-                                        input_tokens,
-                                        output_tokens: 0,
-                                    };
+                                    for event in usage::anthropic_prompt(usage) {
+                                        yield event;
+                                    }
                                 }
                             }
                             _ => {}
@@ -842,6 +841,9 @@ impl LlmClient for BedrockConverseClient {
             // names no call, so it is skipped with a warning rather than folded onto
             // whichever block was opened last (FR-005, FUNC-032).
             let mut acc = ToolCallAccumulator::new(BEDROCK_CONVERSE, "bedrock");
+            // AWS reports the whole usage in `metadata`. If `messageStart` has
+            // reported the prompt, it must not be counted again there.
+            let mut prompt_reported = false;
 
             futures::pin_mut!(stream);
 
@@ -1021,20 +1023,26 @@ impl LlmClient for BedrockConverseClient {
                             }
                             "messageStart" => {
                                 if let Some(usage) = parsed.get("usage") {
-                                    let input_tokens = usage["inputTokens"].as_u64().unwrap_or(0);
-                                    yield StreamEvent::Usage {
-                                        input_tokens,
-                                        output_tokens: 0,
-                                    };
+                                    let events = usage::converse_prompt(usage, 0);
+                                    prompt_reported = events.iter().any(|event| {
+                                        matches!(event, StreamEvent::Usage { input_tokens: 1.., .. })
+                                    });
+                                    for event in events {
+                                        yield event;
+                                    }
                                 }
                             }
                             "metadata" => {
                                 if let Some(usage) = parsed.get("usage") {
                                     let output_tokens = usage["outputTokens"].as_u64().unwrap_or(0);
-                                    yield StreamEvent::Usage {
-                                        input_tokens: 0,
-                                        output_tokens,
+                                    let events = if prompt_reported {
+                                        usage::events(0, output_tokens, 0, 0, None)
+                                    } else {
+                                        usage::converse_prompt(usage, output_tokens)
                                     };
+                                    for event in events {
+                                        yield event;
+                                    }
                                 }
                             }
                             _ => {}

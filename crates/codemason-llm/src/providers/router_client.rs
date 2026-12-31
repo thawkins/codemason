@@ -18,6 +18,7 @@ use super::router_config::{RouterConfig, Tier, TierConfig, TierEntry};
 use super::router_modifiers;
 use crate::llm::{ChatRequest, LlmClient, StreamEvent};
 use crate::provider::ProviderRegistry;
+use crate::providers::http_client::AnswerTimeout;
 use codemason_types::provider_auth::ProviderAuthSource;
 
 /// Routing decision reused by continuation calls: the selected tier entry and
@@ -578,11 +579,10 @@ impl RouterClient {
             )
             .await
             .map_err(|_| {
-                anyhow::anyhow!(
+                AnswerTimeout(format!(
                     "Router request to {} timed out after {}ms",
-                    selected_model,
-                    timeout_ms
-                )
+                    selected_model, timeout_ms
+                ))
             })??
         };
 
@@ -591,7 +591,7 @@ impl RouterClient {
         // protocol drift, or malformed terminal frame), synthesise a
         // `Finish { reason: Stop }` so the session loop always observes a
         // terminal event per call.
-        let stream = futures::stream::unfold(
+        let finished = futures::stream::unfold(
             (downstream_stream, false),
             |(mut stream, mut saw_finish)| async move {
                 match futures::StreamExt::next(&mut stream).await {
@@ -611,6 +611,16 @@ impl RouterClient {
                 }
             },
         );
+        // Name the model that answers right before its first event, and not
+        // earlier: the agent loop has a timeout for the first event, and one
+        // that is sent before the model answers would satisfy it.
+        let mut served_by = Some(StreamEvent::ServedBy {
+            provider_id: entry.provider_id,
+            model_id: entry.model,
+        });
+        let stream = futures::StreamExt::flat_map(finished, move |event| {
+            futures::stream::iter(served_by.take().into_iter().chain([event]))
+        });
         tracing::debug!(model = %downstream_model, "router delegated stream");
         Ok(Box::pin(stream))
     }

@@ -67,6 +67,16 @@ pub fn global_env_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Makes the prices that ship in the binary the ones in use, whatever the config
+/// directory holds (`profile_isolation` already gives each process an empty one).
+/// It acts only once: later calls leave the catalog alone that a test has
+/// installed, so such a test calls this first.
+pub fn pin_catalog() {
+    use codemason_agent::cost::{Catalog, install_catalog};
+    static PINNED: std::sync::Once = std::sync::Once::new();
+    PINNED.call_once(|| install_catalog(Catalog::snapshot()));
+}
+
 /// Stores a session with the given `id`, for a test that starts agents from it.
 /// A session cannot be started from one that does not exist.
 pub fn store_session(processor: &codemason_agent::session::processor::SessionProcessor, id: &str) {
@@ -440,6 +450,8 @@ mod test_no_percall_regex;
 #[path = "test_openai_account_credential_resolution.rs"]
 mod test_openai_account_credential_resolution;
 
+#[path = "test_ollama_account.rs"]
+mod test_ollama_account;
 #[path = "test_one_shot.rs"]
 mod test_one_shot;
 
@@ -1099,6 +1111,12 @@ mod test_kubernetes_live;
 mod test_kubernetes_manifest;
 #[path = "test_mcp_tool_images.rs"]
 mod test_mcp_tool_images;
+#[path = "test_price_book.rs"]
+mod test_price_book;
+#[path = "test_price_catalog.rs"]
+mod test_price_catalog;
+#[path = "test_price_refresh.rs"]
+mod test_price_refresh;
 #[path = "test_sandbox_cleanup.rs"]
 mod test_sandbox_cleanup;
 #[path = "test_sandbox_cleanup_limits.rs"]
@@ -1113,3 +1131,5 @@ mod test_sandbox_prompt;
 mod test_sandbox_timeout;
 #[path = "test_tool_images.rs"]
 mod test_tool_images;
+#[path = "test_turn_meter.rs"]
+mod test_turn_meter;

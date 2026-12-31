@@ -17,10 +17,12 @@ use std::sync::RwLock;
 use crate::llm::{ChatRequest, LlmClient, StreamEvent};
 use crate::provider::http_client;
 use crate::provider::http_client::{MAX_ERROR_BODY_BYTES, read_body_capped};
+use crate::provider::live_prices;
 use crate::provider::thinking::{full_reasoning_levels, openrouter_reasoning_payload_from_request};
 use crate::provider::wire::trace;
 use crate::{ModelInfo, Provider};
 use codemason_config::{Capabilities, Cost};
+use codemason_types::cost::ListPrice;
 use codemason_types::provider_auth::ProviderAuthSource;
 
 const DEFAULT_OPENROUTER_HOST: &str = "https://openrouter.ai";
@@ -140,6 +142,12 @@ impl OpenRouterProvider {
             .json()
             .await
             .context("Failed to parse OpenRouter model list")?;
+
+        for entry in &body.data {
+            if let Some(price) = entry.pricing.as_ref().and_then(list_price) {
+                live_prices::record("openrouter", &entry.id, price);
+            }
+        }
 
         let models: Vec<ModelInfo> = body
             .data
@@ -283,6 +291,10 @@ struct OpenRouterPricing {
     prompt: Option<Value>,
     #[serde(default)]
     completion: Option<Value>,
+    #[serde(default)]
+    input_cache_read: Option<Value>,
+    #[serde(default)]
+    input_cache_write: Option<Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -298,13 +310,33 @@ struct OpenRouterArchitecture {
 /// Absent or unparseable values silently default to `0.0` so that a malformed
 /// price field does not poison the whole model list (FR-010, FR-011).
 fn parse_price_per_million(value: Option<&Value>) -> f64 {
+    price_per_million(value).unwrap_or(0.0)
+}
+
+/// As [`parse_price_per_million`], but `None` for an absent or unparseable value.
+fn price_per_million(value: Option<&Value>) -> Option<f64> {
     let raw = match value {
         Some(Value::Number(n)) => n.as_f64(),
         Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
         _ => None,
     };
     raw.map(|dollars_per_token| dollars_per_token * 1_000_000.0)
-        .unwrap_or(0.0)
+}
+
+/// The list price for costing, or `None` when there is none to rely on.
+///
+/// OpenRouter writes `-1` where the price depends on the model it picks.
+fn list_price(pricing: &OpenRouterPricing) -> Option<ListPrice> {
+    let rate = |value: &Option<Value>| {
+        price_per_million(value.as_ref()).filter(|rate| rate.is_finite() && *rate >= 0.0)
+    };
+    Some(ListPrice {
+        input: rate(&pricing.prompt)?,
+        output: rate(&pricing.completion)?,
+        cache_read: rate(&pricing.input_cache_read),
+        cache_write: rate(&pricing.input_cache_write),
+        tiers: Vec::new(),
+    })
 }
 
 /// Resolves the context window for a model entry.

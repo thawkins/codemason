@@ -5,6 +5,7 @@
 //! - A manifest with SHA-256 checksums of all files
 //! - The session transcript (messages)
 //! - Sidecars of the session (trigger rules, scheduled jobs, loop state)
+//! - On request, what its turns cost; an import does not read this
 //!
 //! The archive is a `.tar.gz` file that can be imported back into codemason
 //! or inspected manually.
@@ -27,7 +28,7 @@ use std::sync::Arc;
 
 use crate::message;
 use crate::scheduled::job::canonical;
-use codemason_storage::storage::{SessionKind, Storage};
+use codemason_storage::storage::{RunCostSummaryRow, SessionKind, Storage, StoredCostPart};
 use codemason_types::trigger::TriggerRule;
 use codemason_types::{AppJob, JobWork};
 
@@ -101,7 +102,8 @@ pub struct ArchiveConfig {
     pub include_jobs: bool,
     /// Include loop state files in the export.
     pub include_loop_state: bool,
-    /// Include run-cost summaries in the export.
+    /// Include what the turns of the session cost, as `cost.json`, without the
+    /// costs of its sub-agents. An import ignores it.
     pub include_cost: bool,
 }
 
@@ -116,6 +118,16 @@ impl Default for ArchiveConfig {
     }
 }
 
+/// The content of `cost.json`.
+#[derive(Serialize)]
+struct CostExport {
+    /// The turns, oldest first.
+    turns: Vec<RunCostSummaryRow>,
+    /// What each turn cost by provider, model and purpose; `run_id` is the id of
+    /// the turn, or null for a request outside a turn.
+    parts: Vec<StoredCostPart>,
+}
+
 /// Export a session to a portable archive file.
 ///
 /// Creates a `.tar.gz` archive containing:
@@ -124,6 +136,8 @@ impl Default for ArchiveConfig {
 /// - `triggers.json` - trigger rules (if enabled)
 /// - `scheduled_jobs.json` - scheduled job definitions (if enabled)
 /// - `loop-state/` - loop state files for stateful scheduled jobs (if enabled)
+/// - `cost.json` - the turns of the session and the parts of their cost (if enabled). The costs of
+///   its sub-agents are left out: they belong to sessions of their own.
 ///
 /// # Arguments
 ///
@@ -242,6 +256,22 @@ pub fn export_session_archive(
         }
     }
 
+    // Write cost.json if enabled
+    let cost_path = temp_path.join("cost.json");
+    if config.include_cost {
+        let costs = CostExport {
+            turns: storage
+                .list_run_cost_summaries(session_id)
+                .context("Failed to read the cost of the turns")?,
+            parts: storage
+                .session_cost_parts(session_id)
+                .context("Failed to read the parts of the cost")?,
+        };
+        let cost_json =
+            serde_json::to_string_pretty(&costs).context("Failed to serialize the cost")?;
+        fs::write(&cost_path, cost_json).context("Failed to write cost.json")?;
+    }
+
     // Compute SHA-256 checksums and build file list
     let mut file_checksums: HashMap<String, String> = HashMap::new();
 
@@ -280,6 +310,11 @@ pub fn export_session_archive(
                 }
             }
         }
+    }
+
+    // Hash cost.json if present
+    if config.include_cost {
+        file_checksums.insert("cost.json".to_string(), sha256_file(&cost_path)?);
     }
 
     // The project and branch the session belonged to.

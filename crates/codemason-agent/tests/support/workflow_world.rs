@@ -33,7 +33,7 @@ use tokio::sync::broadcast::error::TryRecvError;
 mod processor_fixture;
 #[path = "scripted_llm.rs"]
 mod scripted_llm;
-pub use scripted_llm::{ScriptedProvider, ScriptedReply};
+pub use scripted_llm::{BILLED, ScriptedProvider, ScriptedReply};
 
 /// A command that runs until the test creates the file `go`. It also ends when
 /// the test's folder is removed, because on Windows it outlives the command step
@@ -159,6 +159,9 @@ pub fn open_with_config(
     config: Config,
 ) -> World {
     let requests = Arc::clone(&provider.shared_captured);
+    if provider.billed {
+        storage.set_provider_auth(BILLED, "no-key").unwrap();
+    }
     let mut providers = ProviderRegistry::new();
     providers.register(Box::new(provider));
     let event_bus = Arc::new(EventBus::new(4096));

@@ -301,6 +301,10 @@ impl App {
             engine.stop();
         }
         drop(self.sandbox_janitor.take());
+        // A download that is going on is not waited for.
+        if let Some(refresh) = self.price_refresh.take() {
+            refresh.abort();
+        }
         // No window stays shared once the app is gone.
         codemason_agent::desk::desk().stop_all().await;
         // Dropping a job aborts it (`Drop for SwarmAutoComplete`); doing it

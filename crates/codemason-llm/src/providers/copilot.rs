@@ -34,6 +34,7 @@ use std::pin::Pin;
 use std::sync::Mutex;
 
 use super::thinking::{reasoning_effort_from_request, reasoning_levels_from_supported_efforts};
+use super::usage::{self, ChatServer};
 use super::wire::decode::{StreamKey, ToolCallAccumulator};
 use super::wire::profile_table::OPENAI_CHAT;
 use super::wire::trace;
@@ -495,10 +496,8 @@ impl LlmClient for CopilotClient {
                     if let Some(usage) = parsed.get("usage")
                         && !usage.is_null()
                     {
-                        let input_tokens = usage["prompt_tokens"].as_u64().unwrap_or(0);
-                        let output_tokens = usage["completion_tokens"].as_u64().unwrap_or(0);
-                        if input_tokens > 0 || output_tokens > 0 {
-                            yield StreamEvent::Usage { input_tokens, output_tokens };
+                        for event in usage::chat_completions(usage, ChatServer::Other) {
+                            yield event;
                         }
                     }
 

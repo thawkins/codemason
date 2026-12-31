@@ -37,6 +37,7 @@ async fn working_with(
     let script = Script {
         leader,
         teammates: vec![("al", vec![call("Bash", &json!({ "command": work }))])],
+        ..Default::default()
     };
     let allow = json!({ "permission": "bash:execute", "pattern": "**", "action": "allow" });
     let w = team_world(&json!({ "permission": [allow] }), script, 4);

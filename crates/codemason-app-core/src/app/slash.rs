@@ -1099,6 +1099,7 @@ impl App {
                 &["prune", "help"]
             }
             "stats" => &["help"],
+            "cost" => &["refresh"],
             "agent" | "agents" => {
                 // Suggest agent-related subcommands
                 &["list", "switch", "help"]
@@ -3567,7 +3568,7 @@ impl App {
                 self.start_compaction_or_warn();
             }
             "cost" => {
-                if self.slash_cost().is_break() {
+                if self.slash_cost(args).is_break() {
                     return;
                 }
             }
@@ -5022,23 +5023,85 @@ Be concise but comprehensive. This will be injected into future agent sessions a
         std::ops::ControlFlow::Continue(())
     }
 
-    /// Run the `/cost` slash command.
+    /// Run the `/cost` slash command: `/cost` or `/cost refresh [on|off]`.
     ///
     /// Returns `Break` where the command returns early, so the dispatcher
     /// skips its trailing UI-invariant check exactly as before.
-    pub(crate) fn slash_cost(&mut self) -> std::ops::ControlFlow<()> {
-        let Some(output) = self.cost_summary() else {
-            self.append_assistant_text(
-                "From: /cost\nNo completed LLM responses yet for this session.\n",
-            );
-
-            self.status = crate::status_text::COST_UNAVAILABLE.to_string();
-            return std::ops::ControlFlow::Break(());
-        };
-        self.append_assistant_text(&output);
-
-        self.status = crate::status_text::COST_SUMMARY.to_string();
+    pub(crate) fn slash_cost(&mut self, args: &str) -> std::ops::ControlFlow<()> {
+        let args = args.to_lowercase();
+        match args.split_whitespace().collect::<Vec<_>>().as_slice() {
+            [] => return self.show_cost(),
+            ["refresh"] => {
+                let prices = crate::cost_report::prices_line(
+                    codemason_agent::cost::current_catalog().fetched_at(),
+                    codemason_config::price_refresh::is_enabled(),
+                    codemason_agent::cost::last_refresh_failed(),
+                );
+                self.append_assistant_text(&format!("From: /cost refresh\n{prices}\n"));
+                self.status = crate::status_text::COST_REFRESH.to_string();
+            }
+            ["refresh", "on"] => self.switch_price_refresh(true),
+            ["refresh", "off"] => self.switch_price_refresh(false),
+            _ => {
+                self.append_assistant_text(
+                    "From: /cost\nUnknown argument. Usage: `/cost [refresh [on|off]]`\n",
+                );
+                self.status = crate::status_text::COST_USAGE.to_string();
+            }
+        }
         std::ops::ControlFlow::Continue(())
+    }
+
+    /// Show what the session has cost so far.
+    fn show_cost(&mut self) -> std::ops::ControlFlow<()> {
+        match self.cost_report() {
+            Ok(Some(report)) => {
+                let mut text = report.render();
+                if let Some(account) = self.ollama_account_lines(&report) {
+                    text.push_str(&account);
+                }
+                self.append_assistant_text(&text);
+                self.status = crate::status_text::COST_SUMMARY.to_string();
+                std::ops::ControlFlow::Continue(())
+            }
+            Ok(None) => {
+                self.append_assistant_text(
+                    "From: /cost\nNo completed LLM responses yet for this session.\n",
+                );
+                self.status = crate::status_text::COST_UNAVAILABLE.to_string();
+                std::ops::ControlFlow::Break(())
+            }
+            Err(e) => {
+                self.append_assistant_text(&format!(
+                    "From: /cost\n[warn] Could not read the cost of this session: {e}\n"
+                ));
+                self.status = crate::status_text::COST_FAILED.to_string();
+                std::ops::ControlFlow::Break(())
+            }
+        }
+    }
+
+    /// Switch the daily refresh of the prices and save that for the next start.
+    /// Switching it on starts a refresh by itself.
+    fn switch_price_refresh(&mut self, on: bool) {
+        let switch = if on { "on" } else { "off" };
+        let (text, status) = match codemason_config::price_refresh::persist_price_refresh(on) {
+            Ok(()) if on => (
+                "Daily price refresh is on. Prices come from models.dev once a day.".to_string(),
+                crate::status_text::COST_REFRESH_ON,
+            ),
+            Ok(()) => (
+                "Daily price refresh is off. The prices of the last refresh stay in use."
+                    .to_string(),
+                crate::status_text::COST_REFRESH_OFF,
+            ),
+            Err(e) => (
+                format!("[warn] The switch could not be saved and is not changed: {e:#}"),
+                crate::status_text::COST_REFRESH_FAILED,
+            ),
+        };
+        self.append_assistant_text(&format!("From: /cost refresh {switch}\n{text}\n"));
+        self.status = status.to_string();
     }
 
     /// Run the `/startup` slash command.

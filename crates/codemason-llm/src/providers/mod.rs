@@ -18,6 +18,8 @@ pub mod gemini;
 pub mod generic_openai;
 pub mod http_client;
 pub mod huggingface;
+/// List prices that providers published in this run.
+pub mod live_prices;
 pub mod media;
 pub mod mock_llm_client;
 pub mod ollama;
@@ -42,6 +44,8 @@ pub mod sse;
 pub mod thinking;
 /// Serialisation cache for tool definitions per wire format.
 pub mod tool_cache;
+/// Reads token counts, cached tokens and charges from replies.
+pub mod usage;
 pub mod wire;
 pub mod xai;
 

@@ -54,10 +54,13 @@ fn in_team(request: &str, reply: ScriptedReply) -> ScriptedReply {
 pub struct Script {
     pub leader: Vec<ScriptedReply>,
     pub teammates: Vec<(&'static str, Vec<ScriptedReply>)>,
+    /// Whether the model is the billed provider and not `ollama`, which is free.
+    pub billed: bool,
 }
 
 impl Script {
     pub fn provider(self) -> ScriptedProvider {
+        let billed = self.billed;
         let leader = Mutex::new(self.leader.into_iter());
         let teammates: HashMap<_, _> = (self.teammates.into_iter())
             .map(|(name, replies)| (format!("ROLE {name}"), Mutex::new(replies.into_iter())))
@@ -84,6 +87,7 @@ impl Script {
         };
         ScriptedProvider {
             answer: Some(Arc::new(answer)),
+            billed,
             ..Default::default()
         }
     }

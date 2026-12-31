@@ -10,7 +10,7 @@ use codemason_app_core::agent_rows::{RowTip, TipField, TipTone};
 use codemason_gui::material::elevation_shadow;
 use codemason_gui::material::feedback::{
     CIRCULAR_SIZE, STACKED_TRACK_HEIGHT, SWATCH_SIZE, TRACK_HEIGHT, card_tooltip,
-    circular_progress, circular_progress_sized, linear_progress, slider, snackbar,
+    circular_progress, circular_progress_sized, linear_progress, slider, snackbar, snackbar_at_top,
     snackbar_with_actions, stacked_progress, swatch,
 };
 use egui::accesskit::Role;
@@ -141,6 +141,37 @@ fn test_material_feedback_snackbar_reports_its_action() {
     // caller that showed the same notice twice would still find each one.
     harness.get_by_role_and_label(Role::Status, "Saved");
     harness.get_by_label("Note saved");
+    harness.get_by_label("Undo").click();
+    harness.run();
+    assert!(*harness.state());
+}
+
+#[test]
+fn test_material_feedback_snackbar_at_top_hangs_from_its_edge() {
+    let palette = support_material::palette();
+    let size = egui::vec2(400.0, 300.0);
+    let mut harness = support_material::builder().with_size(size).build_ui_state(
+        move |ui, undone: &mut bool| {
+            let ctx = ui.ctx();
+            let id = egui::Id::unique("test_snackbar_at_top");
+            if snackbar_at_top(ctx, &palette, id, "Top", "At the top", Some("Undo"), 40.0) {
+                *undone = true;
+            }
+            let id = egui::Id::unique("test_snackbar");
+            snackbar(ctx, &palette, id, "Bottom", "At the bottom", Some("Redo"));
+        },
+        false,
+    );
+    let top = harness.get_by_role_and_label(Role::Status, "Top").rect();
+    assert!((top.top() - 40.0).abs() < 0.5, "{top}");
+    assert!((top.center().x - size.x / 2.0).abs() < 1.0, "{top}");
+    let bottom = harness.get_by_role_and_label(Role::Status, "Bottom").rect();
+    assert!(bottom.top() > size.y / 2.0, "{bottom}");
+    // One look: the same height for one line and an action.
+    assert!(
+        (top.height() - bottom.height()).abs() < 0.5,
+        "{top} {bottom}"
+    );
     harness.get_by_label("Undo").click();
     harness.run();
     assert!(*harness.state());

@@ -22,6 +22,8 @@ pub mod autofix_text;
 pub mod caret;
 /// Broken-pipe-safe stdout/stderr output for CLI presentation surfaces.
 pub mod cli_out;
+/// What requests and turns cost, shared by every screen that shows it.
+pub mod cost;
 pub mod desk;
 pub mod error;
 pub mod event;

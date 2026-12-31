@@ -83,6 +83,32 @@ where
 /// providers rely solely on the per-chunk guard above.
 pub const DEFAULT_STREAM_TIMEOUT_SECS: u64 = 600;
 
+/// A request was sent, and no answer came in time. The provider may have worked
+/// on it, and may charge for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnswerTimeout(pub String);
+
+impl std::fmt::Display for AnswerTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for AnswerTimeout {}
+
+/// Whether `error` of a request says that it was sent but not answered in time:
+/// an [`AnswerTimeout`], or a timeout of the HTTP client other than for the
+/// connection.
+#[must_use]
+pub fn is_answer_timeout(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.is::<AnswerTimeout>()
+            || cause
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(|e| e.is_timeout() && !e.is_connect())
+    })
+}
+
 /// Send a chat request bounded by the first-byte timeout (CO-15).
 ///
 /// The one owner of the timeout, warning logs and error wording the copilot,
@@ -98,7 +124,7 @@ pub const DEFAULT_STREAM_TIMEOUT_SECS: u64 = 600;
 /// * `send_failed` - the context added to a transport error.
 ///
 /// # Errors
-/// `timed_out()` when no response arrives in time, or the transport error
+/// An [`AnswerTimeout`] with `timed_out()` when no response arrives in time, or the transport error
 /// with `send_failed()` as its context.
 pub async fn send_within_first_byte_timeout(
     send: impl std::future::Future<Output = reqwest::Result<reqwest::Response>>,
@@ -114,7 +140,7 @@ pub async fn send_within_first_byte_timeout(
         .inspect_err(|e| {
             tracing::warn!(provider, url = %url, error = %e, "chat request timed out");
         })
-        .map_err(|_| anyhow::anyhow!(timed_out()))?
+        .map_err(|_| AnswerTimeout(timed_out()))?
         .inspect_err(|e| {
             tracing::warn!(provider, url = %url, error = %e, "chat request failed");
         })

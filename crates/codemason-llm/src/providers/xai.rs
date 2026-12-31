@@ -171,7 +171,8 @@ impl Provider for XaiProvider {
             base_url.or(env_endpoint.as_deref()),
             XAI_API_BASE,
         );
-        let client = OpenAiClient::new(api_key, &resolved_base);
+        let client = OpenAiClient::new(api_key, &resolved_base)
+            .with_chat_server(super::usage::ChatServer::Xai);
         tracing::info!(
             chat_endpoint = %format!("{}/v1/chat/completions", resolved_base),
             models_endpoint = %format!("{}/v1/models", resolved_base),

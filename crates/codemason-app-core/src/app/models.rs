@@ -1,6 +1,7 @@
 //! Model selection, thinking-level, and provider management for the TUI and GUI.
 use std::sync::atomic::Ordering;
 
+use codemason_agent::cost;
 use codemason_agent::team::TeamManager;
 use codemason_agent::team::TeamStore;
 use codemason_agent::{
@@ -8,6 +9,8 @@ use codemason_agent::{
     event::Event,
     storage::Storage,
 };
+use codemason_config::price_refresh;
+use codemason_types::cost::{CostPart, group_parts};
 use codemason_types::{ThinkingConfig, ThinkingLevel};
 
 use codemason_llm::providers::thinking::full_reasoning_levels;
@@ -20,6 +23,7 @@ use crate::app::state::{
 
 // Helpers
 use crate::app::helpers::{sanitize_for_display, try_extract_research_code_block};
+use crate::cost_report::CostReport;
 use crate::text_utils::is_ollama_family;
 
 // Re-export status types from theme
@@ -2106,96 +2110,69 @@ impl App {
         report
     }
 
-    /// Summarize accumulated LLM request stats (input/output tokens, samples,
-    /// and estimated USD cost) grouped by provider. Returns `None` when no
-    /// requests have been recorded.
-    pub(crate) fn cost_summary(&self) -> Option<String> {
-        if self.session.llm_request_stats.is_empty() {
-            return None;
+    /// Collect what the session has cost so far, for `/cost`.
+    ///
+    /// The stored turns count, and the turns that are not stored yet: the running
+    /// one, and one that has just ended. The run id decides which those are, since
+    /// a turn that failed is stored without any event.
+    ///
+    /// # Returns
+    ///
+    /// `None` when the session has not used anything.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the stored costs cannot be read.
+    pub(crate) fn cost_report(&self) -> anyhow::Result<Option<CostReport>> {
+        let Some(session_id) = self.session.session_id.as_deref() else {
+            return Ok(None);
+        };
+        let stored = self.storage.session_cost_parts(session_id)?;
+        let is_stored = |run: &str| {
+            stored
+                .iter()
+                .any(|part| part.run_id.as_deref() == Some(run))
+        };
+        let unstored: Vec<CostPart> = self
+            .unstored_costs
+            .of_session(session_id)
+            .filter(|(run_id, _)| !is_stored(run_id))
+            .flat_map(|(_, requests)| group_parts(requests))
+            .collect();
+        let subagents = self.storage.subagent_cost_parts(session_id, None)?;
+        // A turn that sent nothing is stored too.
+        let used =
+            |part: &CostPart| part.requests > 0 || part.input_tokens > 0 || part.output_tokens > 0;
+        let parts: Vec<CostPart> = stored
+            .into_iter()
+            .map(|stored| stored.part)
+            .chain(unstored)
+            .filter(used)
+            .collect();
+        let subagents: Vec<CostPart> = subagents
+            .into_iter()
+            .map(|stored| stored.part)
+            .filter(used)
+            .collect();
+        if parts.is_empty() && subagents.is_empty() {
+            return Ok(None);
         }
-
-        #[derive(Default)]
-        struct ProviderCost {
-            input_tokens: u64,
-            output_tokens: u64,
-            samples: usize,
-            cost_usd: f64,
-        }
-
-        let mut total_input_tokens = 0u64;
-        let mut total_output_tokens = 0u64;
-        let mut total_cost = 0.0f64;
-        let mut by_provider: std::collections::HashMap<String, ProviderCost> =
-            std::collections::HashMap::new();
-
-        for sample in &self.session.llm_request_stats {
-            let (provider_id, model_id) = sample
-                .model_ref
-                .split_once('/')
-                .unwrap_or((&sample.model_ref, ""));
-            let model = self.provider_registry.resolve_model(provider_id, model_id);
-            let cost = model
-                .map(|m| {
-                    (sample.input_tokens as f64 * m.cost.input / 1_000_000.0)
-                        + (sample.output_tokens as f64 * m.cost.output / 1_000_000.0)
-                })
-                .unwrap_or(0.0);
-
-            total_input_tokens += sample.input_tokens;
-            total_output_tokens += sample.output_tokens;
-            total_cost += cost;
-
-            let entry = by_provider.entry(provider_id.to_string()).or_default();
-            entry.input_tokens += sample.input_tokens;
-            entry.output_tokens += sample.output_tokens;
-            entry.samples += 1;
-            entry.cost_usd += cost;
-        }
-
-        let session_duration = self
-            .session
-            .session_id
-            .as_deref()
-            .and_then(|sid| {
-                self.session_processor
-                    .session_manager
-                    .get_session(sid)
-                    .ok()
-                    .flatten()
-            })
+        let duration = self
+            .session_processor
+            .session_manager
+            .get_session(session_id)
+            .ok() // no-error-ok: the report says that the duration is unknown
+            .flatten()
             .map(|session| chrono::Utc::now() - session.created_at)
-            .map(|duration| codemason_types::strutil::format_duration_hms(duration.num_seconds()))
-            .unwrap_or_else(|| "unknown".to_string());
-
-        let mut providers: Vec<_> = by_provider.into_iter().collect();
-        providers.sort_by(|a, b| a.0.cmp(&b.0));
-
-        let mut out = String::from("From: /cost\n");
-        out.push_str(&format!(
-            "Samples: {}\n",
-            self.session.llm_request_stats.len()
-        ));
-        out.push_str(&format!("Session duration: {}\n", session_duration));
-        out.push_str(&format!(
-            "Total tokens: {} input / {} output\n",
-            total_input_tokens, total_output_tokens
-        ));
-        out.push_str(&format!("Estimated cost: ${:.6}\n", total_cost));
-        if !providers.is_empty() {
-            out.push_str("\nBy provider:\n");
-            for (provider, summary) in providers {
-                out.push_str(&format!(
-                    "  - {}: ${:.6} ({} in / {} out, {} samples)\n",
-                    provider,
-                    summary.cost_usd,
-                    summary.input_tokens,
-                    summary.output_tokens,
-                    summary.samples
-                ));
-            }
-        }
-
-        Some(out)
+            .map(|duration| codemason_types::strutil::format_duration_hms(duration.num_seconds()));
+        Ok(Some(CostReport {
+            parts,
+            subagents,
+            duration,
+            prices_from: cost::current_catalog().fetched_at(),
+            refresh_on: price_refresh::is_enabled(),
+            refresh_failed: cost::last_refresh_failed(),
+        }))
     }
 
     /// Spawn an async provider health check (pinging the configured endpoint)

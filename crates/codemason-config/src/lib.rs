@@ -28,6 +28,7 @@ pub mod list_config;
 pub mod openai;
 pub mod permission;
 pub mod plugins;
+pub mod price_refresh;
 pub mod retention;
 pub mod runtime_flag;
 pub mod scheduled;
@@ -77,8 +78,8 @@ pub use trigger::{McpNotificationMode, TriggerConfig};
 pub use websearch::{SEARCH_ENGINES, WebsearchConfig};
 
 /// Re-synchronise every process-wide runtime flag (`yolo`, `edit_log`,
-/// `activity_log`, `gcf`, `tools.lazy_load`) and the `bash` and `dirs` access
-/// lists from an already-loaded [`Config`].
+/// `activity_log`, `price_refresh`, `gcf`, `tools.lazy_load`) and the `bash` and
+/// `dirs` access lists from an already-loaded [`Config`].
 ///
 /// Callers that have just loaded or rewritten the config pass the values they
 /// already hold here instead of reaching into each module, so the "which
@@ -89,6 +90,7 @@ pub fn sync_runtime_flags(config: &Config) {
     // Not `desk`: only a person turns that on, never a file that is read again.
     edit_log::sync_from_config_value(config.edit_log);
     activity_log::sync_from_config_value(config.activity_log);
+    price_refresh::sync_from_config_value(config.price_refresh);
     gcf::sync_from_config_value(config.gcf.enabled);
     // Lazy tool loading (spec `metatoolspec` FR-002, FR-012): the process-wide
     // mode the request builder reads; `off` keeps the eager tool array.

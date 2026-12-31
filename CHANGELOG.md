@@ -16,7 +16,8 @@
   the leader, teammates and tasks, and the session map shows the team under its run. See SPEC.md
   section 19H.10.
 - **Workflows: a cost limit.** `cost_usd` in the limits stops a run that gets too expensive, and a
-  run shows what it has cost.
+  run shows what it has cost. It uses the same prices as the cost of a turn, and names the models
+  whose cost is not known.
 - Scheduled jobs can run a workflow, on a schedule, by hand or for a webhook. Make one in the
   **Scheduled** dialog (`A workflow` at `Runs`), with `/scheduled add --workflow`, or with
   `workflow` in a job of the config, where `{{payload}}` can fill an input. Its agents change
@@ -46,9 +47,29 @@
   examples to run and a picture of each step.
 - The **About** dialog shows the author, with a link to write them an email, and the license: its
   name with a link to the text, the copyright line and what it allows in short.
+- **Every turn shows what it cost**, from current prices. `~$0.0462` is an estimate from list
+  prices, `$0.0462` a charge that the provider reported (OpenRouter, xAI), `at least` a cost of
+  which a part is not known. A cost that is not known says so; it is no longer shown as $0.
+  Cached tokens are charged at their own price. The banner also shows what sub-agents cost.
+- List prices come from <https://models.dev>, once a day in the background. `/cost refresh off`,
+  or `price_refresh: false` in your config, switches that off; `/cost refresh` shows the prices in use.
+- `/cost` shows the credit left on your Ollama Cloud account and its total of the last 24 hours,
+  when the session used Ollama Cloud.
+- `prices` entries can have `provider`, `cache_read_per_1m` and `cache_write_per_1m`.
+- The event stream of `cdmn serve` has `request_costed`, and `run_cost_summary` has the run id, state,
+  number of requests and cached tokens. `/stats --json` has `state` and `cache_read_tokens`.
 
 ### Changed
 
+- **`loop.cost_limit` can be reached sooner.** Input tokens of Bedrock Converse models now count
+  towards it; before, they counted as 0. So do the cached input tokens of Anthropic models, also on
+  Bedrock, and the thinking tokens of Gemini and xAI.
+- `/cost` covers the whole session, also after a restart, and every request: steps that only call
+  tools, compactions, checks, and requests that were cancelled. Sub-agents have a line of their own.
+- `/stats` charges a turn that used several models to each of them, and says when costs are
+  estimates. Turns from before this version without a cost read `cost unknown`.
+- The banner that ends a turn is at the top of the window, below the ribbon.
+- The `cost` of a model in a project's config no longer counts for what a turn cost.
 - CI no longer runs the feature-gated ACP server tests (`test_acp_server`) as a separate step.
   The tests stay in the repository and run locally with `--features acp-server`.
 - In the Sessions panel, the rows of agents and shell tasks that are done are dimmer. In some
@@ -56,7 +77,7 @@
 - **Restart every running codemason after this update**, `cdmn serve` too. An older one that is
   still open closes a job's waiting run as `error` (the approval itself stays). It ends a
   workflow job of the app as `error`, and runs one of the config as the default agent with an
-  empty prompt. The first start updates the database to version 35.
+  empty prompt. The first start updates the database to version 37.
 - A project cannot be deleted while the workflow of one of its jobs waits for an approval.
 - **Lazy tools:** `agent_complete`, `list_agents` and `wait_agents` are always sent. A sub-agent no
   longer has to load the tool that ends its run, nor its parent the tools that follow it.
@@ -69,6 +90,8 @@
 
 ### Fixed
 
+- `cdmn session export-archive --include-cost` did nothing. It now adds `cost.json`, with what the
+  turns of the session cost.
 - **Compaction on Ollama and Ollama Cloud:** a reasoning model such as
   `deepseek-v4.1-flash` no longer fails compression with "compaction summarisation produced an
   empty summary". The summariser sends no thinking setting, and the request then left `think` out,

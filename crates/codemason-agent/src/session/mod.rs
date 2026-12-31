@@ -60,6 +60,7 @@ pub fn finish_reason_label(reason: &FinishReason) -> &'static str {
 }
 
 use chrono::{DateTime, Utc};
+use codemason_types::cost::CostPart;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -191,10 +192,10 @@ impl SessionManager {
         }
     }
 
-    /// Store the cost of a turn in the background. `unpriced` names a model without
-    /// a price. A failure is logged only: it must not end the turn.
+    /// Store the cost of a turn and its `parts` in the background. A failure is
+    /// logged only: it must not end the turn.
     #[doc(hidden)]
-    pub fn write_cost(&self, row: crate::storage::RunCostSummaryRow, unpriced: Option<String>) {
+    pub fn write_cost(&self, row: crate::storage::RunCostSummaryRow, parts: Vec<CostPart>) {
         /// Counts down also when the write panics or never runs.
         struct Writing(Arc<tokio::sync::watch::Sender<usize>>);
         impl Drop for Writing {
@@ -205,12 +206,17 @@ impl SessionManager {
         self.cost_writes.send_modify(|count| *count += 1);
         let writing = Writing(Arc::clone(&self.cost_writes));
         let storage = Arc::clone(&self.storage);
-        tokio::task::spawn_blocking(move || {
+        let write = move || {
             let _writing = writing;
-            if let Err(e) = storage.create_run_cost_summary_naming(&row, unpriced.as_deref()) {
+            if let Err(e) = storage.create_run_cost(&row, &parts) {
                 tracing::warn!(error = %e, "run cost summary persist failed");
             }
-        });
+        };
+        // A turn can be dropped after the runtime is gone; no task waits then.
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn_blocking(write)),
+            Err(_) => write(),
+        }
     }
 
     /// Wait until every [`Self::write_cost`] that has begun is stored, for a reader

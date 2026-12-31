@@ -55,6 +55,8 @@ impl App {
         // The background code-index startup result is applied as soon as it
         // arrives, not on the housekeeping cadence.
         self.poll_code_index_startup();
+        // So are the figures of the Ollama account that `/cost` asked for.
+        self.poll_ollama_account();
         if self.run_housekeeping_if_due() {
             // Stream /new scaffold progress and surface the finished summary.
             self.poll_newproj_result();

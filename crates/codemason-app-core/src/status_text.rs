@@ -652,6 +652,24 @@ pub const HELP: &str = "help";
 /// `/cost` ran.
 pub const COST_SUMMARY: &str = "cost summary";
 
+/// `/cost` could not read what the session cost; its message says why.
+pub const COST_FAILED: &str = "cost: failed";
+
+/// `/cost refresh` showed the prices in use.
+pub const COST_REFRESH: &str = "cost: price refresh";
+
+/// `/cost refresh on` ran.
+pub const COST_REFRESH_ON: &str = "cost: price refresh on";
+
+/// `/cost refresh off` ran.
+pub const COST_REFRESH_OFF: &str = "cost: price refresh off";
+
+/// The switch of `/cost refresh` could not be saved; its message says why.
+pub const COST_REFRESH_FAILED: &str = "cost: price refresh not saved";
+
+/// `/cost` got an argument it does not have.
+pub const COST_USAGE: &str = "cost: usage";
+
 /// `/editlog show` ran.
 pub const EDITLOG_SHOWN: &str = "editlog: shown";
 

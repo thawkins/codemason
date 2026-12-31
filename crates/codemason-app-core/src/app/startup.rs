@@ -6,7 +6,8 @@
 //! providers that need them, starts the provider health check, adopts the
 //! startup MCP connection state, opens the first session (restore, new or
 //! resume), starts the Auto-fix watcher, loads the input history, starts the
-//! background services (code index, spec manager, scheduled job engine),
+//! background services (code index, spec manager, scheduled job engine, price
+//! refresh),
 //! records the open-session list and freezes the startup timings. It also sweeps
 //! stale pasted-image temp files once.
 //!
@@ -288,6 +289,16 @@ impl super::App {
         }
     }
 
+    /// Refreshes the list prices from `source` once a day. Call it before
+    /// [`Self::run_startup`], which starts the refresh.
+    ///
+    /// Without this call an app downloads no prices. Only `main` names the real
+    /// source, so a test that starts the services, also by way of `run_gui`,
+    /// cannot reach models.dev.
+    pub fn refresh_prices_from(&mut self, source: codemason_agent::cost::RefreshSource) {
+        self.price_source = Some(source);
+    }
+
     /// Start the background services a launch runs for its lifetime, in
     /// the order the terminal UI started them:
     ///
@@ -298,7 +309,9 @@ impl super::App {
     /// 3. the scheduled job engine (spec `openhands` FR-014), which runs the
     ///    jobs of the app and those of the config; also with the service off,
     ///    so that a config change applies at the next tick;
-    /// 4. the marketplace index prefetch ([`Self::prefetch_store_indexes`]):
+    /// 4. the daily refresh of the list prices, if [`Self::refresh_prices_from`]
+    ///    named a source;
+    /// 5. the marketplace index prefetch ([`Self::prefetch_store_indexes`]):
     ///    background fetches of the Codex and Claude plugin stores and, when
     ///    connectors are enabled, the connector catalogue into the in-memory
     ///    store cache, so the store browsers open without waiting.
@@ -348,6 +361,12 @@ impl super::App {
             move || processor.load_config_in_force(),
             Arc::clone(&self.storage),
         ));
+
+        self.price_refresh = self
+            .price_source
+            .clone()
+            .zip(codemason_agent::cost::catalog_file())
+            .map(|(source, file)| codemason_agent::cost::start(source, file));
 
         // Warm the marketplace index cache so the store browsers open instantly.
         self.prefetch_store_indexes();

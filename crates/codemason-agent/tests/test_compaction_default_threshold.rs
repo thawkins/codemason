@@ -28,6 +28,8 @@ use futures::stream;
 
 #[path = "support/processor_fixture.rs"]
 mod processor_fixture;
+#[path = "support/project_fixture.rs"]
+mod project_fixture;
 
 /// A model with a chosen context window that reports what each request costs.
 #[derive(Clone)]
@@ -551,7 +553,16 @@ async fn the_second_compaction_on_200k_comes_near_the_limit_too() {
 async fn a_cut_off_summary_is_tried_again_before_the_window_is_full() {
     let mut rig = Rig::new(200_000);
     rig.model.cuts_summaries.store(true, Ordering::SeqCst);
-    rig.converse(130_000);
+    // A repository of its own: the system prompt shows the git status, and each
+    // changed file of this checkout would make the requests larger.
+    project_fixture::git(rig.dir.path(), &["init", "--quiet"]);
+    // The system prompt and the tools change with the program, so their size is
+    // measured. A message of 1,000 tokens costs 10 more in a request: this fills
+    // the window to 183,000 to 185,000 tokens, and the 14 messages below take it
+    // past the next try at 98 % of the window, 196,000.
+    let (compactions, fixed) = rig.turn().await;
+    assert_eq!(compactions, 0, "nothing to compact: {fixed}");
+    rig.converse(183_500 - fixed);
     let (compactions, size) = rig.turn().await;
     assert!((181_000..186_000).contains(&size), "{size}");
     assert_eq!(compactions, 1);

@@ -641,6 +641,7 @@ fn test_status_bar_shows_model_and_cost() {
             output_tokens: 300,
             total_cost_usd: 0.0123,
             duration_ms: 1500,
+            detail: codemason_types::cost::CostDetail::default(),
         })
         .expect("send run cost");
     rig.harness.run();

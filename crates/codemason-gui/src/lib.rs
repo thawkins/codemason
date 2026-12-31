@@ -77,6 +77,7 @@ use std::sync::Arc;
 
 use codemason_agent::StartupTimings;
 use codemason_agent::agent::AgentInfo;
+use codemason_agent::cost::RefreshSource;
 use codemason_agent::event::EventBus;
 use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::processor::SessionProcessor;
@@ -143,6 +144,11 @@ pub struct GuiOptions {
     /// The config jobs of the file that `--config` names; `None` to read them
     /// from the config files.
     pub scheduled: Option<ScheduledConfig>,
+    /// Where the list prices are downloaded from once a day; `None` for never.
+    pub price_source: Option<RefreshSource>,
+    /// The server that `/cost` asks about the user's Ollama Cloud account; `None`
+    /// for none.
+    pub ollama_account_url: Option<String>,
     /// Startup phase timings recorded so far.
     pub timings: StartupTimings,
     /// Hands the built session to the process main thread's
@@ -233,6 +239,8 @@ pub async fn run_gui(opts: GuiOptions) -> anyhow::Result<()> {
         launcher,
         config_paths,
         scheduled,
+        price_source,
+        ollama_account_url,
         timings,
     } = opts;
     tracing::info!(?startup, "starting GUI frontend");
@@ -252,6 +260,12 @@ pub async fn run_gui(opts: GuiOptions) -> anyhow::Result<()> {
     );
     if let Some(scheduled) = scheduled {
         app.use_scheduled_config(scheduled);
+    }
+    if let Some(source) = price_source {
+        app.refresh_prices_from(source);
+    }
+    if let Some(url) = ollama_account_url {
+        app.ask_ollama_account_at(url);
     }
     // Before startup, which can start the first turn.
     app.offer_workflow_drafting();

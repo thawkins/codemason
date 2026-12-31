@@ -24,12 +24,14 @@ use crate::app::state::{
 use crate::app::helpers::{hard_break_lines, short_id, short_session_id, summarise_error};
 use crate::app::session_ops::recover_poisoned;
 use crate::app::session_view::{SpecPause, TurnError};
+use crate::cost_report::turn_cost;
 // The header the transcript recognises a progress message by lives beside its
 // detector, so the writer and the reader of the line cannot drift apart.
 use crate::message_blocks::RESEARCH_PROGRESS_HEADER;
 use crate::session_map::{Outcome, spec_is_paused};
 use crate::text_utils::truncate_str;
 use codemason_research::RecipeEvent;
+use codemason_types::cost::{CostDetail, CostPart};
 
 /// Maximum number of characters of an error string shown in the log/status
 /// before it is truncated, so a multi-kilobyte provider error cannot flood the
@@ -606,13 +608,15 @@ impl App {
                 output_tokens,
                 total_cost_usd,
                 duration_ms,
+                ref detail,
             } if self.is_current_session(session_id) => {
                 self.on_run_cost_summary(
+                    session_id,
                     model_id,
-                    input_tokens,
-                    output_tokens,
+                    (input_tokens, output_tokens),
                     total_cost_usd,
                     duration_ms,
+                    detail,
                 );
             }
             Event::HookWarning {
@@ -2717,36 +2721,66 @@ impl App {
     /// Handle [`Event::RunCostSummary`] for the focused session.
     fn on_run_cost_summary(
         &mut self,
+        session_id: &str,
         model_id: &str,
-        input_tokens: u64,
-        output_tokens: u64,
+        (input_tokens, output_tokens): (u64, u64),
         total_cost_usd: f64,
         duration_ms: u64,
+        detail: &CostDetail,
     ) {
         let duration_secs = (duration_ms as f64) / 1000.0;
+        let subagents = self.subagent_costs_of_turn(session_id, duration_ms);
+        // Followed by the separator, or nothing at all where nothing is billed.
+        let cost = |decimals| {
+            turn_cost(detail.state, total_cost_usd, subagents.as_deref(), decimals)
+                .map(|cost| format!("{cost} * "))
+                .unwrap_or_default()
+        };
         // Compact one-line banner shown transiently (dismissed on keypress).
         let banner = format!(
-            "* run complete * {in}+{out} tokens * ${cost:.4} * {dur:.1}s",
+            "* run complete * {in}+{out} tokens * {cost}{dur:.1}s",
             in = input_tokens,
             out = output_tokens,
-            cost = total_cost_usd,
+            cost = cost(4),
             dur = duration_secs,
         );
         self.session.run_cost_banner = Some(banner);
         self.session.run_cost_banner_at = Some(std::time::Instant::now());
+        let cached = match detail.cache_read_tokens {
+            0 => String::new(),
+            cached => format!(" ({cached} cached)"),
+        };
         // Full details always go to the log panel (model + ms precision).
         self.push_log_no_agent(
                     LogLevel::Info,
                     format!(
-                        "* run complete * {in}in / {out}out tokens * model {model} * ${cost:.6} * {ms}ms ({dur:.2}s)",
+                        "* run complete * {in}in / {out}out tokens{cached} * model {model} * {cost}{ms}ms ({dur:.2}s)",
                         in = input_tokens,
                         out = output_tokens,
                         model = model_id,
-                        cost = total_cost_usd,
+                        cost = cost(6),
                         ms = duration_ms,
                         dur = duration_secs,
                     ),
                 );
+    }
+
+    /// What the sub-agents of `session_id` cost that ended during its turn, which
+    /// took `duration_ms` and has just ended. `None` when that cannot be read.
+    fn subagent_costs_of_turn(&self, session_id: &str, duration_ms: u64) -> Option<Vec<CostPart>> {
+        let took = i64::try_from(duration_ms).ok()?; // no-error-ok: None says that it is unknown
+        let took = chrono::TimeDelta::try_milliseconds(took)?;
+        let began = chrono::Utc::now().checked_sub_signed(took)?;
+        match self
+            .storage
+            .subagent_cost_parts(session_id, Some(&began.to_rfc3339()))
+        {
+            Ok(stored) => Some(stored.into_iter().map(|stored| stored.part).collect()),
+            Err(error) => {
+                tracing::warn!(%error, "the costs of the sub-agents could not be read");
+                None
+            }
+        }
     }
 
     /// Handle [`Event::HookWarning`] for the focused session.

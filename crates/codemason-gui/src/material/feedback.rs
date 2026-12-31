@@ -18,8 +18,8 @@
 //!   [`card_surface`] draws that same card for a caller that has rows of its
 //!   own to put under the facts.
 //! - [`snackbar`] shows a message with an optional action at the bottom
-//!   centre of the window; [`snackbar_with_actions`] is the one for a long message
-//!   with several.
+//!   centre of the window, and [`snackbar_at_top`] at the top;
+//!   [`snackbar_with_actions`] is the one for a long message with several.
 //! - [`error_banner`] states an error in full, wrapped, on an
 //!   `error_container` surface, with room for the actions that answer it.
 //! - [`notice`] says in which mode a pane is, on an `inverse_surface`.
@@ -112,7 +112,7 @@ pub const SWATCH_SIZE: f32 = 10.0;
 /// Corner radius of a legend swatch, in points.
 pub(crate) const SWATCH_RADIUS: u8 = 2;
 
-/// Distance of the snackbar from the bottom of the window, in points.
+/// Distance of the snackbar from the edge that it is at, in points.
 pub(crate) const SNACKBAR_MARGIN: f32 = 16.0;
 
 /// The room around what is on a snackbar.
@@ -1158,25 +1158,60 @@ pub fn snackbar(
     text: &str,
     action: Option<&str>,
 ) -> bool {
-    let m3 = &palette.m3;
     let bottom = ctx.content_rect().bottom() - SNACKBAR_MARGIN;
-    snackbar_surface(ctx, palette, id, label, bottom, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(text)
-                    .size(text_size::BODY)
-                    .color(rgb(m3.inverse_on_surface)),
-            );
-            action.is_some_and(|action| {
-                ui.add_space(24.0);
-                let label = egui::RichText::new(action)
-                    .font(label_large(ui.ctx()))
-                    .color(rgb(m3.inverse_primary));
-                ui.add(egui::Button::new(label).frame(false)).clicked()
-            })
+    let line = |ui: &mut egui::Ui| snackbar_line(ui, palette, text, action);
+    let edge = (bottom, Align2::CENTER_BOTTOM);
+    snackbar_surface(ctx, palette, id, label, edge, line)
+}
+
+/// Show a [`snackbar`] at the top centre of the window instead, for a notice that must
+/// not be over what is at the bottom.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `palette` - the colours.
+/// * `id` - a stable id for this snackbar.
+/// * `label` - the snackbar's accessible name, as for [`snackbar`].
+/// * `text` - the message.
+/// * `action` - an optional action label, drawn as a text button.
+/// * `top` - where its upper edge is, below what it must not cover.
+///
+/// # Returns
+///
+/// `true` when the action was clicked this frame.
+pub fn snackbar_at_top(
+    ctx: &egui::Context,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &str,
+    action: Option<&str>,
+    top: f32,
+) -> bool {
+    let line = |ui: &mut egui::Ui| snackbar_line(ui, palette, text, action);
+    snackbar_surface(ctx, palette, id, label, (top, Align2::CENTER_TOP), line)
+}
+
+/// Draw the message of a snackbar and its action in one row. Returns whether the
+/// action was clicked.
+fn snackbar_line(ui: &mut egui::Ui, palette: &Palette, text: &str, action: Option<&str>) -> bool {
+    let m3 = &palette.m3;
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(text)
+                .size(text_size::BODY)
+                .color(rgb(m3.inverse_on_surface)),
+        );
+        action.is_some_and(|action| {
+            ui.add_space(24.0);
+            let label = egui::RichText::new(action)
+                .font(label_large(ui.ctx()))
+                .color(rgb(m3.inverse_primary));
+            ui.add(egui::Button::new(label).frame(false)).clicked()
         })
-        .inner
     })
+    .inner
 }
 
 /// Show a snackbar with a longer message and several actions, which are in a row of
@@ -1213,7 +1248,8 @@ pub fn snackbar_with_actions(
     inverse.m3.primary = palette.m3.inverse_primary;
     inverse.m3.secondary = palette.m3.inverse_primary;
     inverse.m3.on_surface = palette.m3.inverse_on_surface;
-    snackbar_surface(ctx, palette, id, label, bottom, |ui| {
+    let edge = (bottom, Align2::CENTER_BOTTOM);
+    snackbar_surface(ctx, palette, id, label, edge, |ui| {
         ui.set_width(width);
         let colour = rgb(palette.m3.inverse_on_surface);
         let font = FontId::proportional(text_size::BODY);
@@ -1240,19 +1276,20 @@ pub fn snackbar_with_actions(
 }
 
 /// Draw `contents` on the surface of a snackbar called `label`, in the middle of the
-/// window with its lower edge at `bottom`.
+/// window. `pivot` says which of its edges is at `edge`: the upper one with
+/// `CENTER_TOP`, the lower one with `CENTER_BOTTOM`.
 fn snackbar_surface<R>(
     ctx: &egui::Context,
     palette: &Palette,
     id: Id,
     label: &str,
-    bottom: f32,
+    (edge, pivot): (f32, Align2),
     contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     Area::new(id)
         .order(Order::Foreground)
-        .fixed_pos(Pos2::new(ctx.content_rect().center().x, bottom))
-        .pivot(Align2::CENTER_BOTTOM)
+        .fixed_pos(Pos2::new(ctx.content_rect().center().x, edge))
+        .pivot(pivot)
         .show(ctx, |ui| {
             let shown = Frame::new()
                 .fill(rgb(palette.m3.inverse_surface))

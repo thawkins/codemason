@@ -12,6 +12,7 @@ use std::borrow::Cow;
 
 use codemason_agent::event::{Event, FinishReason};
 use codemason_agent::sanitize::redact_secrets_cow;
+use codemason_types::cost::{CostDetail, RequestCost};
 use serde::Serialize;
 
 // -- Payload structs ------------------------------------------------------
@@ -163,6 +164,17 @@ struct RunCostSummaryP<'a> {
     output_tokens: u64,
     total_cost_usd: f64,
     duration_ms: u64,
+    /// `run_id`, `state`, `requests`, `cache_read_tokens` and
+    /// `cache_write_tokens`, beside the other fields.
+    #[serde(flatten)]
+    detail: &'a CostDetail,
+}
+
+#[derive(Serialize)]
+struct RequestCostedP<'a> {
+    session_id: &'a str,
+    run_id: &'a str,
+    cost: &'a RequestCost,
 }
 
 #[derive(Serialize)]
@@ -417,6 +429,7 @@ const fn event_type_name(event: &Event) -> &'static str {
         Event::McpServerEnabledChanged { .. } => "mcp_server_enabled_changed",
         Event::TokenUsage { .. } => "token_usage",
         Event::RunCostSummary { .. } => "run_cost_summary",
+        Event::RequestCosted { .. } => "request_costed",
         Event::LoopTerminated { .. } => "loop_terminated",
         Event::LoopPaused { .. } => "loop_paused",
         Event::LoopResumed { .. } => "loop_resumed",
@@ -717,6 +730,7 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             output_tokens,
             total_cost_usd,
             duration_ms,
+            detail,
         } => to_data(&RunCostSummaryP {
             session_id,
             model_id,
@@ -724,6 +738,17 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             output_tokens: *output_tokens,
             total_cost_usd: *total_cost_usd,
             duration_ms: *duration_ms,
+            detail,
+        }),
+
+        Event::RequestCosted {
+            session_id,
+            run_id,
+            cost,
+        } => to_data(&RequestCostedP {
+            session_id,
+            run_id,
+            cost,
         }),
 
         Event::LoopTerminated {

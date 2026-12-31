@@ -59,6 +59,10 @@ pub enum ScriptedReply {
     Refused,
 }
 
+/// The id of the provider that is billed, which `ollama` is not.
+#[allow(dead_code)]
+pub const BILLED: &str = "testprov";
+
 /// Chooses the reply to a request.
 pub type Answer = Arc<dyn Fn(&ChatRequest) -> ScriptedReply + Send + Sync>;
 
@@ -90,6 +94,8 @@ pub struct ScriptedProvider {
     pub more_models: Vec<(&'static str, bool)>,
     /// The thinking config advertised on the one model.
     pub thinking_config: Option<ThinkingConfig>,
+    /// Whether this is the provider [`BILLED`] and not `ollama`. It needs a key.
+    pub billed: bool,
 }
 
 /// The client `ScriptedProvider::create_client` hands out; shares the
@@ -230,7 +236,7 @@ impl LlmClient for ScriptedClient {
 #[async_trait::async_trait]
 impl Provider for ScriptedProvider {
     fn id(&self) -> &'static str {
-        "ollama"
+        if self.billed { BILLED } else { "ollama" }
     }
     fn name(&self) -> &'static str {
         "Scripted Mock Ollama"
@@ -238,7 +244,7 @@ impl Provider for ScriptedProvider {
     fn default_models(&self) -> Vec<ModelInfo> {
         let qwen = ModelInfo {
             id: "qwen3:latest".to_string(),
-            provider_id: "ollama".to_string(),
+            provider_id: self.id().to_string(),
             name: "Qwen3".to_string(),
             cost: Cost {
                 input: 0.0,

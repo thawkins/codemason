@@ -814,6 +814,7 @@ async fn teammate_marks(folder: &Path) -> (bool, usize) {
     let script = team_world::Script {
         leader: vec![team_world::wait()],
         teammates: vec![("al", vec![call("Bash", &json!({ "command": MARK }))])],
+        ..Default::default()
     };
     let w = process_of(&allows_all(), script.provider());
     let mut events = w.events();

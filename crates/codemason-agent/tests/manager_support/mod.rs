@@ -19,6 +19,7 @@ use tempfile::TempDir;
 /// Build a `SessionProcessor` with in-memory storage and no provider. Only the
 /// `session_manager` / `event_bus` fields are ever touched by the team manager.
 pub fn stub_processor(event_bus: Arc<EventBus>) -> Arc<SessionProcessor> {
+    crate::pin_catalog();
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let session_manager = Arc::new(SessionManager::new(storage, event_bus.clone()));
     let config: CodemasonConfig = serde_json::from_str("{}").expect("valid config JSON");

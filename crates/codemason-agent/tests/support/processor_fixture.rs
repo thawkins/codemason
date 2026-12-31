@@ -44,6 +44,7 @@ pub fn processor(
     event_bus: Arc<EventBus>,
     config: Option<CodemasonConfig>,
 ) -> SessionProcessor {
+    crate::pin_catalog();
     SessionProcessor {
         session_manager,
         provider_registry,

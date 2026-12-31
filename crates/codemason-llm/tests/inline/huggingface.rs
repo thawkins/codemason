@@ -155,6 +155,35 @@ fn test_router_model_to_info_skips_models_without_live_providers() {
     assert!(info.is_none());
 }
 
+fn backend(status: &str, price: Option<(f64, f64)>) -> HfRouterProviderEntry {
+    HfRouterProviderEntry {
+        status: status.to_string(),
+        context_length: None,
+        max_output: None,
+        pricing: price.map(|(input, output)| HfRouterPricing { input, output }),
+        supports_tools: false,
+    }
+}
+
+#[test]
+fn test_live_list_price_takes_all_rates_from_the_cheapest_live_backend() {
+    let price = live_list_price(&[
+        backend("error", Some((0.01, 0.01))),
+        backend("live", Some((0.5, 4.0))),
+        backend("live", None),
+        backend("live", Some((0.9, 1.0))),
+        backend("live", Some((-1.0, 0.0))),
+    ])
+    .expect("price");
+    assert_eq!((price.input, price.output), (0.9, 1.0));
+}
+
+#[test]
+fn test_live_list_price_is_none_without_a_live_price() {
+    assert_eq!(live_list_price(&[backend("live", None)]), None);
+    assert_eq!(live_list_price(&[backend("error", Some((1.0, 1.0)))]), None);
+}
+
 #[test]
 fn test_build_request_body_basic() {
     let client = HuggingFaceClient {

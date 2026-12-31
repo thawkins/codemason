@@ -408,11 +408,31 @@ After launch, codemason records how long each startup stage took. Run `/startup`
 at any time to see a breakdown such as config load, provider health check,
 code-index startup, and session creation.
 
-When an agent run completes, a transient banner appears at the top showing
-`run complete · input+output tokens · $cost · duration`. The full details are
-always written to the log panel. The banner is dismissed by any keypress or its
-Dismiss button; if you start typing the next prompt, the first character is
-preserved rather than being swallowed.
+When an agent run completes, a transient banner appears at the top centre of the
+window, below the ribbon:
+
+```text
+* run complete * 84210+2104 tokens * ~$0.0462 * 38.2s
+```
+
+It shows input+output tokens, the cost and the duration. The cost reads:
+
+| Text | Meaning |
+| --- | --- |
+| `$0.0462` | The provider reported the charge |
+| `~$0.0462` | Estimated from list prices |
+| `at least $0.0462` | A part of the run has no known price |
+| `cost unknown` | No price is known |
+| `free` | The price list says that the model is free |
+| nothing | Not billed per token: a local model or a ChatGPT login |
+
+`+ sub-agents ~$0.1130` after it is what the sub-agents cost that ended during the
+run. The log panel gets the same with the model and the cached tokens; `/cost` shows
+the whole session.
+
+The banner goes after 15 seconds, by any keypress or by its Dismiss button; if you
+start typing the next prompt, the first character is preserved rather than being
+swallowed. Until then it can cover some of the pane tabs.
 
 ---
 

@@ -66,6 +66,7 @@ the project root `README.md` and the **Tutorial** in
    - 7.42 [`storage`](#742-storage)
    - 7.43 [`gcf`](#743-gcf)
    - 7.44 [`vcs`](#744-vcs)
+   - 7.45 [`price_refresh`](#745-price_refresh)
 8. [Full Example File](#8-full-example-file)
 9. [Common Recipes](#9-common-recipes)
 10. [Related Documents](#10-related-documents)
@@ -191,7 +192,7 @@ runs that can post an env var to any URL), `gitlab` (whose `instance_url`
 receives the GitLab token), `plugins` or `connectors`, the search API keys
 (`tavily_api_key`, `langsearch_api_key`, `perplexity_api_key`, `exa_api_key`,
 `serper_api_key`) and the `websearch` engine switches, or the budgets and safety
-switches `loop`, `prices`,
+switches `loop`, `prices`, `price_refresh`,
 `input_queue_capacity`, `experimental.max_background_agents` /
 `background_agent_timeout`, `activity_log` and `edit_log`. Put those in the
 user-global `~/.config/codemason/codemason.json`. The rest of a project provider
@@ -211,10 +212,11 @@ global value is never copied into a project file.
 | `permission`, `instructions`, `skill_dirs`, `hooks` | Append (union). |
 | `response_language` | Overlay overrides base when `Some` (a value, not additive; default `"English"`, `""` opts out). |
 | `bash.allowlist`, `bash.denylist` | Union (deduplicated). |
-| `prices` | Per-model last-wins (overlay entry replaces base entry for the same model id). |
+| `prices` | Last-wins per `provider` and `model` (overlay entry replaces base entry for the same two). |
 | `code_index` | Overlay wins **only** for explicitly-set fields. The `specified` flags are propagated so the value survives a reload. |
 | `compaction` | Overlay replaces base entirely. |
 | `yolo`, `edit_log` | OR semantics: if the overlay sets `true`, it wins. |
+| `price_refresh` | If any of the user's layers sets `false`, it is off. A project cannot set it. |
 | `sdd`, `piegap` | OR semantics: a flag enabled in either layer stays enabled. |
 | `research.open_access_recovery`, `research.exclude_academic_engines` | OR semantics. `contact_email`, `oa_min_full_text_chars`, `max_concepts`, and `max_findings`: overlay overrides when present (and different from the default). |
 | `experimental` | `parallel_tool_calls`: OR semantics. Other fields: overlay defaults. |
@@ -390,7 +392,7 @@ keyed by provider id, where each entry configures one LLM provider.
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
 | `name` | `Option<String>` | `None` | Human-readable display name. |
-| `cost` | `Option<Cost>` | `None` | Per-token pricing (USD per million tokens). |
+| `cost` | `Option<Cost>` | `None` | Per-token pricing (USD per million tokens). For what a turn cost only your own config counts, and [`prices`](#721-prices) comes first. |
 | `capabilities` | `Option<Capabilities>` | `None` | Feature flags for this model. |
 | `thinking` | `Option<ThinkingConfig>` | `None` | Per-model thinking config; overrides provider-level default. |
 
@@ -1139,15 +1141,23 @@ When enabled, all edit operations are logged. The `Alt+E` keybinding and
 
 ### 7.21 `prices`
 
-User-defined price overrides for cost estimation. Each entry overrides the
-built-in price table for a specific model. Prices are in USD per 1,000,000
-tokens.
+Your own prices, for a model without a known price or for a discount. An entry
+comes before every price list, but not before a charge that the provider itself
+reports (OpenRouter, xAI). Prices are in USD per 1,000,000 tokens. A project's
+config cannot set them.
 
 ```json
 {
   "prices": [
     { "model": "gpt-4o", "input_per_1m": 2.50, "output_per_1m": 10.00 },
-    { "model": "claude-sonnet-4-20250514", "input_per_1m": 3.00, "output_per_1m": 15.00 }
+    {
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-20250514",
+      "input_per_1m": 3.00,
+      "output_per_1m": 15.00,
+      "cache_read_per_1m": 0.30,
+      "cache_write_per_1m": 3.75
+    }
   ]
 }
 ```
@@ -1156,12 +1166,32 @@ tokens.
 
 | Field | Type | Description |
 | ----- | ---- | ----------- |
-| `model` | `String` | Model identifier as returned by the provider. |
+| `provider` | `Option<String>` | Provider id the entry applies to; without it, all. An entry with it comes first. |
+| `model` | `String` | Model identifier as returned by the provider; it must match exactly. |
 | `input_per_1m` | `f64` | Price per 1M input/prompt tokens (USD). |
-| `output_per_1m` | `f64` | Price per 1M output/completion tokens (USD). |
+| `output_per_1m` | `f64` | Price per 1M output/completion tokens, thinking included (USD). |
+| `cache_read_per_1m` | `Option<f64>` | Price per 1M input tokens read from the cache; default: the input price. |
+| `cache_write_per_1m` | `Option<f64>` | Price per 1M input tokens written to the cache; default: the input price. |
 
-When merged, overlay entries replace base entries with the same model id
-(last-wins per model).
+An entry with a negative price is ignored. When merged, overlay entries replace
+base entries with the same provider and model id (last-wins). An entry has no
+effect on `ollama` and `openai_account`, which are not billed per token.
+
+Without an entry the price is the model's [`cost`](#cost-schema) in your config, else
+that of the provider's own model list (OpenRouter, Hugging Face), else the list
+price of models.dev ([`price_refresh`](#745-price_refresh)). If none has the model,
+the cost is shown as unknown, never as $0. `generic_openai` has no list price.
+
+**What a shown cost does not include:**
+
+- Negotiated discounts and tax. Set `prices` for a discount.
+- The fee that OpenRouter charges when you buy credits.
+- Calls of tools that run at the provider, such as web search, unless the
+  provider reports the whole charge.
+- Research runs and other requests outside a chat turn.
+
+GitHub Copilot is priced per token, which is how it bills now. On an old annual plan
+that still counts premium requests, the figure does not match the bill.
 
 ---
 
@@ -2143,6 +2173,30 @@ its settings, and [`docs/howtos/teams.md`](teams.md) / the Auto-fix section of
 
 ---
 
+### 7.45 `price_refresh`
+
+```json
+{
+  "price_refresh": true
+}
+```
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `price_refresh` | `bool` | `true` | Download the list prices from <https://models.dev> once a day, while the app or `cdmn serve` runs. |
+
+The download runs in the background and nothing waits for it. It sends nothing
+about you, the project or the models in use. The prices are kept in
+`price-catalog.json` in your codemason config directory. If a download fails, the
+last prices stay in use, and `/cost` says so.
+
+When it is off, models.dev is not contacted, and the last prices, or those that
+ship with codemason, stay in use. A project's config cannot change it. Switch it at
+runtime with `/cost refresh on|off`, which saves it in your user config. It has no
+effect on the account figures that `/cost` asks Ollama for.
+
+---
+
 ## 8. Full Example File
 
 The following is a comprehensive example showing every section. You do not
@@ -2363,6 +2417,7 @@ need all of these — every section has defaults, so an empty `{}` is valid.
   },
 
   "activity_log": true,
+  "price_refresh": true,
 
   "plugins": {
     "enabled": true,

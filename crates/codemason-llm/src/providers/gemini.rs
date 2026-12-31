@@ -18,6 +18,7 @@ use super::thinking::{
     full_reasoning_levels, gemini_thinking_config_from_request, gemini_thinking_levels_for_model,
 };
 use super::tool_cache::{ToolFormat, cached_tools};
+use super::usage::GeminiTotals;
 use super::wire::decode::ToolCallAccumulator;
 use super::wire::encode::{MessageContext, encode_messages, tool_names_by_id};
 use super::wire::profile_table::GEMINI;
@@ -516,7 +517,7 @@ impl LlmClient for GeminiClient {
             // Keep the latest and emit ONE `Usage` per response at end of
             // stream (before `Finish`) so consumers that sum usage events do
             // not count the prompt once per chunk.
-            let mut pending_usage: Option<(u64, u64)> = None;
+            let mut usage_totals = GeminiTotals::default();
             // The finish reason, held until end of stream so usage that
             // arrives after the `finishReason` frame is still merged first.
             let mut pending_finish: Option<FinishReason> = None;
@@ -602,7 +603,7 @@ impl LlmClient for GeminiClient {
 
                     // Record usage metadata (running totals, repeated per chunk).
                     if let Some(usage) = parsed.get("usageMetadata") {
-                        pending_usage = merge_usage(pending_usage, usage);
+                        usage_totals.merge(usage);
                     }
 
                     // A blocked prompt gets no candidate, so no finish reason.
@@ -700,8 +701,8 @@ impl LlmClient for GeminiClient {
             }
 
             // The final usage totals go out once, then the held `Finish`.
-            if let Some((input_tokens, output_tokens)) = pending_usage.take() {
-                yield StreamEvent::Usage { input_tokens, output_tokens };
+            for event in usage_totals.events() {
+                yield event;
             }
             if let Some(reason) = pending_finish.take() {
                 yield StreamEvent::Finish { reason };
@@ -710,33 +711,6 @@ impl LlmClient for GeminiClient {
 
         Ok(Box::pin(event_stream))
     }
-}
-
-/// Fold one Gemini `usageMetadata` object into the running usage.
-///
-/// Gemini reports running totals on every chunk, so the newest non-zero value
-/// of each field replaces the previous one (a chunk that omits a field keeps
-/// the earlier value).
-///
-/// # Arguments
-///
-/// * `current` - usage recorded so far as `(input, output)`, if any.
-/// * `usage` - the chunk's `usageMetadata` object.
-///
-/// # Returns
-///
-/// The updated `(input, output)` pair, or `None` when both are still zero.
-fn merge_usage(current: Option<(u64, u64)>, usage: &Value) -> Option<(u64, u64)> {
-    let (prev_in, prev_out) = current.unwrap_or((0, 0));
-    let input = usage["promptTokenCount"]
-        .as_u64()
-        .filter(|&n| n > 0)
-        .unwrap_or(prev_in);
-    let output = usage["candidatesTokenCount"]
-        .as_u64()
-        .filter(|&n| n > 0)
-        .unwrap_or(prev_out);
-    (input > 0 || output > 0).then_some((input, output))
 }
 
 #[cfg(test)]

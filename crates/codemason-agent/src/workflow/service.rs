@@ -33,7 +33,7 @@ use super::steps::{PromptMode, StepEnv};
 use super::team_step;
 use super::team_step::TeamPart;
 use crate::agent::ModelRef;
-use crate::cost::is_free_provider;
+use crate::cost::PriceBook;
 use crate::session::processor::SessionProcessor;
 use crate::team::blueprint::Blueprint;
 use crate::team::leader::TEAM_LEADER_AGENT;
@@ -358,7 +358,7 @@ impl WorkflowService {
     /// and with the model that is set for it.
     fn unpriced(&self, agents: &[(String, Option<String>)]) -> Vec<String> {
         let config = self.processor.load_config_cached();
-        let prices = crate::cost::merged_prices(&config.prices);
+        let prices = PriceBook::new(&config);
         let models: BTreeSet<String> = agents
             .iter()
             .filter_map(|(agent, model)| {
@@ -373,8 +373,7 @@ impl WorkflowService {
                     None => model.clone(),
                 };
                 let model = ModelRef::split_slash_or_colon(&model?)?;
-                let is_known =
-                    is_free_provider(&model.provider_id) || prices.contains_key(&model.model_id);
+                let is_known = prices.covers(&model.provider_id, &model.model_id);
                 (!is_known).then_some(model.model_id)
             })
             .collect();

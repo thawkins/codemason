@@ -12,6 +12,7 @@ use std::pin::Pin;
 
 use super::openai_compat::OpenAiCompat;
 use super::thinking::openai_thinking_levels_for_model;
+use super::usage::ChatServer;
 use super::wire::trace;
 use crate::llm::{ChatRequest, LlmClient, StreamEvent};
 use crate::provider::http_client::{MAX_ERROR_BODY_BYTES, read_body_capped};
@@ -143,6 +144,7 @@ pub struct OpenAiClient {
     base_url: String,
     http: reqwest::Client,
     provider_name: String,
+    chat_server: ChatServer,
 }
 
 impl OpenAiClient {
@@ -162,7 +164,16 @@ impl OpenAiClient {
             base_url: base_url.trim_end_matches('/').to_string(),
             http: crate::provider::http_client::create_streaming_http_client(),
             provider_name: provider_name.to_string(),
+            chat_server: ChatServer::Other,
         }
+    }
+
+    /// Reads the usage of a reply the way `server` reports it. Without this no
+    /// charge is read.
+    #[must_use]
+    pub(crate) const fn with_chat_server(mut self, server: ChatServer) -> Self {
+        self.chat_server = server;
+        self
     }
 
     /// Returns the API key used by this client.
@@ -269,7 +280,7 @@ impl OpenAiClient {
     ) -> Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>> {
         super::sse::parse_openai_sse_stream(
             response,
-            super::sse::OpenAiSseSpec::openai(self.provider_name.clone()),
+            super::sse::OpenAiSseSpec::openai(self.provider_name.clone(), self.chat_server),
         )
     }
 }

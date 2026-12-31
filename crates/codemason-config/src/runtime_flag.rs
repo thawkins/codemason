@@ -5,6 +5,7 @@
 //! field in `codemason.json` so the toggle survives restarts. This helper removes
 //! the duplicated `AtomicBool` + `persist`/`sync`/`toggle` boilerplate.
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Context as _;
@@ -16,6 +17,7 @@ use anyhow::Context as _;
 pub struct RuntimeFlag {
     name: &'static str,
     flag: AtomicBool,
+    on_switched_on: OnceLock<fn()>,
 }
 
 impl RuntimeFlag {
@@ -24,6 +26,7 @@ impl RuntimeFlag {
         Self {
             name,
             flag: AtomicBool::new(initial),
+            on_switched_on: OnceLock::new(),
         }
     }
 
@@ -33,9 +36,22 @@ impl RuntimeFlag {
         self.flag.load(Ordering::Relaxed)
     }
 
-    /// Enable or disable the flag globally.
+    /// Enable or disable the flag globally. Every way to change the flag ends
+    /// here, so this is where [`Self::on_switched_on`] is served.
     pub fn set_enabled(&self, enabled: bool) {
-        self.flag.store(enabled, Ordering::Relaxed);
+        let before = self.flag.swap(enabled, Ordering::Relaxed);
+        if enabled
+            && !before
+            && let Some(call) = self.on_switched_on.get()
+        {
+            call();
+        }
+    }
+
+    /// Calls `call` from now on each time the flag goes from off to on, on the
+    /// thread that switches it. Only the first call of this function counts.
+    pub fn on_switched_on(&self, call: fn()) {
+        self.on_switched_on.get_or_init(|| call);
     }
 
     /// Persist the requested state and update the runtime flag.
@@ -142,6 +158,7 @@ impl RuntimeFlag {
             "activity_log" => config.activity_log,
             "edit_log" => config.edit_log,
             "gcf" => config.gcf.enabled,
+            "price_refresh" => config.price_refresh,
             "yolo" => config.yolo,
             other => {
                 debug_assert!(false, "unhandled runtime flag name: {other}");
@@ -156,6 +173,7 @@ impl RuntimeFlag {
             "activity_log" => &["activity_log"],
             "edit_log" => &["edit_log"],
             "gcf" => &["gcf", "enabled"],
+            "price_refresh" => &["price_refresh"],
             "yolo" => &["yolo"],
             other => {
                 debug_assert!(false, "unhandled runtime flag name: {other}");
@@ -173,6 +191,7 @@ impl RuntimeFlag {
         match self.name {
             "activity_log" => Some("activity_log"),
             "edit_log" => Some("edit_log"),
+            "price_refresh" => Some("price_refresh"),
             "yolo" => Some("yolo"),
             // `gcf` is nested under `gcf.enabled`, which a single top-level key
             // cannot address; `/gcf on|off` therefore edits that key in the

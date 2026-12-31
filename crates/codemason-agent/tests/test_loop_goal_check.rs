@@ -10,7 +10,7 @@ use std::time::Duration;
 use codemason_agent::event::Event;
 use codemason_agent::llm::ChatRequest;
 use codemason_agent::session::loop_state::LoopSpec;
-use loop_rig::{Ended, MET, NOT_MET, Reply, Rig, text_at};
+use loop_rig::{BILLED, Ended, MET, NOT_MET, Reply, Rig, text_at};
 use serde_json::json;
 
 fn spec() -> LoopSpec {
@@ -219,7 +219,7 @@ async fn test_goal_check_is_in_the_cost_summary() {
 /// The price of a check is that of its own model.
 #[tokio::test]
 async fn test_goal_check_costs_what_its_model_costs() {
-    let settings = json!({"judge_model": {"provider_id": "ollama", "model_id": "gpt-4o"}});
+    let settings = json!({"judge_model": {"provider_id": BILLED, "model_id": "gpt-4o"}});
     let mut rig = Rig::new(&settings, &[], &[]);
     rig.run(Some(spec())).await;
     let cost = rig.seen().into_iter().find_map(|event| match event {

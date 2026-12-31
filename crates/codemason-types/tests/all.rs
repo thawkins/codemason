@@ -51,6 +51,9 @@ mod test_caret;
 #[path = "test_canonical_tool_parts.rs"]
 mod test_canonical_tool_parts;
 
+#[path = "test_cost.rs"]
+mod test_cost;
+
 #[path = "test_cli_out_macros.rs"]
 mod test_cli_out_macros;
 

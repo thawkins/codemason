@@ -233,6 +233,8 @@ mod test_context_panel_t009;
 mod test_context_panel_t013;
 #[path = "test_context_panel_t015.rs"]
 mod test_context_panel_t015;
+#[path = "test_cost_report.rs"]
+mod test_cost_report;
 #[path = "test_cut_off_one_shot.rs"]
 mod test_cut_off_one_shot;
 #[path = "test_db_command.rs"]

@@ -1145,7 +1145,7 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     },
     SlashCommandDef {
         trigger: "cost",
-        description: "Show session token usage and estimated cost",
+        description: "Show session token usage and cost: /cost [refresh [on|off]]",
     },
     SlashCommandDef {
         trigger: "help",
@@ -4574,6 +4574,14 @@ pub struct App {
     pub job_engine_handle: Option<codemason_agent::scheduled::EngineHandle>,
     /// Cleans up hosted sandboxes from launch on; ended on quit.
     pub sandbox_janitor: Option<codemason_agent::backend::hosted::janitor::SandboxJanitor>,
+    /// The turns that `/cost` can know before they are stored, of every session.
+    pub(super) unstored_costs: super::unstored_costs::UnstoredCosts,
+    /// The figures of the Ollama Cloud account, which `/cost` asks for.
+    pub(super) ollama_account: super::ollama_account::AccountCheck,
+    /// Where the list prices are downloaded from; `None`: they are not.
+    pub(super) price_source: Option<codemason_agent::cost::RefreshSource>,
+    /// Downloads the list prices once a day from launch on; aborted on quit.
+    pub price_refresh: Option<tokio::task::JoinHandle<()>>,
     /// Active MCP discovery dialog, if any.
     pub mcp_discover: Option<McpDiscoverState>,
     /// Active `/plugins list` dialog, if any (spec `plugins` FR-009).

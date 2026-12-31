@@ -1,0 +1,26 @@
+[
+  {
+    "model": "deepseek-v4.1-flash",
+    "when": "peak",
+    "replaces": {"input": 0.15, "output": 0.6, "cache_read": 0.003},
+    "price": {"input": 0.3, "output": 1.2, "cache_read": 0.006}
+  },
+  {
+    "model": "deepseek-v4-pro",
+    "when": "peak",
+    "replaces": {"input": 0.66, "output": 1.98, "cache_read": 0.022},
+    "price": {"input": 1.32, "output": 3.96, "cache_read": 0.044}
+  },
+  {
+    "model": "beam",
+    "when": "always",
+    "replaces": null,
+    "price": {"input": 0.125, "output": 0.4, "cache_read": 0.015}
+  },
+  {
+    "model": "mistral-large-4",
+    "when": "always",
+    "replaces": {"input": 0.68, "output": 2.09, "cache_read": 0.07},
+    "price": {"input": 0.7, "output": 2.1, "cache_read": 0.07}
+  }
+]

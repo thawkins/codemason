@@ -23,7 +23,7 @@ Per-command reference documents for the codemason GUI slash commands. Each docum
 | `/context` | [context](context.md) | Manage context cache: /context refresh \| /context help |
 | `/compact` | [compact](compact.md) | Summarise and compact the conversation history; `prune [--all] [--dry-run]` deletes superseded summaries |
 | `/inbox` | [inbox](inbox.md) | Triage inbox: /inbox list\|claim <id>\|dismiss <id>\|clear\|help |
-| `/cost` | [cost](cost.md) | Show session token usage and estimated cost |
+| `/cost` | [cost](cost.md) | Show session token usage and cost: /cost [refresh [on\|off]] |
 | `/help` | [help](help.md) | Show available slash commands |
 | `/history` | [history](history.md) | Browse and re-use previous inputs; /history [filter] restricts to matching entries (arrow keys to select, Enter to insert, c to copy to clipboard); /history help |
 | `/log` | [log](log.md) | Log panel: /log [clear subagents\|panics\|research\|editlog\|help] |

@@ -61,6 +61,7 @@ fn a_team_that_did_all_is_done_and_its_output_is_the_summary() {
         let script = Script {
             leader: vec![wait()],
             teammates: vec![("al", vec![completes(ONE, "three faults")])],
+            ..Default::default()
         };
         let w = team_world(&json!({}), script, 4);
         blueprint(
@@ -131,6 +132,7 @@ fn a_task_that_was_given_up_fails_the_step() {
         let script = Script {
             leader: vec![wait()],
             teammates: vec![("al", vec![call("team_idle", &idle)])],
+            ..Default::default()
         };
         let reason = fails(&one_task(), &json!([member("al", Some(ONE))]), script).await;
         assert_eq!(
@@ -176,6 +178,7 @@ fn a_failed_teammate_fails_the_step() {
         let script = Script {
             leader: vec![wait()],
             teammates: vec![("al", vec![ScriptedReply::Refused])],
+            ..Default::default()
         };
         let spawns = json!([member("bo", None), member("al", None)]);
         let reason = fails(&json!([]), &spawns, script).await;
@@ -250,6 +253,7 @@ fn the_parts_follow_the_team_while_it_works() {
         let script = Script {
             leader: vec![call("team_spawn", &more), wait()],
             teammates: vec![("al", vec![hold, completes(ONE, "")])],
+            ..Default::default()
         };
         let w = team_world(&json!({}), script, 4);
         blueprint(&w, &one_task(), &json!([member("al", Some(ONE))]));
@@ -373,9 +377,19 @@ fn a_teammate_added_at_the_limit_does_not_start() {
 #[test]
 fn at_the_cost_limit_no_teammate_is_added() {
     block_on(async {
-        let w = team_world(&priced(), asks_for_one_more(), 4);
+        // `ollama` is free, so its spend never reaches the limit: the team runs on
+        // the billed provider, whose configured price does count.
+        let script = Script {
+            billed: true,
+            ..asks_for_one_more()
+        };
+        let w = team_world(&priced(), script, 4);
         blueprint(&w, &json!([]), &json!([member("al", None)]));
-        let (run, end, _) = run(&w, &json!({ "cost_usd": 1.0 })).await;
+        let mut flow = workflow(&json!({ "cost_usd": 1.0 }));
+        flow["steps"]["team"]["model"] = json!("testprov/qwen3:latest");
+        let handle = w.start(&flow).await;
+        let run = handle.run_id.clone();
+        let end = handle.wait().await;
         assert_eq!(end, limit("cost limit reached"));
         assert_eq!(seen(&w, &run).len(), 1, "only al");
     });

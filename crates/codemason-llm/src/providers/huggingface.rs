@@ -17,6 +17,7 @@ use std::pin::Pin;
 
 use super::thinking::should_warn_unsupported_thinking;
 use super::tool_cache::{ToolFormat, cached_tools};
+use super::usage::{self, ChatServer};
 use super::wire::decode::{StreamKey, ToolCallAccumulator};
 use super::wire::encode::{HF_TOOL_PREFIX, MessageContext, encode_messages};
 use super::wire::profile_table::OPENAI_CHAT;
@@ -25,8 +26,10 @@ use super::wire::trace;
 use crate::llm::{ChatContent, ContentPart};
 use crate::llm::{ChatRequest, LlmClient, StreamEvent};
 use crate::provider::http_client::{MAX_ERROR_BODY_BYTES, read_body_capped};
+use crate::provider::live_prices;
 use crate::{ModelInfo, Provider};
 use codemason_config::{Capabilities, Cost};
+use codemason_types::cost::ListPrice;
 use codemason_types::event::FinishReason;
 
 /// Default API base URL for the HuggingFace Inference API.
@@ -537,10 +540,8 @@ impl LlmClient for HuggingFaceClient {
                     if let Some(usage) = parsed.get("usage")
                         && !usage.is_null()
                     {
-                        let input_tokens = usage["prompt_tokens"].as_u64().unwrap_or(0);
-                        let output_tokens = usage["completion_tokens"].as_u64().unwrap_or(0);
-                        if input_tokens > 0 || output_tokens > 0 {
-                            yield StreamEvent::Usage { input_tokens, output_tokens };
+                        for event in usage::chat_completions(usage, ChatServer::Other) {
+                            yield event;
                         }
                     }
 
@@ -728,6 +729,12 @@ pub async fn discover_models(api_key: &str) -> Result<Vec<ModelInfo>> {
         .await
         .context("Failed to parse HuggingFace router model list")?;
 
+    for model in &response_body.data {
+        if let Some(price) = live_list_price(&model.providers) {
+            live_prices::record("huggingface", &model.model_id, price);
+        }
+    }
+
     let result: Vec<ModelInfo> = response_body
         .data
         .into_iter()
@@ -736,6 +743,30 @@ pub async fn discover_models(api_key: &str) -> Result<Vec<ModelInfo>> {
         .collect();
 
     Ok(result)
+}
+
+/// The list price for costing: the rates of the cheapest live backend, by the
+/// sum of its input and output rate.
+///
+/// All rates come from that one backend, because no request is billed with the
+/// input rate of one and the output rate of another. Returns `None` when no live
+/// backend has a price. The router's list has no cache rates.
+fn live_list_price(backends: &[HfRouterProviderEntry]) -> Option<ListPrice> {
+    backends
+        .iter()
+        .filter(|backend| backend.status == "live")
+        .filter_map(|backend| backend.pricing.as_ref())
+        .filter(|price| {
+            [price.input, price.output]
+                .iter()
+                .all(|rate| rate.is_finite() && *rate >= 0.0)
+        })
+        .min_by(|a, b| (a.input + a.output).total_cmp(&(b.input + b.output)))
+        .map(|price| ListPrice {
+            input: price.input,
+            output: price.output,
+            ..ListPrice::default()
+        })
 }
 
 fn router_model_to_info(model: HfRouterModelEntry) -> Option<ModelInfo> {

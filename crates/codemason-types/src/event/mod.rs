@@ -11,6 +11,8 @@ use std::fmt;
 use std::sync::{Arc, RwLock};
 use tokio::sync::broadcast;
 
+use crate::cost::{CostDetail, RequestCost};
+
 /// Reason an LLM stopped generating a response.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -722,10 +724,25 @@ pub enum Event {
         input_tokens: u64,
         /// Total output (completion) tokens across all LLM requests in the run.
         output_tokens: u64,
-        /// Estimated total cost in USD.
+        /// The part of the cost that is known, in USD; read it with
+        /// `detail.state`.
         total_cost_usd: f64,
         /// Wall-clock duration of the run in milliseconds.
         duration_ms: u64,
+        /// The state of the cost, the number of requests and the cached tokens.
+        detail: CostDetail,
+    },
+    /// An LLM request of an agent run has ended, and what it used and cost.
+    ///
+    /// Published for the checks and compactions of the run too. The
+    /// [`Self::RunCostSummary`] with the same run id adds them up.
+    RequestCosted {
+        /// Session the run belongs to.
+        session_id: String,
+        /// The run, which is also `detail.run_id` of its summary.
+        run_id: String,
+        /// The request.
+        cost: RequestCost,
     },
     /// A new LLM request has been sent, including its serialized outbound size.
     RequestStarted {
@@ -1663,6 +1680,7 @@ impl Event {
             Self::McpServerEnabledChanged { .. } => "McpServerEnabledChanged",
             Self::TokenUsage { .. } => "TokenUsage",
             Self::RunCostSummary { .. } => "RunCostSummary",
+            Self::RequestCosted { .. } => "RequestCosted",
             Self::LoopTerminated { .. } => "LoopTerminated",
             Self::LoopPaused { .. } => "LoopPaused",
             Self::LoopResumed { .. } => "LoopResumed",
@@ -1765,6 +1783,7 @@ impl Event {
             | Self::ServiceStartError { session_id, .. }
             | Self::TokenUsage { session_id, .. }
             | Self::RunCostSummary { session_id, .. }
+            | Self::RequestCosted { session_id, .. }
             | Self::LoopTerminated { session_id, .. }
             | Self::LoopPaused { session_id, .. }
             | Self::LoopResumed { session_id, .. }

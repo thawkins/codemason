@@ -86,6 +86,30 @@ pub enum StreamEvent {
         /// Number of tokens in the completion/output.
         output_tokens: u64,
     },
+    /// Cached tokens and the provider's own charge for the request.
+    ///
+    /// Follows the [`Self::Usage`] it belongs to, and is only sent when the
+    /// provider reported at least one of them. Zero and `None` mean not
+    /// reported.
+    UsageDetails {
+        /// The part of the input tokens that was read from the prompt cache.
+        cache_read_tokens: u64,
+        /// The part of the input tokens that was written to the prompt cache.
+        cache_write_tokens: u64,
+        /// What the provider says it charged for the request, in USD.
+        cost_usd: Option<f64>,
+    },
+    /// The model that answers, when it is not the one that was asked (Model
+    /// Router).
+    ///
+    /// Comes first, together with the first event of the answer: a timeout for
+    /// the first event still measures the model, not the router.
+    ServedBy {
+        /// Provider of the model that answers.
+        provider_id: String,
+        /// Model that answers, as its provider names it.
+        model_id: String,
+    },
     /// Rate-limit / quota information from response headers.
     RateLimit {
         /// Percentage of request quota consumed (0.0-100.0), if known.

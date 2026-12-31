@@ -22,6 +22,7 @@
 use serde_json::Value;
 use std::pin::Pin;
 
+use super::usage::{self, ChatServer};
 use super::wire::decode::{StreamKey, ToolCallAccumulator};
 use super::wire::profile_table::OPENAI_CHAT;
 use crate::llm::StreamEvent;
@@ -52,11 +53,13 @@ pub(crate) struct OpenAiSseSpec {
     /// Append the "requested model is not loaded" hint to the empty-stream
     /// message (OpenAI; local OpenAI-compatible endpoints).
     pub rich_empty_stream_hint: bool,
+    /// Whose reply it is, which decides how `usage` is read.
+    pub chat_server: ChatServer,
 }
 
 impl OpenAiSseSpec {
-    /// The canonical OpenAI chat-completions stream.
-    pub(crate) fn openai(provider_label: String) -> Self {
+    /// The canonical OpenAI chat-completions stream, of `chat_server`.
+    pub(crate) fn openai(provider_label: String, chat_server: ChatServer) -> Self {
         Self {
             provider_label,
             // The one OpenAI-compatible client that reaches this parser is the
@@ -66,6 +69,7 @@ impl OpenAiSseSpec {
             parse_reasoning: false,
             usage_marks_yielded: false,
             rich_empty_stream_hint: true,
+            chat_server,
         }
     }
 
@@ -78,6 +82,7 @@ impl OpenAiSseSpec {
             parse_reasoning: true,
             usage_marks_yielded: true,
             rich_empty_stream_hint: false,
+            chat_server: ChatServer::OpenRouter,
         }
     }
 }
@@ -234,10 +239,8 @@ pub(crate) fn parse_openai_sse_stream(
                 if let Some(usage) = parsed.get("usage")
                     && !usage.is_null()
                 {
-                    let input_tokens = usage["prompt_tokens"].as_u64().unwrap_or(0);
-                    let output_tokens = usage["completion_tokens"].as_u64().unwrap_or(0);
-                    if input_tokens > 0 || output_tokens > 0 {
-                        yield StreamEvent::Usage { input_tokens, output_tokens };
+                    for event in usage::chat_completions(usage, spec.chat_server) {
+                        yield event;
                         if spec.usage_marks_yielded {
                             yielded_event = true;
                         }

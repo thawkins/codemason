@@ -6,6 +6,7 @@
 //! default-vs-opt-in export separation.
 
 use codemason_storage::storage::{RunCostSummaryRow, Storage};
+use codemason_types::cost::CostDetail;
 
 fn sample_row(session_id: &str, id: &str, cost: f64) -> RunCostSummaryRow {
     RunCostSummaryRow {
@@ -17,6 +18,7 @@ fn sample_row(session_id: &str, id: &str, cost: f64) -> RunCostSummaryRow {
         total_cost_usd: cost,
         duration_ms: 4_500,
         created_at: chrono::Utc::now().to_rfc3339(),
+        detail: CostDetail::default(),
     }
 }
 

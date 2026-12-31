@@ -571,6 +571,25 @@ impl App {
         if let Event::LoopResumed { session_id, .. } = &event {
             self.note_loop_change(session_id, "Loop resumed".to_string());
         }
+        // `/cost` needs the requests of a turn also when its session is opened
+        // after they ended.
+        if let Event::RequestCosted {
+            session_id,
+            run_id,
+            cost,
+        } = &event
+        {
+            let storage = &self.storage;
+            let is_stored = |run_id: &str| {
+                storage.has_run_cost(run_id).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "could not see whether a turn is stored");
+                    false
+                })
+            };
+            self.unstored_costs
+                .record(session_id, run_id, cost, is_stored);
+            return;
+        }
         // Team and sub-agent lifecycle changes the Sessions pane's team rows.
         if matches!(
             event,
