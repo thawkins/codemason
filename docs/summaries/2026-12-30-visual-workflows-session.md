@@ -1,6 +1,6 @@
 # Session summary: visual workflows
 
-Written on 2026-12-30, last updated at 14:16 on 2026-12-31 (+07), for an agent that takes over this
+Written on 2026-12-30, last updated at 14:30 on 2026-12-31 (+07), for an agent that takes over this
 work. **Trust git and the ledger over this page** (see "Check the state first").
 
 ## In short
@@ -9,14 +9,15 @@ work. **Trust git and the ledger over this page** (see "Check the state first").
   [VISUALWORKFLOW.md](../plans/VISUALWORKFLOW.md). Phases 1 to 3, triggers (4a), the deny and
   path rules, images in tool results, `DESK` and three GUI items are merged into `main`.
 - **Phase 4b is in two parts.** The For each step is pull request thawkins/codemason#429. The
-  Team step has an approved design, but no build plan and no code.
-- **Next step:** follow pull request thawkins/codemason#429: Auto-fix is on, merging needs the owner's word. Then write the build plan of the Team step (design: `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`), with teams on the session map.
+  Team step has an approved design and a written build plan (not approved yet), and no code.
+- **Next step:** wait for the owner's approval of the build plan of the Team step and their choice of method, then build it on `claude/workflow-team`. Follow pull request thawkins/codemason#429: Auto-fix is on, merging needs the owner's word.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07; a line without a date is from 2026-12-30.
 
+- **14:30 on 2026-12-31** The build plan of the Team step is written: `docs/superpowers/plans/2026-12-31-workflow-team.md` (tasks 0 to 11), on the new local branch `claude/workflow-team` (commit `898ef3d3`, not pushed), which starts from `claude/workflow-for-each`. No code yet.
 - **14:16 on 2026-12-31** This page was rewritten where it still described the triggers work; the log was right. The owner asked again to keep it current: update the log and the sections together.
 - **14:16 on 2026-12-31** Auto-fix is on for pull request thawkins/codemason#429, on the owner's word. Merging it still needs their word.
 - **13:39 on 2026-12-31** The owner tried For each (run to the approval; closing and resuming not tried by hand) and had it pushed: pull request thawkins/codemason#429, open.
@@ -260,6 +261,7 @@ record.
 | Worktree | `.claude/worktrees/tear-off-tabs` below the main checkout; run everything from its root |
 | Branch | `claude/workflow-for-each`, with `main` merged at `ec6af3b8` |
 | Design of 4b | `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`, on that branch |
+| Build plan of Team | `docs/superpowers/plans/2026-12-31-workflow-team.md`, tasks 0 to 11, on the local branch `claude/workflow-team` (commit `898ef3d3`, not pushed) |
 | Build plan of For each | `docs/superpowers/plans/2026-12-31-workflow-for-each.md`, 10 tasks, all done |
 | Ledger | `.superpowers/sdd/2026-12-31-workflow-for-each/progress.md`: every task, ruling and deferred point |
 | Trial for the owner | `target/temp/try/foreach.sh`: the app with settings and a database of its own; workflow `try-items` |
@@ -380,7 +382,7 @@ Each can be changed; behind it is what that costs. The ledger has the reasons.
 ## What to do next, in the owner's order
 
 1. **Pull request 429:** follow it. Merging needs the owner's word.
-2. **Team step** (second part of 4b): build plan, the owner's approval, build. It includes the list
+2. **Team step** (second part of 4b): build plan written; the owner's approval, then build. It includes the list
    of blueprints and teams of a workflow on the session map.
 3. **Save a swarm as a workflow** (4c): opens as an unsaved draft in the editor.
 4. **The rest of phase 5:** review of DeskDive, then the desktop step.
