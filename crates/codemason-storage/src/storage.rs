@@ -33,6 +33,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rand::RngExt;
 
+use codemason_types::cost::{CostDetail, CostPart, CostPurpose, CostState, combine_states};
 use codemason_types::message::{Message, MessagePart, Role};
 use codemason_types::stored_output::parts_for_storage;
 
@@ -190,7 +191,13 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// Before the merge into `main` this step was version 33 on its branch, so such a
 /// database lacks steps 33 and 34 above; `tests/test_schema_version_35.rs` holds it,
 /// and those of versions 32, 33 and 34, to getting all of them.
-pub const SCHEMA_VERSION: u32 = 35;
+///
+/// Version 36 adds what a turn cost in parts: the `run_cost_parts` table and the
+/// columns `state`, `requests`, `cache_read_tokens` and `cache_write_tokens` of
+/// `run_cost_summaries`. A version-35 database takes the fast path and would
+/// never get them, and then no turn could be stored and no session deleted.
+/// `tests/test_run_cost_parts.rs` holds a version-35 database to the repair.
+pub const SCHEMA_VERSION: u32 = 36;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -1655,6 +1662,209 @@ fn add_workflow_job_columns(tx: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// The state of a `run_cost_summaries` row, for SQL. It is NULL when a build
+/// older than version 36 wrote the row to a newer database; the rule is that of
+/// [`CostState::of_unlabelled_cost`].
+const RUN_STATE_SQL: &str =
+    "COALESCE(state, CASE WHEN total_cost_usd > 0 THEN 'estimated' ELSE 'unknown' END)";
+
+/// Adds the parts of a turn's cost and the columns of the turn they sum up to
+/// (version 36).
+///
+/// An older build can still use the database: it leaves the new columns out when
+/// it stores a turn, so each has a default or may be NULL, and it deletes a
+/// session without naming `run_cost_parts`, so the parts go by the foreign key.
+fn add_run_cost_parts(tx: &Connection) -> Result<()> {
+    for (col, ty) in [
+        ("state", "TEXT"),
+        ("requests", "INTEGER NOT NULL DEFAULT 0"),
+        ("cache_read_tokens", "INTEGER NOT NULL DEFAULT 0"),
+        ("cache_write_tokens", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        let has_col: bool = tx
+            .prepare_cached(&format!(
+                "SELECT COUNT(*) FROM pragma_table_info('run_cost_summaries') WHERE name='{col}'"
+            ))?
+            .query_row([], |r| r.get::<_, i64>(0))?
+            > 0;
+        if has_col {
+            continue;
+        }
+        tx.execute_batch(&format!(
+            "ALTER TABLE run_cost_summaries ADD COLUMN {col} {ty};"
+        ))?;
+        if col == "state" {
+            tx.execute(
+                &format!("UPDATE run_cost_summaries SET state = {RUN_STATE_SQL}"),
+                [],
+            )?;
+        }
+    }
+    // `run_id` is NULL for requests outside a turn, such as a manual compaction.
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS run_cost_parts (
+             id INTEGER PRIMARY KEY,
+             run_id TEXT,
+             session_id TEXT NOT NULL,
+             created_at TEXT NOT NULL,
+             provider_id TEXT NOT NULL,
+             model_id TEXT NOT NULL,
+             purpose TEXT NOT NULL,
+             requests INTEGER NOT NULL,
+             input_tokens INTEGER NOT NULL,
+             output_tokens INTEGER NOT NULL,
+             cache_read_tokens INTEGER NOT NULL,
+             cache_write_tokens INTEGER NOT NULL,
+             cost_usd REAL NOT NULL,
+             state TEXT NOT NULL,
+             FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+         );
+         CREATE INDEX IF NOT EXISTS idx_run_cost_parts_session
+             ON run_cost_parts(session_id, created_at);",
+    )?;
+    Ok(())
+}
+
+/// Every stored part, and each turn without parts as one chat part without a
+/// provider, for use as a subquery.
+///
+/// A turn's time is on one of its parts: the first one of the turn's own model,
+/// or the first one when that model did not answer. The parts of a turn have its
+/// `created_at`, which lets the lookups use the index.
+static COST_PARTS_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT p.session_id, p.created_at, p.id AS part_id, p.run_id, p.provider_id, \
+             p.model_id, p.purpose, p.requests, p.input_tokens, p.output_tokens, \
+             p.cache_read_tokens, p.cache_write_tokens, p.cost_usd, p.state, \
+             COALESCE((SELECT r.duration_ms FROM run_cost_summaries r \
+                 WHERE r.id = p.run_id AND p.id = ( \
+                     SELECT q.id FROM run_cost_parts q \
+                     WHERE q.session_id = p.session_id AND q.created_at = p.created_at \
+                     AND q.run_id = p.run_id \
+                     ORDER BY q.model_id = r.model_id DESC, q.id LIMIT 1)), 0) AS duration_ms \
+         FROM run_cost_parts p \
+         UNION ALL \
+         SELECT session_id, created_at, 0, id, '', model_id, 'chat', requests, input_tokens, \
+             output_tokens, cache_read_tokens, cache_write_tokens, total_cost_usd, \
+             {RUN_STATE_SQL}, duration_ms \
+         FROM run_cost_summaries r \
+         WHERE NOT EXISTS (SELECT 1 FROM run_cost_parts q \
+             WHERE q.session_id = r.session_id AND q.created_at = r.created_at \
+             AND q.run_id = r.id)"
+    )
+});
+
+/// Reads a stored cost state. A name this build does not know, written by a
+/// newer one, is an unknown cost.
+fn cost_state_from_db(stored: &str) -> CostState {
+    CostState::parse(stored).unwrap_or_else(|| {
+        tracing::warn!(state = %stored, "unknown cost state in the database");
+        CostState::Unknown
+    })
+}
+
+/// Reads a stored purpose; a name this build does not know counts as chat.
+fn cost_purpose_from_db(stored: &str) -> CostPurpose {
+    CostPurpose::parse(stored).unwrap_or_else(|| {
+        tracing::warn!(purpose = %stored, "unknown cost purpose in the database");
+        CostPurpose::Chat
+    })
+}
+
+/// Reads the parts that `filter`, a condition on [`COST_PARTS_SQL`], admits,
+/// oldest first.
+fn query_cost_parts(
+    conn: &Connection,
+    filter: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<StoredCostPart>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT run_id, provider_id, model_id, purpose, requests, input_tokens, output_tokens, \
+             cache_read_tokens, cache_write_tokens, cost_usd, state \
+         FROM ({}) WHERE {filter} ORDER BY created_at, part_id",
+        *COST_PARTS_SQL
+    ))?;
+    let parts = stmt
+        .query_map(params, |row| {
+            Ok(StoredCostPart {
+                run_id: row.get(0)?,
+                part: CostPart {
+                    provider_id: row.get(1)?,
+                    model_id: row.get(2)?,
+                    purpose: cost_purpose_from_db(&row.get::<_, String>(3)?),
+                    requests: row.get::<_, i64>(4)? as u64,
+                    input_tokens: row.get::<_, i64>(5)? as u64,
+                    output_tokens: row.get::<_, i64>(6)? as u64,
+                    cache_read_tokens: row.get::<_, i64>(7)? as u64,
+                    cache_write_tokens: row.get::<_, i64>(8)? as u64,
+                    cost_usd: row.get(9)?,
+                    state: cost_state_from_db(&row.get::<_, String>(10)?),
+                },
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(parts)
+}
+
+/// Inserts the row of a turn; its id is the run id.
+fn insert_run_cost(conn: &Connection, row: &RunCostSummaryRow) -> Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO run_cost_summaries \
+         (id, session_id, model_id, input_tokens, output_tokens, total_cost_usd, duration_ms, \
+          created_at, state, requests, cache_read_tokens, cache_write_tokens) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+    )?
+    .execute(params![
+        row.id,
+        row.session_id,
+        row.model_id,
+        row.input_tokens as i64,
+        row.output_tokens as i64,
+        row.total_cost_usd,
+        row.duration_ms as i64,
+        row.created_at,
+        row.detail.state.as_str(),
+        row.detail.requests as i64,
+        row.detail.cache_read_tokens as i64,
+        row.detail.cache_write_tokens as i64,
+    ])?;
+    Ok(())
+}
+
+/// Inserts `parts` of the turn `run_id`, or of no turn.
+fn insert_cost_parts(
+    conn: &Connection,
+    session_id: &str,
+    run_id: Option<&str>,
+    created_at: &str,
+    parts: &[CostPart],
+) -> Result<()> {
+    let mut stmt = conn.prepare_cached(
+        "INSERT INTO run_cost_parts \
+         (run_id, session_id, created_at, provider_id, model_id, purpose, requests, input_tokens, \
+          output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, state) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+    )?;
+    for part in parts {
+        stmt.execute(params![
+            run_id,
+            session_id,
+            created_at,
+            part.provider_id,
+            part.model_id,
+            part.purpose.as_str(),
+            part.requests as i64,
+            part.input_tokens as i64,
+            part.output_tokens as i64,
+            part.cache_read_tokens as i64,
+            part.cache_write_tokens as i64,
+            part.cost_usd,
+            part.state.as_str(),
+        ])?;
+    }
+    Ok(())
+}
+
 /// Add `memories.project_id` and key the rows an earlier release wrote.
 ///
 /// Memories were scoped by the directory of the session that recorded them
@@ -2124,6 +2334,7 @@ fn delete_session_rows(tx: &Connection, ids: &[String]) -> Result<()> {
         "session_run_ends",
         "session_loops",
         "autofix_events",
+        "run_cost_parts",
         "run_cost_summaries",
         "background_tasks",
         "todos",
@@ -2458,6 +2669,7 @@ impl Storage {
         migrate_pr_reviews(&tx)?;
         add_pr_review_owner(&tx)?;
         add_workflow_job_columns(&tx)?;
+        add_run_cost_parts(&tx)?;
         record_schema_version(&tx)?;
         // After `record_schema_version`, which gives the message index the
         // shape that deleting a session relies on.
@@ -6718,6 +6930,7 @@ impl Storage {
     ///     total_cost_usd: 0.001,
     ///     duration_ms: 1_200,
     ///     created_at: chrono::Utc::now().to_rfc3339(),
+    ///     detail: Default::default(),
     /// };
     /// storage.create_run_cost_summary(&row).unwrap();
     /// let summaries = storage.list_run_cost_summaries("sess-1").unwrap();
@@ -6726,22 +6939,78 @@ impl Storage {
     /// ```
     pub fn create_run_cost_summary(&self, row: &RunCostSummaryRow) -> Result<()> {
         let conn = lock_conn!(self)?;
-        conn.execute(
-            "INSERT INTO run_cost_summaries \
-             (id, session_id, model_id, input_tokens, output_tokens, total_cost_usd, duration_ms, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                row.id,
-                row.session_id,
-                row.model_id,
-                row.input_tokens as i64,
-                row.output_tokens as i64,
-                row.total_cost_usd,
-                row.duration_ms as i64,
-                row.created_at,
-            ],
-        )?;
+        insert_run_cost(&conn, row)
+    }
+
+    /// Stores a turn and the parts of its cost in one transaction. The parts
+    /// belong to the turn `row.id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an insert fails, for example because the session does
+    /// not exist; nothing is stored then.
+    pub fn create_run_cost(&self, row: &RunCostSummaryRow, parts: &[CostPart]) -> Result<()> {
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction()?;
+        insert_run_cost(&tx, row)?;
+        insert_cost_parts(&tx, &row.session_id, Some(&row.id), &row.created_at, parts)?;
+        tx.commit()?;
         Ok(())
+    }
+
+    /// Stores, as of now, the cost of requests made outside a turn, such as a
+    /// manual compaction. They count in the session but are not a run.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an insert fails, for example because the session does
+    /// not exist; nothing is stored then.
+    pub fn create_cost_parts(&self, session_id: &str, parts: &[CostPart]) -> Result<()> {
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction()?;
+        insert_cost_parts(&tx, session_id, None, &Utc::now().to_rfc3339(), parts)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The parts of everything the session was charged for, oldest first. A turn
+    /// stored without parts is one chat part with an empty provider.
+    ///
+    /// Sessions below this one are not included; see
+    /// [`Self::subagent_cost_parts`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query or row mapping fails.
+    pub fn session_cost_parts(&self, session_id: &str) -> Result<Vec<StoredCostPart>> {
+        let conn = lock_conn_read!(self)?;
+        query_cost_parts(&conn, "session_id = ?1", params![session_id])
+    }
+
+    /// The parts of all sessions below `session_id`, at any depth, without the
+    /// session itself, oldest first.
+    ///
+    /// `since` is an inclusive RFC 3339 lower bound on the time a part was
+    /// stored, which is when its turn ended; `None` means all time.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query or row mapping fails.
+    pub fn subagent_cost_parts(
+        &self,
+        session_id: &str,
+        since: Option<&str>,
+    ) -> Result<Vec<StoredCostPart>> {
+        let conn = lock_conn_read!(self)?;
+        query_cost_parts(
+            &conn,
+            "session_id IN ( \
+                 WITH RECURSIVE tree(id) AS ( \
+                     SELECT ?1 UNION SELECT s.id FROM sessions s JOIN tree t ON s.parent_id = t.id) \
+                 SELECT id FROM tree WHERE id <> ?1) \
+             AND (?2 IS NULL OR created_at >= ?2)",
+            params![session_id, since],
+        )
     }
 
     /// Retrieves all run-cost summaries for a session, ordered chronologically
@@ -6765,11 +7034,12 @@ impl Storage {
     /// ```
     pub fn list_run_cost_summaries(&self, session_id: &str) -> Result<Vec<RunCostSummaryRow>> {
         let conn = lock_conn_read!(self)?;
-        let mut stmt = conn.prepare_cached(
+        let mut stmt = conn.prepare_cached(&format!(
             "SELECT id, session_id, model_id, input_tokens, output_tokens, total_cost_usd, \
-             duration_ms, created_at \
+             duration_ms, created_at, {RUN_STATE_SQL}, requests, cache_read_tokens, \
+             cache_write_tokens \
              FROM run_cost_summaries WHERE session_id = ?1 ORDER BY created_at ASC",
-        )?;
+        ))?;
         let rows = stmt
             .query_map(params![session_id], |row| {
                 Ok(RunCostSummaryRow {
@@ -6781,13 +7051,25 @@ impl Storage {
                     total_cost_usd: row.get(5)?,
                     duration_ms: row.get::<_, i64>(6)? as u64,
                     created_at: row.get(7)?,
+                    detail: CostDetail {
+                        run_id: row.get(0)?,
+                        state: cost_state_from_db(&row.get::<_, String>(8)?),
+                        requests: row.get::<_, i64>(9)? as u64,
+                        cache_read_tokens: row.get::<_, i64>(10)? as u64,
+                        cache_write_tokens: row.get::<_, i64>(11)? as u64,
+                    },
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
-    /// Aggregates run-cost summaries per model across sessions.
+    /// Aggregates the stored costs per model across sessions.
+    ///
+    /// A turn is charged to each model that answered in it and is a run of each,
+    /// so the runs of the rows can add up to more than
+    /// [`Self::usage_run_count`]. Its time counts once, for the turn's own model.
+    /// Requests outside a turn add tokens and cost but no run.
     ///
     /// `since` is an inclusive RFC 3339 lower bound on `created_at` (`None`
     /// means all time). `directory` restricts the result to sessions whose
@@ -6812,16 +7094,17 @@ impl Storage {
         directory: Option<&str>,
     ) -> Result<Vec<UsageStatsRow>> {
         let conn = lock_conn_read!(self)?;
-        let mut stmt = conn.prepare_cached(
-            "SELECT r.model_id, COUNT(*), COUNT(DISTINCT r.session_id), \
-             SUM(r.input_tokens), SUM(r.output_tokens), SUM(r.total_cost_usd), \
-             SUM(r.duration_ms) \
-             FROM run_cost_summaries r LEFT JOIN sessions s ON s.id = r.session_id \
-             WHERE (?1 IS NULL OR r.created_at >= ?1) \
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT c.model_id, COUNT(DISTINCT c.run_id), COUNT(DISTINCT c.session_id), \
+             SUM(c.input_tokens), SUM(c.output_tokens), SUM(c.cost_usd), \
+             SUM(c.duration_ms), SUM(c.cache_read_tokens), GROUP_CONCAT(DISTINCT c.state) \
+             FROM ({}) c LEFT JOIN sessions s ON s.id = c.session_id \
+             WHERE (?1 IS NULL OR c.created_at >= ?1) \
              AND (?2 IS NULL OR s.directory = ?2) \
-             GROUP BY r.model_id \
-             ORDER BY SUM(r.total_cost_usd) DESC, r.model_id ASC",
-        )?;
+             GROUP BY c.model_id \
+             ORDER BY SUM(c.cost_usd) DESC, c.model_id ASC",
+            *COST_PARTS_SQL
+        ))?;
         let rows = stmt
             .query_map(params![since, directory], |row| {
                 Ok(UsageStatsRow {
@@ -6832,13 +7115,38 @@ impl Storage {
                     output_tokens: row.get::<_, i64>(4)? as u64,
                     total_cost_usd: row.get(5)?,
                     duration_ms: row.get::<_, i64>(6)? as u64,
+                    cache_read_tokens: row.get::<_, i64>(7)? as u64,
+                    state: combine_states(
+                        row.get::<_, String>(8)?.split(',').map(cost_state_from_db),
+                    ),
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
-    /// Counts the distinct sessions that have a run-cost summary.
+    /// Counts the runs, each once however many models answered in it.
+    ///
+    /// Takes the same `since` and `directory` filters as
+    /// [`Self::usage_stats`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn usage_run_count(&self, since: Option<&str>, directory: Option<&str>) -> Result<u64> {
+        let conn = lock_conn_read!(self)?;
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) \
+             FROM run_cost_summaries r LEFT JOIN sessions s ON s.id = r.session_id \
+             WHERE (?1 IS NULL OR r.created_at >= ?1) \
+             AND (?2 IS NULL OR s.directory = ?2)",
+            params![since, directory],
+            |row| row.get(0),
+        )?;
+        Ok(count as u64)
+    }
+
+    /// Counts the distinct sessions that have a stored cost.
     ///
     /// Takes the same `since` and `directory` filters as
     /// [`Self::usage_stats`].
@@ -6858,9 +7166,11 @@ impl Storage {
     pub fn usage_session_count(&self, since: Option<&str>, directory: Option<&str>) -> Result<u64> {
         let conn = lock_conn_read!(self)?;
         let count: i64 = conn.query_row(
-            "SELECT COUNT(DISTINCT r.session_id) \
-             FROM run_cost_summaries r LEFT JOIN sessions s ON s.id = r.session_id \
-             WHERE (?1 IS NULL OR r.created_at >= ?1) \
+            "SELECT COUNT(DISTINCT c.session_id) \
+             FROM (SELECT session_id, created_at FROM run_cost_summaries \
+                 UNION ALL SELECT session_id, created_at FROM run_cost_parts) c \
+             LEFT JOIN sessions s ON s.id = c.session_id \
+             WHERE (?1 IS NULL OR c.created_at >= ?1) \
              AND (?2 IS NULL OR s.directory = ?2)",
             params![since, directory],
             |row| row.get(0),
@@ -11258,14 +11568,14 @@ fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
     })
 }
 
-/// Per-model usage totals aggregated from `run_cost_summaries`.
+/// Per-model usage totals aggregated from the stored parts of each turn.
 ///
 /// Returned by [`Storage::usage_stats`].
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct UsageStatsRow {
     /// Model identifier the totals belong to.
     pub model_id: String,
-    /// Number of agent runs recorded for the model.
+    /// Number of agent runs in which the model answered.
     pub runs: u64,
     /// Number of distinct sessions that used the model.
     pub sessions: u64,
@@ -11273,10 +11583,23 @@ pub struct UsageStatsRow {
     pub input_tokens: u64,
     /// Total output (completion) tokens.
     pub output_tokens: u64,
-    /// Estimated total cost in USD.
+    /// The sum of the costs that are known, in USD.
     pub total_cost_usd: f64,
     /// Total wall-clock run time in milliseconds.
     pub duration_ms: u64,
+    /// The part of the input that was read from the cache.
+    pub cache_read_tokens: u64,
+    /// How much is known about the cost.
+    pub state: CostState,
+}
+
+/// A stored part of a cost, with the turn it belongs to.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StoredCostPart {
+    /// The turn; `None` for requests outside a turn.
+    pub run_id: Option<String>,
+    /// What was used and what it cost.
+    pub part: CostPart,
 }
 
 /// Row representation of a persisted run-cost summary (FR-018).
@@ -11286,6 +11609,7 @@ pub struct UsageStatsRow {
 /// never exposes per-run dollar costs; they are only attached to an export
 /// when the caller explicitly opts in via the `include_cost` flag.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(from = "RunCostSummaryJson")]
 pub struct RunCostSummaryRow {
     /// Unique identifier for this summary record (UUID v4).
     pub id: String,
@@ -11297,12 +11621,53 @@ pub struct RunCostSummaryRow {
     pub input_tokens: u64,
     /// Total output (completion) tokens across all LLM requests in the run.
     pub output_tokens: u64,
-    /// Estimated total cost in USD.
+    /// The part of the cost that is known, in USD; read it together with
+    /// `detail.state`.
     pub total_cost_usd: f64,
     /// Wall-clock duration of the run in milliseconds.
     pub duration_ms: u64,
     /// ISO-8601 creation timestamp.
     pub created_at: String,
+    /// The state of the cost, the requests and the cached tokens. Its `run_id`
+    /// is not stored: a row that is read has its own `id` there.
+    pub detail: CostDetail,
+}
+
+/// [`RunCostSummaryRow`] as JSON. `detail` is missing in what was written before
+/// it existed, and what it says then depends on the cost, which
+/// `#[serde(default)]` cannot see.
+#[derive(serde::Deserialize)]
+struct RunCostSummaryJson {
+    id: String,
+    session_id: String,
+    model_id: String,
+    input_tokens: u64,
+    output_tokens: u64,
+    total_cost_usd: f64,
+    duration_ms: u64,
+    created_at: String,
+    detail: Option<CostDetail>,
+}
+
+impl From<RunCostSummaryJson> for RunCostSummaryRow {
+    fn from(json: RunCostSummaryJson) -> Self {
+        let detail = json.detail.unwrap_or_else(|| CostDetail {
+            run_id: json.id.clone(),
+            state: CostState::of_unlabelled_cost(json.total_cost_usd),
+            ..CostDetail::default()
+        });
+        Self {
+            id: json.id,
+            session_id: json.session_id,
+            model_id: json.model_id,
+            input_tokens: json.input_tokens,
+            output_tokens: json.output_tokens,
+            total_cost_usd: json.total_cost_usd,
+            duration_ms: json.duration_ms,
+            created_at: json.created_at,
+            detail,
+        }
+    }
 }
 
 /// The project's directory basename (the legacy project key), or `&str::default()`

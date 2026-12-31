@@ -6031,6 +6031,13 @@ impl SessionProcessor {
                 total_cost_usd: summary.total_cost_usd,
                 duration_ms,
                 created_at: chrono::Utc::now().to_rfc3339(),
+                // A model without a price counts as $0 here, so $0 is unknown.
+                detail: codemason_types::cost::CostDetail {
+                    state: codemason_types::cost::CostState::of_unlabelled_cost(
+                        summary.total_cost_usd,
+                    ),
+                    ..Default::default()
+                },
             };
             let storage_for_persist = storage.clone();
             tokio::task::spawn_blocking(move || {

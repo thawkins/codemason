@@ -3,6 +3,7 @@
 use codemason_app_core::status_text;
 use codemason_app_core::usage_stats::{StatsArgs, parse_stats_args, usage_stats_report};
 use codemason_storage::storage::RunCostSummaryRow;
+use codemason_types::cost::{CostDetail, CostPart, CostState};
 use support::make_app;
 
 mod support;
@@ -21,6 +22,7 @@ fn seed(storage: &codemason_storage::Storage, session: &str, dir: &str, model: &
             total_cost_usd: cost,
             duration_ms: 65_000,
             created_at: chrono::Utc::now().to_rfc3339(),
+            detail: CostDetail::default(),
         })
         .expect("create_run_cost_summary");
 }
@@ -91,6 +93,52 @@ fn test_report_table_lists_models_and_total() {
         report.contains("| Total | 2 | 2 | 2000 | 400 | 1.7500 | 2m 10s |"),
         "{report}"
     );
+}
+
+#[test]
+fn test_report_total_counts_a_turn_on_two_models_once() {
+    let storage = codemason_storage::Storage::open_in_memory().expect("storage");
+    storage.create_session("s1", "/p").expect("create_session");
+    let row = RunCostSummaryRow {
+        id: "r".to_string(),
+        session_id: "s1".to_string(),
+        model_id: "model-x".to_string(),
+        input_tokens: 200,
+        output_tokens: 20,
+        total_cost_usd: 0.5,
+        duration_ms: 5_000,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        detail: CostDetail::default(),
+    };
+    let part = |model: &str, cost_usd, state| CostPart {
+        model_id: model.to_string(),
+        input_tokens: 100,
+        output_tokens: 10,
+        cache_read_tokens: 50,
+        cost_usd,
+        state,
+        ..CostPart::default()
+    };
+    let parts = [
+        part("model-x", 0.5, CostState::Estimated),
+        part("model-y", 0.0, CostState::Unknown),
+    ];
+    storage
+        .create_run_cost(&row, &parts)
+        .expect("create_run_cost");
+
+    let args = StatsArgs {
+        json: true,
+        ..StatsArgs::default()
+    };
+    let report = usage_stats_report(&storage, &args, std::path::Path::new("/p")).expect("report");
+    let value: serde_json::Value = serde_json::from_str(&report).expect("valid JSON");
+    assert_eq!(value["models"].as_array().map(Vec::len), Some(2));
+    assert_eq!(value["total"]["runs"], 1);
+    assert_eq!(value["total"]["sessions"], 1);
+    assert_eq!(value["total"]["duration_ms"], 5_000);
+    assert_eq!(value["total"]["cache_read_tokens"], 100);
+    assert_eq!(value["total"]["state"], "partial");
 }
 
 #[test]

@@ -25,6 +25,48 @@ pub enum CostState {
     NotBilled,
 }
 
+impl CostState {
+    /// The stored spelling, which is also the serde one.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Actual => "actual",
+            Self::Estimated => "estimated",
+            Self::Partial => "partial",
+            Self::Unknown => "unknown",
+            Self::Free => "free",
+            Self::NotBilled => "not_billed",
+        }
+    }
+
+    /// Parses a stored spelling; `None` when it is not one of ours.
+    #[must_use]
+    pub fn parse(stored: &str) -> Option<Self> {
+        match stored {
+            "actual" => Some(Self::Actual),
+            "estimated" => Some(Self::Estimated),
+            "partial" => Some(Self::Partial),
+            "unknown" => Some(Self::Unknown),
+            "free" => Some(Self::Free),
+            "not_billed" => Some(Self::NotBilled),
+            _ => None,
+        }
+    }
+
+    /// The state of a turn that was recorded without one, from its cost `usd`.
+    ///
+    /// Such a turn counted a model without a price as $0, so zero means that
+    /// the cost is not known.
+    #[must_use]
+    pub fn of_unlabelled_cost(usd: f64) -> Self {
+        if usd > 0.0 {
+            Self::Estimated
+        } else {
+            Self::Unknown
+        }
+    }
+}
+
 /// What a request was made for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,6 +80,31 @@ pub enum CostPurpose {
     GoalCheck,
     /// The security check of a proposed tool call.
     SecurityCheck,
+}
+
+impl CostPurpose {
+    /// The stored spelling, which is also the serde one.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Compaction => "compaction",
+            Self::GoalCheck => "goal_check",
+            Self::SecurityCheck => "security_check",
+        }
+    }
+
+    /// Parses a stored spelling; `None` when it is not one of ours.
+    #[must_use]
+    pub fn parse(stored: &str) -> Option<Self> {
+        match stored {
+            "chat" => Some(Self::Chat),
+            "compaction" => Some(Self::Compaction),
+            "goal_check" => Some(Self::GoalCheck),
+            "security_check" => Some(Self::SecurityCheck),
+            _ => None,
+        }
+    }
 }
 
 /// The list price of a model, in USD per 1,000,000 tokens.
@@ -96,6 +163,79 @@ pub struct RequestCost {
     pub cost_usd: Option<f64>,
     /// How much is known about the cost.
     pub state: CostState,
+}
+
+/// What a turn records about its cost besides the tokens and the amount.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CostDetail {
+    /// The turn: the id of its stored row.
+    pub run_id: String,
+    /// How much is known about the cost.
+    pub state: CostState,
+    /// Number of requests; 0 for a turn stored before they were counted.
+    pub requests: u64,
+    /// The part of the input that was read from the cache.
+    pub cache_read_tokens: u64,
+    /// The part of the input that was written to the cache.
+    pub cache_write_tokens: u64,
+}
+
+/// What the requests with the same provider, model and purpose used and cost.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct CostPart {
+    /// The provider that answered; empty for a turn stored without parts.
+    pub provider_id: String,
+    /// The model that answered.
+    pub model_id: String,
+    /// What the requests were made for.
+    pub purpose: CostPurpose,
+    /// Number of requests; 0 when they were not counted.
+    pub requests: u64,
+    /// Size of the whole prompts.
+    pub input_tokens: u64,
+    /// Output tokens, thinking included.
+    pub output_tokens: u64,
+    /// The part of the input that was read from the cache.
+    pub cache_read_tokens: u64,
+    /// The part of the input that was written to the cache.
+    pub cache_write_tokens: u64,
+    /// The sum of the costs that are known; read it together with `state`.
+    pub cost_usd: f64,
+    /// How much is known about the cost.
+    pub state: CostState,
+}
+
+/// Sums `requests` by provider, model and purpose, in the order in which each
+/// of these first appears.
+#[must_use]
+pub fn group_parts(requests: &[RequestCost]) -> Vec<CostPart> {
+    let mut parts: Vec<CostPart> = Vec::new();
+    for request in requests {
+        let same = |part: &CostPart| {
+            part.provider_id == request.provider_id
+                && part.model_id == request.model_id
+                && part.purpose == request.purpose
+        };
+        let index = parts.iter().position(same).unwrap_or_else(|| {
+            parts.push(CostPart {
+                provider_id: request.provider_id.clone(),
+                model_id: request.model_id.clone(),
+                purpose: request.purpose,
+                state: request.state,
+                ..CostPart::default()
+            });
+            parts.len() - 1
+        });
+        let part = &mut parts[index];
+        part.requests += 1;
+        part.input_tokens += request.input_tokens;
+        part.output_tokens += request.output_tokens;
+        part.cache_read_tokens += request.cache_read_tokens;
+        part.cache_write_tokens += request.cache_write_tokens;
+        part.cost_usd += request.cost_usd.unwrap_or(0.0);
+        part.state = combine_states([part.state, request.state]);
+    }
+    parts
 }
 
 /// Returns the state of a sum of costs that have the given `states`.

@@ -2,13 +2,14 @@
 //!
 //! Shared by the `/stats` slash command and the `cdmn stats` CLI subcommand, so
 //! both parse the same flags and print the same report. The data comes from the
-//! persisted `run_cost_summaries` table through
+//! persisted `run_cost_summaries` and `run_cost_parts` tables through
 //! [`codemason_storage::storage::Storage::usage_stats`].
 
 use std::fmt::Write as _;
 use std::path::Path;
 
 use codemason_storage::storage::{Storage, UsageStatsRow};
+use codemason_types::cost::combine_states;
 
 /// Usage line shared by the help page and the argument errors.
 pub const STATS_USAGE: &str = "/stats [--days N] [--project] [--json] | /stats help";
@@ -84,6 +85,7 @@ pub fn usage_stats_report(
     let directory = args.project.then(|| project_dir.display().to_string());
     let rows = storage.usage_stats(since.as_deref(), directory.as_deref())?;
     let mut total = total_row(&rows);
+    total.runs = storage.usage_run_count(since.as_deref(), directory.as_deref())?;
     total.sessions = storage.usage_session_count(since.as_deref(), directory.as_deref())?;
 
     if args.json {
@@ -128,8 +130,8 @@ pub fn usage_stats_report(
 
 /// Sums `rows` into one row labelled `Total`.
 ///
-/// `sessions` is left at zero: a session that used two models appears in two
-/// rows, so the caller fills in the distinct count.
+/// `runs` and `sessions` are left at zero: a run or a session that used two
+/// models appears in two rows, so the caller fills in the distinct counts.
 fn total_row(rows: &[UsageStatsRow]) -> UsageStatsRow {
     rows.iter().fold(
         UsageStatsRow {
@@ -140,13 +142,15 @@ fn total_row(rows: &[UsageStatsRow]) -> UsageStatsRow {
             output_tokens: 0,
             total_cost_usd: 0.0,
             duration_ms: 0,
+            cache_read_tokens: 0,
+            state: combine_states(rows.iter().map(|row| row.state)),
         },
         |mut acc, row| {
-            acc.runs += row.runs;
             acc.input_tokens += row.input_tokens;
             acc.output_tokens += row.output_tokens;
             acc.total_cost_usd += row.total_cost_usd;
             acc.duration_ms += row.duration_ms;
+            acc.cache_read_tokens += row.cache_read_tokens;
             acc
         },
     )

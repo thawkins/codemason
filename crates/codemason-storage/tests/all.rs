@@ -112,6 +112,8 @@ mod test_reader_concurrency;
 mod test_referenced_attachments;
 #[path = "test_replace_messages.rs"]
 mod test_replace_messages;
+#[path = "test_run_cost_parts.rs"]
+mod test_run_cost_parts;
 #[path = "test_run_cost_summaries.rs"]
 mod test_run_cost_summaries;
 #[path = "test_scheduled_app_jobs.rs"]

@@ -1,6 +1,7 @@
 //! Tests for the cross-session usage aggregation (`Storage::usage_stats`).
 
 use codemason_storage::storage::{RunCostSummaryRow, Storage};
+use codemason_types::cost::CostDetail;
 
 fn row(id: &str, session: &str, model: &str, cost: f64, age_days: i64) -> RunCostSummaryRow {
     RunCostSummaryRow {
@@ -12,6 +13,7 @@ fn row(id: &str, session: &str, model: &str, cost: f64, age_days: i64) -> RunCos
         total_cost_usd: cost,
         duration_ms: 1_000,
         created_at: (chrono::Utc::now() - chrono::Duration::days(age_days)).to_rfc3339(),
+        detail: CostDetail::default(),
     }
 }
 

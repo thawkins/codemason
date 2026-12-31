@@ -1,7 +1,9 @@
 //! How cost states combine and how a cost is written.
 
 use codemason_types::cost::CostState::*;
-use codemason_types::cost::{CostPurpose, CostState, ListPrice, combine_states, format_cost};
+use codemason_types::cost::{
+    CostPurpose, CostState, ListPrice, RequestCost, combine_states, format_cost, group_parts,
+};
 
 #[test]
 fn test_combine_states() {
@@ -67,4 +69,77 @@ fn test_cost_serde_names_and_defaults() {
     let price: ListPrice = serde_json::from_str(r#"{"input":1.0,"output":2.0}"#).expect("price");
     assert_eq!(price.cache_read, None);
     assert_eq!(price.tiers, []);
+}
+
+#[test]
+fn test_stored_names_are_the_serde_names() {
+    for state in [Actual, Estimated, Partial, Unknown, Free, NotBilled] {
+        assert_eq!(
+            serde_json::to_value(state).expect("state"),
+            state.as_str(),
+            "{state:?}"
+        );
+        assert_eq!(CostState::parse(state.as_str()), Some(state));
+    }
+    for purpose in [
+        CostPurpose::Chat,
+        CostPurpose::Compaction,
+        CostPurpose::GoalCheck,
+        CostPurpose::SecurityCheck,
+    ] {
+        assert_eq!(
+            serde_json::to_value(purpose).expect("purpose"),
+            purpose.as_str(),
+            "{purpose:?}"
+        );
+        assert_eq!(CostPurpose::parse(purpose.as_str()), Some(purpose));
+    }
+    assert_eq!(CostState::parse("later"), None);
+    assert_eq!(CostPurpose::parse("later"), None);
+}
+
+#[test]
+fn test_group_parts_by_provider_model_and_purpose() {
+    let request = |provider: &str, model: &str, purpose, cost_usd, state| RequestCost {
+        provider_id: provider.to_string(),
+        model_id: model.to_string(),
+        purpose,
+        input_tokens: 100,
+        output_tokens: 10,
+        cache_read_tokens: 50,
+        cache_write_tokens: 5,
+        cost_usd,
+        state,
+    };
+    let parts = group_parts(&[
+        request("p", "m", CostPurpose::Chat, Some(0.5), Estimated),
+        request("p", "m", CostPurpose::Compaction, Some(0.25), Actual),
+        request("p", "m", CostPurpose::Chat, None, Unknown),
+        request("q", "m", CostPurpose::Chat, None, Unknown),
+        request("p", "n", CostPurpose::Chat, None, NotBilled),
+        request("p", "m", CostPurpose::Chat, Some(0.25), Estimated),
+    ]);
+    let read: Vec<_> = parts
+        .iter()
+        .map(|p| {
+            let key = (p.provider_id.as_str(), p.model_id.as_str(), p.purpose);
+            (key, p.requests, p.cost_usd, p.state)
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (("p", "m", CostPurpose::Chat), 3, 0.75, Partial),
+            (("p", "m", CostPurpose::Compaction), 1, 0.25, Actual),
+            (("q", "m", CostPurpose::Chat), 1, 0.0, Unknown),
+            (("p", "n", CostPurpose::Chat), 1, 0.0, NotBilled),
+        ]
+    );
+    let first = &parts[0];
+    assert_eq!((first.input_tokens, first.output_tokens), (300, 30));
+    assert_eq!(
+        (first.cache_read_tokens, first.cache_write_tokens),
+        (150, 15)
+    );
+    assert_eq!(group_parts(&[]), []);
 }
