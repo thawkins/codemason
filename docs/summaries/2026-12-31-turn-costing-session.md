@@ -12,13 +12,16 @@ may have gone on after the last line of the log.
 - Branch `claude/turn-costing`, from `main` at `ff1f43dc`, in the worktree
   `.claude/worktrees/turn-costing`. It is pushed as a backup after each update of this file.
   **No pull request and no merge without the owner's word.**
-- **State:** Tasks 1 to 4 are done and reviewed. Task 5 (daily refresh) is built and in review.
+- **State:** Tasks 1 to 4 are done and reviewed. Task 5 (daily refresh) is built; the findings of its review are being fixed.
 - **Next step:** finish and review Task 5, then Tasks 6 to 9 in order.
 
 ## Log, newest first
 
 One line for each significant event. Times are +07, 2026-12-31.
 
+- **14:46** Review of Task 5: three things to fix, being done. Four startup tests of the GUI would start
+  the real download (**do not run the `codemason-gui` tests until that is fixed**); switching the
+  refresh on takes up to an hour; quitting can take up to 2 s longer.
 - **14:43** Task 5 is built (`498b1d55`): the daily refresh with its switch. Its review is running.
 - **14:17** The owner said yes to pushing this branch to GitHub as a backup after each update of this
   file: no pull request, no merge.
@@ -57,6 +60,8 @@ They add to the plan, or replace what it says.
 - A turn that fails or is aborted stores its cost, but sends no "run complete" event.
 - Checks and compaction hold the finish for up to 2 s until an output count arrives. A complete
   "deny" of the security check stands even at its time limit.
+- Switching the refresh on starts it at once and forgets earlier failures. Exit never waits for a
+  download, a name lookup or a parse. Prices that cannot be saved are used until the app closes.
 - `--include-cost` of the session export does nothing today. Task 6 makes it work: `cost.json` in the
   archive, which an import ignores.
 
