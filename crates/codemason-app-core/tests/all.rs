@@ -619,6 +619,8 @@ mod test_search_field_caret;
 mod test_security_command;
 #[path = "test_session_events_deep.rs"]
 mod test_session_events_deep;
+#[path = "test_session_map_workflow_team.rs"]
+mod test_session_map_workflow_team;
 #[path = "test_session_menu.rs"]
 mod test_session_menu;
 #[path = "test_session_models_state_deep.rs"]
