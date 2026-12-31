@@ -17,14 +17,21 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::agent::ModelRef;
-use crate::task::AgentManager;
+use anyhow::Context as _;
 
-use super::manager::TeamManager;
-use super::store::TeamStore;
+use crate::agent::{ModelRef, ToolLimit};
+use crate::session::permissions::AgentRules;
+use crate::session::processor::SessionProcessor;
+use crate::task::{AgentManager, TaskResult};
+use crate::tool::team_create::seed_from;
+use crate::tool::{TeamManagerInterface, ToolContext};
+
+use super::blueprint::Blueprint;
+use super::manager::{SpawnGate, TeamManager};
+use super::store::{TeamStore, find_project_teams_dir, is_home_folder};
 
 /// Name of the built-in agent a leader launch runs.
-const TEAM_LEADER_AGENT: &str = "team-leader";
+pub(crate) const TEAM_LEADER_AGENT: &str = "team-leader";
 
 /// The outcome of [`launch_leader_for_team`].
 #[derive(Debug, Clone)]
@@ -140,36 +147,14 @@ where
             working_dir,
             None,
             |leader_session_id| async move {
-                let store = TeamStore::create(team_name, &leader_session_id, working_dir, true)?;
-                let mut manager = TeamManager::new(
-                    store.config.name.clone(),
-                    leader_session_id.clone(),
-                    store.dir.clone(),
-                    Arc::clone(processor),
-                    processor.event_bus.clone(),
-                );
-                manager.active_model = model;
-                let manager = manager.into_arc();
-                // The team was just created exclusively, so no live manager
-                // can be bound for it yet.
-                processor
-                    .team_managers
-                    .bind(Arc::clone(&manager))
-                    .map_err(|_| {
-                        anyhow::anyhow!("team '{team_name}' already has a live runtime bound")
-                    })?;
-                manager.clone().start_watchdog();
-                let seeded = seed(LeaderSeed {
+                let team = NewTeam {
+                    name: team_name,
                     leader_session_id,
-                    team_dir: store.dir.clone(),
-                    manager: Arc::clone(&manager),
-                })
-                .await;
-                if let Err(e) = seeded {
-                    discard_unseeded_team(processor, &manager, &store.dir).await;
-                    return Err(e.context(format!("seeding team '{team_name}' failed")));
-                }
-                Ok(())
+                    working_dir,
+                    model,
+                    workflow: None,
+                };
+                create_led_team(processor, team, seed).await
             },
         )
         .await?;
@@ -180,11 +165,235 @@ where
     })
 }
 
+/// A team to make for a leader that has not started.
+struct NewTeam<'a> {
+    name: &'a str,
+    leader_session_id: String,
+    working_dir: &'a Path,
+    /// The model of teammates that have none of their own.
+    model: Option<ModelRef>,
+    /// The run of the workflow that the team is for, and what limits its size.
+    workflow: Option<(&'a str, Arc<dyn SpawnGate>)>,
+}
+
+/// Create the project-local `team`, bind its manager and run `seed`.
+///
+/// # Errors
+///
+/// The team-creation failure or the seeding error. Nothing is left of the team.
+async fn create_led_team<S, Fut>(
+    processor: &Arc<SessionProcessor>,
+    team: NewTeam<'_>,
+    seed: S,
+) -> anyhow::Result<()>
+where
+    S: FnOnce(LeaderSeed) -> Fut,
+    Fut: Future<Output = anyhow::Result<()>>,
+{
+    let name = team.name;
+    let store = TeamStore::create(name, &team.leader_session_id, team.working_dir, true)?;
+    let mut manager = TeamManager::new(
+        store.config.name.clone(),
+        team.leader_session_id.clone(),
+        store.dir.clone(),
+        Arc::clone(processor),
+        processor.event_bus.clone(),
+    );
+    manager.active_model = team.model;
+    let run_id = team.workflow.map(|(run_id, gate)| {
+        manager.spawn_gate = Some(gate);
+        run_id.to_string()
+    });
+    let manager = manager.into_arc();
+    let made = async {
+        if run_id.is_some() {
+            TeamStore::update(&store.dir, |config| {
+                config.workflow_run = run_id;
+                Ok(())
+            })?;
+        }
+        // The team was just created exclusively, so no live manager can be bound for
+        // it yet, unless it is of a team in another folder.
+        let bound = processor.team_managers.bind(Arc::clone(&manager));
+        bound.map_err(|_| anyhow::anyhow!("team '{name}' already has a live runtime bound"))?;
+        manager.clone().start_watchdog();
+        seed(LeaderSeed {
+            leader_session_id: team.leader_session_id,
+            team_dir: store.dir.clone(),
+            manager: Arc::clone(&manager),
+        })
+        .await
+        .with_context(|| format!("seeding team '{name}' failed"))
+    };
+    let made = made.await;
+    if made.is_err() {
+        discard_unseeded_team(processor, &manager, &store.dir).await;
+    }
+    made
+}
+
+/// What [`run_workflow_team`] runs.
+pub struct WorkflowTeam<'a> {
+    /// The run that the team belongs to.
+    pub run_id: &'a str,
+    /// The name of the new team.
+    pub name: &'a str,
+    /// Its teammates and tasks, which the person who started the run was shown.
+    pub blueprint: &'a Blueprint,
+    /// The work, given to the leader and to every teammate.
+    pub context: &'a str,
+    /// The model of the leader, and of teammates that have none of their own.
+    pub model: Option<&'a str>,
+    /// The time limit of the leader, with the start of the team.
+    pub timeout_secs: u64,
+    /// Asked before each start of a teammate.
+    pub gate: Arc<dyn SpawnGate>,
+}
+
+impl std::fmt::Debug for WorkflowTeam<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkflowTeam")
+            .field("run_id", &self.run_id)
+            .field("name", &self.name)
+            .field("blueprint", &self.blueprint.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Create `team` below `parent_session_id`, start the teammates of its blueprint
+/// and run its leader to the end.
+///
+/// The team is still there afterwards, with its tasks: the caller removes it. That
+/// also holds when this future is dropped.
+///
+/// # Arguments
+///
+/// * `agent_manager` - runs the leader.
+/// * `parent_session_id` - the session of the run.
+/// * `working_dir` - the folder of the run.
+/// * `team` - what to run.
+/// * `on_start` - receives the leader's session before the team is made.
+///
+/// # Errors
+///
+/// When the leader fails or runs out of time, or when the team does not get all of
+/// its blueprint. No leader has run and no team is left in the last case.
+pub async fn run_workflow_team(
+    agent_manager: &AgentManager,
+    parent_session_id: &str,
+    working_dir: &Path,
+    team: &WorkflowTeam<'_>,
+    on_start: impl FnOnce(&str) + Send,
+) -> anyhow::Result<TaskResult> {
+    // A home folder is never a project: a `.codemason/` made in it would not be
+    // found. Refused before the leader session is made, so nothing is started.
+    if find_project_teams_dir(working_dir).is_none() && is_home_folder(working_dir) {
+        anyhow::bail!(
+            "a Team step needs a project folder: run the workflow in a project, not in your home folder"
+        );
+    }
+    let processor = agent_manager.processor();
+    let task = workflow_leader_task(team.name, team.context);
+    // `team_cleanup` would delete the task list that decides how the step ends.
+    let tools: Vec<&str> = (ToolLimit::TeamLeader.tools().into_iter().flatten())
+        .filter(|tool| !matches!(*tool, "team_create" | "team_cleanup"))
+        .collect();
+    let setup = |leader_session_id: String| async move {
+        let ctx = leader_context(agent_manager, &leader_session_id, working_dir, team.model);
+        let ctx = ctx.await?;
+        if find_project_teams_dir(working_dir).is_none() {
+            // The blueprint can be one of the user, for any folder.
+            std::fs::create_dir_all(working_dir.join(".codemason"))?;
+        }
+        let new = NewTeam {
+            name: team.name,
+            leader_session_id,
+            working_dir,
+            model: ctx.active_model.clone(),
+            workflow: Some((team.run_id, Arc::clone(&team.gate))),
+        };
+        create_led_team(processor, new, |leader| async move {
+            let ctx = ToolContext {
+                team_manager: Some(Arc::clone(&leader.manager) as Arc<dyn TeamManagerInterface>),
+                ..ctx
+            };
+            seed_from(team.blueprint, &leader, team.context, &ctx).await
+        })
+        .await
+    };
+    agent_manager
+        .spawn_sync_with_setup(
+            parent_session_id,
+            TEAM_LEADER_AGENT,
+            &task,
+            team.model,
+            working_dir,
+            Some(team.timeout_secs),
+            Some(&tools),
+            on_start,
+            setup,
+        )
+        .await
+}
+
+/// The context in which a workflow applies the blueprint of a team, as the session
+/// of its leader and with the rules that the leader's turns will have.
+///
+/// The leader's tool limit is not noted here, its first turn does that: the person's
+/// workflow applies the blueprint, not the leader, so a rule that allows a shell
+/// command counts as it does for a command step.
+async fn leader_context(
+    agent_manager: &AgentManager,
+    session_id: &str,
+    working_dir: &Path,
+    model: Option<&str>,
+) -> anyhow::Result<ToolContext> {
+    let processor = agent_manager.processor();
+    let rules = processor.job_rules(session_id).await?;
+    let config = processor.config_under(rules.as_ref());
+    let agent = crate::agent::resolve_agent_with_customs(TEAM_LEADER_AGENT, &config, working_dir)?;
+    let tool_registry = processor.tool_registry_under(working_dir, rules.as_ref());
+    let own = AgentRules::for_agent(&config, &agent, working_dir);
+    let sets = tool_registry.adopted_sets();
+    sets.set_agent_rules(session_id, own.map(Arc::new));
+    let model = agent_manager.resolve_subagent_model(
+        TEAM_LEADER_AGENT,
+        model,
+        working_dir,
+        &config,
+        "team leader",
+    );
+    Ok(ToolContext {
+        session_id: session_id.to_string(),
+        working_dir: working_dir.to_path_buf(),
+        event_bus: processor.event_bus.clone(),
+        storage: Some(processor.session_manager.storage().clone()),
+        agent_manager: processor.agent_manager.get().cloned(),
+        active_model: model.as_deref().and_then(ModelRef::split_slash_or_colon),
+        provider_registry: Some(processor.provider_registry.clone()),
+        team_context: None,
+        team_manager: None,
+        code_index: processor.code_index_for(working_dir),
+        bg_service: processor.bg_service.get().cloned(),
+        spec_manager: processor.spec_manager.get().cloned(),
+        active_spec_id: None,
+        allowed_roots: (config.dirs.allowed_roots.iter().map(PathBuf::from)).collect(),
+        config: Some(config),
+        cached_team_dir: Arc::default(),
+        agent_role: crate::agent::AgentRole::TeamLeader,
+        user_input_pending: None,
+        permission_checker: Some(processor.checker_under(rules.as_ref())),
+        read_timestamps: processor.read_timestamps.clone(),
+        canonical_cache: Arc::new(codemason_tools_core::CanonicalPathCache::new()),
+        tool_registry,
+    })
+}
+
 /// Tear down a team whose seeding failed: stop its teammates, unbind its
 /// manager and remove its directory. Failures are logged; the seeding error
 /// is what the caller reports.
 async fn discard_unseeded_team(
-    processor: &crate::session::processor::SessionProcessor,
+    processor: &SessionProcessor,
     manager: &Arc<TeamManager>,
     team_dir: &Path,
 ) {
@@ -245,6 +454,26 @@ pub fn leader_task_for_existing_team(team_name: &str, context: &str) -> String {
          4. When you have what your summary needs, call `team_cleanup`.\n\n\
          Your final message is a concise summary: the results, the files written, and \
          any unresolved items.\n\nContext: {context}"
+    )
+}
+
+/// The leader task for a team that a step of a workflow has made.
+///
+/// The workflow reads the task list when the leader ends and then removes the team,
+/// so nothing here is about cleaning up.
+#[must_use]
+pub fn workflow_leader_task(team_name: &str, context: &str) -> String {
+    format!(
+        "You lead team '{team_name}' for one step of a workflow. It already exists and its \
+         teammates have started, so do NOT create a team.\n\n\
+         1. Call `team_wait` to block until every teammate is idle.\n\
+         2. Read `team_status`, `team_task_list` and the teammates' outputs.\n\
+         3. If a teammate is stuck or a task is not completed, re-assign the work or message \
+         the teammate, then wait again.\n\
+         4. Stop when every task is completed and every teammate is idle. The step fails if a \
+         task is left open or cancelled, or if a teammate failed or still works.\n\n\
+         Your final message is what the next step of the workflow reads: a concise summary of \
+         the results, the files written, and any unresolved items.\n\nContext: {context}"
     )
 }
 

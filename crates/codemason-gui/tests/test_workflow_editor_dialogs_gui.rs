@@ -704,6 +704,7 @@ fn nothing_in_the_start_question_is_hidden() {
             severity: Severity::Warning,
             message: sly("careful"),
         }],
+        blueprints: Default::default(),
     };
     let inputs = [("goal", sly("calm")), ("plain", "calm".to_string())];
     let inputs = inputs.map(|(name, value)| (name.to_string(), value));
@@ -1421,4 +1422,34 @@ fn the_keyboard_returns_after_the_answer() {
     rig.press_with(CTRL, Key::S);
     rig.settle();
     assert!(!rig.is_unsaved(), "its keys work");
+}
+
+/// The start lists each teammate of a team step's blueprint, with its agent.
+#[test]
+fn start_lists_each_teammate_with_its_agent() {
+    let workflow = json!({
+        "version": 2,
+        "name": "flow",
+        "steps": {
+            "crew": { "type": "team", "blueprint": "pair", "context": "Look at the parser." },
+        },
+    });
+    let mut rig = open_with(&workflow);
+    // The blueprint is in the project, beside `.codemason/workflows`.
+    // `<project>/.codemason/workflows/flow.json`: three folders up is the project.
+    let project = rig
+        .path("flow")
+        .ancestors()
+        .nth(3)
+        .expect("project")
+        .to_path_buf();
+    let dir = project.join(".codemason/blueprints/teams/pair");
+    std::fs::create_dir_all(&dir).expect("blueprint folder");
+    let spawns = json!([
+        { "tool": "team_spawn", "args": { "teammate_name": "al", "agent_type": "general", "prompt": "Look." } },
+    ]);
+    std::fs::write(dir.join("task-seed.json"), "[]").expect("tasks");
+    std::fs::write(dir.join("spawn-prompts.json"), spawns.to_string()).expect("spawns");
+    rig.ask_to_start();
+    assert!(rig.is_shown("teammate al, agent general"));
 }

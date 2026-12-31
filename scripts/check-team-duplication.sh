@@ -38,7 +38,8 @@ SHIM_CRATE="crates/codemason-team"
 # they belong in this list rather than tripping the "unexpected file" check.
 # `leader` (launching a team-leader sub-agent for a team) and `registry` (the
 # per-team `TeamManagers` map) are the team-leader runtime added in 1.0.187.
-RUNTIME_MODULES=(classify config hook_ledger leader mailbox manager registry status_history store swarm task)
+# `blueprint` finds and reads team blueprints, for the team tools and for workflows.
+RUNTIME_MODULES=(blueprint classify config hook_ledger leader mailbox manager registry status_history store swarm task)
 
 fail() {
     echo "ERROR: $*"

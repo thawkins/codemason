@@ -1725,9 +1725,11 @@ async fn load_to_ask(
     if loaded.workflow.limits.cost_usd.is_none() {
         return Ok((loaded, Vec::new()));
     }
-    let workflow = Arc::clone(&loaded.workflow);
-    let unpriced = blocking(service, move |service| service.unpriced_models(&workflow));
-    Ok((loaded, unpriced.await?))
+    let with_models = blocking(service, move |service| {
+        let unpriced = service.unpriced_in(&loaded);
+        (loaded, unpriced)
+    });
+    Ok(with_models.await?)
 }
 
 /// Start a run of `text`, which the person agreed to.

@@ -15,6 +15,7 @@
 //!
 //! | Module | Contents |
 //! |--------|----------|
+//! | [`blueprint`] | Where team blueprints are and what they hold |
 //! | [`classify`] | Agent-type inference and fallback helpers for swarm decomposition |
 //! | [`config`] | `TeamConfig`, `TeamMember`, `TeamStatus`, `MemberStatus` |
 //! | [`leader`] | `launch_leader_for_team` - entry points create teams through a `team-leader` |
@@ -29,6 +30,7 @@
 
 use chrono::{DateTime, Utc};
 
+pub mod blueprint;
 pub mod classify;
 pub mod config;
 pub mod hook_ledger;

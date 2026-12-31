@@ -462,6 +462,7 @@ fn write_team_folder(dir: &std::path::Path) {
         status: codemason_agent::team::TeamStatus::Active,
         members: Vec::new(),
         settings: codemason_agent::team::TeamSettings::default(),
+        workflow_run: None,
     };
     std::fs::write(
         dir.join("config.json"),

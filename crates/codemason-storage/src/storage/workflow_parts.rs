@@ -1,4 +1,5 @@
-//! The parts of a workflow step: one row for each item of a For each step.
+//! The parts of a workflow step: one row for each item of a For each step, and for
+//! the leader and each teammate and task of a Team step.
 //!
 //! The parts belong to one attempt of the step. They are written by the runner
 //! that owns the run, which every write checks, as for the steps themselves in
@@ -94,6 +95,36 @@ impl FromSql for WorkflowPartStatus {
             other => Err(unknown_status("part", other)),
         }
     }
+}
+
+/// What a part is set to by [`Storage::set_workflow_parts`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartState {
+    /// Place of the part in the step, from 1.
+    pub number: u32,
+    /// What the part is, as JSON.
+    pub item: String,
+    /// Where the part stands.
+    pub status: WorkflowPartStatus,
+    /// The exit it finished with.
+    pub exit: Option<String>,
+    /// All that it wrote.
+    pub output: Option<String>,
+    /// Why it stands there, if a reason is known.
+    pub reason: Option<String>,
+    /// The session it runs in.
+    pub session_id: Option<String>,
+}
+
+/// Whether one more agent may start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentStart {
+    /// It may, and is counted.
+    Taken,
+    /// The run has started as many as it may.
+    LimitReached,
+    /// The caller does not own the run.
+    NotOwner,
 }
 
 /// Columns of [`part_from_row`] beside `output`.
@@ -305,6 +336,94 @@ impl Storage {
             ],
         )?;
         Ok(changed > 0)
+    }
+
+    /// Sets parts of a step to what they are now, for a step whose parts the runner
+    /// only watches. A new number adds a part; one that is left out stays.
+    ///
+    /// A part keeps the time it first ran. It has an end while it is finished,
+    /// interrupted or cancelled.
+    ///
+    /// Returns `false`, changing nothing, when `owner` does not own the run.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the transaction fails.
+    pub fn set_workflow_parts(
+        &self,
+        run_id: &str,
+        owner: &str,
+        step: &str,
+        attempt: u32,
+        parts: &[PartState],
+        now_ms: i64,
+    ) -> Result<bool> {
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !is_owner(&tx, run_id, owner)? {
+            return Ok(false);
+        }
+        {
+            let mut set = tx.prepare_cached(
+                "INSERT INTO workflow_step_parts (run_id, step, attempt, number, item, status, \
+                  exit, output, reason, session_id, started_ms, ended_ms) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+                 ON CONFLICT (run_id, step, attempt, number) DO UPDATE SET \
+                  item = excluded.item, status = excluded.status, exit = excluded.exit, \
+                  output = excluded.output, reason = excluded.reason, \
+                  session_id = excluded.session_id, \
+                  started_ms = COALESCE(started_ms, excluded.started_ms), \
+                  ended_ms = CASE WHEN excluded.ended_ms IS NULL THEN NULL \
+                             ELSE COALESCE(ended_ms, excluded.ended_ms) END",
+            )?;
+            for part in parts {
+                let (has_started, has_ended) = match part.status {
+                    WorkflowPartStatus::Pending => (false, false),
+                    WorkflowPartStatus::Running => (true, false),
+                    WorkflowPartStatus::Finished | WorkflowPartStatus::Interrupted => (true, true),
+                    WorkflowPartStatus::Cancelled => (false, true),
+                };
+                set.execute(params![
+                    run_id,
+                    step,
+                    attempt,
+                    part.number,
+                    part.item,
+                    part.status.as_str(),
+                    part.exit,
+                    part.output,
+                    part.reason,
+                    part.session_id,
+                    has_started.then_some(now_ms),
+                    has_ended.then_some(now_ms),
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Counts one more agent start of a run, if it has not reached `limit`.
+    ///
+    /// Several callers can ask at once; the last start is given to one of them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update or the query fails.
+    pub fn take_agent_start(&self, run_id: &str, owner: &str, limit: u32) -> Result<AgentStart> {
+        let conn = lock_conn!(self)?;
+        let taken = conn.execute(
+            "UPDATE workflow_runs SET agent_starts = agent_starts + 1 \
+             WHERE id = ?1 AND owner = ?2 AND agent_starts < ?3",
+            params![run_id, owner, limit],
+        )? > 0;
+        Ok(if taken {
+            AgentStart::Taken
+        } else if is_owner(&conn, run_id, owner)? {
+            AgentStart::LimitReached
+        } else {
+            AgentStart::NotOwner
+        })
     }
 
     /// Every part of a run by step, attempt and number, without the outputs.

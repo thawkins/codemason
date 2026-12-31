@@ -996,6 +996,41 @@ impl AgentManager {
         allowed_tools: Option<&[&str]>,
         on_start: impl FnOnce(&str) + Send,
     ) -> anyhow::Result<TaskResult> {
+        self.spawn_sync_with_setup(
+            parent_session_id,
+            agent_name,
+            task_prompt,
+            model_override,
+            working_dir,
+            time_bound_secs,
+            allowed_tools,
+            on_start,
+            |_| std::future::ready(Ok(())),
+        )
+        .await
+    }
+
+    /// [`Self::spawn_sync_with_allowed_tools`] with something to do before the
+    /// sub-agent runs.
+    ///
+    /// `setup` receives the child session id and is awaited inside the time bound.
+    /// Its error ends the task as failed, and the sub-agent does not run.
+    pub(crate) async fn spawn_sync_with_setup<F, Fut>(
+        &self,
+        parent_session_id: &str,
+        agent_name: &str,
+        task_prompt: &str,
+        model_override: Option<&str>,
+        working_dir: &std::path::Path,
+        time_bound_secs: Option<u64>,
+        allowed_tools: Option<&[&str]>,
+        on_start: impl FnOnce(&str) + Send,
+        setup: F,
+    ) -> anyhow::Result<TaskResult>
+    where
+        F: FnOnce(String) -> Fut + Send,
+        Fut: std::future::Future<Output = anyhow::Result<()>> + Send,
+    {
         // D4 fix: Generate human-readable task ID based on agent name
         // e.g., "explore-a1b2c3d4" instead of full UUID
         let task_id = make_task_id(agent_name);
@@ -1070,16 +1105,20 @@ impl AgentManager {
         // Resolve agent and run it, bounded when the caller asked for a bound
         // (FR-017, FR-034). The foreground path has no configured total-run
         // bound, so an absent per-call bound leaves it unbounded as before.
-        let run = self.run_subagent(
-            config,
-            &child_sid,
-            agent_name,
-            task_prompt,
-            model_override,
-            cancel_flag.clone(),
-            working_dir,
-            allowed_tools,
-        );
+        let run = async {
+            setup(child_sid.clone()).await?;
+            self.run_subagent(
+                config,
+                &child_sid,
+                agent_name,
+                task_prompt,
+                model_override,
+                cancel_flag.clone(),
+                working_dir,
+                allowed_tools,
+            )
+            .await
+        };
         let (result, hit_bound) = match time_bound_secs {
             Some(secs) => {
                 match tokio::time::timeout(std::time::Duration::from_secs(secs), run).await {

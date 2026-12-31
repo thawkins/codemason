@@ -401,6 +401,13 @@ impl Tool for TeamWaitTool {
                     );
                     waiting_for.remove(&agent_id);
                 }
+                // Nobody is left to wait for: the team was removed from outside.
+                Ok(Ok(Event::TeamCleanedUp {
+                    session_id,
+                    team_name: ev_team,
+                })) if session_id == lead_session_id && ev_team == resolved_team_name => {
+                    anyhow::bail!("Team '{resolved_team_name}' was removed during the wait");
+                }
                 Ok(Ok(_)) => continue,
                 Ok(Err(_)) => break, // channel closed
                 Err(_) => break,     // timeout

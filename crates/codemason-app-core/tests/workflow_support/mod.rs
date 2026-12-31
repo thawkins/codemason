@@ -115,6 +115,7 @@ impl Fixture {
             name: "flow".to_string(),
             source: approvals(&["accept"]).to_string(),
             inputs_json: "{}".to_string(),
+            blueprints_json: None,
             working_dir: self.temp.path().display().to_string(),
             run_session_id: session.id,
             starter_session_id: Some(SESSION.to_string()),

@@ -935,6 +935,11 @@ pub struct TeamManager {
     /// is already a workspace dependency (used by the orchestrator in
     /// `codemason-agent`).
     handles: Arc<dashmap::DashMap<String, TeammateHandle>>,
+    /// Handles of teammates that a graceful shutdown has taken out of `handles`.
+    ///
+    /// Their agent loops may still be in a turn, so [`Self::stop_runtime`] must
+    /// reach them: otherwise ending the team leaves them working.
+    departing: Arc<dashmap::DashMap<String, TeammateHandle>>,
     /// Underlying session processor (shared with the lead).
     ///
     /// R-6: Stored as `Weak` to break the `TeamManager` <-> `SessionProcessor`
@@ -955,6 +960,8 @@ pub struct TeamManager {
     /// The lead's active model - teammates inherit this when spawned via
     /// the reconcile loop (where no `ToolContext` model is available).
     pub active_model: Option<crate::agent::ModelRef>,
+    /// Asked before each start of a teammate; without one every start may go on.
+    pub spawn_gate: Option<Arc<dyn SpawnGate>>,
     /// M6-T1: watchdog timeout. If a `Working` / `Spawning` member records no
     /// progress within this duration, it is marked `Failed` and
     /// `Event::TeammateFailed` is published.
@@ -1046,6 +1053,13 @@ impl Drop for TeamManager {
     }
 }
 
+/// Decides whether a team may start one more teammate.
+pub trait SpawnGate: Send + Sync {
+    /// Asked right before a teammate is recorded and started, also when one that
+    /// ended is started again. An error refuses the start.
+    fn admit(&self) -> futures::future::BoxFuture<'_, Result<()>>;
+}
+
 impl TeamManager {
     /// Stop every background task this manager runs: the watchdog, each
     /// teammate's mailbox poll loop and agent loop. Idempotent.
@@ -1063,7 +1077,7 @@ impl TeamManager {
         self.stopped.store(true, Ordering::SeqCst);
         std::sync::atomic::fence(Ordering::SeqCst);
         self.watchdog_cancel.store(true, Ordering::Relaxed);
-        for entry in self.handles.iter() {
+        for entry in self.handles.iter().chain(self.departing.iter()) {
             entry.cancel.store(true, Ordering::Relaxed);
             entry.poll_cancel.store(true, Ordering::Relaxed);
             if let Some(h) = entry.poll_handle.as_ref() {
@@ -1302,11 +1316,13 @@ impl TeamManager {
             stored_lead,
             team_dir,
             handles: Arc::new(dashmap::DashMap::new()),
+            departing: Arc::new(dashmap::DashMap::new()),
             processor: Arc::downgrade(&processor),
             event_bus,
             poll_interval: Duration::from_secs(5),
             spawn_lock: Arc::new(Mutex::new(())),
             active_model: None,
+            spawn_gate: None,
             watchdog_timeout,
             watchdog_cancel: Arc::new(AtomicBool::new(false)),
             watchdog_handle: parking_lot::Mutex::new(None),
@@ -2568,7 +2584,10 @@ impl TeamManager {
             |rules| rules.config,
         );
         let resolved_agent_type =
-            self.resolve_spawn_agent_type(teammate_name, agent_type, working_dir);
+            self.resolve_spawn_agent_type(teammate_name, agent_type, working_dir, &config);
+        if let Some(gate) = &self.spawn_gate {
+            gate.admit().await?;
+        }
 
         let agent_id = self
             .reserve_member(
@@ -2737,9 +2756,9 @@ impl TeamManager {
         teammate_name: &str,
         agent_type: &str,
         working_dir: &Path,
+        config: &Config,
     ) -> String {
-        let config = Config::default();
-        if crate::agent::resolve_agent_with_customs(agent_type, &config, working_dir).is_ok() {
+        if crate::agent::resolve_agent_with_customs(agent_type, config, working_dir).is_ok() {
             agent_type.to_string()
         } else {
             tracing::warn!(
@@ -3305,13 +3324,15 @@ impl TeamManager {
         // handles map. The teammate's agent loop will observe the
         // ShutdownRequest mailbox message and exit on its own.
         if graceful {
-            if let Some((_key, handle)) = self.handles.remove(agent_id) {
+            if let Some((key, handle)) = self.handles.remove(agent_id) {
                 // Abort the poll loop immediately, and wake the agent loop so
                 // an idle teammate runs a turn on the request and acks it.
-                if let Some(h) = handle.poll_handle {
+                if let Some(h) = handle.poll_handle.as_ref() {
                     h.abort();
                 }
                 handle.wake.notify_one();
+                // Kept for `stop_runtime`: a teammate mid-turn is not done yet.
+                self.departing.insert(key, handle);
             }
         }
 

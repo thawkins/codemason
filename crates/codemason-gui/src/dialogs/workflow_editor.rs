@@ -423,6 +423,7 @@ impl Dialog<'_> {
         for id in workflow.step_order() {
             if let Some(step) = workflow.steps.get(id) {
                 self.step(ui, workflow, id, step);
+                self.teammates(ui, loaded, step);
             }
         }
         if !loaded.warnings.is_empty() {
@@ -490,6 +491,20 @@ impl Dialog<'_> {
             let text = text.clone();
             self.text(ui, "With its hidden characters written out:");
             self.literal(ui, &text);
+        }
+    }
+
+    /// The teammates of a Team step's blueprint, each with its agent: what starts.
+    fn teammates(&self, ui: &mut egui::Ui, loaded: &LoadedWorkflow, step: &Step) {
+        let Step::Team { blueprint, .. } = step else {
+            return;
+        };
+        let Some(found) = loaded.blueprints.get(blueprint) else {
+            return;
+        };
+        for mate in found.teammates() {
+            let text = format!("teammate {}, agent {}", mate.name, mate.agent);
+            self.remark(ui, Icon::Agent, &text);
         }
     }
 
@@ -674,6 +689,13 @@ pub(crate) fn what_it_does<'a>(
                 "for each item of {items}: {by}, up to {max_items} times, {at_once} at once"
             );
             (Icon::Loop, what, run.as_deref())
+        }
+        Step::Team {
+            blueprint, model, ..
+        } => {
+            let model = model.as_ref().map(|it| format!(" on {it}"));
+            let what = format!("team of blueprint {blueprint}{}", model.unwrap_or_default());
+            (Icon::Template, what, None)
         }
         Step::Approval { message } => {
             let what = "asks you to approve".to_string();

@@ -770,6 +770,7 @@ fn waiting_job(fixture: &Fixture, id: &str) {
         name: "flow".to_string(),
         source: "{}".to_string(),
         inputs_json: "{}".to_string(),
+        blueprints_json: None,
         working_dir: folder,
         run_session_id: format!("session-{id}"),
         starter_session_id: None,

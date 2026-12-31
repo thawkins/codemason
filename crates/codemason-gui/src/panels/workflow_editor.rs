@@ -101,6 +101,9 @@ pub const ADD_FOREACH: &str = "Add for each";
 /// The button that adds an approval step.
 pub const ADD_APPROVAL: &str = "Add approval";
 
+/// The button that adds a team step.
+pub const ADD_TEAM: &str = "Add team";
+
 /// Accessible name of the list of steps.
 pub const STEPS_LABEL: &str = "Steps to edit";
 
@@ -937,6 +940,7 @@ fn add_buttons(ui: &mut egui::Ui, palette: &Palette, commands: &mut Vec<Command>
         (Icon::Command, ADD_COMMAND, StepKind::Command),
         (Icon::Search, ADD_CHECK, StepKind::Check),
         (Icon::Loop, ADD_FOREACH, StepKind::Foreach),
+        (Icon::Template, ADD_TEAM, StepKind::Team),
         (Icon::Tasks, ADD_APPROVAL, StepKind::Approval),
     ] {
         let kind_of = ButtonKind::Outlined;

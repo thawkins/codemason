@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::model::{Exit, Step, Workflow};
+use crate::model::{Exit, MAX_TEAM_AGENTS, Step, Workflow};
 use crate::state::{Outcome, OutputView, RunState, StateError};
 use crate::template::{Reference, TemplateError, references, render, skipped_output};
 
@@ -177,6 +177,7 @@ impl DryRun {
                 | Step::Agent { .. }
                 | Step::Command { .. }
                 | Step::Foreach { .. }
+                | Step::Team { .. }
                 | Step::Approval { .. },
             )
             | None => None,
@@ -184,7 +185,8 @@ impl DryRun {
     }
 
     /// How many agents a real run would have started, at most: a For each step
-    /// counts as many as its list may have items, up to the limit of the run.
+    /// counts as many as its list may have items, a Team as many as a team can have,
+    /// up to the limit of the run.
     pub fn agent_starts(&self) -> u32 {
         self.agent_starts
     }
@@ -224,6 +226,7 @@ impl DryRun {
     ) -> Result<Option<String>, TemplateError> {
         let template = match self.workflow.steps.get(step) {
             Some(Step::Agent { prompt, .. }) => prompt,
+            Some(Step::Team { context, .. }) => context,
             Some(Step::Approval { message }) => message,
             Some(
                 Step::Command { run, .. }
@@ -322,6 +325,7 @@ impl DryRun {
                 Some(Step::Check { run, .. }) => u32::from(run.is_none()),
                 Some(Step::Foreach { run, max_items, .. }) if run.is_none() => *max_items,
                 Some(Step::Foreach { .. }) => 0,
+                Some(Step::Team { .. }) => MAX_TEAM_AGENTS,
                 Some(Step::Command { .. }) => 0,
                 None => continue,
             };

@@ -401,6 +401,7 @@ fn rename_step_references(workflow: &mut Workflow, from: &str, to: &str) {
         Step::Agent { .. }
         | Step::Command { .. }
         | Step::Foreach { .. }
+        | Step::Team { .. }
         | Step::Approval { .. } => None,
     });
     for id in ends.chain(repeats).filter(|id| *id == from) {
@@ -424,7 +425,7 @@ fn rename_role_references(workflow: &mut Workflow, from: &str, to: &str) {
     let roles = workflow.steps.values_mut().filter_map(|step| match step {
         Step::Agent { role, .. } => Some(role),
         Step::Check { role, .. } | Step::Foreach { role, .. } => role.as_mut(),
-        Step::Command { .. } | Step::Approval { .. } => None,
+        Step::Command { .. } | Step::Team { .. } | Step::Approval { .. } => None,
     });
     for role in roles.filter(|role| *role == from) {
         *role = to.into();
@@ -437,6 +438,7 @@ fn rename_in_templates(workflow: &mut Workflow, from: &Reference, to: &Reference
         Step::Agent { prompt, .. } => [Some(prompt), None],
         Step::Check { prompt, .. } => [prompt.as_mut(), None],
         Step::Foreach { items, prompt, .. } => [Some(items), prompt.as_mut()],
+        Step::Team { context, .. } => [Some(context), None],
         Step::Approval { message } => [Some(message), None],
         Step::Command { .. } => [None, None],
     });

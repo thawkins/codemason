@@ -718,6 +718,8 @@ mod test_team_manager_spawn;
 
 #[path = "test_resume_detached_race.rs"]
 mod test_resume_detached_race;
+#[path = "test_team_blueprint.rs"]
+mod test_team_blueprint;
 #[path = "test_team_caller_roles.rs"]
 mod test_team_caller_roles;
 #[path = "test_team_manager_binding.rs"]
@@ -1070,10 +1072,20 @@ mod test_workflow_foreach;
 mod test_workflow_render;
 #[path = "test_workflow_render_foreach.rs"]
 mod test_workflow_render_foreach;
+#[path = "test_workflow_render_team.rs"]
+mod test_workflow_render_team;
 #[path = "test_workflow_runner.rs"]
 mod test_workflow_runner;
 #[path = "test_workflow_steps.rs"]
 mod test_workflow_steps;
+#[path = "test_workflow_team.rs"]
+mod test_workflow_team;
+#[path = "test_workflow_team_load.rs"]
+mod test_workflow_team_load;
+#[path = "test_workflow_team_setup.rs"]
+mod test_workflow_team_setup;
+#[path = "test_workflow_team_stop.rs"]
+mod test_workflow_team_stop;
 
 #[path = "test_job_rules.rs"]
 mod test_job_rules;

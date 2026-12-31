@@ -544,6 +544,8 @@ mod test_workflow_settings_gui;
 mod test_workflow_story_gui;
 #[path = "test_workflow_tabs_gui.rs"]
 mod test_workflow_tabs_gui;
+#[path = "test_workflow_team_gui.rs"]
+mod test_workflow_team_gui;
 #[path = "test_workflow_widget_gui.rs"]
 mod test_workflow_widget_gui;
 #[path = "test_workflow_windows_gui.rs"]

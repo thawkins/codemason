@@ -27,8 +27,8 @@ pub use dry_run::{Choice, DryEnd, DryRun, DryStep};
 pub use edit::{Edit, EditError, Edited, apply, free_id, new_text};
 pub use layout::{CARD, COLUMN, ROW, layout};
 pub use model::{
-    Exit, Input, Limits, Link, MAX_VERSION, ParseError, Repeat, Role, Step, Workflow, is_valid_id,
-    needed_version,
+    Exit, Input, Limits, Link, MAX_TEAM_AGENTS, MAX_VERSION, ParseError, Repeat, Role, Step,
+    Workflow, is_valid_id, needed_version,
 };
 pub use proposal::{Change, Effect, Item, Mark, Misfit, Preview, Proposal, preview};
 pub use splice::{Rename, SpliceError, splice};

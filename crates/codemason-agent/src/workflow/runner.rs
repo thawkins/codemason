@@ -14,6 +14,10 @@
 //! A For each step runs nothing itself: its items are started, stored and stopped
 //! as steps are, and each takes one of the places that `parallel` of the run gives.
 //!
+//! A Team step is one place too, whatever its team does. The runner only watches
+//! the team: it stores what the team is doing as the parts of the step, judges the
+//! team when its leader ends and then removes it.
+//!
 //! Steps run in a [`JoinSet`], so waiting for an agent, a permission or a turn
 //! among the agents of this process never holds up the loop.
 //!
@@ -23,19 +27,21 @@
 //! Dependencies: [`super::steps`] (running a step), [`super::progress`]
 //! (rules and templates), `codemason-storage` (run records).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use codemason_storage::{
-    SessionKind, Storage, WorkflowPart, WorkflowPartRow, WorkflowRunRow, WorkflowRunStatus,
-    WorkflowStepStatus,
+    AgentStart, PartState, SessionKind, Storage, WorkflowPart, WorkflowPartRow, WorkflowRunRow,
+    WorkflowRunStatus, WorkflowStepStatus,
 };
 use codemason_workflow::items::parse_items;
 use codemason_workflow::{Exit, Outcome, Role, Step};
+use futures::future::BoxFuture;
 use serde_json::Value;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
+use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::MissedTickBehavior;
 
@@ -43,11 +49,16 @@ use super::items::{self, ItemStep};
 use super::live::LiveRun;
 use super::progress::Progress;
 use super::steps::{
-    CommandEnd, CommandItem, NO_AGENTS, StepEnv, StepResult, run_agent, run_command, run_role_check,
+    AGENT_TIMEOUT_SECS, AgentFailure, CommandEnd, CommandItem, NO_AGENTS, StepEnv, StepResult,
+    run_agent, run_command, run_role_check, run_team,
 };
+use super::team_step::{self, TeamParts};
 use crate::event::Event;
 use crate::session::processor::SessionProcessor;
-use crate::task::AgentManager;
+use crate::task::{AgentManager, TaskResult};
+use crate::team::blueprint::Blueprint;
+use crate::team::leader::WorkflowTeam;
+use crate::team::manager::SpawnGate;
 
 /// How long steps that were told to stop may take before they are aborted.
 const STOP_WAIT: Duration = Duration::from_secs(10);
@@ -254,6 +265,77 @@ fn publish(
     });
 }
 
+/// What a run may still use of its limits, for its runner and its teams.
+struct Budget {
+    run: Arc<OwnedRun>,
+    most_starts: u32,
+    most_usd: Option<f64>,
+    /// The agents started so far. Held from the question whether one more may start
+    /// until it is recorded.
+    starts: Arc<Mutex<u32>>,
+    /// The highest cost of the run seen so far: deleting a session frees nothing.
+    cost_usd: parking_lot::Mutex<f64>,
+    /// The limit at which a team was refused a teammate. The run then fails, since
+    /// its team is not the one that the work needs.
+    refused: OnceLock<&'static str>,
+}
+
+impl Budget {
+    /// Whether the run has used up `limits.cost_usd`.
+    async fn is_cost_reached(&self) -> anyhow::Result<bool> {
+        let Some(limit) = self.most_usd else {
+            return Ok(false);
+        };
+        // What just ended counts before anything else starts.
+        self.run.processor.session_manager.flush_cost_writes().await;
+        let cost = self
+            .run
+            .store(|s, run| s.session_tree_cost(&run.row.run_session_id))
+            .await?;
+        let mut highest = self.cost_usd.lock();
+        *highest = highest.max(cost.usd);
+        Ok(*highest >= limit)
+    }
+
+    fn refuse(&self, limit: &'static str) -> anyhow::Error {
+        self.refused.get_or_init(|| limit);
+        anyhow::anyhow!("{limit}: the workflow starts no more agents")
+    }
+}
+
+/// Counts the teammates of a step as agents of the run.
+struct TeamGate {
+    budget: Arc<Budget>,
+    stop: watch::Receiver<bool>,
+}
+
+impl SpawnGate for TeamGate {
+    fn admit(&self) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async {
+            let budget = &self.budget;
+            if budget.is_cost_reached().await? {
+                return Err(budget.refuse(COST_LIMIT));
+            }
+            let mut starts = budget.starts.lock().await;
+            if *self.stop.borrow() {
+                bail!("the workflow is being stopped");
+            }
+            let most = budget.most_starts;
+            let start = budget
+                .run
+                .store(move |s, run| s.take_agent_start(&run.row.id, &run.token, most));
+            match start.await? {
+                AgentStart::Taken => {
+                    *starts += 1;
+                    Ok(())
+                }
+                AgentStart::LimitReached => Err(budget.refuse(AGENT_LIMIT)),
+                AgentStart::NotOwner => bail!("the workflow goes on in another process"),
+            }
+        })
+    }
+}
+
 /// A final result of a run, still to be stored.
 enum Final {
     Completed,
@@ -305,9 +387,29 @@ enum Work {
         timeout_secs: Option<u64>,
         is_check: bool,
     },
+    Team(TeamWork),
     Approval {
         message: String,
     },
+}
+
+/// What a Team step does.
+struct TeamWork {
+    /// The number of the step in the workflow.
+    place: usize,
+    name: String,
+    blueprints: Arc<BTreeMap<String, Blueprint>>,
+    context: String,
+    model: Option<String>,
+    timeout_secs: Option<u64>,
+    budget: Arc<Budget>,
+}
+
+impl TeamWork {
+    fn blueprint(&self) -> anyhow::Result<&Blueprint> {
+        let found = self.blueprints.get(&self.name);
+        found.with_context(|| format!("the run has no blueprint `{}`", self.name))
+    }
 }
 
 /// How a step's task ended: a result to store, or `None` when it was stopped.
@@ -329,14 +431,14 @@ pub(super) struct Runner {
     running: HashMap<Id, RunningStep>,
     /// The For each steps that have items left, by id.
     item_steps: HashMap<String, ItemStep>,
+    /// The folder of the team of each running Team step.
+    teams: HashMap<Id, PathBuf>,
     /// The session of every step this runner started, once it has one. Kept
     /// after the step ended, which can have left agents in the background.
     sessions: Vec<Arc<OnceLock<String>>>,
-    agent_starts: u32,
+    budget: Arc<Budget>,
     /// The limit after which nothing new starts, once one is reached.
     limit_reached: Option<&'static str>,
-    /// The highest cost of the run seen so far: deleting a session frees nothing.
-    cost_usd: f64,
     time_limit_reached: bool,
     stop: watch::Sender<bool>,
     last_beat: Instant,
@@ -361,15 +463,24 @@ impl Runner {
     /// A runner for the run of `claim`. `progress` has its workflow and
     /// nothing finished.
     pub(super) fn new(env: StepEnv, claim: Claim, progress: Progress, timing: Timing) -> Self {
+        let run = Arc::new(OwnedRun {
+            processor: Arc::clone(&env.processor),
+            row: claim.row,
+            token: claim.token,
+            tick: timing.tick,
+        });
+        let limits = &progress.workflow.limits;
         Self {
-            agent_starts: claim.row.agent_starts,
-            claimed_order: claim.last_order,
-            run: Arc::new(OwnedRun {
-                processor: Arc::clone(&env.processor),
-                row: claim.row,
-                token: claim.token,
-                tick: timing.tick,
+            budget: Arc::new(Budget {
+                run: Arc::clone(&run),
+                most_starts: limits.agent_starts,
+                most_usd: limits.cost_usd,
+                starts: Arc::new(Mutex::new(run.row.agent_starts)),
+                cost_usd: parking_lot::Mutex::new(0.0),
+                refused: OnceLock::new(),
             }),
+            claimed_order: claim.last_order,
+            run,
             env,
             progress,
             timing,
@@ -377,9 +488,9 @@ impl Runner {
             tasks: JoinSet::new(),
             running: HashMap::new(),
             item_steps: HashMap::new(),
+            teams: HashMap::new(),
             sessions: Vec::new(),
             limit_reached: None,
-            cost_usd: 0.0,
             time_limit_reached: false,
             stop: watch::Sender::new(false),
             last_beat: Instant::now(),
@@ -391,6 +502,8 @@ impl Runner {
     pub(super) async fn run(mut self) -> RunEnd {
         // Its steps share one sandbox, which must last from one to the next.
         let _working = crate::session::working::Working::begin(&self.env.run_session_id);
+        // An earlier runner that was killed can have left some.
+        team_step::remove_teams_of(&self.env.processor, &self.run.row).await;
         let running = WorkflowRunStatus::Running.as_str();
         self.run.publish(None, None, running, None);
         let halt = match self.advance().await {
@@ -440,9 +553,14 @@ impl Runner {
             if let Some(halt) = self.read_finished().await? {
                 return Ok(halt);
             }
+            let refused = self.budget.refused.get().copied();
+            self.limit_reached = self.limit_reached.or(refused);
             match self.progress.state.outcome() {
                 Some(outcome) => {
                     if self.running.is_empty() {
+                        if let Some(limit) = refused {
+                            return Ok(Halt::End(Final::Failed(limit.to_string())));
+                        }
                         return Ok(Halt::End(self.final_result(outcome)));
                     }
                     // The run keeps its outcome, but its steps get no more time.
@@ -556,7 +674,8 @@ impl Runner {
                 Ok(work) => work,
                 Err(e) => return Ok(Some(cannot_run(&step, &e))),
             };
-            let (is_agent, is_check) = match &work {
+            // How many agents it starts at once, and whether it is a check.
+            let (agents, is_check) = match &work {
                 Work::Approval { message } => {
                     let waiting = WorkflowStepStatus::Waiting;
                     if self.record_start(&step, waiting, false).await?.is_none() {
@@ -567,22 +686,29 @@ impl Runner {
                     self.waiting.insert(step);
                     continue;
                 }
-                Work::Agent { is_check, .. } => (true, *is_check),
-                Work::Command { is_check, .. } => (false, *is_check),
+                Work::Agent { is_check, .. } => (1, *is_check),
+                Work::Command { is_check, .. } => (0, *is_check),
+                Work::Team(team) => match team.blueprint() {
+                    Ok(blueprint) => (1 + blueprint.teammates().len(), false),
+                    Err(e) => return Ok(Some(cannot_run(&step, &e))),
+                },
             };
-            if is_agent && self.agent_starts >= self.progress.workflow.limits.agent_starts {
-                self.limit_reached = Some(AGENT_LIMIT);
+            let Some(starts) = self.agent_starts(agents).await else {
                 break;
-            }
+            };
             // Later approvals can still be asked.
             if !self.has_place() {
                 continue;
             }
             let running = WorkflowStepStatus::Running;
+            let is_agent = starts.is_some();
             let Some(attempt) = self.record_start(&step, running, is_agent).await? else {
                 return Ok(Some(Halt::Lost));
             };
-            self.agent_starts += u32::from(is_agent);
+            // Each teammate is counted when it starts.
+            if let Some(mut starts) = starts {
+                *starts += 1;
+            }
             if let Some(halt) = self.beat_after_start().await? {
                 return Ok(Some(halt));
             }
@@ -592,19 +718,25 @@ impl Runner {
         Ok(None)
     }
 
+    /// The count of started agents, held for a start that needs `agents` more, or
+    /// `Some(None)` when it needs none. `None` when so many are not left: then
+    /// nothing new starts.
+    async fn agent_starts(&mut self, agents: usize) -> Option<Option<OwnedMutexGuard<u32>>> {
+        if agents == 0 {
+            return Some(None);
+        }
+        let starts = Arc::clone(&self.budget.starts).lock_owned().await;
+        let left = self.budget.most_starts.saturating_sub(*starts);
+        if agents > usize::try_from(left).unwrap_or(usize::MAX) {
+            self.limit_reached = Some(AGENT_LIMIT);
+            return None;
+        }
+        Some(Some(starts))
+    }
+
     /// Whether the run has used up `limits.cost_usd`. Then nothing new starts.
     async fn is_cost_reached(&mut self) -> anyhow::Result<bool> {
-        let Some(limit) = self.progress.workflow.limits.cost_usd else {
-            return Ok(false);
-        };
-        // What just ended counts before anything else starts.
-        self.run.processor.session_manager.flush_cost_writes().await;
-        let cost = self
-            .run
-            .store(|s, run| s.session_tree_cost(&run.row.run_session_id))
-            .await?;
-        self.cost_usd = self.cost_usd.max(cost.usd);
-        let is_reached = self.cost_usd >= limit;
+        let is_reached = self.budget.is_cost_reached().await?;
         if is_reached {
             self.limit_reached = Some(COST_LIMIT);
         }
@@ -645,7 +777,15 @@ impl Runner {
             session,
             stop: self.stop.subscribe(),
         };
+        let team = match &work {
+            Work::Team(team) => {
+                let name = team_step::team_name(&self.run.row.id, team.place, attempt, &step);
+                Some(team_step::team_dir(&self.env.working_dir, &name))
+            }
+            Work::Agent { .. } | Work::Command { .. } | Work::Approval { .. } => None,
+        };
         let task = self.tasks.spawn(context.execute(work));
+        self.teams.extend(team.map(|team| (task.id(), team)));
         self.running.insert(
             task.id(),
             RunningStep {
@@ -677,10 +817,9 @@ impl Runner {
                 self.progress.workflow.steps.get(step),
                 Some(Step::Foreach { run: None, .. })
             );
-            if is_agent && self.agent_starts >= self.progress.workflow.limits.agent_starts {
-                self.limit_reached = Some(AGENT_LIMIT);
+            let Some(starts) = self.agent_starts(usize::from(is_agent)).await else {
                 break;
-            }
+            };
             let next = self.item_steps.get_mut(step);
             let Some((attempt, item)) = next.and_then(|i| Some((i.attempt, i.next()?))) else {
                 break;
@@ -700,7 +839,9 @@ impl Runner {
             if !started {
                 return Ok(Some(Halt::Lost));
             }
-            self.agent_starts += u32::from(is_agent);
+            if let Some(mut starts) = starts {
+                *starts += 1;
+            }
             if let Some(halt) = self.beat_after_start().await? {
                 return Ok(Some(halt));
             }
@@ -881,6 +1022,25 @@ impl Runner {
                     (None, _, _) => bail!("the check has neither a command nor a role"),
                 },
                 Step::Foreach { .. } => bail!("only its items run"),
+                Step::Team {
+                    blueprint,
+                    context,
+                    model,
+                    timeout_secs,
+                } => Work::Team(TeamWork {
+                    place: 1 + self
+                        .progress
+                        .workflow
+                        .steps
+                        .range(..step.to_string())
+                        .count(),
+                    name: blueprint.clone(),
+                    blueprints: Arc::clone(&self.progress.blueprints),
+                    context: self.progress.fill(context)?,
+                    model: model.clone(),
+                    timeout_secs: *timeout_secs,
+                    budget: Arc::clone(&self.budget),
+                }),
                 Step::Approval { message } => Work::Approval {
                     message: self.progress.fill(message)?,
                 },
@@ -936,9 +1096,15 @@ impl Runner {
         &mut self,
         ended: Result<(Id, StepEnd), JoinError>,
     ) -> anyhow::Result<bool> {
+        let id = ended.as_ref().map_or_else(JoinError::id, |(id, _)| *id);
+        let team = self.teams.remove(&id);
         let (id, result) = match ended {
+            // The step has removed its team itself.
             Ok((id, result)) => (id, result?),
             Err(e) => {
+                if let Some(team) = team {
+                    team_step::remove_team(&self.env.processor, &team).await;
+                }
                 tracing::error!(run = %self.run.row.id, error = %e, "a workflow step panicked");
                 let is_check = self.running.get(&e.id()).is_some_and(|r| r.is_check);
                 let reason = "the step stopped because of an internal error".to_string();
@@ -1051,6 +1217,14 @@ impl Runner {
     /// Results are dropped: a stopped agent reports a failure, or even success
     /// when it was in its last request, and neither may lead to another step.
     async fn stop_steps(&mut self, scope: Scope) {
+        self.stop_tasks(scope).await;
+        // Those of steps that were aborted: `cancel_agents` does not reach teammates.
+        for (_, team) in self.teams.drain() {
+            team_step::remove_team(&self.env.processor, &team).await;
+        }
+    }
+
+    async fn stop_tasks(&mut self, scope: Scope) {
         self.stop.send_replace(true);
         let deadline = Instant::now() + STOP_WAIT;
         loop {
@@ -1154,6 +1328,7 @@ impl StepContext {
                     end = self.command(&run, timeout_secs, is_check) => end,
                 }
             }
+            Work::Team(team) => self.team(&team).await,
             // The runner records approvals itself.
             Work::Approval { .. } => Ok(None),
         }
@@ -1198,13 +1373,7 @@ impl StepContext {
         }
         // Agents are not dropped to stop them: their task would stay
         // registered. The runner cancels them and this waits for the end.
-        let (created, session) = oneshot::channel();
-        let known = Arc::clone(&self.session);
-        let on_session = move |id: String| {
-            known.get_or_init(|| id.clone());
-            // INTENTIONAL: the receiver below lives as long as the agent runs.
-            let _ = created.send(id);
-        };
+        let (on_session, session) = self.session_link();
         let run = async {
             if is_check {
                 run_role_check(&self.env, role, prompt, timeout_secs, on_session).await
@@ -1212,24 +1381,7 @@ impl StepContext {
                 run_agent(&self.env, role, prompt, timeout_secs, on_session).await
             }
         };
-        let record = async {
-            let Ok(id) = session.await else {
-                return false;
-            };
-            let recorded = self.record_session(&id);
-            // Only the link to the session is missing then. Storing the result
-            // finds out whether storage or the run is really gone.
-            if let Err(e) = recorded.await {
-                tracing::warn!(
-                    run = %self.run.row.id,
-                    step = %self.step,
-                    error = %e,
-                    "the session of a workflow step was not recorded"
-                );
-            }
-            true
-        };
-        let (result, has_session) = tokio::join!(run, record);
+        let (result, has_session) = tokio::join!(run, self.record_link(session));
         if !has_session {
             // Creating the session is the agent's first use of storage.
             bail!(
@@ -1239,6 +1391,200 @@ impl StepContext {
             );
         }
         Ok(Some(result))
+    }
+
+    /// What to call with the session of the agent of this step, and what
+    /// [`Self::record_link`] waits for.
+    fn session_link(
+        &self,
+    ) -> (
+        impl FnOnce(String) + Send + use<>,
+        oneshot::Receiver<String>,
+    ) {
+        let (created, session) = oneshot::channel();
+        let known = Arc::clone(&self.session);
+        let on_session = move |id: String| {
+            known.get_or_init(|| id.clone());
+            // INTENTIONAL: the receiver lives as long as the agent runs.
+            let _ = created.send(id);
+        };
+        (on_session, session)
+    }
+
+    /// Record the session of the agent once there is one. Returns `false` when the
+    /// agent ended without.
+    async fn record_link(&self, session: oneshot::Receiver<String>) -> bool {
+        let Ok(id) = session.await else {
+            return false;
+        };
+        // Only the link to the session is missing then. Storing the result
+        // finds out whether storage or the run is really gone.
+        if let Err(e) = self.record_session(&id).await {
+            tracing::warn!(
+                run = %self.run.row.id,
+                step = %self.step,
+                error = %e,
+                "the session of a workflow step was not recorded"
+            );
+        }
+        true
+    }
+
+    /// Make the team of the step, wait for its leader, judge the team and remove it.
+    ///
+    /// The leader waits for a turn as the agent of a step does. Its teammates take
+    /// none: it would hold its own while it waits for theirs.
+    async fn team(mut self, work: &TeamWork) -> StepEnd {
+        let Some(manager) = self.env.processor.agent_manager.get() else {
+            return Ok(Some(not_run(false, NO_AGENTS.to_string())));
+        };
+        let _permit = tokio::select! {
+            biased;
+            () = stopped(&mut self.stop) => return Ok(None),
+            permit = agent_permit(manager) => permit?,
+        };
+        let blueprint = work.blueprint()?;
+        let config = self.env.processor.agent_config(&self.env.run_session_id);
+        let config = match config.await {
+            Ok(config) => config,
+            Err(e) => return Ok(Some(not_run(false, format!("{e:#}")))),
+        };
+        // An unknown name would run as another agent, without its restrictions.
+        let dir = &self.env.working_dir;
+        let mut agents = blueprint.teammates().into_iter().map(|mate| mate.agent);
+        if let Some(gone) = agents.find(|it| !crate::agent::agent_exists(it, &config, dir)) {
+            let reason = format!("the agent `{gone}` does not exist any more");
+            return Ok(Some(not_run(false, reason)));
+        }
+        let name = team_step::team_name(&self.run.row.id, work.place, self.attempt, &self.step);
+        let team = WorkflowTeam {
+            run_id: &self.run.row.id,
+            name: &name,
+            blueprint,
+            context: &work.context,
+            model: work.model.as_deref(),
+            timeout_secs: work.timeout_secs.unwrap_or(AGENT_TIMEOUT_SECS),
+            gate: Arc::new(TeamGate {
+                budget: Arc::clone(&work.budget),
+                stop: self.stop.clone(),
+            }),
+        };
+        let (on_session, session) = self.session_link();
+        let (working, mut is_over) = oneshot::channel::<()>();
+        let run = async {
+            let ended = run_team(&self.env, &team, on_session).await;
+            drop(working);
+            ended
+        };
+        let mut parts = TeamParts::new();
+        let team_dir = team_step::team_dir(&self.env.working_dir, &name);
+        let mut stop = self.stop.clone();
+        let watch = async {
+            let mut tick = tokio::time::interval(self.run.tick);
+            tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut is_over => return anyhow::Ok(()),
+                    () = stopped(&mut stop) => break,
+                    _ = tick.tick() => self.follow(&mut parts, &name, None).await?,
+                }
+            }
+            let last = self.follow(&mut parts, &name, None).await;
+            // The leader is told to stop too, but it only looks up from waiting for
+            // its teammates once they are gone.
+            team_step::remove_team(&self.env.processor, &team_dir).await;
+            last
+        };
+        let (ended, has_session, watched) = tokio::join!(run, self.record_link(session), watch);
+        let result = self.judge_team(&mut parts, &name, ended).await;
+        team_step::remove_team(&self.env.processor, &team_dir).await;
+        watched?;
+        let result = result?;
+        if !has_session {
+            bail!(
+                "could not start the leader of step `{}`: {}",
+                self.step,
+                result.reason.unwrap_or_default()
+            );
+        }
+        // A stopped step has no result, whatever its team had done.
+        Ok((!*self.stop.borrow()).then_some(result))
+    }
+
+    /// How the step ends whose leader `ended`, with the last state of the team stored.
+    async fn judge_team(
+        &self,
+        parts: &mut TeamParts,
+        name: &str,
+        ended: Result<TaskResult, AgentFailure>,
+    ) -> anyhow::Result<StepResult> {
+        let (output, reason) = match ended {
+            Err(failure) => (failure.output, Some(failure.reason)),
+            Ok(reply) => match self.read_team(name).await {
+                Err(e) => (
+                    reply.response,
+                    Some(format!("the team cannot be read: {e:#}")),
+                ),
+                Ok(team) => (reply.response, team_step::judge(&team).err()),
+            },
+        };
+        let result = StepResult {
+            exit: if reason.is_none() {
+                Exit::Done
+            } else {
+                Exit::Failed
+            },
+            output,
+            reason,
+        };
+        // The end of a run that is stopped decides what its open parts become.
+        let end = (!*self.stop.borrow()).then_some(&result);
+        self.follow(parts, name, end).await?;
+        Ok(result)
+    }
+
+    /// Store what changed in the team since the last call. `end` is how the step
+    /// ends, once nothing of the team goes on.
+    async fn follow(
+        &self,
+        parts: &mut TeamParts,
+        name: &str,
+        end: Option<&StepResult>,
+    ) -> anyhow::Result<()> {
+        // Before the team is made and after it was discarded there is only a leader.
+        let team = self.read_team(name).await.ok();
+        let session = self.session.get().map(String::as_str);
+        let changed = parts.update(session, team.as_ref(), end);
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let (step, attempt, stored) = (self.step.clone(), self.attempt, changed.clone());
+        // The next heartbeat finds out when the run is lost.
+        self.run
+            .store(move |s, run| {
+                let (id, token) = (&run.row.id, &run.token);
+                s.set_workflow_parts(id, token, &step, attempt, &stored, now_ms())
+            })
+            .await?;
+        for PartState {
+            number,
+            status,
+            exit,
+            session_id,
+            ..
+        } in changed
+        {
+            let status = exit.unwrap_or_else(|| status.as_str().to_string());
+            self.run
+                .publish_item(&self.step, number, session_id.as_deref(), &status);
+        }
+        Ok(())
+    }
+
+    async fn read_team(&self, name: &str) -> anyhow::Result<team_step::TeamNow> {
+        let dir = team_step::team_dir(&self.env.working_dir, name);
+        tokio::task::spawn_blocking(move || team_step::read_team(&dir)).await?
     }
 
     /// Run a command in a session of its own.

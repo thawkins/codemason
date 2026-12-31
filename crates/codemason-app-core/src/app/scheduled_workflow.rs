@@ -499,6 +499,7 @@ fn runs_of(workflow: &Workflow) -> Vec<String> {
                 let at_once = parallel.unwrap_or(1);
                 format!("up to {max_items} times, {at_once} at once: {by}")
             }
+            Step::Team { blueprint, .. } => format!("team of blueprint \"{blueprint}\""),
             Step::Approval { .. } => "asks you".to_string(),
         };
         Some(render::visible_line(&format!("{id}: {what}")))
