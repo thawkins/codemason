@@ -12,13 +12,16 @@ may have gone on after the last line of the log.
 - Branch `claude/turn-costing`, from `main` at `ff1f43dc`, in the worktree
   `.claude/worktrees/turn-costing`. It is pushed as a backup after each update of this file.
   **No pull request and no merge without the owner's word.**
-- **State:** Tasks 1 to 6 are done and reviewed. Work is halted at the owner's request.
-- **Next step:** wait for the owner's word on Task 7 (banner at the top). Tasks 8 and 9 follow.
+- **State:** Tasks 1 to 7 are done and reviewed. Work is halted at the owner's request.
+- **Next step:** the owner decides where the banner sits (over the tabs, or below them). Then Tasks 8 and 9, on the owner's word.
 
 ## Log, newest first
 
 One line for each significant event. Times are +07, 2026-12-31.
 
+- **18:29** Task 7 complete (`5c402a7e`, `6196a357`): the banner is at the top of the window. Its review was
+  clean. Open question for the owner: it covers the Transcript tab and part of the pane tabs until it is
+  dismissed or expires; the option is to start it below the tab row. Work stops here.
 - **17:58** Task 6 complete (`c8dc9b4c`, `79bb08bd`): the fix round passed its check. Work stops here,
   as the owner asked. Task 7 waits for their word.
 - **17:07** The owner had the review restarted and it got through. One thing to fix: `/cost` shows too
