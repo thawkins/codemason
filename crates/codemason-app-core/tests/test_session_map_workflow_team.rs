@@ -4,8 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
+use codemason_agent::permission::PermissionRequest;
 use codemason_agent::task::{TaskEntry, TaskStatus};
 use codemason_agent::team::{MemberStatus, TeamMember, TeamStatus, TeamStore};
+use codemason_app_core::agent_rows::awaits_user;
 use codemason_app_core::app::App;
 use codemason_app_core::sessions_sidebar_state::{
     LeaderState, SidebarRow, build_rows, refresh_if_dirty, session_agents,
@@ -234,4 +236,83 @@ fn of_finished_leaders_of_workflows_the_3_newest_stay() {
         .filter(|r| matches!(r, SidebarRow::TeamLeader { .. }))
         .count();
     assert_eq!(leaders, 3, "rows: {rows:?}");
+}
+
+#[test]
+fn a_teammate_that_asks_for_permission_is_marked_and_can_be_answered() {
+    let (_scratch, ws) = workspace();
+    let (mut app, run) = app_with_run(&ws);
+    let (leader, _) = add_team(&mut app, &ws, &run, "pair", &["al"]);
+    app.active_tasks.push(running_leader(&run, &leader));
+    let rows = fresh_rows(&mut app);
+    let teammate = rows
+        .iter()
+        .find_map(|r| match r {
+            SidebarRow::Teammate {
+                session_id: Some(id),
+                name,
+                ..
+            } if name == "al" => Some(id.clone()),
+            _ => None,
+        })
+        .expect("teammate session");
+    assert!(!rows.iter().any(
+        |r| matches!(r, SidebarRow::Teammate { session_id: Some(id), .. } if *id == teammate)
+            && awaits_user(&app, r)
+    ));
+
+    // The teammate asks for permission to run a command.
+    app.session.permission_queue.push_back(PermissionRequest {
+        id: format!("p-{teammate}"),
+        session_id: teammate.clone(),
+        permission: "bash".to_string(),
+        patterns: vec!["ls".to_string()],
+        metadata: serde_json::Value::Null,
+        tool_call_id: None,
+    });
+    let rows = fresh_rows(&mut app);
+    let marked = rows.iter().find(
+        |r| matches!(r, SidebarRow::Teammate { session_id: Some(id), .. } if *id == teammate),
+    );
+    assert!(
+        marked.is_some_and(|row| awaits_user(&app, row)),
+        "rows: {rows:?}"
+    );
+    // Answering it removes the mark.
+    app.session.permission_queue.clear();
+    let rows = fresh_rows(&mut app);
+    let row = rows.iter().find(
+        |r| matches!(r, SidebarRow::Teammate { session_id: Some(id), .. } if *id == teammate),
+    );
+    assert!(row.is_some_and(|row| !awaits_user(&app, row)));
+}
+
+#[test]
+fn a_team_of_a_job_is_not_on_the_map() {
+    let (_scratch, ws) = workspace();
+    let (mut app, run) = app_with_run(&ws);
+    // A job's run has its own session, of the kind a top-level list leaves out.
+    let job = "job-run";
+    app.storage
+        .create_session_with(
+            job,
+            &ws.display().to_string(),
+            None,
+            codemason_storage::SessionKind::ScheduledRun,
+        )
+        .expect("job session");
+    let (leader, _) = add_team(&mut app, &ws, job, "job-team", &["al"]);
+    app.active_tasks.push(running_leader(job, &leader));
+    let rows = fresh_rows(&mut app);
+    assert!(leader_row_of(&rows, &leader).is_none(), "rows: {rows:?}");
+    assert!(
+        rows.iter()
+            .any(|r| matches!(r, SidebarRow::Session { id, .. } if *id == run))
+    );
+}
+
+/// The leader row of `leader`, if listed.
+fn leader_row_of<'a>(rows: &'a [SidebarRow], leader: &str) -> Option<&'a SidebarRow> {
+    rows.iter()
+        .find(|r| matches!(r, SidebarRow::TeamLeader { session_id, .. } if session_id == leader))
 }
