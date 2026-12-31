@@ -1,6 +1,10 @@
 //! A team that a workflow starts from the blueprint it keeps: who starts, which
 //! rules hold and what is left when it cannot be made.
 
+// The test that makes the home folder the run folder sets `HOME`; it holds the
+// binary-wide env lock while it does.
+#![allow(unsafe_code)]
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -441,5 +445,31 @@ fn team_create_seeds_as_before() {
         assert_eq!(store.config.workflow_run, None);
         let list = TaskStore::open(&store.dir).unwrap().read().unwrap();
         assert_eq!(list.tasks.len(), 1);
+    });
+}
+
+/// A Team step in the home folder is refused before its leader starts: a team's
+/// `.codemason/` is never searched for in the home folder, so there is no project.
+#[test]
+fn a_team_in_the_home_folder_is_refused_before_the_leader_starts() {
+    let _env = crate::global_env_lock();
+    block_on(async {
+        let w = process(&json!([]), vec![call("team_wait", &json!({}))]);
+        let of = blueprint(&json!([]), &json!([spawn("al", "a")]));
+        let previous = std::env::var_os("HOME");
+        // SAFETY: the binary-wide env lock is held for the whole mutation.
+        unsafe { std::env::set_var("HOME", w.dir.path()) };
+        let ended = run_with(&w, &of, 9).await;
+        match previous {
+            // SAFETY: as above.
+            Some(value) => unsafe { std::env::set_var("HOME", value) },
+            None => unsafe { std::env::remove_var("HOME") },
+        }
+        let error = ended
+            .result
+            .expect_err("a team cannot be made in the home folder")
+            .to_string();
+        assert!(error.contains("home folder"), "{error}");
+        assert!(ended.leader.is_none(), "the leader started");
     });
 }

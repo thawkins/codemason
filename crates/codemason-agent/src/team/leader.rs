@@ -28,7 +28,7 @@ use crate::tool::{TeamManagerInterface, ToolContext};
 
 use super::blueprint::Blueprint;
 use super::manager::{SpawnGate, TeamManager};
-use super::store::{TeamStore, find_project_teams_dir};
+use super::store::{TeamStore, find_project_teams_dir, is_home_folder};
 
 /// Name of the built-in agent a leader launch runs.
 pub(crate) const TEAM_LEADER_AGENT: &str = "team-leader";
@@ -285,6 +285,13 @@ pub async fn run_workflow_team(
     team: &WorkflowTeam<'_>,
     on_start: impl FnOnce(&str) + Send,
 ) -> anyhow::Result<TaskResult> {
+    // A home folder is never a project: a `.codemason/` made in it would not be
+    // found. Refused before the leader session is made, so nothing is started.
+    if find_project_teams_dir(working_dir).is_none() && is_home_folder(working_dir) {
+        anyhow::bail!(
+            "a Team step needs a project folder: run the workflow in a project, not in your home folder"
+        );
+    }
     let processor = agent_manager.processor();
     let task = workflow_leader_task(team.name, team.context);
     // `team_cleanup` would delete the task list that decides how the step ends.
