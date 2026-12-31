@@ -38,6 +38,8 @@
   second program for it, `cdmn-desk`; building that needs the PipeWire headers and clang.
 - A how-to for loops, `docs/howtos/loops.md`: how to use and configure `/loop`, with three
   examples to run and a picture of each step.
+- The **About** dialog shows the author, with a link to write them an email, and the license: its
+  name with a link to the text, the copyright line and what it allows in short.
 
 ### Changed
 
