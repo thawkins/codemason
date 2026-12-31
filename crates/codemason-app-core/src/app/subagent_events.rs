@@ -247,7 +247,12 @@ impl App {
         self.finished_subagent_views
             .push(entry.child_session_id.clone());
         if self.active_tasks.is_empty() {
-            self.subagent_parents.clear();
+            // Finished agents are still listed below the session that their parent
+            // belongs to: a workflow run, which has no row of its own.
+            let (history, above) = (&self.agents_history, &entry.parent_session_id);
+            self.subagent_parents.retain(|child, _| {
+                child == above || history.iter().any(|done| done.parent_session_id == *child)
+            });
         }
         if self.agents_history_cap == 0 {
             return;

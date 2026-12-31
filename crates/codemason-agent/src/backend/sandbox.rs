@@ -189,8 +189,12 @@ pub async fn execute_in_sandbox(
             let name = sandbox.ensure_ready(&call.ctx.session_id).await?;
 
             let timeout_secs = call.input["timeout"].as_u64().unwrap_or(120).max(1);
+            let exports: String = codemason_tools_core::bash::command_env()
+                .iter()
+                .map(|(name, value)| format!("export {name}={} && ", sq(value)))
+                .collect();
             let script = sandbox_timeout_script(
-                &format!("cd {} && {command}", sq(sandbox.workspace())),
+                &format!("cd {} && {exports}{command}", sq(sandbox.workspace())),
                 timeout_secs,
             );
             let started = Instant::now();

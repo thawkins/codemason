@@ -711,6 +711,7 @@ fn nothing_in_the_start_question_is_hidden() {
         app.workflow_editor.question = Some(Question::Start {
             loaded,
             inputs: inputs.into(),
+            unpriced: Vec::new(),
         });
     });
     rig.harness.run_steps(3);

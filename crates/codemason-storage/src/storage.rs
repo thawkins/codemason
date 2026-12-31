@@ -190,7 +190,12 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// Before the merge into `main` this step was version 33 on its branch, so such a
 /// database lacks steps 33 and 34 above; `tests/test_schema_version_35.rs` holds it,
 /// and those of versions 32, 33 and 34, to getting all of them.
-pub const SCHEMA_VERSION: u32 = 35;
+///
+/// Version 36 adds the `workflow_step_parts` table, the items of a For each step,
+/// and `run_cost_summaries.unpriced_model`. A version-35 database takes the fast
+/// path and would never get them, and then no workflow could end and no cost be
+/// stored. `tests/test_workflow_parts.rs` holds a version-35 database to the repair.
+pub const SCHEMA_VERSION: u32 = 36;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -847,6 +852,8 @@ mod scheduled;
 pub use scheduled::{ClaimOutcome, Hold, RunOwner, ScheduledTimer, TimerClaim};
 mod scheduled_jobs;
 pub use scheduled_jobs::{AppJobClaim, DamagedAppJob};
+mod workflow_parts;
+pub use workflow_parts::{WorkflowPart, WorkflowPartRow, WorkflowPartStatus};
 mod workflow_runs;
 pub use workflow_runs::{
     CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, WaitingWorkflowRun, WorkflowRunHead,
@@ -1229,6 +1236,23 @@ const SCHEMA_DDL: &str = "
 
              CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_steps_finish_order
              ON workflow_steps(run_id, finish_order);
+
+             -- One row per item of an attempt of a For each step. `item` is JSON.
+             CREATE TABLE IF NOT EXISTS workflow_step_parts (
+             run_id TEXT NOT NULL,
+             step TEXT NOT NULL,
+             attempt INTEGER NOT NULL,
+             number INTEGER NOT NULL,
+             item TEXT NOT NULL,
+             status TEXT NOT NULL,
+             exit TEXT,
+             output TEXT,
+             reason TEXT,
+             session_id TEXT,
+             started_ms INTEGER,
+             ended_ms INTEGER,
+             PRIMARY KEY (run_id, step, attempt, number)
+             );
 
              -- Scheduled jobs created in the app. `schedule` is the text as
              -- typed and `start_at` what its clock time meant at creation.
@@ -1629,8 +1653,8 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
 }
 
 /// Adds the columns of jobs that run a workflow, and the index of their runs
-/// (version 35).
-fn add_workflow_job_columns(tx: &Connection) -> Result<()> {
+/// (version 35), and the model without a price of a stored cost (version 36).
+fn add_workflow_columns(tx: &Connection) -> Result<()> {
     for (table, col, ty) in [
         ("scheduled_jobs", "workflow", "TEXT"),
         ("scheduled_jobs", "workflow_inputs", "TEXT"),
@@ -1638,6 +1662,7 @@ fn add_workflow_job_columns(tx: &Connection) -> Result<()> {
         ("scheduled_runs", "workflow_run_id", "TEXT"),
         ("scheduled_runs", "announced", "TEXT NOT NULL DEFAULT '[]'"),
         ("workflow_runs", "from_job", "INTEGER NOT NULL DEFAULT 0"),
+        ("run_cost_summaries", "unpriced_model", "TEXT"),
     ] {
         let has_col: bool = tx
             .prepare_cached(&format!(
@@ -2458,7 +2483,7 @@ impl Storage {
         add_memory_columns(&tx)?;
         migrate_pr_reviews(&tx)?;
         add_pr_review_owner(&tx)?;
-        add_workflow_job_columns(&tx)?;
+        add_workflow_columns(&tx)?;
         record_schema_version(&tx)?;
         // After `record_schema_version`, which gives the message index the
         // shape that deleting a session relies on.
@@ -6750,11 +6775,26 @@ impl Storage {
     /// assert_eq!(summaries[0].model_id, "gpt-4o");
     /// ```
     pub fn create_run_cost_summary(&self, row: &RunCostSummaryRow) -> Result<()> {
+        self.create_run_cost_summary_naming(row, None)
+    }
+
+    /// [`Self::create_run_cost_summary`] that also names a model which was used
+    /// and has no known price, so that the stored cost is too low.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the insert fails.
+    pub fn create_run_cost_summary_naming(
+        &self,
+        row: &RunCostSummaryRow,
+        unpriced_model: Option<&str>,
+    ) -> Result<()> {
         let conn = lock_conn!(self)?;
         conn.execute(
             "INSERT INTO run_cost_summaries \
-             (id, session_id, model_id, input_tokens, output_tokens, total_cost_usd, duration_ms, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             (id, session_id, model_id, input_tokens, output_tokens, total_cost_usd, duration_ms, created_at, \
+              unpriced_model) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 row.id,
                 row.session_id,
@@ -6764,9 +6804,37 @@ impl Storage {
                 row.total_cost_usd,
                 row.duration_ms as i64,
                 row.created_at,
+                unpriced_model,
             ],
         )?;
         Ok(())
+    }
+
+    /// What the session `root` and all sessions below it have cost so far.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn session_tree_cost(&self, root: &str) -> Result<TreeCost> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "WITH RECURSIVE tree(id) AS ( \
+                 SELECT ?1 \
+                 UNION SELECT s.id FROM sessions s JOIN tree t ON s.parent_id = t.id) \
+             SELECT r.unpriced_model, SUM(r.total_cost_usd) \
+             FROM run_cost_summaries r JOIN tree t ON r.session_id = t.id \
+             GROUP BY r.unpriced_model ORDER BY r.unpriced_model",
+        )?;
+        let rows = stmt.query_map(params![root], |row| {
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, f64>(1)?))
+        })?;
+        let mut cost = TreeCost::default();
+        for row in rows {
+            let (unpriced, usd) = row?;
+            cost.usd += usd;
+            cost.unpriced.extend(unpriced);
+        }
+        Ok(cost)
     }
 
     /// Retrieves all run-cost summaries for a session, ordered chronologically
@@ -11281,6 +11349,16 @@ fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
         metadata: metadata_str,
         blocked_by,
     })
+}
+
+/// What a session and all sessions below it have cost.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TreeCost {
+    /// The sum in US dollars, without what is not known.
+    pub usd: f64,
+    /// Models that were used and have no known price, by name. With any, the cost
+    /// is higher than `usd`.
+    pub unpriced: Vec<String>,
 }
 
 /// Per-model usage totals aggregated from `run_cost_summaries`.

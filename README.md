@@ -54,7 +54,7 @@ command line, as an HTTP server and inside your editor.
 | | |
 | --- | --- |
 | ![Workflow editor](assets/screens/codemason-gui-workflow.png) | ![Research comparison](assets/screens/codemason-gui-research.png) |
-| **Workflows** - agents, commands, checks and approvals as steps | **Research** - alternatives scored by what matters to you |
+| **Workflows** - agents, commands, checks, lists of work and approvals as steps | **Research** - alternatives scored by what matters to you |
 | ![Context panel](assets/screens/codemason-gui-context.png) | ![Provider setup](assets/screens/codemason-gui-provider.png) |
 | **Context** - what the next request sends, by category | **Providers** - cloud and local, set up in the window |
 

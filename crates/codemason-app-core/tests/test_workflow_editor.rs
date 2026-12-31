@@ -753,7 +753,7 @@ async fn run_asks_before_anything_starts() {
 
     f.app.run_edited_workflow();
     f.finish().await;
-    let Some(Question::Start { loaded, inputs }) = f.question() else {
+    let Some(Question::Start { loaded, inputs, .. }) = f.question() else {
         panic!("not asked: {:?} {}", f.question(), f.error());
     };
     assert_eq!(loaded.workflow.steps.len(), 1);

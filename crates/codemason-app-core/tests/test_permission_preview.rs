@@ -42,6 +42,7 @@ async fn request(
             id: "call-1".to_string(),
             name: name.to_string(),
             input,
+            note: None,
         }),
         timeout_secs: None,
     })

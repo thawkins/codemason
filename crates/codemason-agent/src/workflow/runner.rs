@@ -11,6 +11,9 @@
 //! another heartbeat and only then run: a cancel stored before the step was
 //! recorded always wins.
 //!
+//! A For each step runs nothing itself: its items are started, stored and stopped
+//! as steps are, and each takes one of the places that `parallel` of the run gives.
+//!
 //! Steps run in a [`JoinSet`], so waiting for an agent, a permission or a turn
 //! among the agents of this process never holds up the loop.
 //!
@@ -26,17 +29,21 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use codemason_storage::{
-    SessionKind, Storage, WorkflowRunRow, WorkflowRunStatus, WorkflowStepStatus,
+    SessionKind, Storage, WorkflowPart, WorkflowPartRow, WorkflowRunRow, WorkflowRunStatus,
+    WorkflowStepStatus,
 };
+use codemason_workflow::items::parse_items;
 use codemason_workflow::{Exit, Outcome, Role, Step};
+use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::MissedTickBehavior;
 
+use super::items::{self, ItemStep};
 use super::live::LiveRun;
 use super::progress::Progress;
 use super::steps::{
-    CommandEnd, NO_AGENTS, StepEnv, StepResult, run_agent, run_command, run_role_check,
+    CommandEnd, CommandItem, NO_AGENTS, StepEnv, StepResult, run_agent, run_command, run_role_check,
 };
 use crate::event::Event;
 use crate::session::processor::SessionProcessor;
@@ -51,6 +58,9 @@ const STOP_AGAIN: Duration = Duration::from_millis(250);
 
 /// How often a storage operation is tried, one tick apart.
 const STORAGE_TRIES: u32 = 3;
+
+const AGENT_LIMIT: &str = "agent limit reached";
+const COST_LIMIT: &str = "cost limit reached";
 
 /// How often a runner reports being alive, and when others count it as gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,24 +145,34 @@ impl OwnedRun {
         }
     }
 
-    /// Record the session an attempt runs in and tell the frontends.
+    /// Record the session an attempt, or its item, runs in and tell the frontends.
     ///
     /// Returns `false` when the run was lost.
     async fn record_session(
         self: &Arc<Self>,
         step: &str,
         attempt: u32,
+        item: Option<u32>,
         session_id: &str,
     ) -> anyhow::Result<bool> {
         let (id, session) = (step.to_string(), session_id.to_string());
         let owned = self
-            .store(move |s, run| {
-                s.set_workflow_step_session(&run.row.id, &run.token, &id, attempt, &session)
+            .store(move |s, run| match item {
+                Some(number) => {
+                    let part = run.part(&id, attempt, number);
+                    s.set_workflow_part_session(&part, &run.token, &session)
+                }
+                None => {
+                    s.set_workflow_step_session(&run.row.id, &run.token, &id, attempt, &session)
+                }
             })
             .await?;
         if owned {
             let status = WorkflowStepStatus::Running.as_str();
-            self.publish(Some(step), Some(session_id), status, None);
+            match item {
+                Some(number) => self.publish_item(step, number, Some(session_id), status),
+                None => self.publish(Some(step), Some(session_id), status, None),
+            }
         }
         Ok(owned)
     }
@@ -165,6 +185,29 @@ impl OwnedRun {
         message: Option<&str>,
     ) {
         publish_update(&self.processor, &self.row, step, session, status, message);
+    }
+
+    /// Tell the frontends that an item of `step` changed.
+    fn publish_item(&self, step: &str, number: u32, session: Option<&str>, status: &str) {
+        let (item, step) = (Some(number), Some(step));
+        publish(
+            &self.processor,
+            &self.row,
+            step,
+            item,
+            session,
+            status,
+            None,
+        );
+    }
+
+    fn part<'a>(&'a self, step: &'a str, attempt: u32, number: u32) -> WorkflowPart<'a> {
+        WorkflowPart {
+            run_id: &self.row.id,
+            step,
+            attempt,
+            number,
+        }
     }
 }
 
@@ -184,6 +227,19 @@ pub(super) fn publish_update(
     status: &str,
     message: Option<&str>,
 ) {
+    publish(processor, run, step, None, session, status, message);
+}
+
+/// [`publish_update`], or the change of one `item` of the step.
+fn publish(
+    processor: &SessionProcessor,
+    run: &WorkflowRunRow,
+    step: Option<&str>,
+    item: Option<u32>,
+    session: Option<&str>,
+    status: &str,
+    message: Option<&str>,
+) {
     let starter = run.starter_session_id.as_ref();
     processor.event_bus.publish(Event::WorkflowRunUpdated {
         session_id: starter.unwrap_or(&run.run_session_id).clone(),
@@ -192,6 +248,7 @@ pub(super) fn publish_update(
         workflow: run.name.clone(),
         step_id: step.map(str::to_string),
         step_session_id: session.map(str::to_string),
+        item,
         status: status.to_string(),
         message: message.map(str::to_string),
     });
@@ -226,10 +283,12 @@ enum Scope {
     Own,
 }
 
-/// A step that is running in this process.
+/// A step, or an item of one, that is running in this process.
 struct RunningStep {
     step: String,
     attempt: u32,
+    item: Option<u32>,
+    session: Arc<OnceLock<String>>,
     is_check: bool,
 }
 
@@ -268,11 +327,16 @@ pub(super) struct Runner {
     waiting: BTreeSet<String>,
     tasks: JoinSet<StepEnd>,
     running: HashMap<Id, RunningStep>,
+    /// The For each steps that have items left, by id.
+    item_steps: HashMap<String, ItemStep>,
     /// The session of every step this runner started, once it has one. Kept
     /// after the step ended, which can have left agents in the background.
     sessions: Vec<Arc<OnceLock<String>>>,
     agent_starts: u32,
-    agent_limit_reached: bool,
+    /// The limit after which nothing new starts, once one is reached.
+    limit_reached: Option<&'static str>,
+    /// The highest cost of the run seen so far: deleting a session frees nothing.
+    cost_usd: f64,
     time_limit_reached: bool,
     stop: watch::Sender<bool>,
     last_beat: Instant,
@@ -312,8 +376,10 @@ impl Runner {
             waiting: BTreeSet::new(),
             tasks: JoinSet::new(),
             running: HashMap::new(),
+            item_steps: HashMap::new(),
             sessions: Vec::new(),
-            agent_limit_reached: false,
+            limit_reached: None,
+            cost_usd: 0.0,
             time_limit_reached: false,
             stop: watch::Sender::new(false),
             last_beat: Instant::now(),
@@ -392,9 +458,8 @@ impl Runner {
                         return Ok(halt);
                     }
                     if self.running.is_empty() {
-                        if self.agent_limit_reached {
-                            let reason = "agent limit reached".to_string();
-                            return Ok(Halt::End(Final::Failed(reason)));
+                        if let Some(limit) = self.limit_reached {
+                            return Ok(Halt::End(Final::Failed(limit.to_string())));
                         }
                         if self.park().await? {
                             return Ok(Halt::Parked);
@@ -471,21 +536,25 @@ impl Runner {
 
     /// Start every step that should run now and may.
     async fn start_steps(&mut self) -> anyhow::Result<Option<Halt>> {
-        let parallel =
-            usize::try_from(self.progress.workflow.limits.parallel).unwrap_or(usize::MAX);
         for step in self.progress.state.active() {
-            if self.agent_limit_reached {
+            if self.limit_reached.is_some() {
                 break;
+            }
+            if let Some(Step::Foreach { .. }) = self.progress.workflow.steps.get(&step) {
+                if let Some(halt) = self.start_items(&step).await? {
+                    return Ok(Some(halt));
+                }
+                continue;
             }
             if self.waiting.contains(&step) || self.running.values().any(|r| r.step == step) {
                 continue;
             }
+            if self.is_cost_reached().await? {
+                break;
+            }
             let work = match self.work(&step) {
                 Ok(work) => work,
-                Err(e) => {
-                    let reason = format!("step `{step}` cannot run: {e:#}");
-                    return Ok(Some(Halt::Stop(Final::Failed(reason))));
-                }
+                Err(e) => return Ok(Some(cannot_run(&step, &e))),
             };
             let (is_agent, is_check) = match &work {
                 Work::Approval { message } => {
@@ -502,11 +571,11 @@ impl Runner {
                 Work::Command { is_check, .. } => (false, *is_check),
             };
             if is_agent && self.agent_starts >= self.progress.workflow.limits.agent_starts {
-                self.agent_limit_reached = true;
+                self.limit_reached = Some(AGENT_LIMIT);
                 break;
             }
             // Later approvals can still be asked.
-            if self.running.len() >= parallel.max(1) {
+            if !self.has_place() {
                 continue;
             }
             let running = WorkflowStepStatus::Running;
@@ -514,35 +583,235 @@ impl Runner {
                 return Ok(Some(Halt::Lost));
             };
             self.agent_starts += u32::from(is_agent);
-            // A cancel stored before this step was recorded is seen here.
-            if let Some(halt) = self.beat().await? {
+            if let Some(halt) = self.beat_after_start().await? {
                 return Ok(Some(halt));
             }
-            if self.time_limit_reached {
-                return Ok(Some(time_limit()));
-            }
             self.run.publish(Some(&step), None, running.as_str(), None);
-            let session = Arc::new(OnceLock::new());
-            self.sessions.push(Arc::clone(&session));
-            let context = StepContext {
-                env: self.env.clone(),
-                run: Arc::clone(&self.run),
-                step: step.clone(),
-                attempt,
-                session,
-                stop: self.stop.subscribe(),
-            };
-            let task = self.tasks.spawn(context.execute(work));
-            self.running.insert(
-                task.id(),
-                RunningStep {
-                    step,
-                    attempt,
-                    is_check,
-                },
-            );
+            self.spawn(step, attempt, None, work, is_check);
         }
         Ok(None)
+    }
+
+    /// Whether the run has used up `limits.cost_usd`. Then nothing new starts.
+    async fn is_cost_reached(&mut self) -> anyhow::Result<bool> {
+        let Some(limit) = self.progress.workflow.limits.cost_usd else {
+            return Ok(false);
+        };
+        // What just ended counts before anything else starts.
+        self.run.processor.session_manager.flush_cost_writes().await;
+        let cost = self
+            .run
+            .store(|s, run| s.session_tree_cost(&run.row.run_session_id))
+            .await?;
+        self.cost_usd = self.cost_usd.max(cost.usd);
+        let is_reached = self.cost_usd >= limit;
+        if is_reached {
+            self.limit_reached = Some(COST_LIMIT);
+        }
+        Ok(is_reached)
+    }
+
+    /// Whether the run may do one more thing at the same time.
+    fn has_place(&self) -> bool {
+        let parallel = self.progress.workflow.limits.parallel.max(1);
+        self.running.len() < usize::try_from(parallel).unwrap_or(usize::MAX)
+    }
+
+    /// A cancel stored before the last start was recorded is seen here.
+    async fn beat_after_start(&mut self) -> anyhow::Result<Option<Halt>> {
+        let halt = self.beat().await?;
+        Ok(halt.or_else(|| self.time_limit_reached.then(time_limit)))
+    }
+
+    /// Run `work` of a recorded step or item in a task of its own.
+    fn spawn(
+        &mut self,
+        step: String,
+        attempt: u32,
+        item: Option<CommandItem>,
+        work: Work,
+        is_check: bool,
+    ) {
+        let session = Arc::new(OnceLock::new());
+        self.sessions.push(Arc::clone(&session));
+        let known = Arc::clone(&session);
+        let number = item.as_ref().map(|item| item.number);
+        let context = StepContext {
+            env: self.env.clone(),
+            run: Arc::clone(&self.run),
+            step: step.clone(),
+            attempt,
+            item,
+            session,
+            stop: self.stop.subscribe(),
+        };
+        let task = self.tasks.spawn(context.execute(work));
+        self.running.insert(
+            task.id(),
+            RunningStep {
+                step,
+                attempt,
+                item: number,
+                session: known,
+                is_check,
+            },
+        );
+    }
+
+    /// Begin the For each step `step` if it has not begun, and start as many of
+    /// its items as may run now.
+    async fn start_items(&mut self, step: &str) -> anyhow::Result<Option<Halt>> {
+        if !self.item_steps.contains_key(step) {
+            if self.is_cost_reached().await? {
+                return Ok(None);
+            }
+            if let Some(halt) = self.begin_items(step).await? {
+                return Ok(Some(halt));
+            }
+        }
+        while self.has_place() && self.item_steps.get(step).is_some_and(ItemStep::has_next) {
+            if self.is_cost_reached().await? {
+                break;
+            }
+            let is_agent = matches!(
+                self.progress.workflow.steps.get(step),
+                Some(Step::Foreach { run: None, .. })
+            );
+            if is_agent && self.agent_starts >= self.progress.workflow.limits.agent_starts {
+                self.limit_reached = Some(AGENT_LIMIT);
+                break;
+            }
+            let next = self.item_steps.get_mut(step);
+            let Some((attempt, item)) = next.and_then(|i| Some((i.attempt, i.next()?))) else {
+                break;
+            };
+            let work = match self.item_work(step, &item) {
+                Ok(work) => work,
+                Err(e) => return Ok(Some(cannot_run(step, &e))),
+            };
+            let (id, number) = (step.to_string(), item.number);
+            let started = self
+                .run
+                .store(move |s, run| {
+                    let part = run.part(&id, attempt, number);
+                    s.start_workflow_part(&part, &run.token, is_agent, now_ms())
+                })
+                .await?;
+            if !started {
+                return Ok(Some(Halt::Lost));
+            }
+            self.agent_starts += u32::from(is_agent);
+            if let Some(halt) = self.beat_after_start().await? {
+                return Ok(Some(halt));
+            }
+            let running = WorkflowStepStatus::Running.as_str();
+            self.run.publish_item(step, number, None, running);
+            self.spawn(step.to_string(), attempt, Some(item), work, false);
+        }
+        Ok(None)
+    }
+
+    /// Record a new attempt of the For each step `step` with its list: the items of
+    /// an interrupted attempt before it, or a list that is read now. A bad or empty
+    /// list ends the step.
+    async fn begin_items(&mut self, step: &str) -> anyhow::Result<Option<Halt>> {
+        let running = WorkflowStepStatus::Running;
+        let Some(attempt) = self.record_start(step, running, false).await? else {
+            return Ok(Some(Halt::Lost));
+        };
+        if let Some(halt) = self.beat_after_start().await? {
+            return Ok(Some(halt));
+        }
+        self.run.publish(Some(step), None, running.as_str(), None);
+
+        let Some(Step::Foreach { parallel, .. }) = self.progress.workflow.steps.get(step) else {
+            bail!("step `{step}` has no items");
+        };
+        let parallel = *parallel;
+        let id = step.to_string();
+        let left = self
+            .run
+            .store(move |s, run| s.adopt_workflow_parts(&run.row.id, &run.token, &id, attempt))
+            .await?;
+        let items = if let Some(parts) = left {
+            ItemStep::resumed(attempt, parallel, &parts)?
+        } else {
+            let list = match self.read_list(step) {
+                Ok(list) => list,
+                Err(e) => {
+                    let result = not_run(false, format!("{e:#}"));
+                    let owned = self.finish_step(step, attempt, result).await?;
+                    return Ok((!owned).then_some(Halt::Lost));
+                }
+            };
+            let texts: Vec<String> = list.iter().map(Value::to_string).collect();
+            let id = step.to_string();
+            let owned = self
+                .run
+                .store(move |s, run| {
+                    s.add_workflow_parts(&run.row.id, &run.token, &id, attempt, &texts)
+                })
+                .await?;
+            if !owned {
+                return Ok(Some(Halt::Lost));
+            }
+            ItemStep::new(attempt, parallel, &list)
+        };
+        self.item_steps.insert(step.to_string(), items);
+        let owned = self.finish_items(step).await?;
+        Ok((!owned).then_some(Halt::Lost))
+    }
+
+    /// The list of the For each step `step`.
+    fn read_list(&self, step: &str) -> anyhow::Result<Vec<Value>> {
+        let Some(Step::Foreach {
+            items, max_items, ..
+        }) = self.progress.workflow.steps.get(step)
+        else {
+            bail!("step `{step}` has no items");
+        };
+        let (text, source) = self.progress.list(items)?;
+        Ok(parse_items(&text, source, *max_items)?)
+    }
+
+    /// Store the result of the For each step `step` if all its items have ended.
+    /// Returns `false` when the run was lost.
+    async fn finish_items(&mut self, step: &str) -> anyhow::Result<bool> {
+        let over = self.item_steps.get(step).filter(|items| items.is_over());
+        let Some(attempt) = over.map(|items| items.attempt) else {
+            return Ok(true);
+        };
+        self.item_steps.remove(step);
+        let id = step.to_string();
+        let parts: Vec<WorkflowPartRow> = self
+            .run
+            .store(move |s, run| s.workflow_part_results(&run.row.id, &id, attempt))
+            .await?;
+        self.finish_step(step, attempt, items::result(parts)?).await
+    }
+
+    /// Store the result of an attempt. Returns `false` when the run was lost.
+    async fn finish_step(
+        &self,
+        step: &str,
+        attempt: u32,
+        result: StepResult,
+    ) -> anyhow::Result<bool> {
+        let step = step.to_string();
+        self.run
+            .store(move |s, run| {
+                s.finish_workflow_step(
+                    &run.row.id,
+                    &run.token,
+                    &step,
+                    attempt,
+                    result.exit.as_str(),
+                    &result.output,
+                    result.reason.as_deref(),
+                    now_ms(),
+                )
+            })
+            .await
     }
 
     /// Record a new attempt of `step` and return its number, or `None` when
@@ -567,11 +836,7 @@ impl Runner {
     ///
     /// For a workflow that validation does not accept.
     fn work(&self, step: &str) -> anyhow::Result<Work> {
-        let role = |name: &str| {
-            let role = self.progress.workflow.roles.get(name);
-            role.cloned()
-                .with_context(|| format!("unknown role `{name}`"))
-        };
+        let role = |name: &str| self.role(name);
         Ok(
             match self
                 .progress
@@ -615,6 +880,7 @@ impl Runner {
                     },
                     (None, _, _) => bail!("the check has neither a command nor a role"),
                 },
+                Step::Foreach { .. } => bail!("only its items run"),
                 Step::Approval { message } => Work::Approval {
                     message: self.progress.fill(message)?,
                 },
@@ -622,7 +888,46 @@ impl Runner {
         )
     }
 
-    /// Store how a step ended. Returns `false` when the run was lost.
+    fn role(&self, name: &str) -> anyhow::Result<Role> {
+        let role = self.progress.workflow.roles.get(name);
+        role.cloned()
+            .with_context(|| format!("unknown role `{name}`"))
+    }
+
+    /// What the For each step `step` does for `item`.
+    ///
+    /// # Errors
+    ///
+    /// For a workflow that validation does not accept.
+    fn item_work(&self, step: &str, item: &CommandItem) -> anyhow::Result<Work> {
+        let Some(Step::Foreach {
+            role,
+            prompt,
+            run,
+            timeout_secs,
+            ..
+        }) = self.progress.workflow.steps.get(step)
+        else {
+            bail!("it has no items");
+        };
+        let (timeout_secs, is_check) = (*timeout_secs, false);
+        match (run, role, prompt) {
+            (Some(run), _, _) => Ok(Work::Command {
+                run: run.clone(),
+                timeout_secs,
+                is_check,
+            }),
+            (None, Some(name), Some(prompt)) => Ok(Work::Agent {
+                role: self.role(name)?,
+                prompt: self.progress.fill_item(prompt, item)?,
+                timeout_secs,
+                is_check,
+            }),
+            (None, _, _) => bail!("it has neither a command nor a role"),
+        }
+    }
+
+    /// Store how a step or an item ended. Returns `false` when the run was lost.
     ///
     /// # Errors
     ///
@@ -645,20 +950,28 @@ impl Runner {
         let (Some(running), Some(result)) = (self.running.remove(&id), result) else {
             return Ok(true);
         };
-        self.run
+        let RunningStep { step, attempt, .. } = running;
+        let Some(number) = running.item else {
+            return self.finish_step(&step, attempt, result).await;
+        };
+        let (id, exit) = (step.clone(), result.exit.as_str());
+        let owned = self
+            .run
             .store(move |s, run| {
-                s.finish_workflow_step(
-                    &run.row.id,
-                    &run.token,
-                    &running.step,
-                    running.attempt,
-                    result.exit.as_str(),
-                    &result.output,
-                    result.reason.as_deref(),
-                    now_ms(),
-                )
+                let part = run.part(&id, attempt, number);
+                let reason = result.reason.as_deref();
+                s.finish_workflow_part(&part, &run.token, exit, &result.output, reason, now_ms())
             })
-            .await
+            .await?;
+        if !owned {
+            return Ok(false);
+        }
+        let session = running.session.get().map(String::as_str);
+        self.run.publish_item(&step, number, session, exit);
+        if let Some(items) = self.item_steps.get_mut(&step) {
+            items.ended();
+        }
+        self.finish_items(&step).await
     }
 
     /// Leave the run to whoever decides its approvals. Returns `false` when
@@ -813,6 +1126,7 @@ struct StepContext {
     run: Arc<OwnedRun>,
     step: String,
     attempt: u32,
+    item: Option<CommandItem>,
     session: Arc<OnceLock<String>>,
     stop: watch::Receiver<bool>,
 }
@@ -843,6 +1157,12 @@ impl StepContext {
             // The runner records approvals itself.
             Work::Approval { .. } => Ok(None),
         }
+    }
+
+    async fn record_session(&self, id: &str) -> anyhow::Result<bool> {
+        let item = self.item.as_ref().map(|item| item.number);
+        let recorded = self.run.record_session(&self.step, self.attempt, item, id);
+        recorded.await
     }
 
     /// Wait for a turn among the agents of this process, then run the agent.
@@ -896,7 +1216,7 @@ impl StepContext {
             let Ok(id) = session.await else {
                 return false;
             };
-            let recorded = self.run.record_session(&self.step, self.attempt, &id);
+            let recorded = self.record_session(&id);
             // Only the link to the session is missing then. Storing the result
             // finds out whether storage or the run is really gone.
             if let Err(e) = recorded.await {
@@ -934,14 +1254,18 @@ impl StepContext {
             .await?
             .id;
         // Recorded first: a permission prompt must already lead to the run.
-        if !self
-            .run
-            .record_session(&self.step, self.attempt, &session)
-            .await?
-        {
+        self.session.get_or_init(|| session.clone());
+        if !self.record_session(&session).await? {
             return Ok(None);
         }
-        let end = run_command(&self.env, &session, command, timeout_secs).await;
+        let end = run_command(
+            &self.env,
+            &session,
+            command,
+            timeout_secs,
+            self.item.as_ref(),
+        )
+        .await;
         Ok(Some(match end {
             CommandEnd::Exited { code, output } => {
                 let exit = match (code == 0, is_check) {
@@ -976,6 +1300,12 @@ fn not_run(is_check: bool, reason: String) -> StepResult {
         },
         reason: Some(reason),
     }
+}
+
+/// The end of a run with a step that validation should have refused.
+fn cannot_run(step: &str, error: &anyhow::Error) -> Halt {
+    let reason = format!("step `{step}` cannot run: {error:#}");
+    Halt::Stop(Final::Failed(reason))
 }
 
 /// The end of a run that used up its time.

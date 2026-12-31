@@ -3301,8 +3301,8 @@ curl http://localhost:3000/orchestrator/metrics \
 ## Workflows
 
 A workflow is a saved multi-agent process: a JSON file with agent steps,
-commands, checks and approvals. You run it from the app or from a shell. You can write
-the file by hand, as here, or make it in the app (step 7). For four worked examples with
+commands, checks, lists of work and approvals. You run it from the app or from a shell. You can write
+the file by hand, as here, or make it in the app (step 7). For six worked examples with
 pictures, see [`docs/howtos/WORKFLOWS.md`](docs/howtos/WORKFLOWS.md).
 
 **1. Save the file** as `.codemason/workflows/build-and-review.json` in your
@@ -3348,6 +3348,23 @@ It builds the goal, runs the tests, has a second agent judge the result and, if
 the judge says it fails (`contradicted`), builds again with the judge's reason,
 up to 3 times. Then it asks you. Change `cargo nextest run` to your own test
 command. Set a `model` on a role (`"model": "provider/model"`) to choose it.
+
+**The same work for every item of a list** is a For each step, in a file with `"version": 2`:
+
+```json
+"tidy": {
+  "type": "foreach",
+  "items": "{{steps.list.output}}",
+  "max_items": 40,
+  "role": "builder",
+  "prompt": "Correct the spelling in this file: {{item}}"
+}
+```
+
+The list is a JSON array from an input or an earlier step. With `run` in place of `role` and
+`prompt`, a command gets the item as `"$CODEMASON_ITEM"`. `"cost_usd": 5` in `limits` stops a run
+that gets too expensive. See
+[Lists](docs/howtos/WORKFLOWS.md#lists) in the how-to.
 
 **2. Check it:**
 
@@ -3421,7 +3438,7 @@ has:
   click on `Show`, move the pointer away before you click `Approve` or `Reject`: a
   click in the place where `Show` was does not count.
 - **Details of the selected step:** its question, reason, output and earlier
-  attempts. `Open session` shows what the step did, in the transcript. When an approval waits,
+  attempts. A For each step lists its items here; select one for its output and session. `Open session` shows what the step did, in the transcript. When an approval waits,
   type a note if you want one and choose `Approve` or `Reject`.
 
 The view also follows a run started with `cdmn workflow` in a shell; it reads it
@@ -3453,7 +3470,7 @@ A new workflow is saved in the project's `.codemason/workflows`, which is made i
 session's folder if there is none. It hides a workflow of the same name in the user
 config folder.
 
-1. Add steps with `Add agent`, `Add command`, `Add check` and `Add approval`.
+1. Add steps with `Add agent`, `Add command`, `Add check`, `Add for each` and `Add approval`.
 2. Select a step and fill in its settings. With nothing selected you see the
    description, inputs, roles and limits of the workflow.
 3. Link steps: drag an exit of the selected step to another card, or choose `When` and

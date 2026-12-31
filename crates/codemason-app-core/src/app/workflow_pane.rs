@@ -24,7 +24,8 @@ use super::App;
 use super::command_place::MainOutcome;
 use crate::app::state::LogLevel;
 use crate::workflow_pane::{
-    ActionResult, EndedAction, PaneRead, RunView, RunningAction, WorkflowPaneAction,
+    ActionResult, EndedAction, ItemKey, ItemOutput, PaneRead, RunView, RunningAction,
+    WorkflowPaneAction,
 };
 
 /// How many runs the pane offers.
@@ -116,9 +117,10 @@ impl App {
         let service = self.workflow_service();
         let asked = self.workflow_pane.selected_run.clone();
         let is_opened = self.workflow_pane.is_opened;
+        let item = self.workflow_pane.selected_item().cloned();
         let slot = Arc::clone(&self.workflow_pane.slot);
         runtime.spawn(async move {
-            let read = read_pane(service, asked, is_opened, folder).await;
+            let read = read_pane(service, asked, is_opened, folder, item).await;
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(read);
         });
     }
@@ -368,6 +370,7 @@ async fn read_pane(
     asked: Option<String>,
     is_opened: bool,
     folder: PathBuf,
+    item: Option<ItemKey>,
 ) -> PaneRead {
     let service = Arc::new(service);
     let runs = service.run_heads(LISTED_RUNS).await;
@@ -382,12 +385,28 @@ async fn read_pane(
             run.map_err(|e| e.to_string())
         }
     };
+    // Read after the run: of an item that is shown as ended, the output is there.
+    let (run, item) = match (run, item) {
+        (Ok(Some(run)), Some(item)) => {
+            let id = &run.report.run.id;
+            let read = service.item_output(id, &item.step, item.attempt, item.number);
+            match read.await {
+                Ok(text) => {
+                    let text = text.map(Arc::from);
+                    (Ok(Some(run)), Some(ItemOutput { item, text }))
+                }
+                Err(e) => (Err(e.to_string()), None),
+            }
+        }
+        (run, _) => (run, None),
+    };
     PaneRead {
         asked,
         is_opened,
         folder,
         runs,
         run,
+        item,
     }
 }
 

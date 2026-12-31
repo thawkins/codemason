@@ -9,16 +9,17 @@
 //! run), `super::progress` (rebuilding a run from its records),
 //! `codemason-storage` (run records), `codemason-workflow` (inputs).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
 use codemason_storage::{
-    CancelOutcome, DecideOutcome, NewWorkflowRun, SessionKind, Storage, WorkflowRunRow,
-    WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
+    CancelOutcome, DecideOutcome, NewWorkflowRun, SessionKind, Storage, TreeCost, WorkflowPart,
+    WorkflowPartRow, WorkflowPartStatus, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
+    WorkflowStepStatus,
 };
-use codemason_workflow::{Exit, Outcome, resolve_inputs};
+use codemason_workflow::{Exit, Outcome, Step, Workflow, resolve_inputs};
 use tokio::task::JoinHandle;
 
 use super::discovery::{
@@ -29,6 +30,8 @@ use super::live::LiveRun;
 use super::progress::Progress;
 use super::runner::{Claim, RunEnd, Runner, Timing, now_ms, publish_update};
 use super::steps::{PromptMode, StepEnv};
+use crate::agent::ModelRef;
+use crate::cost::is_free_provider;
 use crate::session::processor::SessionProcessor;
 
 /// A run that this process is advancing. Dropping it does not stop the run.
@@ -132,6 +135,50 @@ pub struct RunReport {
     pub steps: Vec<WorkflowStepRow>,
     /// The approvals that wait for a decision.
     pub waiting: Vec<WaitingApproval>,
+    /// What all sessions of the run have cost so far.
+    pub cost: TreeCost,
+    /// The items of every For each step, in order and without their outputs.
+    pub parts: Vec<WorkflowPartRow>,
+}
+
+/// How far the items of a For each step are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PartCount {
+    /// All items of the list.
+    pub total: u32,
+    /// Those that ended well.
+    pub done: u32,
+    /// Those that failed.
+    pub failed: u32,
+    /// Those that were started and have not ended.
+    pub running: u32,
+}
+
+impl RunReport {
+    /// The items of one attempt of a step, in order.
+    pub fn parts_of(&self, step: &str, attempt: u32) -> impl Iterator<Item = &WorkflowPartRow> {
+        let parts = self.parts.iter();
+        parts.filter(move |part| part.step == step && part.attempt == attempt)
+    }
+
+    /// How far the items of one attempt of a step are, or `None` when it has none.
+    pub fn part_count(&self, step: &str, attempt: u32) -> Option<PartCount> {
+        let mut count = PartCount::default();
+        for part in self.parts_of(step, attempt) {
+            count.total += 1;
+            match part.status {
+                WorkflowPartStatus::Finished if part.exit.as_deref() == Some("done") => {
+                    count.done += 1;
+                }
+                WorkflowPartStatus::Finished => count.failed += 1,
+                WorkflowPartStatus::Running => count.running += 1,
+                WorkflowPartStatus::Pending
+                | WorkflowPartStatus::Interrupted
+                | WorkflowPartStatus::Cancelled => {}
+            }
+        }
+        (count.total > 0).then_some(count)
+    }
 }
 
 /// A run as shown in a list of runs.
@@ -220,6 +267,46 @@ impl WorkflowService {
             &self.working_dir,
             &self.processor.load_config_cached(),
         )
+    }
+
+    /// The models that agents of `workflow` would use now and that have no known
+    /// price, by name. `limits.cost_usd` does not cover them.
+    pub fn unpriced_models(&self, workflow: &Workflow) -> Vec<String> {
+        let config = self.processor.load_config_cached();
+        let prices = crate::cost::merged_prices(&config.prices);
+        let used = workflow.steps.values().filter_map(|step| match step {
+            Step::Agent { role, .. } => Some(role),
+            Step::Check {
+                role, run: None, ..
+            }
+            | Step::Foreach {
+                role, run: None, ..
+            } => role.as_ref(),
+            Step::Check { run: Some(_), .. }
+            | Step::Foreach { run: Some(_), .. }
+            | Step::Command { .. }
+            | Step::Approval { .. } => None,
+        });
+        let models: BTreeSet<String> = used
+            .filter_map(|name| {
+                let role = workflow.roles.get(name)?;
+                let model = match self.processor.agent_manager.get() {
+                    Some(manager) => manager.resolve_subagent_model(
+                        &role.agent,
+                        role.model.as_deref(),
+                        &self.working_dir,
+                        &config,
+                        "workflow step",
+                    ),
+                    None => role.model.clone(),
+                };
+                let model = ModelRef::split_slash_or_colon(&model?)?;
+                let is_known =
+                    is_free_provider(&model.provider_id) || prices.contains_key(&model.model_id);
+                (!is_known).then_some(model.model_id)
+            })
+            .collect();
+        models.into_iter().collect()
     }
 
     /// Find the workflow called `name` as [`Self::load`] does, and read it.
@@ -873,6 +960,30 @@ impl WorkflowService {
         canonical(std::path::Path::new(folder)) == canonical(&self.working_dir)
     }
 
+    /// All that one item of a For each step wrote; `None` when it has not finished.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError::Internal`] when storage fails.
+    pub async fn item_output(
+        &self,
+        run_id: &str,
+        step: &str,
+        attempt: u32,
+        number: u32,
+    ) -> Result<Option<String>, WorkflowError> {
+        let (run_id, step) = (run_id.to_string(), step.to_string());
+        let read = move |storage: &Storage| {
+            storage.workflow_part_output(&WorkflowPart {
+                run_id: &run_id,
+                step: &step,
+                attempt,
+                number,
+            })
+        };
+        Ok(self.processor.storage_op(read).await?)
+    }
+
     /// Whether this service can continue `run`: when it belongs to its folder, or
     /// a job started it and [`Self::with_job_runs_of_any_folder`] was asked for.
     #[must_use]
@@ -978,7 +1089,11 @@ fn read_report(
         is_live(row.owner.as_deref(), row.heartbeat_ms, stale_before),
         !waiting.is_empty(),
     );
+    let cost = storage.session_tree_cost(&row.run_session_id)?;
+    let parts = storage.workflow_parts(&row.id)?;
     Ok(RunReport {
+        cost,
+        parts,
         run: row,
         status,
         steps,

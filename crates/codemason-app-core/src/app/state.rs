@@ -4603,7 +4603,8 @@ pub struct App {
     /// Parent session of every sub-agent child session spawned while any
     /// sub-agent is running, so the Sessions tree can hang a running
     /// grandchild under its nearest listed ancestor after its own parent
-    /// task has finished. Cleared once no sub-agent runs.
+    /// task has finished. Once no sub-agent runs, only what is above those in
+    /// [`Self::agents_history`] stays.
     pub subagent_parents: HashMap<String, String>,
     /// Which session shows each workflow run this process advances or has
     /// parked, by the run's own session.

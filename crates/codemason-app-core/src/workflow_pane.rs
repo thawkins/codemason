@@ -14,9 +14,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use codemason_agent::workflow::{DisplayStatus, RunHandle, RunHead, RunReport, WorkflowError};
-use codemason_storage::{WorkflowRunRow, WorkflowStepRow, WorkflowStepStatus};
+use codemason_agent::workflow::{
+    DisplayStatus, PartCount, RunHandle, RunHead, RunReport, WorkflowError,
+};
+use codemason_storage::{
+    WorkflowPartRow, WorkflowPartStatus, WorkflowRunRow, WorkflowStepRow, WorkflowStepStatus,
+};
 use codemason_types::strutil::floor_char_boundary;
+use codemason_workflow::items::item_text;
 pub use codemason_workflow::{Exit, Link};
 use codemason_workflow::{Step, Workflow, layout};
 use tokio::task::JoinHandle;
@@ -27,6 +32,9 @@ pub(crate) const WORKFLOW_PANE_REFRESH: Duration = Duration::from_secs(3);
 
 /// The most bytes of a step's output that are shown.
 const SHOWN_TEXT: usize = 32 * 1024;
+
+/// The most bytes of an item, and of a reason, in the title of an item.
+const TITLE_TEXT: usize = 200;
 
 /// What the Workflow tab shows. Each side keeps its state while the other one is
 /// shown.
@@ -80,14 +88,84 @@ impl StepState {
             WorkflowStepStatus::Interrupted => Self::Interrupted,
             WorkflowStepStatus::Cancelled => Self::Cancelled,
             // An exit this build does not know must not look like a success.
-            WorkflowStepStatus::Finished => Self::Finished(
-                attempt
-                    .exit
-                    .as_deref()
-                    .and_then(Exit::parse)
-                    .unwrap_or(Exit::Failed),
-            ),
+            WorkflowStepStatus::Finished => Self::finished(attempt.exit.as_deref()),
         }
+    }
+
+    /// The state of the item `part` in a run that stands at `run`.
+    fn of_item(part: &WorkflowPartRow, run: DisplayStatus) -> Self {
+        match part.status {
+            WorkflowPartStatus::Pending => Self::NotStarted,
+            WorkflowPartStatus::Running if run == DisplayStatus::Interrupted => Self::Interrupted,
+            WorkflowPartStatus::Running => Self::Running,
+            WorkflowPartStatus::Interrupted => Self::Interrupted,
+            WorkflowPartStatus::Cancelled => Self::Cancelled,
+            WorkflowPartStatus::Finished => Self::finished(part.exit.as_deref()),
+        }
+    }
+
+    fn finished(exit: Option<&str>) -> Self {
+        Self::Finished(exit.and_then(Exit::parse).unwrap_or(Exit::Failed))
+    }
+}
+
+/// One item of a For each step.
+#[derive(Debug, Clone)]
+pub struct ItemView {
+    /// The item as stored, without its output.
+    pub row: WorkflowPartRow,
+    /// The item as its agent or command got it.
+    pub text: String,
+    /// Its number, the start of [`Self::text`] and, when it failed, why.
+    pub title: String,
+    /// Where it stands.
+    pub state: StepState,
+}
+
+impl ItemView {
+    fn new(row: &WorkflowPartRow, run: DisplayStatus) -> Self {
+        // The item is JSON text; one that cannot be read is shown as it is.
+        let text = serde_json::from_str(&row.item)
+            .map_or_else(|_| row.item.clone(), |item| item_text(&item));
+        let state = StepState::of_item(row, run);
+        let mut title = format!("{} {}", row.number, beginning(&text));
+        if state == StepState::Finished(Exit::Failed)
+            && let Some(reason) = &row.reason
+        {
+            title = format!("{title}: {}", beginning(reason));
+        }
+        Self {
+            row: row.clone(),
+            text,
+            title,
+            state,
+        }
+    }
+}
+
+/// The part of `text` that a title has. What is behind it is seen in the details.
+fn beginning(text: &str) -> &str {
+    &text[..floor_char_boundary(text, TITLE_TEXT)]
+}
+
+/// Names one item of the shown run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemKey {
+    /// Id of the For each step.
+    pub step: String,
+    /// The attempt of the step.
+    pub attempt: u32,
+    /// Its place in the list, from 1.
+    pub number: u32,
+}
+
+/// How far the items of a step are, such as `3 of 8, 1 failed`.
+fn progress(count: PartCount) -> String {
+    let done = format!("{} of {}", count.done, count.total);
+    if count.failed == 0 {
+        done
+    } else {
+        format!("{done}, {} failed", count.failed)
     }
 }
 
@@ -102,6 +180,10 @@ pub struct StepView {
     pub state: StepState,
     /// Every attempt, oldest first.
     pub attempts: Vec<WorkflowStepRow>,
+    /// How far the items of the latest attempt are; `None` for a step without items.
+    pub progress: Option<String>,
+    /// The items of each attempt of a For each step, in order.
+    items: BTreeMap<u32, Vec<ItemView>>,
 }
 
 /// A link drawn between two steps.
@@ -152,6 +234,7 @@ impl Graph {
             Step::Check { repeat: None, .. }
             | Step::Agent { .. }
             | Step::Command { .. }
+            | Step::Foreach { .. }
             | Step::Approval { .. } => None,
         });
         Self {
@@ -237,6 +320,14 @@ impl RunView {
             step.attempts.sort_by_key(|attempt| attempt.attempt);
             if let Some(latest) = step.attempts.last() {
                 step.state = StepState::of(latest, report.status);
+                let count = report.part_count(&step.id, latest.attempt);
+                step.progress = count.map(progress);
+            }
+        }
+        for part in &report.parts {
+            if let Some(step) = steps.iter_mut().find(|step| step.id == part.step) {
+                let items = step.items.entry(part.attempt).or_default();
+                items.push(ItemView::new(part, report.status));
             }
         }
         Self {
@@ -247,6 +338,15 @@ impl RunView {
                 .map(|workflow| Graph::new(&workflow))
                 .map_err(|e| e.to_string()),
         }
+    }
+
+    /// Whether the run has `item`.
+    fn has(&self, item: &ItemKey) -> bool {
+        let step = self.steps.iter().find(|step| step.id == item.step);
+        let mut items = step
+            .map_or(&[][..], |step| step.items_of(item.attempt))
+            .iter();
+        items.any(|it| it.row.number == item.number)
     }
 
     /// Whether the run has not ended and one of its steps waits for an approval.
@@ -295,7 +395,15 @@ impl StepView {
             kind,
             state: StepState::NotStarted,
             attempts: Vec::new(),
+            progress: None,
+            items: BTreeMap::new(),
         }
+    }
+
+    /// The items of `attempt`, in order; none for a step without items.
+    #[must_use]
+    pub fn items_of(&self, attempt: u32) -> &[ItemView] {
+        self.items.get(&attempt).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -324,6 +432,27 @@ pub(crate) struct PaneRead {
     pub(crate) runs: Result<Vec<RunHead>, String>,
     /// The run, `None` when `folder` has none, or why it could not be read.
     pub(crate) run: Result<Option<RunView>, String>,
+    /// The item that was selected, with its output.
+    pub(crate) item: Option<ItemOutput>,
+}
+
+/// What is known of the output of the selected item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemText {
+    /// It is not read yet.
+    NotRead,
+    /// The item has not ended.
+    Nothing,
+    /// All that it wrote.
+    Text(Arc<str>),
+}
+
+/// What an item wrote, as last read.
+#[derive(Debug, Clone)]
+pub(crate) struct ItemOutput {
+    pub(crate) item: ItemKey,
+    /// Shared, so that a frame does not copy it. `None` before the item has ended.
+    pub(crate) text: Option<Arc<str>>,
 }
 
 /// What the app has to do once an action has succeeded.
@@ -398,6 +527,10 @@ pub struct WorkflowPane {
     /// Id of the selected step. Private, so that every change of it goes
     /// through [`Self::select_step`].
     selected_step: Option<String>,
+    /// The selected item of that step.
+    selected_item: Option<ItemKey>,
+    /// The output of an item that is or was selected.
+    item_output: Option<ItemOutput>,
     /// The note typed for a decision about the selected step.
     pub note: String,
     /// Why the last read failed. The next successful read clears it.
@@ -445,6 +578,39 @@ impl WorkflowPane {
             self.note.clear();
         }
         self.selected_step = step;
+        self.select_item(None);
+    }
+
+    /// The selected item of the selected step.
+    #[must_use]
+    pub const fn selected_item(&self) -> Option<&ItemKey> {
+        self.selected_item.as_ref()
+    }
+
+    /// Select an item of the selected step, whose output is read next.
+    ///
+    /// # Arguments
+    ///
+    /// * `item` - the item; `None` for no item.
+    pub fn select_item(&mut self, item: Option<ItemKey>) {
+        if self.selected_item == item {
+            return;
+        }
+        self.read_again |= item.is_some();
+        self.selected_item = item;
+        self.item_output = None;
+    }
+
+    /// What the selected item wrote.
+    #[must_use]
+    pub fn item_output(&self) -> ItemText {
+        match &self.item_output {
+            None => ItemText::NotRead,
+            Some(ItemOutput { text: None, .. }) => ItemText::Nothing,
+            Some(ItemOutput {
+                text: Some(text), ..
+            }) => ItemText::Text(Arc::clone(text)),
+        }
     }
 
     /// Whether a read has looked for the run to show, so that without one there
@@ -538,6 +704,8 @@ impl WorkflowPane {
         self.run = None;
         self.run_waits = false;
         self.selected_step = None;
+        self.selected_item = None;
+        self.item_output = None;
         self.note.clear();
         self.error = None;
         self.action_error = None;
@@ -576,6 +744,16 @@ impl WorkflowPane {
             if !run.steps.iter().any(|step| Some(&*step.id) == selected) {
                 self.select_step(run.step_to_select().map(|step| step.id.clone()));
             }
+            // A resume moves the items to the next attempt.
+            if self.selected_item.as_ref().is_some_and(|it| !run.has(it)) {
+                self.select_item(None);
+            }
+        }
+        // Another one can be selected by now.
+        if let Some(item) = read.item
+            && self.selected_item.as_ref() == Some(&item.item)
+        {
+            self.item_output = Some(item);
         }
         // What changed since the read started is newer, and is read next.
         if !self.read_again {

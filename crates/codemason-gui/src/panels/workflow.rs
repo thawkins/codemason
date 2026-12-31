@@ -22,13 +22,16 @@
 //! Dependencies: `egui`, `codemason-app-core` for the run, and
 //! [`crate::material`].
 
+mod items;
+
 use codemason_agent::workflow::DisplayStatus;
-use codemason_agent::workflow::render::short_run_id;
+use codemason_agent::workflow::render::{cost_text, short_run_id};
 use codemason_app_core::app::App;
 use codemason_app_core::workflow_pane::{
-    Exit, RunView, StepState, StepView, WorkflowPane, WorkflowPaneAction, shown_text,
+    Exit, ItemKey, ItemText, RunView, StepState, StepView, WorkflowPane, WorkflowPaneAction,
+    shown_text,
 };
-use codemason_storage::WorkflowStepRow;
+use codemason_storage::{TreeCost, WorkflowStepRow};
 use egui::{
     EventFilter, FontId, Id, Key, Modifiers, Response, Role, ScrollArea, Sense, Vec2, ViewportId,
     WidgetInfo,
@@ -129,6 +132,8 @@ const ERROR_CHARS: usize = 600;
 
 /// What a person asked for in one frame, done after the pane is drawn.
 enum Request {
+    /// Select this item of the selected step.
+    SelectItem(ItemKey),
     SelectRun(String),
     SelectStep(String),
     /// Select this step, which waits for a decision, and bring that into view.
@@ -314,6 +319,7 @@ pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     match request {
         Request::SelectRun(id) => app.select_workflow_run(id),
         Request::SelectStep(id) => app.workflow_pane.select_step(Some(id)),
+        Request::SelectItem(item) => app.workflow_pane.select_item(Some(item)),
         Request::ShowApproval(step) => {
             if let Some(run) = &app.workflow_pane.run {
                 let reveal = Reveal {
@@ -433,7 +439,13 @@ fn pane_body(
     let selected = selected.as_deref();
     step_list(ui, palette, run, selected, request);
     if let Some(step) = run.steps.iter().find(|s| Some(s.id.as_str()) == selected) {
-        let asked = details(ui, palette, run, step, &mut pane.note, blocked, request);
+        let chosen = Chosen {
+            run,
+            step,
+            item: pane.selected_item().cloned(),
+            output: pane.item_output(),
+        };
+        let asked = details(ui, palette, &chosen, &mut pane.note, blocked, request);
         let pass = pass_nr(ui.ctx());
         if reveal.is_some_and(|it| {
             it.run == run.report.run.id && it.step == step.id && it.pass + 1 == pass
@@ -530,10 +542,15 @@ const fn status_icon(status: DisplayStatus) -> Icon {
     }
 }
 
-/// Why the run ended, and where it works when a job started it or it can only be
+/// What the run has cost, why it ended, and where it works when a job started it or it can only be
 /// looked at. The folder of a job's run is shown for every one: a person who approves
 /// it from another project must see whose rules hold.
 fn run_notes(ui: &mut egui::Ui, palette: &Palette, run: &RunView) {
+    if run.report.cost != TreeCost::default() {
+        let text = format!("Cost: {}", cost_text(&run.report.cost));
+        let ink = rgb(palette.m3.on_surface_variant);
+        paragraph(ui, &text, text_size::BODY, ink);
+    }
     if let Some(reason) = &run.report.run.reason {
         plain_text(ui, palette, "run_reason", "Reason", reason, false);
     }
@@ -626,12 +643,13 @@ fn kind_of(step: &StepView) -> &'static str {
     step.kind.unwrap_or("step")
 }
 
-/// `step` as the graph and the list show it.
+/// `step` as the graph and the list show it. One with items has their count in place
+/// of its type.
 fn card_of(step: &StepView, selected: bool) -> StepCard<'_> {
     let (icon, tone) = look(step.state);
     StepCard {
         title: &step.id,
-        kind: kind_of(step),
+        kind: step.progress.as_deref().unwrap_or_else(|| kind_of(step)),
         state: step.state.as_str(),
         icon,
         tone,
@@ -710,6 +728,7 @@ fn step_list(
             .collect(),
         at,
         first_is_apart: false,
+        only_in_view: false,
         height: ROW_HEIGHT * run.steps.len().min(LIST_ROWS) as f32,
     };
     let (response, to) = list.show(ui, palette);
@@ -736,6 +755,8 @@ pub(super) struct StepList<'a> {
     pub at: Option<usize>,
     /// Whether the first row is no step: a line sets it apart from the steps.
     pub first_is_apart: bool,
+    /// Whether rows that are scrolled away are left out, for a list that can be long.
+    pub only_in_view: bool,
     /// Its height in points; more rows scroll.
     pub height: f32,
 }
@@ -778,7 +799,16 @@ impl StepList<'_> {
             .auto_shrink(false)
             .show(&mut rows, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
+                let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
                 for (index, card) in self.rows.iter().enumerate() {
+                    let place = egui::Rect::from_min_size(ui.cursor().min, size);
+                    if self.only_in_view && !ui.is_rect_visible(place) {
+                        let (_, rect) = ui.allocate_space(size);
+                        if moved && self.at == Some(index) {
+                            ui.scroll_to_rect(rect, None);
+                        }
+                        continue;
+                    }
                     let row = ui.push_id(index, |ui| step_row(ui, palette, card)).inner;
                     if self.first_is_apart && index == 0 {
                         ui.add_space(space::XS);
@@ -831,18 +861,28 @@ fn list_key(ui: &egui::Ui, list: &Response, at: Option<usize>, rows: usize) -> O
     (Some(to) != at).then_some(to)
 }
 
+/// The selected step and what of it is selected.
+struct Chosen<'a> {
+    run: &'a RunView,
+    step: &'a StepView,
+    /// The selected item.
+    item: Option<ItemKey>,
+    /// See [`WorkflowPane::item_output`].
+    output: ItemText,
+}
+
 /// Everything about the selected step. Returns the part from its name down to the
 /// decision.
 fn details(
     ui: &mut egui::Ui,
     palette: &Palette,
-    run: &RunView,
-    step: &StepView,
+    chosen: &Chosen<'_>,
     note: &mut String,
     blocked: bool,
     request: &mut Option<Request>,
 ) -> egui::Rect {
     let m3 = &palette.m3;
+    let (run, step) = (chosen.run, chosen.step);
     // The state of the details (what is open or scrolled) and their buttons
     // belong to one attempt: a press never lands on a step drawn later.
     ui.push_id((&run.report.run.id, &step.id, step.attempts.len()), |ui| {
@@ -860,12 +900,13 @@ fn details(
         decision(ui, palette, run, step, note, blocked, request);
         *asked.bottom_mut() = ui.min_rect().bottom();
         if let Some(attempt) = latest {
+            items::items(ui, palette, chosen, attempt, request);
             attempt_texts(ui, palette, step, attempt);
         }
         let earlier = step.attempts.len().saturating_sub(1);
         for attempt in step.attempts[..earlier].iter().rev() {
             ui.push_id(attempt.attempt, |ui| {
-                earlier_attempt(ui, palette, step, attempt, request);
+                earlier_attempt(ui, palette, chosen, attempt, request);
             });
         }
         asked
@@ -982,7 +1023,7 @@ fn late_note(ui: &mut egui::Ui, palette: &Palette, id: Id, note: &mut String, an
 fn earlier_attempt(
     ui: &mut egui::Ui,
     palette: &Palette,
-    step: &StepView,
+    chosen: &Chosen<'_>,
     attempt: &WorkflowStepRow,
     request: &mut Option<Request>,
 ) {
@@ -1009,7 +1050,8 @@ fn earlier_attempt(
     if open {
         let label = format!("{OPEN_SESSION} of attempt {}", attempt.attempt);
         session_button(ui, palette, Some(attempt), &label, request);
-        attempt_texts(ui, palette, step, attempt);
+        items::items(ui, palette, chosen, attempt, request);
+        attempt_texts(ui, palette, chosen.step, attempt);
     }
 }
 
@@ -1045,7 +1087,7 @@ fn attempt_texts(ui: &mut egui::Ui, palette: &Palette, step: &StepView, attempt:
 }
 
 /// `text` exactly as it is, under `heading`, in a scroll area of its own.
-/// `has_session` says whether the step's session holds what is cut off.
+/// `has_session` says whether a session holds what is cut off.
 fn plain_text(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -1067,7 +1109,7 @@ fn plain_text(
         });
     if cut {
         let rest = if has_session {
-            "Only the first 32 KB are shown. The step's session has the rest."
+            "Only the first 32 KB are shown. The session has the rest."
         } else {
             "Only the first 32 KB are shown."
         };

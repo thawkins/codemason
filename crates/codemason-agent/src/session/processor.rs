@@ -389,6 +389,7 @@ pub(crate) async fn dispatch_tool_with_permissions(
         id: tc.id.clone(),
         name: tc.name.clone(),
         input: tool_input.clone(),
+        note: crate::session::permissions::question_note(),
     };
     if tc.name == "Bash" {
         let sub_commands = split_bash_command(&resource);
@@ -3959,12 +3960,13 @@ impl SessionProcessor {
         // can be of another model: as `Event::TokenUsage` they would count for the
         // size of the context.
         let check_usage = Arc::new(Mutex::new(Vec::new()));
-        let publish_run_cost_summary = self.run_cost_summary_publisher(
+        let turn_cost = self.turn_cost(
             session_id,
             &turn,
             usage_accum.clone(),
             Arc::clone(&check_usage),
         );
+        let publish_run_cost_summary = |duration_ms| turn_cost.publish(duration_ms);
 
         // 3-5. System prompt, chat history, and the agent-loop setup.
         let setup_msg_id = turn_user_msg_id.clone();
@@ -6019,64 +6021,25 @@ impl SessionProcessor {
         })
     }
 
-    /// Build the closure that publishes (and persists) this run's
-    /// `Event::RunCostSummary` from the accumulated token usage (T-012).
-    fn run_cost_summary_publisher(
+    /// The cost of this turn, from the accumulated token usage (T-012).
+    fn turn_cost(
         &self,
         session_id: &str,
         turn: &crate::session::loop_steps::TurnClient,
         accum: Arc<Mutex<(u64, u64)>>,
         check_usage: Arc<Mutex<Vec<UsageRecord>>>,
-    ) -> impl Fn(u64) + use<> {
-        let prices = merged_prices(&turn.session_config.prices);
-        let bus = self.event_bus.clone();
-        let storage = self.session_manager.storage().clone();
-        let sid = session_id.to_string();
-        let model_id = turn.model_ref.model_id.clone();
-        move |duration_ms: u64| {
-            let (input_tokens, output_tokens) = accum
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            let mut usage = check_usage
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            usage.push(UsageRecord {
-                model_id: model_id.clone(),
-                input_tokens,
-                output_tokens,
-            });
-            let summary = compute_run_cost(usage, &prices);
-            // Persist the summary so it can be attached to an explicit
-            // `--include-cost` session export (FR-018). Stored separately
-            // from the transcript so the default export never leaks cost.
-            let row = crate::storage::RunCostSummaryRow {
-                id: Uuid::new_v4().to_string(),
-                session_id: sid.clone(),
-                model_id: model_id.clone(),
-                input_tokens: summary.total_input_tokens,
-                output_tokens: summary.total_output_tokens,
-                total_cost_usd: summary.total_cost_usd,
-                duration_ms,
-                created_at: chrono::Utc::now().to_rfc3339(),
-            };
-            let storage_for_persist = storage.clone();
-            tokio::task::spawn_blocking(move || {
-                // Best-effort persist: a failure silently breaks the
-                // `--include-cost` export, so at least log it.
-                if let Err(e) = storage_for_persist.create_run_cost_summary(&row) {
-                    tracing::warn!(error = %e, "run cost summary persist failed");
-                }
-            });
-            bus.publish(Event::RunCostSummary {
-                session_id: sid.clone(),
-                model_id: model_id.clone(),
-                input_tokens: summary.total_input_tokens,
-                output_tokens: summary.total_output_tokens,
-                total_cost_usd: summary.total_cost_usd,
-                duration_ms,
-            });
+    ) -> TurnCost {
+        TurnCost {
+            prices: merged_prices(&turn.session_config.prices),
+            bus: self.event_bus.clone(),
+            sessions: Arc::clone(&self.session_manager),
+            session_id: session_id.to_string(),
+            model_id: turn.model_ref.model_id.clone(),
+            is_free: crate::cost::is_free_provider(&turn.model_ref.provider_id),
+            accum,
+            check_usage,
+            start: std::time::Instant::now(),
+            is_stored: AtomicBool::new(false),
         }
     }
 
@@ -7424,6 +7387,99 @@ enum StepExit {
     Break,
     /// Return this result from the turn immediately (`return`).
     Return(Result<Message>),
+}
+
+/// What a turn costs. It is stored once: when the turn publishes it, or else when this
+/// is dropped, as a turn that ran out of time or ended with an error was paid for too.
+struct TurnCost {
+    prices: crate::cost::PriceTable,
+    bus: Arc<EventBus>,
+    sessions: Arc<SessionManager>,
+    session_id: String,
+    model_id: String,
+    is_free: bool,
+    /// Input and output tokens of the agent's own requests.
+    accum: Arc<Mutex<(u64, u64)>>,
+    /// The requests of a loop's checks.
+    check_usage: Arc<Mutex<Vec<UsageRecord>>>,
+    start: std::time::Instant,
+    is_stored: AtomicBool,
+}
+
+impl TurnCost {
+    /// Every request of the turn so far.
+    fn usage(&self) -> Vec<UsageRecord> {
+        let (input_tokens, output_tokens) = *self
+            .accum
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut usage = self
+            .check_usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        usage.push(UsageRecord {
+            model_id: self.model_id.clone(),
+            input_tokens,
+            output_tokens,
+        });
+        usage
+    }
+
+    /// Persists the summary so it can be attached to an explicit `--include-cost`
+    /// session export (FR-018). Stored separately from the transcript so the default
+    /// export never leaks cost.
+    fn store(&self, duration_ms: u64) -> crate::cost::RunCostSummary {
+        self.is_stored.store(true, Ordering::Relaxed);
+        let summary = compute_run_cost(self.usage(), &self.prices);
+        let row = crate::storage::RunCostSummaryRow {
+            id: Uuid::new_v4().to_string(),
+            session_id: self.session_id.clone(),
+            model_id: self.model_id.clone(),
+            input_tokens: summary.total_input_tokens,
+            output_tokens: summary.total_output_tokens,
+            total_cost_usd: summary.total_cost_usd,
+            duration_ms,
+            created_at: chrono::Utc::now().to_rfc3339(),
+        };
+        let unpriced = summary.unpriced.clone();
+        let unpriced = unpriced.filter(|model| !(self.is_free && *model == self.model_id));
+        self.sessions.write_cost(row, unpriced);
+        summary
+    }
+
+    /// Stores the cost and publishes this run's `Event::RunCostSummary` (T-012).
+    fn publish(&self, duration_ms: u64) {
+        let summary = self.store(duration_ms);
+        self.bus.publish(Event::RunCostSummary {
+            session_id: self.session_id.clone(),
+            model_id: self.model_id.clone(),
+            input_tokens: summary.total_input_tokens,
+            output_tokens: summary.total_output_tokens,
+            total_cost_usd: summary.total_cost_usd,
+            duration_ms,
+        });
+    }
+}
+
+impl Drop for TurnCost {
+    fn drop(&mut self) {
+        let is_unused = || {
+            let usage = self.usage();
+            usage
+                .iter()
+                .all(|it| it.input_tokens + it.output_tokens == 0)
+        };
+        // Storing needs the runtime, which is gone when the process ends.
+        if self.is_stored.load(Ordering::Relaxed)
+            || is_unused()
+            || tokio::runtime::Handle::try_current().is_err()
+        {
+            return;
+        }
+        let duration_ms = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.store(duration_ms);
+    }
 }
 
 /// The borrowed inputs a turn hands to

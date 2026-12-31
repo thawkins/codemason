@@ -169,6 +169,9 @@ pub enum Question {
         /// The value of each input, for the person to change. An input without
         /// a default has none at first.
         inputs: BTreeMap<String, String>,
+        /// With a cost limit, the models that it does not cover because they have
+        /// no known price.
+        unpriced: Vec<String>,
     },
 }
 
@@ -286,7 +289,8 @@ enum Done {
     Loaded {
         folder: PathBuf,
         text: String,
-        result: Result<LoadedWorkflow, Failure>,
+        /// What was loaded, and the models that its cost limit does not cover.
+        result: Result<(LoadedWorkflow, Vec<String>), Failure>,
     },
     Started {
         /// The session that started the run.
@@ -980,7 +984,7 @@ impl App {
         self.start_workflow_work(WorkKind::Read, async move {
             Done::Loaded {
                 folder,
-                result: load_for_run(&service, file, text.clone()).await,
+                result: load_to_ask(&service, file, text.clone()).await,
                 text,
             }
         });
@@ -1073,8 +1077,15 @@ impl App {
                     self.workflow_editor.error = Some(why);
                 }
             }
-            (Question::Start { loaded, inputs }, Answer::Start) => {
-                self.start_edited_workflow(loaded, inputs);
+            (
+                Question::Start {
+                    loaded,
+                    inputs,
+                    unpriced,
+                },
+                Answer::Start,
+            ) => {
+                self.start_edited_workflow(loaded, inputs, unpriced);
             }
             (
                 question @ Question::Unsaved(_),
@@ -1376,12 +1387,21 @@ impl App {
     }
 
     /// Start the run that the person agreed to.
-    fn start_edited_workflow(&mut self, loaded: LoadedWorkflow, inputs: BTreeMap<String, String>) {
+    fn start_edited_workflow(
+        &mut self,
+        loaded: LoadedWorkflow,
+        inputs: BTreeMap<String, String>,
+        unpriced: Vec<String>,
+    ) {
         let given = given_inputs(&loaded.workflow, &inputs);
         let resolved = resolve_inputs(&loaded.workflow, given.clone());
         let source = loaded.source.clone();
         // It is asked again when something is in the way.
-        self.workflow_editor.answering = Some(Question::Start { loaded, inputs });
+        self.workflow_editor.answering = Some(Question::Start {
+            loaded,
+            inputs,
+            unpriced,
+        });
         if self.workflow_editor.start_folder != self.workflow_folder() {
             let why = format!("{OTHER_FOLDER} {CANCEL_AND_RUN_AGAIN}");
             self.workflow_editor.refuse(WorkKind::Start, why);
@@ -1564,14 +1584,18 @@ impl App {
                     return;
                 }
                 match result {
-                    Ok(loaded) => {
+                    Ok((loaded, unpriced)) => {
                         let defaults = loaded.workflow.inputs.iter().filter_map(|(name, input)| {
                             Some((name.clone(), input.default.clone()?))
                         });
                         let inputs = defaults.collect();
                         editor.show();
                         editor.start_folder = folder;
-                        editor.ask(Question::Start { loaded, inputs });
+                        editor.ask(Question::Start {
+                            loaded,
+                            inputs,
+                            unpriced,
+                        });
                     }
                     Err(failure) => editor.fail(WorkKind::Start, failure),
                 }
@@ -1688,6 +1712,22 @@ async fn load_for_run(
         })
     });
     loaded.await?
+}
+
+/// [`load_for_run`] with what the person is told beside it: with a cost limit, the
+/// models that have no known price.
+async fn load_to_ask(
+    service: &Arc<WorkflowService>,
+    file: WorkflowFile,
+    text: String,
+) -> Result<(LoadedWorkflow, Vec<String>), Failure> {
+    let loaded = load_for_run(service, file, text).await?;
+    if loaded.workflow.limits.cost_usd.is_none() {
+        return Ok((loaded, Vec::new()));
+    }
+    let workflow = Arc::clone(&loaded.workflow);
+    let unpriced = blocking(service, move |service| service.unpriced_models(&workflow));
+    Ok((loaded, unpriced.await?))
 }
 
 /// Start a run of `text`, which the person agreed to.

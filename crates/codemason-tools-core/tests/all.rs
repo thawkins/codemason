@@ -186,6 +186,8 @@ mod test_tool_image;
 #[path = "test_truncate.rs"]
 mod test_truncate;
 
+#[path = "test_bash_env.rs"]
+mod test_bash_env;
 #[path = "test_bash_large_output.rs"]
 mod test_bash_large_output;
 

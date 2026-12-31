@@ -236,12 +236,34 @@ impl App {
             // Not guarded: which session a run belongs to is kept also while
             // that session is closed.
             Event::WorkflowRunUpdated {
+                session_id: _,
+                ref run_id,
+                ref run_session_id,
+                ref workflow,
+                step_id: Some(ref step),
+                ref step_session_id,
+                item: Some(number),
+                ref status,
+                message: _,
+            } => {
+                self.on_workflow_item_updated(
+                    run_id,
+                    run_session_id,
+                    workflow,
+                    step,
+                    number,
+                    step_session_id.as_deref(),
+                    status,
+                );
+            }
+            Event::WorkflowRunUpdated {
                 ref session_id,
                 ref run_id,
                 ref run_session_id,
                 ref workflow,
                 ref step_id,
                 ref step_session_id,
+                item: _,
                 ref status,
                 ref message,
             } => {

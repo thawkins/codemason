@@ -996,6 +996,11 @@ tokio::task_local! {
 }
 
 tokio::task_local! {
+    /// The note of [`with_question_note`].
+    static QUESTION_NOTE: Option<String>;
+}
+
+tokio::task_local! {
     /// Set while nobody is there to answer a prompt (see
     /// [`without_permission_prompts`]).
     static NO_PERMISSION_PROMPTS: ();
@@ -1097,6 +1102,20 @@ where
     PERMISSION_CALL.scope(call, check).await
 }
 
+/// Run `fut` so that its permission prompts also show `note`, for something that
+/// the call itself does not hold.
+///
+/// The scope covers `fut` itself, not tasks it spawns with `tokio::spawn`.
+pub async fn with_question_note<F: std::future::Future>(note: Option<String>, fut: F) -> F::Output {
+    QUESTION_NOTE.scope(note, fut).await
+}
+
+/// The note of the [`with_question_note`] around the caller.
+pub(crate) fn question_note() -> Option<String> {
+    let note = QUESTION_NOTE.try_with(Clone::clone).ok(); // INTENTIONAL: unset means no note
+    note.flatten()
+}
+
 /// Run `fut` with nobody to answer permission prompts: a
 /// [`check_permission_with_prompt`] call that would ask is refused at once,
 /// and no request is published. Rules, `--yes` and YOLO mode decide as they
@@ -1153,12 +1172,18 @@ async fn prompt_for_permission(
     let request_id = Uuid::new_v4().to_string();
     let mut rx = event_bus.subscribe();
 
+    let mut description = format!("{tool_name}: {resource}");
+    if let Some(note) = question_note() {
+        description.push('\n');
+        description.push_str(&note);
+    }
+
     // Publish request.
     event_bus.publish(Event::PermissionRequested {
         session_id: session_id.to_string(),
         request_id: request_id.clone(),
         permission: permission.to_string(),
-        description: format!("{tool_name}: {resource}"),
+        description,
         options: vec![],
         // The call this check runs for, when the dispatch said
         // (`check_permission_for_call`).

@@ -5,8 +5,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{ParseError, Step, Workflow, is_valid_id};
-use crate::template::{Reference, scan};
+use crate::model::{MAX_VERSION, ParseError, Step, Workflow, is_valid_id, needed_version};
+use crate::template::{Reference, TemplateError, references, scan};
+
+/// Most items that `max_items` of a For each step allows.
+pub const MOST_ITEMS: u32 = 500;
 
 /// How serious an [`Issue`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,9 +46,15 @@ fn error(step: Option<&str>, message: String) -> Issue {
 pub fn validate(workflow: &Workflow) -> Vec<Issue> {
     let mut issues = Vec::new();
     // A workflow built or edited in code never went through `Workflow::parse`.
-    if workflow.version != 1 {
+    let needed = needed_version(workflow);
+    if !(1..=MAX_VERSION).contains(&workflow.version) {
         let unsupported = ParseError::UnsupportedVersion(workflow.version);
         issues.push(error(None, unsupported.to_string()));
+    } else if workflow.version < needed {
+        let message = format!(
+            "a foreach step or limits.cost_usd needs a newer file format: set \"version\" to {needed}"
+        );
+        issues.push(error(None, message));
     }
     check_names(workflow, &mut issues);
     check_limits_and_timeouts(workflow, &mut issues);
@@ -107,11 +116,17 @@ fn check_limits_and_timeouts(wf: &Workflow, issues: &mut Vec<Issue>) {
             issues.push(error(None, format!("limits.{name} must be at least 1")));
         }
     }
+    if l.cost_usd
+        .is_some_and(|cost| !cost.is_finite() || cost <= 0.0)
+    {
+        issues.push(error(None, "limits.cost_usd must be more than 0".into()));
+    }
     for (id, step) in &wf.steps {
         let timeout = match step {
             Step::Agent { timeout_secs, .. }
             | Step::Command { timeout_secs, .. }
-            | Step::Check { timeout_secs, .. } => *timeout_secs,
+            | Step::Check { timeout_secs, .. }
+            | Step::Foreach { timeout_secs, .. } => *timeout_secs,
             Step::Approval { .. } => None,
         };
         if timeout == Some(0) {
@@ -132,30 +147,7 @@ fn check_steps(wf: &Workflow, issues: &mut Vec<Issue>) {
                 repeat,
                 ..
             } => {
-                match (role, run) {
-                    (Some(_), Some(_)) => issues.push(error(
-                        Some(id),
-                        "check has both role and run; use exactly one".into(),
-                    )),
-                    (None, None) => issues.push(error(
-                        Some(id),
-                        "check needs either a role with a prompt, or a run".into(),
-                    )),
-                    (Some(role), None) => {
-                        check_role(wf, id, role, issues);
-                        if prompt.is_none() {
-                            issues.push(error(Some(id), "check with a role needs a prompt".into()));
-                        }
-                    }
-                    (None, Some(_)) => {
-                        if prompt.is_some() {
-                            issues.push(error(
-                                Some(id),
-                                "check with a run cannot have a prompt".into(),
-                            ));
-                        }
-                    }
-                }
+                check_worker(wf, id, step.kind(), [role, prompt, run], issues);
                 if let Some(rep) = repeat {
                     if !(2..=10).contains(&rep.max_attempts) {
                         issues.push(error(
@@ -171,7 +163,65 @@ fn check_steps(wf: &Workflow, issues: &mut Vec<Issue>) {
                     }
                 }
             }
+            Step::Foreach {
+                items,
+                max_items,
+                parallel,
+                role,
+                prompt,
+                run,
+                ..
+            } => {
+                if items_reference(items).is_none() {
+                    issues.push(error(
+                        Some(id),
+                        "items must be one placeholder: `{{inputs.<name>}}` or `{{steps.<id>.output}}`"
+                            .into(),
+                    ));
+                }
+                if !(1..=MOST_ITEMS).contains(max_items) {
+                    issues.push(error(Some(id), format!("max_items must be 1-{MOST_ITEMS}")));
+                }
+                if *parallel == Some(0) {
+                    issues.push(error(Some(id), "parallel must be at least 1".into()));
+                }
+                check_worker(wf, id, step.kind(), [role, prompt, run], issues);
+            }
         }
+    }
+}
+
+/// A check or a For each step has either a role with a prompt, or a run.
+fn check_worker(
+    wf: &Workflow,
+    id: &str,
+    kind: &str,
+    [role, prompt, run]: [&Option<String>; 3],
+    issues: &mut Vec<Issue>,
+) {
+    let message = match (role, run) {
+        (Some(_), Some(_)) => "has both role and run; use exactly one",
+        (None, None) => "needs either a role with a prompt, or a run",
+        (Some(role), None) => {
+            check_role(wf, id, role, issues);
+            if prompt.is_some() {
+                return;
+            }
+            "with a role needs a prompt"
+        }
+        (None, Some(_)) if prompt.is_some() => "with a run cannot have a prompt",
+        (None, Some(_)) => return,
+    };
+    issues.push(error(Some(id), format!("{kind} {message}")));
+}
+
+/// The one placeholder that `items` consists of, or `None` for any other text.
+fn items_reference(items: &str) -> Option<Reference> {
+    let is_alone = items.starts_with("{{") && items.find("}}") == items.len().checked_sub(2);
+    let mut found = references(items).ok()?;
+    match found.pop()? {
+        Reference::Item => None,
+        reference => is_alone.then_some(reference),
     }
 }
 
@@ -182,7 +232,7 @@ fn check_empty_text(wf: &Workflow, issues: &mut Vec<Issue>) {
             Step::Agent { prompt, .. } => ("prompt", Some(prompt)),
             Step::Command { run, .. } => ("run", Some(run)),
             Step::Approval { message } => ("message", Some(message)),
-            Step::Check { prompt, run, .. } => match run {
+            Step::Check { prompt, run, .. } | Step::Foreach { prompt, run, .. } => match run {
                 Some(run) => ("run", Some(run)),
                 None => ("prompt", prompt.as_ref()),
             },
@@ -239,14 +289,18 @@ fn check_links(wf: &Workflow, issues: &mut Vec<Issue>) {
     }
 }
 
-/// The text of a step that may contain templates.
-fn templated_text(step: &Step) -> Option<&str> {
-    match step {
-        Step::Agent { prompt, .. } => Some(prompt),
-        Step::Command { .. } => None,
-        Step::Check { prompt, .. } => prompt.as_deref(),
-        Step::Approval { message } => Some(message),
-    }
+/// The good and bad placeholders of a step. `items` that is not one placeholder
+/// is reported by [`check_steps`] and gives none here.
+fn placeholders(step: &Step) -> impl Iterator<Item = Result<Reference, TemplateError>> {
+    let (text, items) = match step {
+        Step::Agent { prompt, .. } => (Some(prompt.as_str()), None),
+        Step::Command { .. } => (None, None),
+        Step::Check { prompt, .. } => (prompt.as_deref(), None),
+        Step::Foreach { prompt, items, .. } => (prompt.as_deref(), items_reference(items)),
+        Step::Approval { message } => (Some(message.as_str()), None),
+    };
+    let items = items.into_iter().map(Ok);
+    items.chain(text.into_iter().flat_map(scan))
 }
 
 /// Placeholders must be known and name things that exist; `run` has none.
@@ -254,7 +308,7 @@ fn check_templates(wf: &Workflow, issues: &mut Vec<Issue>) {
     for (id, step) in &wf.steps {
         let run = match step {
             Step::Command { run, .. } => Some(run),
-            Step::Check { run, .. } => run.as_ref(),
+            Step::Check { run, .. } | Step::Foreach { run, .. } => run.as_ref(),
             Step::Agent { .. } | Step::Approval { .. } => None,
         };
         if run.is_some_and(|run| run.contains("{{")) {
@@ -264,7 +318,7 @@ fn check_templates(wf: &Workflow, issues: &mut Vec<Issue>) {
                 "templates (`{{`) are not allowed in run".into(),
             ));
         }
-        for found in templated_text(step).into_iter().flat_map(scan) {
+        for found in placeholders(step) {
             let message = match found {
                 Err(e) => e.to_string(),
                 Ok(Reference::Input(name)) if !wf.inputs.contains_key(&name) => {
@@ -273,7 +327,10 @@ fn check_templates(wf: &Workflow, issues: &mut Vec<Issue>) {
                 Ok(Reference::StepOutput(name)) if !wf.steps.contains_key(&name) => {
                     format!("template reads unknown step `{name}`")
                 }
-                Ok(Reference::Input(_) | Reference::StepOutput(_)) => continue,
+                Ok(Reference::Item) if !matches!(step, Step::Foreach { .. }) => {
+                    "`{{item}}` is only for the prompt of a foreach step".to_string()
+                }
+                Ok(Reference::Input(_) | Reference::StepOutput(_) | Reference::Item) => continue,
             };
             issues.push(error(Some(id), message));
         }
@@ -285,7 +342,7 @@ fn check_templates(wf: &Workflow, issues: &mut Vec<Issue>) {
 fn check_template_order(wf: &Workflow, issues: &mut Vec<Issue>) {
     for (id, step) in &wf.steps {
         let before = wf.reach(id, true);
-        for found in templated_text(step).into_iter().flat_map(scan) {
+        for found in placeholders(step) {
             // Bad placeholders and unknown steps are already reported.
             if let Ok(Reference::StepOutput(read)) = found
                 && wf.steps.contains_key(&read)
@@ -387,10 +444,26 @@ fn check_loops(wf: &Workflow, issues: &mut Vec<Issue>) {
 }
 
 fn check_parallel_writers(wf: &Workflow, issues: &mut Vec<Issue>) {
+    for (id, step) in &wf.steps {
+        if let Step::Foreach { parallel, .. } = step
+            && parallel.is_some_and(|parallel| parallel > 1)
+        {
+            issues.push(Issue {
+                step: Some(id.clone()),
+                severity: Severity::Warning,
+                message: format!("items of `{id}` can run in parallel and may both change files"),
+            });
+        }
+    }
     let writers: Vec<&str> = wf
         .steps
         .iter()
-        .filter(|(_, s)| matches!(s, Step::Agent { .. } | Step::Command { .. }))
+        .filter(|(_, s)| {
+            matches!(
+                s,
+                Step::Agent { .. } | Step::Command { .. } | Step::Foreach { .. }
+            )
+        })
         .map(|(id, _)| id.as_str())
         .collect();
     for (i, a) in writers.iter().enumerate() {

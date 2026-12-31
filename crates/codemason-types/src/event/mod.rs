@@ -180,6 +180,10 @@ pub struct PermissionToolCall {
     pub name: String,
     /// The input the call will run with, after any `pre_tool_use` hook.
     pub input: serde_json::Value,
+    /// What the person must know beside the input, such as the item that a
+    /// workflow gives the command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// The permission-prompt wait a frontend assumes when a
@@ -1410,8 +1414,11 @@ pub enum Event {
         workflow: String,
         /// The step that changed; `None` when the run itself did.
         step_id: Option<String>,
-        /// Session the step runs in, once it has one.
+        /// Session the step or the item runs in, once it has one.
         step_session_id: Option<String>,
+        /// Set when only this item of a For each step changed, from 1. The step
+        /// itself goes on.
+        item: Option<u32>,
         /// A run status, or a step status or exit when `step_id` is set.
         status: String,
         /// The text of an approval, or the reason a run ended.

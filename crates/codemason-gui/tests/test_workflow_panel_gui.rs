@@ -1068,7 +1068,7 @@ fn a_pane_shown_again_does_not_take_the_keyboard() {
 // ------------------------------------------------------------ the pane alone
 
 /// An attempt of `step`, finished when it has an `exit`.
-fn attempt(
+pub(crate) fn attempt(
     step: &str,
     attempt: u32,
     status: WorkflowStepStatus,
@@ -1090,7 +1090,12 @@ fn attempt(
 }
 
 /// A run of `source` with these attempts, in the folder `/project`.
-fn view(source: &str, status: DisplayStatus, steps: Vec<WorkflowStepRow>, own: bool) -> RunView {
+pub(crate) fn view(
+    source: &str,
+    status: DisplayStatus,
+    steps: Vec<WorkflowStepRow>,
+    own: bool,
+) -> RunView {
     let waiting = steps
         .iter()
         .filter(|step| step.status == WorkflowStepStatus::Waiting)
@@ -1100,6 +1105,8 @@ fn view(source: &str, status: DisplayStatus, steps: Vec<WorkflowStepRow>, own: b
         })
         .collect();
     let report = RunReport {
+        cost: Default::default(),
+        parts: Vec::new(),
         run: WorkflowRunRow {
             id: "run".to_string(),
             name: "flow".to_string(),
@@ -1137,7 +1144,7 @@ fn waiting_view(status: DisplayStatus, own: bool) -> RunView {
 }
 
 /// Shows `run` with `step` selected.
-fn show(app: &mut App, run: RunView, step: &str) {
+pub(crate) fn show(app: &mut App, run: RunView, step: &str) {
     let head = &run.report;
     app.workflow_pane.runs = vec![RunHead {
         id: head.run.id.clone(),
@@ -1152,7 +1159,7 @@ fn show(app: &mut App, run: RunView, step: &str) {
 }
 
 /// The pane alone, `size` large, over an app that `setup` prepared.
-fn pane(size: egui::Vec2, setup: impl FnOnce(&mut App)) -> Harness<'static, App> {
+pub(crate) fn pane(size: egui::Vec2, setup: impl FnOnce(&mut App)) -> Harness<'static, App> {
     pane_at(0.25, size, setup)
 }
 
@@ -1193,10 +1200,10 @@ fn palette() -> codemason_gui::palette::Palette {
     )
 }
 
-const WIDE: egui::Vec2 = egui::vec2(900.0, 900.0);
+pub(crate) const WIDE: egui::Vec2 = egui::vec2(900.0, 900.0);
 
 /// Every text painted in the last frame, with the rect it covers.
-fn painted(harness: &Harness<'_, App>) -> Vec<(String, egui::Rect)> {
+pub(crate) fn painted(harness: &Harness<'_, App>) -> Vec<(String, egui::Rect)> {
     fn collect(shape: &egui::Shape, into: &mut Vec<(String, egui::Rect)>) {
         match shape {
             egui::Shape::Text(text) => into.push((

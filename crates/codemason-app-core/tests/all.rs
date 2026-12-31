@@ -607,6 +607,8 @@ mod test_scheduled_command;
 mod test_scheduled_panel;
 #[path = "test_scheduled_workflow.rs"]
 mod test_scheduled_workflow;
+#[path = "test_scheduled_workflow_foreach.rs"]
+mod test_scheduled_workflow_foreach;
 #[path = "test_scrolling.rs"]
 mod test_scrolling;
 #[path = "test_search_field_caret.rs"]
@@ -940,6 +942,8 @@ mod test_workflow_drafting;
 mod test_workflow_dry_run;
 #[path = "test_workflow_editor.rs"]
 mod test_workflow_editor;
+#[path = "test_workflow_foreach_run.rs"]
+mod test_workflow_foreach_run;
 #[path = "test_workflow_pane.rs"]
 mod test_workflow_pane;
 #[path = "test_workflow_proposals.rs"]

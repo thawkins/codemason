@@ -1888,7 +1888,8 @@ you look at something else.
   and `Idle`. Idle sessions are hidden at first, also one that has finished and that you
   have not read yet, unless it has an open pull request (`Open PR`). The choice is not kept
   after a restart.
-- **Workflow steps** that are agents are below the session in which their workflow runs. If
+- **Workflow steps** that are agents, and items of a For each step that run one, are below
+  the session in which their workflow runs. The 3 newest that are done stay there. If
   a command of a workflow asks for permission, that session needs you; while the command
   runs, the session is working.
 - **Workflow approvals.** When a workflow run waits for your approval, the card of its

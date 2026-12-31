@@ -1054,6 +1054,8 @@ mod test_team_create_leader_gate;
 mod test_team_idle_give_up;
 #[path = "test_team_write_cancellation.rs"]
 mod test_team_write_cancellation;
+#[path = "test_workflow_cost.rs"]
+mod test_workflow_cost;
 #[path = "test_workflow_desk.rs"]
 mod test_workflow_desk;
 #[path = "test_workflow_discovery.rs"]
@@ -1062,8 +1064,12 @@ mod test_workflow_discovery;
 mod test_workflow_dry_run;
 #[path = "test_workflow_files.rs"]
 mod test_workflow_files;
+#[path = "test_workflow_foreach.rs"]
+mod test_workflow_foreach;
 #[path = "test_workflow_render.rs"]
 mod test_workflow_render;
+#[path = "test_workflow_render_foreach.rs"]
+mod test_workflow_render_foreach;
 #[path = "test_workflow_runner.rs"]
 mod test_workflow_runner;
 #[path = "test_workflow_steps.rs"]

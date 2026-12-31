@@ -530,6 +530,10 @@ mod test_workflow_dry_run_gui;
 mod test_workflow_editor_dialogs_gui;
 #[path = "test_workflow_editor_gui.rs"]
 mod test_workflow_editor_gui;
+#[path = "test_workflow_foreach_gui.rs"]
+mod test_workflow_foreach_gui;
+#[path = "test_workflow_items_gui.rs"]
+mod test_workflow_items_gui;
 #[path = "test_workflow_panel_gui.rs"]
 mod test_workflow_panel_gui;
 #[path = "test_workflow_proposal_gui.rs"]

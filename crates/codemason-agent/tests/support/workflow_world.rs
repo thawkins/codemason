@@ -83,10 +83,15 @@ pub struct World {
 impl Drop for World {
     fn drop(&mut self) {
         let runs = self.storage.workflow_runs(usize::MAX).unwrap_or_default();
+        let items = runs
+            .iter()
+            .flat_map(|run| self.storage.workflow_parts(&run.id).unwrap_or_default())
+            .filter_map(|part| part.session_id);
         let sessions = runs
             .iter()
             .flat_map(|run| self.storage.workflow_steps(&run.id).unwrap_or_default())
-            .filter_map(|step| step.session_id);
+            .filter_map(|step| step.session_id)
+            .chain(items);
         for session in sessions {
             let state = PathBuf::from(state_file_path(&session));
             let name = safe_session_id(&session);
@@ -126,7 +131,11 @@ pub fn open(
     storage: Arc<Storage>,
     max_agents: usize,
 ) -> World {
-    let w = open_without_agents(dir, provider, storage);
+    with_agents(open_without_agents(dir, provider, storage), max_agents)
+}
+
+/// Gives the process of `w` an agent manager.
+pub fn with_agents(w: World, max_agents: usize) -> World {
     let event_bus = Arc::clone(&w.processor.event_bus);
     let manager = AgentManager::new(event_bus, Arc::clone(&w.processor), max_agents, 600);
     assert!(w.processor.agent_manager.set(Arc::new(manager)).is_ok());
@@ -138,6 +147,16 @@ pub fn open_without_agents(
     dir: Arc<tempfile::TempDir>,
     provider: ScriptedProvider,
     storage: Arc<Storage>,
+) -> World {
+    open_with_config(dir, provider, storage, Config::default())
+}
+
+/// A process with `config` that has no agent manager.
+pub fn open_with_config(
+    dir: Arc<tempfile::TempDir>,
+    provider: ScriptedProvider,
+    storage: Arc<Storage>,
+    config: Config,
 ) -> World {
     let requests = Arc::clone(&provider.shared_captured);
     let mut providers = ProviderRegistry::new();
@@ -153,7 +172,7 @@ pub fn open_without_agents(
         Arc::new(create_default_registry()),
         Arc::new(parking_lot::RwLock::new(PermissionChecker::new(Vec::new()))),
         event_bus,
-        Some(Config::default()),
+        Some(config),
     );
     processor.stream_config.retry_backoff_secs = 0;
     processor.auto_approve = true;
@@ -340,7 +359,8 @@ impl World {
 }
 
 /// Step, status and message of the workflow events so far. The second
-/// `running` event of a step, which adds its session, is left out.
+/// `running` event of a step, which adds its session, is left out, and so are the
+/// items of a For each step.
 pub fn updates(events: &mut Receiver<Event>) -> Vec<(Option<String>, String, Option<String>)> {
     let mut updates = Vec::new();
     loop {
@@ -348,6 +368,7 @@ pub fn updates(events: &mut Receiver<Event>) -> Vec<(Option<String>, String, Opt
             Ok(Event::WorkflowRunUpdated {
                 step_id,
                 step_session_id,
+                item: None,
                 status,
                 message,
                 ..

@@ -32,9 +32,10 @@ pub use storage::{
     ProjectSessions, RequestKey, RequestProblem, RunCostSummaryRow, RunEnd, RunKind, RunOwner,
     SCHEMA_VERSION, SESSION_NOTICES_MAX, SavedLoop, ScheduledTimer, SessionKind, SessionPresence,
     SessionRequest, SessionRow, SessionSearchParams, SettleRule, Settled, SidebarSection, Storage,
-    TaskDerived, TaskRow, TaskUpdateParams, TaskView, TimerClaim, TriggerRuleRow, WaitingStep,
-    WaitingWorkflowRun, WorkflowRunHead, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
-    WorkflowStepStatus, compute_task_dag, decrypt_key, detect_cycle, encrypt_key,
+    TaskDerived, TaskRow, TaskUpdateParams, TaskView, TimerClaim, TreeCost, TriggerRuleRow,
+    WaitingStep, WaitingWorkflowRun, WorkflowPart, WorkflowPartRow, WorkflowPartStatus,
+    WorkflowRunHead, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
+    compute_task_dag, decrypt_key, detect_cycle, encrypt_key,
 };
 
 // The job and run record types of scheduled jobs, re-exported so callers of the

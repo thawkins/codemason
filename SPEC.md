@@ -9148,7 +9148,9 @@ the app (first part of phase 3, 19H.8; design:
 `docs/superpowers/specs/2026-12-23-workflow-editor-design.md`) with a dry run (second
 part, 19H.8; design: `docs/superpowers/specs/2026-12-28-workflow-dry-run-design.md`) and
 drafting by an agent (last part, 19H.8; design:
-`docs/superpowers/specs/2026-12-28-workflow-drafting-design.md`).
+`docs/superpowers/specs/2026-12-28-workflow-drafting-design.md`), and For each steps with a
+cost limit (phase 4b, 19H.9; design:
+`docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`).
 
 ### 19H.1 Files and format
 
@@ -9196,7 +9198,9 @@ file stem must equal `name`. A project file hides a user file of the same name.
   config. Set `model` when the run must use a particular one.
 - `inputs`: strings, each `required` or with a `default`.
 - `limits` (optional): `agent_starts` (default 50), `minutes` (240), `parallel`
-  (4 steps at once).
+  (4 steps and items at once), `cost_usd` (none; 19H.9).
+- `version`: 1, or 2 for a file with a `foreach` step or `limits.cost_usd`. A version 1 file
+  that has one of them is an error that names the fix.
 - `timeout_secs` (optional on `agent`, `command` and `check`): defaults 3600 for
   an agent and 120 for a command.
 - `layout` (optional): `[x, y]` by step id, where the editor and the live view draw a step.
@@ -9210,12 +9214,13 @@ file stem must equal `name`. A project file hides a user file of the same name.
 | `command` | `done`: exit code 0. `failed`: any other code, timeout, refused or could not start |
 | `check` with `role` | From the agent's reply (`{"verdict": "...", "reason": "..."}`): `confirmed`, `contradicted` or `uncertain`. Only the agent's completion summary is read or, without one, the text after its last tool call. A reply that does not parse, or an agent that errors, is `uncertain` |
 | `check` with `run` | Exit 0 is `confirmed`; any other code, including 128 plus a signal number, is `contradicted`; timeout, refused or could not start is `uncertain` |
+| `foreach` | `done`: every item was `done`, or the list is empty. `failed`: an item failed, or the list cannot be used (19H.9) |
 | `approval` | `approved`, `rejected` |
 
 ### 19H.2 Templates
 
 `{{inputs.<name>}}` and `{{steps.<id>.output}}` work in prompts and approval
-messages. Any other `{{...}}` is an error. Templates are not allowed in `run`,
+messages, and `{{item}}` in the prompt of a `foreach` step. Any other `{{...}}` is an error. Templates are not allowed in `run`,
 so no text can be injected into a shell command. An inserted step output is
 wrapped in a tag that says it is data, not instructions, and is cut at 32 KB
 with a visible note. A step may read steps on a path leading to it; a step that
@@ -9411,8 +9416,8 @@ From top to bottom:
   buttons, but never decides. After a click on `Show`, a click decides only once the
   pointer has left the place where the button was.
 - **Details of the selected step:** `Open session`, question, reason, output
-  (the first 32 KB; the step's session has the rest) and earlier attempts, each
-  with its own session. A waiting approval has an optional note, `Approve` and
+  (the first 32 KB; the session has the rest) and earlier attempts, each
+  with its own session. The items of a `foreach` step are listed here (19H.9). A waiting approval has an optional note, `Approve` and
   `Reject`.
 
 The graph is drawn from the copy of the workflow stored with the run. If that
@@ -9465,8 +9470,8 @@ reason is written below them.
 
 **Editing**
 
-- `Add agent`, `Add command`, `Add check` and `Add approval` add a step with a free id.
-  An agent step or a check takes the first role; without one, the role `worker` with the
+- `Add agent`, `Add command`, `Add check`, `Add for each` and `Add approval` add a step
+  with a free id. An agent step, a check or a For each step takes the first role; without one, the role `worker` with the
   agent `general` is added in the same change.
 - The settings show the selected step or link, or with nothing selected the
   description, inputs, roles and limits of the workflow.
@@ -9671,6 +9676,63 @@ side.
 # Part VII: Operations & Reference
 
 ---
+
+### 19H.9 For each steps and the cost limit
+
+A `foreach` step runs one agent or one command for every item of a list.
+
+```json
+"tidy": {
+  "type": "foreach",
+  "items": "{{steps.list.output}}",
+  "max_items": 40,
+  "parallel": 3,
+  "role": "fixer",
+  "prompt": "Correct the spelling in this file: {{item}}"
+}
+```
+
+- **Fields.** `items` is exactly one placeholder, an input or an earlier output. `max_items` is
+  required, 1 to 500. Either `role` and `prompt`, or `run`. `parallel` is 1 without a value.
+  `timeout_secs` counts for each item, with the defaults of an agent or a command.
+- **The list** is a JSON array of texts, numbers, booleans or objects. From an agent it is the
+  whole reply or one code fence; from a command, its standard output. A list that is cut off, is
+  not an array, holds `null` or an array, or is longer than `max_items` fails the step before
+  anything runs. So does a list from a command with `[REDACTED]` in it: `Bash` hides what looks
+  like a secret, some file names do, and the item would be another file.
+- **An item is data.** In a prompt it is wrapped in a tag that says so and cut at 32 KB with a
+  note. A command gets it only in its environment: `CODEMASON_ITEM` (a text as it is, anything else
+  as JSON) and `CODEMASON_ITEM_NUMBER`, from 1. They are not arguments of the tool, so no model
+  and no hook can set them. An item with a zero byte or of more than 32 KB fails for a command.
+- **Permission.** A question for a command shows the item. An `Always` answer or a rule judges the
+  text of the command and so covers every item; the question says so.
+- **Result.** A failed item does not stop the others. The output, on both exits, is a JSON array in
+  the order of the list, with `item`, `exit` and `output`, each output cut at 4,000 characters. The
+  reason of a failed step has the number of failed items and the first reason.
+- **Resume.** Finished items keep their result, failed ones too, and the others run again. The
+  list is the one stored at the start. A check that repeats the step reads the list anew.
+- **Storage.** `workflow_step_parts` has a row for each item, by run, step, attempt and number.
+- **Limits.** Each item with an agent counts as an agent start. `limits.parallel` counts the items
+  and not the step.
+
+**`limits.cost_usd`** is more than 0. The cost of a run is that of all sessions below its own. When
+it reaches the limit nothing new starts, what is running may finish, and the run fails with `cost
+limit reached`. Cost is known only after a turn, also one that timed out or ended with an error,
+so a run can end above the limit. A model without
+a known price is not counted as free: the run says `at least $1.20; no price for <model>`, and the
+question before the start names such models if there is a limit. Models of Ollama count as free.
+
+**In the app.** The card of the step shows its progress in place of its type, such as `3 of 8, 1
+failed`. The details list the items with number, text, state and, for a failed one, the reason. The
+list is one Tab stop, and earlier attempts have a list of their own. A selected item shows its
+text, reason, output (the first 32 KB) and `Open session of item N`. The run shows its cost once
+there is one. `status` prints the count and at most 20 items that run or failed. On the session map
+an item with an agent has a card like an agent step (6.1g).
+
+In the editor, `List` offers the inputs and the outputs of earlier steps, and `Each item by`
+switches between an agent and a command. Adding the step or a cost limit raises `version` to 2; it
+is never lowered. A dry run treats the step as one step and counts its agents as `up to` the
+maximum.
 
 ## 20. Auto-Update Mechanism
 

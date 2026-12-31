@@ -663,6 +663,7 @@ fn report_approval(rig: &Rig, window: &WindowKey, status: &str) {
         workflow: run.name,
         step_id: Some("accept".to_string()),
         step_session_id: None,
+        item: None,
         status: status.to_string(),
         message: None,
     };

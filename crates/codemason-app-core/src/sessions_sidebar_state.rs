@@ -1220,16 +1220,12 @@ pub(crate) fn agent_depth(row: &SidebarRow) -> usize {
     }
 }
 
-/// The row a running sub-agent is listed under: its parent session, or,
+/// The row a sub-agent of session `parent` is listed under: that session, or,
 /// when that parent is a sub-agent that has finished, the nearest ancestor
 /// that is still listed (a running sub-agent or a top-level session). With
 /// [`AgentRows::All`] a leader or teammate has its sub-agents below it, so it
 /// is such an ancestor too, whether or not it has a running task.
-fn listed_parent<'a>(
-    app: &'a App,
-    task: &'a codemason_agent::task::TaskEntry,
-    which: AgentRows,
-) -> &'a str {
+fn listed_parent<'a>(app: &'a App, mut parent: &'a str, which: AgentRows) -> &'a str {
     let in_team = |id: &str| {
         app.sidebar.leaders.iter().any(|leader| {
             leader.session_id == id
@@ -1239,7 +1235,6 @@ fn listed_parent<'a>(
                     .any(|mate| mate.session_id.as_deref() == Some(id))
         })
     };
-    let mut parent = task.parent_session_id.as_str();
     for _ in 0..MAX_SUBAGENT_DEPTH {
         if app
             .active_tasks
@@ -1276,7 +1271,7 @@ fn push_subagents(
     for task in app
         .active_tasks
         .iter()
-        .filter(|task| listed_parent(app, task, which) == parent)
+        .filter(|task| listed_parent(app, &task.parent_session_id, which) == parent)
         .filter(|task| !is_leader_session(app, &task.child_session_id))
     {
         rows.push(SidebarRow::SubAgent {
@@ -1294,7 +1289,16 @@ fn push_subagents(
     for done in app
         .agents_history
         .iter()
-        .filter(|done| done.parent_session_id == parent)
+        .filter(|done| {
+            let above = done.parent_session_id.as_str();
+            // The agent of a workflow step: its run has no row of its own. On the map it
+            // stays below the session of the run, where it was while it ran.
+            let has_no_row = || {
+                let mut ended = app.agents_history.iter();
+                which == AgentRows::All && !ended.any(|it| it.child_session_id == above)
+            };
+            above == parent || (has_no_row() && listed_parent(app, above, which) == parent)
+        })
         .filter(|done| !is_leader_session(app, &done.child_session_id))
         .filter(|done| {
             !app.active_tasks
