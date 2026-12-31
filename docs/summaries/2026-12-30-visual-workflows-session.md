@@ -13,7 +13,7 @@ this page**, because work went on after it was written (see "Check the state fir
 - **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
 - **Images in tool results** (thawkins/codemason#423) and the **path rules**
   (thawkins/codemason#424) are merged. **Next step:** go on with the build
-plan `docs/superpowers/plans/2026-12-31-workflow-for-each.md` at Task 8 (the editor). It is approved
+plan `docs/superpowers/plans/2026-12-31-workflow-for-each.md` at Task 9 (a run on the screen). It is approved
 and is built in the session itself, with one fresh review at the end. The code is only on the local
 branch `claude/workflow-for-each` in the worktree `tear-off-tabs`: **it is not in this backup** and is
 pushed only on the owner's word. Decisions are in the ledger
@@ -24,6 +24,7 @@ pushed only on the owner's word. Decisions are in the ledger
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **10:45 on 2026-12-31** Task 8 of the For each step (the editor) is committed on the local branch as `f6f62131`. Next is Task 9: the items in a run and on the session map.
 - **10:15 on 2026-12-31** Tasks 0 to 7 of the For each step are committed on the local branch
   `claude/workflow-for-each` (last commit `5ae455af`): the file format (version 2), lists and
   results, stored items, items in commands (only by environment variables), the runner with resume,
