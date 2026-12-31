@@ -19,6 +19,10 @@ may have gone on after the last line of the log.
 
 One line for each significant event. Times are +07, 2026-12-31.
 
+- **23:15** Main merged into the PR branch (`1be6a86c`), with one test fix (`5da38055`), pushed to PR #431. The
+  merge kept one cost model: the workflow cost limit now uses the new prices. Database version 37. Open:
+  a `prices` entry for an `ollama` model no longer counts toward a workflow's cost limit (main counted it);
+  the owner should decide whether that stays.
 - **21:44** The owner chose to skip the real app turn (Task 9, step 4). The Ollama account format is
   therefore still unchecked against the live service. Task 9 is otherwise complete.
 - **20:29** Task 9 done (`5f73ad91`): documents, changelog, the full suite (23,558 passed, 31 skipped),
