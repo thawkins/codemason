@@ -9148,8 +9148,8 @@ the app (first part of phase 3, 19H.8; design:
 `docs/superpowers/specs/2026-12-23-workflow-editor-design.md`) with a dry run (second
 part, 19H.8; design: `docs/superpowers/specs/2026-12-28-workflow-dry-run-design.md`) and
 drafting by an agent (last part, 19H.8; design:
-`docs/superpowers/specs/2026-12-28-workflow-drafting-design.md`), and For each steps with a
-cost limit (phase 4b, 19H.9; design:
+`docs/superpowers/specs/2026-12-28-workflow-drafting-design.md`), For each steps with a
+cost limit (phase 4b, 19H.9) and the running of Team steps (phase 4b, 19H.10; design of both:
 `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`).
 
 ### 19H.1 Files and format
@@ -9199,7 +9199,7 @@ file stem must equal `name`. A project file hides a user file of the same name.
 - `inputs`: strings, each `required` or with a `default`.
 - `limits` (optional): `agent_starts` (default 50), `minutes` (240), `parallel`
   (4 steps and items at once), `cost_usd` (none; 19H.9).
-- `version`: 1, or 2 for a file with a `foreach` step or `limits.cost_usd`. A version 1 file
+- `version`: 1, or 2 for a file with a `foreach` or `team` step or `limits.cost_usd`. A version 1 file
   that has one of them is an error that names the fix.
 - `timeout_secs` (optional on `agent`, `command` and `check`): defaults 3600 for
   an agent and 120 for a command.
@@ -9215,6 +9215,7 @@ file stem must equal `name`. A project file hides a user file of the same name.
 | `check` with `role` | From the agent's reply (`{"verdict": "...", "reason": "..."}`): `confirmed`, `contradicted` or `uncertain`. Only the agent's completion summary is read or, without one, the text after its last tool call. A reply that does not parse, or an agent that errors, is `uncertain` |
 | `check` with `run` | Exit 0 is `confirmed`; any other code, including 128 plus a signal number, is `contradicted`; timeout, refused or could not start is `uncertain` |
 | `foreach` | `done`: every item was `done`, or the list is empty. `failed`: an item failed, or the list cannot be used (19H.9) |
+| `team` | `done`: every task is completed and every teammate finished. `failed`: anything else (19H.10) |
 | `approval` | `approved`, `rejected` |
 
 ### 19H.2 Templates
@@ -9733,6 +9734,46 @@ In the editor, `List` offers the inputs and the outputs of earlier steps, and `E
 switches between an agent and a command. Adding the step or a cost limit raises `version` to 2; it
 is never lowered. A dry run treats the step as one step and counts its agents as `up to` the
 maximum.
+
+### 19H.10 Team steps
+
+A `team` step runs a team blueprint and waits for the team.
+
+```json
+"review": {
+  "type": "team",
+  "blueprint": "code-review",
+  "context": "Review this change: {{steps.build.output}}",
+  "model": "provider/model"
+}
+```
+
+- **Fields.** `blueprint` is a name, without a path. `context` is required and takes templates;
+  every teammate gets it. `model` and `timeout_secs` (3600) are optional.
+- **Before the start.** The blueprint is looked for in the project, in the folders above it and in
+  the user config. One that is missing or cannot be read, an unknown agent, two teammates of one
+  name, or more agents than `limits.agent_starts` allows is an error. The run stores the blueprint,
+  so a resume uses the one it was started with.
+- **Making the team.** The runner makes the team, its tasks and its listed teammates, and then
+  starts the `team-leader`. A teammate that cannot start fails the step before the leader runs.
+  Another tool in the blueprint needs an allow rule for that call; without one the step fails.
+- **Result.** `done` needs a complete reply of the leader, at least one teammate, every teammate
+  finished without a failure, and every task completed. The files of the team decide, not what the
+  leader says. The output is the reply of the leader; the reason of a failed step names the first
+  thing that is missing.
+- **Limits.** The leader and each teammate count as an agent start, also one that the leader adds.
+  Their cost counts for the run. A teammate that a limit refuses makes the run fail with that limit.
+- **End.** The team is stopped and its folder removed when the step ends, at a cancel, a time limit
+  and when the app closes. A team that a killed process left is removed when the run is resumed or
+  cancelled, or when its session is deleted. A resume starts the step again with a new team. The
+  leader cannot remove the team itself.
+- **Storage.** `workflow_step_parts` has a row for the leader, each teammate and each task.
+- **Jobs.** In a job the leader and the teammates follow the rules of the job's folder like every
+  agent of a job (19F.7).
+
+The step is written in the file. Not built yet: adding and changing it in the editor, a list of the
+teammates at the question before the start and in the details of a run, and the team on the session
+map.
 
 ## 20. Auto-Update Mechanism
 
