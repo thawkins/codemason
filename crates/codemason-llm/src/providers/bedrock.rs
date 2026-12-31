@@ -1023,8 +1023,11 @@ impl LlmClient for BedrockConverseClient {
                             }
                             "messageStart" => {
                                 if let Some(usage) = parsed.get("usage") {
-                                    prompt_reported = true;
-                                    for event in usage::converse_prompt(usage, 0) {
+                                    let events = usage::converse_prompt(usage, 0);
+                                    prompt_reported = events.iter().any(|event| {
+                                        matches!(event, StreamEvent::Usage { input_tokens: 1.., .. })
+                                    });
+                                    for event in events {
                                         yield event;
                                     }
                                 }

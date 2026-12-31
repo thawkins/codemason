@@ -57,7 +57,10 @@ write tokens, and the charge in USD. They travel in a stream event of their own,
 - **Input stays the size of the whole prompt.** Compaction depends on it. Cache reads and writes
   are parts of it, not extra. A provider that reports them apart (Anthropic, Bedrock) has them
   added to the input by its decoder.
-- **Output includes thinking tokens.**
+- **Output includes thinking tokens.** xAI and Gemini can report them apart, and the total in the
+  same reply decides. xAI: `completion_tokens_details.reasoning_tokens` is added if prompt,
+  completion and reasoning together equal `total_tokens`. Gemini: `thoughtsTokenCount` is added,
+  unless `totalTokenCount` equals prompt and candidates together.
 - One request can send several usage events: Anthropic sends the input first and the output later.
   They are merged into one record per request before pricing.
 - Records are collected by the turn itself, not through the event bus. A failed attempt that
@@ -75,7 +78,7 @@ write tokens, and the charge in USD. They travel in a stream event of their own,
 | OpenAI Responses | `input_tokens_details.cached_tokens` and `.cache_write_tokens` | None |
 | OpenAI-compatible chat | `prompt_tokens_details.cached_tokens` | OpenRouter `usage.cost`; xAI `usage.cost_in_usd_ticks` / 10^10 |
 | Anthropic, Bedrock | `cache_read_input_tokens`, `cache_creation_input_tokens` (Bedrock Converse: `cacheReadInputTokens`, `cacheWriteInputTokens`) | None |
-| Gemini | `cachedContentTokenCount`; add `thoughtsTokenCount` to the output | None |
+| Gemini | `cachedContentTokenCount`; add `thoughtsTokenCount` to the output, unless the total shows it is inside | None |
 
 A missing field means "not reported" and is treated as 0. It is never an error.
 
@@ -268,10 +271,9 @@ These use the owner's key and a tiny amount of credit, so ask the owner before r
    `prompt_eval_cached_count` was 0 in the first and 2688 in the second. So the field exists and is
    part of `prompt_eval_count`: the decoder adds nothing to the input. If a reply does not have the
    field, the turn is charged at the full input rate and `/cost` says that caching is not included.
-2. **Gemini: still open, not run.** Does `candidatesTokenCount` leave out thinking tokens? The total
-   in the same reply shows it. Until then Google's documentation is followed: thinking tokens are
-   reported apart, so the decoder adds `thoughtsTokenCount` to the output. If a check shows that
-   they are already included, they must not be added.
+2. **Gemini: settled without a live request.** Does `candidatesTokenCount` leave out thinking tokens?
+   The total in each reply decides: `thoughtsTokenCount` is added to the output, unless
+   `totalTokenCount` equals `promptTokenCount` and `candidatesTokenCount` together.
 
 ## Tests
 

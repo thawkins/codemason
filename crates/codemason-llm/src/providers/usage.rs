@@ -14,31 +14,50 @@ use crate::llm::StreamEvent;
 /// xAI reports its charge in ticks; this many make one USD.
 const XAI_TICKS_PER_USD: f64 = 1e10;
 
-/// Whose charge the usage of a chat-completions reply can have.
+/// The server behind a chat-completions reply.
 ///
-/// The APIs share the reply format but not the field or the unit of a charge,
-/// so one from a server that is not known is not used.
+/// The servers share the reply format, but not the field or the unit of a
+/// charge, nor whether reasoning is part of the completion tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReportedCharge {
-    /// `cost`, in USD. With `is_byok` it is only the fee of OpenRouter, while
-    /// the user's own provider account pays for the tokens.
+pub(crate) enum ChatServer {
+    /// Reports `cost` in USD. With `is_byok` it is only the fee of OpenRouter,
+    /// while the user's own provider account pays for the tokens.
     OpenRouter,
-    /// `cost_in_usd_ticks`.
+    /// Reports `cost_in_usd_ticks`, and reasoning apart from the completion.
     Xai,
-    /// Not read: the unit is not known.
-    Ignored,
+    /// Any other. A charge is not read, because its unit is not known.
+    Other,
 }
 
-impl ReportedCharge {
-    /// The charge for the whole request in USD, if `usage` has one.
-    fn read(self, usage: &Value) -> Option<f64> {
-        match self {
+impl ChatServer {
+    /// The charge for the whole request in USD, if `usage` has one. One below
+    /// zero cannot be right, so it counts as not reported.
+    fn charge(self, usage: &Value) -> Option<f64> {
+        let charge = match self {
             Self::OpenRouter if usage["is_byok"].as_bool() == Some(true) => None,
             Self::OpenRouter => usage["cost"].as_f64(),
             Self::Xai => usage["cost_in_usd_ticks"]
                 .as_f64()
                 .map(|ticks| ticks / XAI_TICKS_PER_USD),
-            Self::Ignored => None,
+            Self::Other => None,
+        };
+        charge.filter(|usd| *usd >= 0.0)
+    }
+
+    /// The output tokens of `usage`, with reasoning.
+    fn output(self, usage: &Value) -> u64 {
+        let completion = count(usage, "completion_tokens");
+        if self != Self::Xai {
+            return completion;
+        }
+        // The total of the reply shows whether reasoning is counted apart.
+        let reasoning = count(&usage["completion_tokens_details"], "reasoning_tokens");
+        let with_reasoning = completion.saturating_add(reasoning);
+        let total = count(usage, "prompt_tokens").saturating_add(with_reasoning);
+        if usage["total_tokens"].as_u64() == Some(total) {
+            with_reasoning
+        } else {
+            completion
         }
     }
 }
@@ -85,14 +104,14 @@ pub(crate) fn events(
 }
 
 /// The usage of a chat-completions reply; nothing when it counts no tokens.
-pub(crate) fn chat_completions(usage: &Value, charge: ReportedCharge) -> Vec<StreamEvent> {
+pub(crate) fn chat_completions(usage: &Value, server: ChatServer) -> Vec<StreamEvent> {
     let input = count(usage, "prompt_tokens");
-    let output = count(usage, "completion_tokens");
+    let output = server.output(usage);
     if input == 0 && output == 0 {
         return Vec::new();
     }
     let cache_read = count(&usage["prompt_tokens_details"], "cached_tokens");
-    events(input, output, cache_read, 0, charge.read(usage))
+    events(input, output, cache_read, 0, server.charge(usage))
 }
 
 /// The usage of an OpenAI Responses reply.
@@ -134,6 +153,8 @@ pub(crate) struct GeminiTotals {
     cached: u64,
     candidates: u64,
     thoughts: u64,
+    /// 0 when it is not reported.
+    total: u64,
 }
 
 impl GeminiTotals {
@@ -144,6 +165,7 @@ impl GeminiTotals {
             (&mut self.cached, "cachedContentTokenCount"),
             (&mut self.candidates, "candidatesTokenCount"),
             (&mut self.thoughts, "thoughtsTokenCount"),
+            (&mut self.total, "totalTokenCount"),
         ] {
             let newest = count(usage, field);
             if newest > 0 {
@@ -153,9 +175,15 @@ impl GeminiTotals {
     }
 
     /// The events for the final totals; nothing when they count no tokens.
-    /// Gemini counts thinking apart from the candidates, so it is added.
+    /// Gemini documents thinking as counted apart from the candidates, so it is
+    /// added, unless the total shows that it is already inside.
     pub(crate) fn events(&self) -> Vec<StreamEvent> {
-        let output = self.candidates.saturating_add(self.thoughts);
+        let without_thoughts = self.prompt.saturating_add(self.candidates);
+        let output = if self.total > 0 && self.total == without_thoughts {
+            self.candidates
+        } else {
+            self.candidates.saturating_add(self.thoughts)
+        };
         if self.prompt == 0 && output == 0 {
             return Vec::new();
         }

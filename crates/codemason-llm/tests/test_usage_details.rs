@@ -371,3 +371,80 @@ async fn test_usage_details_xai_charge() {
     let found = report_of(&XaiProvider, "grok-4", chat_reply(&plain)).await;
     assert_eq!(found, reported(1000, 5, &[]));
 }
+
+/// xAI counts reasoning apart from the completion; the total shows whether it
+/// does so in this reply.
+#[tokio::test]
+async fn test_usage_details_xai_reasoning() {
+    let details = json!({"reasoning_tokens": 110});
+    let cases = [
+        (json!({"total_tokens": 151}), 119),
+        // Already inside the completion.
+        (json!({"total_tokens": 41}), 9),
+        (json!({}), 9),
+    ];
+    for (mut usage, output) in cases {
+        usage["prompt_tokens"] = json!(32);
+        usage["completion_tokens"] = json!(9);
+        usage["completion_tokens_details"] = details.clone();
+        let found = report_of(&XaiProvider, "grok-4", chat_reply(&usage)).await;
+        assert_eq!(found, reported(32, output, &[]), "{usage}");
+    }
+}
+
+/// Only xAI is known to count reasoning apart.
+#[tokio::test]
+async fn test_usage_details_reasoning_of_other_chat_servers_is_not_added() {
+    let usage = json!({
+        "prompt_tokens": 32, "completion_tokens": 9, "total_tokens": 151,
+        "completion_tokens_details": {"reasoning_tokens": 110},
+    });
+    let found = report_of(&GenericOpenAiProvider, "m", chat_reply(&usage)).await;
+    assert_eq!(found, reported(32, 9, &[]));
+}
+
+/// The final totals of a Gemini reply show whether the thinking tokens are
+/// already inside the output. An early chunk does not decide it.
+#[tokio::test]
+async fn test_usage_details_gemini_total_decides_on_thoughts() {
+    let last = |total: u64| {
+        json!({
+            "promptTokenCount": 1000, "candidatesTokenCount": 5,
+            "thoughtsTokenCount": 20, "totalTokenCount": total,
+        })
+    };
+    let early = json!({"promptTokenCount": 1000, "totalTokenCount": 1000});
+    for (total, output) in [(1025, 25), (1005, 5)] {
+        let lines = [&early, &last(total)]
+            .map(|usage| json!({"candidates": [], "usageMetadata": usage}).to_string() + "\n");
+        let found = report_of(&GeminiProvider, "gemini-x", lines.concat()).await;
+        assert_eq!(found, reported(1000, output, &[]), "total {total}");
+    }
+}
+
+/// A `messageStart` whose usage has no input leaves the prompt to `metadata`.
+#[test]
+fn test_usage_details_bedrock_converse_empty_start_usage() {
+    let usage = json!({"inputTokens": 100, "outputTokens": 5, "cacheReadInputTokens": 800});
+    let reply = typed_reply(&[
+        ("messageStart", json!({"usage": {"outputTokens": 1}})),
+        ("messageStop", json!({"stopReason": "end_turn"})),
+        ("metadata", json!({"usage": usage})),
+    ]);
+    let found = bedrock_report("amazon.nova-pro-v1:0", reply);
+    assert_eq!(found, reported(900, 5, &[(800, 0, None)]));
+}
+
+/// A charge below zero is no charge.
+#[tokio::test]
+async fn test_usage_details_negative_charge_is_not_reported() {
+    let usage = json!({
+        "prompt_tokens": 1000, "completion_tokens": 5, "cost": -0.5, "cost_in_usd_ticks": -1,
+    });
+    let openrouter = OpenRouterProvider::new();
+    let providers: [&dyn Provider; 2] = [&openrouter, &XaiProvider];
+    for provider in providers {
+        let found = report_of(provider, "org/m", chat_reply(&usage)).await;
+        assert_eq!(found, reported(1000, 5, &[]), "{}", provider.id());
+    }
+}

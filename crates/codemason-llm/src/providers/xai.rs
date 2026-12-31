@@ -172,7 +172,7 @@ impl Provider for XaiProvider {
             XAI_API_BASE,
         );
         let client = OpenAiClient::new(api_key, &resolved_base)
-            .with_reported_charge(super::usage::ReportedCharge::Xai);
+            .with_chat_server(super::usage::ChatServer::Xai);
         tracing::info!(
             chat_endpoint = %format!("{}/v1/chat/completions", resolved_base),
             models_endpoint = %format!("{}/v1/models", resolved_base),

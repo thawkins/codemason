@@ -17,7 +17,7 @@ use std::pin::Pin;
 
 use super::thinking::should_warn_unsupported_thinking;
 use super::tool_cache::{ToolFormat, cached_tools};
-use super::usage::{self, ReportedCharge};
+use super::usage::{self, ChatServer};
 use super::wire::decode::{StreamKey, ToolCallAccumulator};
 use super::wire::encode::{HF_TOOL_PREFIX, MessageContext, encode_messages};
 use super::wire::profile_table::OPENAI_CHAT;
@@ -540,7 +540,7 @@ impl LlmClient for HuggingFaceClient {
                     if let Some(usage) = parsed.get("usage")
                         && !usage.is_null()
                     {
-                        for event in usage::chat_completions(usage, ReportedCharge::Ignored) {
+                        for event in usage::chat_completions(usage, ChatServer::Other) {
                             yield event;
                         }
                     }
