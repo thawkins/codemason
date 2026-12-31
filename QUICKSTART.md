@@ -3369,6 +3369,16 @@ The list is a JSON array from an input or an earlier step. With `run` in place o
 that gets too expensive. See
 [Lists](docs/howtos/WORKFLOWS.md#lists) in the how-to.
 
+**A whole team as one step** is a Team step, also with `"version": 2`:
+
+```json
+"review": { "type": "team", "blueprint": "code-review", "context": "Review the last commit." }
+```
+
+It succeeds only if every task of the team is completed and no teammate failed. Add it from the
+editor's Add team button, then set its blueprint, context, model and time limit. See SPEC.md section
+19H.10.
+
 **2. Check it:**
 
 ```sh

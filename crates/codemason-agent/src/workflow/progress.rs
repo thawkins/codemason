@@ -21,11 +21,14 @@ use codemason_workflow::{
 };
 
 use super::steps::CommandItem;
+use crate::team::blueprint::Blueprint;
 
 /// A run, as far as its finished steps were fed to it.
 pub(super) struct Progress {
     pub(super) workflow: Arc<Workflow>,
     inputs: BTreeMap<String, String>,
+    /// The blueprints that the run was started with, by name.
+    pub(super) blueprints: Arc<BTreeMap<String, Blueprint>>,
     pub(super) state: RunState,
     /// Finish order of the last step fed to `state`.
     pub(super) last_order: i64,
@@ -35,11 +38,16 @@ pub(super) struct Progress {
 
 impl Progress {
     /// A run of `workflow` with nothing finished.
-    pub(super) fn new(workflow: Arc<Workflow>, inputs: BTreeMap<String, String>) -> Self {
+    pub(super) fn new(
+        workflow: Arc<Workflow>,
+        inputs: BTreeMap<String, String>,
+        blueprints: BTreeMap<String, Blueprint>,
+    ) -> Self {
         Self {
             state: RunState::new(Arc::clone(&workflow)),
             workflow,
             inputs,
+            blueprints: Arc::new(blueprints),
             last_order: 0,
             latest: BTreeMap::new(),
         }
@@ -49,12 +57,18 @@ impl Progress {
     ///
     /// # Errors
     ///
-    /// When the stored workflow or inputs cannot be read.
+    /// When the stored workflow, inputs or blueprints cannot be read.
     pub(super) fn from_run(run: &WorkflowRunRow) -> anyhow::Result<Self> {
         let workflow = Workflow::parse(&run.source).context("cannot read the stored workflow")?;
         let inputs =
             serde_json::from_str(&run.inputs_json).context("cannot read the stored inputs")?;
-        Ok(Self::new(Arc::new(workflow), inputs))
+        let blueprints = match &run.blueprints_json {
+            Some(text) => {
+                serde_json::from_str(text).context("cannot read the stored blueprints")?
+            }
+            None => BTreeMap::new(),
+        };
+        Ok(Self::new(Arc::new(workflow), inputs, blueprints))
     }
 
     /// The stored run `run` with every finished attempt of `steps` fed to it.
@@ -144,6 +158,7 @@ impl Progress {
                         Step::Agent { .. }
                         | Step::Check { run: None, .. }
                         | Step::Foreach { .. }
+                        | Step::Team { .. }
                         | Step::Approval { .. },
                     )
                     | None => ListSource::Text,
@@ -198,7 +213,8 @@ impl Progress {
                 Step::Agent { .. }
                 | Step::Command { .. }
                 | Step::Check { .. }
-                | Step::Foreach { .. },
+                | Step::Foreach { .. }
+                | Step::Team { .. },
             )
             | None => Err(anyhow!("the stored workflow has no approval `{step}`")),
         }

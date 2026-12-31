@@ -64,7 +64,9 @@ fn test_list_installed_blueprints_sorts_and_scopes() {
     write_blueprint(&root, "zeta", "# Zeta\nlast", 0, 0);
     write_blueprint(&root, "alpha", "# Alpha\nfirst", 1, 2);
 
-    let bps = list_installed_blueprints(root.parent().unwrap());
+    let mut bps = list_installed_blueprints(root.parent().unwrap());
+    // The checkout around the temporary folder can have blueprints too.
+    bps.retain(|bp| bp.path.starts_with(&root));
     assert_eq!(bps.len(), 2);
     assert_eq!(bps[0].name, "alpha");
     assert_eq!(bps[0].scope, "project");

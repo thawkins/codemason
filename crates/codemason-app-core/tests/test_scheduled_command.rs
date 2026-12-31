@@ -318,7 +318,9 @@ async fn the_details_show_what_the_list_leaves_out() {
     assert_eq!(field(&text, "Folder"), "/work");
     assert_eq!(field(&text, "Session"), "restarts its session each run");
     assert_eq!(field(&text, "Last run"), "never");
-    let year = Utc::now().format("%Y-").to_string();
+    // The detail shows local time, so the year is the local one: near New Year the
+    // UTC year is still the old one.
+    let year = Local::now().format("%Y-").to_string();
     assert!(field(&text, "Created").starts_with(&year), "{text}");
     assert!(text.trim_end().ends_with("\nRun the tests"), "{text}");
 

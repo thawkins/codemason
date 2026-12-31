@@ -284,7 +284,7 @@ pub const FORMAT_EXAMPLE: &str = format_example!();
 pub const FORMAT: &str = concat!(
     r#"A workflow is one JSON object. Unknown fields are errors.
 
-- `version`: 1, or 2 when it has a `foreach` step or `cost_usd`.
+- `version`: 1, or 2 when it has a `foreach` or `team` step or `cost_usd`.
 - `name`, and every step id, role name and input name: lowercase letters, digits, `-`, `_`.
 - `description`: optional text.
 - `inputs`: by name, what the person gives at the start: `required` (true or false) or a
@@ -305,6 +305,11 @@ pub const FORMAT: &str = concat!(
     which reads the item from the environment variable CODEMASON_ITEM. Exits: `done`,
     `failed` (an item failed; the others still ran). Its output is a JSON array of
     {"item", "exit", "output"}, a list for another `foreach`.
+  - `team`: `blueprint`, the name of a team blueprint that the person has (a folder of
+    `task-seed.json` and `spawn-prompts.json`; the step does not make blueprints), and
+    `context`, the work that every teammate gets, with templates; optional `model` and
+    `timeout_secs` (default 3600). A team's leader and teammates count as agent starts.
+    Exits: `done` (every task completed and every teammate finished), `failed`.
   - `approval`: `message`, a question to the person. Exits: `approved`, `rejected`.
   - `timeout_secs`: optional for `agent` (default 3600), `command`, `check` and `foreach`,
     where it is for each item.

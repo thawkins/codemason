@@ -39,7 +39,7 @@ Come back to [How workflows work](#how-workflows-work) when you want to build yo
 
 ### Steps and exits
 
-A workflow has five types of step. Every step ends with one of its **exits**, and the
+A workflow has six types of step. Every step ends with one of its **exits**, and the
 exit decides what runs next.
 
 | Step | Does | Exits |
@@ -49,6 +49,15 @@ exit decides what runs next.
 | `check` | Judges the work, with an agent or a command | `confirmed`, `contradicted`, `uncertain` |
 | `foreach` | Runs an agent or a command once for every item of a list | `done` (every item was), `failed` |
 | `approval` | Asks you and waits, for as long as it takes | `approved`, `rejected` |
+| `team` | Runs a team from a blueprint and waits for it | `done`, `failed` |
+
+A `team` step runs a team from a blueprint: a leader and its teammates, which work on tasks
+together. It is `done` only when every task is completed and every teammate finished without a
+failure. Add one from the editor's **Add team** button and set its blueprint, context, model and
+time limit. The start lists each teammate with its agent, and the run shows the leader, the
+teammates and the tasks. The step is `failed` otherwise.
+
+![The editor with a Team step: blueprint pair and the context Look at the parser](images/workflows/team-step.png)
 
 A check by a command is `confirmed` with exit code 0 and `contradicted` with any other
 code. If the command cannot run or runs out of time, the check is `uncertain`. A check by

@@ -9,6 +9,12 @@
   an interruption only the items that had not finished run again. The run lists the items with
   their output. Such a file has `"version": 2`, which an older codemason refuses. See the sixth
   example in `docs/howtos/WORKFLOWS.md`.
+- **Workflows: Team steps** (first part). One step runs a team blueprint: its teammates, tasks and
+  leader. It is `done` only if every task is completed and every teammate has finished without a
+  failure. Teammates count for the agent and cost limits of the run, and the team is removed when
+  the step ends. The editor adds and edits such a step, the start lists each teammate, the run shows
+  the leader, teammates and tasks, and the session map shows the team under its run. See SPEC.md
+  section 19H.10.
 - **Workflows: a cost limit.** `cost_usd` in the limits stops a run that gets too expensive, and a
   run shows what it has cost. It uses the same prices as the cost of a turn, and names the models
   whose cost is not known.

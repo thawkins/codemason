@@ -77,6 +77,8 @@ pub enum StepKind {
     Check,
     /// The same for every item of a list, at first by an agent.
     Foreach,
+    /// A team of agents from a blueprint, which is chosen afterwards.
+    Team,
     /// A question to a person.
     Approval,
 }
@@ -1087,6 +1089,13 @@ impl Document {
                 run: None,
                 timeout_secs: None,
             },
+            // Empty until a blueprint and its context are chosen.
+            StepKind::Team => Step::Team {
+                blueprint: String::new(),
+                context: String::new(),
+                model: None,
+                timeout_secs: None,
+            },
             StepKind::Approval => Step::Approval {
                 message: String::new(),
             },
@@ -1502,6 +1511,7 @@ fn is_named(workflow: &Workflow, id: &str) -> bool {
             Step::Foreach { items, prompt, .. } => {
                 items.contains(&template) || prompt.as_ref().is_some_and(|p| p.contains(&template))
             }
+            Step::Team { context, .. } => context.contains(&template),
             Step::Approval { message } => message.contains(&template),
         })
 }

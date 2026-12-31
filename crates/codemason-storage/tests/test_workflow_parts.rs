@@ -15,6 +15,7 @@ fn insert_run(storage: &Storage) {
         name: "tidy".into(),
         source: "{}".into(),
         inputs_json: "{}".into(),
+        blueprints_json: None,
         working_dir: "/work".into(),
         run_session_id: "run-session".into(),
         starter_session_id: None,
@@ -357,7 +358,7 @@ fn a_database_of_the_version_before_opens_and_its_run_goes_on() {
         )
         .unwrap();
     }
-    assert_eq!(SCHEMA_VERSION, 37);
+    assert_eq!(SCHEMA_VERSION, 38);
     let storage = Storage::open(&path).unwrap();
     storage
         .claim_workflow_run("r", "a", STALE, STALE)

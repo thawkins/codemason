@@ -37,11 +37,13 @@ use tokio::sync::broadcast::Receiver;
 
 #[path = "support/processor_fixture.rs"]
 mod processor_fixture;
+#[path = "support/team_world.rs"]
+mod team_world;
 #[path = "support/workflow_world.rs"]
 mod workflow_world;
 use workflow_world::{
-    CONFIRMED, ScriptedReply, World, agent, approval, block_on, command, eventually, flow, folder,
-    link, scripted, service,
+    CONFIRMED, ScriptedProvider, ScriptedReply, World, agent, approval, block_on, command,
+    eventually, flow, folder, link, scripted, service,
 };
 
 /// A command that creates the marker file, and needs permission to.
@@ -143,8 +145,12 @@ fn allows_all() -> Value {
 /// A process in a folder of its own that goes by `launch`, and asks a person who
 /// refuses everything.
 fn process(launch: &Value, replies: Vec<ScriptedReply>) -> World {
+    process_of(launch, scripted(replies))
+}
+
+/// [`process`] with a model that is `provider`.
+fn process_of(launch: &Value, provider: ScriptedProvider) -> World {
     let dir = folder();
-    let provider = scripted(replies);
     let requests = Arc::clone(&provider.shared_captured);
     let mut providers = ProviderRegistry::new();
     providers.register(Box::new(provider));
@@ -799,6 +805,48 @@ fn a_teammate_of_its_agent_is_the_one_of_its_folder() {
         let file = write_config(job.path(), "{ not json");
         let error = format!("{:#}", spawn("bo").await.unwrap_err());
         assert!(error.contains(&file.display().to_string()), "{error}");
+    });
+}
+
+/// Has the teammate of a Team step create the marker as a job's run in `folder`, in
+/// a process that allows everything. Returns whether it did, and the questions asked.
+async fn teammate_marks(folder: &Path) -> (bool, usize) {
+    let script = team_world::Script {
+        leader: vec![team_world::wait()],
+        teammates: vec![("al", vec![call("Bash", &json!({ "command": MARK }))])],
+        ..Default::default()
+    };
+    let w = process_of(&allows_all(), script.provider());
+    let mut events = w.events();
+    team_world::blueprint_in(folder, &json!([]), &json!([team_world::member("al", None)]));
+    let handle = start_job(&w, folder, &team_world::workflow(&json!({}))).await;
+    let run = handle.run_id.clone();
+    finishes(handle).await;
+    let step = w.attempts(&run, "team").pop().unwrap();
+    assert_eq!(step.exit.as_deref(), Some("done"), "{:?}", step.reason);
+    // The leader and the teammate, twice each: the call was made.
+    assert!(w.request_count() >= 4, "{}", w.request_count());
+    (folder.join("marker").exists(), prompts(&mut events))
+}
+
+#[test]
+fn a_teammate_of_a_team_step_goes_by_the_rules_of_its_folder() {
+    let _user = User::new(&json!({}));
+    block_on(async {
+        let free = job_folder(&allows_all());
+        assert_eq!(teammate_marks(free.path()).await, (true, 0));
+        let denied = job_folder(&rules(&[rule("bash:execute", "deny")]));
+        assert_eq!(teammate_marks(denied.path()).await, (false, 0));
+    });
+}
+
+/// As `an_agent_runs_a_command_without_a_rule` has it for any agent.
+#[test]
+fn a_teammate_of_a_team_step_asks_nothing() {
+    let _user = User::new(&json!({}));
+    block_on(async {
+        let asks = job_folder(&rules(&[rule("bash:execute", "ask")]));
+        assert_eq!(teammate_marks(asks.path()).await, (true, 0));
     });
 }
 

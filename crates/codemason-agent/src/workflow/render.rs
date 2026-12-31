@@ -24,6 +24,7 @@ use codemason_workflow::{Issue, Role, Severity, Step, Workflow, is_invisible};
 use super::discovery::{LoadedWorkflow, Scope, WorkflowError, WorkflowInfo};
 use super::runner::now_ms;
 use super::service::{DisplayStatus, RunReport};
+use super::team_step::TeamPart;
 use crate::pr_review::compose::code_span;
 
 /// Most characters of a description or reason shown on a line.
@@ -169,6 +170,47 @@ pub fn show(loaded: &LoadedWorkflow) -> String {
     out
 }
 
+/// [`steps`], and for each Team step its blueprint: where it was found, its
+/// teammates and the tools that it calls. A person starting a workflow agrees to
+/// these; the blueprint is what runs.
+#[must_use]
+pub fn steps_of(loaded: &LoadedWorkflow) -> String {
+    let mut out = steps(&loaded.workflow);
+    for id in loaded.workflow.step_order() {
+        let Some(Step::Team { blueprint, .. }) = loaded.workflow.steps.get(id) else {
+            continue;
+        };
+        let Some(found) = loaded.blueprints.get(blueprint) else {
+            let _ = writeln!(out, "Blueprint {} is not loaded.\n", code(blueprint));
+            continue;
+        };
+        let _ = writeln!(
+            out,
+            "Blueprint {}, found in {}:\n",
+            code(blueprint),
+            code(&found.found_in)
+        );
+        for mate in found.teammates() {
+            let _ = writeln!(
+                out,
+                "- teammate {}, agent {}",
+                code(&mate.name),
+                code(&mate.agent)
+            );
+        }
+        let tools: Vec<String> = found.other_tools().iter().map(|tool| code(tool)).collect();
+        if !tools.is_empty() {
+            let _ = writeln!(
+                out,
+                "\nIt also calls {}: without an allow rule for that call the step fails.",
+                tools.join(", ")
+            );
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// Every step in order with the agent, the command or the question it has.
 /// A person starting the workflow agrees to these.
 #[must_use]
@@ -225,6 +267,17 @@ pub fn steps(workflow: &Workflow) -> String {
                     parallel.unwrap_or(1)
                 );
                 (what, run.as_ref())
+            }
+            Step::Team {
+                blueprint, model, ..
+            } => {
+                let model = model.as_deref().map(|m| format!(" on {}", code(m)));
+                let what = format!(
+                    "team of blueprint {}{}",
+                    code(blueprint),
+                    model.unwrap_or_default()
+                );
+                (what, None)
             }
             Step::Approval { message } => ("asks you to approve".to_string(), Some(message)),
         };
@@ -438,6 +491,16 @@ pub fn status(report: &RunReport, prefix: &str) -> String {
                 unfinished.join(", ")
             );
         }
+        let team_running = report
+            .steps
+            .iter()
+            .any(|step| step.status == WorkflowStepStatus::Running && report.is_team(&step.step));
+        if team_running {
+            out.push_str(
+                "A resume starts this step again: the team begins again, with new teammates \
+                 and tasks.\n\n",
+            );
+        }
         let _ = writeln!(out, "Continue the run with `{prefix} resume {id}`.\n");
     }
     for waiting in &report.waiting {
@@ -487,24 +550,36 @@ fn item_lines(report: &RunReport, step: &WorkflowStepRow, interrupted: bool) -> 
     } else {
         "running"
     };
-    let mut out = format!("  - {} of {} items done", count.done, count.total);
+    // A team counts its tasks, or its teammates when it has no tasks; see `part_count`.
+    let team = report
+        .is_team(&step.step)
+        .then(|| report.team_parts(&step.step, step.attempt));
+    let noun = match &team {
+        Some(parts)
+            if parts
+                .iter()
+                .any(|(part, _)| matches!(part, TeamPart::Task { .. })) =>
+        {
+            "tasks"
+        }
+        Some(_) => "teammates",
+        None => "items",
+    };
+    let mut out = format!("  - {} of {} {noun} done", count.done, count.total);
     for (number, what) in [(count.failed, "failed"), (count.running, running)] {
         if number > 0 {
             let _ = write!(out, ", {number} {what}");
         }
     }
     out.push('\n');
-    let shown = |part: &&WorkflowPartRow| match part.status {
-        WorkflowPartStatus::Running => true,
-        WorkflowPartStatus::Finished => part.exit.as_deref() != Some("done"),
-        WorkflowPartStatus::Pending
-        | WorkflowPartStatus::Interrupted
-        | WorkflowPartStatus::Cancelled => false,
-    };
+    if team.is_some() {
+        out.push_str(&team_lines(report, step, running));
+        return out;
+    }
     // What runs comes first: many failures must not hide it.
     let mut parts: Vec<_> = report
         .parts_of(&step.step, step.attempt)
-        .filter(shown)
+        .filter(|part| is_shown(part))
         .collect();
     parts.sort_by_key(|part| part.status != WorkflowPartStatus::Running);
     for part in parts.iter().take(MAX_ITEM_LINES) {
@@ -513,6 +588,57 @@ fn item_lines(report: &RunReport, step: &WorkflowStepRow, interrupted: bool) -> 
     if let Some(more) = parts.len().checked_sub(MAX_ITEM_LINES).filter(|n| *n > 0) {
         let _ = writeln!(out, "  - and {more} more");
     }
+    out
+}
+
+/// Whether a part is listed in a status: one that runs or failed.
+fn is_shown(part: &WorkflowPartRow) -> bool {
+    match part.status {
+        WorkflowPartStatus::Running => true,
+        WorkflowPartStatus::Finished => part.exit.as_deref() != Some("done"),
+        WorkflowPartStatus::Pending
+        | WorkflowPartStatus::Interrupted
+        | WorkflowPartStatus::Cancelled => false,
+    }
+}
+
+/// The leader, teammates and tasks of a Team step that run or failed, running
+/// first, at most [`MAX_ITEM_LINES`] of them.
+fn team_lines(report: &RunReport, step: &WorkflowStepRow, running: &str) -> String {
+    let mut parts: Vec<_> = report
+        .team_parts(&step.step, step.attempt)
+        .into_iter()
+        .filter(|(_, row)| is_shown(row))
+        .collect();
+    parts.sort_by_key(|(_, row)| row.status != WorkflowPartStatus::Running);
+    let mut out = String::new();
+    for (part, row) in parts.iter().take(MAX_ITEM_LINES) {
+        out.push_str(&team_line(part, row, running));
+    }
+    if let Some(more) = parts.len().checked_sub(MAX_ITEM_LINES).filter(|n| *n > 0) {
+        let _ = writeln!(out, "  - and {more} more");
+    }
+    out
+}
+
+/// One part of a Team step as a list item.
+fn team_line(part: &TeamPart, row: &WorkflowPartRow, running: &str) -> String {
+    let what = match part {
+        TeamPart::Leader { agent } => format!("leader, agent {}", code(agent)),
+        TeamPart::Teammate { name, agent, .. } => {
+            format!("teammate {}, agent {}", code(name), code(agent))
+        }
+        TeamPart::Task { id, title, .. } => format!("task {} {}", code(id), code(title)),
+    };
+    let state = row.exit.as_deref().unwrap_or(running);
+    let mut out = format!("  - {what}: {state}");
+    if let Some(session) = &row.session_id {
+        let _ = write!(out, ", session `{session}`");
+    }
+    if let Some(reason) = &row.reason {
+        let _ = write!(out, ", {}", code(reason));
+    }
+    out.push('\n');
     out
 }
 

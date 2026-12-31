@@ -71,6 +71,12 @@ impl Tool for TeamCleanupTool {
 
         // Load config to check for active teammates.
         let store = TeamStore::load_blocking(team_dir.clone()).await?;
+        // The step of the workflow is judged by the task list, which would be gone.
+        anyhow::ensure!(
+            store.config.workflow_run.is_none(),
+            "team '{team_name}' belongs to a workflow, which removes it when its step ends. \
+             Finish with your summary"
+        );
         // teamssetup FR-022: the teardown guard is shared with `/team cleanup`
         // and `/team delete` through `cleanup_refusal`, so the three surfaces
         // cannot disagree. The pre-fix rule here was `status != Stopped`, which

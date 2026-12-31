@@ -24,10 +24,12 @@ use codemason_gui::dialogs::workflow_editor as question;
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
-use codemason_gui::panels::workflow_editor::settings::{ADD_LINK, COMMAND};
+use codemason_gui::panels::workflow_editor::settings::{
+    ADD_LINK, BLUEPRINT, COMMAND, CONTEXT, TEAM_MODEL, TIMEOUT,
+};
 use codemason_gui::panels::workflow_editor::{
-    ADD_AGENT, ADD_APPROVAL, ADD_CHECK, ADD_COMMAND, ARRANGE, CREATE, FIT, NAME_LABEL, NO_PROBLEMS,
-    REDO, RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL, UNDO, UNSAVED, workflow_editor_ui,
+    ADD_AGENT, ADD_APPROVAL, ADD_CHECK, ADD_COMMAND, ADD_TEAM, ARRANGE, CREATE, FIT, NAME_LABEL,
+    NO_PROBLEMS, REDO, RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL, UNDO, UNSAVED, workflow_editor_ui,
 };
 use craft_keymap::Platform;
 use craft_ui::docking::{Action, Layout, PanelState, Placement, Zone};
@@ -2136,4 +2138,65 @@ fn a_press_on_a_row_brings_the_whole_list_into_view() {
     assert!(rig.list_has_focus());
     let shown = rig.node_rect(Role::ListBox, STEPS_LABEL);
     assert!(shown.top() >= header, "{shown} {header}");
+}
+
+/// A Team step is added from the buttons by keyboard, and the file becomes version 2.
+#[test]
+fn a_team_is_added_from_the_menu_by_keyboard() {
+    let mut rig = open();
+    rig.tab_to(Role::Button, ADD_TEAM);
+    rig.press(Key::Enter);
+    let file: Value = serde_json::from_str(rig.document().text()).expect("json");
+    assert_eq!(file["version"], 2);
+    assert!(
+        file["steps"].to_string().contains("\"type\":\"team\""),
+        "{file}"
+    );
+}
+
+/// The fields of a Team step are typed into and saved in the file.
+#[test]
+fn the_team_settings_edit_blueprint_context_and_time_limit() {
+    let mut rig = open();
+    rig.click(ADD_TEAM);
+    rig.tab_to(Role::TextInput, BLUEPRINT);
+    rig.type_text("pair");
+    rig.tab_to(Role::MultilineTextInput, CONTEXT);
+    rig.type_text("Look at the parser.");
+    rig.tab_to(Role::TextInput, TEAM_MODEL);
+    rig.type_text("provider/model");
+    rig.tab_to(Role::TextInput, TIMEOUT);
+    rig.type_text("120");
+    let file: Value = serde_json::from_str(rig.document().text()).expect("json");
+    let team = file["steps"]
+        .as_object()
+        .expect("steps")
+        .values()
+        .find(|step| step["type"] == "team")
+        .expect("a team step");
+    assert_eq!(team["blueprint"], "pair");
+    assert_eq!(team["context"], "Look at the parser.");
+    assert_eq!(team["model"], "provider/model");
+    assert_eq!(team["timeout_secs"], 120);
+}
+
+/// The picture of a Team step in the editor, for the manual. Made with the
+/// `screenshots` feature; see `screenshots.rs`.
+#[cfg(feature = "screenshots")]
+#[test]
+fn test_picture_team_step() {
+    let mut rig = open();
+    rig.click(ADD_TEAM);
+    rig.tab_to(Role::TextInput, BLUEPRINT);
+    rig.type_text("pair");
+    rig.tab_to(Role::MultilineTextInput, CONTEXT);
+    rig.type_text("Look at the parser.");
+    rig.harness.event(Event::PointerGone);
+    rig.harness.run_steps(20);
+    let image = rig.harness.render().expect("the window is rendered");
+    let folder = crate::test_temp_root().join("screenshots/workflows");
+    std::fs::create_dir_all(&folder).expect("folder");
+    image
+        .save(folder.join("team-step.png"))
+        .expect("the picture is written");
 }

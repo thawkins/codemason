@@ -1,6 +1,5 @@
 //! Shared helpers for listing installed team blueprints.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use codemason_types::mdtable;
@@ -17,81 +16,19 @@ pub struct BlueprintInfo {
     pub scope: String,
 }
 
-/// Discover all installed team blueprints.
+/// Every installed team blueprint that `working_dir` can use, by name.
 ///
-/// Searches the following directories from highest to lowest priority; the
-/// closest directory wins - the first directory that defines a blueprint name
-/// takes precedence over the others:
-///
-/// | Priority | Directory |
-/// |----------|-----------|
-/// | 1 (highest) | `[PROJECT]/.codemason/blueprints/teams/` |
-/// | 2        | `~/.config/codemason/blueprints/teams/` |
-/// | 3 (lowest) | `~/.codemason/blueprints/teams/` |
-///
-/// The project directory is the nearest ancestor of `working_dir` containing
-/// `.codemason/blueprints/teams/`.
+/// The nearest of several with one name is listed; see
+/// [`codemason_agent::team::blueprint::list`] for the folders.
 pub fn list_installed_blueprints(working_dir: &Path) -> Vec<BlueprintInfo> {
-    let mut out: Vec<BlueprintInfo> = Vec::new();
-    let mut seen_names: HashSet<String> = HashSet::new();
-
-    // Walk up to find project .codemason/blueprints/teams/
-    let mut cur_opt: Option<&Path> = Some(working_dir);
-    while let Some(cur) = cur_opt {
-        let bp_root = cur.join(".codemason").join("blueprints").join("teams");
-        if bp_root.is_dir() {
-            collect_blueprints(&bp_root, "project", &mut seen_names, &mut out);
-            break;
-        }
-        cur_opt = cur.parent();
-    }
-
-    // XDG user-config: ~/.config/codemason/blueprints/teams/
-    if let Some(config) = codemason_config::user_dirs::global_blueprints_dir()
-        && let bp_root = config.join("teams")
-        && bp_root.is_dir()
-    {
-        collect_blueprints(&bp_root, "config", &mut seen_names, &mut out);
-    }
-
-    // Global fallback: legacy `~/.codemason/blueprints/teams/`.
-    if let Some(legacy) = codemason_config::user_dirs::legacy_home_dir() {
-        let bp_root = legacy.join("blueprints").join("teams");
-        if bp_root.is_dir() {
-            collect_blueprints(&bp_root, "global", &mut seen_names, &mut out);
-        }
-    }
-
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    out
-}
-
-fn collect_blueprints(
-    root: &Path,
-    scope: &str,
-    seen_names: &mut HashSet<String>,
-    out: &mut Vec<BlueprintInfo>,
-) {
-    let entries = match std::fs::read_dir(root) {
-        Ok(e) => e,
-        Err(_) => return,
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !seen_names.insert(name.clone()) {
-            continue;
-        }
-        out.push(BlueprintInfo {
-            name,
-            path,
-            scope: scope.to_string(),
-        });
-    }
+    let places = codemason_agent::team::blueprint::list(working_dir).into_iter();
+    places
+        .map(|place| BlueprintInfo {
+            name: place.name,
+            path: place.path,
+            scope: place.scope.to_string(),
+        })
+        .collect()
 }
 
 /// Count entries in a JSON array file, returning 0 if the file is missing or invalid.

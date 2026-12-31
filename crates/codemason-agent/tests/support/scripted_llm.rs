@@ -63,12 +63,18 @@ pub enum ScriptedReply {
 #[allow(dead_code)]
 pub const BILLED: &str = "testprov";
 
+/// Chooses the reply to a request.
+pub type Answer = Arc<dyn Fn(&ChatRequest) -> ScriptedReply + Send + Sync>;
+
 /// The mock provider. Build it with a struct literal and
 /// `..Default::default()` for the hooks a test does not use.
 #[derive(Clone, Default)]
 pub struct ScriptedProvider {
     /// The script, consumed in order (see the module docs).
     pub replies: Arc<Mutex<Vec<ScriptedReply>>>,
+    /// When set, it answers each request and the script is not used. For several
+    /// agents at once, whose requests come in any order.
+    pub answer: Option<Answer>,
     /// Number of `chat` calls made so far.
     pub call_count: Arc<AtomicU32>,
     /// Every request the client received, in order.
@@ -95,6 +101,7 @@ pub struct ScriptedProvider {
 /// The client `ScriptedProvider::create_client` hands out; shares the
 /// provider's script, counter and capture list.
 struct ScriptedClient {
+    answer: Option<Answer>,
     replies: Arc<Mutex<Vec<ScriptedReply>>>,
     call_count: Arc<AtomicU32>,
     captured: Arc<Mutex<Vec<ChatRequest>>>,
@@ -138,12 +145,15 @@ impl LlmClient for ScriptedClient {
         // The model `refuses` answers as a provider whose model takes no pictures.
         let refused =
             request.model == "refuses" && format!("{:?}", request.messages).contains("ImageUrl");
+        let answer = self.answer.as_ref().map(|answer| answer(&request));
         self.captured.lock().expect("captured lock").push(request);
         if refused {
             anyhow::bail!("API error (400): image input is not supported");
         }
         self.call_count.fetch_add(1, Ordering::SeqCst);
-        let reply = {
+        let reply = if let Some(answer) = answer {
+            answer
+        } else {
             let mut replies = self.replies.lock().expect("replies lock");
             if replies.len() > 1 {
                 replies.remove(0)
@@ -271,6 +281,7 @@ impl Provider for ScriptedProvider {
         _options: &HashMap<String, serde_json::Value>,
     ) -> Result<Box<dyn LlmClient>> {
         Ok(Box::new(ScriptedClient {
+            answer: self.answer.clone(),
             replies: Arc::clone(&self.replies),
             call_count: Arc::clone(&self.call_count),
             captured: Arc::clone(&self.shared_captured),

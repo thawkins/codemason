@@ -33,6 +33,9 @@ pub(in crate::panels::workflow_editor) enum StepChange {
     Prompt(String),
     Run(String),
     Message(String),
+    Blueprint(String),
+    Context(String),
+    TeamModel(Option<String>),
     Timeout(Option<u64>),
     Repeat(Option<Repeat>),
     RepeatFrom(String),
@@ -117,12 +120,16 @@ impl StepChange {
             (Self::Run(to), Step::Command { run, .. }) => *run = to,
             (Self::Run(to), Step::Check { run, .. } | Step::Foreach { run, .. }) => *run = Some(to),
             (Self::Message(to), Step::Approval { message }) => *message = to,
+            (Self::Blueprint(to), Step::Team { blueprint, .. }) => *blueprint = to,
+            (Self::Context(to), Step::Team { context, .. }) => *context = to,
+            (Self::TeamModel(to), Step::Team { model, .. }) => *model = to,
             (
                 Self::Timeout(to),
                 Step::Agent { timeout_secs, .. }
                 | Step::Command { timeout_secs, .. }
                 | Step::Check { timeout_secs, .. }
-                | Step::Foreach { timeout_secs, .. },
+                | Step::Foreach { timeout_secs, .. }
+                | Step::Team { timeout_secs, .. },
             ) => *timeout_secs = to,
             (Self::Items(to), Step::Foreach { items, .. }) => *items = to,
             (Self::MostItems(to), Step::Foreach { max_items, .. }) => *max_items = to,
@@ -147,6 +154,9 @@ impl StepChange {
                 | Self::Prompt(_)
                 | Self::Run(_)
                 | Self::Message(_)
+                | Self::Blueprint(_)
+                | Self::Context(_)
+                | Self::TeamModel(_)
                 | Self::Timeout(_)
                 | Self::Repeat(_)
                 | Self::RepeatFrom(_)
@@ -158,6 +168,7 @@ impl StepChange {
                 | Step::Command { .. }
                 | Step::Check { .. }
                 | Step::Foreach { .. }
+                | Step::Team { .. }
                 | Step::Approval { .. },
             ) => {}
         }

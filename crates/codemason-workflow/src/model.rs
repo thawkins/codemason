@@ -15,6 +15,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// `limits.cost_usd`.
 pub const MAX_VERSION: u32 = 2;
 
+/// Most agents of a Team step at once: the leader, and the teammates that a new
+/// team may have.
+pub const MAX_TEAM_AGENTS: u32 = 9;
+
 /// Why a workflow file could not be parsed.
 #[derive(Debug, thiserror::Error)]
 pub enum ParseError {
@@ -191,6 +195,19 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout_secs: Option<u64>,
     },
+    /// Hand the work to a team of agents made from a blueprint.
+    Team {
+        /// Name of the team blueprint.
+        blueprint: String,
+        /// Template of what the leader and every teammate are told.
+        context: String,
+        /// Model of the leader, and of teammates without one of their own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// Timeout of the whole team in seconds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_secs: Option<u64>,
+    },
     /// Wait for a person to approve or reject.
     Approval {
         /// Message shown to the approver.
@@ -274,9 +291,10 @@ impl Step {
     /// The exits this kind of step can finish with.
     pub const fn exits(&self) -> &'static [Exit] {
         match self {
-            Self::Agent { .. } | Self::Command { .. } | Self::Foreach { .. } => {
-                &[Exit::Done, Exit::Failed]
-            }
+            Self::Agent { .. }
+            | Self::Command { .. }
+            | Self::Foreach { .. }
+            | Self::Team { .. } => &[Exit::Done, Exit::Failed],
             Self::Check { .. } => &[Exit::Confirmed, Exit::Contradicted, Exit::Uncertain],
             Self::Approval { .. } => &[Exit::Approved, Exit::Rejected],
         }
@@ -289,6 +307,7 @@ impl Step {
             Self::Command { .. } => "command",
             Self::Check { .. } => "check",
             Self::Foreach { .. } => "foreach",
+            Self::Team { .. } => "team",
             Self::Approval { .. } => "approval",
         }
     }
@@ -296,11 +315,11 @@ impl Step {
 
 /// The lowest `version` a file needs for what `workflow` uses.
 pub fn needed_version(workflow: &Workflow) -> u32 {
-    let has_foreach = workflow
+    let has_new_step = workflow
         .steps
         .values()
-        .any(|step| matches!(step, Step::Foreach { .. }));
-    if has_foreach || workflow.limits.cost_usd.is_some() {
+        .any(|step| matches!(step, Step::Foreach { .. } | Step::Team { .. }));
+    if has_new_step || workflow.limits.cost_usd.is_some() {
         2
     } else {
         1

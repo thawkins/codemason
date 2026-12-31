@@ -412,7 +412,9 @@ fn blueprint_fixture() -> (tempfile::TempDir, Vec<BlueprintInfo>) {
 
 #[test]
 fn blueprints_list_finds_the_project_blueprint() {
-    let (_dir, found) = blueprint_fixture();
+    let (dir, mut found) = blueprint_fixture();
+    // The checkout around the temporary folder can have blueprints too.
+    found.retain(|bp| bp.path.starts_with(dir.path()));
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].name, "demo");
     assert_eq!(found[0].scope, "project");

@@ -611,6 +611,8 @@ mod test_scheduled_panel;
 mod test_scheduled_workflow;
 #[path = "test_scheduled_workflow_foreach.rs"]
 mod test_scheduled_workflow_foreach;
+#[path = "test_scheduled_workflow_team.rs"]
+mod test_scheduled_workflow_team;
 #[path = "test_scrolling.rs"]
 mod test_scrolling;
 #[path = "test_search_field_caret.rs"]
@@ -619,6 +621,8 @@ mod test_search_field_caret;
 mod test_security_command;
 #[path = "test_session_events_deep.rs"]
 mod test_session_events_deep;
+#[path = "test_session_map_workflow_team.rs"]
+mod test_session_map_workflow_team;
 #[path = "test_session_menu.rs"]
 mod test_session_menu;
 #[path = "test_session_models_state_deep.rs"]
@@ -948,6 +952,8 @@ mod test_workflow_editor;
 mod test_workflow_foreach_run;
 #[path = "test_workflow_pane.rs"]
 mod test_workflow_pane;
+#[path = "test_workflow_pane_team.rs"]
+mod test_workflow_pane_team;
 #[path = "test_workflow_proposals.rs"]
 mod test_workflow_proposals;
 #[path = "test_workflow_tab.rs"]

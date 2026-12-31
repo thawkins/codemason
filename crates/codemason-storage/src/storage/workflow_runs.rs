@@ -27,6 +27,8 @@ pub struct NewWorkflowRun {
     pub source: String,
     /// The input values, as JSON.
     pub inputs_json: String,
+    /// The team blueprints of its Team steps, as JSON; `None` without such a step.
+    pub blueprints_json: Option<String>,
     /// Folder the steps run in.
     pub working_dir: String,
     /// The run's own session, parent of the step sessions.
@@ -46,6 +48,8 @@ pub struct WorkflowRunRow {
     pub source: String,
     /// The input values, as JSON.
     pub inputs_json: String,
+    /// The team blueprints of its Team steps, as JSON; `None` without such a step.
+    pub blueprints_json: Option<String>,
     /// Folder the steps run in.
     pub working_dir: String,
     /// The run's own session, parent of the step sessions.
@@ -64,7 +68,7 @@ pub struct WorkflowRunRow {
     pub heartbeat_ms: i64,
     /// Active time reported by the run's owners.
     pub active_ms: i64,
-    /// Agent steps started so far, over all attempts.
+    /// Agents started so far, over all attempts: steps, items and teammates.
     pub agent_starts: u32,
     /// When the run was created.
     pub started_ms: i64,
@@ -264,7 +268,7 @@ pub enum CancelOutcome {
 }
 
 /// Column list for [`run_from_row`].
-const RUN_COLUMNS: &str = "id, name, source, inputs_json, working_dir, run_session_id, \
+const RUN_COLUMNS: &str = "id, name, source, inputs_json, blueprints_json, working_dir, run_session_id, \
      starter_session_id, status, reason, cancel_requested, owner, heartbeat_ms, active_ms, \
      agent_starts, started_ms, ended_ms, from_job";
 
@@ -716,6 +720,22 @@ impl Storage {
         Ok(row)
     }
 
+    /// The runs with a Team step that worked in one of `sessions`, which need not
+    /// exist any more.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn team_runs_of_sessions(&self, sessions: &[String]) -> Result<Vec<WorkflowRunRow>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT {RUN_COLUMNS} FROM workflow_runs WHERE blueprints_json IS NOT NULL \
+             AND run_session_id IN (SELECT value FROM json_each(?1))"
+        ))?;
+        let rows = stmt.query_map(params![serde_json::to_string(sessions)?], run_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// The `limit` most recently started runs, newest first.
     ///
     /// # Errors
@@ -839,8 +859,8 @@ pub(super) fn insert_run_on(
     conn.execute(
         "INSERT INTO workflow_runs \
          (id, name, source, inputs_json, working_dir, run_session_id, starter_session_id, \
-          status, owner, heartbeat_ms, started_ms, from_job) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'running', ?8, ?9, ?9, ?10)",
+          status, owner, heartbeat_ms, started_ms, from_job, blueprints_json) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'running', ?8, ?9, ?9, ?10, ?11)",
         params![
             run.id,
             run.name,
@@ -852,6 +872,7 @@ pub(super) fn insert_run_on(
             owner,
             now_ms,
             from_job,
+            run.blueprints_json,
         ],
     )?;
     Ok(())
@@ -902,6 +923,7 @@ fn run_from_row(row: &Row<'_>) -> rusqlite::Result<WorkflowRunRow> {
         name: row.get("name")?,
         source: row.get("source")?,
         inputs_json: row.get("inputs_json")?,
+        blueprints_json: row.get("blueprints_json")?,
         working_dir: row.get("working_dir")?,
         run_session_id: row.get("run_session_id")?,
         starter_session_id: row.get("starter_session_id")?,

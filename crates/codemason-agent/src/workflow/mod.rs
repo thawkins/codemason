@@ -2,7 +2,8 @@
 //!
 //! [`desk`] is how an agent's tools reach an open editor, [`discovery`] finds
 //! and checks workflow files, [`files`] opens and saves one, [`steps`] runs one
-//! step, the runner advances one run and `items` a For each step in it, `live` tells which runs this process
+//! step, the runner advances one run `items` a For each step in it and `team_step`
+//! a Team step, `live` tells which runs this process
 //! advances, [`service`] is what frontends use and
 //! [`render`] turns its answers into text.
 //! Dependencies: `codemason-workflow` (format and rules), `codemason-config`
@@ -19,6 +20,7 @@ mod runner;
 pub mod service;
 #[doc(hidden)]
 pub mod steps;
+pub mod team_step;
 
 pub use discovery::{
     LoadedWorkflow, Scope, WorkflowError, WorkflowInfo, check, list_workflows, load_workflow,
@@ -30,6 +32,7 @@ pub use service::{
     WorkflowService, split_note,
 };
 pub use steps::{PromptMode, StepResult, parse_verdict};
+pub(crate) use team_step::discard_teams_of;
 // Frontends split typed inputs with it before `WorkflowService::start`.
 pub use codemason_workflow::{InputError, split_inputs};
 // What `WorkflowService::cancel` returns.

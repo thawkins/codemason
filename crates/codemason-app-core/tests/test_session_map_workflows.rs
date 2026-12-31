@@ -220,6 +220,7 @@ fn stored_run(app: &App, id: &str, starter: Option<&str>, ago: Duration) {
         name: "flow".to_string(),
         source: approvals(&["accept"]).to_string(),
         inputs_json: "{}".to_string(),
+        blueprints_json: None,
         working_dir: app.cwd_path.display().to_string(),
         run_session_id: format!("{id}-session"),
         starter_session_id: starter.map(ToString::to_string),

@@ -111,14 +111,8 @@ pub fn slugify_team_name(raw: &str) -> String {
 /// and an overriding `HOME` count as home.
 #[must_use]
 pub fn find_project_teams_dir(working_dir: &Path) -> Option<PathBuf> {
-    // Compared in canonical form: on Windows the same folder can be spelled
-    // with an 8.3 short name (`C:\Users\TIMHAW~1`), as `%TEMP%` often is.
     let canonical = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let homes: Vec<PathBuf> = [dirs::home_dir(), codemason_config::user_dirs::home_dir()]
-        .into_iter()
-        .flatten()
-        .map(|home| canonical(&home))
-        .collect();
+    let homes = canonical_homes();
     let mut current = working_dir;
     loop {
         if homes.contains(&canonical(current)) {
@@ -130,6 +124,34 @@ pub fn find_project_teams_dir(working_dir: &Path) -> Option<PathBuf> {
         }
         current = current.parent()?;
     }
+}
+
+/// The user's home folders, in canonical form.
+///
+/// Compared in canonical form: on Windows the same folder can be spelled with an
+/// 8.3 short name (`C:\Users\TIMHAW~1`), as `%TEMP%` often is.
+fn canonical_homes() -> Vec<PathBuf> {
+    let canonical = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    [dirs::home_dir(), codemason_config::user_dirs::home_dir()]
+        .into_iter()
+        .flatten()
+        .map(|home| canonical(&home))
+        .collect()
+}
+
+/// Whether `dir` is one of the user's home folders, which a team never has a project
+/// in: the walk of [`find_project_teams_dir`] stops there before it looks for a
+/// `.codemason/`.
+///
+/// # Arguments
+/// * `dir` - the folder to test.
+///
+/// # Returns
+/// `true` when `dir` is a home folder, compared in canonical form.
+#[must_use]
+pub fn is_home_folder(dir: &Path) -> bool {
+    let dir = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    canonical_homes().contains(&dir)
 }
 
 /// Locate the on-disk directory for a named team, caching the result on the

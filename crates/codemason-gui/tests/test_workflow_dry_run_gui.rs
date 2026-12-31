@@ -1783,3 +1783,21 @@ fn a_double_click_in_a_window_makes_one_switch() {
     double_click_in(&mut rig, &window, both.center());
     assert_eq!(results_in(&rig, &window), None, "it stays closed");
 }
+
+/// A Team step counts as up to nine agents in the dry run, and its two results
+/// are offered: done and failed.
+#[test]
+fn a_team_step_counts_as_up_to_its_agents() {
+    let mut flow = workflow(
+        json!({
+            "crew": { "type": "team", "blueprint": "pair", "context": "Look at the parser." },
+        }),
+        json!([]),
+    );
+    flow["version"] = json!(2);
+    let mut rig = dry_run_of(&flow);
+    // Nine is `MAX_TEAM_AGENTS` in codemason-workflow.
+    assert!(rig.is_shown(&format!("{AGENT_STARTS}: up to 9 of 50")));
+    rig.click("done");
+    assert!(rig.is_shown(WOULD_COMPLETE));
+}

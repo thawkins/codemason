@@ -30,9 +30,13 @@ use super::live::LiveRun;
 use super::progress::Progress;
 use super::runner::{Claim, RunEnd, Runner, Timing, now_ms, publish_update};
 use super::steps::{PromptMode, StepEnv};
+use super::team_step;
+use super::team_step::TeamPart;
 use crate::agent::ModelRef;
 use crate::cost::PriceBook;
 use crate::session::processor::SessionProcessor;
+use crate::team::blueprint::Blueprint;
+use crate::team::leader::TEAM_LEADER_AGENT;
 
 /// A run that this process is advancing. Dropping it does not stop the run.
 #[derive(Debug)]
@@ -161,24 +165,76 @@ impl RunReport {
         parts.filter(move |part| part.step == step && part.attempt == attempt)
     }
 
-    /// How far the items of one attempt of a step are, or `None` when it has none.
-    pub fn part_count(&self, step: &str, attempt: u32) -> Option<PartCount> {
-        let mut count = PartCount::default();
-        for part in self.parts_of(step, attempt) {
-            count.total += 1;
-            match part.status {
-                WorkflowPartStatus::Finished if part.exit.as_deref() == Some("done") => {
-                    count.done += 1;
-                }
-                WorkflowPartStatus::Finished => count.failed += 1,
-                WorkflowPartStatus::Running => count.running += 1,
-                WorkflowPartStatus::Pending
-                | WorkflowPartStatus::Interrupted
-                | WorkflowPartStatus::Cancelled => {}
-            }
-        }
-        (count.total > 0).then_some(count)
+    /// Whether `step` is a Team step of this run's workflow.
+    pub fn is_team(&self, step: &str) -> bool {
+        let workflow = serde_json::from_str::<Workflow>(&self.run.source);
+        workflow.is_ok_and(|workflow| matches!(workflow.steps.get(step), Some(Step::Team { .. })))
     }
+
+    /// The parts of one attempt of a Team step with what they are: the leader, then
+    /// the teammates, then the tasks, each in its order. Parts that cannot be read
+    /// are left out.
+    pub fn team_parts(&self, step: &str, attempt: u32) -> Vec<(TeamPart, &WorkflowPartRow)> {
+        let mut parts: Vec<(u8, TeamPart, &WorkflowPartRow)> = self
+            .parts_of(step, attempt)
+            .filter_map(|row| {
+                let part: TeamPart = serde_json::from_str(&row.item).ok()?;
+                let rank = match part {
+                    TeamPart::Leader { .. } => 0,
+                    TeamPart::Teammate { .. } => 1,
+                    TeamPart::Task { .. } => 2,
+                };
+                Some((rank, part, row))
+            })
+            .collect();
+        parts.sort_by_key(|(rank, _, row)| (*rank, row.number));
+        parts
+            .into_iter()
+            .map(|(_, part, row)| (part, row))
+            .collect()
+    }
+
+    /// How far the items of one attempt of a step are, or `None` when it has none.
+    /// Of a Team step these are its tasks, or its teammates when it has no tasks.
+    pub fn part_count(&self, step: &str, attempt: u32) -> Option<PartCount> {
+        if !self.is_team(step) {
+            return count_of(self.parts_of(step, attempt));
+        }
+        let team = self.team_parts(step, attempt);
+        let is_task = |part: &TeamPart| matches!(part, TeamPart::Task { .. });
+        let tasks: Vec<&WorkflowPartRow> = team
+            .iter()
+            .filter(|(part, _)| is_task(part))
+            .map(|(_, row)| *row)
+            .collect();
+        if !tasks.is_empty() {
+            return count_of(tasks.into_iter());
+        }
+        let teammates = team
+            .iter()
+            .filter(|(part, _)| matches!(part, TeamPart::Teammate { .. }))
+            .map(|(_, row)| *row);
+        count_of(teammates)
+    }
+}
+
+/// The counts of the parts in `rows`, or `None` when there are none.
+fn count_of<'a>(rows: impl Iterator<Item = &'a WorkflowPartRow>) -> Option<PartCount> {
+    let mut count = PartCount::default();
+    for part in rows {
+        count.total += 1;
+        match part.status {
+            WorkflowPartStatus::Finished if part.exit.as_deref() == Some("done") => {
+                count.done += 1;
+            }
+            WorkflowPartStatus::Finished => count.failed += 1,
+            WorkflowPartStatus::Running => count.running += 1,
+            WorkflowPartStatus::Pending
+            | WorkflowPartStatus::Interrupted
+            | WorkflowPartStatus::Cancelled => {}
+        }
+    }
+    (count.total > 0).then_some(count)
 }
 
 /// A run as shown in a list of runs.
@@ -269,36 +325,52 @@ impl WorkflowService {
         )
     }
 
-    /// The models that agents of `workflow` would use now and that have no known
-    /// price, by name. `limits.cost_usd` does not cover them.
+    /// The models that the agents of `workflow` would use now and that have no
+    /// known price, by name. `limits.cost_usd` does not cover them. The agents of
+    /// Team steps are left out; see [`Self::unpriced_in`].
     pub fn unpriced_models(&self, workflow: &Workflow) -> Vec<String> {
+        self.unpriced(&role_agents(workflow))
+    }
+
+    /// [`Self::unpriced_models`] of `loaded`, with the leaders and teammates of its
+    /// Team steps.
+    pub fn unpriced_in(&self, loaded: &LoadedWorkflow) -> Vec<String> {
+        let mut agents = role_agents(&loaded.workflow);
+        for step in loaded.workflow.steps.values() {
+            let Step::Team {
+                blueprint, model, ..
+            } = step
+            else {
+                continue;
+            };
+            agents.push((TEAM_LEADER_AGENT.to_string(), model.clone()));
+            let blueprint = loaded.blueprints.get(blueprint);
+            let teammates = blueprint.map(Blueprint::teammates).unwrap_or_default();
+            agents.extend(teammates.into_iter().map(|mate| {
+                let model = mate.model.or_else(|| model.clone());
+                (mate.agent, model)
+            }));
+        }
+        self.unpriced(&agents)
+    }
+
+    /// The models without a known price that `agents` would use, each given by name
+    /// and with the model that is set for it.
+    fn unpriced(&self, agents: &[(String, Option<String>)]) -> Vec<String> {
         let config = self.processor.load_config_cached();
         let prices = PriceBook::new(&config);
-        let used = workflow.steps.values().filter_map(|step| match step {
-            Step::Agent { role, .. } => Some(role),
-            Step::Check {
-                role, run: None, ..
-            }
-            | Step::Foreach {
-                role, run: None, ..
-            } => role.as_ref(),
-            Step::Check { run: Some(_), .. }
-            | Step::Foreach { run: Some(_), .. }
-            | Step::Command { .. }
-            | Step::Approval { .. } => None,
-        });
-        let models: BTreeSet<String> = used
-            .filter_map(|name| {
-                let role = workflow.roles.get(name)?;
+        let models: BTreeSet<String> = agents
+            .iter()
+            .filter_map(|(agent, model)| {
                 let model = match self.processor.agent_manager.get() {
                     Some(manager) => manager.resolve_subagent_model(
-                        &role.agent,
-                        role.model.as_deref(),
+                        agent,
+                        model.as_deref(),
                         &self.working_dir,
                         &config,
                         "workflow step",
                     ),
-                    None => role.model.clone(),
+                    None => model.clone(),
                 };
                 let model = ModelRef::split_slash_or_colon(&model?)?;
                 let is_known = prices.covers(&model.provider_id, &model.model_id);
@@ -479,6 +551,11 @@ impl WorkflowService {
     ) -> Result<Option<(Claim, Progress)>, WorkflowError> {
         let inputs = resolve_inputs(&loaded.workflow, inputs)?;
         let inputs_json = serde_json::to_string(&inputs).context("cannot store the inputs")?;
+        let blueprints = loaded.blueprints.clone();
+        let blueprints_json = (!blueprints.is_empty())
+            .then(|| serde_json::to_string(&blueprints))
+            .transpose()
+            .context("cannot store the blueprints")?;
         let sessions = Arc::clone(&self.processor.session_manager);
         let working_dir = self.working_dir.clone();
         let (name, source) = (loaded.workflow.name.clone(), loaded.source.clone());
@@ -502,6 +579,7 @@ impl WorkflowService {
                     name,
                     source,
                     inputs_json,
+                    blueprints_json,
                     working_dir: folder,
                     run_session_id: session.id,
                     starter_session_id: starter,
@@ -522,7 +600,7 @@ impl WorkflowService {
         let Some(row) = row else {
             return Ok(None);
         };
-        let progress = Progress::new(Arc::clone(&loaded.workflow), inputs);
+        let progress = Progress::new(Arc::clone(&loaded.workflow), inputs, blueprints);
         let claim = Claim {
             row,
             token,
@@ -704,6 +782,7 @@ impl WorkflowService {
                 if let Some(manager) = self.processor.agent_manager.get() {
                     manager.cancel_tree(&row.run_session_id).await;
                 }
+                team_step::remove_teams_of(&self.processor, &row).await;
             }
             CancelOutcome::Requested | CancelOutcome::AlreadyEnded => {}
         }
@@ -1141,4 +1220,25 @@ pub fn split_note<'a>(waiting: &[String], words: &'a str) -> (Option<&'a str>, &
     } else {
         (None, words)
     }
+}
+
+/// The agent and the model that is set for it, of each step that has a role.
+fn role_agents(workflow: &Workflow) -> Vec<(String, Option<String>)> {
+    let used = workflow.steps.values().filter_map(|step| match step {
+        Step::Agent { role, .. } => Some(role),
+        Step::Check {
+            role, run: None, ..
+        }
+        | Step::Foreach {
+            role, run: None, ..
+        } => role.as_ref(),
+        Step::Check { run: Some(_), .. }
+        | Step::Foreach { run: Some(_), .. }
+        | Step::Command { .. }
+        | Step::Team { .. }
+        | Step::Approval { .. } => None,
+    });
+    let roles = used.filter_map(|name| workflow.roles.get(name));
+    let agents = roles.map(|role| (role.agent.clone(), role.model.clone()));
+    agents.collect()
 }

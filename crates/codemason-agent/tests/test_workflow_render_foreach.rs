@@ -75,6 +75,7 @@ fn report(status: DisplayStatus, parts: Vec<WorkflowPartRow>) -> RunReport {
             name: "flow".into(),
             source,
             inputs_json: "{}".into(),
+            blueprints_json: None,
             working_dir: "work".into(),
             starter_session_id: None,
             status: WorkflowRunStatus::Running,
