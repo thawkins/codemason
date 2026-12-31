@@ -15,6 +15,9 @@ use parking_lot::Mutex;
 use crate::storage::Storage;
 
 /// The runs that this process owns, by their owner token.
+// reason: other modules of the crate use it. CI's dead-code lint refuses the `pub`
+// that clippy suggests.
+#[allow(clippy::redundant_pub_crate)]
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LiveRuns(Arc<Mutex<HashMap<String, String>>>);
 
