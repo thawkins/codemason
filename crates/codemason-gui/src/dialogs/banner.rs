@@ -15,8 +15,8 @@
 //!
 //! The banner is a Material snackbar ([`snackbar_at_top`]): a transient notice
 //! with one action, in the `inverse_surface` colour, at the top centre of the
-//! window. It is below the ribbon, or the title strip of a window without one
-//! ([`set_content_top`]), and below the model progress card while that is shown.
+//! window. It is below the pane tab row that the dock draws ([`set_content_top`]),
+//! so it does not cover the tabs, and below the model progress card while that is shown.
 //!
 //! Dependencies: `codemason-app-core`, `egui`, and this crate's Material
 //! feedback.
