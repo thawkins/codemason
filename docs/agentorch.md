@@ -119,10 +119,11 @@ The incoming `Message` is written via `storage_op(s.create_message)`, then
 Once `prepare_client` (§4.3) has returned, the turn's client is wrapped in a
 `TurnMeter`, which records and prices every request that goes through it: the
 steps of the conversation, compactions, goal checks and security checks. Each
-request is published as `Event::RequestCosted` when it ends. The closure built by
-`run_cost_summary_publisher` adds them up (`RunCostSummary` in `cost/mod.rs`),
+request is published as `Event::RequestCosted` when it ends. `RunCost`
+(`session/processor.rs`) adds them up (`RunCostSummary` in `cost/mod.rs`),
 publishes `Event::RunCostSummary` at the end, and stores the turn with its parts
-(`RunCostSummaryRow`, FR-018).
+(`RunCostSummaryRow`, FR-018). A turn that fails or is aborted is stored but
+publishes no summary.
 
 ### 4.3 prepare_client (`session/loop_steps.rs`)
 

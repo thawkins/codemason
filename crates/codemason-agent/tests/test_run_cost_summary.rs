@@ -23,7 +23,7 @@ use codemason_agent::permission::PermissionChecker;
 use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_agent::session::{SessionManager, processor::SessionProcessor};
-use codemason_agent::storage::Storage;
+use codemason_agent::storage::{RunCostSummaryRow, Storage};
 use codemason_agent::tool;
 use codemason_config::{Capabilities, Cost};
 use codemason_types::cost::{CostDetail, CostPart, CostPurpose, CostState, RequestCost};
@@ -166,12 +166,37 @@ impl Rig {
 
     /// Runs a turn.
     async fn send(&self) {
-        let mut agent = AgentInfo::new("general", "General");
-        agent.model = Some(model());
-        self.processor
-            .process_message(&self.session_id, "hello", &agent, Arc::clone(&self.cancel))
-            .await
-            .expect("process_message should succeed");
+        self.turn().await.expect("process_message should succeed");
+    }
+
+    /// A turn, which does not borrow the rig.
+    fn turn(&self) -> impl Future<Output = Result<Message>> + Send + use<> {
+        let processor = Arc::clone(&self.processor);
+        let (session_id, cancel) = (self.session_id.clone(), Arc::clone(&self.cancel));
+        async move {
+            let mut agent = AgentInfo::new("general", "General");
+            agent.model = Some(model());
+            processor
+                .process_message(&session_id, "hello", &agent, cancel)
+                .await
+        }
+    }
+
+    /// The turns that are stored, as soon as there is one; the background write
+    /// of a second one gets time too.
+    async fn stored(&self) -> Vec<RunCostSummaryRow> {
+        let rows = || {
+            let rows = self.storage().list_run_cost_summaries(&self.session_id);
+            rows.expect("rows")
+        };
+        for _ in 0..500 {
+            if !rows().is_empty() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                return rows();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Vec::new()
     }
 
     /// The summaries and the requests that were published since the last call.
@@ -221,22 +246,34 @@ impl Rig {
         for (run_id, _) in &requests {
             assert_eq!(*run_id, summary.detail.run_id);
         }
-        // The turn is stored in the background.
-        let storage = self.storage();
-        for _ in 0..500 {
-            let rows = storage.list_run_cost_summaries(&self.session_id);
-            if let Some(row) = rows.expect("rows").first() {
-                assert_eq!(row.id, summary.detail.run_id);
-                assert_eq!(row.model_id, summary.model_id);
-                assert_eq!((row.input_tokens, row.output_tokens), summary.tokens);
-                assert_eq!(row.duration_ms, summary.duration_ms);
-                assert!((row.total_cost_usd - summary.cost).abs() < 1e-9);
-                assert_eq!(row.detail, summary.detail);
-                return (summary, self.parts());
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("run-cost summary should be persisted");
+        let rows = self.stored().await;
+        assert_eq!(rows.len(), 1, "run-cost summary should be persisted once");
+        let row = &rows[0];
+        assert_eq!(row.id, summary.detail.run_id);
+        assert_eq!(row.model_id, summary.model_id);
+        assert_eq!((row.input_tokens, row.output_tokens), summary.tokens);
+        assert_eq!(row.duration_ms, summary.duration_ms);
+        assert!((row.total_cost_usd - summary.cost).abs() < 1e-9);
+        assert_eq!(row.detail, summary.detail);
+        (summary, self.parts())
+    }
+
+    /// Asserts that the one turn is stored with `parts`, which are requests of
+    /// the conversation, but that no summary was published.
+    async fn assert_stored_only(&mut self, state: CostState, requests: u64) {
+        let rows = self.stored().await;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let (summaries, costed) = self.published();
+        assert!(summaries.is_empty(), "{summaries:?}");
+        assert_eq!(costed.len() as u64, requests);
+        assert!(costed.iter().all(|(run_id, _)| *run_id == rows[0].id));
+        assert_eq!((rows[0].input_tokens, rows[0].output_tokens), (200, 10));
+        assert_eq!(
+            (rows[0].detail.requests, rows[0].detail.state),
+            (requests, state)
+        );
+        let stored: u64 = self.parts().iter().map(|part| part.requests).sum();
+        assert_eq!(stored, requests);
     }
 
     fn parts(&self) -> Vec<CostPart> {
@@ -439,7 +476,7 @@ async fn test_security_check_is_a_part_of_its_own() {
         if has_tool_result(request) {
             return done();
         }
-        events(think().into_iter().chain([usage(200, 10)]).collect())
+        think_with_usage()
     });
     rig.send().await;
     let (_, parts) = rig.summary().await;
@@ -562,6 +599,100 @@ async fn test_cancelled_request_makes_the_cost_partial() {
             (CostPurpose::Chat, 1, 100, 50, CostState::Estimated),
             (CostPurpose::GoalCheck, 1, 0, 0, CostState::Unknown),
         ]
+    );
+}
+
+/// A call of the `think` tool that used 200 and 10 tokens.
+fn think_with_usage() -> Result<EventStream> {
+    events(think().into_iter().chain([usage(200, 10)]).collect())
+}
+
+/// The turn ends with an error, but its first request was billed.
+#[tokio::test]
+async fn test_failed_turn_stores_its_cost() {
+    let mut rig = Rig::new(json!({}), 128_000, |request| {
+        if has_tool_result(request) {
+            anyhow::bail!("HTTP 401: invalid api key");
+        }
+        think_with_usage()
+    });
+    rig.turn().await.expect_err("the second request fails");
+    rig.assert_stored_only(CostState::Estimated, 1).await;
+}
+
+/// This is how a background agent ends at its time limit.
+#[tokio::test]
+async fn test_aborted_turn_stores_its_cost() {
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let notify = Arc::clone(&asked);
+    let mut rig = Rig::new(json!({}), 128_000, move |request| {
+        if !has_tool_result(request) {
+            return think_with_usage();
+        }
+        notify.notify_one();
+        Ok(Box::pin(stream::pending()))
+    });
+    let turn = tokio::spawn(rig.turn());
+    asked.notified().await;
+    turn.abort();
+    assert!(turn.await.expect_err("aborted").is_cancelled());
+    rig.assert_stored_only(CostState::Partial, 2).await;
+}
+
+/// The turn is dropped where no task can be started.
+#[test]
+fn test_turn_dropped_outside_the_runtime_stores_its_cost() {
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let notify = Arc::clone(&asked);
+    let mut rig = Rig::new(json!({}), 128_000, move |request| {
+        if !has_tool_result(request) {
+            return think_with_usage();
+        }
+        notify.notify_one();
+        Ok(Box::pin(stream::pending()))
+    });
+    let mut turn = Box::pin(rig.turn());
+    runtime.block_on(async {
+        tokio::select! {
+            _ = &mut turn => panic!("the turn must still run"),
+            () = asked.notified() => {}
+        }
+    });
+    drop(turn);
+    runtime.block_on(rig.assert_stored_only(CostState::Partial, 2));
+}
+
+/// A refused request costs nothing, so there is nothing to store.
+#[tokio::test]
+async fn test_failed_turn_without_a_request_stores_nothing() {
+    let mut rig = Rig::new(json!({}), 128_000, |_| {
+        anyhow::bail!("HTTP 401: invalid api key")
+    });
+    rig.turn().await.expect_err("the request fails");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let rows = rig.storage().list_run_cost_summaries(&rig.session_id);
+    assert!(rows.expect("rows").is_empty() && rig.parts().is_empty());
+    assert!(rig.published().0.is_empty());
+}
+
+/// Both attempts were billed.
+#[tokio::test]
+async fn test_retry_counts_both_attempts() {
+    let failed = AtomicBool::new(false);
+    let mut rig = Rig::new(json!({}), 128_000, move |_| {
+        if failed.swap(true, Ordering::SeqCst) {
+            return done();
+        }
+        let message = "connection reset by peer".to_string();
+        events(vec![usage(200, 10), StreamEvent::Error { message }])
+    });
+    rig.send().await;
+    let (summary, parts) = rig.summary().await;
+    assert_eq!(summary.tokens, (300, 60));
+    assert_eq!(
+        figures(&parts),
+        [(CostPurpose::Chat, 2, 300, 60, CostState::Estimated)]
     );
 }
 

@@ -1256,7 +1256,10 @@ async fn test_router_timeout_bounds_downstream_chat() {
     let started = std::time::Instant::now();
     let err = match client.chat(request_with_prompt("hi")).await {
         Ok(_) => panic!("a downstream chat slower than the tier timeout must fail"),
-        Err(e) => e.to_string(),
+        Err(e) => {
+            assert!(codemason_llm::providers::http_client::is_answer_timeout(&e));
+            e.to_string()
+        }
     };
     assert!(
         err.contains("timed out"),
@@ -1279,7 +1282,10 @@ async fn test_router_timeout_bounds_downstream_chat() {
     let started = std::time::Instant::now();
     let err = match client.chat(request_with_prompt("hi")).await {
         Ok(_) => panic!("a downstream chat slower than default_timeout_ms must fail"),
-        Err(e) => e.to_string(),
+        Err(e) => {
+            assert!(codemason_llm::providers::http_client::is_answer_timeout(&e));
+            e.to_string()
+        }
     };
     assert!(
         err.contains("timed out"),

@@ -83,24 +83,12 @@ impl PriceBook {
     /// known about it. The cost is `None` when it is unknown or not billed.
     #[must_use]
     pub fn price(&self, usage: &RequestUsage, at: DateTime<Utc>) -> (Option<f64>, CostState) {
-        if NOT_BILLED.contains(&usage.provider_id.as_str()) {
-            return (None, CostState::NotBilled);
-        }
-        let charge = usage.reported_usd.filter(|c| c.is_finite() && *c >= 0.0);
-        if let Some(charge) = charge {
-            return (Some(charge), CostState::Actual);
-        }
-        if !usage.reported {
-            return (None, CostState::Unknown);
-        }
-        match self.list_price(&usage.provider_id, &usage.model_id, at) {
-            Some(price) => cost(&price, usage),
-            None => (None, CostState::Unknown),
-        }
+        let list_price = self.list_price(&usage.provider_id, &usage.model_id, at);
+        cost_of(usage, list_price.as_ref())
     }
 
-    /// The price of the first source that has one.
-    fn list_price(
+    /// The price of the first source that has one, at the time `at`.
+    pub(super) fn list_price(
         &self,
         provider_id: &str,
         model_id: &str,
@@ -134,6 +122,24 @@ impl PriceBook {
             cache_write: entry.cache_write_per_1m,
             tiers: Vec::new(),
         })
+    }
+}
+
+/// What `usage` cost in USD at `list_price`, and how much is known about it.
+pub(super) fn cost_of(
+    usage: &RequestUsage,
+    list_price: Option<&ListPrice>,
+) -> (Option<f64>, CostState) {
+    if NOT_BILLED.contains(&usage.provider_id.as_str()) {
+        return (None, CostState::NotBilled);
+    }
+    let charge = usage.reported_usd.filter(|c| c.is_finite() && *c >= 0.0);
+    if let Some(charge) = charge {
+        return (Some(charge), CostState::Actual);
+    }
+    match list_price {
+        Some(price) if usage.reported => cost(price, usage),
+        _ => (None, CostState::Unknown),
     }
 }
 

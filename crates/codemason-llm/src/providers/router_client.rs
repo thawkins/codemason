@@ -18,6 +18,7 @@ use super::router_config::{RouterConfig, Tier, TierConfig, TierEntry};
 use super::router_modifiers;
 use crate::llm::{ChatRequest, LlmClient, StreamEvent};
 use crate::provider::ProviderRegistry;
+use crate::providers::http_client::AnswerTimeout;
 use codemason_types::provider_auth::ProviderAuthSource;
 
 /// Routing decision reused by continuation calls: the selected tier entry and
@@ -541,11 +542,10 @@ impl RouterClient {
             )
             .await
             .map_err(|_| {
-                anyhow::anyhow!(
+                AnswerTimeout(format!(
                     "Router request to {} timed out after {}ms",
-                    selected_model,
-                    timeout_ms
-                )
+                    selected_model, timeout_ms
+                ))
             })??
         };
 

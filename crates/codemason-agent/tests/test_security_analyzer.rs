@@ -195,3 +195,47 @@ async fn test_analyze_tool_action_never_allows_on_a_cut_off_answer() {
         }
     }
 }
+
+/// Answers, and then neither finishes nor ends.
+struct OpenClient(&'static str);
+
+#[async_trait::async_trait]
+impl LlmClient for OpenClient {
+    async fn chat(
+        &self,
+        _request: codemason_agent::llm::ChatRequest,
+    ) -> anyhow::Result<
+        std::pin::Pin<Box<dyn futures::Stream<Item = codemason_agent::llm::StreamEvent> + Send>>,
+    > {
+        use futures::StreamExt as _;
+        let text = self.0.to_string();
+        let events = [codemason_agent::llm::StreamEvent::TextDelta { text }];
+        Ok(Box::pin(
+            futures::stream::iter(events).chain(futures::stream::pending()),
+        ))
+    }
+}
+
+/// Under auto-approve `ask` lets the call run, so a refusal that is complete must
+/// not be lost to the time limit.
+#[tokio::test(start_paused = true)]
+async fn test_analyze_tool_action_keeps_a_complete_deny_at_the_time_limit() {
+    for (answer, expected) in [
+        (
+            r#"{"verdict":"deny","rationale":"wipes the disk"}"#,
+            PermissionAction::Deny,
+        ),
+        (r#"{"verdict":"allow"}"#, PermissionAction::Ask),
+        (r#"{"verdict":"deny","ratio"#, PermissionAction::Ask),
+        ("I would not deny", PermissionAction::Ask),
+    ] {
+        let client: Arc<dyn LlmClient> = Arc::new(OpenClient(answer));
+        let verdict = analyze_tool_action(&client, "m", "Bash", "{}", 1).await;
+        assert_eq!(verdict.decision, expected, "{answer}: {verdict:?}");
+        let rationale = match expected {
+            PermissionAction::Deny => "wipes the disk",
+            _ => "timed out after 1s",
+        };
+        assert!(verdict.rationale.contains(rationale), "{verdict:?}");
+    }
+}

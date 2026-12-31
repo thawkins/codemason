@@ -44,7 +44,7 @@ use crate::session::permissions::{
 };
 use crate::tool::alias_table::AliasTable;
 use crate::tool::{ToolContext, ToolRegistry};
-use codemason_types::cost::{CostPurpose, group_parts};
+use codemason_types::cost::{CostPurpose, RequestCost, group_parts};
 
 // Re-export the public helpers that external callers (tests, benches) import
 // from `session::processor::...` so the extraction does not break those paths.
@@ -3920,11 +3920,10 @@ impl SessionProcessor {
         // T-012: per-run cost tracking. Every request of the turn goes through a
         // client of this meter, the checks and compactions too. They publish no
         // `Event::TokenUsage`, which would count for the size of the context. A
-        // single `Event::RunCostSummary` is published when the run ends.
-        let meter = self.turn_meter(session_id, &run_id, &turn.session_config);
-        turn.meter_with(&meter);
-        let publish_run_cost_summary =
-            self.run_cost_summary_publisher(session_id, &run_id, &turn, meter.clone());
+        // single `Event::RunCostSummary` is published when the run ends. If it
+        // fails or is aborted, dropping `run_cost` stores what it cost.
+        let run_cost = self.run_cost(session_id, &run_id, &turn);
+        turn.meter_with(&run_cost.meter);
 
         // 3-5. System prompt, chat history, and the agent-loop setup.
         let setup_msg_id = turn_user_msg_id.clone();
@@ -3937,8 +3936,7 @@ impl SessionProcessor {
                 cancel_flag: &cancel_flag,
                 run_id,
                 turn_user_msg_id,
-                publish_run_cost_summary: &publish_run_cost_summary,
-                meter: &meter,
+                run_cost: &run_cost,
             })
             .await
         {
@@ -4036,8 +4034,7 @@ impl SessionProcessor {
             cancel_flag,
             run_id,
             turn_user_msg_id,
-            publish_run_cost_summary,
-            meter,
+            run_cost,
         } = scope;
 
         // 3. Build system prompt
@@ -4144,8 +4141,7 @@ impl SessionProcessor {
             loop_interrupt_flag,
             run_id,
             turn_user_msg_id,
-            publish_run_cost_summary,
-            meter,
+            run_cost,
             system_prompt: std::sync::Arc::clone(&system_prompt),
             turn_prompt,
             context_window,
@@ -4499,7 +4495,7 @@ impl SessionProcessor {
                 &env.run_id,
             )
             .await;
-            (env.publish_run_cost_summary)(total_elapsed_ms);
+            env.run_cost.publish(total_elapsed_ms);
             return std::ops::ControlFlow::Break(StepExit::Return(Ok(Message::new(
                 session_id,
                 Role::Assistant,
@@ -5615,9 +5611,10 @@ impl SessionProcessor {
                     (model, client)
                 }
             };
-            let client = env
-                .meter
-                .wrap(client, &model.provider_id, CostPurpose::GoalCheck);
+            let client =
+                env.run_cost
+                    .meter
+                    .wrap(client, &model.provider_id, CostPurpose::GoalCheck);
             let checker = crate::goal::GoalChecker::new(model, client);
             checker.check(goal, evidence, tokens).await
         };
@@ -5767,7 +5764,6 @@ impl SessionProcessor {
         let assistant_parts = state.assistant_parts;
         let assistant_msg_id = env.assistant_msg_id.clone();
         let cumulative_model_wait_ms = state.cumulative_model_wait_ms;
-        let publish_run_cost_summary = env.publish_run_cost_summary;
 
         // T-011 (FR-016): a human interrupt stops the loop with `interrupted`
         // (terminated at the safe point above); persist the partial assistant
@@ -5777,7 +5773,7 @@ impl SessionProcessor {
             let total_elapsed_ms = total_start.elapsed().as_millis() as u64;
             self.finish_cancelled_turn(session_id, assistant_parts, assistant_msg_id, run_id)
                 .await;
-            publish_run_cost_summary(total_elapsed_ms);
+            env.run_cost.publish(total_elapsed_ms);
             return Ok(Message::new(session_id, Role::Assistant, vec![]));
         }
 
@@ -5788,7 +5784,7 @@ impl SessionProcessor {
             let total_elapsed_ms = total_start.elapsed().as_millis() as u64;
             self.finish_cancelled_turn(session_id, assistant_parts, assistant_msg_id, run_id)
                 .await;
-            publish_run_cost_summary(total_elapsed_ms);
+            env.run_cost.publish(total_elapsed_ms);
             // T-007 (FR-011): a watchdog abort is an unrecoverable tool-stage
             // failure - terminate an active loop with status `error`.
             let watchdog_err = anyhow::anyhow!(
@@ -5833,7 +5829,7 @@ impl SessionProcessor {
             "Agent loop finished - timing breakdown: total={}ms, model_wait={}ms, other={}ms",
             total_elapsed_ms, cumulative_model_wait_ms, other_ms
         );
-        publish_run_cost_summary(total_elapsed_ms);
+        env.run_cost.publish(total_elapsed_ms);
         let end_reason = state.last_finish_reason.unwrap_or(FinishReason::Stop);
         let cut_off = state.step_limit_reached.then_some(CutOff::StepLimit);
         // Publish `MessageEnd` even when the final save failed: an early return
@@ -5925,74 +5921,32 @@ impl SessionProcessor {
         std::ops::ControlFlow::Continue(())
     }
 
-    /// Create the meter of a turn, which publishes each of its requests as an
+    /// Start to record what a turn costs. Each of its requests is published as an
     /// `Event::RequestCosted`.
-    fn turn_meter(
-        &self,
-        session_id: &str,
-        run_id: &codemason_types::id::RunId,
-        config: &codemason_config::Config,
-    ) -> TurnMeter {
-        let bus = self.event_bus.clone();
-        let (session_id, run_id) = (session_id.to_string(), run_id.to_string());
-        TurnMeter::new(PriceBook::new(config), move |cost| {
-            bus.publish(Event::RequestCosted {
-                session_id: session_id.clone(),
-                run_id: run_id.clone(),
-                cost: cost.clone(),
-            });
-        })
-    }
-
-    /// Build the closure that publishes (and persists) this run's
-    /// `Event::RunCostSummary` from what `meter` has recorded (T-012).
-    fn run_cost_summary_publisher(
+    fn run_cost(
         &self,
         session_id: &str,
         run_id: &codemason_types::id::RunId,
         turn: &crate::session::loop_steps::TurnClient,
-        meter: TurnMeter,
-    ) -> impl Fn(u64) + use<> {
+    ) -> RunCost {
         let bus = self.event_bus.clone();
-        let storage = self.session_manager.storage().clone();
-        let sid = session_id.to_string();
-        let run_id = run_id.to_string();
-        let model_id = turn.model_ref.model_id.clone();
-        move |duration_ms: u64| {
-            let requests = meter.requests();
-            let summary = RunCostSummary::new(&run_id, &requests);
-            // Persist the summary so it can be attached to an explicit
-            // `--include-cost` session export (FR-018). Stored separately
-            // from the transcript so the default export never leaks cost.
-            let row = crate::storage::RunCostSummaryRow {
-                id: run_id.clone(),
+        let (sid, rid) = (session_id.to_string(), run_id.to_string());
+        let meter = TurnMeter::new(PriceBook::new(&turn.session_config), move |cost| {
+            bus.publish(Event::RequestCosted {
                 session_id: sid.clone(),
-                model_id: model_id.clone(),
-                input_tokens: summary.total_input_tokens,
-                output_tokens: summary.total_output_tokens,
-                total_cost_usd: summary.total_cost_usd,
-                duration_ms,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                detail: summary.detail.clone(),
-            };
-            let storage_for_persist = storage.clone();
-            tokio::task::spawn_blocking(move || {
-                // Best-effort persist: a failure silently breaks the
-                // `--include-cost` export, so at least log it.
-                let parts = group_parts(&requests);
-                if let Err(e) = storage_for_persist.create_run_cost(&row, &parts) {
-                    tracing::warn!(error = %e, "run cost summary persist failed");
-                }
+                run_id: rid.clone(),
+                cost: cost.clone(),
             });
-            bus.publish(Event::RunCostSummary {
-                session_id: sid.clone(),
-                model_id: model_id.clone(),
-                input_tokens: summary.total_input_tokens,
-                output_tokens: summary.total_output_tokens,
-                total_cost_usd: summary.total_cost_usd,
-                duration_ms,
-                detail: summary.detail,
-            });
+        });
+        RunCost {
+            meter,
+            bus: self.event_bus.clone(),
+            storage: self.session_manager.storage().clone(),
+            session_id: session_id.to_string(),
+            run_id: run_id.to_string(),
+            model_id: turn.model_ref.model_id.clone(),
+            started: Instant::now(),
+            stored: AtomicBool::new(false),
         }
     }
 
@@ -7344,6 +7298,87 @@ enum StepExit {
     Return(Result<Message>),
 }
 
+/// What a turn costs. It is stored once: by [`Self::publish`], or when this is
+/// dropped before, because the turn failed or its task was aborted.
+struct RunCost {
+    /// Records the turn's requests.
+    meter: TurnMeter,
+    bus: Arc<EventBus>,
+    storage: Arc<crate::storage::Storage>,
+    session_id: String,
+    run_id: String,
+    model_id: String,
+    started: Instant,
+    stored: AtomicBool,
+}
+
+impl RunCost {
+    /// Stores the cost of the run and publishes its `Event::RunCostSummary`
+    /// (T-012).
+    fn publish(&self, duration_ms: u64) {
+        let requests = self.meter.requests();
+        let summary = RunCostSummary::new(&self.run_id, &requests);
+        self.store(&summary, requests, duration_ms);
+        self.bus.publish(Event::RunCostSummary {
+            session_id: self.session_id.clone(),
+            model_id: self.model_id.clone(),
+            input_tokens: summary.total_input_tokens,
+            output_tokens: summary.total_output_tokens,
+            total_cost_usd: summary.total_cost_usd,
+            duration_ms,
+            detail: summary.detail,
+        });
+    }
+
+    /// Persists the summary so it can be attached to an explicit
+    /// `--include-cost` session export (FR-018). Stored separately from the
+    /// transcript so the default export never leaks cost.
+    fn store(&self, summary: &RunCostSummary, requests: Vec<RequestCost>, duration_ms: u64) {
+        self.stored.store(true, Ordering::Relaxed);
+        let row = crate::storage::RunCostSummaryRow {
+            id: self.run_id.clone(),
+            session_id: self.session_id.clone(),
+            model_id: self.model_id.clone(),
+            input_tokens: summary.total_input_tokens,
+            output_tokens: summary.total_output_tokens,
+            total_cost_usd: summary.total_cost_usd,
+            duration_ms,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            detail: summary.detail.clone(),
+        };
+        let storage = Arc::clone(&self.storage);
+        let write = move || {
+            // Best-effort persist: a failure silently breaks the
+            // `--include-cost` export, so at least log it.
+            if let Err(e) = storage.create_run_cost(&row, &group_parts(&requests)) {
+                tracing::warn!(error = %e, "run cost summary persist failed");
+            }
+        };
+        // A drop can come after the runtime is gone; no task waits then.
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn_blocking(write)),
+            Err(_) => write(),
+        }
+    }
+}
+
+impl Drop for RunCost {
+    fn drop(&mut self) {
+        if self.stored.load(Ordering::Relaxed) {
+            return;
+        }
+        let requests = self.meter.requests();
+        if !requests.is_empty() {
+            let summary = RunCostSummary::new(&self.run_id, &requests);
+            self.store(
+                &summary,
+                requests,
+                self.started.elapsed().as_millis() as u64,
+            );
+        }
+    }
+}
+
 /// The borrowed inputs a turn hands to
 /// [`SessionProcessor::prepare_turn_loop`] once its client is prepared.
 struct TurnScope<'a> {
@@ -7361,10 +7396,8 @@ struct TurnScope<'a> {
     run_id: codemason_types::id::RunId,
     /// The id of the user message that opened the turn.
     turn_user_msg_id: String,
-    /// Publishes the turn's `Event::RunCostSummary` for a run duration.
-    publish_run_cost_summary: &'a (dyn Fn(u64) + Sync),
-    /// Records the turn's requests, for that summary.
-    meter: &'a TurnMeter,
+    /// Records the turn's requests and publishes its `Event::RunCostSummary`.
+    run_cost: &'a RunCost,
 }
 
 /// The read-only context every phase of the agent loop consults; built once
@@ -7387,10 +7420,8 @@ struct TurnEnv<'a> {
     run_id: codemason_types::id::RunId,
     /// The id of the user message that opened the turn.
     turn_user_msg_id: String,
-    /// Publishes the turn's `Event::RunCostSummary` for a run duration.
-    publish_run_cost_summary: &'a (dyn Fn(u64) + Sync),
-    /// Records the turn's requests, for that summary.
-    meter: &'a TurnMeter,
+    /// Records the turn's requests and publishes its `Event::RunCostSummary`.
+    run_cost: &'a RunCost,
     /// The turn's system prompt with every advertised tool (the surface each
     /// step's fit renders from).
     system_prompt: Arc<str>,
@@ -8172,7 +8203,8 @@ mod tool_phase {
                         .await
                         .map(|(client, model, timeout)| {
                             let purpose = CostPurpose::SecurityCheck;
-                            let client = env.meter.wrap(client, &model.provider_id, purpose);
+                            let client =
+                                env.run_cost.meter.wrap(client, &model.provider_id, purpose);
                             (client, model.model_id, timeout)
                         });
                     // T-009 (FR-008/FR-009/FR-021/FR-022): the loop

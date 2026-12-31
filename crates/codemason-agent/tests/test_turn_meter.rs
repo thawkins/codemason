@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use codemason_agent::cost::{PriceBook, TurnMeter};
 use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
-use codemason_types::cost::{CostPurpose, CostState, RequestCost};
+use codemason_llm::provider::{http_client::AnswerTimeout, live_prices};
+use codemason_types::cost::{CostPurpose, CostState, ListPrice, RequestCost};
 use futures::{FutureExt, Stream, StreamExt, stream};
 
 type EventStream = Pin<Box<dyn Stream<Item = StreamEvent> + Send>>;
@@ -23,6 +24,8 @@ enum Then {
     Refused,
     /// The provider never even starts to answer.
     NoAnswer,
+    /// The same, and the client gives up waiting.
+    TimedOut,
 }
 
 struct Scripted(Vec<StreamEvent>, Then);
@@ -36,6 +39,7 @@ impl LlmClient for Scripted {
             Then::Silent => Ok(Box::pin(events.chain(stream::pending()))),
             Then::Refused => anyhow::bail!("HTTP 429"),
             Then::NoAnswer => std::future::pending().await,
+            Then::TimedOut => Err(AnswerTimeout("no answer after 5s".to_string()).into()),
         }
     }
 }
@@ -245,6 +249,18 @@ async fn test_refused_request_does_not_count() {
     assert!(reported.lock().expect("lock").is_empty());
 }
 
+/// It was sent, so the provider can charge for it.
+#[tokio::test]
+async fn test_request_without_an_answer_in_time_is_unknown() {
+    let (meter, reported) = meter();
+    let client = Arc::new(Scripted(Vec::new(), Then::TimedOut));
+    let client = meter.wrap(client, "testprov", CostPurpose::Chat);
+    let error = client.chat(request()).await.err().expect("an error");
+    assert_eq!(error.to_string(), "no answer after 5s");
+    let cost = only(&meter, &reported);
+    assert_eq!((cost.cost_usd, cost.state), (None, CostState::Unknown));
+}
+
 /// The provider can have the request when the caller stops waiting for it.
 #[tokio::test(start_paused = true)]
 async fn test_request_given_up_before_an_answer_is_unknown() {
@@ -276,6 +292,48 @@ async fn test_usage_after_finish_is_seen() {
         let cost = only(&meter, &reported);
         assert_eq!(tokens(&cost), [1000, 100, 500, 0]);
         assert!((cost.cost_usd.expect("cost") - 0.001_55).abs() < 1e-12);
+    }
+}
+
+/// The input can come first, and the output only after the `Finish`.
+#[tokio::test]
+async fn test_output_after_finish_is_seen() {
+    let (meter, reported) = meter();
+    let events = [usage(950, 0), finish(), usage(0, 7)];
+    let answer = ask(&meter, CostPurpose::Compaction, &events, Then::Silent).await;
+    read_to_finish(answer).await;
+    assert_eq!(tokens(&only(&meter, &reported)), [950, 7, 0, 0]);
+}
+
+/// A price list can be loaded while a request runs.
+#[tokio::test]
+async fn test_price_is_fixed_when_the_request_is_sent() {
+    let price = |input| ListPrice {
+        input,
+        output: 1.0,
+        ..ListPrice::default()
+    };
+    let record = |model: &str, input| live_prices::record("meterprov", model, price(input));
+    let served_by = StreamEvent::ServedBy {
+        provider_id: "meterprov".to_string(),
+        model_id: "served".to_string(),
+    };
+    for (first, model) in [(text("a"), "priced-live"), (served_by, "served")] {
+        record(model, 3.0);
+        let (meter, reported) = meter();
+        let events = [first, usage(1_000_000, 0), usage(1_000_000, 0)];
+        let client = Arc::new(Scripted(events.to_vec(), Then::Ends));
+        let client = meter.wrap(client, "meterprov", CostPurpose::Chat);
+        let mut request = request();
+        request.model = "priced-live".to_string();
+        let mut answer = client.chat(request).await.expect("a stream");
+        for _ in 0..2 {
+            answer.next().await.expect("an event");
+            record(model, 9.0);
+        }
+        drop(answer);
+        let cost = only(&meter, &reported);
+        assert_eq!((cost.model_id.as_str(), cost.cost_usd), (model, Some(3.0)));
     }
 }
 
