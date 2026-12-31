@@ -144,6 +144,7 @@ fn write_team(dir: &Path, name: &str, statuses: &[MemberStatus]) {
         status: TeamStatus::Active,
         members,
         settings: TeamSettings::default(),
+        workflow_run: None,
     };
     std::fs::write(
         team_dir.join("config.json"),

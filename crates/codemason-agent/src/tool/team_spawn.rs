@@ -82,6 +82,36 @@ impl Tool for TeamSpawnTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
+        self.spawn(input, ctx, false).await
+    }
+}
+
+/// Start a teammate that a person was shown and agreed to. A prompt with several
+/// work items needs no further question.
+///
+/// # Errors
+///
+/// As [`TeamSpawnTool`].
+pub(super) async fn spawn_listed(input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
+    TeamSpawnTool.spawn(input, ctx, true).await
+}
+
+/// Whether a scheduled job runs this session, which nobody watches.
+///
+/// # Errors
+///
+/// When that cannot be looked up.
+async fn is_of_job(ctx: &ToolContext) -> Result<bool> {
+    let Some(storage) = ctx.storage.clone() else {
+        return Ok(false);
+    };
+    let session = ctx.session_id.clone();
+    let folder = tokio::task::spawn_blocking(move || storage.job_folder_of_session(&session));
+    Ok(folder.await??.is_some())
+}
+
+impl TeamSpawnTool {
+    async fn spawn(&self, input: Value, ctx: &ToolContext, is_listed: bool) -> Result<ToolOutput> {
         use crate::agent::ModelRef;
 
         let team_name = input
@@ -132,7 +162,12 @@ impl Tool for TeamSpawnTool {
         // or "or" in natural prose are NOT multi-item violations.
         let multi_item_detected = detect_multi_item_list(prompt);
 
-        if multi_item_detected {
+        if multi_item_detected && !is_listed {
+            anyhow::ensure!(
+                !is_of_job(ctx).await?,
+                "teammate '{teammate_name}' was not spawned: its prompt lists several work \
+                 items, and nobody can be asked to allow that. Spawn one teammate for each item"
+            );
             // Ask the user for permission to override instead of hard-blocking.
             let request_id = uuid::Uuid::new_v4().to_string();
             let mut rx = ctx.event_bus.subscribe();

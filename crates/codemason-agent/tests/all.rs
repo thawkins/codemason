@@ -1078,6 +1078,8 @@ mod test_workflow_runner;
 mod test_workflow_steps;
 #[path = "test_workflow_team_load.rs"]
 mod test_workflow_team_load;
+#[path = "test_workflow_team_setup.rs"]
+mod test_workflow_team_setup;
 
 #[path = "test_job_rules.rs"]
 mod test_job_rules;

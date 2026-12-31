@@ -955,6 +955,8 @@ pub struct TeamManager {
     /// The lead's active model - teammates inherit this when spawned via
     /// the reconcile loop (where no `ToolContext` model is available).
     pub active_model: Option<crate::agent::ModelRef>,
+    /// Asked before each start of a teammate; without one every start may go on.
+    pub spawn_gate: Option<Arc<dyn SpawnGate>>,
     /// M6-T1: watchdog timeout. If a `Working` / `Spawning` member records no
     /// progress within this duration, it is marked `Failed` and
     /// `Event::TeammateFailed` is published.
@@ -1044,6 +1046,13 @@ impl Drop for TeamManager {
     fn drop(&mut self) {
         self.stop_runtime();
     }
+}
+
+/// Decides whether a team may start one more teammate.
+pub trait SpawnGate: Send + Sync {
+    /// Asked right before a teammate is recorded and started, also when one that
+    /// ended is started again. An error refuses the start.
+    fn admit(&self) -> futures::future::BoxFuture<'_, Result<()>>;
 }
 
 impl TeamManager {
@@ -1307,6 +1316,7 @@ impl TeamManager {
             poll_interval: Duration::from_secs(5),
             spawn_lock: Arc::new(Mutex::new(())),
             active_model: None,
+            spawn_gate: None,
             watchdog_timeout,
             watchdog_cancel: Arc::new(AtomicBool::new(false)),
             watchdog_handle: parking_lot::Mutex::new(None),
@@ -2568,7 +2578,10 @@ impl TeamManager {
             |rules| rules.config,
         );
         let resolved_agent_type =
-            self.resolve_spawn_agent_type(teammate_name, agent_type, working_dir);
+            self.resolve_spawn_agent_type(teammate_name, agent_type, working_dir, &config);
+        if let Some(gate) = &self.spawn_gate {
+            gate.admit().await?;
+        }
 
         let agent_id = self
             .reserve_member(
@@ -2737,9 +2750,9 @@ impl TeamManager {
         teammate_name: &str,
         agent_type: &str,
         working_dir: &Path,
+        config: &Config,
     ) -> String {
-        let config = Config::default();
-        if crate::agent::resolve_agent_with_customs(agent_type, &config, working_dir).is_ok() {
+        if crate::agent::resolve_agent_with_customs(agent_type, config, working_dir).is_ok() {
             agent_type.to_string()
         } else {
             tracing::warn!(

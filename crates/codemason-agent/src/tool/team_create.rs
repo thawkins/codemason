@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use super::{Tool, ToolContext, ToolOutput};
 use crate::team::TaskStore;
 use crate::team::TeamStore;
-use crate::team::blueprint;
+use crate::team::blueprint::{self, Blueprint};
+use crate::team::leader::LeaderSeed;
 use crate::team::manager::HookOutcome;
 use crate::tool::metadata::MetadataBuilder;
 
@@ -42,14 +43,44 @@ async fn dispatch_seed_tool(
     input: Value,
     ctx: &ToolContext,
     tool_name: &str,
+    consent: SeedConsent,
 ) -> Result<ToolOutput> {
+    check_seed_tool(tool, &input, ctx, tool_name, consent)?;
+    if consent == SeedConsent::Listed && tool.name() == "team_spawn" {
+        return super::team_spawn::spawn_listed(input, ctx).await;
+    }
+    tool.execute(input, ctx).await
+}
+
+/// What a person agreed to before a blueprint is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SeedConsent {
+    /// Nothing: every entry needs a rule that allows it.
+    None,
+    /// Its teammates and tasks, which they were shown. Rules can still deny them,
+    /// and every other tool needs a rule that allows it.
+    Listed,
+}
+
+/// The decision of [`dispatch_seed_tool`], which runs nothing.
+///
+/// # Errors
+///
+/// Returns why the call may not run.
+fn check_seed_tool(
+    tool: &std::sync::Arc<dyn Tool>,
+    input: &Value,
+    ctx: &ToolContext,
+    tool_name: &str,
+    consent: SeedConsent,
+) -> Result<()> {
     let category = tool.permission_category();
     let sets = ctx.tool_registry.adopted_sets();
-    if let Some(reason) = sets.refusal(&ctx.session_id, category, tool.name(), &input) {
+    if let Some(reason) = sets.refusal(&ctx.session_id, category, tool.name(), input) {
         anyhow::bail!("blueprint seed refused: {reason}");
     }
     if category.is_empty() || category == "none" {
-        return tool.execute(input, ctx).await;
+        return Ok(());
     }
 
     let Some(checker) = &ctx.permission_checker else {
@@ -60,14 +91,20 @@ async fn dispatch_seed_tool(
         ));
     };
     // A seed must be allowed for every file it touches.
-    let resources = crate::session::permissions::call_resources(category, tool_name, &input);
+    let resources = crate::session::permissions::call_resources(category, tool_name, input);
     for resource in resources {
         let places = resource.places(&ctx.working_dir);
         let permission = &resource.permission;
         let action = crate::session::permissions::check_rules(&checker.read(), permission, &places);
+        if action == crate::permission::PermissionAction::Ask
+            && consent == SeedConsent::Listed
+            && blueprint::is_team_tool(tool.name())
+        {
+            continue;
+        }
         seed_resource_allowed(action, permission, &resource.text, tool_name)?;
     }
-    tool.execute(input, ctx).await
+    Ok(())
 }
 
 /// Refuse a blueprint seed whose `action` for `resource` is not `Allow`.
@@ -299,21 +336,25 @@ impl Tool for TeamCreateTool {
         if let Some(place) = blueprint::find(&ctx.working_dir, &bp) {
             let bdir = place.path;
             // If README.md exists in blueprint, copy it to team dir
-            let readme = bdir.join("README.md");
+            let readme = bdir.join(blueprint::README_FILE);
             if readme.exists() {
                 // INTENTIONAL: best-effort team-directory + readme scaffolding
                 let _ = std::fs::create_dir_all(&store.dir);
-                let dest = store.dir.join("README.md");
+                let dest = store.dir.join(blueprint::README_FILE);
                 // INTENTIONAL: best-effort readme copy
                 let _ = std::fs::copy(&readme, &dest);
             }
 
-            let task_failures = run_task_seed(&bdir, &store, &name, ctx).await;
+            let entries = |file: &str| read_json_array(&bdir.join(file)).unwrap_or_default();
+            let consent = SeedConsent::None;
+            let tasks = entries(blueprint::TASKS_FILE);
+            let task_failures = run_task_seed(&tasks, &store, &name, ctx, consent).await;
+            let spawns = entries(blueprint::SPAWNS_FILE);
+            let context = work_context.as_deref();
             failed_spawns =
-                run_spawn_prompts(&bdir, &mut store, &name, ctx, work_context.as_deref()).await;
+                run_spawn_prompts(&spawns, &mut store, &name, ctx, context, consent).await;
             if seed_only {
-                let wants_teammates = read_json_array(&bdir.join("spawn-prompts.json"))
-                    .is_some_and(|items| !items.is_empty());
+                let wants_teammates = !spawns.is_empty();
                 let members = TeamStore::load_by_name(&name, &ctx.working_dir)
                     .map_or(store.config.members.len(), |s| s.config.members.len());
                 seed_only_result(
@@ -413,25 +454,23 @@ fn open_team_store(
     ))
 }
 
-/// Run the blueprint's `task-seed.json`, if present: each entry naming a
+/// Run the `items` of a blueprint's `task-seed.json`: each entry naming a
 /// `tool` is dispatched through the permission gate with `team_name` forced to
 /// `name`; an entry with a `title` and no tool becomes a task directly.
 /// Failures are logged and returned, one line per refused or failed seed
-/// tool; only a `seed_only` call turns them into an error.
+/// tool; only a `seed_only` call and a workflow turn them into an error. With
+/// [`SeedConsent::Listed`] a task that a hook rejects is a failure too, because
+/// the person was told that the team has it.
 async fn run_task_seed(
-    bdir: &std::path::Path,
+    items: &[Value],
     store: &TeamStore,
     name: &str,
     ctx: &ToolContext,
+    consent: SeedConsent,
 ) -> Vec<String> {
     let mut failures = Vec::new();
-    // If task-seed.json exists, parse and execute each seed
-    let seed = bdir.join("task-seed.json");
-    let Some(items) = read_json_array(&seed) else {
-        return failures;
-    };
     let registry = crate::tool::create_default_registry();
-    for item in &items {
+    for item in items {
         let Some(obj) = item.as_object() else {
             continue;
         };
@@ -466,9 +505,15 @@ async fn run_task_seed(
                 // project content, so a seeded tool is dispatched
                 // through the session's permission gate rather than
                 // executed directly.
-                match dispatch_seed_tool(&tool, args_obj, ctx, tool_name).await {
-                    Ok(_out) => {
+                match dispatch_seed_tool(&tool, args_obj, ctx, tool_name, consent).await {
+                    Ok(out) => {
                         tracing::debug!(tool = %tool_name, "Seed tool executed successfully");
+                        let is_rejected = out
+                            .metadata
+                            .is_some_and(|metadata| metadata["hook_rejected"] == true);
+                        if is_rejected && consent == SeedConsent::Listed {
+                            failures.push(format!("task-seed tool '{tool_name}': {}", out.content));
+                        }
                     }
                     Err(e) => {
                         tracing::error!(tool = %tool_name, error = %e, arg_keys = %arg_keys, "Seed tool execution failed");
@@ -478,10 +523,90 @@ async fn run_task_seed(
             }
         } else if obj.get("title").is_some() {
             // If no tool specified but task fields present, create a task directly
-            seed_task(obj, store, name).await;
+            let seeded = seed_task(obj, store, name).await;
+            if let Err(reason) = seeded
+                && consent == SeedConsent::Listed
+            {
+                failures.push(reason);
+            }
         }
     }
     failures
+}
+
+/// Applies `blueprint` to the new team of `leader`, for a person who was shown its
+/// teammates and tasks and agreed to them.
+///
+/// Every other tool that it calls is checked before anything runs.
+///
+/// # Arguments
+///
+/// * `blueprint` - what to apply; its files are not read.
+/// * `leader` - the team, which has no teammate yet.
+/// * `context` - the work, given to every teammate before its own prompt.
+/// * `ctx` - the context of a tool call of the leader's session.
+///
+/// # Errors
+///
+/// Returns the first thing that the team did not get: a teammate, a task or the
+/// result of another tool. Teammates can have started by then.
+pub(crate) async fn seed_from(
+    blueprint: &Blueprint,
+    leader: &LeaderSeed,
+    context: &str,
+    ctx: &ToolContext,
+) -> Result<()> {
+    let consent = SeedConsent::Listed;
+    let name = &leader.manager.team_name;
+    // A file can name another team, which must not get these teammates.
+    let of_team = |tool: &str, mut args: Value| {
+        if blueprint::is_team_tool(tool) {
+            args["team_name"] = json!(name);
+        }
+        json!({ "tool": tool, "args": args })
+    };
+    let spawns: Vec<Value> = (0..)
+        .zip(&blueprint.spawns)
+        .filter_map(|(i, entry)| {
+            let entry = entry.as_object()?;
+            let args = blueprint::spawn_args(entry, i, name, Some(context));
+            Some(of_team(blueprint::tool_of(entry)?, args))
+        })
+        .collect();
+
+    let registry = crate::tool::create_default_registry();
+    let nothing = json!({});
+    for entry in blueprint.tasks.iter().chain(&spawns) {
+        let Some(tool_name) = entry["tool"].as_str() else {
+            continue;
+        };
+        let tool = registry.get(tool_name).ok_or_else(|| {
+            anyhow::anyhow!("the blueprint calls '{tool_name}', which is not a tool")
+        })?;
+        let args = entry.get("args").or_else(|| entry.get("input"));
+        if !blueprint::is_team_tool(tool.name()) {
+            check_seed_tool(&tool, args.unwrap_or(&nothing), ctx, tool_name, consent)?;
+        }
+    }
+
+    let mut store = TeamStore::load(&leader.team_dir)?;
+    if let Some(readme) = &blueprint.readme {
+        std::fs::write(leader.team_dir.join(blueprint::README_FILE), readme)?;
+    }
+    let failures = run_task_seed(&blueprint.tasks, &store, name, ctx, consent).await;
+    anyhow::ensure!(failures.is_empty(), failures.join("; "));
+    let failed = run_spawn_prompts(&spawns, &mut store, name, ctx, None, consent).await;
+    if let Some(entry) = failed.first() {
+        let text = |key: &str| entry[key].as_str().unwrap_or_default();
+        let (tool, reason) = (text("tool"), text("error"));
+        anyhow::ensure!(
+            blueprint::is_team_tool(tool),
+            "the tool '{tool}' of the blueprint failed: {reason}"
+        );
+        let teammate = text("teammate_name");
+        anyhow::bail!("teammate \"{teammate}\" of the blueprint did not start: {reason}");
+    }
+    Ok(())
 }
 
 /// Parse `path` as a JSON array, or `None` when it is missing, unreadable or
@@ -499,11 +624,15 @@ fn read_json_array(path: &std::path::Path) -> Option<Vec<serde_json::Value>> {
 
 /// Add one task-seed entry (a `title` with an optional `description`) to the
 /// team's task list, removing it again when the `TaskCreated` hook rejects it.
+///
+/// # Errors
+///
+/// Returns why the list does not have the task. It is logged already.
 async fn seed_task(
     obj: &serde_json::Map<String, serde_json::Value>,
     store: &TeamStore,
     name: &str,
-) {
+) -> Result<(), String> {
     let title = obj
         .get("title")
         .and_then(|v| v.as_str())
@@ -542,8 +671,9 @@ async fn seed_task(
                 feedback = %codemason_types::sanitize::redact_secrets(&feedback),
                 "TaskCreated hook rejected seeded task"
             );
+            Err(format!("a hook rejected the task '{title}'"))
         }
-        Ok((_, HookOutcome::Allow)) => {}
+        Ok((_, HookOutcome::Allow)) => Ok(()),
         Err(e) => {
             tracing::warn!(
                 team = %name,
@@ -551,11 +681,12 @@ async fn seed_task(
                 error = %e,
                 "could not add seeded task"
             );
+            Err(format!("the task '{title}' could not be added: {e}"))
         }
     }
 }
 
-/// Run the blueprint's `spawn-prompts.json`, if present: each entry is turned
+/// Run the `items` of a blueprint's `spawn-prompts.json`: each entry is turned
 /// into spawn-tool arguments and dispatched through the permission gate.
 /// `store` is refreshed after each spawn so the reported member count stays
 /// accurate.
@@ -563,18 +694,14 @@ async fn seed_task(
 /// Returns one record per spawn that failed (M8-T2), so the lead is told which
 /// teammates are missing.
 async fn run_spawn_prompts(
-    bdir: &std::path::Path,
+    items: &[Value],
     store: &mut TeamStore,
     name: &str,
     ctx: &ToolContext,
     work_context: Option<&str>,
+    consent: SeedConsent,
 ) -> Vec<serde_json::Value> {
     let mut failed_spawns: Vec<serde_json::Value> = Vec::new();
-    // If spawn-prompts.json exists, parse entries and execute listed tools with args
-    let prompts_json = bdir.join("spawn-prompts.json");
-    let Some(items) = read_json_array(&prompts_json) else {
-        return failed_spawns;
-    };
     let registry = crate::tool::create_default_registry();
     for (i, item) in items.iter().enumerate() {
         let Some(obj) = item.as_object() else {
@@ -597,7 +724,7 @@ async fn run_spawn_prompts(
         // SEC-codemason-team-001: a seeded spawn is
         // dispatched through the session's permission
         // gate, like the task-seed path above.
-        match dispatch_seed_tool(&tool, args.clone(), ctx, tool_name).await {
+        match dispatch_seed_tool(&tool, args.clone(), ctx, tool_name, consent).await {
             Ok(out) => {
                 tracing::debug!(tool = %tool_name, "Spawn tool executed");
                 if let Some(meta) = out.metadata
@@ -630,6 +757,10 @@ async fn run_spawn_prompts(
                     "tool": tool_name,
                     "error": e.to_string(),
                 }));
+                if consent == SeedConsent::Listed {
+                    // The team is given up, so nobody else needs to start.
+                    break;
+                }
             }
         }
     }

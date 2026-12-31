@@ -774,6 +774,9 @@ pub struct TeamConfig {
     pub members: Vec<TeamMember>,
     /// Team-wide settings.
     pub settings: TeamSettings,
+    /// The workflow run that made the team and removes it, if one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_run: Option<String>,
 }
 
 /// Current on-disk schema version for [`TeamConfig`] (M5-T2).
@@ -808,6 +811,7 @@ impl TeamConfig {
             status: TeamStatus::Active,
             members: Vec::new(),
             settings: TeamSettings::default(),
+            workflow_run: None,
         }
     }
 
