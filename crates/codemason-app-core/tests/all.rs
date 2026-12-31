@@ -759,6 +759,8 @@ mod test_swarm_offload;
 mod test_swarm_parked_session;
 #[path = "test_swarm_result_handoff.rs"]
 mod test_swarm_result_handoff;
+#[path = "test_swarm_save_command.rs"]
+mod test_swarm_save_command;
 #[path = "test_swarm_synthesis.rs"]
 mod test_swarm_synthesis;
 #[path = "test_syntax_highlight.rs"]

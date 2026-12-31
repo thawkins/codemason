@@ -7327,6 +7327,7 @@ From: /swarm help\n\
 | `/swarm <prompt>` | Decompose a goal into parallel subtasks and spawn a team |\n\
 | `/swarm status` | Show live progress of the active swarm |\n\
 | `/swarm cancel` | Cancel the active swarm and clean up |\n\
+| `/swarm save <name>` | Open the active swarm in the workflow editor as an unsaved workflow |\n\
 | `/swarm test` | Run a fixed self-test goal as a real swarm (decomposition, ordering, synthesis) |\n\
 | `/swarm help` | Show this help |\n\n\
 The swarm analyses your prompt, breaks it into independent subtasks with dependency \
@@ -7338,6 +7339,9 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             }
             "cancel" => {
                 self.handle_swarm_cancel().await;
+            }
+            "save" => {
+                self.handle_swarm_save(rest).await;
             }
             // `/swarm test` runs a fixed goal as a real swarm through this same
             // command, exercising decomposition, dependency ordering and the

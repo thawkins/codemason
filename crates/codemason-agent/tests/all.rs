@@ -1078,6 +1078,8 @@ mod test_workflow_render_team;
 mod test_workflow_runner;
 #[path = "test_workflow_steps.rs"]
 mod test_workflow_steps;
+#[path = "test_workflow_swarm_save.rs"]
+mod test_workflow_swarm_save;
 #[path = "test_workflow_team.rs"]
 mod test_workflow_team;
 #[path = "test_workflow_team_load.rs"]
