@@ -4,6 +4,13 @@
 
 ### Added
 
+- **Workflows: For each steps.** One step runs an agent or a command for every item of a list,
+  which comes from an input or an earlier step. A failed item does not stop the others, and after
+  an interruption only the items that had not finished run again. The run lists the items with
+  their output. Such a file has `"version": 2`, which an older codemason refuses. See the sixth
+  example in `docs/howtos/WORKFLOWS.md`.
+- **Workflows: a cost limit.** `cost_usd` in the limits stops a run that gets too expensive, and a
+  run shows what it has cost.
 - Scheduled jobs can run a workflow, on a schedule, by hand or for a webhook. Make one in the
   **Scheduled** dialog (`A workflow` at `Runs`), with `/scheduled add --workflow`, or with
   `workflow` in a job of the config, where `{{payload}}` can fill an input. Its agents change
