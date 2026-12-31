@@ -235,6 +235,7 @@ impl Graph {
             | Step::Agent { .. }
             | Step::Command { .. }
             | Step::Foreach { .. }
+            | Step::Team { .. }
             | Step::Approval { .. } => None,
         });
         Self {

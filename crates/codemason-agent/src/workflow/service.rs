@@ -285,6 +285,7 @@ impl WorkflowService {
             Step::Check { run: Some(_), .. }
             | Step::Foreach { run: Some(_), .. }
             | Step::Command { .. }
+            | Step::Team { .. }
             | Step::Approval { .. } => None,
         });
         let models: BTreeSet<String> = used

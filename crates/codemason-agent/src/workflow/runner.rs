@@ -881,6 +881,7 @@ impl Runner {
                     (None, _, _) => bail!("the check has neither a command nor a role"),
                 },
                 Step::Foreach { .. } => bail!("only its items run"),
+                Step::Team { .. } => bail!("a Team step cannot run yet"),
                 Step::Approval { message } => Work::Approval {
                     message: self.progress.fill(message)?,
                 },

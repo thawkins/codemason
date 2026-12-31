@@ -226,6 +226,17 @@ pub fn steps(workflow: &Workflow) -> String {
                 );
                 (what, run.as_ref())
             }
+            Step::Team {
+                blueprint, model, ..
+            } => {
+                let model = model.as_deref().map(|m| format!(" on {}", code(m)));
+                let what = format!(
+                    "team of blueprint {}{}",
+                    code(blueprint),
+                    model.unwrap_or_default()
+                );
+                (what, None)
+            }
             Step::Approval { message } => ("asks you to approve".to_string(), Some(message)),
         };
         let end = if text.is_some() { ":" } else { "" };

@@ -675,6 +675,13 @@ pub(crate) fn what_it_does<'a>(
             );
             (Icon::Loop, what, run.as_deref())
         }
+        Step::Team {
+            blueprint, model, ..
+        } => {
+            let model = model.as_ref().map(|it| format!(" on {it}"));
+            let what = format!("team of blueprint {blueprint}{}", model.unwrap_or_default());
+            (Icon::Template, what, None)
+        }
         Step::Approval { message } => {
             let what = "asks you to approve".to_string();
             (Icon::Tasks, what, Some(message))

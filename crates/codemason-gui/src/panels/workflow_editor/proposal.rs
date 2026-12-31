@@ -284,6 +284,17 @@ fn step_facts(step: &Step) -> Vec<Fact> {
             facts.extend(run.iter().map(|it| Fact::text("command", it)));
             timeout = *timeout_secs;
         }
+        Step::Team {
+            blueprint,
+            context,
+            model,
+            timeout_secs,
+        } => {
+            facts.push(Fact::word("blueprint", one_line(blueprint)));
+            facts.push(Fact::text("context", context));
+            facts.extend(model.iter().map(|it| Fact::word("model", one_line(it))));
+            timeout = *timeout_secs;
+        }
         Step::Approval { message } => facts.push(Fact::text("message", message)),
     }
     facts.extend(timeout.map(|secs| Fact::word("timeout", format!("{secs} s"))));

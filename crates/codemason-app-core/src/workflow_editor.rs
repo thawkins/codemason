@@ -1502,6 +1502,7 @@ fn is_named(workflow: &Workflow, id: &str) -> bool {
             Step::Foreach { items, prompt, .. } => {
                 items.contains(&template) || prompt.as_ref().is_some_and(|p| p.contains(&template))
             }
+            Step::Team { context, .. } => context.contains(&template),
             Step::Approval { message } => message.contains(&template),
         })
 }

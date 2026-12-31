@@ -22,6 +22,8 @@ mod test_proposal;
 mod test_splice;
 #[path = "test_state.rs"]
 mod test_state;
+#[path = "test_team_format.rs"]
+mod test_team_format;
 #[path = "test_template.rs"]
 mod test_template;
 #[path = "test_validate.rs"]

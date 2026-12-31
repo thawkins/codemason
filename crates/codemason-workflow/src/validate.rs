@@ -126,7 +126,8 @@ fn check_limits_and_timeouts(wf: &Workflow, issues: &mut Vec<Issue>) {
             Step::Agent { timeout_secs, .. }
             | Step::Command { timeout_secs, .. }
             | Step::Check { timeout_secs, .. }
-            | Step::Foreach { timeout_secs, .. } => *timeout_secs,
+            | Step::Foreach { timeout_secs, .. }
+            | Step::Team { timeout_secs, .. } => *timeout_secs,
             Step::Approval { .. } => None,
         };
         if timeout == Some(0) {
@@ -140,6 +141,19 @@ fn check_steps(wf: &Workflow, issues: &mut Vec<Issue>) {
         match step {
             Step::Agent { role, .. } => check_role(wf, id, role, issues),
             Step::Command { .. } | Step::Approval { .. } => {}
+            Step::Team {
+                blueprint, context, ..
+            } => {
+                if !is_blueprint_name(blueprint) {
+                    issues.push(error(
+                        Some(id),
+                        "blueprint must be the name of a team blueprint, without a path".into(),
+                    ));
+                }
+                if context.trim().is_empty() {
+                    issues.push(error(Some(id), "context is empty".into()));
+                }
+            }
             Step::Check {
                 role,
                 prompt,
@@ -191,6 +205,13 @@ fn check_steps(wf: &Workflow, issues: &mut Vec<Issue>) {
     }
 }
 
+/// Whether `name` can only be a folder directly inside a folder of blueprints.
+fn is_blueprint_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && !name.starts_with('.')
+        && !name.contains(|c: char| c.is_control() || "/\\:{}".contains(c))
+}
+
 /// A check or a For each step has either a role with a prompt, or a run.
 fn check_worker(
     wf: &Workflow,
@@ -232,6 +253,8 @@ fn check_empty_text(wf: &Workflow, issues: &mut Vec<Issue>) {
             Step::Agent { prompt, .. } => ("prompt", Some(prompt)),
             Step::Command { run, .. } => ("run", Some(run)),
             Step::Approval { message } => ("message", Some(message)),
+            // An error, see `check_steps`.
+            Step::Team { .. } => continue,
             Step::Check { prompt, run, .. } | Step::Foreach { prompt, run, .. } => match run {
                 Some(run) => ("run", Some(run)),
                 None => ("prompt", prompt.as_ref()),
@@ -297,6 +320,7 @@ fn placeholders(step: &Step) -> impl Iterator<Item = Result<Reference, TemplateE
         Step::Command { .. } => (None, None),
         Step::Check { prompt, .. } => (prompt.as_deref(), None),
         Step::Foreach { prompt, items, .. } => (prompt.as_deref(), items_reference(items)),
+        Step::Team { context, .. } => (Some(context.as_str()), None),
         Step::Approval { message } => (Some(message.as_str()), None),
     };
     let items = items.into_iter().map(Ok);
@@ -309,7 +333,7 @@ fn check_templates(wf: &Workflow, issues: &mut Vec<Issue>) {
         let run = match step {
             Step::Command { run, .. } => Some(run),
             Step::Check { run, .. } | Step::Foreach { run, .. } => run.as_ref(),
-            Step::Agent { .. } | Step::Approval { .. } => None,
+            Step::Agent { .. } | Step::Team { .. } | Step::Approval { .. } => None,
         };
         if run.is_some_and(|run| run.contains("{{")) {
             // Text inserted into a shell command could inject commands.
@@ -461,7 +485,10 @@ fn check_parallel_writers(wf: &Workflow, issues: &mut Vec<Issue>) {
         .filter(|(_, s)| {
             matches!(
                 s,
-                Step::Agent { .. } | Step::Command { .. } | Step::Foreach { .. }
+                Step::Agent { .. }
+                    | Step::Command { .. }
+                    | Step::Foreach { .. }
+                    | Step::Team { .. }
             )
         })
         .map(|(id, _)| id.as_str())

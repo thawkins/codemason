@@ -47,6 +47,8 @@ use ids::{new_link_id, next_field_slot, own_id, workflow_id};
 
 /// Label of the field with a prompt. `Prompt` is what a person types for the chat.
 pub const PROMPT: &str = "Prompt for the agent";
+/// The label of what a team is told.
+pub const CONTEXT: &str = "Context for the team";
 
 /// Label of the field with a command.
 pub const COMMAND: &str = "Command";
@@ -527,6 +529,7 @@ impl Settings<'_> {
                 }
                 self.timeout(ui, own, id, ITEM_TIMEOUT, *timeout_secs);
             }
+            Step::Team { .. } => {}
             Step::Approval { message } => self.long_text(ui, own, id, MESSAGE, message),
         }
         self.links(ui, own, id, step);

@@ -122,7 +122,8 @@ impl StepChange {
                 Step::Agent { timeout_secs, .. }
                 | Step::Command { timeout_secs, .. }
                 | Step::Check { timeout_secs, .. }
-                | Step::Foreach { timeout_secs, .. },
+                | Step::Foreach { timeout_secs, .. }
+                | Step::Team { timeout_secs, .. },
             ) => *timeout_secs = to,
             (Self::Items(to), Step::Foreach { items, .. }) => *items = to,
             (Self::MostItems(to), Step::Foreach { max_items, .. }) => *max_items = to,
@@ -158,6 +159,7 @@ impl StepChange {
                 | Step::Command { .. }
                 | Step::Check { .. }
                 | Step::Foreach { .. }
+                | Step::Team { .. }
                 | Step::Approval { .. },
             ) => {}
         }
