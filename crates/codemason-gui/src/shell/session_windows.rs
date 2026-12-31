@@ -277,6 +277,7 @@ impl Shell {
             });
         }
         let area = ui.available_rect_before_wrap();
+        dialogs::banner::set_content_top(&ctx, area.top());
         if is_blocked {
             ui.disable();
         }

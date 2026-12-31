@@ -10,6 +10,9 @@
 //! Each test owns a tokio runtime that it does not enter while the harness
 //! runs, because the shell drives `App::handle_key` with `Handle::block_on`.
 
+#[path = "support/panel_windows.rs"]
+#[allow(dead_code)]
+mod panel_rig;
 #[path = "support/mod.rs"]
 mod support;
 
@@ -17,10 +20,11 @@ use codemason_agent::event::Event;
 use codemason_app_core::app::merge_it::{
     MERGE_IT_CONFIRM_TITLE, MERGE_IT_REFUSED_TITLE, merge_it_confirm_body,
 };
+use codemason_app_core::app::research_schedule::ResearchAlert;
 use codemason_app_core::app::{
     App, ConfigSavePickerState, ContextAction, HistoryPickerState, LoopSetupField,
-    PendingForceCleanup, PlanApprovalState, PlanDecision, ProviderSetupStep, QUESTION_ANSWER_DELAY,
-    RollbackOfferState, SelectionPane,
+    ModelDownloadState, PendingForceCleanup, PlanApprovalState, PlanDecision, ProviderSetupStep,
+    QUESTION_ANSWER_DELAY, RollbackOfferState, SelectionPane,
 };
 use codemason_app_core::geometry::Area;
 use codemason_app_core::log_channel::tui_log_channel;
@@ -43,20 +47,25 @@ use codemason_gui::dialogs::pickers::{
     APPLY_THEME, CANCEL_THEME, CONFIG_SAVES_TITLE, ENTRIES_LABEL, HISTORY_TITLE, SELECT_ENTRY,
     THEME_TITLE,
 };
+use codemason_gui::dialogs::progress::DOWNLOAD_LABEL;
 use codemason_gui::dialogs::properties::{
     BACKEND_LABEL, CANCEL, CHOICES_LABEL, DESCRIPTION_LABEL, MODEL_LABEL, SAVE, properties_title,
 };
 use codemason_gui::dialogs::rename::{
     CANCEL as RENAME_CANCEL, NAME_LABEL as RENAME_NAME_LABEL, SAVE as RENAME_SAVE, rename_title,
 };
+use codemason_gui::dialogs::research_alert::ALERT_LABEL;
 use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::dialogs::{ActiveDialog, active};
 use codemason_gui::keys::default_keymap;
+use codemason_gui::panel_windows::viewport_id;
 use codemason_gui::panels::plan_widget::{PLAN_WAITING_LABEL, REJECT};
-use codemason_gui::panels::prompt::PROMPT_LABEL;
+use codemason_gui::panels::prompt::{PROMPT_LABEL, prompt_id};
 use codemason_gui::panels::question_widget::{
     AGENT_WAITING_LABEL, ANSWER_LABEL, DEFAULT_MARK, DISMISS, OPTIONS_LABEL, SELECT_OPTION, SUBMIT,
 };
+use codemason_gui::ribbon::{BAND_HEIGHT, TAB_HEIGHT, TITLE_STRIP_HEIGHT};
+use codemason_gui::title_bar::CLOSE_LABEL;
 use craft_keymap::Platform;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -1453,6 +1462,116 @@ fn test_run_cost_banner_dismiss_and_typing() {
     let app = harness.state().app();
     assert!(app.session.run_cost_banner.is_none());
     assert_eq!(app.session.input, "a");
+}
+
+/// Gives the App the summary of a run that has just finished.
+fn finish_run(app: &mut App) {
+    app.session.run_cost_banner = Some("* run complete * 10+20 tokens *".to_string());
+    app.session.run_cost_banner_at = Some(std::time::Instant::now());
+}
+
+/// Where the notice called `label` is.
+fn notice_rect(harness: &Harness<'_, Shell>, label: &str) -> egui::Rect {
+    harness.get_by_role_and_label(Role::Status, label).rect()
+}
+
+/// Asserts that the banner is below `edge`, in the upper half of the window and clear
+/// of the prompt. Returns its rectangle.
+fn assert_banner_below(harness: &Harness<'_, Shell>, edge: f32) -> egui::Rect {
+    let banner = notice_rect(harness, BANNER_LABEL);
+    let window = harness.ctx.content_rect();
+    assert!(banner.top() >= edge, "{banner} is above {edge}");
+    assert!(banner.bottom() < window.center().y, "{banner} in {window}");
+    let prompt = harness.ctx.read_response(prompt_id(&harness.ctx));
+    let prompt = prompt.expect("the prompt is drawn").rect;
+    assert!(!banner.intersects(prompt), "{banner} over {prompt}");
+    banner
+}
+
+#[test]
+fn banner_is_below_the_ribbon() {
+    let (_rt, _events, mut harness) = rig(finish_run);
+    harness.run();
+    let tabs = harness.get_by_label("Collapse the ribbon").rect();
+    let open = assert_banner_below(&harness, tabs.bottom() + BAND_HEIGHT);
+
+    harness.get_by_label("Collapse the ribbon").click();
+    harness.run();
+    let tabs = harness.get_by_label("Expand the ribbon").rect();
+    let collapsed = assert_banner_below(&harness, tabs.bottom());
+    assert!(collapsed.top() < open.top(), "{collapsed} follows {open}");
+}
+
+#[test]
+fn banner_is_below_the_title_strip_of_a_session_window() {
+    let frame = craft_window::policy::Frame::Integrated(craft_window::policy::Captions {
+        family: craft_window::policy::CaptionFamily::Generic,
+        layout: craft_window::Layout {
+            left: Vec::new(),
+            right: vec![craft_window::Button::Close],
+        },
+    });
+    let mut rig = panel_rig::rig_over(crate::scratch_tempdir("panel-windows-"), frame);
+    let [id] = panel_rig::open_sessions(&mut rig, ["a"]);
+    let window = viewport_id(rig.tear_off_session(&id));
+    rig.act(finish_run);
+    rig.steps(3);
+    let banner = rig.windows.rect(window, Role::Status, BANNER_LABEL);
+    let close = rig.windows.rect(window, Role::Button, CLOSE_LABEL);
+    let prompt = rig
+        .windows
+        .rect(window, Role::MultilineTextInput, PROMPT_LABEL);
+    assert!(banner.top() >= close.bottom(), "{banner} over {close}");
+    assert!(banner.bottom() < prompt.top() / 2.0, "{banner}, {prompt}");
+    // This window has no ribbon, so it does not take the place from the main one.
+    let ribbon = TITLE_STRIP_HEIGHT + TAB_HEIGHT + BAND_HEIGHT;
+    assert!(banner.top() < ribbon, "{banner}");
+}
+
+#[test]
+fn banner_and_progress_card_do_not_overlap() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        finish_run(app);
+        app.model_download_state = Some(ModelDownloadState {
+            provider_id: "ollama".to_string(),
+            model_id: "llama".to_string(),
+            percent: 40.0,
+            started_at: std::time::Instant::now(),
+        });
+    });
+    // The card asks for a frame every quarter second, so `run` would not end.
+    harness.run_steps(4);
+    // An open ribbon reaches further down than the card.
+    harness.get_by_label("Collapse the ribbon").click();
+    harness.run_steps(4);
+    let card = harness
+        .get_by_role_and_label(Role::ProgressIndicator, DOWNLOAD_LABEL)
+        .rect();
+    let banner = assert_banner_below(&harness, card.bottom());
+    assert!(!banner.intersects(card), "{banner} over {card}");
+
+    // Once the download ends, the banner moves up to the ribbon.
+    harness.state_mut().app_mut().model_download_state = None;
+    harness.run_steps(4);
+    let alone = notice_rect(&harness, BANNER_LABEL);
+    assert!(alone.top() < banner.top(), "{alone} was {banner}");
+}
+
+#[test]
+fn snackbar_stays_at_the_bottom() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        app.research_alert = Some(ResearchAlert {
+            name: "topic-a".to_string(),
+            changed: 2,
+            changes_path: None,
+            summary: None,
+            directory: None,
+        });
+    });
+    harness.run();
+    let alert = notice_rect(&harness, ALERT_LABEL);
+    let window = harness.ctx.content_rect();
+    assert!(alert.top() > window.center().y, "{alert} in {window}");
 }
 
 #[test]

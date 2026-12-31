@@ -64,14 +64,14 @@ pub fn download_text(model_id: &str) -> String {
 ///
 /// The card is `surface_container_highest` at elevation 2 (Material's
 /// filled card, raised from the window behind it), `label` in
-/// `on_surface_variant` small type above `add`.
+/// `on_surface_variant` small type above `add`. Returns its lower edge.
 fn window(
     ctx: &egui::Context,
     palette: &Palette,
     id: &str,
     label: &str,
     add: impl FnOnce(&mut egui::Ui),
-) {
+) -> f32 {
     egui::Area::new(Id::unique(id))
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 48.0))
@@ -93,7 +93,10 @@ fn window(
             inner.response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, label)
             });
-        });
+        })
+        .response
+        .rect
+        .bottom()
 }
 
 /// Draw the loading and download windows while the App has them.
@@ -102,10 +105,15 @@ fn window(
 ///
 /// * `ctx` - the frame's context.
 /// * `app` - the App whose model loading and download states are drawn.
-pub fn show(ctx: &egui::Context, app: &App) {
+///
+/// # Returns
+///
+/// The lower edge of what is shown, in points, or `None` when nothing is.
+pub fn show(ctx: &egui::Context, app: &App) -> Option<f32> {
+    let mut lowest: Option<f32> = None;
     let palette = palette_for(app, ctx);
     if let Some(state) = app.model_loading_state.as_ref() {
-        window(
+        let bottom = window(
             ctx,
             &palette,
             "codemason_model_loading",
@@ -136,12 +144,13 @@ pub fn show(ctx: &egui::Context, app: &App) {
                 material_hint(ui, &palette, "Esc to cancel");
             },
         );
+        lowest = Some(lowest.map_or(bottom, |it| it.max(bottom)));
         ctx.request_repaint_after(TICK);
     }
     if let Some(state) = app.model_download_state.as_ref() {
         let percent = state.percent.clamp(0.0, 100.0);
         let elapsed = codemason_types::strutil::format_mmss(state.started_at.elapsed().as_secs());
-        window(
+        let bottom = window(
             ctx,
             &palette,
             "codemason_model_download",
@@ -166,6 +175,8 @@ pub fn show(ctx: &egui::Context, app: &App) {
                 linear_progress(ui, &palette, Some(percent / 100.0));
             },
         );
+        lowest = Some(lowest.map_or(bottom, |it| it.max(bottom)));
         ctx.request_repaint_after(TICK);
     }
+    lowest
 }

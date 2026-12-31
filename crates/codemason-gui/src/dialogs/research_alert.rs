@@ -2,12 +2,11 @@
 //! (`App::research_alert`, set when `/research schedule`'s run finds changed
 //! findings).
 //!
-//! A Material snackbar at the bottom centre of the window, like the run-cost
-//! banner: it names the item and what changed, and its [`VIEW_CHANGES`] action
+//! A Material snackbar at the bottom centre of the window: it names the item and what changed, and its [`VIEW_CHANGES`] action
 //! opens the written `CHANGES-<date>.md`, or a tracker's newsletter, in the
 //! research viewer. The alert of an item of another project names its folder
-//! and only offers [`DISMISS`]. It waits while the run-cost banner is up, because both use
-//! the same place on screen, and stays until it is acted on or dismissed.
+//! and only offers [`DISMISS`]. It waits while the run-cost banner is up, as one
+//! notice is shown at a time, and stays until it is acted on or dismissed.
 //!
 //! Dependencies: `codemason-app-core`, `egui`, and this crate's Material
 //! feedback.

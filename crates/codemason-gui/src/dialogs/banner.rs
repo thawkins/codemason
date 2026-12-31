@@ -1,5 +1,5 @@
 //! The run-cost banner (`App::session.run_cost_banner`): the one-line
-//! summary a finished run leaves at the bottom of the window.
+//! summary a finished run leaves at the top of the window.
 //!
 //! It is not a modal. It stays up until the next key press or until it
 //! expires (`App::poll_timers`, which the shell runs every frame).
@@ -13,9 +13,10 @@
 //! input and sent to `App::handle_key`, which dismisses the banner with it.
 //! The Dismiss action sends Esc.
 //!
-//! The banner is a Material snackbar ([`snackbar`]): a transient notice with
-//! one action, in the `inverse_surface` colour, at the bottom centre of the
-//! window.
+//! The banner is a Material snackbar ([`snackbar_at_top`]): a transient notice
+//! with one action, in the `inverse_surface` colour, at the top centre of the
+//! window. It is below the ribbon, or the title strip of a window without one
+//! ([`set_content_top`]), and below the model progress card while that is shown.
 //!
 //! Dependencies: `codemason-app-core`, `egui`, and this crate's Material
 //! feedback.
@@ -25,14 +26,32 @@ use codemason_app_core::input_event::Key;
 
 use super::{plain, send_key};
 use crate::keys::{is_key_text, to_key_input};
-use crate::material::feedback::snackbar;
+use crate::material::feedback::{SNACKBAR_MARGIN, snackbar_at_top};
 use crate::palette::palette_for;
+use crate::window_slot::window_slot;
 
 /// Accessible label of the banner.
 pub const BANNER_LABEL: &str = "Run summary";
 
 /// The button that dismisses the banner (Esc).
 pub const DISMISS_BANNER: &str = "Dismiss";
+
+/// Where the top of the content of the window being drawn is kept.
+fn content_top_id(ctx: &egui::Context) -> egui::Id {
+    window_slot(ctx, egui::Id::unique("codemason_run_cost_banner_top"))
+}
+
+/// Remember where the content of the window being drawn begins, for the banner to be
+/// below what is above that. The shell of each window calls it in every frame.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `top` - the lower edge of the title strip and the ribbon, in points.
+pub fn set_content_top(ctx: &egui::Context, top: f32) {
+    let id = content_top_id(ctx);
+    ctx.data_mut(|data| data.insert_temp(id, top));
+}
 
 /// Apply the banner's dismiss rule to this frame's first key press.
 ///
@@ -80,26 +99,33 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
 ///
 /// * `ctx` - the frame's context.
 /// * `app` - the App whose banner is drawn.
+/// * `card_bottom` - the lower edge of the model progress card, if this window
+///   shows one.
 ///
 /// # Returns
 ///
 /// `true` while the banner is shown.
-pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
+pub fn show(ctx: &egui::Context, app: &mut App, card_bottom: Option<f32>) -> bool {
     let Some(text) = app.session.run_cost_banner.as_deref() else {
         return false;
     };
     let palette = palette_for(app, ctx);
+    let id = content_top_id(ctx);
+    let content_top = ctx.data(|data| data.get_temp::<f32>(id));
+    let content_top = content_top.unwrap_or_else(|| ctx.content_rect().top());
+    let above = card_bottom.map_or(content_top, |bottom| bottom.max(content_top));
     // A snackbar, as Material shows a transient notice: the run summary is
     // its message and Dismiss its action. Its accessible name stays
     // `BANNER_LABEL`, so the summary itself is what assistive technology
     // hears under it.
-    let dismissed = snackbar(
+    let dismissed = snackbar_at_top(
         ctx,
         &palette,
         egui::Id::unique("codemason_run_cost_banner"),
         BANNER_LABEL,
         text,
         Some(DISMISS_BANNER),
+        above + SNACKBAR_MARGIN,
     );
     if dismissed {
         send_key(ctx, plain(Key::Esc));
