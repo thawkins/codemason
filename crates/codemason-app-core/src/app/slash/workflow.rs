@@ -16,8 +16,8 @@ use std::sync::atomic::Ordering;
 use codemason_agent::event::Event;
 use codemason_agent::permission::PermissionRequest;
 use codemason_agent::workflow::{
-    Decided, DisplayStatus, PromptMode, RunEnd, RunHandle, WorkflowError, WorkflowService, render,
-    split_inputs, split_note,
+    Decided, DisplayStatus, LoadedWorkflow, PromptMode, RunEnd, RunHandle, WorkflowError,
+    WorkflowService, render, split_inputs, split_note,
 };
 use codemason_storage::{CancelOutcome, WorkflowRunRow};
 
@@ -81,8 +81,8 @@ impl App {
         let (sub, rest) = first_word(args);
         let reply = match sub.to_lowercase().as_str() {
             "" | "list" => Ok(self.workflow_list()),
-            "show" => self.workflow_show(rest),
-            "validate" => self.workflow_validate(rest),
+            "show" => self.workflow_show(rest).await,
+            "validate" => self.workflow_validate(rest).await,
             "run" => self.workflow_run(rest).await,
             "edit" => Ok(self.workflow_edit(rest)),
             "new" => Ok(self.workflow_new(rest)),
@@ -126,19 +126,27 @@ impl App {
         (render::list(&found, &unreadable, COMMAND), "workflow: list")
     }
 
-    fn workflow_show(&self, name: &str) -> Result<Reply, WorkflowError> {
+    /// Load the workflow `name` off the thread that handles keys: its folder search
+    /// and the blueprints of its Team steps read files.
+    async fn load_off_thread(&self, name: &str) -> Result<LoadedWorkflow, WorkflowError> {
+        let service = Arc::new(self.workflow_service());
+        let name = name.to_string();
+        crate::app::workflow_pane::blocking(&service, move |service| service.load(&name)).await?
+    }
+
+    async fn workflow_show(&self, name: &str) -> Result<Reply, WorkflowError> {
         if name.is_empty() {
             return Ok(usage("show <name>"));
         }
-        let loaded = self.workflow_service().load(name)?;
+        let loaded = self.load_off_thread(name).await?;
         Ok((render::show(&loaded), "workflow: show"))
     }
 
-    fn workflow_validate(&self, name: &str) -> Result<Reply, WorkflowError> {
+    async fn workflow_validate(&self, name: &str) -> Result<Reply, WorkflowError> {
         if name.is_empty() {
             return Ok(usage("validate <name>"));
         }
-        let loaded = self.workflow_service().load(name)?;
+        let loaded = self.load_off_thread(name).await?;
         let text = format!(
             "Workflow {} has no errors.\n\n{}",
             render::code(&loaded.workflow.name),
@@ -153,7 +161,7 @@ impl App {
             return Ok(usage("run <name> [key=value ...]"));
         }
         let service = self.workflow_service();
-        let loaded = service.load(name)?;
+        let loaded = self.load_off_thread(name).await?;
         let declared: Vec<&str> = loaded.workflow.inputs.keys().map(String::as_str).collect();
         let inputs = split_inputs(inputs, &declared)?;
         let starter = self.session.session_id.clone();
