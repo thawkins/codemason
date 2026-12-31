@@ -11,7 +11,7 @@ may have gone on after the last line of the log.
   [2026-12-31-turn-costing.md](../superpowers/plans/2026-12-31-turn-costing.md), approved.
 - Branch `claude/turn-costing`, from `main` at `ff1f43dc`, in the worktree
   `.claude/worktrees/turn-costing`. It is pushed as a backup after each update of this file.
-  **No pull request and no merge without the owner's word.**
+  **Pull request [#431](https://github.com/thawkins/codemason/pull/431) opened at the owner's word. No merge without the owner's word.**
 - **State:** All nine tasks are built and checked. The real app turn (Task 9, step 4) was skipped at the owner's request, so the Ollama account format is not checked live.
 - **Next step:** none without the owner's word. Option: run the real turn later, to check the Ollama account format.
 
