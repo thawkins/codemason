@@ -202,6 +202,15 @@ fn stream_event_variants_round_trip() {
             input_tokens: 10,
             output_tokens: 20,
         },
+        StreamEvent::UsageDetails {
+            cache_read_tokens: 8,
+            cache_write_tokens: 1,
+            cost_usd: Some(0.25),
+        },
+        StreamEvent::ServedBy {
+            provider_id: "ollama_cloud".to_string(),
+            model_id: "m".to_string(),
+        },
         StreamEvent::RateLimit {
             requests_used_pct: Some(1.5),
             tokens_used_pct: None,

@@ -18,6 +18,7 @@ use super::thinking::{
     request_uses_unsupported_anthropic_display,
 };
 use super::tool_cache::{ToolFormat, cached_tools};
+use super::usage;
 use super::wire::decode::{StreamKey, ToolCallAccumulator};
 use super::wire::encode::{MessageContext, encode_messages};
 use super::wire::profile_table::ANTHROPIC_MESSAGES;
@@ -614,11 +615,9 @@ pub(crate) fn messages_event_stream(
                         }
                         "message_start" => {
                             if let Some(usage) = parsed["message"].get("usage") {
-                                let input_tokens = usage["input_tokens"].as_u64().unwrap_or(0);
-                                yield StreamEvent::Usage {
-                                    input_tokens,
-                                    output_tokens: 0,
-                                };
+                                for event in usage::anthropic_prompt(usage) {
+                                    yield event;
+                                }
                             }
                         }
                         // CO-05: a mid-stream `event: error` frame (e.g.

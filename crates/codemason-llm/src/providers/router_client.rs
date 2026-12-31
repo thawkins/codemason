@@ -554,7 +554,7 @@ impl RouterClient {
         // protocol drift, or malformed terminal frame), synthesise a
         // `Finish { reason: Stop }` so the session loop always observes a
         // terminal event per call.
-        let stream = futures::stream::unfold(
+        let finished = futures::stream::unfold(
             (downstream_stream, false),
             |(mut stream, mut saw_finish)| async move {
                 match futures::StreamExt::next(&mut stream).await {
@@ -574,6 +574,16 @@ impl RouterClient {
                 }
             },
         );
+        // Name the model that answers right before its first event, and not
+        // earlier: the agent loop has a timeout for the first event, and one
+        // that is sent before the model answers would satisfy it.
+        let mut served_by = Some(StreamEvent::ServedBy {
+            provider_id: entry.provider_id,
+            model_id: entry.model,
+        });
+        let stream = futures::StreamExt::flat_map(finished, move |event| {
+            futures::stream::iter(served_by.take().into_iter().chain([event]))
+        });
         tracing::debug!(model = %downstream_model, "router delegated stream");
         Ok(Box::pin(stream))
     }

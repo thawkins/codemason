@@ -1290,3 +1290,106 @@ async fn test_router_timeout_bounds_downstream_chat() {
         "default_timeout_ms must fire before the slow call returns"
     );
 }
+
+/// The router names the model that answers once, before everything that model
+/// sends, and changes nothing else.
+#[tokio::test]
+async fn test_router_stream_starts_with_the_model_that_answers() {
+    let (registry, _seen_model) = registry_with_fake_provider();
+    let client = RouterClient::new(config_with_known_models(), Some(registry), None);
+    let stream = client.chat(request_with_prompt("hi")).await.expect("chat");
+    let events = collect_events(stream).await;
+
+    let StreamEvent::ServedBy {
+        provider_id,
+        model_id,
+    } = &events[0]
+    else {
+        panic!("the first event names the model: {events:?}");
+    };
+    assert_eq!(
+        (provider_id.as_str(), model_id.as_str()),
+        ("fake", "qwen2.5:1.5b")
+    );
+
+    let direct = MockLlmClient::with_scenario(MockScenario::SimpleTextReply);
+    let direct = direct.chat(request_with_prompt("hi")).await.expect("chat");
+    let direct = collect_events(direct).await;
+    assert_eq!(format!("{:?}", &events[1..]), format!("{direct:?}"));
+}
+
+/// The events a test sends to a [`ChannelProvider`], which answers one request.
+type EventReceiver = futures::channel::mpsc::UnboundedReceiver<StreamEvent>;
+
+/// A provider whose reply is what the test sends, when it sends it.
+struct ChannelProvider(Arc<std::sync::Mutex<Option<EventReceiver>>>);
+
+#[async_trait::async_trait]
+impl Provider for ChannelProvider {
+    fn id(&self) -> &'static str {
+        "fake"
+    }
+
+    fn name(&self) -> &'static str {
+        "Channel Provider"
+    }
+
+    fn default_models(&self) -> Vec<ModelInfo> {
+        Vec::new()
+    }
+
+    fn as_any_static(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    async fn create_client(
+        &self,
+        _api_key: &str,
+        _base_url: Option<&str>,
+        _options: &HashMap<String, Value>,
+    ) -> Result<Box<dyn LlmClient>> {
+        Ok(Box::new(Self(Arc::clone(&self.0))))
+    }
+}
+
+#[async_trait::async_trait]
+impl LlmClient for ChannelProvider {
+    async fn chat(
+        &self,
+        _request: ChatRequest,
+    ) -> Result<std::pin::Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
+        let events = self.0.lock().unwrap().take().expect("one request");
+        Ok(Box::pin(events))
+    }
+}
+
+/// While the model that was chosen is silent, so is the router: the agent loop
+/// has a timeout for the first event, and an early one would satisfy it.
+#[tokio::test]
+async fn test_router_stream_is_silent_until_the_model_answers() {
+    use futures::{FutureExt, StreamExt};
+
+    let (sender, receiver) = futures::channel::mpsc::unbounded();
+    let mut registry = ProviderRegistry::new();
+    let receiver = Arc::new(std::sync::Mutex::new(Some(receiver)));
+    registry.register(Box::new(ChannelProvider(receiver)));
+    let client = RouterClient::new(config_with_known_models(), Some(Arc::new(registry)), None);
+    let mut stream = client.chat(request_with_prompt("hi")).await.expect("chat");
+
+    let early = stream.next().now_or_never();
+    assert!(early.is_none(), "sent before the model answered: {early:?}");
+
+    sender
+        .unbounded_send(StreamEvent::ReasoningStart)
+        .expect("send");
+    let first = stream.next().now_or_never().flatten();
+    assert!(
+        matches!(first, Some(StreamEvent::ServedBy { .. })),
+        "{first:?}"
+    );
+    let second = stream.next().now_or_never().flatten();
+    assert!(
+        matches!(second, Some(StreamEvent::ReasoningStart)),
+        "{second:?}"
+    );
+}

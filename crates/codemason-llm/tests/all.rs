@@ -155,6 +155,9 @@ mod test_shared_request;
 #[path = "test_thinking_adapters.rs"]
 mod test_thinking_adapters;
 
+#[path = "test_usage_details.rs"]
+mod test_usage_details;
+
 #[path = "test_wire_decode.rs"]
 mod test_wire_decode;
 

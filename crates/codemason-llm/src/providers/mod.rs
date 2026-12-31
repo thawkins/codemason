@@ -44,6 +44,8 @@ pub mod sse;
 pub mod thinking;
 /// Serialisation cache for tool definitions per wire format.
 pub mod tool_cache;
+/// Reads token counts, cached tokens and charges from replies.
+pub mod usage;
 pub mod wire;
 pub mod xai;
 

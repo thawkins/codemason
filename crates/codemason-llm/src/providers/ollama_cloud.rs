@@ -20,6 +20,7 @@ use super::ollama_shared::estimate_context_window;
 use super::thinking::{
     binary_thinking_levels_for_model, model_supports_binary_thinking, think_flag_from_request,
 };
+use super::usage;
 use super::wire::decode::{StreamKey, ToolCallAccumulator};
 use super::wire::encode::{MessageContext, encode_message};
 use super::wire::profile_table::OLLAMA_NATIVE;
@@ -696,11 +697,12 @@ impl LlmClient for OllamaCloudClient {
                         if let Some(prompt_tokens) = parsed.get("prompt_eval_count").and_then(serde_json::Value::as_u64)
                         {
                             let output_tokens = parsed.get("eval_count").and_then(serde_json::Value::as_u64).unwrap_or(0);
+                            // A part of `prompt_eval_count`, not extra.
+                            let cached_tokens = parsed.get("prompt_eval_cached_count").and_then(serde_json::Value::as_u64).unwrap_or(0);
                             if prompt_tokens > 0 || output_tokens > 0 {
-                                yield StreamEvent::Usage {
-                                    input_tokens: prompt_tokens,
-                                    output_tokens,
-                                };
+                                for event in usage::events(prompt_tokens, output_tokens, cached_tokens, 0, None) {
+                                    yield event;
+                                }
                             }
                         }
 

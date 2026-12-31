@@ -298,6 +298,8 @@ impl BenchModelRunner for LiveBenchModelRunner {
                                 | StreamEvent::ToolCallStart { .. }
                                 | StreamEvent::ToolCallDelta { .. }
                                 | StreamEvent::ToolCallEnd { .. }
+                                | StreamEvent::UsageDetails { .. }
+                                | StreamEvent::ServedBy { .. }
                                 | StreamEvent::RateLimit { .. } => {}
                             }
                         }

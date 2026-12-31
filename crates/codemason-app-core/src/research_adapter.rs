@@ -112,6 +112,8 @@ impl CodemasonCompleter {
                 | StreamEvent::ToolCallDelta { .. }
                 | StreamEvent::ToolCallEnd { .. }
                 | StreamEvent::Usage { .. }
+                | StreamEvent::UsageDetails { .. }
+                | StreamEvent::ServedBy { .. }
                 | StreamEvent::RateLimit { .. } => {}
             }
         }

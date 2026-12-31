@@ -13,7 +13,7 @@
 //! - Returns `output` array with structured content
 //! - Supports `reasoning.effort` and `reasoning.mode` parameters
 //! - Exposes reasoning summaries (not raw tokens)
-//! - Tracks `cache_write_tokens` separately in usage
+//! - Reports cached and cache write tokens in `usage.input_tokens_details`
 
 use super::streaming_caps;
 use anyhow::{Context, Result, bail};
@@ -24,6 +24,7 @@ use std::pin::Pin;
 use super::http_client::{create_http_client, create_streaming_http_client};
 use super::thinking::openai_thinking_levels_for_model;
 use super::tool_cache::{ToolFormat, cached_tools};
+use super::usage;
 use super::wire::encode::{MessageContext, encode_messages_fallible};
 use super::wire::profile_table::OPENAI_RESPONSES;
 use super::wire::trace;
@@ -537,26 +538,9 @@ impl ResponsesApiClient {
                             "response.completed" => {
                                 // Extract usage information
                                 if let Some(usage) = event.get("response").and_then(|r| r.get("usage")) {
-                                    let input_tokens = usage.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
-                                    let output_tokens = usage.get("output_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
-
-                                    // Extract cache write tokens if present
-                                    let cache_write_tokens = usage
-                                        .get("cache_write_tokens")
-                                        .and_then(|v| v.as_u64())
-                                        .unwrap_or(0);
-
-                                    if cache_write_tokens > 0 {
-                                        tracing::debug!(
-                                            cache_write_tokens = cache_write_tokens,
-                                            "OpenAI Responses API cache write tokens"
-                                        );
+                                    for event in usage::responses(usage) {
+                                        yield event;
                                     }
-
-                                    yield StreamEvent::Usage {
-                                        input_tokens,
-                                        output_tokens,
-                                    };
                                 }
 
                                 // A backend that folds the terminal state into
@@ -611,13 +595,10 @@ impl ResponsesApiClient {
                                 // A cut reply still reports the tokens it used;
                                 // yield them like the completed arm so the
                                 // session's input-token anchor is not left stale.
-                                if let Some((input_tokens, output_tokens)) =
-                                    responses_usage(&event)
-                                {
-                                    yield StreamEvent::Usage {
-                                        input_tokens,
-                                        output_tokens,
-                                    };
+                                if let Some(usage) = responses_usage(&event) {
+                                    for event in usage::responses(usage) {
+                                        yield event;
+                                    }
                                 }
                                 yield StreamEvent::Finish {
                                     reason: responses_incomplete_finish_reason(&event),
@@ -832,14 +813,13 @@ fn responses_call_id(event: &Value, item_ids: &HashMap<String, String>) -> Optio
         .map(str::to_string)
 }
 
-/// The `(input_tokens, output_tokens)` a terminal Responses frame reports, when
-/// both are present.
-fn responses_usage(event: &Value) -> Option<(u64, u64)> {
+/// The usage a terminal Responses frame reports, when it has both the input and
+/// the output tokens.
+fn responses_usage(event: &Value) -> Option<&Value> {
     let usage = event.get("response")?.get("usage")?;
-    Some((
-        usage.get("input_tokens").and_then(Value::as_u64)?,
-        usage.get("output_tokens").and_then(Value::as_u64)?,
-    ))
+    usage.get("input_tokens").and_then(Value::as_u64)?;
+    usage.get("output_tokens").and_then(Value::as_u64)?;
+    Some(usage)
 }
 
 /// The argument text a done frame still has to contribute, given the deltas

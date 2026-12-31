@@ -261,15 +261,17 @@ as additions. Existing fields keep their names. `total_cost_usd` holds the known
 
 ## Checks before building on them
 
-One small live request per provider the owner has a key for, starting with Ollama Cloud:
-
-1. Does a cloud reply contain `prompt_eval_cached_count`, and is it part of `prompt_eval_count`?
-   If it is absent, Ollama turns are charged at the full input rate and `/cost` says that caching
-   is not included.
-2. Does Gemini's `candidatesTokenCount` leave out thinking tokens? The total in the same reply
-   shows it. If they are already included, they are not added.
-
 These use the owner's key and a tiny amount of credit, so ask the owner before running them.
+
+1. **Ollama Cloud: done on 2026-12-31, with the owner's approval.** The same prompt of 2733 tokens
+   was sent twice to `deepseek-v4.1-flash`. Both replies had `prompt_eval_count` 2733;
+   `prompt_eval_cached_count` was 0 in the first and 2688 in the second. So the field exists and is
+   part of `prompt_eval_count`: the decoder adds nothing to the input. If a reply does not have the
+   field, the turn is charged at the full input rate and `/cost` says that caching is not included.
+2. **Gemini: still open, not run.** Does `candidatesTokenCount` leave out thinking tokens? The total
+   in the same reply shows it. Until then Google's documentation is followed: thinking tokens are
+   reported apart, so the decoder adds `thoughtsTokenCount` to the output. If a check shows that
+   they are already included, they must not be added.
 
 ## Tests
 

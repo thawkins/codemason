@@ -1510,6 +1510,8 @@ impl SessionProcessor {
                                 output_tokens,
                             });
                         }
+                        // Only of use for costing.
+                        StreamEvent::UsageDetails { .. } | StreamEvent::ServedBy { .. } => {}
                         StreamEvent::Error { message } => {
                             // Redact once at receipt: the message is published
                             // as AgentNotice/AgentError and passed as

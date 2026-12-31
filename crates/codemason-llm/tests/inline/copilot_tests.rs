@@ -473,6 +473,34 @@ async fn test_copilot_chat_text_usage_and_finish() {
     ));
 }
 
+/// Cached tokens follow the usage. A `cost` is ignored: Copilot documents none.
+#[tokio::test]
+async fn test_copilot_chat_reports_cached_tokens() {
+    let sse = concat!(
+        "data: {\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":5,\"cost\":9.99,",
+        "\"prompt_tokens_details\":{\"cached_tokens\":800}},\"choices\":[]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let url = spawn_copilot_sse(sse.to_string()).await;
+    let stream = copilot_client(url).chat(sse_request(String::new())).await;
+    let events: Vec<StreamEvent> = stream.expect("chat").collect().await;
+    assert!(matches!(
+        &events[..],
+        [
+            StreamEvent::Usage {
+                input_tokens: 1000,
+                output_tokens: 5
+            },
+            StreamEvent::UsageDetails {
+                cache_read_tokens: 800,
+                cache_write_tokens: 0,
+                cost_usd: None
+            },
+            StreamEvent::Finish { .. },
+        ]
+    ));
+}
+
 #[tokio::test]
 async fn test_copilot_chat_tool_call_lifecycle() {
     let sse = concat!(
