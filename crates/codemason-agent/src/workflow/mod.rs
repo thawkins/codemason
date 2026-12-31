@@ -20,6 +20,7 @@ mod runner;
 pub mod service;
 #[doc(hidden)]
 pub mod steps;
+pub mod swarm_save;
 pub mod team_step;
 
 pub use discovery::{

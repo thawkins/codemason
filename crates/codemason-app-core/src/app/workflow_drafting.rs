@@ -197,10 +197,10 @@ struct WaitingProposal {
 
 /// A checked draft, ready to be opened.
 #[derive(Debug)]
-struct NewDraft {
-    document: Box<Document>,
+pub(super) struct NewDraft {
+    pub(super) document: Box<Document>,
     /// Its file as [`one_spelling`] writes it.
-    path: PathBuf,
+    pub(super) path: PathBuf,
 }
 
 /// A checked proposal, ready to be shown.
@@ -426,7 +426,7 @@ fn belongs_to(service: &WorkflowService, file: &WorkflowFile) -> bool {
 }
 
 /// Make the document of a draft, and check it as a run would.
-fn new_draft(
+pub(super) fn new_draft(
     service: &WorkflowService,
     name: &str,
     workflow: &Workflow,
@@ -612,7 +612,8 @@ impl App {
         let state = if self.main_tab_takes_draft_of(&asker) {
             let NewDraft { document, path } = draft;
             self.with_main_workflow(|app| {
-                app.workflow_editor.adopt_draft(*document, path, number);
+                app.workflow_editor
+                    .adopt_draft(*document, path, Some(number));
             });
             CardState::DraftOpened
         } else {
@@ -1007,7 +1008,7 @@ impl App {
         };
         let name = draft.document.file().name.clone();
         let mut editor = WorkflowEditor::default();
-        editor.adopt_draft(*draft.document, draft.path, number);
+        editor.adopt_draft(*draft.document, draft.path, Some(number));
         editor.show();
         editor.asked_for = true;
         let id = self.add_workflow_window(session, asker.working_dir.clone(), editor);

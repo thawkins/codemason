@@ -440,19 +440,20 @@ impl WorkflowEditor {
         };
     }
 
-    /// Show the draft of an agent, which is saved as `file` ([`one_spelling`]) and is
-    /// what `card` is about. Nothing may be open or done here.
+    /// Show a draft, which is saved as `file` ([`one_spelling`]). `card` is the agent
+    /// card it is about, or `None` for a draft the person asked for. Nothing may be open
+    /// or done here.
     ///
-    /// Nobody has asked for it, so it does not come to the front. If the person has
-    /// just asked for the editor, that still counts.
-    pub(super) fn adopt_draft(&mut self, document: Document, file: PathBuf, card: u64) {
+    /// A draft of an agent does not come to the front, unless the person has just asked
+    /// for the editor, which still counts.
+    pub(super) fn adopt_draft(&mut self, document: Document, file: PathBuf, card: Option<u64>) {
         debug_assert!(self.is_empty(), "the document of a person stays");
         let (shown, raise, asked_for) = (self.shown, self.raise, self.asked_for);
         self.close();
         (self.shown, self.raise, self.asked_for) = (shown, raise, asked_for);
         self.document = Some(document);
         self.file = Some(file);
-        self.card = Some(card);
+        self.card = card;
         self.has_unseen_draft = !shown;
         self.opened += 1;
     }

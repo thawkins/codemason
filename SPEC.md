@@ -4228,6 +4228,7 @@ The code is `codemason-agent::session::{loop_store, loop_resume, loop_capture}`.
 | `/swarm <prompt>` | Decompose prompt into parallel subtasks |
 | `/swarm status` | Show active swarm tasks |
 | `/swarm cancel` | Cancel active swarm and clean up its team |
+| `/swarm save <name>` | Open the active swarm in the workflow editor as an unsaved workflow (19H.11) |
 | `/swarm test` | Run a fixed self-test goal as a real swarm (decomposition, ordering, synthesis) |
 | `/spawn <agent> <prompt...>` | Launch a detached fire-and-forget background sub-agent from the input line (spec `spawnagent`); not listed by `list_agents`, not awaitable via `wait_agents`, its result never injected back into the chat |
 | `/autopilot on\|off` | Toggle autonomous mode |
@@ -6678,6 +6679,7 @@ flight, and an answer for a swarm that is no longer current is dropped.
 | `/swarm <prompt>` | Decompose and run parallel swarm |
 | `/swarm status` | Show active swarm tasks |
 | `/swarm cancel` | Cancel active swarm and clean up its team |
+| `/swarm save <name>` | Open the active swarm in the workflow editor as an unsaved workflow (19H.11) |
 | `/swarm test` | Run a fixed self-test goal as a real swarm (decomposition, ordering, synthesis) |
 
 ### 15.3 Decomposition Format
@@ -9782,6 +9784,17 @@ teammate and each task as items of the step (the card says how many tasks are do
 beside Resume says that a resume starts the team again. On the session map the leader is listed
 below the session that started the run, each teammate below the leader, and a team of a job is left
 off the map with its job. The Sessions panel lists every finished leader; the map keeps the 3 newest.
+
+### 19H.11 Saving a swarm as a workflow
+
+`/swarm save <name>` turns the active swarm into a workflow draft and opens it in the editor, unsaved.
+Each subtask becomes an agent step, with its agent type and model as its role. Each dependency becomes
+a `done` link, and the step's prompt reads each dependency's output through `{{steps.<id>.output}}`.
+The draft goes through the same checks as an agent's draft, so an agent type the app does not have is
+named and the draft is refused. The save is refused when no swarm is active, when another workflow is
+open in the editor, and when a workflow of that name exists. The reply lists what the workflow leaves
+out: the messages between teammates and the swarm's final summary. The swarm stays in memory, so a
+restart loses it. Design: `docs/superpowers/specs/2026-12-31-swarm-as-workflow-design.md`.
 
 ## 20. Auto-Update Mechanism
 

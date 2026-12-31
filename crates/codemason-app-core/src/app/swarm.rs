@@ -3,12 +3,17 @@
 use std::sync::Arc;
 
 use codemason_agent::team::{self, MemberStatus};
+use codemason_agent::workflow::swarm_save::workflow_of_swarm;
+use codemason_workflow::Severity;
 
 use crate::research_adapter::CodemasonCompleter;
 use codemason_agent::OneShotReply;
 
 // State types from app/state.rs
+use super::workflow_drafting::{NewDraft, new_draft};
+use super::workflow_pane::blocking;
 use crate::app::state::{App, LogLevel};
+use codemason_agent::workflow::desk::DeskError;
 
 // Helpers
 
@@ -298,6 +303,82 @@ impl App {
             output.push_str("\n[done] **All tasks complete!** Use `/swarm cancel` to clean up.\n");
         }
         self.append_assistant_text(&output);
+    }
+
+    /// `/swarm save <name>`: make the swarm a workflow draft and open it in the workflow
+    /// editor, unsaved. Nothing is written until the person saves it there.
+    ///
+    /// Refused when no swarm is active, when another workflow is open in the editor, and
+    /// when a workflow of that name already exists, so nothing is replaced. The reply
+    /// says what the workflow leaves out, and shows the warnings the check gave.
+    pub(crate) async fn handle_swarm_save(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            self.append_assistant_text("From: /swarm save\n\nUsage: `/swarm save <name>`.\n");
+            return;
+        }
+        let Some(swarm) = self.session.swarm_state.as_ref() else {
+            self.append_assistant_text(
+                "From: /swarm save\n\nNo active swarm to save. Use `/swarm <prompt>` to start one.\n",
+            );
+            return;
+        };
+        let workflow = match workflow_of_swarm(name, &swarm.prompt, &swarm.decomposition) {
+            Ok(workflow) => workflow,
+            Err(e) => {
+                self.append_assistant_text(&format!("From: /swarm save\n\nNot saved: {e}.\n"));
+                return;
+            }
+        };
+        if !self.workflow_editor.is_empty() {
+            self.append_assistant_text(
+                "From: /swarm save\n\nClose the open workflow first, then save the swarm again. Nothing was saved.\n",
+            );
+            return;
+        }
+        let service = Arc::new(self.workflow_service());
+        let owned = name.to_string();
+        let made = blocking(&service, move |it| new_draft(it, &owned, &workflow)).await;
+        let draft = match made {
+            Ok(Ok(draft)) => draft,
+            // The checks name what is wrong, such as an agent type this app does not have.
+            Ok(Err(DeskError::Invalid(issues))) => {
+                let why: Vec<&str> = issues.iter().map(|issue| issue.message.as_str()).collect();
+                self.append_assistant_text(&format!(
+                    "From: /swarm save\n\nNot saved: {}.\n",
+                    why.join("; ")
+                ));
+                return;
+            }
+            Ok(Err(e)) => {
+                self.append_assistant_text(&format!("From: /swarm save\n\nNot saved: {e}.\n"));
+                return;
+            }
+            Err(e) => {
+                self.append_assistant_text(&format!("From: /swarm save\n\nNot saved: {e}.\n"));
+                return;
+            }
+        };
+        let warnings: Vec<String> = draft
+            .document
+            .issues()
+            .iter()
+            .filter(|issue| issue.severity == Severity::Warning)
+            .map(|issue| issue.message.clone())
+            .collect();
+        let NewDraft { document, path } = draft;
+        self.workflow_editor.show();
+        self.workflow_editor.adopt_draft(*document, path, None);
+        self.workflow_editor.asked_for = true;
+        let mut text = format!(
+            "From: /swarm save\n\nThe swarm is open in the editor as the unsaved workflow `{name}`. \
+             Nothing is written until you save it there.\n\n\
+             Not kept: the messages between teammates and the swarm's final summary.\n"
+        );
+        for warning in warnings {
+            text.push_str(&format!("\n- {warning}"));
+        }
+        self.append_assistant_text(&text);
     }
 
     pub(crate) async fn handle_swarm_cancel(&mut self) {

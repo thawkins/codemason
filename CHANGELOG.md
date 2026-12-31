@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Workflows: save a swarm.** `/swarm save <name>` opens the active swarm in the workflow
+  editor as an unsaved workflow: one agent step per subtask, one `done` link per dependency, and each
+  dependent step reads its dependencies' output. It refuses a name that is a workflow and says what the
+  workflow leaves out (teammates' messages and the final summary). See SPEC.md 19H.11.
 - **Workflows: For each steps.** One step runs an agent or a command for every item of a list,
   which comes from an input or an earlier step. A failed item does not stop the others, and after
   an interruption only the items that had not finished run again. The run lists the items with
