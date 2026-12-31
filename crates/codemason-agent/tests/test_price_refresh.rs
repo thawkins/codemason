@@ -680,7 +680,9 @@ fn test_the_exit_does_not_wait_for_a_lookup() {
         ..unknown_host()
     };
     LOOKING_UP.store(false, Ordering::SeqCst);
-    let task = runtime.block_on(async { start(source, prices.file.clone()) });
+    let entered = runtime.enter();
+    let task = start(source, prices.file.clone());
+    drop(entered);
     block_until("a lookup", || LOOKING_UP.load(Ordering::SeqCst));
     assert_quick_exit(runtime, &task);
 }
@@ -723,7 +725,9 @@ fn test_the_exit_does_not_wait_for_the_new_catalog() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
     let url = format!("http://{}/", listener.local_addr().expect("address"));
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
-    let task = runtime.block_on(async { start(patient(url), prices.file.clone()) });
+    let entered = runtime.enter();
+    let task = start(patient(url), prices.file.clone());
+    drop(entered);
     let (mut connection, _) = listener.accept().expect("a download");
     let _ = connection.read(&mut [0; 4_096]).expect("a request");
 
