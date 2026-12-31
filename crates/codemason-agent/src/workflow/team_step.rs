@@ -3,14 +3,27 @@
 //! A blueprint is read when the workflow is loaded. A run keeps what was read, so
 //! that it does what the person who started it was shown.
 //!
-//! Dependencies: [`crate::team::blueprint`] and `codemason-workflow`.
+//! While the team works, its teammates and tasks are the parts of the step. How the
+//! step ends is read from the team itself, not from what its leader says.
+//!
+//! Dependencies: [`crate::team`], `codemason-workflow` and `codemason-storage`.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use codemason_workflow::{Issue, Severity, Step, Workflow};
+use codemason_storage::{PartState, WorkflowPartStatus};
+use codemason_workflow::{Exit, Issue, Severity, Step, Workflow};
+use serde::{Deserialize, Serialize};
 
+use super::steps::StepResult;
+use crate::event::Event;
+use crate::session::processor::SessionProcessor;
 use crate::team::blueprint::{self, Blueprint};
+use crate::team::leader::TEAM_LEADER_AGENT;
+use crate::team::store::{find_project_teams_dir, slugify_team_name};
+use crate::team::{MemberStatus, Task, TaskStatus, TaskStore, TeamConfig, TeamStatus, TeamStore};
+use crate::tool::TeamManagerInterface as _;
 
 /// Reads the blueprint of each Team step in `steps` of `workflow`.
 ///
@@ -103,4 +116,316 @@ fn read(name: &str, working_dir: &Path) -> Result<Blueprint, String> {
         ));
     };
     blueprint::read(&place).map_err(|e| format!("blueprint `{name}`: {e}"))
+}
+
+/// The name of the team of an attempt of `step`, which is step number `place` of
+/// the workflow. No other attempt of any run has it.
+pub(super) fn team_name(run_id: &str, place: usize, attempt: u32, step: &str) -> String {
+    let run: String = (run_id.chars().filter(char::is_ascii_alphanumeric))
+        .take(8)
+        .collect();
+    slugify_team_name(&format!("wf-{run}-{place}-{attempt}-{step}"))
+}
+
+/// The folder of the team `name` of a run in `working_dir`.
+pub(super) fn team_dir(working_dir: &Path, name: &str) -> PathBuf {
+    find_project_teams_dir(working_dir)
+        .unwrap_or_else(|| working_dir.join(".codemason").join("teams"))
+        .join(name)
+}
+
+/// What a part of a Team step is, as stored with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "part", rename_all = "snake_case")]
+pub enum TeamPart {
+    /// The agent that leads the team.
+    Leader {
+        /// The agent it runs as.
+        agent: String,
+    },
+    /// A teammate, of the blueprint or added by the leader.
+    Teammate {
+        /// Its id in the team.
+        id: String,
+        /// Its name.
+        name: String,
+        /// The agent it runs as.
+        agent: String,
+        /// Its state in the team, as [`MemberStatus::as_str`] writes it.
+        state: String,
+    },
+    /// A task of the team. Its result is the output of the part.
+    Task {
+        /// Its id in the team.
+        id: String,
+        /// What is to be done.
+        title: String,
+        /// The id of the teammate that has it.
+        assigned_to: Option<String>,
+    },
+}
+
+impl TeamPart {
+    /// What stays the same while the team works.
+    fn key(&self) -> (u8, &str) {
+        match self {
+            Self::Leader { .. } => (0, ""),
+            Self::Teammate { id, .. } => (1, id),
+            Self::Task { id, .. } => (2, id),
+        }
+    }
+}
+
+/// A team as its files have it at one moment.
+pub(super) struct TeamNow {
+    pub(super) config: TeamConfig,
+    pub(super) tasks: Vec<Task>,
+}
+
+/// Read the team in `dir`.
+///
+/// # Errors
+///
+/// When a file of it is missing or cannot be read.
+pub(super) fn read_team(dir: &Path) -> anyhow::Result<TeamNow> {
+    Ok(TeamNow {
+        config: TeamStore::load(dir)?.config,
+        tasks: TaskStore::open(dir)?.read()?.tasks,
+    })
+}
+
+/// Why a team did not do all of its work: the first thing that is missing.
+///
+/// What the leader says about the work is not asked. That it gave a complete reply
+/// is for the caller to check first.
+pub(super) fn judge(team: &TeamNow) -> Result<(), String> {
+    let members = &team.config.members;
+    if members.is_empty() {
+        return Err("no teammate started".to_string());
+    }
+    if let Some(it) = members.iter().find(|it| it.status == MemberStatus::Failed) {
+        let why = it.last_spawn_error.as_deref();
+        let why = why.map(|why| format!(": {why}")).unwrap_or_default();
+        return Err(format!("teammate \"{}\" failed{why}", it.name));
+    }
+    if let Some(it) = members.iter().find(|it| !is_at_rest(it.status)) {
+        return Err(format!("teammate \"{}\" was still working", it.name));
+    }
+    let mut tasks = (1..).zip(&team.tasks);
+    let Some((number, task)) = tasks.find(|(_, task)| task.status != TaskStatus::Completed) else {
+        return Ok(());
+    };
+    let why = match (task.status, task.result.as_deref()) {
+        (TaskStatus::Cancelled, Some(why)) => format!(": {why}"),
+        (TaskStatus::Cancelled, None) => ": it was cancelled".to_string(),
+        _ => String::new(),
+    };
+    let title = &task.title;
+    Err(format!("task {number} \"{title}\" is not completed{why}"))
+}
+
+/// Whether a teammate with this status has nothing left to do.
+fn is_at_rest(status: MemberStatus) -> bool {
+    match status {
+        MemberStatus::Idle | MemberStatus::Stopped => true,
+        MemberStatus::Spawning
+        | MemberStatus::Working
+        | MemberStatus::PlanPending
+        | MemberStatus::Blocked
+        | MemberStatus::Suspended
+        | MemberStatus::ShuttingDown
+        | MemberStatus::Failed => false,
+    }
+}
+
+/// The parts of a Team step while its team works.
+pub(super) struct TeamParts {
+    /// The parts as they were last returned, in the order of their numbers.
+    known: Vec<(TeamPart, PartState)>,
+    /// Whether [`Self::update`] has returned them all once.
+    is_stored: bool,
+}
+
+impl TeamParts {
+    /// The parts of a team that has only a leader so far.
+    pub(super) fn new() -> Self {
+        let agent = TEAM_LEADER_AGENT.to_string();
+        let mut parts = Self {
+            known: Vec::new(),
+            is_stored: false,
+        };
+        parts.set(TeamPart::Leader { agent }, WorkflowPartStatus::Running);
+        parts
+    }
+
+    /// Note how the team stands and return the parts that changed.
+    ///
+    /// # Arguments
+    ///
+    /// * `session` - the session of the leader.
+    /// * `team` - the team, once it is made.
+    /// * `end` - how the step ends, once nothing of the team goes on.
+    pub(super) fn update(
+        &mut self,
+        session: Option<&str>,
+        team: Option<&TeamNow>,
+        end: Option<&StepResult>,
+    ) -> Vec<PartState> {
+        let before = self.known.clone();
+        let (_, leader) = &mut self.known[0];
+        leader.session_id = session.map(str::to_string);
+        if let Some(end) = end {
+            leader.reason.clone_from(&end.reason);
+            finish(leader, Some(end.exit));
+        }
+        if let Some(team) = team {
+            self.team(team, end.is_some());
+        }
+        let changed = (self.known.iter().enumerate())
+            .filter(|(i, part)| !self.is_stored || before.get(*i) != Some(part));
+        let changed = changed.map(|(_, (_, state))| state.clone()).collect();
+        self.is_stored = true;
+        changed
+    }
+
+    /// A new part gets the next number and keeps it.
+    fn team(&mut self, team: &TeamNow, is_over: bool) {
+        for member in &team.config.members {
+            let part = TeamPart::Teammate {
+                id: member.agent_id.clone(),
+                name: member.name.clone(),
+                agent: member.agent_type.clone(),
+                state: member.status.as_str().to_string(),
+            };
+            let exit = match member.status {
+                MemberStatus::Failed => Some(Exit::Failed),
+                MemberStatus::Stopped => Some(Exit::Done),
+                status if is_over => Some(match is_at_rest(status) {
+                    true => Exit::Done,
+                    false => Exit::Failed,
+                }),
+                _ => None,
+            };
+            let state = self.set(part, WorkflowPartStatus::Running);
+            state.session_id.clone_from(&member.session_id);
+            state.reason.clone_from(&member.last_spawn_error);
+            finish(state, exit);
+        }
+        for task in &team.tasks {
+            let part = TeamPart::Task {
+                id: task.id.clone(),
+                title: task.title.clone(),
+                assigned_to: task.assigned_to.clone(),
+            };
+            let status = match task.status {
+                TaskStatus::Pending => WorkflowPartStatus::Pending,
+                TaskStatus::InProgress if is_over => WorkflowPartStatus::Interrupted,
+                TaskStatus::InProgress => WorkflowPartStatus::Running,
+                TaskStatus::Completed => WorkflowPartStatus::Finished,
+                TaskStatus::Cancelled => WorkflowPartStatus::Cancelled,
+            };
+            let state = self.set(part, status);
+            let is_cancelled = task.status == TaskStatus::Cancelled;
+            let text = task.result.clone();
+            (state.output, state.reason) = if is_cancelled {
+                (None, text)
+            } else {
+                (text, None)
+            };
+            finish(
+                state,
+                (task.status == TaskStatus::Completed).then_some(Exit::Done),
+            );
+        }
+    }
+
+    /// The state of `part`, which is new or takes the place of what it was before.
+    fn set(&mut self, part: TeamPart, status: WorkflowPartStatus) -> &mut PartState {
+        // INTENTIONAL: text alone, which always becomes JSON.
+        let item = serde_json::to_string(&part).unwrap_or_default();
+        let known = self.known.iter().position(|(it, _)| it.key() == part.key());
+        let place = known.unwrap_or(self.known.len());
+        let state = PartState {
+            // At most a few teammates and the tasks of one list.
+            number: u32::try_from(place + 1).unwrap_or(u32::MAX),
+            item,
+            status,
+            exit: None,
+            output: None,
+            reason: None,
+            session_id: None,
+        };
+        if place == self.known.len() {
+            self.known.push((part, state));
+        } else {
+            self.known[place] = (part, state);
+        }
+        &mut self.known[place].1
+    }
+}
+
+fn finish(state: &mut PartState, exit: Option<Exit>) {
+    if let Some(exit) = exit {
+        state.status = WorkflowPartStatus::Finished;
+        state.exit = Some(exit.as_str().to_string());
+    }
+}
+
+/// Stop the team in `dir` and remove it, as `team_cleanup` does for a leader.
+///
+/// A folder that is gone is not an error. Other failures are logged: what is left
+/// is removed with the next attempt or with the run.
+pub(super) async fn remove_team(processor: &Arc<SessionProcessor>, dir: &Path) {
+    let read = {
+        let dir = dir.to_path_buf();
+        tokio::task::spawn_blocking(move || TeamStore::load(&dir).map(|store| store.config))
+    };
+    let config = match read.await {
+        Ok(Ok(config)) => config,
+        Ok(Err(_)) if !dir.exists() => return,
+        Ok(Err(e)) => {
+            tracing::warn!(dir = %dir.display(), error = %e, "a team of a workflow is left");
+            return;
+        }
+        Err(e) => {
+            tracing::warn!(dir = %dir.display(), error = %e, "a team of a workflow is left");
+            return;
+        }
+    };
+    let manager = processor.team_managers.get(&config.name);
+    if let Some(manager) = manager.filter(|manager| manager.manages(dir)) {
+        if let Err(e) = manager.shutdown_all().await {
+            tracing::warn!(team = %config.name, error = %e, "teammates were not told to stop");
+        }
+        processor.team_managers.remove_if(&manager);
+    }
+    if let Some(agents) = processor.agent_manager.get() {
+        // What teammates started in the background.
+        for session in config
+            .members
+            .iter()
+            .filter_map(|it| it.session_id.as_ref())
+        {
+            agents.cancel_tree(session).await;
+        }
+    }
+    let (processor, dir) = (Arc::clone(processor), dir.to_path_buf());
+    let removed = tokio::task::spawn_blocking(move || {
+        // Nothing may be added to it from here on.
+        TeamStore::update(&dir, |config| {
+            config.status = TeamStatus::Disbanded;
+            Ok(())
+        })?;
+        std::fs::remove_dir_all(&dir)?;
+        processor.event_bus.publish(Event::TeamCleanedUp {
+            session_id: config.lead_session_id,
+            team_name: config.name,
+        });
+        anyhow::Ok(())
+    });
+    match removed.await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::warn!(error = %e, "a team of a workflow was not removed"),
+        Err(e) => tracing::warn!(error = %e, "a team of a workflow was not removed"),
+    }
 }

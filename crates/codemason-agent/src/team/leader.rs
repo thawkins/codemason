@@ -28,7 +28,7 @@ use crate::tool::{TeamManagerInterface, ToolContext};
 
 use super::blueprint::Blueprint;
 use super::manager::{SpawnGate, TeamManager};
-use super::store::TeamStore;
+use super::store::{TeamStore, find_project_teams_dir};
 
 /// Name of the built-in agent a leader launch runs.
 pub(crate) const TEAM_LEADER_AGENT: &str = "team-leader";
@@ -294,6 +294,10 @@ pub async fn run_workflow_team(
     let setup = |leader_session_id: String| async move {
         let ctx = leader_context(agent_manager, &leader_session_id, working_dir, team.model);
         let ctx = ctx.await?;
+        if find_project_teams_dir(working_dir).is_none() {
+            // The blueprint can be one of the user, for any folder.
+            std::fs::create_dir_all(working_dir.join(".codemason"))?;
+        }
         let new = NewTeam {
             name: team.name,
             leader_session_id,

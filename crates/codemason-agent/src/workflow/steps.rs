@@ -39,11 +39,12 @@ use crate::session::permissions::{
     AgentRules, with_permission_log, with_question_note, without_permission_prompts,
 };
 use crate::session::processor::{SessionProcessor, dispatch_tool_with_permissions};
-use crate::task::{TaskResult, agent_max_steps, incomplete_reply};
+use crate::task::{AgentManager, TaskResult, agent_max_steps, incomplete_reply};
+use crate::team::leader::{TEAM_LEADER_AGENT, WorkflowTeam, run_workflow_team};
 use crate::tool::{ToolContext, ToolOutput};
 
 /// Seconds an agent may run when its step sets no `timeout_secs`.
-const AGENT_TIMEOUT_SECS: u64 = 3600;
+pub(super) const AGENT_TIMEOUT_SECS: u64 = 3600;
 
 /// Seconds a command may run when its step sets no `timeout_secs`.
 const COMMAND_TIMEOUT_SECS: u64 = 120;
@@ -148,11 +149,12 @@ pub async fn run_agent(
 }
 
 /// An agent that gave no usable reply.
-struct AgentFailure {
+#[derive(Debug)]
+pub(super) struct AgentFailure {
     /// What it wrote before it stopped.
-    output: String,
+    pub(super) output: String,
     /// Why the reply cannot be used.
-    reason: String,
+    pub(super) reason: String,
 }
 
 /// Run an agent for [`run_agent`] or [`run_role_check`], which describe the
@@ -184,6 +186,41 @@ async fn run_to_end(
             |session| on_session(session.to_string()),
         )
         .await;
+    complete_reply(env, manager, ended, max_steps).await
+}
+
+/// Run the leader of `team` to its end, as [`run_agent`] runs an agent.
+///
+/// The team and its teammates are still there afterwards.
+pub(super) async fn run_team(
+    env: &StepEnv,
+    team: &WorkflowTeam<'_>,
+    on_session: impl FnOnce(String) + Send,
+) -> Result<TaskResult, AgentFailure> {
+    let Some(manager) = env.processor.agent_manager.get() else {
+        return Err(AgentFailure {
+            output: String::new(),
+            reason: NO_AGENTS.to_string(),
+        });
+    };
+    let config = env.processor.agent_config(&env.run_session_id).await;
+    let max_steps = config.map(|config| {
+        agent_max_steps(&env.processor, &config, TEAM_LEADER_AGENT, &env.working_dir)
+    });
+    let on_start = |session: &str| on_session(session.to_string());
+    let (parent, dir) = (&env.run_session_id, &env.working_dir);
+    let ended = run_workflow_team(manager, parent, dir, team, on_start).await;
+    complete_reply(env, manager, ended, max_steps).await
+}
+
+/// The reply of an agent that `ended`, unless it cannot be used.
+async fn complete_reply(
+    env: &StepEnv,
+    manager: &AgentManager,
+    ended: anyhow::Result<TaskResult>,
+    max_steps: anyhow::Result<u32>,
+) -> Result<TaskResult, AgentFailure> {
+    let failed = |output: String, reason: String| Err(AgentFailure { output, reason });
     // No agent loop runs in the run session, so nothing else removes its
     // finished tasks. This can remove a sibling's entry as well; that is safe
     // because every step uses only the copy its own spawn returned.

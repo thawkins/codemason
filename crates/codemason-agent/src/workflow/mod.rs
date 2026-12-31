@@ -20,7 +20,7 @@ mod runner;
 pub mod service;
 #[doc(hidden)]
 pub mod steps;
-mod team_step;
+pub mod team_step;
 
 pub use discovery::{
     LoadedWorkflow, Scope, WorkflowError, WorkflowInfo, check, list_workflows, load_workflow,
