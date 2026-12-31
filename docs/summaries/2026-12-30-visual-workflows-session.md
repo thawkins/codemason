@@ -1,6 +1,6 @@
 # Session summary: visual workflows
 
-Written on 2026-12-30, last updated at 16:06 on 2026-12-31 (+07), for an agent that takes over this
+Written on 2026-12-30, last updated at 16:50 on 2026-12-31 (+07), for an agent that takes over this
 work. **Trust git and the ledger over this page** (see "Check the state first").
 
 ## In short
@@ -11,13 +11,14 @@ work. **Trust git and the ledger over this page** (see "Check the state first").
 - **Phase 4b is in two parts.** The For each step is merged (thawkins/codemason#429, 2026-12-31). The
   Team step is being built from its approved plan, by one agent in one session, on the local
   branch `claude/workflow-team` (not pushed). Its ledger says which tasks are done.
-- **Next step:** finish Task 5 of `docs/superpowers/plans/2026-12-31-workflow-team.md` (`cargo nextest run -p codemason-agent -E 'test(test_workflow_team_setup::)'`), commit it, then Tasks 6 to 11.
+- **Next step:** HALTED: wait for the owner's word. Then run the open checks named in the ledger (mutation proof of Tasks 5 to 7, whole-workspace clippy, dead-code and rustdoc), and go on with Task 8 of the Team plan (`bash target/temp/tk.sh start 8`), which is not started.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07; a line without a date is from 2026-12-30.
 
+- **16:49 on 2026-12-31** Halted on the owner's word after Task 7 of 11 of the Team plan. Tasks 1 to 7 are committed on `claude/workflow-team` (`e7708695`, local only): a Team step runs, is judged by its tasks and teammates, counts for the limits, and its team is removed on stop, resume, cancel and deletion. 767 workflow, team and job-rule tests pass. Not done: proof by mutation for the guards of Tasks 5 to 7, clippy of the whole workspace, dead-code and rustdoc checks.
 - **16:07 on 2026-12-31** thawkins/codemason#429 (For each) is merged. The owner approved the build plan of the Team step: one agent builds it in one session. `main` is merged into `claude/workflow-team`. Tasks 1 to 4 are done: the file format, blueprints as data, storage (database version 37) and loading. The owner allowed changes in three existing tests: a filter line in `test_list_installed_blueprints_sorts_and_scopes` and in `blueprints_list_finds_the_project_blueprint`, and `SCHEMA_VERSION > 35` in `a_database_of_the_version_before_opens_and_its_run_goes_on`. Task 5 (start a team from the stored blueprint) is written and its tests are being run.
 - **14:30 on 2026-12-31** The build plan of the Team step is written: `docs/superpowers/plans/2026-12-31-workflow-team.md` (tasks 0 to 11), on the new local branch `claude/workflow-team` (commit `898ef3d3`, not pushed), which starts from `claude/workflow-for-each`. No code yet.
 - **14:16 on 2026-12-31** This page was rewritten where it still described the triggers work; the log was right. The owner asked again to keep it current: update the log and the sections together.
