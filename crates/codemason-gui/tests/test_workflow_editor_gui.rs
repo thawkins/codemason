@@ -25,7 +25,7 @@ use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::workflow_editor::settings::{
-    ADD_LINK, BLUEPRINT, COMMAND, CONTEXT, TIMEOUT,
+    ADD_LINK, BLUEPRINT, COMMAND, CONTEXT, TEAM_MODEL, TIMEOUT,
 };
 use codemason_gui::panels::workflow_editor::{
     ADD_AGENT, ADD_APPROVAL, ADD_CHECK, ADD_COMMAND, ADD_TEAM, ARRANGE, CREATE, FIT, NAME_LABEL,
@@ -2146,7 +2146,7 @@ fn a_team_is_added_from_the_menu_by_keyboard() {
     let mut rig = open();
     rig.tab_to(Role::Button, ADD_TEAM);
     rig.press(Key::Enter);
-    let file: Value = serde_json::from_str(&rig.document().text().to_string()).expect("json");
+    let file: Value = serde_json::from_str(rig.document().text()).expect("json");
     assert_eq!(file["version"], 2);
     assert!(
         file["steps"].to_string().contains("\"type\":\"team\""),
@@ -2163,9 +2163,11 @@ fn the_team_settings_edit_blueprint_context_and_time_limit() {
     rig.type_text("pair");
     rig.tab_to(Role::MultilineTextInput, CONTEXT);
     rig.type_text("Look at the parser.");
+    rig.tab_to(Role::TextInput, TEAM_MODEL);
+    rig.type_text("provider/model");
     rig.tab_to(Role::TextInput, TIMEOUT);
     rig.type_text("120");
-    let file: Value = serde_json::from_str(&rig.document().text().to_string()).expect("json");
+    let file: Value = serde_json::from_str(rig.document().text()).expect("json");
     let team = file["steps"]
         .as_object()
         .expect("steps")
@@ -2174,5 +2176,6 @@ fn the_team_settings_edit_blueprint_context_and_time_limit() {
         .expect("a team step");
     assert_eq!(team["blueprint"], "pair");
     assert_eq!(team["context"], "Look at the parser.");
+    assert_eq!(team["model"], "provider/model");
     assert_eq!(team["timeout_secs"], 120);
 }

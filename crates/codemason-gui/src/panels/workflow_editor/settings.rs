@@ -56,6 +56,9 @@ pub const COMMAND: &str = "Command";
 /// The name of the blueprint of a Team step.
 pub const BLUEPRINT: &str = "Blueprint";
 
+/// The model of every agent of a Team step, as `provider/model`; empty for the default.
+pub const TEAM_MODEL: &str = "Model of the team";
+
 /// Label of the field with the message of an approval.
 pub const MESSAGE: &str = "Message";
 
@@ -535,10 +538,11 @@ impl Settings<'_> {
             Step::Team {
                 blueprint,
                 context,
+                model,
                 timeout_secs,
-                ..
             } => {
                 self.blueprint(ui, own, id, blueprint);
+                self.team_model(ui, own, id, model.as_deref());
                 self.long_text(ui, own, id, CONTEXT, context);
                 self.timeout(ui, own, id, TIMEOUT, *timeout_secs);
             }
@@ -600,6 +604,15 @@ impl Settings<'_> {
                 id.to_string(),
                 StepChange::Blueprint(text.trim().to_string()),
             ))
+        });
+    }
+
+    /// The model of the agents of a Team step; empty means the default.
+    fn team_model(&mut self, ui: &mut egui::Ui, own: Id, id: &str, model: Option<&str>) {
+        let field = (step_field(id, TEAM_MODEL), TEAM_MODEL, Shape::Line);
+        self.text(ui, own, field, model.unwrap_or_default(), |text| {
+            let text = Some(text.trim().to_string()).filter(|text| !text.is_empty());
+            Ok(Change::Step(id.to_string(), StepChange::TeamModel(text)))
         });
     }
 
