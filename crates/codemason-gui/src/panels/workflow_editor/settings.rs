@@ -53,6 +53,9 @@ pub const CONTEXT: &str = "Context for the team";
 /// Label of the field with a command.
 pub const COMMAND: &str = "Command";
 
+/// The name of the blueprint of a Team step.
+pub const BLUEPRINT: &str = "Blueprint";
+
 /// Label of the field with the message of an approval.
 pub const MESSAGE: &str = "Message";
 
@@ -529,7 +532,16 @@ impl Settings<'_> {
                 }
                 self.timeout(ui, own, id, ITEM_TIMEOUT, *timeout_secs);
             }
-            Step::Team { .. } => {}
+            Step::Team {
+                blueprint,
+                context,
+                timeout_secs,
+                ..
+            } => {
+                self.blueprint(ui, own, id, blueprint);
+                self.long_text(ui, own, id, CONTEXT, context);
+                self.timeout(ui, own, id, TIMEOUT, *timeout_secs);
+            }
             Step::Approval { message } => self.long_text(ui, own, id, MESSAGE, message),
         }
         self.links(ui, own, id, step);
@@ -565,6 +577,7 @@ impl Settings<'_> {
             let change = match label {
                 PROMPT => StepChange::Prompt(text),
                 COMMAND => StepChange::Run(text),
+                CONTEXT => StepChange::Context(text),
                 _ => StepChange::Message(text),
             };
             Ok(Change::Step(id.to_string(), change))
@@ -577,6 +590,17 @@ impl Settings<'_> {
         if let Some(role) = self.choice(ui, own, (ROLE, ROLE), &roles, role, false) {
             self.set_step(id, StepChange::Role(role));
         }
+    }
+
+    /// The blueprint of a Team step, typed by name.
+    fn blueprint(&mut self, ui: &mut egui::Ui, own: Id, id: &str, blueprint: &str) {
+        let field = (step_field(id, BLUEPRINT), BLUEPRINT, Shape::Line);
+        self.text(ui, own, field, blueprint, |text| {
+            Ok(Change::Step(
+                id.to_string(),
+                StepChange::Blueprint(text.trim().to_string()),
+            ))
+        });
     }
 
     fn timeout(&mut self, ui: &mut egui::Ui, own: Id, id: &str, label: &str, timeout: Option<u64>) {

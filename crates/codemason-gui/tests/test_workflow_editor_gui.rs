@@ -24,7 +24,9 @@ use codemason_gui::dialogs::workflow_editor as question;
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
-use codemason_gui::panels::workflow_editor::settings::{ADD_LINK, COMMAND};
+use codemason_gui::panels::workflow_editor::settings::{
+    ADD_LINK, BLUEPRINT, COMMAND, CONTEXT, TIMEOUT,
+};
 use codemason_gui::panels::workflow_editor::{
     ADD_AGENT, ADD_APPROVAL, ADD_CHECK, ADD_COMMAND, ADD_TEAM, ARRANGE, CREATE, FIT, NAME_LABEL,
     NO_PROBLEMS, REDO, RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL, UNDO, UNSAVED, workflow_editor_ui,
@@ -2150,4 +2152,27 @@ fn a_team_is_added_from_the_menu_by_keyboard() {
         file["steps"].to_string().contains("\"type\":\"team\""),
         "{file}"
     );
+}
+
+/// The fields of a Team step are typed into and saved in the file.
+#[test]
+fn the_team_settings_edit_blueprint_context_and_time_limit() {
+    let mut rig = open();
+    rig.click(ADD_TEAM);
+    rig.tab_to(Role::TextInput, BLUEPRINT);
+    rig.type_text("pair");
+    rig.tab_to(Role::MultilineTextInput, CONTEXT);
+    rig.type_text("Look at the parser.");
+    rig.tab_to(Role::TextInput, TIMEOUT);
+    rig.type_text("120");
+    let file: Value = serde_json::from_str(&rig.document().text().to_string()).expect("json");
+    let team = file["steps"]
+        .as_object()
+        .expect("steps")
+        .values()
+        .find(|step| step["type"] == "team")
+        .expect("a team step");
+    assert_eq!(team["blueprint"], "pair");
+    assert_eq!(team["context"], "Look at the parser.");
+    assert_eq!(team["timeout_secs"], 120);
 }

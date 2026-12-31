@@ -33,6 +33,8 @@ pub(in crate::panels::workflow_editor) enum StepChange {
     Prompt(String),
     Run(String),
     Message(String),
+    Blueprint(String),
+    Context(String),
     Timeout(Option<u64>),
     Repeat(Option<Repeat>),
     RepeatFrom(String),
@@ -117,6 +119,8 @@ impl StepChange {
             (Self::Run(to), Step::Command { run, .. }) => *run = to,
             (Self::Run(to), Step::Check { run, .. } | Step::Foreach { run, .. }) => *run = Some(to),
             (Self::Message(to), Step::Approval { message }) => *message = to,
+            (Self::Blueprint(to), Step::Team { blueprint, .. }) => *blueprint = to,
+            (Self::Context(to), Step::Team { context, .. }) => *context = to,
             (
                 Self::Timeout(to),
                 Step::Agent { timeout_secs, .. }
@@ -148,6 +152,8 @@ impl StepChange {
                 | Self::Prompt(_)
                 | Self::Run(_)
                 | Self::Message(_)
+                | Self::Blueprint(_)
+                | Self::Context(_)
                 | Self::Timeout(_)
                 | Self::Repeat(_)
                 | Self::RepeatFrom(_)
