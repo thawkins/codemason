@@ -12,13 +12,14 @@ may have gone on after the last line of the log.
 - Branch `claude/turn-costing`, from `main` at `ff1f43dc`, in the worktree
   `.claude/worktrees/turn-costing`. It is pushed as a backup after each update of this file.
   **No pull request and no merge without the owner's word.**
-- **State:** Tasks 1 to 4 are done and reviewed. Task 5 (daily refresh) is being built.
+- **State:** Tasks 1 to 4 are done and reviewed. Task 5 (daily refresh) is built and in review.
 - **Next step:** finish and review Task 5, then Tasks 6 to 9 in order.
 
 ## Log, newest first
 
 One line for each significant event. Times are +07, 2026-12-31.
 
+- **14:43** Task 5 is built (`498b1d55`): the daily refresh with its switch. Its review is running.
 - **14:17** The owner said yes to pushing this branch to GitHub as a backup after each update of this
   file: no pull request, no merge.
 - **14:16** The owner asked to keep this file updated. Task 5 is being built; its changes are not
