@@ -935,6 +935,11 @@ pub struct TeamManager {
     /// is already a workspace dependency (used by the orchestrator in
     /// `codemason-agent`).
     handles: Arc<dashmap::DashMap<String, TeammateHandle>>,
+    /// Handles of teammates that a graceful shutdown has taken out of `handles`.
+    ///
+    /// Their agent loops may still be in a turn, so [`Self::stop_runtime`] must
+    /// reach them: otherwise ending the team leaves them working.
+    departing: Arc<dashmap::DashMap<String, TeammateHandle>>,
     /// Underlying session processor (shared with the lead).
     ///
     /// R-6: Stored as `Weak` to break the `TeamManager` <-> `SessionProcessor`
@@ -1072,7 +1077,7 @@ impl TeamManager {
         self.stopped.store(true, Ordering::SeqCst);
         std::sync::atomic::fence(Ordering::SeqCst);
         self.watchdog_cancel.store(true, Ordering::Relaxed);
-        for entry in self.handles.iter() {
+        for entry in self.handles.iter().chain(self.departing.iter()) {
             entry.cancel.store(true, Ordering::Relaxed);
             entry.poll_cancel.store(true, Ordering::Relaxed);
             if let Some(h) = entry.poll_handle.as_ref() {
@@ -1311,6 +1316,7 @@ impl TeamManager {
             stored_lead,
             team_dir,
             handles: Arc::new(dashmap::DashMap::new()),
+            departing: Arc::new(dashmap::DashMap::new()),
             processor: Arc::downgrade(&processor),
             event_bus,
             poll_interval: Duration::from_secs(5),
@@ -3318,13 +3324,15 @@ impl TeamManager {
         // handles map. The teammate's agent loop will observe the
         // ShutdownRequest mailbox message and exit on its own.
         if graceful {
-            if let Some((_key, handle)) = self.handles.remove(agent_id) {
+            if let Some((key, handle)) = self.handles.remove(agent_id) {
                 // Abort the poll loop immediately, and wake the agent loop so
                 // an idle teammate runs a turn on the request and acks it.
-                if let Some(h) = handle.poll_handle {
+                if let Some(h) = handle.poll_handle.as_ref() {
                     h.abort();
                 }
                 handle.wake.notify_one();
+                // Kept for `stop_runtime`: a teammate mid-turn is not done yet.
+                self.departing.insert(key, handle);
             }
         }
 

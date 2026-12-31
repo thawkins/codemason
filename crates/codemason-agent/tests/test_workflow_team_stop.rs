@@ -13,15 +13,27 @@ use serde_json::{Value, json};
 mod team_world;
 #[path = "support/workflow_world.rs"]
 mod workflow_world;
+use codemason_agent::team::MemberStatus;
 use team_world::{Script, blueprint, call, gone, member, parts, team_world, wait, workflow};
-use workflow_world::{HOLD, World, block_on, command, eventually, link};
+use workflow_world::{HOLD, ScriptedReply, World, block_on, command, eventually, link};
 
 /// The leader and a teammate of a run whose teammate is in a command that writes
 /// `finished` when it is not stopped.
 async fn working(change: impl FnOnce(&mut Value)) -> (World, RunHandle) {
+    let (w, handle) = working_with(vec![wait(), wait()], change).await;
+    // The leader too: it waits for the teammate.
+    w.asked(2).await;
+    (w, handle)
+}
+
+/// [`working`], with the replies of the leader given.
+async fn working_with(
+    leader: Vec<ScriptedReply>,
+    change: impl FnOnce(&mut Value),
+) -> (World, RunHandle) {
     let work = format!("touch started; {HOLD}; touch finished");
     let script = Script {
-        leader: vec![wait(), wait()],
+        leader,
         teammates: vec![("al", vec![call("Bash", &json!({ "command": work }))])],
     };
     let allow = json!({ "permission": "bash:execute", "pattern": "**", "action": "allow" });
@@ -31,14 +43,17 @@ async fn working(change: impl FnOnce(&mut Value)) -> (World, RunHandle) {
     change(&mut workflow);
     let handle = w.start(&workflow).await;
     eventually("the teammate works", || w.path("started").exists()).await;
-    // The leader too: it waits for the teammate.
-    w.asked(2).await;
     (w, handle)
 }
 
 /// The team of `run` is gone and its teammate does nothing more.
 async fn is_stopped(w: &World, run: &str) {
     gone(w, run);
+    teammate_stopped(w, run).await;
+}
+
+/// The teammate of `run` does nothing more, and no part of the run is open.
+async fn teammate_stopped(w: &World, run: &str) {
     let asked = w.request_count();
     w.create("go");
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -255,5 +270,42 @@ fn a_step_beside_the_team_is_stopped_with_it() {
         assert_eq!(handle.wait().await, RunEnd::Cancelled);
         // `beside` is the first step by name, so the team has another name.
         assert_eq!(teams(&w), Vec::<String>::new());
+    });
+}
+
+/// The folder of the team that the step of `w` made, if it is still there.
+fn team_dir(w: &World) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(w.path(".codemason/teams"))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .next()
+}
+
+/// A teammate that the leader has told to stop, while it is still in a command, is
+/// stopped with its run: the command does not finish once the run is cancelled.
+#[test]
+fn a_teammate_told_to_stop_while_working_is_stopped_with_the_run() {
+    block_on(async {
+        let shutdown = call(
+            "team_shutdown_teammate",
+            &json!({ "team_name": "", "teammate": "al" }),
+        );
+        let (w, handle) = working_with(vec![shutdown, wait(), wait()], |_| {}).await;
+        let run = handle.run_id.clone();
+        let dir = team_dir(&w).expect("the team is there");
+        eventually("the teammate is told to stop", || {
+            TeamStore::load(&dir).is_ok_and(|store| {
+                store
+                    .config
+                    .members
+                    .iter()
+                    .any(|m| m.status == MemberStatus::ShuttingDown)
+            })
+        })
+        .await;
+        w.service.cancel(&run).await.unwrap();
+        assert_eq!(handle.wait().await, RunEnd::Cancelled);
+        is_stopped(&w, &run).await;
     });
 }
