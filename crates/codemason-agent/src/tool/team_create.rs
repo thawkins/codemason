@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::{Tool, ToolContext, ToolOutput};
 use crate::team::TaskStore;
 use crate::team::TeamStore;
+use crate::team::blueprint;
 use crate::team::manager::HookOutcome;
 use crate::tool::metadata::MetadataBuilder;
 
@@ -295,7 +296,8 @@ impl Tool for TeamCreateTool {
         let mut failed_spawns: Vec<serde_json::Value> = Vec::new();
 
         // Apply the blueprint, when one is found on disk.
-        if let Some(bdir) = find_blueprint_dir(&ctx.working_dir, &bp) {
+        if let Some(place) = blueprint::find(&ctx.working_dir, &bp) {
+            let bdir = place.path;
             // If README.md exists in blueprint, copy it to team dir
             let readme = bdir.join("README.md");
             if readme.exists() {
@@ -409,43 +411,6 @@ fn open_team_store(
     Err(anyhow::anyhow!(
         "could not find a free team name based on '{name}' after {MAX_ATTEMPTS} attempts"
     ))
-}
-
-/// Locate the blueprint directory for `bp`, closest wins:
-/// 1. project-local [ancestor]/.codemason/blueprints/teams/<bp>
-/// 2. XDG ~/.config/codemason/blueprints/teams/<bp>
-/// 3. legacy global ~/.codemason/blueprints/teams/<bp>
-fn find_blueprint_dir(working_dir: &std::path::Path, bp: &str) -> Option<std::path::PathBuf> {
-    // Walk up to find project .codemason (check the current dir, then parent, etc.)
-    let mut cur_opt = Some(working_dir);
-    while let Some(cur) = cur_opt {
-        let candidate = cur
-            .join(".codemason")
-            .join("blueprints")
-            .join("teams")
-            .join(bp);
-        if candidate.is_dir() {
-            return Some(candidate);
-        }
-        cur_opt = cur.parent();
-    }
-    // XDG user-config middle layer.
-    if let Some(bp_root) = codemason_config::user_dirs::global_blueprints_dir() {
-        let candidate = bp_root.join("teams").join(bp);
-        if candidate.is_dir() {
-            return Some(candidate);
-        }
-    }
-    // Fallback to the legacy global ~/.codemason/blueprints/teams/<bp>.
-    if let Some(bp_root) =
-        codemason_config::user_dirs::legacy_home_dir().map(|h| h.join("blueprints"))
-    {
-        let candidate = bp_root.join("teams").join(bp);
-        if candidate.is_dir() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 /// Run the blueprint's `task-seed.json`, if present: each entry naming a
@@ -624,7 +589,7 @@ async fn run_spawn_prompts(
         else {
             continue;
         };
-        let args = spawn_prompt_args(obj, i, name, work_context);
+        let args = blueprint::spawn_args(obj, i, name, work_context);
         let Some(tool) = registry.get(tool_name) else {
             continue;
         };
@@ -669,84 +634,6 @@ async fn run_spawn_prompts(
         }
     }
     failed_spawns
-}
-
-/// Build the spawn-tool arguments for spawn-prompts entry `i`: the entry's
-/// `args` object plus any flattened keys, `profile` as an `agent_type` alias,
-/// a default `team_name` and `teammate_name`, and the work context prepended
-/// to the prompt.
-fn spawn_prompt_args(
-    obj: &serde_json::Map<String, serde_json::Value>,
-    i: usize,
-    name: &str,
-    work_context: Option<&str>,
-) -> serde_json::Value {
-    // Extract args if present, else build from flattened fields
-    let mut args = obj.get("args").cloned().unwrap_or(serde_json::json!({}));
-    if !args.is_object() {
-        args = serde_json::json!({});
-    }
-
-    // If spawn-prompts.json uses flattened keys, copy them into args
-    // common flattened keys: team_name, teammate_name, prompt, agent_type, model, memory
-    for key in &[
-        "team_name",
-        "teammate_name",
-        "prompt",
-        "agent_type",
-        "model",
-        "memory",
-    ] {
-        if args.get(*key).is_none()
-            && let Some(v) = obj.get(*key)
-        {
-            args.as_object_mut()
-                .map(|m| m.insert((*key).to_string(), v.clone()));
-        }
-    }
-
-    // Allow "profile" as an alias for "agent_type" so
-    // blueprints can reference declarative agent profiles.
-    if args.get("agent_type").is_none()
-        && let Some(v) = obj.get("profile")
-    {
-        args.as_object_mut()
-            .map(|m| m.insert("agent_type".to_string(), v.clone()));
-    }
-
-    // Ensure team_name is present
-    if args.get("team_name").is_none() {
-        args.as_object_mut().map(|m| {
-            m.insert(
-                "team_name".to_string(),
-                serde_json::Value::String(name.to_string()),
-            )
-        });
-    }
-    // Ensure teammate_name is present, otherwise auto-generate
-    if args.get("teammate_name").is_none() {
-        let teammate_name = format!("auto-{}", i + 1);
-        args.as_object_mut().map(|m| {
-            m.insert(
-                "teammate_name".to_string(),
-                serde_json::Value::String(teammate_name),
-            )
-        });
-    }
-
-    // Prepend work context to the spawn prompt so
-    // teammates know which code to target.
-    if let Some(ctx_text) = work_context {
-        let original_prompt = args
-            .get("prompt")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let combined = format!("## Work Context\n{ctx_text}\n\n## Your Role\n{original_prompt}");
-        args.as_object_mut()
-            .map(|m| m.insert("prompt".to_string(), serde_json::Value::String(combined)));
-    }
-    args
 }
 
 /// The roster line `team_create` reports: every member with its agent id and
