@@ -112,6 +112,20 @@ async fn test_total_that_is_tiny_or_missing() {
     assert!(text.ends_with("$25.00 purchased\n"), "{text}");
 }
 
+/// The two requests run together, so `/cost` waits for the slower one only.
+#[tokio::test]
+async fn test_requests_run_at_the_same_time() {
+    let (short, long) = (Duration::from_millis(1500), Duration::from_secs(2));
+    let balance = ok(&credits()).set_delay(long);
+    let server = server(balance, ok(&usage(0.02)).set_delay(short)).await;
+    let since = Instant::now();
+    let account = asked(&server).await.expect("the figures");
+    let took = since.elapsed();
+    assert_eq!(account.last_24h_usd, Some(0.02));
+    assert!(took >= long, "{took:?}");
+    assert!(took < long + short / 2, "one after the other: {took:?}");
+}
+
 /// The balance is shown also when only the other call fails, or never ends.
 #[tokio::test]
 async fn test_total_is_left_out_when_only_it_fails() {
@@ -157,6 +171,22 @@ impl Write for Log {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+/// A total that is missing from a good answer is told to the log.
+#[tokio::test]
+async fn test_missing_total_is_logged() {
+    let (log, _guard) = Log::start();
+    let without = json!({"totals": {"request_count": 3}, "note": KEY});
+    let server = server(ok(&credits()), ok(&without)).await;
+    let account = asked(&server).await.expect("the balance");
+    assert_eq!(account.last_24h_usd, None);
+    let text = log.text();
+    let lines: Vec<_> = text.lines().filter(|l| l.contains("usage_usd")).collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    assert!(lines[0].contains("DEBUG"), "{text}");
+    assert!(!text.contains(KEY));
+    assert!(!text.contains("request_count"), "the answer is not logged");
 }
 
 /// Every failure is the one line, and nothing tells the key, not even when the

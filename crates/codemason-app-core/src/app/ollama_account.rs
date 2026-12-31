@@ -8,9 +8,10 @@
 //! Dependencies: `codemason_agent::cost::ollama_account` (the request and the
 //! text), `tokio` (the channel).
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
-use codemason_agent::cost::ollama_account::{self, OLLAMA_CLOUD_URL};
+use codemason_agent::cost::ollama_account::{self, OLLAMA_CLOUD_URL, UNAVAILABLE};
 use codemason_agent::session::processor::env_or_stored_key;
 use tokio::sync::oneshot;
 use tokio::sync::oneshot::error::TryRecvError;
@@ -27,16 +28,41 @@ const LIMIT: Duration = Duration::from_secs(5);
 /// How long an answer is used again.
 const REUSE: Duration = Duration::from_mins(1);
 
+/// Tells the answers for one key from those for another, without the key itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct KeyHash(u64);
+
+impl KeyHash {
+    fn of(key: &str) -> Self {
+        let mut hasher = DefaultHasher::new();
+        key.hash(&mut hasher);
+        Self(hasher.finish())
+    }
+}
+
+/// An answer that has come.
+#[derive(Debug)]
+struct Known {
+    key: KeyHash,
+    at: Instant,
+    /// The lines for `/cost`, also those that say there are no figures.
+    lines: String,
+}
+
+/// A request that is on its way.
+#[derive(Debug)]
+struct Asked {
+    key: KeyHash,
+    lines: oneshot::Receiver<String>,
+}
+
 /// The answer about the account, or the wait for it. It never holds the key.
 #[derive(Debug, Default)]
 pub(super) struct AccountCheck {
     /// The server to ask; `None`: nobody is asked.
     base: Option<String>,
-    /// The last lines, also those that say there are no figures, and when they
-    /// came.
-    last: Option<(Instant, String)>,
-    /// Receives the lines while the server is asked.
-    answer: Option<oneshot::Receiver<String>>,
+    last: Option<Known>,
+    asked: Option<Asked>,
     /// The sessions that get them.
     waiting: Vec<String>,
 }
@@ -67,14 +93,18 @@ impl App {
         if !self.uses_ollamas_own_server() {
             return None;
         }
+        let hash = KeyHash::of(&key);
         let check = &mut self.ollama_account;
-        if check.answer.is_none() {
-            if let Some((at, lines)) = &check.last
-                && at.elapsed() < REUSE
+        // A request with a key that was replaced since is dropped: its answer can
+        // be about another account.
+        if check.asked.as_ref().is_none_or(|asked| asked.key != hash) {
+            if let Some(last) = &check.last
+                && last.key == hash
+                && last.at.elapsed() < REUSE
             {
-                return Some(lines.clone());
+                return Some(last.lines.clone());
             }
-            let (sender, answer) = oneshot::channel();
+            let (sender, lines) = oneshot::channel();
             tokio::spawn(async move {
                 let result = ollama_account::fetch(&key, &base, LIMIT).await;
                 if let Err(error) = &result {
@@ -82,7 +112,7 @@ impl App {
                 }
                 let _ = sender.send(ollama_account::render(&result)); // INTENTIONAL: the App may be gone
             });
-            check.answer = Some(answer);
+            check.asked = Some(Asked { key: hash, lines });
         }
         if !check.waiting.contains(&session_id) {
             check.waiting.push(session_id);
@@ -111,20 +141,23 @@ impl App {
     /// that asked. Called from housekeeping.
     pub(super) fn poll_ollama_account(&mut self) {
         let check = &mut self.ollama_account;
-        let Some(answer) = check.answer.as_mut() else {
+        let Some(asked) = check.asked.as_mut() else {
             return;
         };
-        let lines = match answer.try_recv() {
-            Ok(lines) => lines,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Closed) => {
-                check.answer = None;
-                check.waiting.clear();
-                return;
+        let lines = match asked.lines.try_recv() {
+            Ok(lines) => {
+                check.last = Some(Known {
+                    key: asked.key,
+                    at: Instant::now(),
+                    lines: lines.clone(),
+                });
+                lines
             }
+            Err(TryRecvError::Empty) => return,
+            // The request ended early. That is no answer to use again.
+            Err(TryRecvError::Closed) => UNAVAILABLE.to_string(),
         };
-        check.answer = None;
-        check.last = Some((Instant::now(), lines.clone()));
+        check.asked = None;
         for session_id in std::mem::take(&mut check.waiting) {
             self.report_to_session(&session_id, &format!("From: /cost\n{lines}"));
         }
@@ -134,7 +167,7 @@ impl App {
     #[doc(hidden)]
     #[must_use]
     pub fn ollama_account_pending(&self) -> bool {
-        self.ollama_account.answer.is_some()
+        self.ollama_account.asked.is_some()
     }
 
     /// Forgets the last answer, as if a minute had passed. For the tests only.

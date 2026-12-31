@@ -617,28 +617,49 @@ async fn test_cost_shows_the_prices_in_use() {
 const CREDIT: &str = "Ollama account: $72.50 of $100.00 included credit left, $25.00 purchased\n\
                       Ollama total, last 24 hours, all programs: $0.02\n";
 
+const UNAVAILABLE: &str = "Ollama account figures not available\n";
+
 const STORED_KEY: &str = "not-a-real-key-stored";
 
-/// The variables that can have a key of Ollama Cloud, unset until this is
-/// dropped: no test uses, or shows, a key of the machine it runs on.
+/// A key that the stand-in refuses.
+const WRONG_KEY: &str = "not-a-real-key-wrong";
+
+/// No key of Ollama Cloud in the environment and an empty config, until this is
+/// dropped: no test uses, or shows, what the machine it runs on has.
 struct Keys {
     before: Vec<(&'static str, Option<OsString>)>,
+    config_dir: tempfile::TempDir,
+    _config: support::GlobalConfigGuard,
     _lock: MutexGuard<'static, ()>,
 }
 
 impl Keys {
     fn unset() -> Self {
         let lock = crate::global_env_lock();
-        let names = ["OLLAMA_CLOUD_API_KEY", "OLLAMA_API_KEY"];
+        let names = [
+            "OLLAMA_CLOUD_API_KEY",
+            "OLLAMA_API_KEY",
+            "CODEMASON_CONFIG",
+            "CODEMASON_CONFIG_CONTENT",
+        ];
         let before = names.map(|name| (name, std::env::var_os(name))).into();
         for name in names {
             // SAFETY: under the crate-wide env lock.
             unsafe { std::env::remove_var(name) };
         }
+        let config_dir = crate::scratch_tempdir("cost-account-");
         Self {
             before,
+            _config: support::GlobalConfigGuard::install(config_dir.path(), "{}"),
+            config_dir,
             _lock: lock,
         }
+    }
+
+    /// Unsets the one that [`Self::set`] has set.
+    fn clear(&self, name: &str) {
+        // SAFETY: `self` holds the crate-wide env lock.
+        unsafe { std::env::remove_var(name) };
     }
 
     fn set(&self, name: &str, key: &str) {
@@ -672,7 +693,8 @@ struct Account {
 
 impl Account {
     async fn start(answers: bool) -> Self {
-        use axum::{Json, Router, http::HeaderMap, routing::get};
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::{Json, Router, routing::get};
         use serde_json::json;
 
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -686,14 +708,18 @@ impl Account {
                 "/api/balance",
                 get(move |headers: HeaderMap| {
                     let sent = headers["authorization"].to_str().expect("text");
+                    let refused = sent.ends_with(WRONG_KEY);
                     record.lock().expect("seen").push(sent.to_string());
                     let told = told.clone();
                     async move {
                         wait(told).await;
-                        Json(json!({
+                        if refused {
+                            return Err(StatusCode::UNAUTHORIZED);
+                        }
+                        Ok(Json(json!({
                             "included": {"balance_usd": 72.5, "allowance_usd": 100.0},
                             "purchased": {"balance_usd": 25.0}
-                        }))
+                        })))
                     }
                 }),
             )
@@ -732,11 +758,13 @@ impl Drop for Account {
     }
 }
 
-/// An app that asks `account`, in a session that used `provider`.
-fn app_asking(account: &Account, storage: &Arc<Storage>, provider: &str) -> App {
+/// An app that asks `account`, in a session that used `provider`. It takes `_keys`
+/// so that no test forgets them, and reads their config.
+fn app_asking(_keys: &Keys, account: &Account, storage: &Arc<Storage>, provider: &str) -> App {
     let used = part(provider, 0.1, CostState::Estimated);
     storage.create_cost_parts(SESSION, &[used]).expect("store");
     let mut app = app_on(storage);
+    app.session_processor.invalidate_config_cache();
     app.ask_ollama_account_at(account.base.clone());
     app
 }
@@ -766,12 +794,12 @@ fn transcript(app: &App) -> String {
 /// The report does not wait, and the answer goes to the session that asked.
 #[tokio::test]
 async fn test_account_comes_later_to_the_session_that_asked() {
-    let _keys = Keys::unset();
+    let keys = Keys::unset();
     let account = Account::start(false).await;
     let storage = new_storage();
     storage.create_session("s2", "/tmp/cost").expect("session");
     with_key(&storage);
-    let mut app = app_asking(&account, &storage, "ollama_cloud");
+    let mut app = app_asking(&keys, &account, &storage, "ollama_cloud");
 
     let text = cost(&mut app).await;
     assert!(text.contains("Prices: "), "{text}");
@@ -794,11 +822,11 @@ async fn test_account_comes_later_to_the_session_that_asked() {
 /// Within a minute the answer is used again, at once.
 #[tokio::test]
 async fn test_account_is_asked_once_a_minute() {
-    let _keys = Keys::unset();
+    let keys = Keys::unset();
     let account = Account::start(true).await;
     let storage = new_storage();
     with_key(&storage);
-    let mut app = app_asking(&account, &storage, "ollama_cloud");
+    let mut app = app_asking(&keys, &account, &storage, "ollama_cloud");
     cost(&mut app).await;
     settle(&mut app).await;
 
@@ -824,31 +852,31 @@ async fn assert_not_asked(app: &mut App, account: &Account) {
 
 #[tokio::test]
 async fn test_account_is_not_asked_without_a_cloud_request() {
-    let _keys = Keys::unset();
+    let keys = Keys::unset();
     let account = Account::start(true).await;
     let storage = new_storage();
     with_key(&storage);
-    let mut app = app_asking(&account, &storage, "ollama");
+    let mut app = app_asking(&keys, &account, &storage, "ollama");
     assert_not_asked(&mut app, &account).await;
 }
 
 /// Any test may use an app, so one by itself asks nobody.
 #[tokio::test]
 async fn test_account_is_not_asked_by_an_app_without_its_address() {
-    let _keys = Keys::unset();
+    let keys = Keys::unset();
     let account = Account::start(true).await;
     let storage = new_storage();
     with_key(&storage);
-    app_asking(&account, &storage, "ollama_cloud");
+    app_asking(&keys, &account, &storage, "ollama_cloud");
     let mut app = app_on(&storage);
     assert_not_asked(&mut app, &account).await;
 }
 
 #[tokio::test]
 async fn test_account_is_not_asked_without_a_key() {
-    let _keys = Keys::unset();
+    let keys = Keys::unset();
     let account = Account::start(true).await;
-    let mut app = app_asking(&account, &new_storage(), "ollama_cloud");
+    let mut app = app_asking(&keys, &account, &new_storage(), "ollama_cloud");
     assert_not_asked(&mut app, &account).await;
 }
 
@@ -859,7 +887,7 @@ async fn test_account_is_asked_with_the_key_of_the_turns() {
     let keys = Keys::unset();
     let account = Account::start(true).await;
     let storage = new_storage();
-    let mut app = app_asking(&account, &storage, "ollama_cloud");
+    let mut app = app_asking(&keys, &account, &storage, "ollama_cloud");
 
     keys.set("OLLAMA_CLOUD_API_KEY", "not-a-real-key-cloud");
     cost(&mut app).await;
@@ -873,15 +901,12 @@ async fn test_account_is_asked_with_the_key_of_the_turns() {
     cost(&mut app).await;
     settle(&mut app).await;
 
-    drop(keys);
-    let keys = Keys::unset();
-    keys.set("OLLAMA_API_KEY", "not-a-real-key-general");
+    keys.clear("OLLAMA_CLOUD_API_KEY");
     app.expire_ollama_account();
     cost(&mut app).await;
     settle(&mut app).await;
 
-    drop(keys);
-    let _keys = Keys::unset();
+    keys.clear("OLLAMA_API_KEY");
     app.expire_ollama_account();
     cost(&mut app).await;
     settle(&mut app).await;
@@ -899,17 +924,16 @@ async fn test_account_is_asked_with_the_key_of_the_turns() {
 /// With another base URL the key is not one for Ollama's own server.
 #[tokio::test]
 async fn test_account_is_not_asked_with_another_base_url() {
-    let _keys = Keys::unset(); // its lock also pins the config
+    let keys = Keys::unset(); // its lock also pins the config
     let account = Account::start(true).await;
     let storage = new_storage();
     with_key(&storage);
-    let mut app = app_asking(&account, &storage, "ollama_cloud");
-    let dir = crate::scratch_tempdir("cost-base-url-");
+    let mut app = app_asking(&keys, &account, &storage, "ollama_cloud");
     let config = |base: &str| {
         let config = serde_json::json!({
             "provider": {"ollama_cloud": {"api": {"base_url": base}}}
         });
-        support::GlobalConfigGuard::install(dir.path(), &config.to_string())
+        support::GlobalConfigGuard::install(keys.config_dir.path(), &config.to_string())
     };
     {
         let _config = config("https://proxy.example");
@@ -921,4 +945,81 @@ async fn test_account_is_not_asked_with_another_base_url() {
     cost(&mut app).await;
     settle(&mut app).await;
     assert_eq!(account.asked(), 1, "that is its own address");
+}
+
+/// An answer is about the account of one key, so another key gets its own.
+#[tokio::test]
+async fn test_account_answer_is_not_shown_to_another_key() {
+    let keys = Keys::unset();
+    let account = Account::start(true).await;
+    let storage = new_storage();
+    with_key(&storage);
+    let mut app = app_asking(&keys, &account, &storage, "ollama_cloud");
+    cost(&mut app).await;
+    settle(&mut app).await;
+
+    keys.set("OLLAMA_API_KEY", "not-a-real-key-general");
+    let text = cost(&mut app).await;
+    assert!(!text.contains("Ollama account"), "{text}");
+    settle(&mut app).await;
+    let bearer = |key: &str| format!("Bearer {key}");
+    assert_eq!(
+        *account.seen.lock().expect("seen"),
+        [bearer(STORED_KEY), bearer("not-a-real-key-general")]
+    );
+    assert!(cost(&mut app).await.ends_with(CREDIT));
+    assert_eq!(account.asked(), 2);
+}
+
+/// Nobody has to wait a minute after correcting a key.
+#[tokio::test]
+async fn test_account_is_asked_again_with_a_corrected_key() {
+    let keys = Keys::unset();
+    let account = Account::start(true).await;
+    let mut app = app_asking(&keys, &account, &new_storage(), "ollama_cloud");
+    keys.set("OLLAMA_API_KEY", WRONG_KEY);
+    cost(&mut app).await;
+    settle(&mut app).await;
+    assert_eq!(last_message(&app), format!("From: /cost\n{UNAVAILABLE}"));
+
+    keys.set("OLLAMA_API_KEY", "not-a-real-key-general");
+    cost(&mut app).await;
+    settle(&mut app).await;
+    assert_eq!(last_message(&app), format!("From: /cost\n{CREDIT}"));
+    assert_eq!(account.asked(), 2);
+}
+
+/// The same while the first answer is still on its way: it is not used.
+#[tokio::test]
+async fn test_account_answer_for_a_replaced_key_is_dropped() {
+    let keys = Keys::unset();
+    let account = Account::start(false).await;
+    let mut app = app_asking(&keys, &account, &new_storage(), "ollama_cloud");
+    keys.set("OLLAMA_API_KEY", WRONG_KEY);
+    cost(&mut app).await;
+    keys.set("OLLAMA_API_KEY", "not-a-real-key-general");
+    cost(&mut app).await;
+    account.answers.send_replace(true);
+    settle(&mut app).await;
+    assert_eq!(last_message(&app), format!("From: /cost\n{CREDIT}"));
+    assert!(!transcript(&app).contains("not available"));
+}
+
+/// The request ends without an answer, here with the runtime that it runs on. Who
+/// waits is told.
+#[test]
+fn test_account_request_that_is_lost_is_not_available() {
+    let runtime = || tokio::runtime::Runtime::new().expect("a runtime");
+    let keys = Keys::unset();
+    let (servers, asking) = (runtime(), runtime());
+    let account = servers.block_on(Account::start(false));
+    let storage = new_storage();
+    with_key(&storage);
+    let mut app = asking.block_on(async { app_asking(&keys, &account, &storage, "ollama_cloud") });
+    asking.block_on(cost(&mut app));
+    assert!(app.ollama_account_pending());
+    drop(asking);
+
+    servers.block_on(settle(&mut app));
+    assert_eq!(last_message(&app), format!("From: /cost\n{UNAVAILABLE}"));
 }

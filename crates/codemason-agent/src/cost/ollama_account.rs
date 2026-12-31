@@ -23,6 +23,9 @@ use super::refresh::{Lookup, RefreshSource};
 /// The address of Ollama Cloud, the only server that has these figures.
 pub const OLLAMA_CLOUD_URL: &str = "https://ollama.com";
 
+/// What `/cost` says when there are no figures.
+pub const UNAVAILABLE: &str = "Ollama account figures not available\n";
+
 /// The largest answer that is read, in bytes. They are a few kilobytes.
 const MAX_BYTES: usize = 1024 * 1024;
 
@@ -145,7 +148,12 @@ pub async fn fetch(
         get::<Usage>(&client, api_key, format!("{base}/api/usage?range=24h")),
     );
     let last_24h_usd = match usage {
-        Ok(usage) => usage.totals.usage_usd,
+        Ok(usage) => {
+            if usage.totals.usage_usd.is_none() {
+                tracing::debug!("Ollama's usage answer has no usage_usd");
+            }
+            usage.totals.usage_usd
+        }
         Err(error) => {
             tracing::warn!(%error, "Ollama's total of the last 24 hours is not available");
             None
@@ -204,7 +212,7 @@ async fn get<T: DeserializeOwned>(
 #[must_use]
 pub fn render(result: &Result<OllamaAccount, AccountError>) -> String {
     let Ok(account) = result else {
-        return "Ollama account figures not available\n".to_string();
+        return UNAVAILABLE.to_string();
     };
     let included = match account.included {
         IncludedCredit::Usd { left, allowance } => {
