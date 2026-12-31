@@ -1,23 +1,21 @@
 # Session summary: visual workflows
 
-Written on 2026-12-30 and last updated that day at about 23:24 (+07),
-for an agent that takes over this work. It describes the state at that moment. **Trust git and the ledger over
-this page**, because work went on after it was written (see "Check the state first").
+Written on 2026-12-30, last updated at 14:16 on 2026-12-31 (+07), for an agent that takes over this
+work. **Trust git and the ledger over this page** (see "Check the state first").
 
 ## In short
 
 - The owner is building a visual workflow capability, by the plan in
-  [VISUALWORKFLOW.md](../plans/VISUALWORKFLOW.md). Phases 1 to 3 are merged into `main`.
-- **Phase 4a, triggers, is merged** (pull request 420, `dda6c271`): jobs (schedule, webhook, by
-  hand) that run a workflow. The owner tried it in a window: "it looks fine".
-- **The deny-rule fixes are merged** (pull request 421, `4ddc6709`).
-- **Images in tool results** (thawkins/codemason#423) and the **path rules**
-  (thawkins/codemason#424) are merged. **Next step:** follow pull request thawkins/codemason#429: Auto-fix is on, merging needs the owner's word. Then write the build plan of the Team step (design: `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`), with teams on the session map. The code is on the branch `claude/workflow-for-each`, pushed.
+  [VISUALWORKFLOW.md](../plans/VISUALWORKFLOW.md). Phases 1 to 3, triggers (4a), the deny and
+  path rules, images in tool results, `DESK` and three GUI items are merged into `main`.
+- **Phase 4b is in two parts.** The For each step is pull request thawkins/codemason#429. The
+  Team step has an approved design, but no build plan and no code.
+- **Next step:** follow pull request thawkins/codemason#429: Auto-fix is on, merging needs the owner's word. Then write the build plan of the Team step (design: `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`), with teams on the session map. The code is on the branch `claude/workflow-for-each`, pushed.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
-right. Times are +07, 2026-12-30.
+right. Times are +07; a line without a date is from 2026-12-30.
 
 - **14:16 on 2026-12-31** Auto-fix is on for pull request thawkins/codemason#429, on the owner's word. Merging it still needs their word.
 - **13:39 on 2026-12-31** The owner tried For each (run to the approval; closing and resuming not tried by hand) and had it pushed: pull request thawkins/codemason#429, open.
@@ -205,119 +203,74 @@ right. Times are +07, 2026-12-30.
 - Work in the same folder on this computer:
   `/home/thawkins/Projects/codemason/.claude/worktrees/tear-off-tabs`. The branch
   is on GitHub as a backup, but the ledger and reports are not in git: a new clone lacks them.
-- If that folder is gone, see "Make the worktree again from the backup" below.
+- If that folder is gone, see "Make the worktree again" below.
 - **If the new harness is codemason**, it has its own Auto-fix for the next pull request: `/autofix
   on`, `/autofix status`. Only one program may fix a request at a time, so Auto-fix in the Claude
   app must be off for it. `/autofix merge on` needs the owner's word.
-- Background commands and agents of the old session end with it. The full test run is done; to
-  run it again after a change of code, use the command below.
+- Background commands and agents of the old session end with it, and so does the Auto-fix of the
+  Claude app: check the open pull request by hand.
 - The superpowers skills may be missing. What they amount to: design, the owner's approval,
   build plan, approval, then for each task: failing test, code, a review by a fresh agent that
   did not write it, fixes, a line in the ledger. At the end one review of the whole branch.
 - The owner's standing wishes are in "How to work here" and "Decisions to keep". The memory of
   the old harness does not come with you.
 
+The whole test suite takes about 25 minutes; write its output to a file:
+
 ```bash
-cargo nextest run --workspace --features codemason-tools-extended/test-ssrf-bypass --no-fail-fast --build-jobs 4 > target/temp/final/suite.txt 2>&1
+cargo nextest run --workspace --no-fail-fast > target/temp/all.txt 2>&1
 ```
 
-### Make the worktree again from the backup
+### Make the worktree again
 
-**First look whether it is still there.** If the folder exists, use it: it can hold work that
-is not in the backup, and git allows a branch in only one worktree.
+Two branches on GitHub matter: `claude/workflow-for-each` has the code, and
+`claude/workflow-triggers` has only the newest copy of this page (its code is old).
+
+**First look whether the folder is still there.** If it is, use it: it can hold work that is
+not on GitHub.
 
 ```bash
 git -C /home/thawkins/Projects/codemason worktree list
 ```
 
-**A. The folder is gone, the main checkout is still there.** Run in the main checkout. It stays
-on `main`; do not switch its branch.
-
-1. Get the backup:
-
-   ```bash
-   git fetch origin
-   ```
-
-2. Compare the local branch with it. The first number counts commits that only the local
-   branch has, the second those that only GitHub has:
-
-   ```bash
-   git rev-list --left-right --count claude/workflow-triggers...origin/claude/workflow-triggers
-   ```
-
-3. Make the worktree from the local branch. `-f` is only for the old entry of the folder that
-   is gone:
-
-   ```bash
-   git worktree add -f .claude/worktrees/tear-off-tabs claude/workflow-triggers
-   ```
-
-   If step 2 said that the local branch does not exist, use this instead:
-
-   ```bash
-   git worktree add -f --track -b claude/workflow-triggers .claude/worktrees/tear-off-tabs origin/claude/workflow-triggers
-   ```
-
-4. If GitHub had more commits in step 2 and the local branch had none of its own:
-
-   ```bash
-   git -C .claude/worktrees/tear-off-tabs merge --ff-only origin/claude/workflow-triggers
-   ```
-
-   If both had commits, stop and ask the owner. Never force-push or reset.
-
-**B. A new computer.** Clone, keep the worktree folder out of `git status`, and make the
-worktree:
+If it is gone, run this in the main checkout, which stays on `main`:
 
 ```bash
-git clone https://github.com/thawkins/codemason.git
+git fetch origin
 ```
 
 ```bash
-cd codemason && echo '**/.claude/worktrees/' >> .git/info/exclude
+git worktree add -f .claude/worktrees/tear-off-tabs claude/workflow-for-each
 ```
 
-```bash
-git worktree add --track -b claude/workflow-triggers .claude/worktrees/tear-off-tabs origin/claude/workflow-triggers
-```
+On a new computer clone `https://github.com/thawkins/codemason.git` first. `TOOLCHAIN.md` and
+`QUICKSTART.md` say what to install. If the pull request is merged, start a new branch from
+`main` instead. If the local branch and GitHub both have commits that the other lacks, stop and
+ask the owner. Never force-push or reset.
 
-It needs Rust (`rust-toolchain.toml` picks the version) and `cargo-nextest`; `TOOLCHAIN.md` and
-`QUICKSTART.md` say how to install them.
-
-**Check it**, in the worktree. The first lines of the log at the top of this page must match
-the newest commits:
-
-```bash
-git status -sb && git log --oneline -5 && cargo check --workspace --all-targets -j 4
-```
-
-**What the backup does not have:** `.superpowers/sdd/2026-12-29-workflow-triggers/` (ledger,
-rulings, reports) and `target/temp/` (test output, pictures). If the old folder can still be
-read, copy the first one to the same place in the new worktree. If not, this page and the
-messages of the commits are the record; the pictures can be made again with the
-`screenshots` feature of `codemason-gui`.
+**What GitHub does not have:** `.superpowers/sdd/` (ledgers with the rulings) and `target/temp/`
+(test output, pictures, the trial). Without them, this page and the commit messages are the
+record.
 
 ## Where things are
 
 | What | Where |
 | --- | --- |
 | Worktree | `.claude/worktrees/tear-off-tabs` below the main checkout; run everything from its root |
-| Branch | `claude/workflow-triggers`, with `main` merged at `89d515af` and again at `ac8185af` |
-| Design | [workflow-triggers-design](../superpowers/specs/2026-12-29-workflow-triggers-design.md) |
-| Build plan | [workflow-triggers plan](../superpowers/plans/2026-12-29-workflow-triggers.md), 9 tasks |
-| Ledger | `.superpowers/sdd/2026-12-29-workflow-triggers/progress.md` in the worktree: every task, ruling and open point |
-| Reports, rules | same folder: `task-N-brief.md`, `task-N-report.md`, `house-rules.md` (implementers), `reviewer-rules.md` (reviewers), `final-fix-report.md` |
-| Full test run | `target/temp/final/suite.txt`; the commit it ran on is in `suite-head.txt` beside it |
-| Pictures of the GUI | `target/temp/screenshots/task-07/` and `task-08/` |
+| Branch | `claude/workflow-for-each`, with `main` merged at `ec6af3b8` |
+| Design of 4b | `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`, on that branch |
+| Build plan of For each | `docs/superpowers/plans/2026-12-31-workflow-for-each.md`, 10 tasks, all done |
+| Ledger | `.superpowers/sdd/2026-12-31-workflow-for-each/progress.md`: every task, ruling and deferred point |
+| Trial for the owner | `target/temp/try/foreach.sh`: the app with settings and a database of its own; workflow `try-items` |
+| Script for this page | `target/temp/upd_summary.sh "<line for the log>" "<next step>"`: commits it to the local branch `claude/desk-tool` and pushes that to `claude/workflow-triggers` |
 
-The `.superpowers/` and `target/` folders are ignored by git. They exist only on this
-computer, and `git clean -fdx` would destroy them.
+`.superpowers/` and `target/` are ignored by git. They exist only on this computer, and
+`git clean -fdx` would destroy them. `trial.txt` in the worktree is the owner's: leave it.
 
 ## Check the state first
 
 1. Read `AGENTS.md` and `AGENTS-LANGUAGE.md`. They bind every change.
-2. In the worktree: `git status -sb`, `git log --oneline ac8185af..HEAD`, `git worktree list`.
+2. In the worktree: `git status -sb`, `git log --oneline origin/main..HEAD`, `git worktree list`.
 3. Read the ledger to its end.
 4. Look whether the session that wrote this page is still working in the worktree. **Only one
    writer at a time.**
@@ -333,64 +286,29 @@ computer, and `git clean -fdx` would destroy them.
 | 374, 375 | Workflows in windows of their own |
 | 389 | Dry run: step through a workflow without starting anything |
 | 399, 401 | Drafts and changes proposed by an agent, accepted only by a person |
+| 420 | Triggers: jobs that run a workflow, with approvals that wait |
+| 421, 424 | Deny rules that hold; rules judge the file and not how its path is written |
+| 423 | Pictures in tool results reach the model |
+| 426 | `DESK` and `desk_look`: a model looks at windows that the person chose |
+| 427 | Row menus and agent prompts on the session map, dimmer finished rows |
 | 377, 378 | Not part of the plan: features animation, AMD PC research |
 
 Phase 1 (model and runner, 311) was merged before the live view. All numbers are of
 `thawkins/codemason`.
 
-## The triggers branch
+## The For each step (pull request 429, open)
 
-What exists, by task:
+- **What it is:** SPEC.md 19H.9 on the branch. File format version 2, database version 36, table
+  `workflow_step_parts`.
+- **Checked:** 23,617 tests and all checks of CI before the last merge of `main`, 1,022 tests of
+  the GUI after it. One fresh review found four faults, all fixed in `36a47283`.
+- **The owner tried** a run up to its approval. Closing the app in the middle and resuming was not
+  tried by hand.
+- **Left for later:** a list over about 31 KB from a command fails with the wrong reason; no
+  warning when a prompt has no `{{item}}`; a cost limit below 0.0001 becomes 0; a file name that
+  looks like a secret fails the list.
 
-1. A job can name a workflow and its inputs (`ee56ef3c`).
-2. Storage links a job's run to its workflow run and settles it (`4a95148f`;
-   `crates/codemason-storage/src/storage/job_workflows.rs`).
-3. A job's run keeps to the rules of its folder, not of the process that started it
-   (`d6a74c49` and two fixes; `crates/codemason-agent/src/session/job_rules.rs`).
-4. The engine runs workflows (`658c7eda`; `scheduled/workflow_run.rs`).
-5. An approval in a job's run is announced and followed (`7d20f486`; `scheduled/settle.rs`,
-   `Event::JobApprovalWaiting`).
-6. Commands, lists and command line (`c49ee1ff` to `c3aa7c7e`;
-   `crates/codemason-app-core/src/app/scheduled_workflow.rs`). `fe77e948` alone does not
-   compile; `c9c8b999` repairs it. History is not rewritten.
-7. A notice for waiting approvals, answered from any open project (`4e818e73`, `0e1aa82b`).
-8. `New job` form, job cards, history with `Show run` (`07ee0874`, `32232044`, `9ad422de`,
-   `d9f60b4d`; `crates/codemason-gui/src/dialogs/scheduled_workflow.rs`).
-9. Clippy warnings (`12c46186`) and documentation (`56144e81`, corrected in three rounds).
-
-**Merges of `main`:** `c4eb7275` and `094a274c`. Both sides had used database version 33, so
-the step of this branch is now `SCHEMA_VERSION` 35; `main` has 34. Tests cover the four old
-databases: 32, 33 and 34 of `main`, and 33 of this branch (`8f831a25`). `872a6171` clears
-clippy warnings from `main`.
-
-**Task reviews:** tasks 1 to 8 are clean. The review of Task 9 found sentences that promised
-more protection than the code gives; the last of them were corrected in `dc84d093`.
-
-**Final review:** no critical and no important fault. It read the code and ran nothing. One
-round of fixes followed:
-
-| Commit | What |
-| --- | --- |
-| `af27e4d3` | An engine knows its own runs after the computer slept; slow notification targets hold up nothing; an end message is left to a process that has targets; a session that is gone gets no rules |
-| `45b5b617` | `GET /scheduled` and `/scheduled/runs/{id}` show the right backend and that a job waits |
-| `7e38db6c` | Unseen characters no longer hide a closing tag in a payload |
-| `78e7bda4` | The lead of a team is read once |
-| `be41b31a` | The `New job` form scrolls to what changed, clears an old error, and has a true hint |
-| `fb50bb74` | A fault made by `af27e4d3`: two runs of a job could work in one folder. A start now takes interrupted runs of the job from their owners |
-
-The check of the first five found the fault that `fb50bb74` fixes. The check of `fb50bb74`
-was clean, with three minor points.
-
-**Tests:** after `fb50bb74`, storage 595 of 595, workflow 166 of 166, and 1416 of 1416 related
-tests in agent and app-core. The complete suite (23,317 tests) passed
-on `fb50bb74`; later commits change only documents. **Not run:** anything on Windows, a
-real model, and a loop beside a workflow job. Nobody has looked at pictures of the form since
-`be41b31a`.
-
-## What to do next, in order
-
-1. **Images in tool results:** the owner's choice of scope, then the design. See "After
-   triggers".
+## Triggers: notes kept from that work (merged)
 
 ### Known limits
 
@@ -458,26 +376,17 @@ Each can be changed; behind it is what that costs. The ledger has the reasons.
 - `test_event_variants.rs` checks a count of 86 and lacks the new event and some older ones.
   Changing the count changes an assertion.
 
-## After triggers, in the order the owner decided on 2026-12-30
+## What to do next, in the owner's order
 
-1. **Deny-rule fixes**: merged (pull request 421), see the design
-   `docs/superpowers/specs/2026-12-30-deny-rules-design.md`. Known and not part of it:
-   - **Forms of a path**, to propose as the next pull request: a pattern is compared with the
-     path as the model writes it. `./secrets/x` gets past `secrets/**`, and `docs/../src/x`
-     uses an exception for `docs/**`. `move_file` is judged by its destination only.
-   - `--agent`, loops, skills and the server run an agent of a file without its own prompt and
-     settings. Its rules do count now.
-   - A project can bind an agent of its own, with a new name, to an ACP agent that the user
-     enabled, if the user has no general `deny` rule.
-   - Offered to the owner and not answered: jobs that run an *agent* still take allow and deny
-     rules from the folder in which the app was started.
-2. **Images in tool results, then a tool to look at windows with the `DESK` switch** (first
-   part of phase 5, moved up). Nothing of it is built. Before the design of the window tool, a
-   small test program shows whether GNOME on Wayland lets the app capture another window
-   without asking each time.
-3. **Team and For each steps** (plan 4b): the largest; file format `"version": 2`, storage.
-4. **Save a swarm as a workflow** (4c): opens as an unsaved draft in the editor.
-5. **The rest of phase 5:** review of DeskDive, then the desktop step.
+1. **Pull request 429:** follow it. Merging needs the owner's word.
+2. **Team step** (second part of 4b): build plan, the owner's approval, build. It includes the list
+   of blueprints and teams of a workflow on the session map.
+3. **Save a swarm as a workflow** (4c): opens as an unsaved draft in the editor.
+4. **The rest of phase 5:** review of DeskDive, then the desktop step.
+
+Offered to the owner and not answered: jobs that run an *agent* still take allow and deny rules
+from the folder in which the app was started; searches (`Grep`, `Glob`) that start above a denied
+folder.
 
 Then phase 6: seven functions compared with Copilot Studio (plan 6.7).
 
@@ -503,7 +412,8 @@ pull request on their word.
 
 - **Method:** the superpowers skills. Brainstorming, writing-plans, then
   subagent-driven-development: a new implementer for each task, a review, fix rounds, a line
-  in the ledger. The owner chose this method for the triggers plan.
+  in the ledger. For the For each step the owner chose "One session" instead: the session
+  builds it itself, with one fresh review at the end. Ask again for each plan.
 - **Answers to the owner:** English, short, plain words. Result or action first, state in a
   small table, at most five list items, one clear next step at the end. Times in +07.
 - **Never change an existing assertion** without the owner's word, asked for each case.
