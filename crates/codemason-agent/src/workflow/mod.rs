@@ -32,6 +32,7 @@ pub use service::{
     WorkflowService, split_note,
 };
 pub use steps::{PromptMode, StepResult, parse_verdict};
+pub(crate) use team_step::discard_teams_of;
 // Frontends split typed inputs with it before `WorkflowService::start`.
 pub use codemason_workflow::{InputError, split_inputs};
 // What `WorkflowService::cancel` returns.

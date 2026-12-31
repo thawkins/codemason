@@ -525,6 +525,11 @@ impl SessionManager {
         for deleted in &ids {
             self.remove_session_state(deleted);
         }
+        // Without its session nobody resumes a run, which would remove them.
+        match self.storage.team_runs_of_sessions(&ids) {
+            Ok(runs) => runs.iter().for_each(crate::workflow::discard_teams_of),
+            Err(e) => tracing::warn!(error = %e, "the teams of deleted runs were not looked up"),
+        }
         if !ids.is_empty() {
             wake_janitor();
         }

@@ -28,6 +28,7 @@
 //! (rules and templates), `codemason-storage` (run records).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -430,6 +431,8 @@ pub(super) struct Runner {
     running: HashMap<Id, RunningStep>,
     /// The For each steps that have items left, by id.
     item_steps: HashMap<String, ItemStep>,
+    /// The folder of the team of each running Team step.
+    teams: HashMap<Id, PathBuf>,
     /// The session of every step this runner started, once it has one. Kept
     /// after the step ended, which can have left agents in the background.
     sessions: Vec<Arc<OnceLock<String>>>,
@@ -485,6 +488,7 @@ impl Runner {
             tasks: JoinSet::new(),
             running: HashMap::new(),
             item_steps: HashMap::new(),
+            teams: HashMap::new(),
             sessions: Vec::new(),
             limit_reached: None,
             time_limit_reached: false,
@@ -498,6 +502,8 @@ impl Runner {
     pub(super) async fn run(mut self) -> RunEnd {
         // Its steps share one sandbox, which must last from one to the next.
         let _working = crate::session::working::Working::begin(&self.env.run_session_id);
+        // An earlier runner that was killed can have left some.
+        team_step::remove_teams_of(&self.env.processor, &self.run.row).await;
         let running = WorkflowRunStatus::Running.as_str();
         self.run.publish(None, None, running, None);
         let halt = match self.advance().await {
@@ -771,7 +777,15 @@ impl Runner {
             session,
             stop: self.stop.subscribe(),
         };
+        let team = match &work {
+            Work::Team(team) => {
+                let name = team_step::team_name(&self.run.row.id, team.place, attempt, &step);
+                Some(team_step::team_dir(&self.env.working_dir, &name))
+            }
+            Work::Agent { .. } | Work::Command { .. } | Work::Approval { .. } => None,
+        };
         let task = self.tasks.spawn(context.execute(work));
+        self.teams.extend(team.map(|team| (task.id(), team)));
         self.running.insert(
             task.id(),
             RunningStep {
@@ -1082,9 +1096,15 @@ impl Runner {
         &mut self,
         ended: Result<(Id, StepEnd), JoinError>,
     ) -> anyhow::Result<bool> {
+        let id = ended.as_ref().map_or_else(JoinError::id, |(id, _)| *id);
+        let team = self.teams.remove(&id);
         let (id, result) = match ended {
+            // The step has removed its team itself.
             Ok((id, result)) => (id, result?),
             Err(e) => {
+                if let Some(team) = team {
+                    team_step::remove_team(&self.env.processor, &team).await;
+                }
                 tracing::error!(run = %self.run.row.id, error = %e, "a workflow step panicked");
                 let is_check = self.running.get(&e.id()).is_some_and(|r| r.is_check);
                 let reason = "the step stopped because of an internal error".to_string();
@@ -1197,6 +1217,14 @@ impl Runner {
     /// Results are dropped: a stopped agent reports a failure, or even success
     /// when it was in its last request, and neither may lead to another step.
     async fn stop_steps(&mut self, scope: Scope) {
+        self.stop_tasks(scope).await;
+        // Those of steps that were aborted: `cancel_agents` does not reach teammates.
+        for (_, team) in self.teams.drain() {
+            team_step::remove_team(&self.env.processor, &team).await;
+        }
+    }
+
+    async fn stop_tasks(&mut self, scope: Scope) {
         self.stop.send_replace(true);
         let deadline = Instant::now() + STOP_WAIT;
         loop {
@@ -1449,6 +1477,8 @@ impl StepContext {
             ended
         };
         let mut parts = TeamParts::new();
+        let team_dir = team_step::team_dir(&self.env.working_dir, &name);
+        let mut stop = self.stop.clone();
         let watch = async {
             let mut tick = tokio::time::interval(self.run.tick);
             tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -1456,13 +1486,18 @@ impl StepContext {
                 tokio::select! {
                     biased;
                     _ = &mut is_over => return anyhow::Ok(()),
+                    () = stopped(&mut stop) => break,
                     _ = tick.tick() => self.follow(&mut parts, &name, None).await?,
                 }
             }
+            let last = self.follow(&mut parts, &name, None).await;
+            // The leader is told to stop too, but it only looks up from waiting for
+            // its teammates once they are gone.
+            team_step::remove_team(&self.env.processor, &team_dir).await;
+            last
         };
         let (ended, has_session, watched) = tokio::join!(run, self.record_link(session), watch);
         let result = self.judge_team(&mut parts, &name, ended).await;
-        let team_dir = team_step::team_dir(&self.env.working_dir, &name);
         team_step::remove_team(&self.env.processor, &team_dir).await;
         watched?;
         let result = result?;

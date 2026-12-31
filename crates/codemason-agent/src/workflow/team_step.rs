@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use codemason_storage::{PartState, WorkflowPartStatus};
+use codemason_storage::{PartState, WorkflowPartStatus, WorkflowRunRow};
 use codemason_workflow::{Exit, Issue, Severity, Step, Workflow};
 use serde::{Deserialize, Serialize};
 
@@ -373,32 +373,34 @@ fn finish(state: &mut PartState, exit: Option<Exit>) {
 
 /// Stop the team in `dir` and remove it, as `team_cleanup` does for a leader.
 ///
-/// A folder that is gone is not an error. Other failures are logged: what is left
-/// is removed with the next attempt or with the run.
+/// Failures are logged. What is left is removed when the run is resumed or
+/// cancelled, or when its session is deleted.
 pub(super) async fn remove_team(processor: &Arc<SessionProcessor>, dir: &Path) {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    let manager = processor.team_managers.get(&name);
+    let manager = manager.filter(|manager| manager.manages(dir));
     let read = {
         let dir = dir.to_path_buf();
         tokio::task::spawn_blocking(move || TeamStore::load(&dir).map(|store| store.config))
     };
     let config = match read.await {
-        Ok(Ok(config)) => config,
-        Ok(Err(_)) if !dir.exists() => return,
-        Ok(Err(e)) => {
-            tracing::warn!(dir = %dir.display(), error = %e, "a team of a workflow is left");
-            return;
-        }
-        Err(e) => {
-            tracing::warn!(dir = %dir.display(), error = %e, "a team of a workflow is left");
-            return;
-        }
+        Ok(Ok(config)) => Some(config),
+        // Someone else has removed it: telling its teammates would make it again.
+        _ if !dir.exists() => None,
+        Ok(Err(e)) => return left(dir, &e),
+        Err(e) => return left(dir, &e.into()),
     };
-    let manager = processor.team_managers.get(&config.name);
-    if let Some(manager) = manager.filter(|manager| manager.manages(dir)) {
-        if let Err(e) = manager.shutdown_all().await {
-            tracing::warn!(team = %config.name, error = %e, "teammates were not told to stop");
+    if let Some(manager) = manager {
+        if config.is_some()
+            && let Err(e) = manager.shutdown_all().await
+        {
+            tracing::warn!(team = %name, error = %e, "teammates were not told to stop");
         }
         processor.team_managers.remove_if(&manager);
     }
+    let Some(config) = config else {
+        return;
+    };
     if let Some(agents) = processor.agent_manager.get() {
         // What teammates started in the background.
         for session in config
@@ -409,23 +411,73 @@ pub(super) async fn remove_team(processor: &Arc<SessionProcessor>, dir: &Path) {
             agents.cancel_tree(session).await;
         }
     }
-    let (processor, dir) = (Arc::clone(processor), dir.to_path_buf());
-    let removed = tokio::task::spawn_blocking(move || {
-        // Nothing may be added to it from here on.
-        TeamStore::update(&dir, |config| {
-            config.status = TeamStatus::Disbanded;
-            Ok(())
-        })?;
-        std::fs::remove_dir_all(&dir)?;
-        processor.event_bus.publish(Event::TeamCleanedUp {
+    let removed = {
+        let dir = dir.to_path_buf();
+        tokio::task::spawn_blocking(move || discard(&dir))
+    };
+    match removed.await {
+        Ok(Ok(())) => processor.event_bus.publish(Event::TeamCleanedUp {
             session_id: config.lead_session_id,
             team_name: config.name,
-        });
-        anyhow::Ok(())
-    });
-    match removed.await {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => tracing::warn!(error = %e, "a team of a workflow was not removed"),
-        Err(e) => tracing::warn!(error = %e, "a team of a workflow was not removed"),
+        }),
+        Ok(Err(e)) => left(dir, &e),
+        Err(e) => left(dir, &e.into()),
+    }
+}
+
+fn left(dir: &Path, error: &anyhow::Error) {
+    tracing::warn!(dir = %dir.display(), error = %error, "a team of a workflow was not removed");
+}
+
+/// Delete the files of a team, to which nothing may be added from here on.
+fn discard(dir: &Path) -> anyhow::Result<()> {
+    TeamStore::update(dir, |config| {
+        config.status = TeamStatus::Disbanded;
+        Ok(())
+    })?;
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+/// The folders of the teams that `run` has made and that are still there.
+fn teams_of(run: &WorkflowRunRow) -> Vec<PathBuf> {
+    if run.blueprints_json.is_none() {
+        return Vec::new();
+    }
+    let teams = find_project_teams_dir(Path::new(&run.working_dir));
+    let entries = teams.and_then(|teams| std::fs::read_dir(teams).ok());
+    let dirs = entries.into_iter().flatten().flatten().map(|it| it.path());
+    dirs.filter(|dir| {
+        TeamStore::load(dir)
+            .is_ok_and(|store| store.config.workflow_run.as_deref() == Some(run.id.as_str()))
+    })
+    .collect()
+}
+
+/// Stop and remove every team that `run` has left, and no other team.
+///
+/// For a run that has no runner, or one whose runner has started nothing yet.
+pub(super) async fn remove_teams_of(processor: &Arc<SessionProcessor>, run: &WorkflowRunRow) {
+    let teams = {
+        let run = run.clone();
+        tokio::task::spawn_blocking(move || teams_of(&run))
+    };
+    match teams.await {
+        Ok(teams) => {
+            for dir in teams {
+                remove_team(processor, &dir).await;
+            }
+        }
+        Err(e) => tracing::warn!(run = %run.id, error = %e, "teams were not looked for"),
+    }
+}
+
+/// Delete the files of every team that `run` has left. For a run whose session is
+/// deleted: whoever still worked in it was stopped before.
+pub(crate) fn discard_teams_of(run: &WorkflowRunRow) {
+    for dir in teams_of(run) {
+        if let Err(e) = discard(&dir) {
+            left(&dir, &e);
+        }
     }
 }

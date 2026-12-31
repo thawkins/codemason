@@ -720,6 +720,22 @@ impl Storage {
         Ok(row)
     }
 
+    /// The runs with a Team step that worked in one of `sessions`, which need not
+    /// exist any more.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn team_runs_of_sessions(&self, sessions: &[String]) -> Result<Vec<WorkflowRunRow>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT {RUN_COLUMNS} FROM workflow_runs WHERE blueprints_json IS NOT NULL \
+             AND run_session_id IN (SELECT value FROM json_each(?1))"
+        ))?;
+        let rows = stmt.query_map(params![serde_json::to_string(sessions)?], run_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// The `limit` most recently started runs, newest first.
     ///
     /// # Errors

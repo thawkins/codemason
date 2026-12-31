@@ -10,42 +10,10 @@ use serde_json::{Value, json};
 mod team_world;
 #[path = "support/workflow_world.rs"]
 mod workflow_world;
-use team_world::{SUMMARY, Script, call, member, team_world};
-use workflow_world::{HOLD, ScriptedReply, World, agent, block_on, eventually, flow, link};
-
-/// Writes the blueprint `pair` to the project folder.
-fn blueprint(w: &World, tasks: &Value, spawns: &Value) {
-    let dir = w.path(".codemason/blueprints/teams/pair");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("task-seed.json"), tasks.to_string()).unwrap();
-    std::fs::write(dir.join("spawn-prompts.json"), spawns.to_string()).unwrap();
-}
-
-/// A workflow whose step `team` runs the blueprint `pair`.
-fn workflow(limits: &Value) -> Value {
-    let team = json!({
-        "type": "team", "blueprint": "pair", "context": "Look at the parser.",
-        "model": "ollama/qwen3:latest",
-    });
-    let mut workflow = flow(json!({ "team": team }), json!([]));
-    workflow["version"] = json!(2);
-    workflow["limits"] = limits.clone();
-    workflow
-}
-
-fn wait() -> ScriptedReply {
-    call("team_wait", &json!({}))
-}
-
-/// The name of the team of the first attempt.
-fn team_of(run: &str) -> String {
-    let short: String = run.chars().filter(|c| *c != '-').take(8).collect();
-    format!("wf-{short}-1-1-team")
-}
-
-fn parts(w: &World, run: &str) -> Vec<WorkflowPartRow> {
-    w.storage.workflow_part_results(run, "team", 1).unwrap()
-}
+use team_world::{
+    SUMMARY, Script, blueprint, call, gone, member, parts, team_world, wait, workflow,
+};
+use workflow_world::{HOLD, ScriptedReply, World, agent, block_on, eventually, link};
 
 fn part(row: &WorkflowPartRow) -> TeamPart {
     serde_json::from_str(&row.item).unwrap()
@@ -71,14 +39,6 @@ async fn fails(tasks: &Value, spawns: &Value, script: Script) -> String {
     assert_eq!(end, RunEnd::Failed { reason: expected });
     gone(&w, &run);
     reason
-}
-
-/// Nothing is left of the team of `run`.
-fn gone(w: &World, run: &str) {
-    let left = std::fs::read_dir(w.path(".codemason/teams"));
-    let left: Vec<_> = left.into_iter().flatten().flatten().collect();
-    assert!(left.is_empty(), "{left:?}");
-    assert!(w.processor.team_managers.get(&team_of(run)).is_none());
 }
 
 /// Completes the task that the caller works on.

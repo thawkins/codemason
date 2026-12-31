@@ -5,16 +5,18 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use codemason_agent::Config;
 use codemason_agent::llm::ChatRequest;
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::storage::Storage;
+use codemason_storage::WorkflowPartRow;
 use serde_json::{Value, json};
 
 use super::workflow_world::{
-    ScriptedProvider, ScriptedReply, World, folder, open_with_config, with_agents,
+    ScriptedProvider, ScriptedReply, World, flow, folder, open_with_config, with_agents,
 };
 
 /// What the leader says last.
@@ -61,6 +63,11 @@ impl Script {
             .map(|(name, replies)| (format!("ROLE {name}"), Mutex::new(replies.into_iter())))
             .collect();
         let next = move |request: &ChatRequest, text: &str| {
+            let last = format!("{:?}", request.messages.last());
+            if is_leader(request) && last.contains("you stopped calling tools") {
+                // Asked for more than its short reply, which is no turn of the script.
+                return ScriptedReply::TextOnly(SUMMARY);
+            }
             if is_leader(request) {
                 let next = leader.lock().unwrap().next();
                 return next.unwrap_or(ScriptedReply::TextOnly(SUMMARY));
@@ -109,4 +116,56 @@ pub fn member(name: &str, task: Option<&str>) -> Value {
         entry["args"]["task_id"] = json!(task);
     }
     entry
+}
+
+/// Writes the blueprint `pair` to the project folder.
+pub fn blueprint(w: &World, tasks: &Value, spawns: &Value) {
+    blueprint_in(w.dir.path(), tasks, spawns);
+}
+
+/// [`blueprint`] in the project folder `folder`.
+pub fn blueprint_in(folder: &Path, tasks: &Value, spawns: &Value) {
+    let dir = folder.join(".codemason/blueprints/teams/pair");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("task-seed.json"), tasks.to_string()).unwrap();
+    std::fs::write(dir.join("spawn-prompts.json"), spawns.to_string()).unwrap();
+}
+
+/// A workflow whose step `team` runs the blueprint `pair`.
+pub fn workflow(limits: &Value) -> Value {
+    let team = json!({
+        "type": "team", "blueprint": "pair", "context": "Look at the parser.",
+        "model": "ollama/qwen3:latest",
+    });
+    let mut workflow = flow(json!({ "team": team }), json!([]));
+    workflow["version"] = json!(2);
+    workflow["limits"] = limits.clone();
+    workflow
+}
+
+pub fn wait() -> ScriptedReply {
+    call("team_wait", &json!({}))
+}
+
+/// The last reply of a leader that leads again later.
+pub fn done() -> ScriptedReply {
+    ScriptedReply::TextOnly(SUMMARY)
+}
+
+/// The name of the team of the first attempt.
+pub fn team_of(run: &str) -> String {
+    let short: String = run.chars().filter(|c| *c != '-').take(8).collect();
+    format!("wf-{short}-1-1-team")
+}
+
+pub fn parts(w: &World, run: &str) -> Vec<WorkflowPartRow> {
+    w.storage.workflow_part_results(run, "team", 1).unwrap()
+}
+
+/// Nothing is left of the team of `run`.
+pub fn gone(w: &World, run: &str) {
+    let left = std::fs::read_dir(w.path(".codemason/teams"));
+    let left: Vec<_> = left.into_iter().flatten().flatten().collect();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(w.processor.team_managers.get(&team_of(run)).is_none());
 }

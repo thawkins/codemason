@@ -30,6 +30,7 @@ use super::live::LiveRun;
 use super::progress::Progress;
 use super::runner::{Claim, RunEnd, Runner, Timing, now_ms, publish_update};
 use super::steps::{PromptMode, StepEnv};
+use super::team_step;
 use crate::agent::ModelRef;
 use crate::cost::is_free_provider;
 use crate::session::processor::SessionProcessor;
@@ -729,6 +730,7 @@ impl WorkflowService {
                 if let Some(manager) = self.processor.agent_manager.get() {
                     manager.cancel_tree(&row.run_session_id).await;
                 }
+                team_step::remove_teams_of(&self.processor, &row).await;
             }
             CancelOutcome::Requested | CancelOutcome::AlreadyEnded => {}
         }

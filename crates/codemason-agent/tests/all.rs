@@ -1082,6 +1082,8 @@ mod test_workflow_team;
 mod test_workflow_team_load;
 #[path = "test_workflow_team_setup.rs"]
 mod test_workflow_team_setup;
+#[path = "test_workflow_team_stop.rs"]
+mod test_workflow_team_stop;
 
 #[path = "test_job_rules.rs"]
 mod test_job_rules;
