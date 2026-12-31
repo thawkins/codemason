@@ -14,12 +14,14 @@ may have gone on after the last line of the log.
   **No pull request and no merge without the owner's word.**
 - **State:** Tasks 1 to 5 are done and reviewed. Task 6 (banner, `/cost`, `/stats`, export) is being
   built.
-- **Next step:** finish and review Task 6, then Tasks 7 to 9 in order.
+- **Next step:** finish and review Task 6, then **stop**. Tasks 7 to 9 wait for the owner's word.
 
 ## Log, newest first
 
 One line for each significant event. Times are +07, 2026-12-31.
 
+- **16:47** The owner said: halt work after the current task. Task 6 will still be finished, with its
+  review and fixes. Task 7 does not start without their word.
 - **16:05** Task 5 done (`498b1d55`, `0d01e436`, `fe2c493b`), review clean: the daily refresh with its
   switch. CI's clippy command passes on the whole workspace. Task 6 (what the user sees) is started.
 - **15:56** The fixes of Task 5 are committed (`0d01e436`) and are being checked. The GUI tests are safe
