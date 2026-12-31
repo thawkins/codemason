@@ -22,7 +22,9 @@ use crate::session::processor::SessionProcessor;
 use crate::team::blueprint::{self, Blueprint};
 use crate::team::leader::TEAM_LEADER_AGENT;
 use crate::team::store::{find_project_teams_dir, slugify_team_name};
-use crate::team::{MemberStatus, Task, TaskStatus, TaskStore, TeamConfig, TeamStatus, TeamStore};
+use crate::team::{
+    MemberStatus, Task, TaskStatus, TaskStore, TeamConfig, TeamManager, TeamStatus, TeamStore,
+};
 use crate::tool::TeamManagerInterface as _;
 
 /// Reads the blueprint of each Team step in `steps` of `workflow`.
@@ -384,12 +386,15 @@ pub(super) async fn remove_team(processor: &Arc<SessionProcessor>, dir: &Path) {
         let dir = dir.to_path_buf();
         tokio::task::spawn_blocking(move || TeamStore::load(&dir).map(|store| store.config))
     };
-    let config = match read.await {
-        Ok(Ok(config)) => Some(config),
+    let loaded = match read.await {
+        Ok(result) => result,
+        Err(e) => Err(e.into()),
+    };
+    let config = match loaded {
+        Ok(config) => Some(config),
         // Someone else has removed it: telling its teammates would make it again.
         _ if !dir.exists() => None,
-        Ok(Err(e)) => return left(dir, &e),
-        Err(e) => return left(dir, &e.into()),
+        Err(e) => return unreadable(processor, manager, dir, &name, &e).await,
     };
     if let Some(manager) = manager {
         if config.is_some()
@@ -424,6 +429,26 @@ pub(super) async fn remove_team(processor: &Arc<SessionProcessor>, dir: &Path) {
         Ok(Err(e)) => left(dir, &e),
         Err(e) => left(dir, &e.into()),
     }
+}
+
+/// Stop the teammates of a team whose config cannot be read, and unbind its manager.
+///
+/// The folder stays: without its config nothing can say which run it belongs to.
+/// What runs must still stop, or a cancel leaves it working.
+async fn unreadable(
+    processor: &Arc<SessionProcessor>,
+    manager: Option<Arc<TeamManager>>,
+    dir: &Path,
+    name: &str,
+    error: &anyhow::Error,
+) {
+    if let Some(manager) = manager {
+        if let Err(e) = manager.shutdown_all().await {
+            tracing::warn!(team = %name, error = %e, "teammates were not told to stop");
+        }
+        processor.team_managers.remove_if(&manager);
+    }
+    left(dir, error);
 }
 
 fn left(dir: &Path, error: &anyhow::Error) {

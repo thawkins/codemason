@@ -14,7 +14,9 @@ mod team_world;
 #[path = "support/workflow_world.rs"]
 mod workflow_world;
 use codemason_agent::team::MemberStatus;
-use team_world::{Script, blueprint, call, gone, member, parts, team_world, wait, workflow};
+use team_world::{
+    Script, blueprint, call, gone, member, parts, team_of, team_world, wait, workflow,
+};
 use workflow_world::{HOLD, ScriptedReply, World, block_on, command, eventually, link};
 
 /// The leader and a teammate of a run whose teammate is in a command that writes
@@ -307,5 +309,24 @@ fn a_teammate_told_to_stop_while_working_is_stopped_with_the_run() {
         w.service.cancel(&run).await.unwrap();
         assert_eq!(handle.wait().await, RunEnd::Cancelled);
         is_stopped(&w, &run).await;
+    });
+}
+
+/// A team whose `config.json` cannot be read still has its teammate stopped and its
+/// manager unbound when the run is cancelled.
+#[test]
+fn a_team_whose_config_cannot_be_read_still_stops_its_teammate() {
+    block_on(async {
+        let (w, handle) = working(|_| {}).await;
+        let run = handle.run_id.clone();
+        let dir = team_dir(&w).expect("the team is there");
+        std::fs::write(dir.join("config.json"), "{ not json").expect("damage the config");
+        w.service.cancel(&run).await.unwrap();
+        assert_eq!(handle.wait().await, RunEnd::Cancelled);
+        teammate_stopped(&w, &run).await;
+        assert!(
+            w.processor.team_managers.get(&team_of(&run)).is_none(),
+            "the manager of the team is still bound"
+        );
     });
 }
