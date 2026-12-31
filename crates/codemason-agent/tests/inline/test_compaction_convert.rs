@@ -416,3 +416,49 @@ fn test_an_image_file_that_cannot_be_read_is_dropped() {
         "an unreadable image is dropped, not sent as a path"
     );
 }
+
+/// A picture of a tool is not sent any more after a compaction. A picture left
+/// without its result would look like one that the user attached.
+#[test]
+fn a_compaction_names_the_picture() {
+    let result = |id: &str| ContentPart::ToolResult {
+        tool_use_id: id.to_string(),
+        content: "Image a.png: image/png, 80x60".into(),
+        is_error: false,
+    };
+    let chat = vec![
+        ChatMessage {
+            role: "assistant".to_string(),
+            content: ChatContent::Parts(vec![ContentPart::ToolUse {
+                id: "call_1".to_string(),
+                name: "read".to_string(),
+                input: serde_json::json!({ "path": "a.png" }),
+            }]),
+        },
+        ChatMessage {
+            role: "user".to_string(),
+            content: ChatContent::Parts(vec![
+                result("call_1"),
+                ContentPart::Text {
+                    text: "Picture from `read` (call_1): image/png, 80x60".to_string(),
+                },
+                ContentPart::ImageUrl {
+                    url: "data:image/png;base64,PIXELS".to_string(),
+                },
+                ContentPart::Text {
+                    text: "[read hook guidance]\ntake care".to_string(),
+                },
+            ]),
+        },
+    ];
+    let messages = chat_messages_to_messages(&chat);
+    let MessagePart::ToolCall { state, .. } = &messages[0].parts[0] else {
+        panic!("{messages:?}");
+    };
+    let output = state.output.as_ref().unwrap().as_str().unwrap();
+    assert!(output.starts_with("Image a.png: image/png, 80x60"));
+    assert!(output.contains("no longer sent"), "{output}");
+    assert_eq!(messages[1].parts.len(), 1, "the guidance: {messages:?}");
+    let back = format!("{:?}", messages_to_chat_messages(&messages));
+    assert!(back.contains("take care") && !back.contains("PIXELS"));
+}

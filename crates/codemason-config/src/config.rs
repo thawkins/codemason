@@ -282,6 +282,10 @@ pub struct Config {
     /// YOLO mode - bypass command validation and tool restrictions.
     #[serde(default)]
     pub yolo: bool,
+    /// The saved `DESK` switch, which counts only with its proof (see
+    /// [`crate::desk`]). User-global only.
+    #[serde(default, skip_serializing_if = "crate::desk::DeskConfig::is_default")]
+    pub desk: crate::desk::DeskConfig,
     /// Edit-operation logging enabled for `Edit` and `multi_edit`.
     #[serde(default)]
     pub edit_log: bool,
@@ -497,6 +501,7 @@ impl Default for Config {
             vcs: VcsConfig::default(),
             agent_perf: AgentPerfConfig::default(),
             yolo: false,
+            desk: crate::desk::DeskConfig::default(),
             edit_log: false,
             activity_log: true,
             prices: Vec::new(),
@@ -3427,6 +3432,10 @@ impl Config {
             overlay.yolo = false;
             rejected.push("yolo");
         }
+        if !overlay.desk.is_default() {
+            overlay.desk = crate::desk::DeskConfig::default();
+            rejected.push("desk");
+        }
         if !overlay.permission.is_empty() {
             let before = overlay.permission.len();
             overlay
@@ -3780,6 +3789,7 @@ impl Config {
             vcs,
             agent_perf,
             yolo,
+            desk,
             edit_log,
             activity_log,
             prices,
@@ -3886,6 +3896,10 @@ impl Config {
 
         if yolo {
             base.yolo = yolo;
+        }
+
+        if !desk.is_default() {
+            base.desk = desk;
         }
 
         if edit_log {

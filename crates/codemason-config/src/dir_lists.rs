@@ -157,6 +157,14 @@ fn recompile_denylist() -> Result<()> {
     Ok(())
 }
 
+/// Whether the built-in denylist covers `path`.
+#[must_use]
+pub fn is_builtin_denied(path: &str) -> bool {
+    static BUILTIN: OnceLock<GlobSet> = OnceLock::new();
+    let builtin = BUILTIN.get_or_init(|| compile_patterns(&get_builtin_lists().1));
+    builtin.is_match(path)
+}
+
 /// Compile a list of glob patterns into a `GlobSet`.
 fn compile_patterns(patterns: &[String]) -> GlobSet {
     let mut builder = GlobSetBuilder::new();

@@ -358,9 +358,9 @@ pub enum TranscriptBlock {
     /// The model's reasoning, as styled lines (narrated tool-call markup
     /// already removed).
     Thinking(Vec<StyledLine>),
-    /// An attached image.
+    /// An attached image, or one that a tool gave.
     Image {
-        /// The file name shown for it.
+        /// The file name, or the type and size, shown for it.
         name: String,
         /// Where the image is stored.
         path: PathBuf,
@@ -903,8 +903,20 @@ pub fn message_to_blocks_with_view<S: BuildHasher>(
                 | MessagePart::Reasoning { .. }
                 | MessagePart::Image(_) => Vec::new(),
             };
+            let output = match part {
+                MessagePart::ToolCall { state, .. } => state.output.as_ref(),
+                MessagePart::Text { .. }
+                | MessagePart::Reasoning { .. }
+                | MessagePart::Image(_) => None,
+            };
+            // Under the call that gave them, drawn like an attached picture.
+            let pictures = codemason_tools_core::tool_image::images_of(output);
             block
                 .into_iter()
+                .chain(pictures.into_iter().map(|it| TranscriptBlock::Image {
+                    name: codemason_tools_core::tool_image::note(&it),
+                    path: it.path,
+                }))
                 .chain(diffs.into_iter().map(TranscriptBlock::Diff))
         })
         .flat_map(|block| match block {

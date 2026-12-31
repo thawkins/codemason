@@ -256,7 +256,14 @@ impl Pane<'_> {
     fn header(&mut self, ui: &mut egui::Ui) {
         let (palette, run) = (self.palette, self.view.run());
         let most = self.view.workflow().limits.agent_starts;
-        let starts = format!("{AGENT_STARTS}: {} of {most}", run.agent_starts());
+        // Nobody knows yet how long a list is.
+        let chosen = run.choices().iter().map(|choice| choice.step.as_str());
+        let has_list = chosen.chain(run.open_steps()).any(|id| {
+            let step = self.view.workflow().steps.get(id);
+            matches!(step, Some(Step::Foreach { run: None, .. }))
+        });
+        let up_to = if has_list { "up to " } else { "" };
+        let starts = format!("{AGENT_STARTS}: {up_to}{} of {most}", run.agent_starts());
         let mut facts = vec![(Icon::Agent, starts)];
         // Only warnings are left: a workflow with errors has no dry run.
         let warnings = count(self.document.issues().iter());
@@ -415,6 +422,7 @@ impl Pane<'_> {
                 .collect(),
             at,
             first_is_apart: false,
+            only_in_view: false,
             height,
         };
         let (response, to) = list.show(ui, self.palette);
@@ -577,7 +585,10 @@ impl Pane<'_> {
 
         let (label, is_told_more) = match step {
             Step::Agent { .. } => (PROMPT, false),
-            Step::Command { .. } | Step::Check { run: Some(_), .. } => (COMMAND, false),
+            Step::Command { .. }
+            | Step::Check { run: Some(_), .. }
+            | Step::Foreach { run: Some(_), .. } => (COMMAND, false),
+            Step::Foreach { run: None, .. } => (PROMPT, false),
             Step::Check { run: None, .. } => (PROMPT, true),
             Step::Approval { .. } => (MESSAGE, false),
         };

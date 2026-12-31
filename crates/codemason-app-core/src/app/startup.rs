@@ -174,6 +174,7 @@ impl super::App {
             &self.storage,
             crate::clipboard::CLIPBOARD_TEMP_MAX_AGE,
         );
+        crate::clipboard::sweep_tool_images_in_background(&self.storage);
         if let Some(ref mut app_stages) = self.startup_timings {
             timings.merge_stages(app_stages);
         }

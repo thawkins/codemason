@@ -139,6 +139,8 @@ mod test_router_modifier_strip;
 
 #[path = "test_router_client.rs"]
 mod test_router_client;
+#[path = "test_router_tool_images.rs"]
+mod test_router_tool_images;
 
 #[path = "test_router_config.rs"]
 mod test_router_config;

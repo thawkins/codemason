@@ -880,6 +880,7 @@ impl Shell {
         // before the prompt reads this frame's input.
         dialogs::context_menu::apply_pending(ui.ctx());
         self.take_tab_menu_keys(ui.ctx());
+        self.close_menu_elsewhere(ui.ctx());
         if self.windows.has_pane(PaneId::Sessions) {
             self.leave_session_list(ui.ctx());
         }

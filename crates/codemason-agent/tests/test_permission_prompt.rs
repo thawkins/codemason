@@ -362,6 +362,7 @@ async fn test_prompt_for_a_call_carries_the_call_and_its_input() {
         id: "call-7".to_string(),
         name: "Bash".to_string(),
         input: serde_json::json!({"command": "cargo build --release"}),
+        note: None,
     };
     let asking = {
         let (checker, event_bus) = (checker.clone(), event_bus.clone());

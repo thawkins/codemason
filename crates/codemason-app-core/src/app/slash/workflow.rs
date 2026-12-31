@@ -162,9 +162,10 @@ impl App {
             .await?;
         // Starting is the consent, so what was agreed to comes first.
         let mut text = format!(
-            "Workflow {} uses:\n\n{}{}",
+            "Workflow {} uses:\n\n{}{}{}",
             render::code(&loaded.workflow.name),
             render::steps(&loaded.workflow),
+            render::cost_limit(&loaded.workflow, &service.unpriced_models(&loaded.workflow)),
             render::warnings(&loaded)
         );
         let run = render::short_run_id(&handle.run_id);
@@ -418,6 +419,7 @@ impl App {
                     workflow: run.name,
                     step_id: None,
                     step_session_id: None,
+                    item: None,
                     status: DisplayStatus::Interrupted.as_str().to_string(),
                     message: Some("The runner of this run stopped unexpectedly.".to_string()),
                 });
@@ -464,6 +466,7 @@ impl App {
                 workflow: run.name,
                 step_id: None,
                 step_session_id: None,
+                item: None,
                 status: status.as_str().to_string(),
                 message,
             });
@@ -516,6 +519,36 @@ impl App {
             .or_else(linked)
             .filter(|viewer| self.is_open_session(viewer))
             .unwrap_or(starter)
+    }
+
+    /// Handle an [`Event::WorkflowRunUpdated`] about the item `number` of a For each
+    /// step. It says nothing in the session: a list can have hundreds of items.
+    ///
+    /// # Arguments
+    ///
+    /// The fields of the event.
+    pub(in crate::app) fn on_workflow_item_updated(
+        &mut self,
+        run_id: &str,
+        run_session: &str,
+        workflow: &str,
+        step: &str,
+        number: u32,
+        item_session: Option<&str>,
+        status: &str,
+    ) {
+        self.read_workflow_runs_again();
+        let Some(session) = item_session else {
+            return;
+        };
+        if status == RUNNING {
+            let run = render::short_run_id(run_id);
+            let label = format!("{workflow} / {step}, item {number} (run {run})");
+            self.workflow_steps
+                .insert(session.to_string(), (run_session.to_string(), label));
+        } else {
+            self.workflow_steps.remove(session);
+        }
     }
 
     /// Handle [`Event::WorkflowRunUpdated`]: keep track of the sessions of the

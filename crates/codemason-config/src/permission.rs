@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -220,6 +220,69 @@ pub struct OwnLists {
     pub dirs: crate::dir_lists::CompiledDirLists,
 }
 
+/// One way to write a resource that a pattern is compared with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spelling {
+    /// The resource as written.
+    text: String,
+    /// See [`Self::only_from_start`].
+    decoy: Option<String>,
+}
+
+impl Spelling {
+    /// A spelling that every pattern is compared with.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            decoy: None,
+        }
+    }
+
+    /// A spelling for patterns that name its start, such as `/home/me/**` for an
+    /// absolute path. A pattern that also matches the `decoy`, the same path with
+    /// another start, does not count: `**/docs/**` says nothing about a project that
+    /// happens to be in `/home/me/docs`.
+    #[must_use]
+    pub fn only_from_start(text: impl Into<String>, decoy: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            decoy: Some(decoy.into()),
+        }
+    }
+
+    /// The resource as written.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// This spelling with a `/` at the end, as a folder can be written.
+    #[must_use]
+    pub fn as_folder(&self) -> Self {
+        Self {
+            text: format!("{}/", self.text),
+            decoy: self.decoy.as_ref().map(|decoy| format!("{decoy}/")),
+        }
+    }
+
+    fn matches(&self, matcher: &globset::GlobMatcher) -> bool {
+        let decoy = self.decoy.as_ref();
+        matcher.is_match(&self.text) && !decoy.is_some_and(|decoy| matcher.is_match(decoy))
+    }
+
+    /// Whether a pattern of `set` matches.
+    #[must_use]
+    pub fn is_in(&self, set: &globset::GlobSet) -> bool {
+        let Some(decoy) = &self.decoy else {
+            return set.is_match(&self.text);
+        };
+        let of_decoy = set.matches(decoy);
+        let found = set.matches(&self.text);
+        found.iter().any(|pattern| !of_decoy.contains(pattern))
+    }
+}
+
 /// Evaluates permission rules against a requested permission and resource path.
 ///
 /// Rules are evaluated last-match-wins. Permanent grants recorded via
@@ -234,6 +297,9 @@ pub struct PermissionChecker {
     /// Wildcard rules (`Permission::Custom("*")`) that apply to all permissions,
     /// paired with their position in the original ruleset.
     wildcard_rules: Vec<(usize, globset::GlobMatcher, PermissionAction)>,
+    /// The permissions of `ask` rules without a usable pattern. They match nothing,
+    /// but whoever wrote one wants to be asked ([`Self::has_rule`]).
+    lost_asks: HashSet<Permission>,
     /// Permanent "always allow" grants recorded at runtime.
     always_grants: HashMap<Permission, Vec<globset::GlobMatcher>>,
     /// See [`Self::own_lists`].
@@ -273,10 +339,14 @@ impl PermissionChecker {
             Vec<(usize, globset::GlobMatcher, PermissionAction)>,
         > = HashMap::new();
         let mut wildcard_rules: Vec<(usize, globset::GlobMatcher, PermissionAction)> = Vec::new();
+        let mut lost_asks = HashSet::new();
 
         // Pre-compile and index rules by permission type
         for (index, rule) in ruleset.into_iter().enumerate() {
             let Some(pattern) = &rule.pattern else {
+                if rule.action == PermissionAction::Ask {
+                    lost_asks.insert(rule.permission.clone());
+                }
                 // A patternless deny is fail-closed (a missing pattern matches
                 // all), mirroring the malformed-deny handling below.
                 if rule.action == PermissionAction::Deny
@@ -308,6 +378,9 @@ impl PermissionChecker {
                         error = %e,
                         "permission rule has an invalid glob pattern"
                     );
+                    if rule.action == PermissionAction::Ask {
+                        lost_asks.insert(rule.permission.clone());
+                    }
                     // A literal `**` glob always compiles; the `if let` keeps the
                     // path unwrap-free without changing behaviour.
                     if rule.action == PermissionAction::Deny
@@ -341,6 +414,7 @@ impl PermissionChecker {
         Self {
             rules_by_permission,
             wildcard_rules,
+            lost_asks,
             always_grants: HashMap::new(),
             own_lists: None,
             project: None,
@@ -407,6 +481,17 @@ impl PermissionChecker {
     /// ```
     #[must_use]
     pub fn check(&self, permission: &str, path: &str) -> PermissionAction {
+        self.check_spellings(permission, &[Spelling::new(path)])
+    }
+
+    /// As [`check`](Self::check), for one resource that can be written in several
+    /// ways, such as a relative and an absolute path: a rule matches if its pattern
+    /// matches one of the `spellings`.
+    #[must_use]
+    pub fn check_spellings(&self, permission: &str, spellings: &[Spelling]) -> PermissionAction {
+        let matches = |matcher: &globset::GlobMatcher| {
+            spellings.iter().any(|spelling| spelling.matches(matcher))
+        };
         let normalized = Permission::from(permission);
         let exact = Permission::Custom(permission.to_string());
         let targets: [Permission; 2] = if normalized == exact {
@@ -419,18 +504,18 @@ impl PermissionChecker {
         for target in &targets {
             if let Some(matchers) = self.always_grants.get(target) {
                 for matcher in matchers {
-                    if matcher.is_match(path) {
+                    if matches(matcher) {
                         return PermissionAction::Allow;
                     }
                 }
             }
         }
 
-        let users = self.last_match(&targets, path);
+        let users = self.last_match(&targets, &matches);
         let project = self
             .project
             .as_ref()
-            .and_then(|rules| rules.last_match(&targets, path));
+            .and_then(|rules| rules.last_match(&targets, &matches));
         match (users, project) {
             (Some(PermissionAction::Deny), _) | (_, Some(PermissionAction::Deny)) => {
                 PermissionAction::Deny
@@ -445,9 +530,38 @@ impl PermissionChecker {
         }
     }
 
-    /// The action of the last rule that matches one of `targets` and `path`,
+    /// Whether a rule says something about this resource. [`Self::check_spellings`]
+    /// answers [`PermissionAction::Ask`] both for an `ask` rule and for no rule; this
+    /// is for a permission that is granted without one. An `ask` rule whose pattern is
+    /// missing or invalid counts.
+    #[must_use]
+    pub fn has_rule(&self, permission: &str, spellings: &[Spelling]) -> bool {
+        let matches = |matcher: &globset::GlobMatcher| {
+            spellings.iter().any(|spelling| spelling.matches(matcher))
+        };
+        let targets = [
+            Permission::Custom(permission.to_string()),
+            Permission::from(permission),
+        ];
+        let any = Permission::Custom("*".to_string());
+        targets
+            .iter()
+            .chain([&any])
+            .any(|it| self.lost_asks.contains(it))
+            || self.last_match(&targets, &matches).is_some()
+            || self
+                .project
+                .as_ref()
+                .is_some_and(|rules| rules.has_rule(permission, spellings))
+    }
+
+    /// The action of the last rule for one of `targets` whose pattern `matches`,
     /// "always" grants and the rules of a project left out.
-    fn last_match(&self, targets: &[Permission; 2], path: &str) -> Option<PermissionAction> {
+    fn last_match(
+        &self,
+        targets: &[Permission; 2],
+        matches: &impl Fn(&globset::GlobMatcher) -> bool,
+    ) -> Option<PermissionAction> {
         // Evaluate ruleset in the original ruleset order (last matching rule
         // wins), whether the match came from a permission bucket or a wildcard.
         let mut matched: Option<(usize, PermissionAction)> = None;
@@ -460,7 +574,7 @@ impl PermissionChecker {
                         Some((best, _)) => index > best,
                         None => true,
                     };
-                    if later && matcher.is_match(path) {
+                    if later && matches(matcher) {
                         matched = Some((*index, action.clone()));
                     }
                 }
@@ -473,7 +587,7 @@ impl PermissionChecker {
                 Some((best, _)) => index > best,
                 None => true,
             };
-            if later && matcher.is_match(path) {
+            if later && matches(matcher) {
                 matched = Some((*index, action.clone()));
             }
         }

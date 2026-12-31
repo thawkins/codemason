@@ -4,6 +4,14 @@
 
 ### Added
 
+- **Workflows: For each steps.** One step runs an agent or a command for every item of a list,
+  which comes from an input or an earlier step. A failed item does not stop the others, and after
+  an interruption only the items that had not finished run again. The run lists the items with
+  their output. Such a file has `"version": 2`, which an older codemason refuses. See the sixth
+  example in `docs/howtos/WORKFLOWS.md`.
+- **Workflows: a cost limit.** `cost_usd` in the limits stops a run that gets too expensive, and a
+  run shows what it has cost. It uses the same prices as the cost of a turn, and names the models
+  whose cost is not known.
 - Scheduled jobs can run a workflow, on a schedule, by hand or for a webhook. Make one in the
   **Scheduled** dialog (`A workflow` at `Runs`), with `/scheduled add --workflow`, or with
   `workflow` in a job of the config, where `{{payload}}` can fill an input. Its agents change
@@ -15,9 +23,24 @@
   job in the config are told as well. The approval waits until you answer it, also after a
   restart.
 - `cdmn scheduled run` exits with 3 when the workflow of the job waits for an approval.
+- **Models see the pictures of tools.** An MCP tool that returns an image, such as a
+  screenshot, now shows it to the model and to you, under the call. So does `read` on a PNG,
+  JPEG, GIF or WebP file. Before, the model got cut text from an MCP tool and an error from
+  `read`. A model without vision is told that there was a picture. The picture goes to the
+  provider of your model, like an attached one.
+- A local Ollama is asked which of its models see pictures. Before, all counted as blind. Claude
+  and Bedrock models that are found at the provider also show their vision rightly now.
+- **Session map:** right-click a session or an agent for the menu of its row in the Sessions
+  panel, and rest the pointer on an active agent to see its prompt.
+- **Models can look at windows that you choose** (Linux). Turn `DESK` on with `/desk on` or in the
+  status bar's `Details`, and add a window. The new tool `desk_look` then gives the model a picture
+  of it; it cannot click or type. Only you can turn it on, and after a restart no window is shared
+  until you choose again. The pictures go to the provider of your model. The packages contain a
+  second program for it, `cdmn-desk`; building that needs the PipeWire headers and clang.
 - A how-to for loops, `docs/howtos/loops.md`: how to use and configure `/loop`, with three
   examples to run and a picture of each step.
-
+- The **About** dialog shows the author, with a link to write them an email, and the license: its
+  name with a link to the text, the copyright line and what it allows in short.
 - **Every turn shows what it cost**, from current prices. `~$0.0462` is an estimate from list
   prices, `$0.0462` a charge that the provider reported (OpenRouter, xAI), `at least` a cost of
   which a part is not known. A cost that is not known says so; it is no longer shown as $0.
@@ -41,10 +64,12 @@
   estimates. Turns from before this version without a cost read `cost unknown`.
 - The banner that ends a turn is at the top of the window, below the ribbon.
 - The `cost` of a model in a project's config no longer counts for what a turn cost.
+- In the Sessions panel, the rows of agents and shell tasks that are done are dimmer. In some
+  themes they looked almost like those at work.
 - **Restart every running codemason after this update**, `cdmn serve` too. An older one that is
   still open closes a job's waiting run as `error` (the approval itself stays). It ends a
   workflow job of the app as `error`, and runs one of the config as the default agent with an
-  empty prompt. The first start updates the database to version 36.
+  empty prompt. The first start updates the database to version 37.
 - A project cannot be deleted while the workflow of one of its jobs waits for an approval.
 - **Lazy tools:** `agent_complete`, `list_agents` and `wait_agents` are always sent. A sub-agent no
   longer has to load the tool that ends its run, nor its parent the tools that follow it.
@@ -59,6 +84,17 @@
 
 - `cdmn session export-archive --include-cost` did nothing. It now adds `cost.json`, with what the
   turns of the session cost.
+- **Compaction on Ollama and Ollama Cloud:** a reasoning model such as
+  `deepseek-v4.1-flash` no longer fails compression with "compaction summarisation produced an
+  empty summary". The summariser sends no thinking setting, and the request then left `think` out,
+  so the model thought by default and spent the small summary budget there, answering with no
+  text. Both providers now send `think: false` when no thinking is asked for, the same as the
+  built-in default. A summary call that still ends without answer text logs the reasoning size
+  and the finish reason.
+- **Thinking in every turn:** a sub-agent, a background agent, a team member and a turn of
+  `cdmn serve` now carry the thinking level you picked, and the model's own config when you picked
+  none. Before, those turns had no level at all and went by whatever the provider defaulted to, so
+  `/thinking off` was ignored there and the app's built-in default (off) was too.
 - **Security:** the config of a project can no longer loosen your rules. Before, an `ask` rule
   there could replace a `deny` of yours, an `agent.<name>` entry dropped your deny rules for that
   agent, and `default_agent` could switch to an agent without them. The stricter answer counts
@@ -66,8 +102,15 @@
   is kept. A project can no longer bind your agents to an ACP program either.
 - **Security:** a team blueprint could run a tool that the leader of the team may not use, if a
   general `allow` rule covered it.
+- **Security:** a permission rule for a path, such as `deny secrets/**`, is now about the file and
+  not about how the agent writes its path. `./secrets/key`, `docs/../secrets/key`, the absolute path
+  and a symlink got past it. So did `move_file` and `copy_file` out of the folder, `Edit` with both
+  `path` and `file_path`, and `diff_files`. The `dirs` lists and "Always" answers follow the same
+  rule. `move_file` and `copy_file` can ask twice now, once for each file.
 - **Security:** the read-only built-in agents could change files and run commands, without a
   question under YOLO or `--yes`, or as a sub-agent.
+- Text and pictures that stand beside tool results in a request, such as the guidance of a
+  hook, are no longer dropped for OpenAI-compatible providers and Ollama.
 - **Bash:** a command with `cd` or `pushd` to a one-part absolute path, such as `cd /tmp`, no
   longer hangs its agent for ever. The check for leaving the working directory looped before the
   command started, so neither the timeout nor a cancel could end it. Such a command is now

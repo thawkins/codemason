@@ -21,10 +21,12 @@ use codemason_agent::team::{MemberStatus, TeamMember, TeamStore};
 use codemason_app_core::agent_rows::{AgentVerb, Toggle};
 use codemason_app_core::app::{BgTaskView, RowAction};
 use codemason_app_core::log_channel::tui_log_channel;
+use codemason_app_core::theme_tokens::contrast_ratio;
 use codemason_config::permission::PermissionRequest;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::material::icon_button::PaintedIcon;
+use codemason_gui::palette::{palette_for, rgb, to_rgb};
 use codemason_gui::panels::sessions::{AWAITING_LABEL, toggle_icon};
 use codemason_storage::SessionKind;
 use craft_keymap::Platform;
@@ -752,5 +754,39 @@ fn test_sessions_row_actions_gui_finished_agent_name_is_readable() {
     assert!(!faint.is_empty(), "the finished row was not painted");
     for (name, colour) in faint {
         assert_eq!(colour.a(), 255, "{name} is painted see-through: {colour:?}");
+    }
+}
+
+/// The colour of the row text that starts with `start`.
+fn text_colour(rig: &Rig, start: &str) -> egui::Color32 {
+    let shapes = rig.harness.output().shapes.iter();
+    let mut colours = shapes.filter_map(|clipped| match &clipped.shape {
+        egui::Shape::Text(text) if text.galley.job.text.starts_with(start) => {
+            let own = text.galley.job.sections.first()?.format.color;
+            Some(if own == egui::Color32::PLACEHOLDER {
+                text.fallback_color
+            } else {
+                own
+            })
+        }
+        _ => None,
+    });
+    colours.next().unwrap_or_else(|| panic!("no text {start}"))
+}
+
+#[test]
+fn test_sessions_row_actions_gui_finished_subagent_is_dimmer() {
+    let mut rig = rig_with("dimmer", add_finished);
+    // No row is under the pointer.
+    rig.harness.hover_at(egui::pos2(1300.0, 500.0));
+    rig.harness.run();
+    let palette = palette_for(rig.harness.state().app(), &rig.harness.ctx);
+    let list = rgb(palette.m3.surface_container_low);
+    let contrast = |colour| contrast_ratio(to_rgb(colour), to_rgb(list));
+    // Of a running one the task is muted.
+    let running = contrast(text_colour(&rig, " scan the docs"));
+    for text in ["finder (done)", " find it"] {
+        let finished = contrast(text_colour(&rig, text));
+        assert!(finished < running * 0.85, "{text}: {finished} {running}");
     }
 }

@@ -169,6 +169,7 @@ async fn launched_from<T: Send + 'static>(
         startup: startup(&stored),
         log_rx,
         db_path: PathBuf::new(),
+        desk: Default::default(),
         config_paths: Vec::new(),
         scheduled,
         price_source,

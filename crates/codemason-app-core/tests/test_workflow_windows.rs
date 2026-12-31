@@ -73,6 +73,7 @@ impl Fixture {
             workflow: run.name.clone(),
             step_id: step.map(str::to_string),
             step_session_id: None,
+            item: None,
             status: status.to_string(),
             message: None,
         };

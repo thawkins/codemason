@@ -20,7 +20,7 @@ use crate::model::{Exit, Input, Limits, Link, Role, Step, Workflow};
 ///
 /// Each is the [`Edit`] of the same name. A workflow cannot be renamed by a
 /// list, and positions cannot be set.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
     /// Add a step.
@@ -168,7 +168,7 @@ impl Change {
 }
 
 /// One thing that differs after a change; `None` is "not there".
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     /// A step was added, removed or changed.
     Step {
@@ -221,7 +221,7 @@ pub enum Effect {
 }
 
 /// A change and what it did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     /// The change.
     pub change: Change,
@@ -265,7 +265,7 @@ pub enum Misfit {
 }
 
 /// A list of changes with the effects that each one had.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Proposal {
     items: Vec<Item>,
 }

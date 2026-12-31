@@ -8,9 +8,10 @@ documented in SPEC.md section 19H.7. Phase 3: the editor was merged (pull reques
 and the dry run was merged (thawkins/codemason#389), and so was drafting by an agent
 (2026-12-29). All three are documented in SPEC.md section 19H.8. The dry run was
 tried in a real window on 2026-12-28; a noted look at the rest of phases 2 and 3 there
-is still to be done. Phase 4a (triggers) is built on branch `claude/workflow-triggers`, not
-merged, and documented in SPEC.md sections 16A and 19F.7. The rest of phase 4 and phase 5
-are planned in section 6.
+is still to be done. Phase 4a (triggers) was merged on 2026-12-30 and is documented in SPEC.md
+sections 16A and 19F.7. Of phase 4b, the For each step is built on branch
+`claude/workflow-for-each`, not merged, and documented in SPEC.md section 19H.9. The rest is
+planned in section 6.
 Reviewed: [DeskDive](https://github.com/lymvista/DeskDive) v0.4.1 on 2026-12-21
 (README, architecture and CLI docs, `SKILL.md`, and parts of `src/control`,
 `src/daemon`, `src/models` and `src/mcp.rs`). It was read, not installed or run.
@@ -92,7 +93,8 @@ also weaker than CodeMason's permission rules, which should stay in charge.
 3. **MCP images reach the model as text.** `McpToolWrapper` serialises the whole
    result to a JSON string (`tool/mcp_tool.rs:147`). DeskDive's `desktop_observe`
    returns a base64 JPEG, so the model would get encoded text, not a picture.
-   This must be fixed before desktop steps are useful. *Still true on 2026-12-22.*
+   This must be fixed before desktop steps are useful. *Fixed on 2026-12-30:* the model and the
+   transcript get the picture (SPEC.md section 3.11.1).
 
 ## 4. Options
 
@@ -270,8 +272,8 @@ and treat its published performance figures as unverified.
 | 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built and merged 2026-12-22 |
 | 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Built and merged 2026-12-23; look in a real window still to be done |
 | 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Merged: editor, dry run, and drafting by an agent (2026-12-29) |
-| 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Triggers (4a) built 2026-12-30, not merged; the rest not started |
-| 5. Desktop | Images in tool results, a tool to look at windows with the `DESK` switch, DeskDive step | A workflow checks a real application window and stops cleanly | Not started |
+| 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Triggers (4a) merged 2026-12-30; For each (4b) built, not merged; Team (4b) and 4c not started |
+| 5. Desktop | Images in tool results, a tool to look at windows with the `DESK` switch, DeskDive step | A workflow checks a real application window and stops cleanly | Images in tool results merged 2026-12-30; `DESK` and `desk_look` built 2026-12-30, not merged; the rest not started |
 | 6. Richer steps | The major functions of Copilot Studio flows that CodeMason lacks (6.7) | Each function is usable in the editor, in a run and in a job, by mouse and by keyboard | Not started |
 
 Phase 1 comes before the canvas because the canvas is only as useful as what it
@@ -447,7 +449,9 @@ schedule and a webhook record a skipped run, and the sender of the webhook gets 
 5. Decide what happens when a trigger fires while its last run is unfinished. The
    safe default is to skip it and record that.
 
-**4b. Team and For each steps**
+**4b. Team and For each steps** (design, approved 2026-12-31:
+`docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`, which replaces points 4
+and 5 where they differ; For each is built, not merged, and Team follows)
 
 1. **Format:** both are new step types. A file that uses one declares `"version": 2`,
    so an older CodeMason refuses it with a clear message. Version 1 files stay valid.
@@ -493,6 +497,9 @@ Point 1 comes before 4b, the other points after 4c (see the order in section 6).
    (`tool/mcp_tool.rs:147`). Image content must reach models that accept images as an
    image, and be described in text to those that do not, with a size limit.
    No tool result can carry an image today, so this is new for every tool, not only MCP.
+   *Both are built, 2026-12-30:* the design in
+   [2026-12-30-desk-tool-design.md](../superpowers/specs/2026-12-30-desk-tool-design.md) is what
+   holds where it differs from the text here.
    **A tool to look at a window** (asked for by the owner on 2026-12-29) comes right after
    it: any model in a chat can use it, not only a workflow step. It only looks; it does not
    click or type. It is off until a person turns it on, and a person decides which window

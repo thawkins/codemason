@@ -2243,12 +2243,12 @@ async fn launch_gui(
     timings: StartupTimings,
     launcher: codemason_gui::GuiLauncher,
 ) -> Result<()> {
-    let (config_paths, scheduled) = {
+    let (config_paths, scheduled, desk) = {
         let config = config.read().await;
         // The app reads the config files again when they change, but never the
         // one that `--config` names.
         let scheduled = is_explicit_config.then(|| service_config(&config));
-        (config.config_paths.clone(), scheduled)
+        (config.config_paths.clone(), scheduled, config.desk.clone())
     };
     // `run_gui`'s future is large; box it so it is heap-allocated
     // rather than inlined into this caller's future
@@ -2263,6 +2263,7 @@ async fn launch_gui(
         startup,
         log_rx: gui_log_rx.unwrap_or_else(|| tui_log_channel(1).1),
         db_path,
+        desk,
         config_paths,
         scheduled,
         price_source: Some(RefreshSource::default()),

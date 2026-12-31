@@ -312,3 +312,50 @@ fn test_message_blocks_workflow_card_says_what_became_of_it() {
     };
     assert_eq!(card.name, "re\u{1b}[31mlease");
 }
+
+/// A finished call of `read` whose output names `image` as its picture.
+fn call_with_picture(image: &codemason_tools_core::tool_image::ToolImage) -> Message {
+    let mut part = tool(ToolCallStatus::Completed);
+    if let MessagePart::ToolCall { state, .. } = &mut part {
+        state.output = Some(json!({ "content": "a picture", "images": [image] }));
+    }
+    let text = MessagePart::Text {
+        text: "I see it.".to_string(),
+    };
+    Message::new("s", Role::Assistant, vec![part, text])
+}
+
+/// A picture in the store.
+fn stored_picture() -> codemason_tools_core::tool_image::ToolImage {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(4, 3)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    codemason_tools_core::tool_image::store_image(&bytes.into_inner()).unwrap()
+}
+
+#[test]
+fn a_tool_call_shows_its_picture() {
+    let _lock = crate::global_env_lock();
+    let image = stored_picture();
+    let got = blocks(&call_with_picture(&image));
+    let [
+        TranscriptBlock::Tool { .. },
+        TranscriptBlock::Image { path, .. },
+        TranscriptBlock::Markdown(_),
+    ] = got.as_slice()
+    else {
+        panic!("{got:?}");
+    };
+    assert_eq!(*path, image.path);
+}
+
+#[test]
+fn a_picture_outside_the_store_is_not_shown() {
+    let _lock = crate::global_env_lock();
+    let mut image = stored_picture();
+    let outside = crate::test_temp_dir().unwrap().keep().join("private.png");
+    std::fs::copy(&image.path, &outside).unwrap();
+    image.path = outside;
+    assert_eq!(blocks(&call_with_picture(&image)).len(), 2);
+}

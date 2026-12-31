@@ -6,18 +6,24 @@ use codemason_storage::storage::{
 };
 use codemason_types::cost::{CostDetail, CostPart, CostPurpose, CostState};
 
-/// Takes away what version 36 added.
-const REWIND_TO_35: &str = "DROP TABLE run_cost_parts;
+/// Takes away what version 37 added.
+const REWIND_TO_36: &str = "DROP TABLE run_cost_parts;
     ALTER TABLE run_cost_summaries DROP COLUMN state;
     ALTER TABLE run_cost_summaries DROP COLUMN requests;
     ALTER TABLE run_cost_summaries DROP COLUMN cache_read_tokens;
     ALTER TABLE run_cost_summaries DROP COLUMN cache_write_tokens;
-    UPDATE settings SET value = '35' WHERE key = 'schema_version';";
+    UPDATE settings SET value = '36' WHERE key = 'schema_version';";
 
-/// The insert of version 35.
+/// The insert of version 36, for a turn that used no model without a price.
 const OLD_INSERT: &str = "INSERT INTO run_cost_summaries (id, session_id, model_id, input_tokens,
-    output_tokens, total_cost_usd, duration_ms, created_at)
-    VALUES (?1, 's', 'm1', 100, 10, ?2, 1000, ?3)";
+    output_tokens, total_cost_usd, duration_ms, created_at, unpriced_model)
+    VALUES (?1, 's', 'm1', 100, 10, ?2, 1000, ?3, NULL)";
+
+/// The insert of version 36, for a turn that also used the model `new`, which has
+/// no price.
+const OLD_INSERT_NAMING: &str = "INSERT INTO run_cost_summaries (id, session_id, model_id,
+    input_tokens, output_tokens, total_cost_usd, duration_ms, created_at, unpriced_model)
+    VALUES (?1, 's', 'm1', 100, 10, ?2, 1000, ?3, 'new')";
 
 const T1: &str = "2026-12-01T10:00:00+00:00";
 const T2: &str = "2026-12-02T10:00:00+00:00";
@@ -85,7 +91,7 @@ fn migration_keeps_old_rows() {
     storage.create_session("s", "/tmp/p").unwrap();
     drop(storage);
     let old = rusqlite::Connection::open(&path).unwrap();
-    old.execute_batch(REWIND_TO_35).unwrap();
+    old.execute_batch(REWIND_TO_36).unwrap();
     old.execute(OLD_INSERT, rusqlite::params!["priced", 0.5, T1])
         .unwrap();
     old.execute(OLD_INSERT, rusqlite::params!["zero", 0.0, T2])
@@ -168,7 +174,7 @@ fn migration_runs_again_after_an_older_build() {
         .unwrap();
     drop(storage);
     let old = rusqlite::Connection::open(&path).unwrap();
-    old.execute_batch("UPDATE settings SET value = '35' WHERE key = 'schema_version';")
+    old.execute_batch("UPDATE settings SET value = '36' WHERE key = 'schema_version';")
         .unwrap();
     old.execute(OLD_INSERT, rusqlite::params!["priced", 0.5, T2])
         .unwrap();
@@ -195,6 +201,75 @@ fn migration_runs_again_after_an_older_build() {
     let state = |id: &str| rows.iter().find(|r| r.id == id).unwrap().detail.state;
     assert_eq!(state("priced"), CostState::Estimated);
     assert_eq!(state("zero"), CostState::Unknown);
+}
+
+/// What version 36 stored for workflows stays: the items of a step, and the model
+/// without a price, which makes the cost of its turn a lower limit.
+#[test]
+fn migration_from_36_keeps_what_workflows_stored() {
+    let dir = crate::test_temp_dir().unwrap();
+    let path = dir.path().join("codemason.db");
+    let storage = Storage::open(&path).unwrap();
+    storage.create_session("s", "/tmp/p").unwrap();
+    drop(storage);
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch(REWIND_TO_36).unwrap();
+    old.execute_batch(
+        "INSERT INTO workflow_step_parts (run_id, step, attempt, number, item, status)
+         VALUES ('r', 'each', 1, 1, '\"a\"', 'finished');",
+    )
+    .unwrap();
+    old.execute(OLD_INSERT, rusqlite::params!["local", 0.0, T1])
+        .unwrap();
+    for (id, usd) in [("mixed", 0.5), ("none", 0.0)] {
+        old.execute(OLD_INSERT_NAMING, rusqlite::params![id, usd, T2])
+            .unwrap();
+    }
+    drop(old);
+
+    let storage = Storage::open(&path).unwrap();
+    assert_eq!(count(&storage, "workflow_step_parts"), 1);
+    let rows = storage.list_run_cost_summaries("s").unwrap();
+    let state = |id: &str| rows.iter().find(|r| r.id == id).unwrap().detail.state;
+    assert_eq!(state("mixed"), CostState::Partial);
+    assert_eq!(state("none"), CostState::Unknown);
+
+    // What the run goes on to cost is added to it.
+    let new = [
+        chat("m1", 0.25),
+        part("newer", CostPurpose::Chat, 0.0, CostState::Unknown),
+    ];
+    storage.create_run_cost(&turn("r", "s", T2), &new).unwrap();
+    let cost = storage.session_tree_cost("s").unwrap();
+    assert!((cost.usd - 0.75).abs() < 1e-12, "{cost:?}");
+    assert_eq!(cost.unpriced, ["new", "newer"]);
+}
+
+/// Before the merge the parts were version 36, without what `main` added in 36.
+#[test]
+fn a_database_of_the_branch_gets_what_36_added() {
+    let dir = crate::test_temp_dir().unwrap();
+    let path = dir.path().join("codemason.db");
+    let storage = Storage::open(&path).unwrap();
+    storage.create_session("s", "/tmp/p").unwrap();
+    storage
+        .create_run_cost(&turn("r", "s", T1), &[chat("m1", 0.75)])
+        .unwrap();
+    drop(storage);
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch(
+        "DROP TABLE workflow_step_parts;
+         ALTER TABLE run_cost_summaries DROP COLUMN unpriced_model;
+         UPDATE settings SET value = '36' WHERE key = 'schema_version';",
+    )
+    .unwrap();
+    drop(old);
+
+    let storage = Storage::open(&path).unwrap();
+    assert_eq!(count(&storage, "workflow_step_parts"), 0);
+    let cost = storage.session_tree_cost("s").unwrap();
+    assert!((cost.usd - 0.75).abs() < 1e-12, "{cost:?}");
+    assert_eq!(cost.unpriced, Vec::<String>::new());
 }
 
 /// An older build knows nothing of the parts when it deletes a session.

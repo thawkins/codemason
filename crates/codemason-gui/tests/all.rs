@@ -530,6 +530,10 @@ mod test_workflow_dry_run_gui;
 mod test_workflow_editor_dialogs_gui;
 #[path = "test_workflow_editor_gui.rs"]
 mod test_workflow_editor_gui;
+#[path = "test_workflow_foreach_gui.rs"]
+mod test_workflow_foreach_gui;
+#[path = "test_workflow_items_gui.rs"]
+mod test_workflow_items_gui;
 #[path = "test_workflow_panel_gui.rs"]
 mod test_workflow_panel_gui;
 #[path = "test_workflow_proposal_gui.rs"]
@@ -548,6 +552,9 @@ mod test_workflow_windows_gui;
 mod test_workflow_windows_questions;
 #[path = "test_wrap_it_confirmation_gui.rs"]
 mod test_wrap_it_confirmation_gui;
+
+#[path = "test_desk_dialog.rs"]
+mod test_desk_dialog;
 
 /// Redirects the user-profile variables before any test runs.
 #[path = "../../../tests/common/profile_isolation.rs"]

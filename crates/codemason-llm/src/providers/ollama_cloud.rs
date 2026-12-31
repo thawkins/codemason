@@ -16,7 +16,10 @@ use std::pin::Pin;
 // Ollama Cloud supports the `think` parameter on the native `/api/chat`
 // endpoint, mirroring local Ollama. We import the binary-thinking helpers
 // to populate model metadata and set the `think` flag in requests.
-use super::ollama_shared::estimate_context_window;
+// The inline tests reach these through `use super::*`.
+#[cfg(test)]
+use super::ollama_shared::{OllamaShowResponse, parse_usize_value};
+use super::ollama_shared::{estimate_context_window, show_model};
 use super::thinking::{
     binary_thinking_levels_for_model, model_supports_binary_thinking, think_flag_from_request,
 };
@@ -82,49 +85,6 @@ impl OllamaCloudProvider {
 
         Ok(body.models)
     }
-
-    /// Fetches detailed model information via /api/show endpoint.
-    /// Returns context_length and vision capability if available.
-    /// The endpoint is public for listing model metadata, so the Authorization
-    /// header is omitted when no API key is available.
-    async fn show_model(&self, api_key: &str, model_name: &str) -> Option<OllamaShowResponse> {
-        let url = format!("{}/api/show", self.base_url);
-        let mut request = crate::provider::http_client::create_http_client()
-            .post(&url)
-            .json(&json!({ "model": model_name }))
-            .timeout(std::time::Duration::from_secs(5));
-        if !api_key.is_empty() {
-            request = request.header(
-                "Authorization",
-                codemason_types::strutil::bearer_auth_header(&api_key),
-            );
-        }
-        let response = match request.send().await {
-            Ok(response) => response,
-            Err(e) => {
-                tracing::warn!(url = %url, model = %model_name, error = %e, "/api/show request failed");
-                return None;
-            }
-        };
-
-        if !response.status().is_success() {
-            tracing::warn!(
-                url = %url,
-                model = %model_name,
-                status = %response.status(),
-                "/api/show returned non-success status"
-            );
-            return None;
-        }
-
-        match response.json().await {
-            Ok(v) => Some(v),
-            Err(e) => {
-                tracing::warn!(url = %url, model = %model_name, error = %e, "/api/show response parse failed");
-                None
-            }
-        }
-    }
 }
 
 impl Default for OllamaCloudProvider {
@@ -160,88 +120,6 @@ struct OllamaModelDetails {
     #[serde(default)]
     #[allow(dead_code)]
     family: String,
-}
-
-/// Response from /api/show endpoint containing model details including context length.
-#[derive(Debug, Deserialize)]
-struct OllamaShowResponse {
-    #[serde(default)]
-    model_info: HashMap<String, Value>,
-    #[serde(default)]
-    capabilities: Vec<String>,
-    #[serde(flatten)]
-    extra: HashMap<String, Value>,
-}
-
-impl OllamaShowResponse {
-    /// Extracts the context length from model_info.
-    /// Looks for common top-level fields first, then `<architecture>.*` model_info keys.
-    fn context_length(&self) -> Option<usize> {
-        for key in [
-            "context_length",
-            "context_window",
-            "num_ctx",
-            "max_position_embeddings",
-            "max_sequence_length",
-        ] {
-            if let Some(value) = self.extra.get(key).and_then(parse_usize_value) {
-                return Some(value);
-            }
-        }
-
-        for (key, value) in &self.model_info {
-            if (key.ends_with(".context_length")
-                || key.ends_with(".context_window")
-                || key.ends_with(".num_ctx")
-                || key.ends_with(".n_ctx")
-                || key.ends_with(".max_position_embeddings")
-                || key.ends_with(".max_sequence_length"))
-                && let Some(len) = parse_usize_value(value)
-            {
-                return Some(len);
-            }
-        }
-        None
-    }
-
-    /// Checks if the model has vision capability.
-    fn has_vision(&self) -> bool {
-        self.capabilities.iter().any(|c| c == "vision")
-    }
-
-    /// Checks if the model supports thinking/reasoning.
-    ///
-    /// Detects thinking support from two sources:
-    /// 1. The `capabilities` array - Ollama may include a "thinking" capability
-    ///    for models whose template contains `{{--think}}` tags.
-    /// 2. The `template` field - models with `<!-- think -->` markers in their
-    ///    Modelfile template support the `think` parameter.
-    fn has_thinking(&self) -> bool {
-        // Check the capabilities array first (structured detection).
-        if self.capabilities.iter().any(|c| c == "thinking") {
-            return true;
-        }
-        // Fallback: inspect the template for thinking markers.
-        if let Some(template) = self.extra.get("template").and_then(|v| v.as_str())
-            && (template.contains("<!-- think -->") || template.contains("{{--think}}"))
-        {
-            return true;
-        }
-        false
-    }
-}
-
-fn parse_usize_value(value: &Value) -> Option<usize> {
-    value
-        .as_u64()
-        .and_then(|n| usize::try_from(n).ok())
-        .or_else(|| {
-            value
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .and_then(|s| s.parse::<usize>().ok())
-        })
 }
 
 fn format_model_name(name: &str, details: &OllamaModelDetails) -> String {
@@ -389,10 +267,13 @@ impl OllamaCloudClient {
         {
             let body = compat.body_mut();
             // Ollama Cloud supports the `think` boolean parameter on its
-            // native `/api/chat` endpoint, just like local Ollama.
-            if let Some(think) = think_flag_from_request(request) {
-                body["think"] = json!(think);
-            }
+            // native `/api/chat` endpoint, just like local Ollama. Always send
+            // it: a reasoning model thinks by default when the flag is absent,
+            // and a request that carries no thinking configuration (the
+            // compaction summariser, a one-shot call) asks for a plain reply.
+            // The built-in default is `ThinkingConfig::off`, so an absent
+            // configuration means the same as `Off`.
+            body["think"] = json!(think_flag_from_request(request).unwrap_or(false));
         }
 
         compat.finish()
@@ -804,7 +685,7 @@ pub async fn list_ollama_cloud_models(
 
     let show_futures: Vec<_> = model_names
         .iter()
-        .map(|model_name| provider.show_model(api_key, model_name))
+        .map(|model_name| show_model(&provider.base_url, api_key, model_name))
         .collect();
 
     let show_results = futures::future::join_all(show_futures).await;

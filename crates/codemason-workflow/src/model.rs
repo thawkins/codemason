@@ -11,6 +11,10 @@ use std::marker::PhantomData;
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
+/// The newest file format version. Version 2 added For each steps and
+/// `limits.cost_usd`.
+pub const MAX_VERSION: u32 = 2;
+
 /// Why a workflow file could not be parsed.
 #[derive(Debug, thiserror::Error)]
 pub enum ParseError {
@@ -18,7 +22,7 @@ pub enum ParseError {
     #[error("invalid workflow file: {0}")]
     Json(#[from] serde_json::Error),
     /// The file declares a `version` this build does not understand.
-    #[error("unsupported workflow version {0} (expected 1)")]
+    #[error("unsupported workflow version {0} (expected 1 or 2)")]
     UnsupportedVersion(u32),
 }
 
@@ -26,7 +30,7 @@ pub enum ParseError {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Workflow {
-    /// File format version; only 1 exists.
+    /// File format version, 1 to [`MAX_VERSION`]; see [`needed_version`].
     pub version: u32,
     /// Workflow name; the file stem must equal it.
     pub name: String,
@@ -85,7 +89,7 @@ pub struct Role {
 }
 
 /// Run limits; every field defaults when omitted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
     /// Most agent starts before the run fails.
@@ -97,6 +101,10 @@ pub struct Limits {
     /// Most steps running at once within this run.
     #[serde(default = "default_parallel")]
     pub parallel: u32,
+    /// Most US dollars before nothing new starts and the run fails. Cost is
+    /// known only after an agent's turn, so a run can end above it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
 }
 
 fn default_agent_starts() -> u32 {
@@ -115,6 +123,7 @@ impl Default for Limits {
             agent_starts: default_agent_starts(),
             minutes: default_minutes(),
             parallel: default_parallel(),
+            cost_usd: None,
         }
     }
 }
@@ -156,6 +165,29 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repeat: Option<Repeat>,
         /// Per-step timeout in seconds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_secs: Option<u64>,
+    },
+    /// Do the same for every item of a list, by an agent (`role` + `prompt`) or
+    /// a command (`run`).
+    Foreach {
+        /// One placeholder, whose text is a JSON array.
+        items: String,
+        /// Most items; a longer list fails the step.
+        max_items: u32,
+        /// Most items at once; one when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parallel: Option<u32>,
+        /// Role that treats an item.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+        /// Prompt for that agent, with `{{item}}`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
+        /// Command that reads the item from its environment.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<String>,
+        /// Timeout of each item in seconds.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout_secs: Option<u64>,
     },
@@ -242,7 +274,9 @@ impl Step {
     /// The exits this kind of step can finish with.
     pub const fn exits(&self) -> &'static [Exit] {
         match self {
-            Self::Agent { .. } | Self::Command { .. } => &[Exit::Done, Exit::Failed],
+            Self::Agent { .. } | Self::Command { .. } | Self::Foreach { .. } => {
+                &[Exit::Done, Exit::Failed]
+            }
             Self::Check { .. } => &[Exit::Confirmed, Exit::Contradicted, Exit::Uncertain],
             Self::Approval { .. } => &[Exit::Approved, Exit::Rejected],
         }
@@ -254,8 +288,22 @@ impl Step {
             Self::Agent { .. } => "agent",
             Self::Command { .. } => "command",
             Self::Check { .. } => "check",
+            Self::Foreach { .. } => "foreach",
             Self::Approval { .. } => "approval",
         }
+    }
+}
+
+/// The lowest `version` a file needs for what `workflow` uses.
+pub fn needed_version(workflow: &Workflow) -> u32 {
+    let has_foreach = workflow
+        .steps
+        .values()
+        .any(|step| matches!(step, Step::Foreach { .. }));
+    if has_foreach || workflow.limits.cost_usd.is_some() {
+        2
+    } else {
+        1
     }
 }
 
@@ -274,7 +322,7 @@ impl Workflow {
     /// Unknown fields and repeated map keys (steps, roles, inputs) are errors.
     ///
     /// # Errors
-    /// [`ParseError::UnsupportedVersion`] when `version` is not 1, otherwise
+    /// [`ParseError::UnsupportedVersion`] when this build does not know `version`, otherwise
     /// [`ParseError::Json`].
     pub fn parse(text: &str) -> Result<Self, ParseError> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -282,7 +330,7 @@ impl Workflow {
         // version" rather than a confusing unknown-field error.
         let peek: serde_json::Value = serde_json::from_str(text)?;
         if let Some(v) = peek.get("version").and_then(serde_json::Value::as_u64)
-            && v != 1
+            && !(1..=u64::from(MAX_VERSION)).contains(&v)
         {
             return Err(ParseError::UnsupportedVersion(
                 u32::try_from(v).unwrap_or(u32::MAX),
@@ -367,7 +415,7 @@ impl Workflow {
 
     /// Steps reachable from `start` along links (against them when `reverse`),
     /// excluding `start` unless a cycle returns to it. Safe on cyclic graphs.
-    pub(crate) fn reach(&self, start: &str, reverse: bool) -> BTreeSet<&str> {
+    pub fn reach(&self, start: &str, reverse: bool) -> BTreeSet<&str> {
         let mut seen: BTreeSet<&str> = BTreeSet::new();
         let mut stack = vec![start];
         while let Some(cur) = stack.pop() {

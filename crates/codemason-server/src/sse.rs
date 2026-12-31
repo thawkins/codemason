@@ -1484,18 +1484,26 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             workflow,
             step_id,
             step_session_id,
+            item,
             status,
             message,
-        } => to_data(&serde_json::json!({
-            "session_id": session_id,
-            "run_id": run_id,
-            "run_session_id": run_session_id,
-            "workflow": workflow,
-            "step_id": step_id,
-            "step_session_id": step_session_id,
-            "status": status,
-            "message": message,
-        })),
+        } => {
+            let mut data = serde_json::json!({
+                "session_id": session_id,
+                "run_id": run_id,
+                "run_session_id": run_session_id,
+                "workflow": workflow,
+                "step_id": step_id,
+                "step_session_id": step_session_id,
+                "status": status,
+                "message": message,
+            });
+            // Only then: clients that do not know it read the other events as before.
+            if let Some(item) = item {
+                data["item"] = (*item).into();
+            }
+            to_data(&data)
+        }
         // The routes do not send it: it has no session that a client could follow.
         Event::JobApprovalWaiting {
             job,

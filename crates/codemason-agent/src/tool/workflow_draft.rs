@@ -312,14 +312,18 @@ fn step_schema() -> Value {
     json!({
         "type": "object",
         "description": "type 'agent': role, prompt. 'command': run. 'check': role and prompt, \
-                        or run; optional repeat. 'approval': message. Optional timeout_secs, \
+                        or run; optional repeat. 'foreach': items, max_items, and role and prompt, \
+                        or run; optional parallel. 'approval': message. Optional timeout_secs, \
                         not for 'approval'.",
         "properties": {
-            "type": { "type": "string", "enum": ["agent", "command", "check", "approval"] },
+            "type": { "type": "string", "enum": ["agent", "command", "check", "foreach", "approval"] },
             "role": { "type": "string" },
             "prompt": { "type": "string" },
             "run": { "type": "string" },
             "message": { "type": "string" },
+            "items": { "type": "string", "description": "One placeholder." },
+            "max_items": { "type": "integer" },
+            "parallel": { "type": "integer" },
             "repeat": {
                 "type": "object",
                 "properties": {
@@ -341,7 +345,7 @@ fn exit_schema() -> Value {
         "enum": [
             "done", "failed", "confirmed", "contradicted", "uncertain", "approved", "rejected"
         ],
-        "description": "Exit of the step. agent, command: done, failed. check: confirmed, \
+        "description": "Exit of the step. agent, command, foreach: done, failed. check: confirmed, \
                         contradicted, uncertain. approval: approved, rejected."
     })
 }
@@ -373,7 +377,8 @@ fn limits_schema() -> Value {
         "properties": {
             "agent_starts": { "type": "integer" },
             "minutes": { "type": "integer" },
-            "parallel": { "type": "integer" }
+            "parallel": { "type": "integer" },
+            "cost_usd": { "type": "number" }
         }
     })
 }
@@ -406,7 +411,7 @@ impl Tool for WorkflowDraftTool {
                     "description": "The workflow file. workflow_read with format: true explains \
                                     it, with an example.",
                     "properties": {
-                        "version": { "type": "integer", "enum": [1] },
+                        "version": { "type": "integer", "enum": [1, 2] },
                         "name": { "type": "string", "description": "The same as 'name'." },
                         "description": { "type": "string" },
                         "inputs": {

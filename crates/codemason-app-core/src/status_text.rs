@@ -2468,6 +2468,12 @@ pub fn autofix_not_delivered(summary: &str) -> String {
     format!("{summary} (not delivered: the input queue is full)")
 }
 
+/// `/desk` answered with `shown`, or the switch was changed.
+#[must_use]
+pub fn desk(shown: &str) -> String {
+    format!("desk: {shown}")
+}
+
 /// `/sandboxes` answered with `shown`.
 #[must_use]
 pub fn sandboxes(shown: impl std::fmt::Display) -> String {

@@ -104,6 +104,30 @@ pub fn readable_text(background: Color32, ink: Color32) -> Color32 {
         .unwrap_or(toward)
 }
 
+/// `ink` as dim as it can be on `background` and still reach [`TEXT_CONTRAST`], for
+/// text that steps back and is still read.
+///
+/// The muted text of some themes is nearly as bright as the body text (nord's), so on
+/// its own it does not set a line apart.
+///
+/// # Arguments
+///
+/// * `background` - the fill the text is drawn on.
+/// * `ink` - the colour to dim.
+///
+/// # Returns
+///
+/// The furthest mix of `ink` toward `background` that reads, or `ink` itself when it
+/// does not.
+#[must_use]
+pub fn dimmed_text(background: Color32, ink: Color32) -> Color32 {
+    (1..=READABLE_STEPS)
+        .map(|step| mix(ink, background, f32::from(step) / f32::from(READABLE_STEPS)))
+        .take_while(|dim| contrast_ratio(to_rgb(*dim), to_rgb(background)) >= TEXT_CONTRAST)
+        .last()
+        .unwrap_or(ink)
+}
+
 /// The resolved colours of one theme.
 ///
 /// Semantic colours are fields; [`Palette::color`] resolves any

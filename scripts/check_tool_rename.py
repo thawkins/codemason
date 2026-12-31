@@ -433,7 +433,7 @@ EXEMPTIONS: tuple[Exemption, ...] = (
     Exemption(
         "crates/codemason-agent/src/session/permissions.rs",
         ("write",),
-        '|| permission == "write")',
+        '|| permission == "write"',
         1,
         "permission-type comparison -- file:write family, not a dispatch (FR-028)",
     ),

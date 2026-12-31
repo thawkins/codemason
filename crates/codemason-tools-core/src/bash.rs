@@ -1187,6 +1187,27 @@ pub async fn with_bash_lists<F: Future>(lists: Option<Arc<BashLists>>, fut: F) -
     }
 }
 
+tokio::task_local! {
+    /// The values of [`with_command_env`].
+    static COMMAND_ENV: Vec<(String, String)>;
+}
+
+/// Run `fut` so that every command which the `Bash` tool starts in it gets the
+/// variables `env`. They are not part of the command and nothing expands them, so
+/// they can hold untrusted text.
+///
+/// The scope covers `fut` itself, not tasks it spawns with `tokio::spawn`.
+pub async fn with_command_env<F: Future>(env: Vec<(String, String)>, fut: F) -> F::Output {
+    COMMAND_ENV.scope(env, fut).await
+}
+
+/// The variables of the [`with_command_env`] around the caller, for a backend that
+/// starts commands itself.
+#[must_use]
+pub fn command_env() -> Vec<(String, String)> {
+    COMMAND_ENV.try_with(Clone::clone).unwrap_or_default()
+}
+
 /// Whether the user allows the banned command `command`.
 fn is_allowlisted(command: &str) -> bool {
     OWN_BASH_LISTS
@@ -2017,6 +2038,7 @@ impl Tool for BashTool {
                     // wrapper script carries the user command + persistent-shell
                     // bookkeeping; askpass env vars are added below.
                     let mut cmd = build_shell_command(shell, &wrapper, &ctx.working_dir);
+                    cmd.envs(command_env());
                     // `build_shell_command` detaches stdin from the tty so nothing
                     // can block on it; sudo is handled via SUDO_ASKPASS instead.
                     // `run_with_output` ends the whole process tree when it is

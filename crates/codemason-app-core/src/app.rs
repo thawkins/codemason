@@ -64,6 +64,8 @@ pub use plugin::marketplace_mutation_target;
 mod app_dialog;
 mod command_place;
 pub use self::app_dialog::AppDialog;
+mod desk;
+pub use self::desk::{DeskPicture, DeskView, DeskWindow};
 mod dialog_opener;
 pub use self::command_place::{
     CommandPlace, MainOutcome, MainRequest, PLACED_COMMANDS, PlacedCommand,
@@ -145,7 +147,8 @@ pub fn add_to_history_for_tests(app: &mut App, text: &str) {
 /// end or leave the turn, and `/drift off` stops drift checks in it (spec
 /// `driftwatch` FR-022). `/workflow cancel` stops a run whose steps change
 /// files meanwhile, and `/workflow view` is for watching a run meanwhile.
-/// `/workflow edit` and `/workflow new` only open a pane. `/loop pause`, `/loop
+/// `/workflow edit` and `/workflow new` only open a pane. `/desk off` ends the looks at
+/// shared windows, and the other `/desk` forms only show something. `/loop pause`, `/loop
 /// stop` and `/loop status` are about the loop that the turn runs.
 /// Queueing these behind the turn would defeat them; every other command, the
 /// other `/drift` and `/workflow` forms included, queues for the next turn
@@ -157,7 +160,7 @@ pub fn add_to_history_for_tests(app: &mut App, text: &str) {
 pub fn slash_runs_mid_turn(line: &str) -> bool {
     let mut words = line.trim_start().trim_start_matches('/').split_whitespace();
     match words.next().unwrap_or_default() {
-        "quit" | "exit" | "cancel" => true,
+        "quit" | "exit" | "cancel" | "desk" => true,
         "loop" => {
             let rest: Vec<&str> = words.collect();
             loop_commands::LoopWord::parse(&rest.join(" "))

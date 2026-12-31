@@ -264,6 +264,8 @@ fn agent(name: &str, work: Work) -> MapAgent {
         session_id: Some(name.to_string()),
         name: name.to_string(),
         work,
+        prompt: None,
+        target: None,
         waits_for: Vec::new(),
         depth: 1,
     }

@@ -25,6 +25,10 @@ pub use target_temp::{test_temp_dir, test_temp_root};
 // `crate::tool`, and a `#[path]`-included module resolves `crate::` against
 // THIS binary root rather than the codemason-agent crate. Re-export the public
 // crate paths here so those references resolve. See AGENTS.md ("Test Layout").
+/// Crate-root `desk` shim (see the note above).
+pub mod desk {
+    pub use codemason_agent::desk::*;
+}
 /// Crate-root `event` shim (see the note above).
 pub mod event {
     pub use codemason_agent::event::*;
@@ -33,6 +37,9 @@ pub use codemason_agent::llm;
 pub use codemason_agent::permission;
 /// Crate-root `session` shim (see the note above).
 pub mod session {
+    /// Crate-root `session::rule_paths` shim (see the note above).
+    pub use codemason_agent::session::rule_paths;
+
     /// Crate-root `session::loop_state` shim (see the note above).
     pub mod loop_state {
         pub use codemason_agent::session::loop_state::*;
@@ -189,6 +196,10 @@ mod test_custom_agent;
 #[path = "test_custom_agent_dirs.rs"]
 mod test_custom_agent_dirs;
 
+#[path = "test_desk_look.rs"]
+mod test_desk_look;
+#[path = "test_desk_windows.rs"]
+mod test_desk_windows;
 #[path = "test_dispatch_resolution.rs"]
 mod test_dispatch_resolution;
 
@@ -666,6 +677,8 @@ mod test_permission_followup;
 
 #[path = "test_permission_multi_path.rs"]
 mod test_permission_multi_path;
+#[path = "test_permission_paths.rs"]
+mod test_permission_paths;
 #[path = "test_subagent_yolo_scope.rs"]
 mod test_subagent_yolo_scope;
 
@@ -1053,6 +1066,8 @@ mod test_team_create_leader_gate;
 mod test_team_idle_give_up;
 #[path = "test_team_write_cancellation.rs"]
 mod test_team_write_cancellation;
+#[path = "test_workflow_cost.rs"]
+mod test_workflow_cost;
 #[path = "test_workflow_desk.rs"]
 mod test_workflow_desk;
 #[path = "test_workflow_discovery.rs"]
@@ -1061,8 +1076,12 @@ mod test_workflow_discovery;
 mod test_workflow_dry_run;
 #[path = "test_workflow_files.rs"]
 mod test_workflow_files;
+#[path = "test_workflow_foreach.rs"]
+mod test_workflow_foreach;
 #[path = "test_workflow_render.rs"]
 mod test_workflow_render;
+#[path = "test_workflow_render_foreach.rs"]
+mod test_workflow_render_foreach;
 #[path = "test_workflow_runner.rs"]
 mod test_workflow_runner;
 #[path = "test_workflow_steps.rs"]
@@ -1078,6 +1097,8 @@ mod test_kubernetes_backend;
 mod test_kubernetes_live;
 #[path = "test_kubernetes_manifest.rs"]
 mod test_kubernetes_manifest;
+#[path = "test_mcp_tool_images.rs"]
+mod test_mcp_tool_images;
 #[path = "test_price_book.rs"]
 mod test_price_book;
 #[path = "test_price_catalog.rs"]
@@ -1096,5 +1117,7 @@ mod test_sandbox_lease;
 mod test_sandbox_prompt;
 #[path = "test_sandbox_timeout.rs"]
 mod test_sandbox_timeout;
+#[path = "test_tool_images.rs"]
+mod test_tool_images;
 #[path = "test_turn_meter.rs"]
 mod test_turn_meter;

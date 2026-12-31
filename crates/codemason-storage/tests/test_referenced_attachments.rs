@@ -122,3 +122,47 @@ fn is_empty_with_no_messages_at_all() {
         [] as [std::path::PathBuf; 0]
     );
 }
+
+#[test]
+fn the_pictures_of_a_tool_call_are_named() {
+    use codemason_types::message::{ToolCallState, ToolCallStatus};
+    let storage = storage();
+    let call = |output: serde_json::Value| MessagePart::ToolCall {
+        tool: "read".to_string(),
+        call_id: "call-1".to_string(),
+        state: Box::new(ToolCallState {
+            status: ToolCallStatus::Completed,
+            input: serde_json::json!({}),
+            output: Some(output),
+            error: None,
+            duration_ms: None,
+        }),
+    };
+    let calls = vec![
+        call(serde_json::json!({ "images": [{ "path": "/s/a.png" }, { "path": "/s/b.png" }] })),
+        call(serde_json::json!({ "images": "none" })),
+        call(serde_json::json!("text")),
+    ];
+    storage
+        .create_message(&Message::new("sess-1", Role::Assistant, calls))
+        .unwrap();
+    let paths = storage.referenced_attachment_paths().unwrap();
+    assert_eq!(
+        paths,
+        ["/s/a.png", "/s/b.png"].map(std::path::PathBuf::from)
+    );
+}
+
+/// The messages are read in parts, so that others can read between them.
+#[test]
+fn many_messages_are_all_read() {
+    let storage = storage();
+    let expected: Vec<_> = (0..450).map(|n| format!("/tmp/{n}.png")).collect();
+    for path in &expected {
+        storage
+            .create_message(&image_message("sess-1", path))
+            .unwrap();
+    }
+    let paths = storage.referenced_attachment_paths().unwrap();
+    assert!(paths.iter().eq(expected.iter().map(std::path::Path::new)));
+}

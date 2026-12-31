@@ -81,7 +81,7 @@ Three migration idioms coexist. `Storage` and `IndexStore` have a version-gated 
 
 | Store | Entry point | Versioning |
 |---|---|---|
-| `Storage` | `Storage::migrate` (`storage.rs`) | `SCHEMA_VERSION` row in `settings`, 36 since the parts of a turn's cost (`run_cost_parts`); skips the DDL statements and probes when current |
+| `Storage` | `Storage::migrate` (`storage.rs`) | `SCHEMA_VERSION` row in `settings`, 37 since the parts of a turn's cost (`run_cost_parts`); skips the DDL statements and probes when current |
 | `ActivityLog` | `ActivityLog::migrate` (`activity_log.rs:246`) | none; pure `CREATE ... IF NOT EXISTS` |
 | `IndexStore` | `IndexStore::init_schema` (`store.rs:155`) | `SCHEMA_VERSION = 5` row in `schema_version`; skips the 27 DDL statements when current |
 | `SourceVault` | `SourceVault::migrate` (`source_vault.rs:405`) | none; `ALTER TABLE` with ignored error |

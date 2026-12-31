@@ -9,7 +9,7 @@
 //! router, as in the TUI.
 //!
 //! The menu is drawn as a popup: a Material menu surface opened at the
-//! pointer when a row is right-clicked, or under the highlighted row when
+//! pointer when a row or its card on the session map is right-clicked, or under the highlighted row when
 //! the keyboard opened it, with the open submenu beside the item that opened
 //! it. The rows show the highlight, the accelerators and the disabled
 //! (greyed out) items, with a divider between groups. Clicking an item moves
@@ -76,22 +76,38 @@ fn home_id() -> Id {
     Id::unique("codemason_session_menu_home")
 }
 
+/// The window in which the menu was opened with the pointer.
+fn window_id() -> Id {
+    Id::unique("codemason_session_menu_window")
+}
+
 /// Record that the window being drawn has the session list, whose menu opens there.
 pub(crate) fn note_home(ctx: &egui::Context) {
     let window = ctx.viewport_id();
     ctx.data_mut(|d| d.insert_temp(home_id(), window));
 }
 
-/// The window with the session list: the main one, unless the list has its own.
+/// The window of the menu: the one in which it was opened with the pointer, which can be
+/// that of the session map, else the one with the session list. That is the main one,
+/// unless the list has its own.
 pub(crate) fn home(ctx: &egui::Context) -> ViewportId {
-    ctx.data(|d| d.get_temp(home_id()))
+    ctx.data(|d| d.get_temp(window_id()).or_else(|| d.get_temp(home_id())))
         .unwrap_or(ViewportId::ROOT)
 }
 
-/// Record that the menu was opened by a right-click at `pos`.
+/// Whether the menu is open in the window being drawn.
+pub(crate) fn is_open_here(ctx: &egui::Context, app: &App) -> bool {
+    app.sidebar.menu.is_some() && home(ctx) == ctx.viewport_id()
+}
+
+/// Record that the menu was opened by a right-click at `pos` in the window being drawn.
 #[doc(hidden)]
 pub fn note_pointer(ctx: &egui::Context, pos: Pos2) {
-    ctx.data_mut(|d| d.insert_temp(anchor_id(), pos));
+    let window = ctx.viewport_id();
+    ctx.data_mut(|d| {
+        d.insert_temp(anchor_id(), pos);
+        d.insert_temp(window_id(), window);
+    });
 }
 
 /// Record the rect of the sidebar's highlighted row this frame.
@@ -99,10 +115,13 @@ pub(crate) fn note_cursor_row(ctx: &egui::Context, rect: Rect) {
     ctx.data_mut(|d| d.insert_temp(row_anchor_id(), rect.left_bottom()));
 }
 
-/// Forget the anchor once the menu has closed, so the next opening picks a
-/// new one.
+/// Forget the anchor and the window once the menu has closed, so the next opening
+/// picks new ones.
 pub(crate) fn forget_anchor(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove::<Pos2>(anchor_id()));
+    ctx.data_mut(|d| {
+        d.remove::<Pos2>(anchor_id());
+        d.remove::<ViewportId>(window_id());
+    });
 }
 
 /// The menu's anchor: the right-click position, else the highlighted row

@@ -13,9 +13,12 @@
 
 use std::fmt::Write as _;
 
-use codemason_storage::{WorkflowStepRow, WorkflowStepStatus};
+use codemason_storage::{
+    TreeCost, WorkflowPartRow, WorkflowPartStatus, WorkflowStepRow, WorkflowStepStatus,
+};
 use codemason_types::sanitize_terminal::sanitize_terminal;
 use codemason_types::strutil::{format_duration_compact, short_prefix, truncate_chars};
+use codemason_workflow::items::item_text;
 use codemason_workflow::{Issue, Role, Severity, Step, Workflow, is_invisible};
 
 use super::discovery::{LoadedWorkflow, Scope, WorkflowError, WorkflowInfo};
@@ -25,6 +28,9 @@ use crate::pr_review::compose::code_span;
 
 /// Most characters of a description or reason shown on a line.
 const MAX_LINE_CHARS: usize = 300;
+
+/// Most items of one step listed in a status. A list can have hundreds.
+const MAX_ITEM_LINES: usize = 20;
 
 /// `text` with the characters written out that could control a terminal, reorder
 /// text or be drawn as nothing. They are not dropped: a person who reads a
@@ -49,6 +55,15 @@ pub fn visible(text: &str) -> String {
         }
     }
     out
+}
+
+/// [`visible`] on one line: a line break in untrusted text could pass for the start of a
+/// line of the app.
+#[must_use]
+pub fn visible_line(text: &str) -> String {
+    visible(text)
+        .replace('\n', "\\u{a}")
+        .replace('\t', "\\u{9}")
 }
 
 /// Untrusted `text` as a code span on one line, cut to a readable length.
@@ -148,6 +163,7 @@ pub fn show(loaded: &LoadedWorkflow) -> String {
         "Limits: {} agent starts, {} minutes, {} steps at once.\n",
         limits.agent_starts, limits.minutes, limits.parallel
     );
+    out.push_str(&cost_limit(workflow, &[]));
     out.push_str(&steps(workflow));
     out.push_str(&warnings(loaded));
     out
@@ -190,6 +206,26 @@ pub fn steps(workflow: &Workflow) -> String {
                 let what = format!("check by {by}{}", again.unwrap_or_default());
                 (what, run.as_ref())
             }
+            Step::Foreach {
+                items,
+                max_items,
+                parallel,
+                role,
+                run,
+                ..
+            } => {
+                let by = match (run, role) {
+                    (Some(_), _) => "command".to_string(),
+                    (None, Some(role)) => agent(role),
+                    (None, None) => "nothing to run".to_string(),
+                };
+                let what = format!(
+                    "for each item of {}: {by}, up to {max_items} times, {} at once",
+                    code(items),
+                    parallel.unwrap_or(1)
+                );
+                (what, run.as_ref())
+            }
             Step::Approval { message } => ("asks you to approve".to_string(), Some(message)),
         };
         let end = if text.is_some() { ":" } else { "" };
@@ -199,6 +235,57 @@ pub fn steps(workflow: &Workflow) -> String {
         }
     }
     out
+}
+
+/// What the cost limit of a workflow does and does not cover, or nothing when it
+/// has none.
+///
+/// # Arguments
+///
+/// * `unpriced` - the models it uses that have no known price.
+#[must_use]
+pub fn cost_limit(workflow: &Workflow, unpriced: &[String]) -> String {
+    let Some(limit) = workflow.limits.cost_usd else {
+        return String::new();
+    };
+    let mut out = format!(
+        "Cost limit: {}. The cost of an agent is known only after a turn, so a run can end \
+         above it.\n",
+        dollars(limit)
+    );
+    if !unpriced.is_empty() {
+        let names: Vec<String> = unpriced.iter().map(|model| code(model)).collect();
+        let _ = writeln!(
+            out,
+            "It does not cover models with no known price: {}.",
+            names.join(", ")
+        );
+    }
+    out.push('\n');
+    out
+}
+
+/// What something has cost, as plain text. It says so when the sum is too low.
+#[must_use]
+pub fn cost_text(cost: &TreeCost) -> String {
+    if cost.unpriced.is_empty() {
+        return dollars(cost.usd);
+    }
+    let models: Vec<String> = cost.unpriced.iter().map(|model| visible(model)).collect();
+    format!(
+        "at least ${:.2}; no price for {}",
+        cost.usd,
+        models.join(", ")
+    )
+}
+
+/// An amount with cents; what is less than one cent is not called nothing.
+fn dollars(usd: f64) -> String {
+    if usd > 0.0 && usd < 0.01 {
+        "less than $0.01".to_string()
+    } else {
+        format!("${usd:.2}")
+    }
 }
 
 /// The warnings of a workflow that can run, or nothing.
@@ -329,8 +416,12 @@ pub fn status(report: &RunReport, prefix: &str) -> String {
         out.push_str("Steps:\n\n");
         for step in &report.steps {
             out.push_str(&step_line(step, interrupted));
+            out.push_str(&item_lines(report, step, interrupted));
         }
         out.push('\n');
+    }
+    if report.cost != TreeCost::default() {
+        let _ = writeln!(out, "Cost so far: {}.\n", code(&cost_text(&report.cost)));
     }
     if interrupted {
         let unfinished: Vec<String> = report
@@ -379,6 +470,69 @@ fn step_line(step: &WorkflowStepRow, interrupted: bool) -> String {
         let _ = write!(out, ", session `{session}`");
     }
     if let Some(reason) = &step.reason {
+        let _ = write!(out, ", {}", code(reason));
+    }
+    out.push('\n');
+    out
+}
+
+/// How far the items of a For each step are, and those that failed or run. Nothing
+/// for another step.
+fn item_lines(report: &RunReport, step: &WorkflowStepRow, interrupted: bool) -> String {
+    let Some(count) = report.part_count(&step.step, step.attempt) else {
+        return String::new();
+    };
+    let running = if interrupted {
+        "interrupted"
+    } else {
+        "running"
+    };
+    let mut out = format!("  - {} of {} items done", count.done, count.total);
+    for (number, what) in [(count.failed, "failed"), (count.running, running)] {
+        if number > 0 {
+            let _ = write!(out, ", {number} {what}");
+        }
+    }
+    out.push('\n');
+    let shown = |part: &&WorkflowPartRow| match part.status {
+        WorkflowPartStatus::Running => true,
+        WorkflowPartStatus::Finished => part.exit.as_deref() != Some("done"),
+        WorkflowPartStatus::Pending
+        | WorkflowPartStatus::Interrupted
+        | WorkflowPartStatus::Cancelled => false,
+    };
+    // What runs comes first: many failures must not hide it.
+    let mut parts: Vec<_> = report
+        .parts_of(&step.step, step.attempt)
+        .filter(shown)
+        .collect();
+    parts.sort_by_key(|part| part.status != WorkflowPartStatus::Running);
+    for part in parts.iter().take(MAX_ITEM_LINES) {
+        out.push_str(&item_line(part, running));
+    }
+    if let Some(more) = parts.len().checked_sub(MAX_ITEM_LINES).filter(|n| *n > 0) {
+        let _ = writeln!(out, "  - and {more} more");
+    }
+    out
+}
+
+/// One item of a For each step; `running` says what one that has not ended is.
+fn item_line(part: &WorkflowPartRow, running: &str) -> String {
+    let state = part.exit.as_deref().unwrap_or(running);
+    // The item is JSON text; one that cannot be read is shown as it is.
+    let item = serde_json::from_str(&part.item)
+        .map_or_else(|_| part.item.clone(), |item| item_text(&item));
+    let mut out = format!("  - item {} {}: {state}", part.number, code(&item));
+    let is_live = part.ended_ms.is_none() && running == "running";
+    let until = part.ended_ms.or_else(|| is_live.then(now_ms));
+    if let (Some(started), Some(until)) = (part.started_ms, until) {
+        let seconds = until.saturating_sub(started) / 1000;
+        let _ = write!(out, ", {}", format_duration_compact(seconds));
+    }
+    if let Some(session) = &part.session_id {
+        let _ = write!(out, ", session `{session}`");
+    }
+    if let Some(reason) = &part.reason {
         let _ = write!(out, ", {}", code(reason));
     }
     out.push('\n');

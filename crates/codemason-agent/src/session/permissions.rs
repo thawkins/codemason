@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 use crate::event::{Event, EventBus};
 use crate::permission::{PermissionAction, PermissionChecker};
+use crate::session::rule_paths::Place;
 
 /// Compile the deny rules of `agent.<agent_name>.permission` (CO-19).
 ///
@@ -55,6 +56,8 @@ pub struct AgentRules {
     agent: String,
     /// One checker per place where the agent has rules; any of them can refuse.
     checkers: Vec<Arc<PermissionChecker>>,
+    /// Where the agent works: the paths of its calls start there.
+    working_dir: std::path::PathBuf,
 }
 
 impl std::fmt::Debug for AgentRules {
@@ -97,6 +100,7 @@ impl AgentRules {
         (!checkers.is_empty()).then(|| Self {
             agent: agent.name.clone(),
             checkers,
+            working_dir: working_dir.to_path_buf(),
         })
     }
 
@@ -106,7 +110,7 @@ impl AgentRules {
     pub fn deny(&self, permission: &str, tool_name: &str, input: &Value) -> bool {
         self.checkers
             .iter()
-            .any(|rules| agent_rules_deny(rules, permission, tool_name, input))
+            .any(|rules| rules_deny(rules, permission, tool_name, input, &self.working_dir))
     }
 
     /// What the refusal of a call of `tool_name` says.
@@ -125,12 +129,25 @@ impl AgentRules {
 /// The resource is resolved as the session checker resolves it: the input's
 /// path/command/url field, for `Bash` the name of each sub-command, so a
 /// rule denying `rm` refuses `ls && rm -rf x`, and for a multi-file edit
-/// every file it writes ([`extract_resources_from_input`]).
+/// every file it writes ([`extract_resources_from_input`]). A relative path starts
+/// at the folder of the process; [`AgentRules::deny`] uses the agent's.
 pub fn agent_rules_deny(
     rules: &PermissionChecker,
     permission: &str,
     tool_name: &str,
     input: &Value,
+) -> bool {
+    let here = std::path::Path::new(".");
+    rules_deny(rules, permission, tool_name, input, here)
+}
+
+/// [`agent_rules_deny`] for an agent that works in `working_dir`.
+fn rules_deny(
+    rules: &PermissionChecker,
+    permission: &str,
+    tool_name: &str,
+    input: &Value,
+    working_dir: &std::path::Path,
 ) -> bool {
     if permission.is_empty() || permission == "none" {
         return false;
@@ -141,10 +158,110 @@ pub fn agent_rules_deny(
             rules.check(permission, &extract_command_name(cmd)) == PermissionAction::Deny
         })
     } else {
-        extract_resources_from_input(input, tool_name)
+        call_resources(permission, tool_name, input)
             .iter()
-            .any(|resource| rules.check(permission, resource) == PermissionAction::Deny)
+            .any(|resource| {
+                let places = resource.places(working_dir);
+                check_rules(rules, &resource.permission, &places) == PermissionAction::Deny
+            })
     }
+}
+
+/// Whether `permission` is about files, so that its resources are paths.
+fn is_file_permission(permission: &str) -> bool {
+    permission.starts_with("file:")
+        || permission == "read"
+        || permission == "edit"
+        || permission == "write"
+}
+
+/// What the `rules` say about a resource. If it stands for two places, the stricter
+/// answer counts.
+pub(crate) fn check_rules(
+    rules: &PermissionChecker,
+    permission: &str,
+    places: &[Place],
+) -> PermissionAction {
+    let answers: Vec<_> = places
+        .iter()
+        .map(|place| rules.check_spellings(permission, &place.spellings))
+        .collect();
+    [PermissionAction::Deny, PermissionAction::Ask]
+        .into_iter()
+        .find(|strict| answers.contains(strict))
+        .unwrap_or(PermissionAction::Allow)
+}
+
+/// Something that a call touches.
+pub(crate) struct CallResource {
+    /// The permission it needs.
+    pub(crate) permission: String,
+    /// The resource as the call names it.
+    pub(crate) text: String,
+    /// Whether it is a file; else it is a search text, for example.
+    is_file: bool,
+}
+
+impl CallResource {
+    /// What the rules judge, for a call made in `working_dir`.
+    pub(crate) fn places(&self, working_dir: &std::path::Path) -> Vec<Place> {
+        if self.is_file && is_file_permission(&self.permission) {
+            crate::session::rule_paths::places(working_dir, &self.text)
+        } else {
+            vec![Place::of_text(&self.text)]
+        }
+    }
+}
+
+/// Every resource of a call with the permission it needs: `permission`, the one of
+/// the tool, except that a file which is only read needs `file:read`.
+pub(crate) fn call_resources(
+    permission: &str,
+    tool_name: &str,
+    input: &Value,
+) -> Vec<CallResource> {
+    let file = |permission: &str, path: &str| CallResource {
+        permission: permission.to_string(),
+        text: path.to_string(),
+        is_file: true,
+    };
+    let field = |permission: &str, name: &str| {
+        let path = input.get(name)?.as_str()?;
+        Some(file(permission, path))
+    };
+    let mut files: Vec<_> = match tool_name {
+        "copy_file" => vec![
+            field("file:read", "source"),
+            field(permission, "destination"),
+        ],
+        "move_file" => vec![
+            field(permission, "source"),
+            field(permission, "destination"),
+        ],
+        "diff_files" => vec![field(permission, "path_a"), field(permission, "path_b")],
+        _ => Vec::new(),
+    }
+    .into_iter()
+    .flatten()
+    .collect();
+    if files.is_empty() {
+        let paths = call_paths(input, tool_name);
+        files.extend(paths.iter().map(|path| file(permission, path)));
+    }
+    if tool_name == "pdf_write" {
+        let elements = input["content"]["elements"].as_array();
+        let pictures = elements.into_iter().flatten();
+        let pictures = pictures.filter_map(|element| element["image_path"].as_str());
+        files.extend(pictures.map(|path| file("file:read", path)));
+    }
+    if files.is_empty() {
+        files.push(CallResource {
+            permission: permission.to_string(),
+            text: extract_resource_from_input(input, tool_name),
+            is_file: false,
+        });
+    }
+    files
 }
 
 /// Every resource a call must be allowed for, one per file it writes.
@@ -158,25 +275,39 @@ pub fn agent_rules_deny(
 /// tool writes.
 ///
 /// `input` is the tool's JSON input and `tool_name` its registered name.
-/// Returns the distinct paths in input order; for every other tool, or when
-/// no path can be read, a single [`extract_resource_from_input`] resource.
+/// Returns the distinct paths in input order. A call that carries both `path` and
+/// `file_path` has two resources: which of them a tool reads differs. For every other
+/// tool, or when no path can be read, a single [`extract_resource_from_input`] resource.
 pub fn extract_resources_from_input(input: &Value, tool_name: &str) -> Vec<String> {
+    let mut resources = call_paths(input, tool_name);
+    if resources.is_empty() {
+        resources.push(extract_resource_from_input(input, tool_name));
+    }
+    resources
+}
+
+/// The distinct paths of a call; none if it names no file.
+fn call_paths(input: &Value, tool_name: &str) -> Vec<String> {
     use codemason_tools_core::{apply_patch, multiedit, patch};
     let paths = match tool_name {
         "multi_edit" | "multiedit" => multiedit::permission_paths(input),
         "patch" => patch::permission_paths(input),
         "apply_patch" => apply_patch::permission_paths(input),
-        _ => Vec::new(),
+        // These read neither field.
+        name if name == "Bash" || name == crate::desk::TOOL || MEMORY_TOOLS.contains(&name) => {
+            Vec::new()
+        }
+        _ => ["path", "file_path", "destination"]
+            .iter()
+            .filter_map(|field| input.get(field)?.as_str())
+            .map(str::to_string)
+            .collect(),
     };
     let mut seen = std::collections::HashSet::new();
-    let mut resources: Vec<String> = paths
+    paths
         .into_iter()
         .filter(|p| seen.insert(p.clone()))
-        .collect();
-    if resources.is_empty() {
-        resources.push(extract_resource_from_input(input, tool_name));
-    }
-    resources
+        .collect()
 }
 
 /// Extract a resource identifier from tool input JSON for permission checks.
@@ -200,6 +331,11 @@ pub fn extract_resource_from_input(input: &Value, tool_name: &str) -> String {
             ("memory_recall", Some(query)) => query.to_string(),
             _ => format!("tool:{tool_name}"),
         };
+    }
+    // Likewise `desk_look` reads only `window`.
+    if tool_name == crate::desk::TOOL {
+        let window = input.get("window").and_then(Value::as_str);
+        return window.map_or_else(|| format!("tool:{tool_name}"), str::to_string);
     }
     // `Bash` executes `command` and nothing else. Reading `path`/`file_path`
     // first let a call carrying an extra, ignored field (e.g. `path: "ls"`)
@@ -427,6 +563,8 @@ pub const READ_ONLY_PERMISSION_CATEGORIES: &[&str] = &[
     "scheduled:read",
     "agent:read",
     "team:read",
+    // A look at a window that the person shares.
+    crate::desk::TOOL,
     // `TaskList`/`TaskGet` (the session task tracker) and the read-only
     // plan-mode and system introspection tools. `task` is declared by all four
     // `Task*` tools; three of them only read the session task list, and the
@@ -608,8 +746,12 @@ pub fn is_editor_tool(tool_name: &str) -> bool {
 /// [`EDITOR_TOOLS`]: every backend but `Local`, and any turn inside
 /// [`without_editor_tools`]. Sub-agents are covered by [`INTERACTIVE_TOOLS`].
 pub fn editor_tools_withheld(backend: codemason_config::ExecutionBackendKind) -> bool {
-    backend != codemason_config::ExecutionBackendKind::Local
-        || NO_EDITOR_TOOLS.try_with(|()| ()).is_ok()
+    backend != codemason_config::ExecutionBackendKind::Local || is_turn_of_server()
+}
+
+/// Whether this runs inside [`without_editor_tools`].
+pub(crate) fn is_turn_of_server() -> bool {
+    NO_EDITOR_TOOLS.try_with(|()| ()).is_ok()
 }
 
 /// Return `true` when `tool_name` waits on live user interaction and must
@@ -854,6 +996,11 @@ tokio::task_local! {
 }
 
 tokio::task_local! {
+    /// The note of [`with_question_note`].
+    static QUESTION_NOTE: Option<String>;
+}
+
+tokio::task_local! {
     /// Set while nobody is there to answer a prompt (see
     /// [`without_permission_prompts`]).
     static NO_PERMISSION_PROMPTS: ();
@@ -955,6 +1102,20 @@ where
     PERMISSION_CALL.scope(call, check).await
 }
 
+/// Run `fut` so that its permission prompts also show `note`, for something that
+/// the call itself does not hold.
+///
+/// The scope covers `fut` itself, not tasks it spawns with `tokio::spawn`.
+pub async fn with_question_note<F: std::future::Future>(note: Option<String>, fut: F) -> F::Output {
+    QUESTION_NOTE.scope(note, fut).await
+}
+
+/// The note of the [`with_question_note`] around the caller.
+pub(crate) fn question_note() -> Option<String> {
+    let note = QUESTION_NOTE.try_with(Clone::clone).ok(); // INTENTIONAL: unset means no note
+    note.flatten()
+}
+
 /// Run `fut` with nobody to answer permission prompts: a
 /// [`check_permission_with_prompt`] call that would ask is refused at once,
 /// and no request is published. Rules, `--yes` and YOLO mode decide as they
@@ -987,7 +1148,7 @@ pub fn without_editor_tools<F: std::future::Future>(
 /// [`without_permission_prompts`] it denies without asking.
 ///
 /// "Always" grants recorded via the reply are stored permanently on the
-/// checker.
+/// checker, for the `places` that `resource` stands for.
 async fn prompt_for_permission(
     checker: &Arc<parking_lot::RwLock<PermissionChecker>>,
     event_bus: &Arc<EventBus>,
@@ -996,6 +1157,7 @@ async fn prompt_for_permission(
     resource: &str,
     tool_name: &str,
     timeout_secs: u64,
+    places: &[Place],
 ) -> Result<PermissionAction> {
     if NO_PERMISSION_PROMPTS.try_with(|()| ()).is_ok() {
         log_decision(
@@ -1010,12 +1172,18 @@ async fn prompt_for_permission(
     let request_id = Uuid::new_v4().to_string();
     let mut rx = event_bus.subscribe();
 
+    let mut description = format!("{tool_name}: {resource}");
+    if let Some(note) = question_note() {
+        description.push('\n');
+        description.push_str(&note);
+    }
+
     // Publish request.
     event_bus.publish(Event::PermissionRequested {
         session_id: session_id.to_string(),
         request_id: request_id.clone(),
         permission: permission.to_string(),
-        description: format!("{tool_name}: {resource}"),
+        description,
         options: vec![],
         // The call this check runs for, when the dispatch said
         // (`check_permission_for_call`).
@@ -1065,7 +1233,9 @@ async fn prompt_for_permission(
                 );
                 if allowed && decision == crate::permission::PermissionDecision::Always {
                     let mut c = checker.write();
-                    c.record_always(permission, resource);
+                    for spelling in places.iter().filter_map(|place| place.spellings.first()) {
+                        c.record_always(permission, spelling.text());
+                    }
                     debug!(
                         "Recorded always-grant for permission={permission}, resource={resource}"
                     );
@@ -1165,6 +1335,44 @@ pub async fn check_permission_with_prompt(
     // cwd, so a session in another project is judged against its own tree.
     working_dir: &std::path::Path,
 ) -> Result<PermissionAction> {
+    let resource = CallResource {
+        permission: permission.to_string(),
+        text: resource.to_string(),
+        is_file: true,
+    };
+    check_resource_with_prompt(
+        checker,
+        event_bus,
+        session_id,
+        &resource,
+        tool_name,
+        auto_approve,
+        canonical_cache,
+        checkpoint_forced,
+        checkpoint_timeout_secs,
+        security_approved,
+        subagent_yolo,
+        working_dir,
+    )
+    .await
+}
+
+/// [`check_permission_with_prompt`] for a resource of [`call_resources`], which
+/// knows whether it is a file.
+pub(crate) async fn check_resource_with_prompt(
+    checker: &Arc<parking_lot::RwLock<PermissionChecker>>,
+    event_bus: &Arc<EventBus>,
+    session_id: &str,
+    resource: &CallResource,
+    tool_name: &str,
+    auto_approve: Option<bool>,
+    canonical_cache: Option<&codemason_tools_core::CanonicalPathCache>,
+    checkpoint_forced: bool,
+    checkpoint_timeout_secs: u64,
+    security_approved: bool,
+    subagent_yolo: bool,
+    working_dir: &std::path::Path,
+) -> Result<PermissionAction> {
     // Short-circuit if --yes / --no-prompt flag is set. A forced
     // destructive-action checkpoint (FR-015) suppresses this: auto-approval
     // may answer prompts automatically, but loop checkpoints are still
@@ -1184,6 +1392,10 @@ pub async fn check_permission_with_prompt(
         return Ok(PermissionAction::Allow);
     }
 
+    // Before the rules are locked: this asks the file system.
+    let places = resource.places(working_dir);
+    let (permission, resource) = (resource.permission.as_str(), resource.text.as_str());
+
     // Codeindex tools, team tools, task_* tools and the other hardwired
     // helpers never trigger interactive permission prompts - but they skip
     // only the prompt, not an explicit `deny` rule (owner decision D-02,
@@ -1191,7 +1403,7 @@ pub async fn check_permission_with_prompt(
     // Only `Deny` is honoured here; `Ask` (no rule) still falls through to the
     // hardwired approval, so they never prompt.
     if is_hardwired_auto_approved_tool(tool_name) {
-        if checker.read().check(permission, resource) == PermissionAction::Deny {
+        if check_rules(&checker.read(), permission, &places) == PermissionAction::Deny {
             log_decision(
                 tool_name,
                 permission,
@@ -1203,29 +1415,34 @@ pub async fn check_permission_with_prompt(
         return Ok(PermissionAction::Allow);
     }
 
-    // FR-004/FR-017: Check in-memory rules (dir_lists + PermissionChecker)
-    // BEFORE any filesystem I/O.  When an explicit rule already grants or
-    // denies the request, the blocking `canonicalize()` in the file:read
-    // auto-grant below is never reached.
+    // FR-004/FR-017: Check the rules (dir_lists + PermissionChecker) before
+    // the file:read auto-grant below. They resolve the path themselves
+    // (`CallResource::places`): a rule is about a file, not about how it is
+    // written.
     //
     // FR-015 (T-010): a forced destructive-action checkpoint suppresses the
     // allowlist auto-approve so the request reaches the checkpoint prompt.
-    if (permission.starts_with("file:")
-        || permission == "read"
-        || permission == "edit"
-        || permission == "write")
-        && !checkpoint_forced
-    {
+    if is_file_permission(permission) && !checkpoint_forced {
         use codemason_config::dir_lists::{get_compiled_allowlist, get_compiled_denylist};
 
         // The lists of the process, unless the checker brings its own.
         let own = checker.read().own_lists();
         let (denied, allowed) = match &own {
-            Some(own) => (own.dirs.is_denied(resource), own.dirs.is_allowed(resource)),
-            None => (
-                get_compiled_denylist().is_match(resource),
-                get_compiled_allowlist().is_match(resource),
+            Some(own) => (
+                places
+                    .iter()
+                    .any(|place| place.is_denied(&own.dirs.denylist)),
+                places
+                    .iter()
+                    .all(|place| place.is_allowed(&own.dirs.allowlist)),
             ),
+            None => {
+                let (denylist, allowlist) = (get_compiled_denylist(), get_compiled_allowlist());
+                (
+                    places.iter().any(|place| place.is_denied(&denylist)),
+                    places.iter().all(|place| place.is_allowed(&allowlist)),
+                )
+            }
         };
 
         // Denylist takes precedence - immediately reject
@@ -1245,11 +1462,8 @@ pub async fn check_permission_with_prompt(
         }
     }
 
-    // Check PermissionChecker (in-memory rule lookup - no I/O).
-    let action = {
-        let c = checker.read();
-        c.check(permission, resource)
-    };
+    // Check PermissionChecker.
+    let action = check_rules(&checker.read(), permission, &places);
 
     match action {
         PermissionAction::Allow | PermissionAction::Deny => {
@@ -1266,10 +1480,11 @@ pub async fn check_permission_with_prompt(
                     resource,
                     tool_name,
                     checkpoint_timeout_secs,
+                    &places,
                 )
                 .await;
             }
-            // Explicit policy decision - no prompt needed, no I/O performed.
+            // Explicit policy decision - no prompt needed.
             // Only a refusal is recorded; an allow is the tool-call event.
             if action == PermissionAction::Deny {
                 log_decision(
@@ -1294,6 +1509,15 @@ pub async fn check_permission_with_prompt(
                 );
                 return Ok(PermissionAction::Allow);
             }
+            // The person has chosen the window, which is the consent. Only a rule can
+            // want a question for each look.
+            if tool_name == crate::desk::TOOL && !checkpoint_forced {
+                let rules = checker.read();
+                let has_rule = |place: &Place| rules.has_rule(permission, &place.spellings);
+                if !places.iter().any(has_rule) {
+                    return Ok(PermissionAction::Allow);
+                }
+            }
             // The automatic sub-agent YOLO scope: a write-capable sub-agent
             // run has no user to answer a prompt, so the prompt would only
             // stall the run until the watchdog. Only a rule-less request gets
@@ -1302,13 +1526,7 @@ pub async fn check_permission_with_prompt(
                 return Ok(PermissionAction::Allow);
             }
             // No explicit rule matched.  Try the file:read auto-grant
-            // before falling through to an interactive prompt.  This is
-            // the only path that may perform a blocking `canonicalize()`.
-            //
-            // FR-004/FR-017: because the in-memory checks above already
-            // short-circuited, the canonicalise syscall fires only when no
-            // rule exists for the resource - i.e. on the first access to a
-            // new file, not on every call.
+            // before falling through to an interactive prompt.
             //
             // FR-015 (T-010): with a forced destructive-action checkpoint the
             // auto-grant is skipped - an allow rule never auto-approves a
@@ -1359,6 +1577,7 @@ pub async fn check_permission_with_prompt(
                 } else {
                     codemason_types::event::DEFAULT_PERMISSION_TIMEOUT_SECS
                 },
+                &places,
             )
             .await;
         }

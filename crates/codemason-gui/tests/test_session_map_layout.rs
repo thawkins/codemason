@@ -38,6 +38,8 @@ fn agent(key: &str, depth: usize, work: Work) -> MapAgent {
         session_id: None,
         name: key.to_string(),
         work,
+        prompt: None,
+        target: None,
         waits_for: Vec::new(),
         depth,
     }

@@ -337,6 +337,11 @@ pub async fn summarize_via_client(
         let mut next_heartbeat = SUMMARY_HEARTBEAT_SECS;
         let mut stream = client.chat(request).await?;
         let mut summary = String::new();
+        // Reasoning is not part of the summary, but counting it tells a reply
+        // that carried only reasoning (a thinking model whose whole budget
+        // went to thinking) apart from a model that simply said nothing.
+        let mut reasoning_chars = 0usize;
+        let mut finish: Option<FinishReason> = None;
         loop {
             if cancel.load(Ordering::Relaxed) {
                 bail!("compaction cancelled");
@@ -368,6 +373,7 @@ pub async fn summarize_via_client(
             }
             match event {
                 StreamEvent::TextDelta { text } => summary.push_str(&text),
+                StreamEvent::ReasoningDelta { text } => reasoning_chars += text.len(),
                 StreamEvent::Error { message } => {
                     bail!("compaction summarisation failed: {message}")
                 }
@@ -376,12 +382,24 @@ pub async fn summarize_via_client(
                 StreamEvent::Finish { reason } if reason.cut_off().is_some() => {
                     return Err(SummaryCutOff { reason }.into());
                 }
-                StreamEvent::Finish { .. } => break,
-                // Tool calls, reasoning deltas, usage, and rate-limit events are
-                // not expected from a no-tools summarisation request and are
-                // ignored.
+                StreamEvent::Finish { reason } => {
+                    finish = Some(reason);
+                    break;
+                }
+                // Tool calls, reasoning start/end markers, usage, and rate-limit
+                // events are not expected from a no-tools summarisation request
+                // and are ignored.
                 _ => {}
             }
+        }
+        if summary.trim().is_empty() {
+            warn!(
+                session_id,
+                reasoning_chars,
+                finish = ?finish,
+                elapsed_secs = started.elapsed().as_secs(),
+                "compaction summarisation stream ended with no answer text"
+            );
         }
         Ok(summary)
     };

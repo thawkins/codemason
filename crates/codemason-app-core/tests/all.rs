@@ -239,6 +239,10 @@ mod test_cost_report;
 mod test_cut_off_one_shot;
 #[path = "test_db_command.rs"]
 mod test_db_command;
+#[path = "test_desk_app.rs"]
+mod test_desk_app;
+#[path = "test_desk_turns.rs"]
+mod test_desk_turns;
 #[path = "test_diff_view.rs"]
 mod test_diff_view;
 #[path = "test_dirs_settings.rs"]
@@ -605,6 +609,8 @@ mod test_scheduled_command;
 mod test_scheduled_panel;
 #[path = "test_scheduled_workflow.rs"]
 mod test_scheduled_workflow;
+#[path = "test_scheduled_workflow_foreach.rs"]
+mod test_scheduled_workflow_foreach;
 #[path = "test_scrolling.rs"]
 mod test_scrolling;
 #[path = "test_search_field_caret.rs"]
@@ -796,6 +802,8 @@ mod test_thinking_selector;
 mod test_tool_display;
 #[path = "test_tool_event_state.rs"]
 mod test_tool_event_state;
+#[path = "test_tool_image_sweep.rs"]
+mod test_tool_image_sweep;
 #[path = "test_tool_list.rs"]
 mod test_tool_list;
 
@@ -936,6 +944,8 @@ mod test_workflow_drafting;
 mod test_workflow_dry_run;
 #[path = "test_workflow_editor.rs"]
 mod test_workflow_editor;
+#[path = "test_workflow_foreach_run.rs"]
+mod test_workflow_foreach_run;
 #[path = "test_workflow_pane.rs"]
 mod test_workflow_pane;
 #[path = "test_workflow_proposals.rs"]

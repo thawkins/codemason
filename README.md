@@ -54,7 +54,7 @@ command line, as an HTTP server and inside your editor.
 | | |
 | --- | --- |
 | ![Workflow editor](assets/screens/codemason-gui-workflow.png) | ![Research comparison](assets/screens/codemason-gui-research.png) |
-| **Workflows** - agents, commands, checks and approvals as steps | **Research** - alternatives scored by what matters to you |
+| **Workflows** - agents, commands, checks, lists of work and approvals as steps | **Research** - alternatives scored by what matters to you |
 | ![Context panel](assets/screens/codemason-gui-context.png) | ![Provider setup](assets/screens/codemason-gui-provider.png) |
 | **Context** - what the next request sends, by category | **Providers** - cloud and local, set up in the window |
 
@@ -72,6 +72,13 @@ git clone https://github.com/thawkins/codemason.git
 cd codemason
 cargo build --release   # the binary is target/release/cdmn
 ```
+
+On Linux a second program, `cdmn-desk`, lets a model look at windows that you choose. The app
+runs without it. To build it, install the PipeWire headers and clang
+(`libpipewire-0.3-dev libclang-dev` on Debian and Ubuntu, `pipewire-devel clang-devel` on
+Fedora), run `cargo build --release -p codemason-desk`, and keep it in the same folder as `cdmn`.
+The packages contain it. On the releases page it is also a file of its own,
+`cdmn-desk-<version>-linux-x86_64`; rename that to `cdmn-desk`.
 
 ## Quick start
 

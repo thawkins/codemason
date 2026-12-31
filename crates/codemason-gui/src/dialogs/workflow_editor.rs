@@ -28,7 +28,7 @@
 
 use std::collections::BTreeMap;
 
-use codemason_agent::workflow::LoadedWorkflow;
+use codemason_agent::workflow::{LoadedWorkflow, render};
 use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::{Answer, Asked, Next, Question};
 use codemason_app_core::diff_view::FileDiff;
@@ -328,7 +328,9 @@ impl Dialog<'_> {
             Question::Changed { on_disk, diff } => {
                 self.changed(ui, on_disk.is_some(), diff, end);
             }
-            Question::Start { loaded, .. } => self.start(ui, loaded),
+            Question::Start {
+                loaded, unpriced, ..
+            } => self.start(ui, loaded, unpriced),
         }
     }
 
@@ -389,7 +391,7 @@ impl Dialog<'_> {
             });
     }
 
-    fn start(&mut self, ui: &mut egui::Ui, loaded: &LoadedWorkflow) {
+    fn start(&mut self, ui: &mut egui::Ui, loaded: &LoadedWorkflow, unpriced: &[String]) {
         scroll_with_keys(ui);
         let workflow = &loaded.workflow;
         let name = &workflow.name;
@@ -401,6 +403,11 @@ impl Dialog<'_> {
             self.heading(ui, "Inputs");
             for (name, input) in &workflow.inputs {
                 self.input(ui, name, input);
+            }
+        }
+        for line in render::cost_limit(workflow, unpriced).lines() {
+            if !line.is_empty() {
+                self.text(ui, line);
             }
         }
         // They come last, so that a long list does not hide what runs.
@@ -648,6 +655,25 @@ pub(crate) fn what_it_does<'a>(
             });
             let what = format!("check by {by}{}", again.unwrap_or_default());
             (Icon::Search, what, run.as_deref())
+        }
+        Step::Foreach {
+            items,
+            max_items,
+            parallel,
+            role,
+            run,
+            ..
+        } => {
+            let by = match (run, role) {
+                (Some(_), _) => "command".to_string(),
+                (None, Some(role)) => agent(role),
+                (None, None) => "nothing to run".to_string(),
+            };
+            let at_once = parallel.unwrap_or(1);
+            let what = format!(
+                "for each item of {items}: {by}, up to {max_items} times, {at_once} at once"
+            );
+            (Icon::Loop, what, run.as_deref())
         }
         Step::Approval { message } => {
             let what = "asks you to approve".to_string();

@@ -90,6 +90,9 @@ impl App {
             // Apply what the Sandboxes panel and `/sandboxes` read and did.
             self.poll_sandbox_result();
 
+            // The window that the person chose for `DESK`, and its picture.
+            self.poll_desk();
+
             // Surface the /websearch test engine-diagnostic outcome.
             self.poll_websearch_test_result();
 

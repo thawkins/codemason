@@ -14,6 +14,7 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use super::Storage;
+use super::workflow_parts::{cancel_parts, interrupt_parts};
 
 /// What a new workflow run is created from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -856,14 +857,15 @@ pub(super) fn insert_run_on(
     Ok(())
 }
 
-/// Marks the steps that were running as `interrupted`: their runner is gone.
+/// Marks the steps and parts that were running as `interrupted`: their runner is
+/// gone.
 pub(super) fn interrupt_steps(conn: &Connection, id: &str) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE workflow_steps SET status = 'interrupted' \
          WHERE run_id = ?1 AND status = 'running'",
         params![id],
     )?;
-    Ok(())
+    interrupt_parts(conn, id)
 }
 
 /// Ends a run inside the caller's transaction, which has checked that it may.
@@ -884,11 +886,12 @@ fn end_run(
          WHERE run_id = ?1 AND status IN ('running', 'waiting')",
         params![id, now_ms],
     )?;
+    cancel_parts(tx, id, now_ms)?;
     Ok(())
 }
 
 /// The error for a stored status this version does not know.
-fn unknown_status(what: &str, stored: &str) -> FromSqlError {
+pub(super) fn unknown_status(what: &str, stored: &str) -> FromSqlError {
     FromSqlError::Other(format!("unknown workflow {what} status `{stored}`").into())
 }
 

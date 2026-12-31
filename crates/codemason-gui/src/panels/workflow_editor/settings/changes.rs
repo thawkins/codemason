@@ -11,12 +11,13 @@ use super::ATTEMPTS;
 
 /// One changed setting. It is made on the document as it is by then, so that two
 /// changes in one frame both count.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(in crate::panels::workflow_editor) enum Change {
     Description(String),
     AgentStarts(u32),
     Minutes(u32),
     Parallel(u32),
+    Cost(Option<f64>),
     InputRequired(String, bool),
     InputDefault(String, Option<String>),
     RoleAgent(String, String),
@@ -36,6 +37,9 @@ pub(in crate::panels::workflow_editor) enum StepChange {
     Repeat(Option<Repeat>),
     RepeatFrom(String),
     Attempts(u32),
+    Items(String),
+    MostItems(u32),
+    AtOnce(Option<u32>),
 }
 
 impl Change {
@@ -48,6 +52,7 @@ impl Change {
             | Self::AgentStarts(_)
             | Self::Minutes(_)
             | Self::Parallel(_)
+            | Self::Cost(_)
             | Self::InputRequired(..)
             | Self::InputDefault(..)
             | Self::RoleAgent(..)
@@ -67,6 +72,7 @@ impl Change {
             }),
             Self::Minutes(minutes) => Edit::SetLimits(Limits { minutes, ..limits }),
             Self::Parallel(parallel) => Edit::SetLimits(Limits { parallel, ..limits }),
+            Self::Cost(cost_usd) => Edit::SetLimits(Limits { cost_usd, ..limits }),
             Self::InputRequired(name, required) => {
                 let old = workflow.inputs.get(&name)?.clone();
                 let input = Input { required, ..old };
@@ -101,18 +107,26 @@ impl StepChange {
     fn make(self, step: &mut Step) {
         match (self, step) {
             (Self::Role(to), Step::Agent { role, .. }) => *role = to,
-            (Self::Role(to), Step::Check { role, .. }) => *role = Some(to),
+            (Self::Role(to), Step::Check { role, .. } | Step::Foreach { role, .. }) => {
+                *role = Some(to)
+            }
             (Self::Prompt(to), Step::Agent { prompt, .. }) => *prompt = to,
-            (Self::Prompt(to), Step::Check { prompt, .. }) => *prompt = Some(to),
+            (Self::Prompt(to), Step::Check { prompt, .. } | Step::Foreach { prompt, .. }) => {
+                *prompt = Some(to)
+            }
             (Self::Run(to), Step::Command { run, .. }) => *run = to,
-            (Self::Run(to), Step::Check { run, .. }) => *run = Some(to),
+            (Self::Run(to), Step::Check { run, .. } | Step::Foreach { run, .. }) => *run = Some(to),
             (Self::Message(to), Step::Approval { message }) => *message = to,
             (
                 Self::Timeout(to),
                 Step::Agent { timeout_secs, .. }
                 | Step::Command { timeout_secs, .. }
-                | Step::Check { timeout_secs, .. },
+                | Step::Check { timeout_secs, .. }
+                | Step::Foreach { timeout_secs, .. },
             ) => *timeout_secs = to,
+            (Self::Items(to), Step::Foreach { items, .. }) => *items = to,
+            (Self::MostItems(to), Step::Foreach { max_items, .. }) => *max_items = to,
+            (Self::AtOnce(to), Step::Foreach { parallel, .. }) => *parallel = to,
             (Self::Repeat(to), Step::Check { repeat, .. }) => *repeat = to,
             (
                 Self::RepeatFrom(to),
@@ -136,31 +150,39 @@ impl StepChange {
                 | Self::Timeout(_)
                 | Self::Repeat(_)
                 | Self::RepeatFrom(_)
-                | Self::Attempts(_),
+                | Self::Attempts(_)
+                | Self::Items(_)
+                | Self::MostItems(_)
+                | Self::AtOnce(_),
                 Step::Agent { .. }
                 | Step::Command { .. }
                 | Step::Check { .. }
+                | Step::Foreach { .. }
                 | Step::Approval { .. },
             ) => {}
         }
     }
 }
 
-/// The edit that has the check `id` made by an agent, or by a command.
-pub(in crate::panels::workflow_editor) fn switch_check(
+/// The edit that has the work of `id`, a check or a For each step, done by an agent,
+/// or by a command.
+pub(in crate::panels::workflow_editor) fn switch_worker(
     workflow: &Workflow,
     id: &str,
     by_agent: bool,
 ) -> Option<Edit> {
     let mut step = workflow.steps.get(id)?.clone();
-    let Step::Check {
+    let (Step::Check {
         role, prompt, run, ..
-    } = &mut step
+    }
+    | Step::Foreach {
+        role, prompt, run, ..
+    }) = &mut step
     else {
         return None;
     };
     if by_agent {
-        // As in a new check. Without a role the problems say what to do.
+        // As in a new step. Without a role the problems say what to do.
         let first = || workflow.roles.keys().next().cloned().unwrap_or_default();
         *role = Some(role.take().unwrap_or_else(first));
         *prompt = Some(prompt.take().unwrap_or_default());

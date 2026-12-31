@@ -55,7 +55,13 @@ pub enum ScriptedReply {
     SilentEof,
     /// The client panics instead of answering.
     Panic,
+    /// The provider refuses the request for good.
+    Refused,
 }
+
+/// The id of the provider that is billed, which `ollama` is not.
+#[allow(dead_code)]
+pub const BILLED: &str = "testprov";
 
 /// The mock provider. Build it with a struct literal and
 /// `..Default::default()` for the hooks a test does not use.
@@ -78,8 +84,12 @@ pub struct ScriptedProvider {
     /// Whether a reply reports the size of its request, as a provider does, and
     /// not a fixed number of tokens.
     pub reports_size: bool,
+    /// Models besides `qwen3:latest`, and whether each sees pictures.
+    pub more_models: Vec<(&'static str, bool)>,
     /// The thinking config advertised on the one model.
     pub thinking_config: Option<ThinkingConfig>,
+    /// Whether this is the provider [`BILLED`] and not `ollama`. It needs a key.
+    pub billed: bool,
 }
 
 /// The client `ScriptedProvider::create_client` hands out; shares the
@@ -125,7 +135,13 @@ impl LlmClient for ScriptedClient {
         request: ChatRequest,
     ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
         let size = codemason_agent::compaction::estimate_chat_request_tokens(&request);
+        // The model `refuses` answers as a provider whose model takes no pictures.
+        let refused =
+            request.model == "refuses" && format!("{:?}", request.messages).contains("ImageUrl");
         self.captured.lock().expect("captured lock").push(request);
+        if refused {
+            anyhow::bail!("API error (400): image input is not supported");
+        }
         self.call_count.fetch_add(1, Ordering::SeqCst);
         let reply = {
             let mut replies = self.replies.lock().expect("replies lock");
@@ -152,6 +168,7 @@ impl LlmClient for ScriptedClient {
         }
         let mut events: Vec<StreamEvent> = match reply {
             ScriptedReply::Panic => panic!("scripted panic"),
+            ScriptedReply::Refused => anyhow::bail!("API error (400): bad request"),
             ScriptedReply::TextOnly(text) => vec![
                 StreamEvent::TextDelta {
                     text: text.to_string(),
@@ -209,15 +226,15 @@ impl LlmClient for ScriptedClient {
 #[async_trait::async_trait]
 impl Provider for ScriptedProvider {
     fn id(&self) -> &'static str {
-        "ollama"
+        if self.billed { BILLED } else { "ollama" }
     }
     fn name(&self) -> &'static str {
         "Scripted Mock Ollama"
     }
     fn default_models(&self) -> Vec<ModelInfo> {
-        vec![ModelInfo {
+        let qwen = ModelInfo {
             id: "qwen3:latest".to_string(),
-            provider_id: "ollama".to_string(),
+            provider_id: self.id().to_string(),
             name: "Qwen3".to_string(),
             cost: Cost {
                 input: 0.0,
@@ -235,7 +252,14 @@ impl Provider for ScriptedProvider {
             request_multiplier: None,
             thinking_config: self.thinking_config.clone(),
             max_context_window: None,
-        }]
+        };
+        let more = self.more_models.iter().map(|(id, vision)| {
+            let mut model = qwen.clone();
+            model.id = (*id).to_string();
+            model.capabilities.vision = *vision;
+            model
+        });
+        more.chain([qwen.clone()]).collect()
     }
     fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
         self

@@ -747,6 +747,9 @@ impl SessionProcessor {
             crate::tool::filter_forge_tools(effective_defs, forge, alias_table);
         let backend = session_config.effective_execution_backend();
         let effective_defs = crate::tool::filter_editor_tools(effective_defs, backend, alias_table);
+        let desk_withheld = crate::desk::is_withheld(session_id, self.session_manager.storage());
+        let effective_defs =
+            crate::tool::filter_desk_tool(effective_defs, desk_withheld, alias_table);
 
         // Lazy tool loading (spec `metatoolspec` FR-009, FR-012, FR-013): in
         // lazy mode the system prompt's tool reference and the deferred manifest
@@ -815,6 +818,7 @@ impl SessionProcessor {
                         .collect();
                     let base = crate::tool::filter_forge_tools(Arc::new(base), forge, alias_table);
                     let base = crate::tool::filter_editor_tools(base, backend, alias_table);
+                    let base = crate::tool::filter_desk_tool(base, desk_withheld, alias_table);
                     (base, set.manifest().to_string())
                 }
                 None => (effective_defs, String::new()),
@@ -1029,6 +1033,34 @@ impl SessionProcessor {
             .unwrap_or(0)
     }
 
+    /// Whether the model takes pictures: as the user's config says, else unless it
+    /// is known to take none. If one that is not known takes none, its provider
+    /// refuses the request, which is then repeated without them.
+    async fn takes_images(&self, turn: &TurnClient) -> bool {
+        let model_ref = &turn.model_ref;
+        let (provider_id, model_id) = (&model_ref.provider_id, &model_ref.model_id);
+        let configured = turn
+            .session_config
+            .provider
+            .get(provider_id.as_str())
+            .and_then(|provider| provider.models.get(model_id.as_str()))
+            .and_then(|model| model.capabilities.as_ref());
+        if let Some(capabilities) = configured {
+            return capabilities.vision;
+        }
+        let registry = &self.provider_registry;
+        let model = if provider_id == "ollama" {
+            // Asked once per process: a stored list can be from before the app
+            // asked Ollama for vision, and then calls every model blind.
+            registry.resolve_model_async(provider_id, model_id).await
+        } else if let Some(model) = registry.resolve_model(provider_id, model_id) {
+            Some(model)
+        } else {
+            self.discovered_model(model_ref).await
+        };
+        !model.is_some_and(|model| model.is_known_blind())
+    }
+
     /// The model's entry in the stored list of runtime-discovered models.
     async fn discovered_model(
         &self,
@@ -1141,7 +1173,9 @@ impl SessionProcessor {
                             Arc::try_unwrap(base).unwrap_or_else(|arc| (*arc).clone());
                         let tail = history_to_chat_messages(&history[base_len..]).await;
                         rebuilt.extend(tail);
-                        Arc::new(rebuilt)
+                        let mut rebuilt = Arc::new(rebuilt);
+                        super::history::drop_old_tool_images(&mut rebuilt);
+                        rebuilt
                     }
                     None => Arc::new(history_to_chat_messages(&history).await),
                 };
@@ -1215,6 +1249,14 @@ impl SessionProcessor {
         let mut retry_without_reasoning = false;
         let mut last_input_tokens: u64 = 0;
         let mut last_output_tokens: u64 = 0;
+        // Asked for each request: the model can change within a session.
+        let has_images = super::history::tool_images_sent(&loop_state.chat_messages) > 0;
+        if has_images
+            && !self.takes_images(turn).await
+            && let Some(messages) = crate::llm::without_tool_images(&loop_state.chat_messages)
+        {
+            loop_state.chat_messages = Arc::new(messages);
+        }
 
         'retry: for attempt in 0..=max_retries {
             let mut saw_completed_tool_call = false;
@@ -1359,6 +1401,24 @@ impl SessionProcessor {
                 match chat_result {
                     Ok(s) => s,
                     Err(e) => {
+                        // Else each later request would fail as well: the
+                        // pictures stay in the conversation.
+                        if attempt < max_retries
+                            && super::history::may_refuse_images(&e.to_string())
+                            && let Some(messages) =
+                                crate::llm::without_tool_images(&loop_state.chat_messages)
+                        {
+                            loop_state.chat_messages = Arc::new(messages);
+                            self.event_bus.publish(Event::AgentNotice {
+                                session_id: session_id.to_string(),
+                                message: format!(
+                                    "The request with the pictures of tools was refused ({}). \
+                                     Asking again without them.",
+                                    crate::sanitize::redact_secrets(&e.to_string())
+                                ),
+                            });
+                            continue 'retry;
+                        }
                         // Returns only to retry; every other path bails.
                         self.handle_chat_failure(
                             session_id,

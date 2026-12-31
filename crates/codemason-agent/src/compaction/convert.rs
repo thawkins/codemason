@@ -9,6 +9,11 @@ use std::collections::HashMap;
 
 use crate::llm::{ChatContent, ChatMessage as LlmChatMessage, ContentPart};
 use crate::message::{ImageData, Message, MessagePart, Role, ToolCallState, ToolCallStatus};
+use crate::session::history::TOOL_IMAGE_LABEL;
+
+/// Added to the result of a tool whose picture a compaction drops.
+const TOOL_IMAGE_GONE: &str = "\n[The picture is no longer sent: the conversation was shortened. \
+     Call the tool again to see it.]";
 
 /// A location of an assistant [`MessagePart::ToolCall`] awaiting its result.
 type PendingToolUse = (usize, usize);
@@ -79,8 +84,26 @@ pub(crate) fn chat_messages_to_messages(chat_messages: &[LlmChatMessage]) -> Vec
                 parts.push(MessagePart::Text { text: text.clone() });
             }
             ChatContent::Parts(content_parts) => {
+                let has_result = msg.has_tool_result();
+                // Where the note about a picture of a tool goes.
+                let mut last_result: Option<PendingToolUse> = None;
                 for part in content_parts {
                     match part {
+                        // The picture of a tool, and the text in front of it, do
+                        // not stay: without its result it would look like one that
+                        // the user attached. The result names it already.
+                        ContentPart::Text { text }
+                            if has_result && text.starts_with(TOOL_IMAGE_LABEL) => {}
+                        ContentPart::ImageUrl { .. } if has_result => {
+                            if let Some((mi, pi)) = last_result
+                                && let Some(MessagePart::ToolCall { state, .. }) = messages
+                                    .get_mut(mi)
+                                    .and_then(|message| message.parts.get_mut(pi))
+                                && let Some(serde_json::Value::String(output)) = &mut state.output
+                            {
+                                output.push_str(TOOL_IMAGE_GONE);
+                            }
+                        }
                         ContentPart::Text { text } => {
                             parts.push(MessagePart::Text { text: text.clone() });
                         }
@@ -126,7 +149,9 @@ pub(crate) fn chat_messages_to_messages(chat_messages: &[LlmChatMessage]) -> Vec
                                         }
                                         None
                                     });
-                            if paired.is_none() {
+                            if paired.is_some() {
+                                last_result = pending.get(tool_use_id.as_str()).copied();
+                            } else {
                                 parts.push(MessagePart::Text {
                                     text: format!("[tool result {tool_use_id}]: {content}"),
                                 });

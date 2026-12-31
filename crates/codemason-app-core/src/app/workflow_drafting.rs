@@ -505,6 +505,14 @@ impl App {
         register_workflow_tools(&self.session_processor.tool_registry, Arc::new(desk));
     }
 
+    /// Give the agents of this app's sessions the tool that looks at the windows the
+    /// person shares. It is offered only while `DESK` is on. Only the desktop app calls
+    /// it, once, before any session has a turn.
+    pub fn offer_desk_look(&self) {
+        let tool = Arc::new(codemason_agent::tool::desk_look::DeskLookTool);
+        self.session_processor.tool_registry.register(tool);
+    }
+
     /// Answer all requests of the tools that nobody has given up. It reads no file and
     /// checks no workflow. Called when no session and no workflow is entered.
     pub(super) fn answer_workflow_desk(&mut self) {

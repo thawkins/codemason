@@ -29,7 +29,7 @@ use codemason_config::{Capabilities, Cost};
 use codemason_types::ThinkingConfig;
 use codemason_types::event::FinishReason;
 
-use super::ollama_shared::estimate_context_window;
+use super::ollama_shared::{estimate_context_window, show_model};
 use super::wire::decode::{StreamKey, ToolCallAccumulator};
 use super::wire::profile_table::OPENAI_CHAT;
 use super::wire::trace;
@@ -288,9 +288,12 @@ impl OllamaClient {
             // Request usage in the final stream frame like OpenAI.
             body["stream_options"] = json!({ "include_usage": true });
 
-            if let Some(think) = think_flag_from_request(request) {
-                body["think"] = json!(think);
-            }
+            // Always name the flag: a reasoning model thinks by default when
+            // it is absent, and a request with no thinking configuration (the
+            // compaction summariser, a one-shot call) asks for a plain reply.
+            // The built-in default is `ThinkingConfig::off`, so an absent
+            // configuration means the same as `Off`.
+            body["think"] = json!(think_flag_from_request(request).unwrap_or(false));
         }
         compat.finish()
     }
@@ -734,6 +737,19 @@ impl ToolKeyResolver {
     }
 }
 
+/// Whether an Ollama server answers at the given base URL.
+///
+/// # Arguments
+///
+/// * `base_url` - the server, or `None` for the default one.
+pub async fn is_ollama_up(base_url: Option<&str>) -> bool {
+    let provider = base_url.map_or_else(OllamaProvider::new, OllamaProvider::with_url);
+    provider.discover_models().await.is_ok()
+}
+
+/// How many models of a local server are asked for their details at once.
+const MODELS_ASKED_AT_ONCE: usize = 8;
+
 /// Queries the Ollama server at the given base URL for available models.
 ///
 /// Returns model metadata suitable for display, including estimated context
@@ -761,6 +777,8 @@ impl ToolKeyResolver {
 /// # }
 /// ```
 pub async fn list_ollama_models(base_url: Option<&str>) -> Result<Vec<ModelInfo>> {
+    use futures::StreamExt as _;
+
     let provider = match base_url {
         Some(url) => OllamaProvider::with_url(url),
         None => OllamaProvider::new(),
@@ -771,9 +789,23 @@ pub async fn list_ollama_models(base_url: Option<&str>) -> Result<Vec<ModelInfo>
         .await
         .context("Could not discover Ollama models")?;
 
+    // The list does not say which models see, so each is asked for. One that does
+    // not answer counts as blind.
+    let url = provider.base_url.as_str();
+    let names: Vec<String> = entries.iter().map(|entry| entry.name.clone()).collect();
+    let sees: Vec<bool> = futures::stream::iter(names)
+        .map(|name| async move {
+            let details = show_model(url, "", &name).await;
+            details.is_some_and(|details| details.has_vision())
+        })
+        .buffered(MODELS_ASKED_AT_ONCE)
+        .collect()
+        .await;
+
     let models = entries
         .into_iter()
-        .map(|entry| {
+        .zip(sees)
+        .map(|(entry, vision)| {
             let display_name = format_model_name(&entry.name, &entry.details);
             let ctx = estimate_context_window(&entry.details.parameter_size);
             let reasoning = model_supports_binary_thinking(&entry.name);
@@ -795,7 +827,7 @@ pub async fn list_ollama_models(base_url: Option<&str>) -> Result<Vec<ModelInfo>
                 capabilities: Capabilities {
                     reasoning,
                     streaming: true,
-                    vision: false,
+                    vision,
                     tool_use: true,
                     thinking_levels,
                 },

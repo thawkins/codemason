@@ -388,6 +388,7 @@ pub(crate) async fn dispatch_tool_with_permissions(
         id: tc.id.clone(),
         name: tc.name.clone(),
         input: tool_input.clone(),
+        note: crate::session::permissions::question_note(),
     };
     if tc.name == "Bash" {
         let sub_commands = split_bash_command(&resource);
@@ -441,18 +442,16 @@ pub(crate) async fn dispatch_tool_with_permissions(
             "Permission denied for one or more sub-commands"
         ));
     }
-    // A multi-file edit is checked once per file it writes, like a `Bash`
-    // call per sub-command, so a rule or grant for one file never covers
-    // another; every other tool has exactly one resource.
+    // A call is checked once per file it touches, like a `Bash` call per
+    // sub-command, so a rule or grant for one file never covers another.
     for resource in
-        crate::session::permissions::extract_resources_from_input(&tool_input, tool.name())
+        crate::session::permissions::call_resources(perm_category, tool.name(), &tool_input)
     {
         permit_resource(
             &call,
             permission_checker,
             event_bus,
             session_id_for_perm,
-            perm_category,
             &resource,
             &tc.name,
             auto_approve,
@@ -485,8 +484,7 @@ async fn permit_resource(
     permission_checker: &Arc<parking_lot::RwLock<crate::permission::PermissionChecker>>,
     event_bus: &Arc<EventBus>,
     session_id_for_perm: &str,
-    perm_category: &str,
-    resource: &str,
+    resource: &crate::session::permissions::CallResource,
     tool_name: &str,
     auto_approve: Option<bool>,
     tool_ctx: &ToolContext,
@@ -497,11 +495,10 @@ async fn permit_resource(
 ) -> anyhow::Result<()> {
     let permission_action = crate::session::permissions::check_permission_for_call(
         call.clone(),
-        check_permission_with_prompt(
+        crate::session::permissions::check_resource_with_prompt(
             permission_checker,
             event_bus,
             session_id_for_perm,
-            perm_category,
             resource,
             tool_name,
             auto_approve,
@@ -523,7 +520,7 @@ async fn permit_resource(
             // safe-default intervention.
             if checkpoint_forced {
                 Err(anyhow::anyhow!(
-                    crate::session::permissions::checkpoint_reason(tool_name, resource)
+                    crate::session::permissions::checkpoint_reason(tool_name, &resource.text)
                 ))
             } else {
                 Err(anyhow::anyhow!("Permission denied by user or policy"))
@@ -2573,6 +2570,11 @@ impl SessionProcessor {
         } else {
             definitions
         };
+        let definitions = crate::tool::filter_desk_tool(
+            definitions,
+            !registry.adopted_sets().offers_desk_tool(session_id),
+            &AliasTable::default(),
+        );
         let limit = registry.adopted_sets().tool_limit(session_id);
         let definitions = if limit == crate::agent::ToolLimit::None {
             definitions
@@ -3828,6 +3830,7 @@ impl SessionProcessor {
         #[allow(clippy::needless_borrow)]
         let session_id: &str = &session_id_arc;
         let _working = super::working::Working::begin(session_id);
+        crate::desk::desk().begin_turn(session_id);
 
         // 1. Store user message, then start the turn's activity-log run.
         let run_id = self.store_turn_user_message(session_id, &user_msg).await?;
@@ -3839,6 +3842,25 @@ impl SessionProcessor {
             Err(e) => return self.refuse_turn(session_id, &user_msg.id, e).await,
         };
         let config = self.config_under(rules.as_ref());
+
+        // Every real turn carries a resolved thinking config. A sub-agent, a
+        // background agent, a team member and a `cdmn turn` from `cdmn serve`
+        // all arrive here with an agent that has none - only an interactive turn
+        // is resolved through `App::apply_selected_model_and_thinking` - and
+        // leaving it to the provider default would give such a turn something
+        // the user did not ask for (on a reasoning model, "thinking on", even
+        // under `/thinking off`).
+        let turn_agent = {
+            let mut turn_agent = agent.clone();
+            crate::agent::apply_turn_thinking(
+                &mut turn_agent,
+                &config,
+                &self.provider_registry,
+                crate::agent::persisted_thinking_level(self.session_manager.storage()),
+            );
+            turn_agent
+        };
+        let agent = &turn_agent;
 
         // ACP agents (spec `openhands` FR-022): when the active agent is bound to
         // an external ACP agent, relay the turn to it over JSON-RPC on stdio
@@ -3893,6 +3915,13 @@ impl SessionProcessor {
         // has since got or lost the tools of the workflow editor, for example
         // by moving to a sandbox.
         let editor_tools_changed = self.note_editor_tools(session_id, &turn, agent);
+        // Likewise when the person turns `DESK` on or off.
+        let desk_changed = {
+            let offered = turn.tool_registry.get(crate::desk::TOOL).is_some()
+                && !crate::desk::is_withheld(session_id, self.session_manager.storage());
+            let sets = turn.tool_registry.adopted_sets();
+            sets.offer_desk_tool(session_id, offered)
+        };
         // Likewise a chat that is switched to `/plan`, and back.
         let limit_changed = turn
             .tool_registry
@@ -3901,6 +3930,7 @@ impl SessionProcessor {
         if codemason_config::tools_lazy_load::mode() != codemason_config::LazyLoadMode::Off
             && crate::tool::lazy_load::resolve_failure().is_none()
             && (editor_tools_changed
+                || desk_changed
                 || limit_changed
                 || self.adopted_sets().get(session_id).is_none())
         {
@@ -5941,7 +5971,7 @@ impl SessionProcessor {
         RunCost {
             meter,
             bus: self.event_bus.clone(),
-            storage: self.session_manager.storage().clone(),
+            sessions: Arc::clone(&self.session_manager),
             session_id: session_id.to_string(),
             run_id: run_id.to_string(),
             model_id: turn.model_ref.model_id.clone(),
@@ -6060,9 +6090,11 @@ impl SessionProcessor {
             agent_is_subagent,
             forge,
             backend,
+            desk_withheld: crate::desk::is_withheld(session_id, self.session_manager.storage()),
         };
         let eager = crate::tool::filter_forge_tools(defs, forge, &turn.alias_table);
         let eager = crate::tool::filter_editor_tools(eager, backend, &turn.alias_table);
+        let eager = crate::tool::filter_desk_tool(eager, filters.desk_withheld, &turn.alias_table);
 
         // Lazy tool loading (spec `metatoolspec` FR-003, FR-008, FR-012,
         // FR-013, FR-014).
@@ -7312,7 +7344,7 @@ struct RunCost {
     /// Records the turn's requests.
     meter: TurnMeter,
     bus: Arc<EventBus>,
-    storage: Arc<crate::storage::Storage>,
+    sessions: Arc<SessionManager>,
     session_id: String,
     run_id: String,
     model_id: String,
@@ -7326,7 +7358,7 @@ impl RunCost {
     fn publish(&self, duration_ms: u64) {
         let requests = self.meter.requests();
         let summary = RunCostSummary::new(&self.run_id, &requests);
-        self.store(&summary, requests, duration_ms);
+        self.store(&summary, &requests, duration_ms);
         self.bus.publish(Event::RunCostSummary {
             session_id: self.session_id.clone(),
             model_id: self.model_id.clone(),
@@ -7341,7 +7373,7 @@ impl RunCost {
     /// Persists the summary so it can be attached to an explicit
     /// `--include-cost` session export (FR-018). Stored separately from the
     /// transcript so the default export never leaks cost.
-    fn store(&self, summary: &RunCostSummary, requests: Vec<RequestCost>, duration_ms: u64) {
+    fn store(&self, summary: &RunCostSummary, requests: &[RequestCost], duration_ms: u64) {
         self.stored.store(true, Ordering::Relaxed);
         let row = crate::storage::RunCostSummaryRow {
             id: self.run_id.clone(),
@@ -7354,19 +7386,7 @@ impl RunCost {
             created_at: chrono::Utc::now().to_rfc3339(),
             detail: summary.detail.clone(),
         };
-        let storage = Arc::clone(&self.storage);
-        let write = move || {
-            // Best-effort persist: a failure silently breaks the
-            // `--include-cost` export, so at least log it.
-            if let Err(e) = storage.create_run_cost(&row, &group_parts(&requests)) {
-                tracing::warn!(error = %e, "run cost summary persist failed");
-            }
-        };
-        // A drop can come after the runtime is gone; no task waits then.
-        match tokio::runtime::Handle::try_current() {
-            Ok(runtime) => drop(runtime.spawn_blocking(write)),
-            Err(_) => write(),
-        }
+        self.sessions.write_cost(row, group_parts(requests));
     }
 }
 
@@ -7380,7 +7400,7 @@ impl Drop for RunCost {
             let summary = RunCostSummary::new(&self.run_id, &requests);
             self.store(
                 &summary,
-                requests,
+                &requests,
                 self.started.elapsed().as_millis() as u64,
             );
         }
@@ -7493,12 +7513,14 @@ struct TurnToolFilters {
     forge: Option<crate::project::RemoteKind>,
     /// Where the session's tools run (the filter of the editor's tools).
     backend: codemason_config::ExecutionBackendKind,
+    /// Whether the session may not look at the shared windows.
+    desk_withheld: bool,
 }
 
 impl TurnToolFilters {
     /// Filter `definitions` with the turn's filters, in order: the agent
     /// allowlist, the active loop's tool set, the sub-agent interactive block,
-    /// then the forge filter and the one of the workflow editor's tools.
+    /// then the forge filter and those of the workflow editor's tools and `desk_look`.
     ///
     /// This is the one place the outbound array's filters are applied to an
     /// adopted-set resolution - the turn's first array and each step's
@@ -7521,7 +7543,8 @@ impl TurnToolFilters {
             .cloned()
             .collect();
         let admitted = crate::tool::filter_forge_tools(Arc::new(admitted), self.forge, alias_table);
-        crate::tool::filter_editor_tools(admitted, self.backend, alias_table)
+        let admitted = crate::tool::filter_editor_tools(admitted, self.backend, alias_table);
+        crate::tool::filter_desk_tool(admitted, self.desk_withheld, alias_table)
     }
 }
 
@@ -8357,6 +8380,10 @@ mod tool_phase {
                         editor_tools_withheld: crate::session::permissions::editor_tools_withheld(
                             turn.session_config.effective_execution_backend(),
                         ),
+                        desk_withheld: crate::desk::is_withheld(
+                            session_id,
+                            self.session_manager.storage(),
+                        ),
                         agent_deny_rules: agent_deny_rules.clone(),
                         // The automatic sub-agent YOLO scope's membership test,
                         // resolved once from the surface this turn was offered. A
@@ -8687,14 +8714,20 @@ mod tool_phase {
             // after every call of the step has been awaited and its
             // permission verdict settled, so this line can never run while
             // a verdict is unresolved - the step could not have reached it.
+            let answer = crate::session::history::step_answer(
+                std::mem::take(&mut state.tool_result_parts),
+                &batch_entries,
+            )
+            .await;
             Arc::make_mut(&mut state.chat_messages).push(ChatMessage {
                 role: "assistant".to_string(),
                 content: ChatContent::Parts(std::mem::take(&mut state.assistant_content_parts)),
             });
             Arc::make_mut(&mut state.chat_messages).push(ChatMessage {
                 role: "user".to_string(),
-                content: ChatContent::Parts(std::mem::take(&mut state.tool_result_parts)),
+                content: ChatContent::Parts(answer),
             });
+            crate::session::history::drop_old_tool_images(&mut state.chat_messages);
             ControlFlow::Continue(())
         }
     }

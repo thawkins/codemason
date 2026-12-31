@@ -93,6 +93,14 @@ impl PriceBook {
         cost_of(usage, list_price.as_ref())
     }
 
+    /// Whether the cost of a request to a model can be known before it is sent:
+    /// it has a price now, or the provider does not charge per token.
+    #[must_use]
+    pub fn covers(&self, provider_id: &str, model_id: &str) -> bool {
+        NOT_BILLED.contains(&provider_id)
+            || self.list_price(provider_id, model_id, Utc::now()).is_some()
+    }
+
     /// The price of the first source that has one, at the time `at`.
     pub(super) fn list_price(
         &self,

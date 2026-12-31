@@ -1100,6 +1100,10 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
         description: "Execution backend: /backend [<kind>] | open the switcher, or switch to a kind",
     },
     SlashCommandDef {
+        trigger: "desk",
+        description: "Let models look at windows you share: /desk | on | off | windows | help",
+    },
+    SlashCommandDef {
         trigger: "sandboxes",
         description: "Sandboxes on other systems: /sandboxes | list | stop <session> | delete <session> [--yes] | cleanup [--yes] | help",
     },
@@ -4363,6 +4367,8 @@ pub struct App {
     /// The Sandboxes panel (`/sandboxes`), present while it is open. Boxed to
     /// keep `App` small.
     pub sandbox_panel: Option<Box<super::SandboxPanel>>,
+    /// The dialog of the `DESK` switch.
+    pub(super) desk_dialog: Box<super::desk::DeskDialog>,
     /// The background work of that panel and of `/sandboxes`. Boxed as well.
     pub sandbox_jobs: Box<super::SandboxJobs>,
     /// Whether the log panel is visible.
@@ -4605,7 +4611,8 @@ pub struct App {
     /// Parent session of every sub-agent child session spawned while any
     /// sub-agent is running, so the Sessions tree can hang a running
     /// grandchild under its nearest listed ancestor after its own parent
-    /// task has finished. Cleared once no sub-agent runs.
+    /// task has finished. Once no sub-agent runs, only what is above those in
+    /// [`Self::agents_history`] stays.
     pub subagent_parents: HashMap<String, String>,
     /// Which session shows each workflow run this process advances or has
     /// parked, by the run's own session.

@@ -1059,6 +1059,7 @@ fn request_for_call(
                 id: "call-1".to_string(),
                 name: tool.to_string(),
                 input,
+                note: None,
             }),
             timeout_secs: None,
         })
@@ -1102,6 +1103,7 @@ fn test_permission_dialog_names_the_subagent_beside_a_preview() {
                 id: "call-sub".to_string(),
                 name: "Bash".to_string(),
                 input: serde_json::json!({"command": "rm -rf target"}),
+                note: None,
             }),
             timeout_secs: None,
         })
@@ -1110,6 +1112,33 @@ fn test_permission_dialog_names_the_subagent_beside_a_preview() {
     wait_shown(&mut harness);
     harness.get_by_label(COMMAND_LABEL);
     harness.get_by_label_contains("Asked by sub-agent explore");
+}
+
+/// The item of a For each step is not in the command, so the dialog shows it below.
+#[test]
+fn test_permission_dialog_shows_the_note_of_a_call_below_the_command() {
+    let (_rt, events, mut harness) = rig(|_| {});
+    events
+        .send(Event::PermissionRequested {
+            session_id: SESSION.to_string(),
+            request_id: "req-item".to_string(),
+            permission: "bash".to_string(),
+            description: "Bash: wc".to_string(),
+            options: Vec::new(),
+            tool_call: Some(codemason_types::event::PermissionToolCall {
+                id: "call-item".to_string(),
+                name: "Bash".to_string(),
+                input: serde_json::json!({"command": "wc -l \"$CODEMASON_ITEM\""}),
+                note: Some("Item 3: docs/a.md".to_string()),
+            }),
+            timeout_secs: None,
+        })
+        .expect("send permission request");
+    harness.run();
+    wait_shown(&mut harness);
+    let command = harness.get_by_label_contains("wc -l").rect();
+    let note = harness.get_by_label_contains("Item 3: docs/a.md").rect();
+    assert!(note.top() >= command.bottom(), "{note:?} {command:?}");
 }
 
 /// A workflow step's prompt names the workflow and the step above the preview.
@@ -1132,6 +1161,7 @@ fn test_permission_dialog_names_the_workflow_step() {
                 id: "call-step".to_string(),
                 name: "Bash".to_string(),
                 input: serde_json::json!({"command": "rm -rf target"}),
+                note: None,
             }),
             timeout_secs: None,
         })

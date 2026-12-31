@@ -299,15 +299,13 @@ impl Settling {
     }
 }
 
-/// Take the keys that must not reach egui's focus or the App: `Esc` while the
-/// backend menu is open, which the App would close the panel with; the repeats of
-/// a held Enter or Space, which would press whatever has the keyboard by then, such
-/// as Delete; and those that scroll the unfolded messages.
+/// Take the repeats of a held Enter or Space, which would press whatever has the
+/// keyboard by then.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context, before the router reads input.
-pub fn prepare(ctx: &egui::Context) {
+pub(super) fn drop_repeats(ctx: &egui::Context) {
     ctx.input_mut(|input| {
         input.events.retain(|event| {
             !matches!(
@@ -321,6 +319,18 @@ pub fn prepare(ctx: &egui::Context) {
             )
         });
     });
+}
+
+/// Take the keys that must not reach egui's focus or the App: `Esc` while the
+/// backend menu is open, which the App would close the panel with; the repeats of
+/// a held Enter or Space, which would press whatever has the keyboard by then, such
+/// as Delete; and those that scroll the unfolded messages.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, before the router reads input.
+pub fn prepare(ctx: &egui::Context) {
+    drop_repeats(ctx);
     if ctx.memory(|memory| memory.has_focus(messages_id())) {
         scroll_keys(ctx);
     }

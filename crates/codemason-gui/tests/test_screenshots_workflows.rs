@@ -29,6 +29,7 @@ use codemason_agent::task::AgentManager;
 use codemason_agent::workflow::DisplayStatus;
 use codemason_app_core::app::{App, ConfiguredProvider, ProviderSource};
 use codemason_app_core::theme_tokens::ThemeSelection;
+use codemason_app_core::workflow_pane::ItemText;
 use codemason_config::{Capabilities, Cost};
 use codemason_gui::Shell;
 use codemason_gui::bridge::spawn_event_bridge;
@@ -951,4 +952,18 @@ fn test_picture_workflows_dry_run() {
     me.picture("dry-run-2-end");
     let runs = me.app().storage.workflow_runs(10).expect("runs");
     assert!(runs.is_empty(), "nothing was started");
+}
+
+#[test]
+fn test_picture_workflows_check_scripts() {
+    let mut me = window(&["check-scripts"], Vec::new());
+    me.command("/workflow run check-scripts");
+    me.command("/workflow view");
+    me.allow_until(DisplayStatus::Waiting);
+    me.card("check");
+    me.click(Role::ListBoxOption, "3 missing.sh");
+    me.step_until("the output is read", |app| {
+        app.workflow_pane.item_output() != ItemText::NotRead
+    });
+    me.picture("check-scripts-1-items");
 }

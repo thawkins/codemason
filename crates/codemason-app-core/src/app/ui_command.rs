@@ -110,6 +110,9 @@ pub enum UiCommand {
     EditLog(bool),
     /// Turn YOLO mode on (`true`) or off.
     Yolo(bool),
+    /// Open the dialog of the `DESK` switch. It is no toggle, because only the
+    /// dialog's own button turns `DESK` on.
+    Desk,
     /// Bring the Auto-fix pane to the front.
     ///
     /// The status bar's Auto-fix chip is an assist chip, so pressing it has to
@@ -234,6 +237,7 @@ impl App {
             }
             UiCommand::EditLog(on) => self.handle_editlog_command(on_off(on)),
             UiCommand::Yolo(on) => self.slash_yolo(on_off(on)),
+            UiCommand::Desk => self.open_desk(),
             UiCommand::AutofixPanel => self.set_autofix_panel_shown(true),
         }
         if self.status == status_before {

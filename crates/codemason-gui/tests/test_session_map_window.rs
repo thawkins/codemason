@@ -14,6 +14,7 @@ use codemason_app_core::app::{PendingQuestion, QuestionRequest, SessionView, Spe
 use codemason_app_core::message_blocks::SpecTaskState;
 use codemason_app_core::session_map::{Snapshot, SpecRunState, Work};
 use codemason_app_core::sessions_sidebar_state;
+use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::dialogs::spec_coverage;
 use codemason_gui::dock::PaneId;
 use codemason_gui::metrics::space;
@@ -591,4 +592,55 @@ fn its_window_opens_as_large_as_that_of_a_workflow() {
     let builder = builder.expect("it is open");
     assert_eq!(builder.inner_size, Some(vec2(900.0, 700.0)));
     assert_eq!(builder.min_inner_size, Some(vec2(320.0, 240.0)));
+}
+
+/// The list is in the main window, and the menu of a card where the card is.
+#[test]
+fn the_menu_of_a_card_opens_and_works_in_the_window_of_the_map() {
+    let mut rig = rig();
+    show(&mut rig, working());
+    rig.tear_off(MAP);
+    rig.steps(4);
+    let id = viewport_id(MAP);
+    let opens = |rig: &mut Rig| {
+        rig.windows
+            .right_click(id, |label| label.starts_with("s, working"));
+        rig.steps(3);
+        assert!(rig.app().sidebar.menu.is_some());
+        assert!(rig.windows.has_label(id, SESSION_MENU_TITLE));
+        assert!(rig.harness.query_by_label(SESSION_MENU_TITLE).is_none());
+    };
+    opens(&mut rig);
+    rig.press_in(MAP, Modifiers::NONE, Key::ArrowDown);
+    let cursor = rig.app().sidebar.menu.as_ref().map(|menu| menu.cursor);
+    assert_eq!(cursor, Some(1), "it gets the keys");
+    rig.press_in(MAP, Modifiers::NONE, Key::Escape);
+    assert!(rig.app().sidebar.menu.is_none());
+    assert!(!rig.app().sidebar.focused, "the list does not get them");
+
+    opens(&mut rig);
+    rig.windows.right_click(id, |label| label == "Fit");
+    rig.steps(3);
+    assert!(
+        rig.app().sidebar.menu.is_none(),
+        "a press beside it closes it"
+    );
+    opens(&mut rig);
+    rig.windows.click(id, "Move to section");
+    rig.steps(3);
+    let has_submenu = |rig: &Rig| {
+        let app = rig.app();
+        app.sidebar
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.submenu.is_some())
+    };
+    assert!(has_submenu(&rig));
+
+    // A key in the main window closes it, and so does the end of its window.
+    rig.type_text("x");
+    assert!(rig.app().sidebar.menu.is_none());
+    opens(&mut rig);
+    rig.close_window(MAP);
+    assert!(rig.app().sidebar.menu.is_none());
 }

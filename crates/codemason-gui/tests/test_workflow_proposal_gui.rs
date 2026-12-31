@@ -128,7 +128,7 @@ fn with(sign: char, text: &str, before: Option<&str>, after: Option<&str>) -> Ef
 }
 
 impl Rig {
-    fn proposal(&self) -> &ProposalView {
+    pub(crate) fn proposal(&self) -> &ProposalView {
         self.document().proposal().expect("a proposal waits")
     }
 
@@ -146,7 +146,7 @@ impl Rig {
         self.proposal().number
     }
 
-    fn propose(&mut self, changes: &Value) -> u64 {
+    pub(crate) fn propose(&mut self, changes: &Value) -> u64 {
         let number = self.propose_unseen(changes);
         self.harness.run_steps(5);
         number

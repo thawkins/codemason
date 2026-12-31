@@ -1,0 +1,37 @@
+[package]
+name = "codemason-desk"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "cdmn-desk: captures the windows that a person has chosen, for the codemason app"
+
+autotests = false
+
+[[bin]]
+name = "cdmn-desk"
+path = "src/main.rs"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[dependencies]
+codemason-types = { path = "../codemason-types" }
+anyhow = { workspace = true }
+image = { workspace = true }
+serde_json = { workspace = true }
+
+# The capture itself exists on Linux only. `pipewire` links the system library
+# of that name, which is why this is a program of its own and not a part of `cdmn`.
+[target.'cfg(target_os = "linux")'.dependencies]
+# 0.13 and not 0.14: it uses the `zbus` 5 that the GUI has, so there is one copy of it.
+ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "screencast"] }
+base64 = { workspace = true }
+futures = { workspace = true }
+pipewire = "0.10.1"
+tokio = { workspace = true }
+
+[lints]
+workspace = true

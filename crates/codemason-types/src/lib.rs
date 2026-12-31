@@ -24,6 +24,7 @@ pub mod caret;
 pub mod cli_out;
 /// What requests and turns cost, shared by every screen that shows it.
 pub mod cost;
+pub mod desk;
 pub mod error;
 pub mod event;
 /// SEC-codemason-*-001 (SECTASKS MS-05 T-067/T-068): shared security guards.

@@ -55,7 +55,10 @@ use codemason_types::message::{Message, MessagePart, Role};
 
 use codemason_config::compaction::CompactionConfig;
 
-use crate::session::history::{TOOL_DEFINITION_OVERHEAD_BYTES, tool_result_bytes_for_llm};
+use crate::session::history::{
+    TOOL_DEFINITION_OVERHEAD_BYTES, tool_image_label, tool_result_bytes_for_llm,
+};
+use codemason_tools_core::tool_image::images_of;
 
 /// Characters per token for the estimation fallback.
 ///
@@ -207,6 +210,10 @@ pub fn estimate_history_message_tokens(message: &Message) -> usize {
                 bytes += call_id.len() + tool.len() + input;
                 result_bytes += call_id.len() + tool_result_bytes_for_llm(tool, state);
                 results += 1;
+                for image in images_of(state.output.as_ref()) {
+                    result_bytes += tool_image_label(tool, call_id, &image).len();
+                    images += 1;
+                }
             }
         }
     }

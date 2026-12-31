@@ -743,7 +743,7 @@ fn openai_chat_message(
         .filter(|part| matches!(part, ContentPart::ToolResult { .. }))
         .collect();
     if !results.is_empty() {
-        return results
+        let mut entries: Vec<serde_json::Value> = results
             .iter()
             .map(|part| {
                 let ContentPart::ToolResult {
@@ -781,6 +781,22 @@ fn openai_chat_message(
             })
             .filter(|entry| !entry.is_null())
             .collect();
+        // What stands beside the results - the guidance of a hook, the picture of
+        // a tool - has no place in a `role:"tool"` entry. It follows all of them,
+        // because nothing may come between the results of one step.
+        let is_beside = |part: &ContentPart| {
+            matches!(
+                part,
+                ContentPart::Text { .. } | ContentPart::ImageUrl { .. }
+            )
+        };
+        if parts.iter().any(is_beside) {
+            entries.push(serde_json::json!({
+                "role": msg.role,
+                "content": openai_content(parts)
+            }));
+        }
+        return entries;
     }
     vec![serde_json::json!({
         "role": msg.role,
@@ -932,8 +948,24 @@ fn ollama_native_message(
     // end its own turns there - the stall the agent loop then had to nudge.
     let merge_text = has_text && msg.role == "assistant" && !tool_calls.is_empty();
     let mut entries = Vec::with_capacity(1 + tool_calls.len() + results.len());
-    if has_text && !merge_text {
-        entries.push(serde_json::json!({ "role": msg.role, "content": content }));
+    // The guidance of a hook and the pictures of tools stand behind the first
+    // result, and follow all of them. A text in front of the results stays there.
+    let first_result = parts
+        .iter()
+        .position(|part| matches!(part, ContentPart::ToolResult { .. }));
+    let (in_front, behind) = parts.split_at(first_result.unwrap_or(parts.len()));
+    let beside_results = |parts: &[ContentPart], images: &[&str]| {
+        let has_text = parts.iter().any(|p| matches!(p, ContentPart::Text { .. }));
+        (has_text || !images.is_empty()).then(|| {
+            let mut entry = serde_json::json!({ "role": msg.role, "content": joined_text(parts) });
+            if !images.is_empty() {
+                entry["images"] = serde_json::json!(images);
+            }
+            entry
+        })
+    };
+    if !merge_text {
+        entries.extend(beside_results(in_front, &[]));
     }
     if !tool_calls.is_empty() {
         let call_text = if merge_text {
@@ -951,7 +983,10 @@ fn ollama_native_message(
         }
         entries.push(entry);
     }
-    entries.extend(results);
+    if first_result.is_some() {
+        entries.extend(results);
+        entries.extend(beside_results(behind, &images));
+    }
     entries
 }
 
@@ -1259,9 +1294,16 @@ fn responses_items(
                     _ => None,
                 })
                 .collect();
-            if !content_parts.is_empty() {
-                items.push(serde_json::json!({ "role": role, "content": content_parts }));
-            }
+            let message = (!content_parts.is_empty())
+                .then(|| serde_json::json!({ "role": role, "content": content_parts }));
+            // The text of a step comes before its calls, and what stands beside
+            // results after them.
+            let (before, after) = if msg.has_tool_result() {
+                (None, message)
+            } else {
+                (message, None)
+            };
+            items.extend(before);
             for part in parts {
                 match part {
                     ContentPart::ToolUse { id, name, input } => {
@@ -1295,6 +1337,7 @@ fn responses_items(
                     ContentPart::Reasoning { .. } => {}
                 }
             }
+            items.extend(after);
         }
     }
     Ok(items)

@@ -35,6 +35,7 @@ pub mod prompt_builders;
 /// REST+SSE and mirror its event stream locally (spec `openhands` FR-021,
 /// FR-031, FR-034).
 pub mod remote_dispatch;
+pub mod rule_paths;
 pub mod stall_guard;
 pub mod stream_buffer;
 pub(crate) mod text_toolcalls;
@@ -59,6 +60,7 @@ pub fn finish_reason_label(reason: &FinishReason) -> &'static str {
 }
 
 use chrono::{DateTime, Utc};
+use codemason_types::cost::CostPart;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -158,6 +160,8 @@ pub struct SessionSummary {
 pub struct SessionManager {
     storage: Arc<Storage>,
     event_bus: Arc<EventBus>,
+    /// How many cost summaries are being written.
+    cost_writes: Arc<tokio::sync::watch::Sender<usize>>,
 }
 
 impl SessionManager {
@@ -180,8 +184,48 @@ impl SessionManager {
     /// let event_bus = Arc::new(EventBus::new(128));
     /// let manager = SessionManager::new(storage, event_bus);
     /// ```
-    pub const fn new(storage: Arc<Storage>, event_bus: Arc<EventBus>) -> Self {
-        Self { storage, event_bus }
+    pub fn new(storage: Arc<Storage>, event_bus: Arc<EventBus>) -> Self {
+        Self {
+            storage,
+            event_bus,
+            cost_writes: Arc::default(),
+        }
+    }
+
+    /// Store the cost of a turn and its `parts` in the background. A failure is
+    /// logged only: it must not end the turn.
+    #[doc(hidden)]
+    pub fn write_cost(&self, row: crate::storage::RunCostSummaryRow, parts: Vec<CostPart>) {
+        /// Counts down also when the write panics or never runs.
+        struct Writing(Arc<tokio::sync::watch::Sender<usize>>);
+        impl Drop for Writing {
+            fn drop(&mut self) {
+                self.0.send_modify(|count| *count -= 1);
+            }
+        }
+        self.cost_writes.send_modify(|count| *count += 1);
+        let writing = Writing(Arc::clone(&self.cost_writes));
+        let storage = Arc::clone(&self.storage);
+        let write = move || {
+            let _writing = writing;
+            if let Err(e) = storage.create_run_cost(&row, &parts) {
+                tracing::warn!(error = %e, "run cost summary persist failed");
+            }
+        };
+        // A turn can be dropped after the runtime is gone; no task waits then.
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn_blocking(write)),
+            Err(_) => write(),
+        }
+    }
+
+    /// Wait until every [`Self::write_cost`] that has begun is stored, for a reader
+    /// that must know what the last turn cost.
+    #[doc(hidden)]
+    pub async fn flush_cost_writes(&self) {
+        let mut writes = self.cost_writes.subscribe();
+        // INTENTIONAL: the sender lives as long as `self`, so this cannot fail.
+        let _ = writes.wait_for(|count| *count == 0).await;
     }
 
     /// Return the per-session [`SessionState`] cache (FR-006 / FR-007).

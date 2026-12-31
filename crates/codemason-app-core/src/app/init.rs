@@ -263,6 +263,7 @@ impl App {
             ),
             backend_panel: None,
             sandbox_panel: None,
+            desk_dialog: Box::default(),
             sandbox_jobs: Box::default(),
             show_log,
             show_tasks_panel: false,

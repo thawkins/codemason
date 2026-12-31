@@ -305,6 +305,8 @@ impl App {
         if let Some(refresh) = self.price_refresh.take() {
             refresh.abort();
         }
+        // No window stays shared once the app is gone.
+        codemason_agent::desk::desk().stop_all().await;
         // Dropping a job aborts it (`Drop for SwarmAutoComplete`); doing it
         // here rather than when the App drops also covers a platform whose
         // process ends without dropping the App (macOS `terminate:`).

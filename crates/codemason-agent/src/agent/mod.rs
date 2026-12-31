@@ -693,7 +693,10 @@ impl AgentInfo {
                 let allowed = names.iter().filter(|name| self.tool_limit.allows(name));
                 Some(allowed.cloned().collect())
             }
-            _ => Some(limited.into_iter().map(String::from).collect()),
+            _ => {
+                let limited = limited.iter().chain(tool_limit::APP_TOOLS);
+                Some(limited.map(ToString::to_string).collect())
+            }
         }
     }
 
@@ -1353,6 +1356,73 @@ pub fn apply_fallback_thinking(
     {
         agent.thinking = fallback_thinking_for_model_ref(config, provider_registry, model_ref);
     }
+}
+
+/// The storage key of the thinking level the user picked in the app.
+const THINKING_LEVEL_SETTING: &str = "thinking_level";
+
+/// The storage key that marks [`THINKING_LEVEL_SETTING`] as a deliberate choice.
+const THINKING_LEVEL_EXPLICIT_SETTING: &str = "thinking_level_explicit";
+
+/// The thinking level the user picked explicitly, as the app persists it.
+///
+/// The level alone is not a choice - it may be the `auto` left by an older run -
+/// so a level counts only with its companion flag, except when it is a level
+/// that cannot be anything but a choice. This mirrors
+/// `App::load_persisted_thinking_level`, and lives here because a turn resolved
+/// without the app (a sub-agent, a background agent, a `cdmn serve` message) has
+/// to follow the same choice.
+#[must_use]
+pub fn persisted_thinking_level(storage: &crate::storage::Storage) -> Option<ThinkingLevel> {
+    let explicit = match storage.get_setting(THINKING_LEVEL_EXPLICIT_SETTING) {
+        Ok(value) => value.is_some_and(|value| value == "1"),
+        Err(e) => {
+            tracing::debug!(error = %e, "could not read the explicit thinking level flag");
+            false
+        }
+    };
+    let raw = match storage.get_setting(THINKING_LEVEL_SETTING) {
+        Ok(value) => value?,
+        Err(e) => {
+            tracing::debug!(error = %e, "could not read the persisted thinking level");
+            return None;
+        }
+    };
+    match serde_json::from_value::<ThinkingLevel>(Value::String(raw)) {
+        // `auto` with no deliberate choice says nothing about what the user
+        // wants, so the model's own config decides.
+        Ok(ThinkingLevel::Auto) if !explicit => None,
+        Ok(level) => Some(level),
+        Err(e) => {
+            tracing::debug!(error = %e, "unreadable persisted thinking level");
+            None
+        }
+    }
+}
+
+/// Applies the thinking config a real turn must carry when `agent` has none.
+///
+/// Precedence: the level the user picked explicitly, then
+/// [`fallback_thinking_for_model_ref`] (config per-model -> provider -> model
+/// metadata -> off). An agent that already carries a config keeps it.
+///
+/// Every path that turns an agent into LLM turns calls this. The provider
+/// default is not a substitute for it: on a reasoning model that default is
+/// "thinking on", which is neither what `/thinking off` asks for nor what the
+/// app's built-in default says, so a turn that never resolved the config gets
+/// whichever of the two the provider happens to do.
+pub fn apply_turn_thinking(
+    agent: &mut AgentInfo,
+    config: &crate::Config,
+    provider_registry: &crate::provider::ProviderRegistry,
+    persisted: Option<ThinkingLevel>,
+) {
+    if agent.thinking.is_none()
+        && let Some(level) = persisted
+    {
+        agent.thinking = Some(ThinkingConfig::new(level));
+    }
+    apply_fallback_thinking(agent, config, provider_registry);
 }
 
 /// Resolve a default model for the given agent when no model is configured.

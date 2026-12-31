@@ -13,9 +13,14 @@ use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
 use codemason_storage::{WorkflowRunRow, WorkflowStepRow};
+use codemason_types::sanitize::REDACTION_PLACEHOLDER;
+use codemason_workflow::items::ListSource;
 use codemason_workflow::{
-    Exit, OutputView, Reference, RunState, Step, Workflow, references, render, skipped_output,
+    Exit, ItemText, OutputView, Reference, RunState, Step, Workflow, references, render,
+    render_item, skipped_output,
 };
+
+use super::steps::CommandItem;
 
 /// A run, as far as its finished steps were fed to it.
 pub(super) struct Progress {
@@ -94,23 +99,88 @@ impl Progress {
     ///
     /// For a template that validation does not accept.
     pub(super) fn fill(&self, template: &str) -> anyhow::Result<String> {
+        Ok(render(template, &self.inputs, &self.outputs(template)?)?)
+    }
+
+    /// Fill the prompt `template` of a For each step for one `item`.
+    ///
+    /// # Errors
+    ///
+    /// For a template that validation does not accept.
+    pub(super) fn fill_item(&self, template: &str, item: &CommandItem) -> anyhow::Result<String> {
+        let outputs = self.outputs(template)?;
+        let item = ItemText {
+            number: item.number,
+            text: &item.text,
+        };
+        Ok(render_item(template, &self.inputs, &outputs, item)?)
+    }
+
+    /// The text of the list that `items` of a For each step names, and what wrote it.
+    ///
+    /// # Errors
+    ///
+    /// When `items` is not one placeholder, or its step did not run.
+    pub(super) fn list(&self, items: &str) -> anyhow::Result<(String, ListSource)> {
+        let reference = references(items)?.pop();
+        match reference.context("the list is not a placeholder")? {
+            Reference::Input(name) => {
+                let text = self.inputs.get(&name);
+                let text = text.with_context(|| format!("the input `{name}` has no value"))?;
+                Ok((text.clone(), ListSource::Text))
+            }
+            Reference::StepOutput(step) => {
+                let text = match self.state.output_view(&step) {
+                    OutputView::Latest => self.latest_output(&step),
+                    OutputView::Skipped | OutputView::Empty => {
+                        return Err(anyhow!("the step `{step}` with the list did not run"));
+                    }
+                };
+                let source = match self.workflow.steps.get(&step) {
+                    Some(Step::Command { .. } | Step::Check { run: Some(_), .. }) => {
+                        ListSource::Command
+                    }
+                    Some(
+                        Step::Agent { .. }
+                        | Step::Check { run: None, .. }
+                        | Step::Foreach { .. }
+                        | Step::Approval { .. },
+                    )
+                    | None => ListSource::Text,
+                };
+                // A path with a hidden part names another file, or none.
+                if source == ListSource::Command && text.contains(REDACTION_PLACEHOLDER) {
+                    return Err(anyhow!(
+                        "the list has a part that was hidden because it looks like a secret \
+                         ({REDACTION_PLACEHOLDER}); leave that item out or rename it"
+                    ));
+                }
+                Ok((text, source))
+            }
+            Reference::Item => Err(anyhow!("the list cannot be an item")),
+        }
+    }
+
+    fn latest_output(&self, step: &str) -> String {
+        let row = self.latest.get(step);
+        row.and_then(|row| row.output.clone()).unwrap_or_default()
+    }
+
+    /// What each step that `template` reads shows now.
+    fn outputs(&self, template: &str) -> anyhow::Result<BTreeMap<String, String>> {
         let mut outputs = BTreeMap::new();
         for reference in references(template)? {
             let Reference::StepOutput(step) = reference else {
                 continue;
             };
             let output = match self.state.output_view(&step) {
-                OutputView::Latest => self
-                    .latest
-                    .get(&step)
-                    .and_then(|row| row.output.clone())
-                    .unwrap_or_default(),
+                OutputView::Latest => self.latest_output(&step),
                 OutputView::Skipped => skipped_output(&step),
                 OutputView::Empty => String::new(),
             };
             outputs.insert(step, output);
         }
-        Ok(render(template, &self.inputs, &outputs)?)
+        Ok(outputs)
     }
 
     /// The text that the waiting approval `step` showed when it was asked.
@@ -124,9 +194,13 @@ impl Progress {
     pub(super) fn approval_text(&self, step: &str) -> anyhow::Result<String> {
         match self.workflow.steps.get(step) {
             Some(Step::Approval { message }) => self.fill(message),
-            Some(Step::Agent { .. } | Step::Command { .. } | Step::Check { .. }) | None => {
-                Err(anyhow!("the stored workflow has no approval `{step}`"))
-            }
+            Some(
+                Step::Agent { .. }
+                | Step::Command { .. }
+                | Step::Check { .. }
+                | Step::Foreach { .. },
+            )
+            | None => Err(anyhow!("the stored workflow has no approval `{step}`")),
         }
     }
 }

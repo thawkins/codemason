@@ -302,6 +302,7 @@ fn the_request_of_a_command_leads_to_its_session() {
             workflow: "flow".to_string(),
             step_id: step.map(ToString::to_string),
             step_session_id: step.map(|step| format!("{step}-session")),
+            item: None,
             status: "running".to_string(),
             message: None,
         };

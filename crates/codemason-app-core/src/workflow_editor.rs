@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 use codemason_agent::workflow::desk::{DeskError, MAX_STEPS, MAX_TEXT, ProposalState};
 use codemason_agent::workflow::{WorkflowFile, WorkflowService, check};
 pub use codemason_workflow::{
-    CARD, Change, Edit, EditError, Effect, Input, Issue, Item, Limits, Mark, Repeat, Role,
-    Severity, Step, Workflow, free_id, is_valid_id,
+    CARD, Change, Edit, EditError, Effect, Input, Issue, Item, Limits, MOST_ITEMS, Mark, Repeat,
+    Role, Severity, Step, Workflow, free_id, is_valid_id,
 };
 use codemason_workflow::{
     COLUMN, Edited, Link, ParseError, Preview, Proposal, ROW, SpliceError, apply, layout, new_text,
@@ -75,6 +75,8 @@ pub enum StepKind {
     Command,
     /// A check, at first by an agent.
     Check,
+    /// The same for every item of a list, at first by an agent.
+    Foreach,
     /// A question to a person.
     Approval,
 }
@@ -1075,6 +1077,16 @@ impl Document {
                 repeat: None,
                 timeout_secs: None,
             },
+            // Without a list the problems say what to do.
+            StepKind::Foreach => Step::Foreach {
+                items: String::new(),
+                max_items: 20,
+                parallel: None,
+                role: Some(role()),
+                prompt: Some(String::new()),
+                run: None,
+                timeout_secs: None,
+            },
             StepKind::Approval => Step::Approval {
                 message: String::new(),
             },
@@ -1486,6 +1498,9 @@ fn is_named(workflow: &Workflow, id: &str) -> bool {
             Step::Check { prompt, repeat, .. } => {
                 prompt.as_ref().is_some_and(|p| p.contains(&template))
                     || repeat.as_ref().is_some_and(|r| r.from == id)
+            }
+            Step::Foreach { items, prompt, .. } => {
+                items.contains(&template) || prompt.as_ref().is_some_and(|p| p.contains(&template))
             }
             Step::Approval { message } => message.contains(&template),
         })

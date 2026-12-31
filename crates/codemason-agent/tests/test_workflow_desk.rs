@@ -1331,3 +1331,31 @@ async fn dropping_all_sets_does_not_bring_them_back() {
     assert_eq!(chat.adopted(), [""; 0]);
     assert!(!has_any(&chat.in_tool_info().await));
 }
+
+/// It is handed over like any other: the person decides, and nothing is saved or run.
+#[tokio::test]
+async fn an_agent_can_propose_a_foreach_step() {
+    let desk = Arc::new(StandIn::default());
+    let each = json!({
+        "type": "foreach", "items": "{{steps.list.output}}", "max_items": 5, "parallel": 2,
+        "run": "echo \"$CODEMASON_ITEM\"",
+    });
+    let workflow = json!({
+        "version": 2,
+        "name": "flow",
+        "limits": { "cost_usd": 2.5 },
+        "steps": { "list": { "type": "command", "run": "echo '[1]'" }, "each": each },
+        "links": [{ "from": "list", "on": "done", "to": "each" }],
+    });
+    let input = json!({ "name": "flow", "workflow": workflow });
+    let told = run(&desk, "workflow_draft", input).await.unwrap();
+    assert!(told.starts_with(HANDED_OVER), "{told}");
+    let changes = json!([{ "op": "add_step", "id": "each", "step": each }]);
+    let mut input = propose_input();
+    input["changes"] = changes;
+    let told = run(&desk, "workflow_propose", input).await.unwrap();
+    assert!(told.starts_with(HANDED_OVER), "{told}");
+    let calls = desk.calls();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].contains(r#""cost_usd":2.5"#) && calls[0].contains("foreach"));
+}

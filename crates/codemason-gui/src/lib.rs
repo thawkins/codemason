@@ -137,6 +137,8 @@ pub struct GuiOptions {
     pub log_rx: TuiLogReceiver,
     /// Path of the session database.
     pub db_path: PathBuf,
+    /// The saved `DESK` switch.
+    pub desk: codemason_config::desk::DeskConfig,
     /// Config files that were loaded, for the startup announcement.
     pub config_paths: Vec<PathBuf>,
     /// The config jobs of the file that `--config` names; `None` to read them
@@ -233,6 +235,7 @@ pub async fn run_gui(opts: GuiOptions) -> anyhow::Result<()> {
         startup,
         log_rx,
         db_path,
+        desk,
         launcher,
         config_paths,
         scheduled,
@@ -266,6 +269,8 @@ pub async fn run_gui(opts: GuiOptions) -> anyhow::Result<()> {
     }
     // Before startup, which can start the first turn.
     app.offer_workflow_drafting();
+    app.offer_desk_look();
+    app.start_desk(&desk);
     // Runs here, on the runtime thread and inside its context, before the
     // window exists: it spawns the health check and Auto-fix watcher on the
     // runtime and does the blocking session and history reads off the UI

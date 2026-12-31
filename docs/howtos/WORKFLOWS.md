@@ -5,7 +5,7 @@ steps with links between them, and run it as often as you want. codemason starts
 step at the right time, repeats work that fails a check, and stops to ask you where you
 said it should.
 
-This manual explains how workflows work and how to set them up, then builds five of them
+This manual explains how workflows work and how to set them up, then builds six of them
 step by step:
 
 | Example | Shows | Needs a model |
@@ -15,6 +15,7 @@ step by step:
 | [3. project-audit](#example-3-project-audit) | Three agents at the same time, and one that sums up | Yes |
 | [4. fix-until-green](#example-4-fix-until-green) | A loop around your tests, with two different endings | Yes |
 | [5. test-and-review](#example-5-ask-the-agent) | The agent draws the workflow for you, and changes it | Yes |
+| [6. check-scripts](#example-6-check-scripts) | One command for every item of a list | No |
 
 **New to workflows?** Do [Setup](#setup) and then [Example 1](#example-1-release-check).
 Come back to [How workflows work](#how-workflows-work) when you want to build your own.
@@ -22,8 +23,8 @@ Come back to [How workflows work](#how-workflows-work) when you want to build yo
 - [How workflows work](#how-workflows-work)
 - [Setup](#setup)
 - Examples [1](#example-1-release-check), [2](#example-2-build-and-review),
-  [3](#example-3-project-audit), [4](#example-4-fix-until-green) and
-  [5](#example-5-ask-the-agent)
+  [3](#example-3-project-audit), [4](#example-4-fix-until-green),
+  [5](#example-5-ask-the-agent) and [6](#example-6-check-scripts)
 - [Try a workflow before you run it](#try-a-workflow-before-you-run-it)
 - [Follow, stop and continue a run](#follow-stop-and-continue-a-run)
 - [Run workflows from a shell or a script](#run-workflows-from-a-shell-or-a-script)
@@ -38,7 +39,7 @@ Come back to [How workflows work](#how-workflows-work) when you want to build yo
 
 ### Steps and exits
 
-A workflow has four types of step. Every step ends with one of its **exits**, and the
+A workflow has five types of step. Every step ends with one of its **exits**, and the
 exit decides what runs next.
 
 | Step | Does | Exits |
@@ -46,6 +47,7 @@ exit decides what runs next.
 | `agent` | Gives a prompt to an agent, which can read, edit and run things | `done`, `failed` |
 | `command` | Runs a shell command | `done` (exit code 0), `failed` |
 | `check` | Judges the work, with an agent or a command | `confirmed`, `contradicted`, `uncertain` |
+| `foreach` | Runs an agent or a command once for every item of a list | `done` (every item was), `failed` |
 | `approval` | Asks you and waits, for as long as it takes | `approved`, `rejected` |
 
 A check by a command is `confirmed` with exit code 0 and `contradicted` with any other
@@ -85,14 +87,40 @@ When the check is `contradicted`, everything from `build` up to the check runs a
 are used up, `contradicted` follows its link, or fails the run if it has none.
 `uncertain` never repeats.
 
+### Lists
+
+A **For each** step (`foreach` in the file) does the same work for every item of a list.
+
+- **The list** is an input, or what an earlier step gave back. It must be a JSON array, such as
+  `["a.md", "b.md"]`. Its items are texts, numbers, `true`, `false` or objects.
+- **`max_items` is needed.** A longer list fails the step before anything runs. So does a list
+  that cannot be read. An empty list is `done` at once.
+- **One failed item does not stop the others.** When all have ended, the step is `done` if every
+  item was, else `failed` with a text such as `1 of 3 items failed`.
+- **Items run one after the other,** unless you set `parallel`.
+- **The step gives back** a JSON array with `item`, `exit` and `output` for each item, in the order
+  of the list. Each output is cut at 4,000 characters there; the run keeps all of it.
+
+An agent gets the item where its prompt has `{{item}}`. A command gets it in the variable
+`CODEMASON_ITEM`, and its number, from 1, in `CODEMASON_ITEM_NUMBER`. Write the variable in
+double quotes: `"$CODEMASON_ITEM"`.
+
+To make a list with a command, let it print a JSON array. This one lists the Markdown files that
+Git knows; it needs [jq](https://jqlang.org):
+
+```sh
+git ls-files -z '*.md' | jq -Rsc 'split("\u0000")[:-1]'
+```
+
 ### Passing text between steps
 
-Prompts and approval messages can have two placeholders:
+Prompts and approval messages can have placeholders:
 
 | Placeholder | Becomes |
 | --- | --- |
 | `{{inputs.goal}}` | The input `goal`, which you give when you start the run |
 | `{{steps.build.output}}` | What the step `build` gave back |
+| `{{item}}` | The item, only in the prompt of a [For each](#lists) step |
 
 What a step gives back depends on its type: the reply of an agent, the exit code of a
 command and what it printed, the reason of a check by an agent, or your note on an approval.
@@ -616,6 +644,55 @@ The agent hears what you decided with the next message you type.
 
 ---
 
+## Example 6: check-scripts
+
+One command looks for mistakes in every script of a list. You need no model. One name in the list
+is wrong on purpose, so that you see what a failed item looks like.
+
+**1. Save the file** as `.codemason/workflows/check-scripts.json`:
+
+```json
+{
+  "version": 2,
+  "name": "check-scripts",
+  "description": "Look for mistakes in every script of a list.",
+  "inputs": { "scripts": { "default": "[\"greet.sh\", \"test.sh\", \"missing.sh\"]" } },
+  "steps": {
+    "check": {
+      "type": "foreach",
+      "items": "{{inputs.scripts}}",
+      "max_items": 20,
+      "run": "sh -n \"$CODEMASON_ITEM\""
+    },
+    "report": { "type": "approval", "message": "A script has a problem. Go on?" }
+  },
+  "links": [{ "from": "check", "on": "failed", "to": "report" }]
+}
+```
+
+`sh -n` reads a script and does not run it. `"version": 2` is needed for a For each step.
+
+**2. Run it:** type `/workflow run check-scripts`. Press `Start`, then `Allow once` for each item.
+Each question names its item. `Always` would allow the command for every item.
+
+**3. Look at the items.** The card says `2 of 3, 1 failed`. Select it, then select an item to see
+its text, the reason and its output. `Open session of item 3` shows all of it.
+
+![The run of check-scripts: two items are done, and missing.sh failed](images/workflows/check-scripts-1-items.png)
+
+**4. Decide.** Select `report` and press `Approve` or `Reject`.
+
+**To give each item to an agent,** replace `run` by a role and a prompt:
+
+```json
+"role": "fixer",
+"prompt": "Correct the spelling in this file: {{item}}"
+```
+
+In the editor, use `Add for each`, choose the `List` and set `Each item by`.
+
+---
+
 ## Try a workflow before you run it
 
 Press `Dry run` in the editor. You say how each step ends, and codemason shows where a real run
@@ -668,7 +745,8 @@ You can type these in the prompt. `<run>` is the id of the run or its first few 
 **Continue after a crash.** If you close the app while steps are running, the run is
 `interrupted` after about a minute. Then press `Resume` in the `Workflow` tab. Steps that had
 finished do not run again. Steps that had not finished start from the beginning, so look at what
-they already changed first.
+they already changed first. A For each step goes on with the items that had not finished. Those
+that had, failed ones too, keep their result, and the list is not read again.
 
 **Several at once.** Drag the `Workflow` tab out of the window to give a workflow a window of its
 own. See "Workflows in windows of their own" in [GUI-QUICKSTART.md](../../GUI-QUICKSTART.md).
@@ -880,7 +958,12 @@ in [permissions.md](permissions.md).
 
 **Keep the cost in hand.** Every attempt of a loop starts its agents again. `agent_starts` is the
 most agents one run may start, and `minutes` the longest it may work. Time spent waiting for you
-does not count.
+does not count. Every item of a For each step that runs an agent counts as one start.
+
+`cost_usd` is the most a run may cost, in US dollars. When it is reached nothing new starts, what
+is running may finish, and the run fails. The cost of an agent is known only after its turn, so a
+run can end above the limit. It does not cover a model without a known price; the question before
+the start names such models. To give one a price, add it to [`prices`](config.md#721-prices).
 
 ---
 
@@ -890,12 +973,12 @@ does not count.
 
 | Field | Needed | Meaning |
 | --- | --- | --- |
-| `version` | Yes | Always `1` |
+| `version` | Yes | `1`, or `2` for a file with a For each step or `cost_usd`. The editor sets it. An older codemason refuses `2` |
 | `name` | Yes | The same as the file name without `.json` |
 | `description` | No | Shown in lists |
 | `inputs` | No | By name: `{ "required": true }` or `{ "default": "text" }`. All inputs are text |
 | `roles` | For agents | By name: `{ "agent": "general", "model": "provider/model" }`. `model` is optional |
-| `limits` | No | `agent_starts` (50), `minutes` (240) and `parallel`, the most steps at once (4) |
+| `limits` | No | `agent_starts` (50), `minutes` (240), `parallel`, the most steps and items at once (4), and `cost_usd` (none) |
 | `steps` | Yes | The steps, by id |
 | `links` | No | A list of `{ "from": "...", "on": "<exit>", "to": "..." }` |
 | `layout` | No | Where the editor draws the cards. The editor writes it |
@@ -911,6 +994,8 @@ error, so a typing mistake cannot go unnoticed.
 | `command` | `run`, and optional `timeout_secs` (120) |
 | `check` by an agent | `role`, `prompt`, and optional `repeat` and `timeout_secs` (3600) |
 | `check` by a command | `run`, and optional `repeat` and `timeout_secs` (120) |
+| `foreach` by an agent | `items`, `max_items` (1 to 500), `role`, `prompt`, and optional `parallel` (1) and `timeout_secs` for each item (3600) |
+| `foreach` by a command | `items`, `max_items` (1 to 500), `run`, and optional `parallel` (1) and `timeout_secs` for each item (120) |
 | `approval` | `message` |
 
 **Tests often take longer than 120 seconds.** Set `timeout_secs` for them.
@@ -937,7 +1022,10 @@ so, and the settings of the step explain it:
 | `link to unknown step` | Correct the id in `links` |
 | `links form a cycle` | Remove the link that goes back, and use `repeat` on a check |
 | `template reads step ..., which neither comes before this step nor repeats it` | Read only steps that lead to this one |
-| `templates ({{) are not allowed in run` | Give the text to an agent instead. Commands take no placeholders |
+| `templates ({{) are not allowed in run` | Give the text to an agent instead. Commands take no placeholders. An item of a list is in `CODEMASON_ITEM` |
+| `needs a newer file format` | Set `"version": 2` |
+| `the list is not a JSON array` | Make the step or input give only a list such as `["a", "b"]` |
+| `the list has a part that was hidden` | codemason hides what looks like a secret in the output of a command, and a file name can look like one. Leave that item out of the list or rename the file |
 | `missing required input: goal` | Add `goal=...` after the name of the workflow |
 | `Permission denied for one or more sub-commands` | You are in a shell: add `--yes` or a [rule](#permissions-and-safety) |
 | `the agent did not reply with a verdict` | The check is `uncertain`. Ask one clear question in its prompt, or use a stronger model |

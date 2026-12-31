@@ -17,6 +17,7 @@ use codemason_agent::permission::PermissionRequest;
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
 use codemason_agent::team::{MemberStatus, TeamMember, TeamStore};
+use codemason_app_core::agent_rows::target_of;
 use codemason_app_core::app::{
     App, CompletedTaskRow, ConfiguredProvider, PendingQuestion, PlanApprovalState, ProviderSource,
     QuestionRequest, QueuedInput, RowAction, SessionView, SpecImplState,
@@ -719,6 +720,67 @@ async fn a_session_and_its_agent_that_both_ask_are_two() {
         agent(session(&map, "s"), "explore").work,
         Work::NeedsPermission
     );
+}
+
+#[tokio::test]
+async fn only_an_active_agent_says_its_prompt() {
+    let (_temp, mut app) = app_with(&["s"]);
+    let told = |child: &str, status, prompt: &str| TaskEntry {
+        task_prompt: prompt.to_string(),
+        ..task("s", child, child, status)
+    };
+    let long = "word ".repeat(400);
+    app.active_tasks.extend([
+        told(
+            "busy",
+            TaskStatus::Running,
+            "Read the docs.\n\n  Then report.",
+        ),
+        told("asks", TaskStatus::Running, "Fix the tests."),
+        told("paused", TaskStatus::Suspended, "Wait here."),
+        told("silent", TaskStatus::Running, " \n"),
+        told("long", TaskStatus::Running, &long),
+    ]);
+    app.agents_history
+        .push_front(finished("s", "done", "done", TaskStatus::Completed));
+    edit(&mut app, "s", |view| {
+        view.permission_queue.push_back(permission("asks"));
+    });
+    let (leader, _) = add_team(
+        &mut app,
+        "s",
+        &[
+            ("mate", MemberStatus::Working),
+            ("idler", MemberStatus::Idle),
+        ],
+    );
+    fresh(&mut app, ALL);
+    for mate in &mut app.sidebar.leaders[0].teammates {
+        mate.task = "Review the change.".to_string();
+    }
+    let map = snapshot(&mut app, ALL);
+    let s = session(&map, "s");
+    let prompt = |name: &str| agent(s, name).prompt.as_deref();
+    assert_eq!(prompt("busy"), Some("Read the docs. Then report."));
+    assert_eq!(prompt("asks"), Some("Fix the tests."));
+    assert_eq!(prompt("mate"), Some("Review the change."));
+    for name in ["paused", "silent", "done", "idler"] {
+        assert_eq!(prompt(name), None, "{name}");
+    }
+    let cut = prompt("long").expect("a prompt");
+    assert!(cut.ends_with("...") && cut.len() < 600, "{cut}");
+    let lead = s
+        .agents
+        .iter()
+        .find(|a| a.session_id.as_ref() == Some(&leader));
+    let lead = lead.expect("the leader");
+    assert_eq!(lead.prompt.as_deref(), Some("look around"));
+    // What the menu of its row acts on.
+    let rows = session_agents(&app, "s");
+    let targets: Vec<_> = rows.iter().filter_map(target_of).collect();
+    let on_map: Vec<_> = s.agents.iter().filter_map(|a| a.target.clone()).collect();
+    assert_eq!(on_map.len(), s.agents.len());
+    assert!(on_map.iter().all(|target| targets.contains(target)));
 }
 
 #[tokio::test]
