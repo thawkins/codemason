@@ -12,13 +12,16 @@ may have gone on after the last line of the log.
 - Branch `claude/turn-costing`, from `main` at `ff1f43dc`, in the worktree
   `.claude/worktrees/turn-costing`. It is pushed as a backup after each update of this file.
   **No pull request and no merge without the owner's word.**
-- **State:** Tasks 1 to 7 are done and reviewed. Work is halted at the owner's request.
-- **Next step:** the owner decides where the banner sits (over the tabs, or below them). Then Tasks 8 and 9, on the owner's word.
+- **State:** Tasks 1 to 8 are done and reviewed. Task 9 (docs, full check, changelog) is starting. The real turn on the owner's Ollama credit needs a new yes.
+- **Next step:** Task 9 without live calls; then ask the owner's yes for one real app turn.
 
 ## Log, newest first
 
 One line for each significant event. Times are +07, 2026-12-31.
 
+- **19:52** Task 8 complete (`ec92c07c`, `c3cec1c7`, `c6cbc4a1`): the Ollama credit lines in `/cost`, using
+  the key of the turns. The re-review approved it. Known: after a key switch A to B and back to A,
+  `/cost` can show A's figures for up to 5 s of B's request.
 - **18:29** Task 7 complete (`5c402a7e`, `6196a357`): the banner is at the top of the window. Its review was
   clean. Open question for the owner: it covers the Transcript tab and part of the pane tabs until it is
   dismissed or expires; the option is to start it below the tab row. Work stops here.
