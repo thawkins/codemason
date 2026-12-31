@@ -10,8 +10,8 @@ may have gone on after the last line of the log.
   approved. Build plan, nine tasks:
   [2026-12-31-turn-costing.md](../superpowers/plans/2026-12-31-turn-costing.md), approved.
 - Branch `claude/turn-costing`, from `main` at `ff1f43dc`, in the worktree
-  `.claude/worktrees/turn-costing`. **Local commits only: no push and no pull request without the
-  owner's word.**
+  `.claude/worktrees/turn-costing`. It is pushed as a backup after each update of this file.
+  **No pull request and no merge without the owner's word.**
 - **State:** Tasks 1 to 4 are done and reviewed. Task 5 (daily refresh) is being built.
 - **Next step:** finish and review Task 5, then Tasks 6 to 9 in order.
 
@@ -19,6 +19,8 @@ may have gone on after the last line of the log.
 
 One line for each significant event. Times are +07, 2026-12-31.
 
+- **14:17** The owner said yes to pushing this branch to GitHub as a backup after each update of this
+  file: no pull request, no merge.
 - **14:16** The owner asked to keep this file updated. Task 5 is being built; its changes are not
   committed yet.
 - Task 4 done (`17a704ea`, `24821b5b`, `234b9a7e`): every request of a turn is metered. The review
@@ -39,7 +41,7 @@ One line for each significant event. Times are +07, 2026-12-31.
 ## Ask the owner first
 
 - Task 9 step 4: one real turn in the app, which uses their Ollama credit.
-- Any other request with one of their keys, a push, a pull request, a merge.
+- Any other request with one of their keys, a pull request, a merge, a push of another branch.
 
 ## Decisions made while building
 
