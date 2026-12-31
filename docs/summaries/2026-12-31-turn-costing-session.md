@@ -13,13 +13,18 @@ may have gone on after the last line of the log.
   `.claude/worktrees/turn-costing`. It is pushed as a backup after each update of this file.
   **No pull request and no merge without the owner's word.**
 - **State:** Tasks 1 to 5 are done and reviewed. Task 6 (banner, `/cost`, `/stats`, export) is built
-  and in review.
-- **Next step:** finish and review Task 6, then **stop**. Tasks 7 to 9 wait for the owner's word.
+  (`c8dc9b4c`) but **not reviewed**: the review was cut off.
+- **Next step:** review `26adba46..c8dc9b4c` against Task 6 of the plan and fix what it finds. Look
+  hard at `/cost`: a turn counted twice or missed (late write, aborted turn, switched session, a
+  session opened while its turn runs). Also add a line below the `/stats` table that says when costs
+  are estimates; the cells stay plain numbers, because an existing test pins them. Then **stop**. Tasks 7 to 9 wait for the owner's word.
 
 ## Log, newest first
 
 One line for each significant event. Times are +07, 2026-12-31.
 
+- **17:05** The review of Task 6 was cut off by the owner's Claude usage limit, without a verdict. The
+  weekly limit resets on 2027-01-01 at 18:00. Work is paused.
 - **17:04** Task 6 is built (`c8dc9b4c`): costs in the banner, `/cost`, `/stats` and the session export.
   Its review is running.
 - **16:47** The owner said: halt work after the current task. Task 6 will still be finished, with its
