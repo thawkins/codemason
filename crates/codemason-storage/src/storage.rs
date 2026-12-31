@@ -190,7 +190,12 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// Before the merge into `main` this step was version 33 on its branch, so such a
 /// database lacks steps 33 and 34 above; `tests/test_schema_version_35.rs` holds it,
 /// and those of versions 32, 33 and 34, to getting all of them.
-pub const SCHEMA_VERSION: u32 = 35;
+///
+/// Version 36 adds the `workflow_step_parts` table, the items of a For each step,
+/// and `run_cost_summaries.unpriced_model`. A version-35 database takes the fast
+/// path and would never get them, and then no workflow could end and no cost be
+/// stored. `tests/test_workflow_parts.rs` holds a version-35 database to the repair.
+pub const SCHEMA_VERSION: u32 = 36;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -847,6 +852,8 @@ mod scheduled;
 pub use scheduled::{ClaimOutcome, Hold, RunOwner, ScheduledTimer, TimerClaim};
 mod scheduled_jobs;
 pub use scheduled_jobs::{AppJobClaim, DamagedAppJob};
+mod workflow_parts;
+pub use workflow_parts::{WorkflowPart, WorkflowPartRow, WorkflowPartStatus};
 mod workflow_runs;
 pub use workflow_runs::{
     CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, WaitingWorkflowRun, WorkflowRunHead,
@@ -1229,6 +1236,23 @@ const SCHEMA_DDL: &str = "
 
              CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_steps_finish_order
              ON workflow_steps(run_id, finish_order);
+
+             -- One row per item of an attempt of a For each step. `item` is JSON.
+             CREATE TABLE IF NOT EXISTS workflow_step_parts (
+             run_id TEXT NOT NULL,
+             step TEXT NOT NULL,
+             attempt INTEGER NOT NULL,
+             number INTEGER NOT NULL,
+             item TEXT NOT NULL,
+             status TEXT NOT NULL,
+             exit TEXT,
+             output TEXT,
+             reason TEXT,
+             session_id TEXT,
+             started_ms INTEGER,
+             ended_ms INTEGER,
+             PRIMARY KEY (run_id, step, attempt, number)
+             );
 
              -- Scheduled jobs created in the app. `schedule` is the text as
              -- typed and `start_at` what its clock time meant at creation.
@@ -1629,8 +1653,8 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
 }
 
 /// Adds the columns of jobs that run a workflow, and the index of their runs
-/// (version 35).
-fn add_workflow_job_columns(tx: &Connection) -> Result<()> {
+/// (version 35), and the model without a price of a stored cost (version 36).
+fn add_workflow_columns(tx: &Connection) -> Result<()> {
     for (table, col, ty) in [
         ("scheduled_jobs", "workflow", "TEXT"),
         ("scheduled_jobs", "workflow_inputs", "TEXT"),
@@ -1638,6 +1662,7 @@ fn add_workflow_job_columns(tx: &Connection) -> Result<()> {
         ("scheduled_runs", "workflow_run_id", "TEXT"),
         ("scheduled_runs", "announced", "TEXT NOT NULL DEFAULT '[]'"),
         ("workflow_runs", "from_job", "INTEGER NOT NULL DEFAULT 0"),
+        ("run_cost_summaries", "unpriced_model", "TEXT"),
     ] {
         let has_col: bool = tx
             .prepare_cached(&format!(
@@ -2458,7 +2483,7 @@ impl Storage {
         add_memory_columns(&tx)?;
         migrate_pr_reviews(&tx)?;
         add_pr_review_owner(&tx)?;
-        add_workflow_job_columns(&tx)?;
+        add_workflow_columns(&tx)?;
         record_schema_version(&tx)?;
         // After `record_schema_version`, which gives the message index the
         // shape that deleting a session relies on.
