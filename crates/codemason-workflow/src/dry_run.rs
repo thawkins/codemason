@@ -176,13 +176,15 @@ impl DryRun {
                 Step::Check { repeat: None, .. }
                 | Step::Agent { .. }
                 | Step::Command { .. }
+                | Step::Foreach { .. }
                 | Step::Approval { .. },
             )
             | None => None,
         }
     }
 
-    /// How many agents a real run would have started.
+    /// How many agents a real run would have started, at most: a For each step
+    /// counts as many as its list may have items, up to the limit of the run.
     pub fn agent_starts(&self) -> u32 {
         self.agent_starts
     }
@@ -223,19 +225,37 @@ impl DryRun {
         let template = match self.workflow.steps.get(step) {
             Some(Step::Agent { prompt, .. }) => prompt,
             Some(Step::Approval { message }) => message,
-            Some(Step::Command { run, .. } | Step::Check { run: Some(run), .. }) => {
+            Some(
+                Step::Command { run, .. }
+                | Step::Check { run: Some(run), .. }
+                | Step::Foreach { run: Some(run), .. },
+            ) => {
                 return Ok(Some(run.clone()));
             }
-            Some(Step::Check {
-                run: None,
-                prompt: Some(prompt),
-                ..
-            }) => prompt,
-            Some(Step::Check {
-                run: None,
-                prompt: None,
-                ..
-            })
+            Some(
+                Step::Check {
+                    run: None,
+                    prompt: Some(prompt),
+                    ..
+                }
+                | Step::Foreach {
+                    run: None,
+                    prompt: Some(prompt),
+                    ..
+                },
+            ) => prompt,
+            Some(
+                Step::Check {
+                    run: None,
+                    prompt: None,
+                    ..
+                }
+                | Step::Foreach {
+                    run: None,
+                    prompt: None,
+                    ..
+                },
+            )
             | None => return Ok(None),
         };
 
@@ -258,6 +278,11 @@ impl DryRun {
             || self.waiting.contains(step)
             || self.state.finished_exit(step).is_some();
         let mut outputs = BTreeMap::new();
+        // The item has no text yet, and nothing marks a stand-in as data.
+        let placeholder = Reference::Item.placeholder();
+        let is_foreach = matches!(self.workflow.steps.get(step), Some(Step::Foreach { .. }));
+        let filled = is_foreach.then(|| template.replace(&placeholder, "(item)"));
+        let template = filled.as_ref().unwrap_or(template);
         for reference in references(template)? {
             let Reference::StepOutput(source) = reference else {
                 continue;
@@ -288,17 +313,19 @@ impl DryRun {
             if self.running.contains(&step) || self.waiting.contains(&step) {
                 continue;
             }
-            let is_agent = match self.workflow.steps.get(&step) {
+            let agents = match self.workflow.steps.get(&step) {
                 Some(Step::Approval { .. }) => {
                     self.waiting.insert(step);
                     continue;
                 }
-                Some(Step::Agent { .. }) => true,
-                Some(Step::Check { run, .. }) => run.is_none(),
-                Some(Step::Command { .. }) => false,
+                Some(Step::Agent { .. }) => 1,
+                Some(Step::Check { run, .. }) => u32::from(run.is_none()),
+                Some(Step::Foreach { run, max_items, .. }) if run.is_none() => *max_items,
+                Some(Step::Foreach { .. }) => 0,
+                Some(Step::Command { .. }) => 0,
                 None => continue,
             };
-            if is_agent && self.agent_starts >= limits.agent_starts {
+            if agents > 0 && self.agent_starts >= limits.agent_starts {
                 self.refused = Some(step);
                 break;
             }
@@ -306,7 +333,8 @@ impl DryRun {
             if self.running.len() >= parallel.max(1) {
                 continue;
             }
-            self.agent_starts += u32::from(is_agent);
+            let left = limits.agent_starts.saturating_sub(self.agent_starts);
+            self.agent_starts += agents.min(left);
             self.running.insert(step);
         }
     }

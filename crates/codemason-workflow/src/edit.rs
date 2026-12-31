@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use crate::model::{Input, Limits, Link, ParseError, Role, Step, Workflow, is_valid_id};
+use crate::model::{
+    Input, Limits, Link, ParseError, Role, Step, Workflow, is_valid_id, needed_version,
+};
 use crate::splice::{Rename, SpliceError, splice};
 use crate::template::{Reference, rename_references};
 
@@ -269,7 +271,10 @@ fn changed(before: &Workflow, edit: &Edit) -> Result<(Workflow, Vec<Rename>), Ed
             }
         }
         Edit::SetDescription(description) => w.description.clone_from(description),
-        Edit::SetLimits(limits) => w.limits = *limits,
+        Edit::SetLimits(limits) => {
+            w.limits = *limits;
+            w.limits.cost_usd = limits.cost_usd.map(short_amount);
+        }
         Edit::SetInput { name, input } => set(&mut w.inputs, name, input)?,
         Edit::DeleteInput { name } => remove(&mut w.inputs, name)?,
         Edit::RenameInput { from, to } => {
@@ -288,7 +293,15 @@ fn changed(before: &Workflow, edit: &Edit) -> Result<(Workflow, Vec<Rename>), Ed
             }
         }
     }
+    if workflow != *before {
+        workflow.version = workflow.version.max(needed_version(&workflow));
+    }
     Ok((workflow, renames))
+}
+
+/// `amount` with at most four decimals, for the reason in [`whole_points`].
+fn short_amount(amount: f64) -> f64 {
+    (amount * 10_000.0).round() / 10_000.0
 }
 
 fn rename(map: &str, from: &str, to: &str) -> Rename {
@@ -385,7 +398,10 @@ fn rename_step_references(workflow: &mut Workflow, from: &str, to: &str) {
         .flat_map(|link| [&mut link.from, &mut link.to]);
     let repeats = workflow.steps.values_mut().filter_map(|step| match step {
         Step::Check { repeat, .. } => repeat.as_mut().map(|repeat| &mut repeat.from),
-        Step::Agent { .. } | Step::Command { .. } | Step::Approval { .. } => None,
+        Step::Agent { .. }
+        | Step::Command { .. }
+        | Step::Foreach { .. }
+        | Step::Approval { .. } => None,
     });
     for id in ends.chain(repeats).filter(|id| *id == from) {
         *id = to.into();
@@ -407,7 +423,7 @@ fn rename_step_references(workflow: &mut Workflow, from: &str, to: &str) {
 fn rename_role_references(workflow: &mut Workflow, from: &str, to: &str) {
     let roles = workflow.steps.values_mut().filter_map(|step| match step {
         Step::Agent { role, .. } => Some(role),
-        Step::Check { role, .. } => role.as_mut(),
+        Step::Check { role, .. } | Step::Foreach { role, .. } => role.as_mut(),
         Step::Command { .. } | Step::Approval { .. } => None,
     });
     for role in roles.filter(|role| *role == from) {
@@ -415,15 +431,16 @@ fn rename_role_references(workflow: &mut Workflow, from: &str, to: &str) {
     }
 }
 
-/// Rename in prompts and messages. A `run` has no templates.
+/// Rename in prompts, messages and lists. A `run` has no templates.
 fn rename_in_templates(workflow: &mut Workflow, from: &Reference, to: &Reference) {
-    let templates = workflow.steps.values_mut().filter_map(|step| match step {
-        Step::Agent { prompt, .. } => Some(prompt),
-        Step::Check { prompt, .. } => prompt.as_mut(),
-        Step::Approval { message } => Some(message),
-        Step::Command { .. } => None,
+    let templates = workflow.steps.values_mut().flat_map(|step| match step {
+        Step::Agent { prompt, .. } => [Some(prompt), None],
+        Step::Check { prompt, .. } => [prompt.as_mut(), None],
+        Step::Foreach { items, prompt, .. } => [Some(items), prompt.as_mut()],
+        Step::Approval { message } => [Some(message), None],
+        Step::Command { .. } => [None, None],
     });
-    for template in templates {
+    for template in templates.flatten() {
         *template = rename_references(template, from, to);
     }
 }

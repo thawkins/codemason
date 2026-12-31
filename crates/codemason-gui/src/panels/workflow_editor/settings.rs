@@ -107,6 +107,8 @@ pub const MINUTES: &str = "Most minutes";
 
 /// Label of the field with the most steps that run at the same time.
 pub const PARALLEL: &str = "Most steps at once";
+/// Label of the most a run may cost.
+pub const COST: &str = "Most cost in US dollars";
 
 /// The button that gives the workflow the name of its file.
 pub const USE_FILE_NAME: &str = "Use the file name";
@@ -470,6 +472,24 @@ impl Settings<'_> {
                 }
                 self.timeout(ui, own, id, *timeout_secs);
                 self.repeat(ui, own, id, repeat.as_ref());
+            }
+            Step::Foreach {
+                role,
+                prompt,
+                run,
+                timeout_secs,
+                ..
+            } => {
+                let by_agent = role.is_some() || prompt.is_some();
+                if by_agent {
+                    self.role(ui, own, id, role.as_deref());
+                    let prompt = prompt.as_deref().unwrap_or_default();
+                    self.long_text(ui, own, id, PROMPT, prompt);
+                }
+                if let Some(run) = run {
+                    self.long_text(ui, own, id, COMMAND, run);
+                }
+                self.timeout(ui, own, id, *timeout_secs);
             }
             Step::Approval { message } => self.long_text(ui, own, id, MESSAGE, message),
         }

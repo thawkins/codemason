@@ -484,6 +484,21 @@ fn runs_of(workflow: &Workflow) -> Vec<String> {
             } => agent(role),
             // The check of the file refuses it.
             Step::Check { .. } => "nothing to run".to_string(),
+            Step::Foreach {
+                role,
+                run,
+                max_items,
+                parallel,
+                ..
+            } => {
+                let by = match (run, role) {
+                    (Some(run), _) => command(run),
+                    (None, Some(role)) => agent(role),
+                    (None, None) => "nothing to run".to_string(),
+                };
+                let at_once = parallel.unwrap_or(1);
+                format!("up to {max_items} times, {at_once} at once: {by}")
+            }
             Step::Approval { .. } => "asks you".to_string(),
         };
         Some(one_line(&format!("{id}: {what}")))

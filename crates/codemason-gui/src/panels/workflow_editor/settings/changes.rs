@@ -101,17 +101,22 @@ impl StepChange {
     fn make(self, step: &mut Step) {
         match (self, step) {
             (Self::Role(to), Step::Agent { role, .. }) => *role = to,
-            (Self::Role(to), Step::Check { role, .. }) => *role = Some(to),
+            (Self::Role(to), Step::Check { role, .. } | Step::Foreach { role, .. }) => {
+                *role = Some(to)
+            }
             (Self::Prompt(to), Step::Agent { prompt, .. }) => *prompt = to,
-            (Self::Prompt(to), Step::Check { prompt, .. }) => *prompt = Some(to),
+            (Self::Prompt(to), Step::Check { prompt, .. } | Step::Foreach { prompt, .. }) => {
+                *prompt = Some(to)
+            }
             (Self::Run(to), Step::Command { run, .. }) => *run = to,
-            (Self::Run(to), Step::Check { run, .. }) => *run = Some(to),
+            (Self::Run(to), Step::Check { run, .. } | Step::Foreach { run, .. }) => *run = Some(to),
             (Self::Message(to), Step::Approval { message }) => *message = to,
             (
                 Self::Timeout(to),
                 Step::Agent { timeout_secs, .. }
                 | Step::Command { timeout_secs, .. }
-                | Step::Check { timeout_secs, .. },
+                | Step::Check { timeout_secs, .. }
+                | Step::Foreach { timeout_secs, .. },
             ) => *timeout_secs = to,
             (Self::Repeat(to), Step::Check { repeat, .. }) => *repeat = to,
             (
@@ -140,6 +145,7 @@ impl StepChange {
                 Step::Agent { .. }
                 | Step::Command { .. }
                 | Step::Check { .. }
+                | Step::Foreach { .. }
                 | Step::Approval { .. },
             ) => {}
         }

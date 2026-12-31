@@ -190,6 +190,26 @@ pub fn steps(workflow: &Workflow) -> String {
                 let what = format!("check by {by}{}", again.unwrap_or_default());
                 (what, run.as_ref())
             }
+            Step::Foreach {
+                items,
+                max_items,
+                parallel,
+                role,
+                run,
+                ..
+            } => {
+                let by = match (run, role) {
+                    (Some(_), _) => "command".to_string(),
+                    (None, Some(role)) => agent(role),
+                    (None, None) => "nothing to run".to_string(),
+                };
+                let what = format!(
+                    "for each item of {}: {by}, up to {max_items} times, {} at once",
+                    code(items),
+                    parallel.unwrap_or(1)
+                );
+                (what, run.as_ref())
+            }
             Step::Approval { message } => ("asks you to approve".to_string(), Some(message)),
         };
         let end = if text.is_some() { ":" } else { "" };

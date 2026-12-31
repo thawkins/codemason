@@ -577,7 +577,10 @@ impl Pane<'_> {
 
         let (label, is_told_more) = match step {
             Step::Agent { .. } => (PROMPT, false),
-            Step::Command { .. } | Step::Check { run: Some(_), .. } => (COMMAND, false),
+            Step::Command { .. }
+            | Step::Check { run: Some(_), .. }
+            | Step::Foreach { run: Some(_), .. } => (COMMAND, false),
+            Step::Foreach { run: None, .. } => (PROMPT, false),
             Step::Check { run: None, .. } => (PROMPT, true),
             Step::Approval { .. } => (MESSAGE, false),
         };

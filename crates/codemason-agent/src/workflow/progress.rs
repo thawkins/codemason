@@ -124,9 +124,13 @@ impl Progress {
     pub(super) fn approval_text(&self, step: &str) -> anyhow::Result<String> {
         match self.workflow.steps.get(step) {
             Some(Step::Approval { message }) => self.fill(message),
-            Some(Step::Agent { .. } | Step::Command { .. } | Step::Check { .. }) | None => {
-                Err(anyhow!("the stored workflow has no approval `{step}`"))
-            }
+            Some(
+                Step::Agent { .. }
+                | Step::Command { .. }
+                | Step::Check { .. }
+                | Step::Foreach { .. },
+            )
+            | None => Err(anyhow!("the stored workflow has no approval `{step}`")),
         }
     }
 }

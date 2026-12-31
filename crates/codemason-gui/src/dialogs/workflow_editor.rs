@@ -649,6 +649,25 @@ pub(crate) fn what_it_does<'a>(
             let what = format!("check by {by}{}", again.unwrap_or_default());
             (Icon::Search, what, run.as_deref())
         }
+        Step::Foreach {
+            items,
+            max_items,
+            parallel,
+            role,
+            run,
+            ..
+        } => {
+            let by = match (run, role) {
+                (Some(_), _) => "command".to_string(),
+                (None, Some(role)) => agent(role),
+                (None, None) => "nothing to run".to_string(),
+            };
+            let at_once = parallel.unwrap_or(1);
+            let what = format!(
+                "for each item of {items}: {by}, up to {max_items} times, {at_once} at once"
+            );
+            (Icon::Loop, what, run.as_deref())
+        }
         Step::Approval { message } => {
             let what = "asks you to approve".to_string();
             (Icon::Tasks, what, Some(message))

@@ -8,6 +8,8 @@
 mod test_dry_run;
 #[path = "test_edit.rs"]
 mod test_edit;
+#[path = "test_foreach_format.rs"]
+mod test_foreach_format;
 #[path = "test_layout.rs"]
 mod test_layout;
 #[path = "test_model.rs"]

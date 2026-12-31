@@ -29,7 +29,7 @@ use super::super::workflow_canvas::{Canvas, canvas};
 use super::super::workflow_tab::keyboard::takes_keyboard;
 use super::dry_run::{key_press, plain};
 use super::scroll_box::ScrollBox;
-use super::settings::{AGENT_STARTS, MINUTES, PARALLEL};
+use super::settings::{AGENT_STARTS, COST, MINUTES, PARALLEL};
 use super::{Command, View, icon_line, pane_button};
 use crate::dialogs::is_multiple_click;
 use crate::icons::Icon;
@@ -266,6 +266,24 @@ fn step_facts(step: &Step) -> Vec<Fact> {
             }));
             timeout = *timeout_secs;
         }
+        Step::Foreach {
+            items,
+            max_items,
+            parallel,
+            role,
+            prompt,
+            run,
+            timeout_secs,
+        } => {
+            facts.push(Fact::word("list", one_line(items)));
+            facts.push(Fact::word("at most", format!("{max_items} items")));
+            let at_once = parallel.unwrap_or(1);
+            facts.push(Fact::word("at once", at_once.to_string()));
+            facts.extend(role.iter().map(|it| Fact::word("role", one_line(it))));
+            facts.extend(prompt.iter().map(|it| Fact::text("prompt", it)));
+            facts.extend(run.iter().map(|it| Fact::text("command", it)));
+            timeout = *timeout_secs;
+        }
         Step::Approval { message } => facts.push(Fact::text("message", message)),
     }
     facts.extend(timeout.map(|secs| Fact::word("timeout", format!("{secs} s"))));
@@ -479,10 +497,14 @@ fn limit_lines(before: Limits, after: Limits) -> Vec<EffectLine> {
             agent_starts,
             minutes,
             parallel,
+            cost_usd,
         } = limits;
-        [agent_starts, minutes, parallel]
+        let cost = cost_usd.map_or_else(|| "none".to_string(), |cost| cost.to_string());
+        let [starts, minutes, parallel] =
+            [agent_starts, minutes, parallel].map(|it| it.to_string());
+        [starts, minutes, parallel, cost]
     };
-    let labels = [AGENT_STARTS, MINUTES, PARALLEL];
+    let labels = [AGENT_STARTS, MINUTES, PARALLEL, COST];
     let both = of(before).into_iter().zip(of(after));
     labels
         .into_iter()

@@ -20,7 +20,8 @@ fn example_parses_and_validates_clean() {
         Limits {
             agent_starts: 20,
             minutes: 120,
-            parallel: 4
+            parallel: 4,
+            cost_usd: None,
         }
     );
     assert!(validate(&wf).is_empty(), "{:?}", validate(&wf));
@@ -34,7 +35,8 @@ fn omitted_limits_use_defaults() {
         Limits {
             agent_starts: 50,
             minutes: 240,
-            parallel: 4
+            parallel: 4,
+            cost_usd: None,
         }
     );
 }
@@ -48,10 +50,10 @@ fn unknown_field_is_an_error() {
 
 #[test]
 fn version_other_than_1_is_an_error() {
-    let text = minimal("{}").replace("\"version\":1", "\"version\":2");
+    let text = minimal("{}").replace("\"version\":1", "\"version\":3");
     assert!(matches!(
         Workflow::parse(&text),
-        Err(ParseError::UnsupportedVersion(2))
+        Err(ParseError::UnsupportedVersion(3))
     ));
 }
 

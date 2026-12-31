@@ -152,6 +152,7 @@ impl Graph {
             Step::Check { repeat: None, .. }
             | Step::Agent { .. }
             | Step::Command { .. }
+            | Step::Foreach { .. }
             | Step::Approval { .. } => None,
         });
         Self {
