@@ -18,6 +18,8 @@ pub mod gemini;
 pub mod generic_openai;
 pub mod http_client;
 pub mod huggingface;
+/// List prices that providers published in this run.
+pub mod live_prices;
 pub mod media;
 pub mod mock_llm_client;
 pub mod ollama;

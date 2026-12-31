@@ -202,6 +202,8 @@ mod test_websearch_config;
 mod profile_isolation;
 #[path = "test_kubernetes_config.rs"]
 mod test_kubernetes_config;
+#[path = "test_price_settings.rs"]
+mod test_price_settings;
 #[path = "test_vcs_review_config.rs"]
 mod test_vcs_review_config;
 #[path = "test_vcs_review_persist.rs"]

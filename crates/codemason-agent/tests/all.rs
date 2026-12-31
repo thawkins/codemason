@@ -1066,6 +1066,10 @@ mod test_kubernetes_backend;
 mod test_kubernetes_live;
 #[path = "test_kubernetes_manifest.rs"]
 mod test_kubernetes_manifest;
+#[path = "test_price_book.rs"]
+mod test_price_book;
+#[path = "test_price_catalog.rs"]
+mod test_price_catalog;
 #[path = "test_sandbox_cleanup.rs"]
 mod test_sandbox_cleanup;
 #[path = "test_sandbox_cleanup_limits.rs"]

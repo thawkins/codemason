@@ -30,6 +30,12 @@
 
 use std::collections::HashMap;
 
+mod catalog;
+mod price;
+
+pub use catalog::{Catalog, CatalogError, current_catalog, install_catalog};
+pub use price::{PriceBook, RequestUsage};
+
 /// One row of token usage for a single model.
 ///
 /// The `cost` module intentionally keeps this type flat so callers can
