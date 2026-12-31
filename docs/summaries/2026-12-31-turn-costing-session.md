@@ -12,13 +12,16 @@ may have gone on after the last line of the log.
 - Branch `claude/turn-costing`, from `main` at `ff1f43dc`, in the worktree
   `.claude/worktrees/turn-costing`. It is pushed as a backup after each update of this file.
   **No pull request and no merge without the owner's word.**
-- **State:** Tasks 1 to 4 are done and reviewed. Task 5 (daily refresh) is built; the fixes of its review are being checked.
-- **Next step:** finish and review Task 5, then Tasks 6 to 9 in order.
+- **State:** Tasks 1 to 5 are done and reviewed. Task 6 (banner, `/cost`, `/stats`, export) is being
+  built.
+- **Next step:** finish and review Task 6, then Tasks 7 to 9 in order.
 
 ## Log, newest first
 
 One line for each significant event. Times are +07, 2026-12-31.
 
+- **16:05** Task 5 done (`498b1d55`, `0d01e436`, `fe2c493b`), review clean: the daily refresh with its
+  switch. CI's clippy command passes on the whole workspace. Task 6 (what the user sees) is started.
 - **15:56** The fixes of Task 5 are committed (`0d01e436`) and are being checked. The GUI tests are safe
   to run again: only `src/main.rs` names the real price source.
 - **14:46** Review of Task 5: three things to fix, being done. Four startup tests of the GUI would start
@@ -69,8 +72,6 @@ They add to the plan, or replace what it says.
 
 ## Left for later tasks
 
-- **Task 5:** rate checks when the price file is read and for the user's own prices, bad tiers in
-  `scripts/update-price-snapshot.py`, tests of the price file in the config directory.
 - **Task 6:** a test of the `/stats` filters with parts, by date and folder; say in the comment of
   `CostDetail` that its default is "estimated"; `/stats` still prints 0.0000 for an unknown cost.
 - **Task 9:** the dead-code lint of `ci.yml`, the download path of the snapshot script (never run),
