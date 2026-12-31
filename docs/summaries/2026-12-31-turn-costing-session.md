@@ -12,13 +12,16 @@ may have gone on after the last line of the log.
 - Branch `claude/turn-costing`, from `main` at `ff1f43dc`, in the worktree
   `.claude/worktrees/turn-costing`. It is pushed as a backup after each update of this file.
   **No pull request and no merge without the owner's word.**
-- **State:** Tasks 1 to 8 are done and reviewed. Task 9 (docs, full check, changelog) is starting. The real turn on the owner's Ollama credit needs a new yes.
-- **Next step:** Task 9 without live calls; then ask the owner's yes for one real app turn.
+- **State:** Tasks 1 to 9 are built, reviewed and checked, except the real app turn (step 4 of Task 9), which needs the owner's yes.
+- **Next step:** the owner's yes for one real Ollama Cloud turn, `/cost`, `/cost refresh off`, a restart, `/cost` again.
 
 ## Log, newest first
 
 One line for each significant event. Times are +07, 2026-12-31.
 
+- **20:29** Task 9 done (`5f73ad91`): documents, changelog, the full suite (23,558 passed, 31 skipped),
+  the guards and the two feature-gated CI test runs, all clean. Still open: the one real app turn on the
+  owner's Ollama credit, which needs their yes.
 - **19:52** Task 8 complete (`ec92c07c`, `c3cec1c7`, `c6cbc4a1`): the Ollama credit lines in `/cost`, using
   the key of the turns. The re-review approved it. Known: after a key switch A to B and back to A,
   `/cost` can show A's figures for up to 5 s of B's request.
