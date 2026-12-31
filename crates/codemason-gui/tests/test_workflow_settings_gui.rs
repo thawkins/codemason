@@ -9,7 +9,7 @@ use codemason_app_core::app::workflow_editor::Answer;
 use codemason_app_core::workflow_editor::{Field, Named, Owner, Selection, StepKind, Unfinished};
 use codemason_app_core::workflow_pane::{Exit, Link};
 use codemason_gui::panels::workflow_editor::settings::{
-    ADD_INPUT, ADD_LINK, ADD_ROLE, AGENT_STARTS, ATTEMPTS, COMMAND, DELETE_STEP, DESCRIPTION,
+    ADD_INPUT, ADD_LINK, ADD_ROLE, AGENT_STARTS, ATTEMPTS, COMMAND, COST, DELETE_STEP, DESCRIPTION,
     LINK_EXIT, LINK_TARGET, MESSAGE, MINUTES, PARALLEL, PROMPT, REMOVE_LINK, REPEAT, REPEAT_FROM,
     ROLE, TIMEOUT, USE_FILE_NAME,
 };
@@ -47,13 +47,13 @@ fn every_type() -> Value {
 
 impl Rig {
     /// What the text of the document holds at `pointer`.
-    fn stored(&self, pointer: &str) -> Value {
+    pub(crate) fn stored(&self, pointer: &str) -> Value {
         let text: Value = serde_json::from_str(self.document().text()).expect("JSON");
         text.pointer(pointer).cloned().unwrap_or(Value::Null)
     }
 
     /// Selects something, as a press on it would.
-    fn select(&mut self, selection: Selection) {
+    pub(crate) fn select(&mut self, selection: Selection) {
         self.app_mut().change_workflow(|document| {
             document.select(selection);
             Ok(())
@@ -61,13 +61,13 @@ impl Rig {
         self.harness.run_steps(3);
     }
 
-    fn select_step(&mut self, id: &str) {
+    pub(crate) fn select_step(&mut self, id: &str) {
         self.select(Selection::Step(id.to_string()));
     }
 
     /// Gives a control the focus. Tab gets there too, but past the cards of the
     /// graph, which it selects.
-    fn go_to(&mut self, role: Role, label: &str) {
+    pub(crate) fn go_to(&mut self, role: Role, label: &str) {
         self.harness.get_by_role_and_label(role, label).focus();
         self.harness.run_steps(3);
         assert!(self.is_on(label), "{label}");
@@ -75,7 +75,7 @@ impl Rig {
 
     /// Gives the field with this label the focus, and types `text` in the place
     /// of what it holds.
-    fn fill(&mut self, label: &str, text: &str) {
+    pub(crate) fn fill(&mut self, label: &str, text: &str) {
         let role = [Role::TextInput, Role::MultilineTextInput]
             .into_iter()
             .find(|role| {
@@ -92,19 +92,19 @@ impl Rig {
     }
 
     /// The text in the field with this label.
-    fn text_in(&self, label: &str) -> String {
+    pub(crate) fn text_in(&self, label: &str) -> String {
         let field = self.harness.get_by_label(label);
         field.accesskit_node().value().unwrap_or_default()
     }
 
     /// What the drop-down with this label shows.
-    fn chosen(&self, label: &str) -> String {
+    pub(crate) fn chosen(&self, label: &str) -> String {
         let field = self.harness.get_by_role_and_label(Role::ComboBox, label);
         field.accesskit_node().value().unwrap_or_default()
     }
 
     /// The options of the open menu, and which one has the focus.
-    fn menu(&self) -> (Vec<String>, Option<usize>) {
+    pub(crate) fn menu(&self) -> (Vec<String>, Option<usize>) {
         let items: Vec<_> = self.harness.query_all_by_role(Role::MenuItem).collect();
         let at = items.iter().position(|item| item.is_focused());
         let label = |item: &egui_kittest::Node<'_>| item.accesskit_node().label();
@@ -112,7 +112,7 @@ impl Rig {
     }
 
     /// Chooses an option of a drop-down by keyboard.
-    fn choose(&mut self, label: &str, option: &str) {
+    pub(crate) fn choose(&mut self, label: &str, option: &str) {
         self.go_to(Role::ComboBox, label);
         self.press(Key::Enter);
         let (options, at) = self.menu();
@@ -132,13 +132,13 @@ impl Rig {
     }
 
     /// Presses a control by keyboard.
-    fn press_on(&mut self, role: Role, label: &str) {
+    pub(crate) fn press_on(&mut self, role: Role, label: &str) {
         self.go_to(role, label);
         self.press(Key::Space);
     }
 
     /// Whether some text on screen contains `part`.
-    fn says(&self, part: &str) -> bool {
+    pub(crate) fn says(&self, part: &str) -> bool {
         let mut nodes = self.harness.query_all_by_label_contains(part);
         nodes.next().is_some()
     }
@@ -148,7 +148,7 @@ impl Rig {
         Some((field.name.clone(), what.text.clone()))
     }
 
-    fn undo(&mut self) {
+    pub(crate) fn undo(&mut self) {
         self.press_with(CTRL, Key::Z);
     }
 
@@ -1062,6 +1062,7 @@ fn tab_goes_from_the_list_through_all_settings_of_the_selection() {
         AGENT_STARTS,
         MINUTES,
         PARALLEL,
+        COST,
         USE_FILE_NAME,
     ];
     // Side by side, and stacked.

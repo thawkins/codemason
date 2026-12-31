@@ -511,7 +511,8 @@ fn limit_lines(before: Limits, after: Limits) -> Vec<EffectLine> {
         .zip(both)
         .filter(|(_, (before, after))| before != after)
         .map(|(label, (before, after))| {
-            let label = label.to_lowercase();
+            // Every label starts with the same word; `US` keeps its capitals.
+            let label = label.replacen("Most", "most", 1);
             line_of('~', format!("limit: {label} {after} (was: {before})"))
         })
         .collect()

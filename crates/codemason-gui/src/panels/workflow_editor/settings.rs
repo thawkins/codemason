@@ -16,8 +16,8 @@
 
 use codemason_agent::workflow::WorkflowService;
 use codemason_app_core::workflow_editor::{
-    Document, Edit, Field, Input, Issue, Named, Owner, Repeat, Role, Selection, Severity, Step,
-    Unfinished, is_valid_id,
+    Document, Edit, Field, Input, Issue, MOST_ITEMS as ITEM_LIMIT, Named, Owner, Repeat, Role,
+    Selection, Severity, Step, Unfinished, is_valid_id,
 };
 use codemason_app_core::workflow_pane::{Exit, Link};
 use egui::{Id, Key, Response, UiBuilder};
@@ -39,7 +39,7 @@ use crate::palette::{Palette, rgb};
 mod changes;
 mod ids;
 
-pub(super) use changes::{Change, new_entry, step_field, switch_check};
+pub(super) use changes::{Change, new_entry, step_field, switch_worker};
 pub(super) use ids::{forget, go_to_name, name_field_id, renamed, scroll_id, use_document};
 
 use changes::StepChange;
@@ -63,8 +63,23 @@ pub const ROLE: &str = "Role";
 /// Label of the choice of who makes a check.
 pub const CHECK_BY: &str = "Check by";
 
-/// The two forms of a check.
+/// The two forms of a check, and of the work on an item.
 pub const CHECK_FORMS: [&str; 2] = ["Agent", "Command"];
+
+/// Label of the choice of the list whose items a For each step treats.
+pub const LIST: &str = "List";
+
+/// Label of the field with the most items of that list.
+pub const MOST_ITEMS: &str = "Most items";
+
+/// Label of the field with the most items that are treated at the same time.
+pub const ITEMS_AT_ONCE: &str = "Items at once";
+
+/// Label of the choice of who treats an item.
+pub const EACH_BY: &str = "Each item by";
+
+/// Label of the field with the timeout of an item.
+pub const ITEM_TIMEOUT: &str = "Timeout of each item in seconds";
 
 /// Label of the switch that lets a check repeat steps.
 pub const REPEAT: &str = "Repeat when contradicted";
@@ -107,6 +122,7 @@ pub const MINUTES: &str = "Most minutes";
 
 /// Label of the field with the most steps that run at the same time.
 pub const PARALLEL: &str = "Most steps at once";
+
 /// Label of the most a run may cost.
 pub const COST: &str = "Most cost in US dollars";
 
@@ -220,6 +236,18 @@ fn limit(text: &str, range: std::ops::RangeInclusive<u64>) -> Result<u32, String
     let most = u64::from(u32::MAX).min(*range.end());
     let number = whole_number(text, *range.start()..=most)?;
     u32::try_from(number).map_err(|e| e.to_string())
+}
+
+/// The most a run may cost from `text`, or none when it is empty.
+fn cost(text: &str) -> Result<Option<f64>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let cost = text.parse().ok();
+    cost.filter(|cost: &f64| cost.is_finite() && *cost > 0.0)
+        .map(Some)
+        .ok_or_else(|| "use a number that is more than 0".to_string())
 }
 
 /// The settings while they are drawn.
@@ -447,11 +475,11 @@ impl Settings<'_> {
             } => {
                 self.role(ui, own, id, Some(role));
                 self.long_text(ui, own, id, PROMPT, prompt);
-                self.timeout(ui, own, id, *timeout_secs);
+                self.timeout(ui, own, id, TIMEOUT, *timeout_secs);
             }
             Step::Command { run, timeout_secs } => {
                 self.long_text(ui, own, id, COMMAND, run);
-                self.timeout(ui, own, id, *timeout_secs);
+                self.timeout(ui, own, id, TIMEOUT, *timeout_secs);
             }
             Step::Check {
                 role,
@@ -461,7 +489,7 @@ impl Settings<'_> {
                 timeout_secs,
             } => {
                 let by_agent = role.is_some() || prompt.is_some();
-                self.check_form(ui, own, id, by_agent, run.is_some());
+                self.worker(ui, own, id, CHECK_BY, [by_agent, run.is_some()]);
                 if by_agent {
                     self.role(ui, own, id, role.as_deref());
                     let prompt = prompt.as_deref().unwrap_or_default();
@@ -470,26 +498,34 @@ impl Settings<'_> {
                 if let Some(run) = run {
                     self.long_text(ui, own, id, COMMAND, run);
                 }
-                self.timeout(ui, own, id, *timeout_secs);
+                self.timeout(ui, own, id, TIMEOUT, *timeout_secs);
                 self.repeat(ui, own, id, repeat.as_ref());
             }
             Step::Foreach {
+                items,
+                max_items,
+                parallel,
                 role,
                 prompt,
                 run,
                 timeout_secs,
-                ..
             } => {
+                self.list(ui, own, id, items);
+                self.item_counts(ui, own, id, *max_items, *parallel);
                 let by_agent = role.is_some() || prompt.is_some();
+                self.worker(ui, own, id, EACH_BY, [by_agent, run.is_some()]);
                 if by_agent {
                     self.role(ui, own, id, role.as_deref());
                     let prompt = prompt.as_deref().unwrap_or_default();
                     self.long_text(ui, own, id, PROMPT, prompt);
+                    self.note(ui, "{{item}} in the prompt is the item.");
                 }
                 if let Some(run) = run {
                     self.long_text(ui, own, id, COMMAND, run);
+                    let how = "The command finds the item in the variable CODEMASON_ITEM.";
+                    self.note(ui, how);
                 }
-                self.timeout(ui, own, id, *timeout_secs);
+                self.timeout(ui, own, id, ITEM_TIMEOUT, *timeout_secs);
             }
             Step::Approval { message } => self.long_text(ui, own, id, MESSAGE, message),
         }
@@ -540,9 +576,9 @@ impl Settings<'_> {
         }
     }
 
-    fn timeout(&mut self, ui: &mut egui::Ui, own: Id, id: &str, timeout: Option<u64>) {
+    fn timeout(&mut self, ui: &mut egui::Ui, own: Id, id: &str, label: &str, timeout: Option<u64>) {
         let shown = timeout.map(|secs| secs.to_string()).unwrap_or_default();
-        let field = (step_field(id, TIMEOUT), TIMEOUT, Shape::Line);
+        let field = (step_field(id, label), label, Shape::Line);
         self.text(ui, own, field, &shown, |text| {
             let secs = if text.trim().is_empty() {
                 None
@@ -555,16 +591,16 @@ impl Settings<'_> {
 
     /// The choice between an agent and a command. A file can have both or none,
     /// and then either choice puts it right.
-    fn check_form(&mut self, ui: &mut egui::Ui, own: Id, id: &str, agent: bool, command: bool) {
-        let mut at = match (agent, command) {
-            (true, false) => 0,
-            (false, true) => 1,
-            (true, true) | (false, false) => CHECK_FORMS.len(),
+    fn worker(&mut self, ui: &mut egui::Ui, own: Id, id: &str, label: &str, forms: [bool; 2]) {
+        let mut at = match forms {
+            [true, false] => 0,
+            [false, true] => 1,
+            [true, true] | [false, false] => CHECK_FORMS.len(),
         };
-        let chosen = part(ui, own.with(CHECK_BY), |ui| {
-            let response = segmented_field(ui, self.palette, CHECK_BY, &CHECK_FORMS, &mut at, None);
+        let chosen = part(ui, own.with(label), |ui| {
+            let response = segmented_field(ui, self.palette, label, &CHECK_FORMS, &mut at, None);
             for index in 0..CHECK_FORMS.len() {
-                let segment = field_segment_id(ui, CHECK_BY, index);
+                let segment = field_segment_id(ui, label, index);
                 if let Some(segment) = ui.ctx().read_response(segment) {
                     takes_keyboard(ui, &segment);
                 }
@@ -572,11 +608,72 @@ impl Settings<'_> {
             response.changed()
         });
         if chosen {
-            self.commands.push(Command::SwitchCheck {
+            self.commands.push(Command::SwitchWorker {
                 id: id.to_string(),
                 by_agent: at == 0,
             });
         }
+    }
+
+    /// The choice of the list: the output of a step before `id`, or an input. The
+    /// file holds a placeholder, which would have to be typed without a mistake.
+    fn list(&mut self, ui: &mut egui::Ui, own: Id, id: &str, items: &str) {
+        let workflow = self.document.workflow();
+        let inputs = workflow.inputs.keys();
+        let inputs = inputs.map(|name| (format!("Input {name}"), format!("{{{{inputs.{name}}}}}")));
+        let before = workflow.reach(id, true).into_iter();
+        let before = before.filter(|step| *step != id).map(|step| {
+            let output = format!("{{{{steps.{step}.output}}}}");
+            (format!("Output of {step}"), output)
+        });
+        let lists: Vec<(String, String)> = inputs.chain(before).collect();
+        let names: Vec<&str> = lists.iter().map(|(name, _)| name.as_str()).collect();
+        let current = lists.iter().find(|(_, list)| list == items);
+        let current = current.map_or(items, |(name, _)| name.as_str());
+        let chosen = self.choice(ui, own, (LIST, LIST), &names, Some(current), false);
+        if let Some((_, list)) = chosen.and_then(|it| lists.iter().find(|(name, _)| *name == it)) {
+            self.set_step(id, StepChange::Items(list.clone()));
+        }
+        self.note(
+            ui,
+            if lists.is_empty() {
+                "Link a step to this one, or add an input to the workflow, to choose its list."
+            } else {
+                "It has to be a JSON array, such as [\"a\", \"b\"]."
+            },
+        );
+    }
+
+    /// How many items there may be, and how many at the same time.
+    fn item_counts(
+        &mut self,
+        ui: &mut egui::Ui,
+        own: Id,
+        id: &str,
+        most: u32,
+        at_once: Option<u32>,
+    ) {
+        let field = (step_field(id, MOST_ITEMS), MOST_ITEMS, Shape::Line);
+        self.text(ui, own, field, &most.to_string(), |text| {
+            let most = limit(text, 1..=u64::from(ITEM_LIMIT))?;
+            Ok(Change::Step(id.to_string(), StepChange::MostItems(most)))
+        });
+        let shown = at_once.map(|it| it.to_string()).unwrap_or_default();
+        let field = (step_field(id, ITEMS_AT_ONCE), ITEMS_AT_ONCE, Shape::Line);
+        self.text(ui, own, field, &shown, |text| {
+            let at_once = if text.trim().is_empty() {
+                None
+            } else {
+                Some(limit(text, 1..=u64::MAX)?)
+            };
+            Ok(Change::Step(id.to_string(), StepChange::AtOnce(at_once)))
+        });
+    }
+
+    /// What a person has to know about the field above.
+    fn note(&self, ui: &mut egui::Ui, text: &str) {
+        let supporting = rgb(self.palette.m3.on_surface_variant);
+        paragraph(ui, text, text_size::SMALL, supporting);
     }
 
     fn repeat(&mut self, ui: &mut egui::Ui, own: Id, id: &str, repeat: Option<&Repeat>) {
@@ -765,6 +862,14 @@ impl Settings<'_> {
                 limit(text, 1..=u64::MAX).map(make)
             });
         }
+        let shown = limits.cost_usd.map(|it| it.to_string()).unwrap_or_default();
+        let field = (workflow_field(COST.to_string()), COST, Shape::Line);
+        self.text(ui, own, field, &shown, |text| cost(text).map(Change::Cost));
+        self.note(
+            ui,
+            "Empty for no limit. The cost of an agent is known only after a turn, so a run can end \
+             above it. Models with no known price do not count.",
+        );
 
         // No step shows them.
         let is_known = |id: &String| workflow.steps.contains_key(id);

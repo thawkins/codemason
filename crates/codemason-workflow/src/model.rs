@@ -415,7 +415,7 @@ impl Workflow {
 
     /// Steps reachable from `start` along links (against them when `reverse`),
     /// excluding `start` unless a cycle returns to it. Safe on cyclic graphs.
-    pub(crate) fn reach(&self, start: &str, reverse: bool) -> BTreeSet<&str> {
+    pub fn reach(&self, start: &str, reverse: bool) -> BTreeSet<&str> {
         let mut seen: BTreeSet<&str> = BTreeSet::new();
         let mut stack = vec![start];
         while let Some(cur) = stack.pop() {

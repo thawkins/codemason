@@ -28,7 +28,7 @@
 
 use std::collections::BTreeMap;
 
-use codemason_agent::workflow::LoadedWorkflow;
+use codemason_agent::workflow::{LoadedWorkflow, render};
 use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::{Answer, Asked, Next, Question};
 use codemason_app_core::diff_view::FileDiff;
@@ -328,7 +328,9 @@ impl Dialog<'_> {
             Question::Changed { on_disk, diff } => {
                 self.changed(ui, on_disk.is_some(), diff, end);
             }
-            Question::Start { loaded, .. } => self.start(ui, loaded),
+            Question::Start {
+                loaded, unpriced, ..
+            } => self.start(ui, loaded, unpriced),
         }
     }
 
@@ -389,7 +391,7 @@ impl Dialog<'_> {
             });
     }
 
-    fn start(&mut self, ui: &mut egui::Ui, loaded: &LoadedWorkflow) {
+    fn start(&mut self, ui: &mut egui::Ui, loaded: &LoadedWorkflow, unpriced: &[String]) {
         scroll_with_keys(ui);
         let workflow = &loaded.workflow;
         let name = &workflow.name;
@@ -401,6 +403,11 @@ impl Dialog<'_> {
             self.heading(ui, "Inputs");
             for (name, input) in &workflow.inputs {
                 self.input(ui, name, input);
+            }
+        }
+        for line in render::cost_limit(workflow, unpriced).lines() {
+            if !line.is_empty() {
+                self.text(ui, line);
             }
         }
         // They come last, so that a long list does not hide what runs.

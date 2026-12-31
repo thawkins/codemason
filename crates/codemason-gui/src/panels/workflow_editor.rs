@@ -95,6 +95,9 @@ pub const ADD_COMMAND: &str = "Add command";
 /// The button that adds a check step.
 pub const ADD_CHECK: &str = "Add check";
 
+/// The button that adds a step that does the same for every item of a list.
+pub const ADD_FOREACH: &str = "Add for each";
+
 /// The button that adds an approval step.
 pub const ADD_APPROVAL: &str = "Add approval";
 
@@ -187,8 +190,8 @@ enum Command {
     UseName {
         stay: Option<Named>,
     },
-    /// Have a check made by an agent, or else by a command.
-    SwitchCheck {
+    /// Have a check or the work on an item done by an agent, or else by a command.
+    SwitchWorker {
         id: String,
         by_agent: bool,
     },
@@ -519,9 +522,9 @@ fn perform(ctx: &egui::Context, app: &mut App, command: Command, view: &mut View
                 ctx.memory_mut(|m| m.request_focus(field));
             }
         }
-        Command::SwitchCheck { id, by_agent } => {
+        Command::SwitchWorker { id, by_agent } => {
             app.change_workflow(|document| {
-                if let Some(edit) = settings::switch_check(document.workflow(), &id, by_agent) {
+                if let Some(edit) = settings::switch_worker(document.workflow(), &id, by_agent) {
                     document.edit(&edit, None)?;
                 }
                 for label in [settings::PROMPT, settings::COMMAND] {
@@ -933,6 +936,7 @@ fn add_buttons(ui: &mut egui::Ui, palette: &Palette, commands: &mut Vec<Command>
         (Icon::Agent, ADD_AGENT, StepKind::Agent),
         (Icon::Command, ADD_COMMAND, StepKind::Command),
         (Icon::Search, ADD_CHECK, StepKind::Check),
+        (Icon::Loop, ADD_FOREACH, StepKind::Foreach),
         (Icon::Tasks, ADD_APPROVAL, StepKind::Approval),
     ] {
         let kind_of = ButtonKind::Outlined;
