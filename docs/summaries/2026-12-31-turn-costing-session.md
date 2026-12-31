@@ -12,14 +12,16 @@ may have gone on after the last line of the log.
 - Branch `claude/turn-costing`, from `main` at `ff1f43dc`, in the worktree
   `.claude/worktrees/turn-costing`. It is pushed as a backup after each update of this file.
   **No pull request and no merge without the owner's word.**
-- **State:** Tasks 1 to 5 are done and reviewed. Task 6 (banner, `/cost`, `/stats`, export) is being
-  built.
+- **State:** Tasks 1 to 5 are done and reviewed. Task 6 (banner, `/cost`, `/stats`, export) is built
+  and in review.
 - **Next step:** finish and review Task 6, then **stop**. Tasks 7 to 9 wait for the owner's word.
 
 ## Log, newest first
 
 One line for each significant event. Times are +07, 2026-12-31.
 
+- **17:04** Task 6 is built (`c8dc9b4c`): costs in the banner, `/cost`, `/stats` and the session export.
+  Its review is running.
 - **16:47** The owner said: halt work after the current task. Task 6 will still be finished, with its
   review and fixes. Task 7 does not start without their word.
 - **16:05** Task 5 done (`498b1d55`, `0d01e436`, `fe2c493b`), review clean: the daily refresh with its
@@ -76,7 +78,7 @@ They add to the plan, or replace what it says.
 
 - **Task 6:** a test of the `/stats` filters with parts, by date and folder; say in the comment of
   `CostDetail` that its default is "estimated"; `/stats` still prints 0.0000 for an unknown cost.
-- **Task 9:** the dead-code lint of `ci.yml`, the download path of the snapshot script (never run),
+- **Task 9:** `docs/howtos/slashcommands/cost.md` and its `INDEX.md`, the dead-code lint of `ci.yml`, the download path of the snapshot script (never run),
   and a changelog line that Bedrock Converse input now counts towards `loop.cost_limit`.
 - **Final review decides:** a live price with its own cache rate but no tiers takes the cache rate of
   the catalog's tier; `create_run_cost_summary` is used only by tests; a turn that is running while the
