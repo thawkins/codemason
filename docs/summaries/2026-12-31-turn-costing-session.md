@@ -11,14 +11,18 @@ may have gone on after the last line of the log.
   [2026-12-31-turn-costing.md](../superpowers/plans/2026-12-31-turn-costing.md), approved.
 - Branch `claude/turn-costing`, from `main` at `ff1f43dc`, in the worktree
   `.claude/worktrees/turn-costing`. It is pushed as a backup after each update of this file.
-  **Pull request [#431](https://github.com/thawkins/codemason/pull/431) opened at the owner's word. No merge without the owner's word.**
-- **State:** All nine tasks are built and checked. The real app turn (Task 9, step 4) was skipped at the owner's request, so the Ollama account format is not checked live.
-- **Next step:** none without the owner's word. Option: run the real turn later, to check the Ollama account format.
+  **Pull request [#431](https://github.com/thawkins/codemason/pull/431) was merged into `main` at the owner's word (merge commit, head `8d50e18e`).**
+- **State:** All nine tasks are built and checked and are now on `main`. The real app turn (Task 9, step 4) was skipped at the owner's request, so the Ollama account format is not checked live.
+- **Next step:** the banner placement (Task 7), and the real Ollama turn when the owner says yes.
 
 ## Log, newest first
 
-One line for each significant event. Times are +07, 2026-12-31.
+One line for each significant event. Times are +07.
 
+- **2027-01-01 06:16** Pull request [#433](https://github.com/thawkins/codemason/pull/433) (swarm as a workflow) merged into `main` at the owner's word. Not part of this work.
+- **2027-01-01 06:15** Pull request [#431](https://github.com/thawkins/codemason/pull/431) merged into `main` at the owner's word, head `8d50e18e`.
+- **2027-01-01** Main merged again (`31daf62f`, then `8d50e18e`): five conflicts in workflow and storage code. Storage version is now 38, because main took 37 for workflow blueprints. Team cost-limit test moved onto the billed test provider, since `ollama` is free and its spend never counts. Focused tests 738/738, team tests 81/81, clippy clean. Full workspace suite not run on the merge.
+- **2027-01-01** CI "Check & Test" failed on `ba6768a2` in `test_compaction_default_threshold`. Cause: the test's temporary project sat inside the git checkout, so its prompt included the checkout's `git status`. Fix (test only, `7a96bb40`): the test uses its own git repository. No assertion was weakened.
 - **23:36** The owner accepted both points of the merge as they are.
 - **23:15** Main merged into the PR branch (`1be6a86c`), with one test fix (`5da38055`), pushed to PR #431. The
   merge kept one cost model: the workflow cost limit now uses the new prices. Database version 37. Decided by the
