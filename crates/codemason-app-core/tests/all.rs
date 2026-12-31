@@ -948,6 +948,8 @@ mod test_workflow_editor;
 mod test_workflow_foreach_run;
 #[path = "test_workflow_pane.rs"]
 mod test_workflow_pane;
+#[path = "test_workflow_pane_team.rs"]
+mod test_workflow_pane_team;
 #[path = "test_workflow_proposals.rs"]
 mod test_workflow_proposals;
 #[path = "test_workflow_tab.rs"]

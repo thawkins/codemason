@@ -74,6 +74,10 @@ pub const CANCEL_RUN: &str = "Cancel run";
 /// The button that continues an interrupted run.
 pub const RESUME: &str = "Resume";
 
+/// What a resume does to a Team step, shown where Resume is.
+pub const TEAM_RESUME: &str =
+    "A resume starts the team again: the team begins again, with new teammates and tasks.";
+
 /// The button that shows the session of the selected step.
 pub const OPEN_SESSION: &str = "Open session";
 
@@ -594,30 +598,39 @@ fn run_actions(
     let resume = run.allows(&WorkflowPaneAction::Resume);
     let cancel = run.allows(&WorkflowPaneAction::Cancel);
     // A press belongs to the run that is drawn, never to one drawn later.
-    ui.push_id(&run.report.run.id, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            // The status sits at the middle of the buttons beside it.
-            ui.set_row_height(HEIGHT);
-            let status = run.report.status;
-            let text = format!("Status: {}", status.as_str());
-            icon_line(ui, palette, status_icon(status), &text);
-            let fit = run.graph.is_ok()
-                && pane_button(ui, palette, ButtonKind::Outlined, None, FIT).clicked();
-            if blocked {
-                ui.disable();
-            }
-            if resume && pane_button(ui, palette, ButtonKind::Tonal, None, RESUME).clicked() {
-                *request = Some(Request::Act(WorkflowPaneAction::Resume));
-            }
-            if cancel && pane_button(ui, palette, ButtonKind::Outlined, None, CANCEL_RUN).clicked()
-            {
-                *request = Some(Request::AskCancel(run.report.run.id.clone()));
-            }
-            fit
+    let fit = ui
+        .push_id(&run.report.run.id, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                // The status sits at the middle of the buttons beside it.
+                ui.set_row_height(HEIGHT);
+                let status = run.report.status;
+                let text = format!("Status: {}", status.as_str());
+                icon_line(ui, palette, status_icon(status), &text);
+                let fit = run.graph.is_ok()
+                    && pane_button(ui, palette, ButtonKind::Outlined, None, FIT).clicked();
+                if blocked {
+                    ui.disable();
+                }
+                if resume && pane_button(ui, palette, ButtonKind::Tonal, None, RESUME).clicked() {
+                    *request = Some(Request::Act(WorkflowPaneAction::Resume));
+                }
+                if cancel
+                    && pane_button(ui, palette, ButtonKind::Outlined, None, CANCEL_RUN).clicked()
+                {
+                    *request = Some(Request::AskCancel(run.report.run.id.clone()));
+                }
+                fit
+            })
+            .inner
         })
-        .inner
-    })
-    .inner
+        .inner;
+    // A resume starts a team again, with new teammates and tasks: say so where Resume is.
+    let has_team = run.steps.iter().any(|step| step.kind == Some("team"));
+    if resume && has_team {
+        let colour = rgb(palette.m3.on_surface_variant);
+        paragraph(ui, TEAM_RESUME, text_size::BODY, colour);
+    }
+    fit
 }
 
 /// The icon and colours of a step's state.

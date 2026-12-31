@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use codemason_agent::workflow::team_step::TeamPart;
 use codemason_agent::workflow::{
     DisplayStatus, PartCount, RunHandle, RunHead, RunReport, WorkflowError,
 };
@@ -124,9 +125,15 @@ pub struct ItemView {
 
 impl ItemView {
     fn new(row: &WorkflowPartRow, run: DisplayStatus) -> Self {
-        // The item is JSON text; one that cannot be read is shown as it is.
-        let text = serde_json::from_str(&row.item)
-            .map_or_else(|_| row.item.clone(), |item| item_text(&item));
+        // A part of a Team step says what it is; any other item is JSON text, and one
+        // that cannot be read is shown as it is.
+        let text = serde_json::from_str::<TeamPart>(&row.item).map_or_else(
+            |_| {
+                serde_json::from_str(&row.item)
+                    .map_or_else(|_| row.item.clone(), |item| item_text(&item))
+            },
+            |part| team_part_text(&part),
+        );
         let state = StepState::of_item(row, run);
         let mut title = format!("{} {}", row.number, beginning(&text));
         if state == StepState::Finished(Exit::Failed)
@@ -140,6 +147,15 @@ impl ItemView {
             title,
             state,
         }
+    }
+}
+
+/// A part of a Team step as the text of its item: the leader, a teammate or a task.
+fn team_part_text(part: &TeamPart) -> String {
+    match part {
+        TeamPart::Leader { agent } => format!("leader, agent {agent}"),
+        TeamPart::Teammate { name, agent, .. } => format!("teammate {name}, agent {agent}"),
+        TeamPart::Task { id, title, .. } => format!("task {id} {title}"),
     }
 }
 

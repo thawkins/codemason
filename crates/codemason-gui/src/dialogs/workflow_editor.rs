@@ -494,7 +494,6 @@ impl Dialog<'_> {
         }
     }
 
-    /// One step: what it does, and its command or question in full.
     /// The teammates of a Team step's blueprint, each with its agent: what starts.
     fn teammates(&self, ui: &mut egui::Ui, loaded: &LoadedWorkflow, step: &Step) {
         let Step::Team { blueprint, .. } = step else {
@@ -509,6 +508,7 @@ impl Dialog<'_> {
         }
     }
 
+    /// One step: what it does, and its command or question in full.
     fn step(&self, ui: &mut egui::Ui, workflow: &Workflow, id: &str, step: &Step) {
         let (icon, what, text) = what_it_does(workflow, step);
         self.remark(ui, icon, &format!("{id}: {what}"));
