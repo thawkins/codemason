@@ -2179,3 +2179,24 @@ fn the_team_settings_edit_blueprint_context_and_time_limit() {
     assert_eq!(team["model"], "provider/model");
     assert_eq!(team["timeout_secs"], 120);
 }
+
+/// The picture of a Team step in the editor, for the manual. Made with the
+/// `screenshots` feature; see `screenshots.rs`.
+#[cfg(feature = "screenshots")]
+#[test]
+fn test_picture_team_step() {
+    let mut rig = open();
+    rig.click(ADD_TEAM);
+    rig.tab_to(Role::TextInput, BLUEPRINT);
+    rig.type_text("pair");
+    rig.tab_to(Role::MultilineTextInput, CONTEXT);
+    rig.type_text("Look at the parser.");
+    rig.harness.event(Event::PointerGone);
+    rig.harness.run_steps(20);
+    let image = rig.harness.render().expect("the window is rendered");
+    let folder = crate::test_temp_root().join("screenshots/workflows");
+    std::fs::create_dir_all(&folder).expect("folder");
+    image
+        .save(folder.join("team-step.png"))
+        .expect("the picture is written");
+}
