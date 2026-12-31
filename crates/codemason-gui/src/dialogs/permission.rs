@@ -99,6 +99,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         .get("workflow_step")
         .and_then(serde_json::Value::as_str)
         .map(str::to_string);
+    let note = request.metadata["tool_call"]["note"]
+        .as_str()
+        .map(str::to_string);
     let preview = permission_preview(request, &app.cwd_path);
     let palette = crate::palette::palette_for(app, ctx);
     material_modal(
@@ -152,6 +155,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                             ui.monospace(&detail);
                         });
                 }
+            }
+            // The details of a call without a preview hold the note already.
+            if let Some(note) = note.as_ref().filter(|_| preview.is_some()) {
+                dialog_body(ui, &palette, note);
             }
             material_hint(ui, &palette, &countdown);
             if queued > 1 {

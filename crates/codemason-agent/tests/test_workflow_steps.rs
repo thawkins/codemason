@@ -15,8 +15,8 @@ use codemason_agent::storage::Storage;
 use codemason_agent::task::{AgentManager, TaskEntry, TaskStatus};
 use codemason_agent::tool::{Tool, ToolContext, ToolOutput, create_default_registry};
 use codemason_agent::workflow::steps::{
-    CommandEnd, PromptMode, StepEnv, StepResult, parse_verdict, run_agent, run_command,
-    run_role_check,
+    CommandEnd, CommandItem, PromptMode, StepEnv, StepResult, parse_verdict, run_agent,
+    run_command, run_role_check,
 };
 use codemason_config::permission::{Permission, PermissionRule};
 use codemason_storage::{ActivityLog, SessionKind};
@@ -174,7 +174,7 @@ impl Fixture {
 
     /// Runs `command` in a session of its own.
     async fn command(&self, command: &str) -> CommandEnd {
-        run_command(&self.env, &self.command_session(), command, None).await
+        run_command(&self.env, &self.command_session(), command, None, None).await
     }
 
     fn marker(&self) -> PathBuf {
@@ -796,7 +796,7 @@ async fn command_exit_codes() {
 async fn command_timeout_is_not_an_exit() {
     let f = Setup::rules(vec![("sleep", PermissionAction::Allow)]).build(PromptMode::Never);
 
-    let end = run_command(&f.env, &f.command_session(), "sleep 5", Some(1)).await;
+    let end = run_command(&f.env, &f.command_session(), "sleep 5", Some(1), None).await;
 
     let reason = not_run(end);
     assert!(reason.contains("timed out after 1 seconds"), "{reason}");
@@ -863,7 +863,7 @@ async fn command_asks_for_its_own_session() {
             }
         };
         let end = tokio::select! {
-            end = run_command(&f.env, &session, MARK, None) => end,
+            end = run_command(&f.env, &session, MARK, None, None) => end,
             () = answer => unreachable!("it answers until the command ends"),
         };
 
@@ -1023,7 +1023,8 @@ async fn hook_can_replace_the_output_of_a_command() {
 
     // A timeout quotes the output so far.
     let session = f.command_session();
-    let reason = not_run(run_command(&f.env, &session, "cat private; sleep 5", Some(2)).await);
+    let reason =
+        not_run(run_command(&f.env, &session, "cat private; sleep 5", Some(2), None).await);
     assert!(reason.contains("[removed]"), "{reason}");
     assert!(!reason.contains("hunter2"), "{reason}");
 }
@@ -1145,7 +1146,7 @@ async fn security_analyzer_can_refuse_a_command_but_not_approve_it() {
 /// Returns the last path component `pwd` printed; the rest of the path is
 /// spelled differently by Git Bash.
 async fn folder(f: &Fixture, session: &str) -> String {
-    let (code, output) = exited(run_command(&f.env, session, "pwd", None).await);
+    let (code, output) = exited(run_command(&f.env, session, "pwd", None, None).await);
     assert_eq!(code, 0);
     let last = output.lines().last().unwrap().trim();
     last.rsplit(['/', '\\']).next().unwrap().to_string()
@@ -1158,7 +1159,7 @@ async fn commands_do_not_share_a_folder_change() {
     let root = f.dir.path().file_name().unwrap().to_str().unwrap();
     let (a, b) = (f.command_session(), f.command_session());
 
-    exited(run_command(&f.env, &a, "cd sub", None).await);
+    exited(run_command(&f.env, &a, "cd sub", None, None).await);
     assert_eq!(folder(&f, &b).await, root);
 
     // `Bash` starts in the folder saved for the session, so a change saved
@@ -1197,7 +1198,7 @@ async fn security_analyzer_says_why_it_asks() {
     let mut events = f.env.processor.event_bus.subscribe();
     let session = f.command_session();
 
-    exited(run_command(&f.env, &session, MARK, None).await);
+    exited(run_command(&f.env, &session, MARK, None, None).await);
 
     assert!(
         std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
@@ -1206,4 +1207,128 @@ async fn security_analyzer_says_why_it_asks() {
                 if session_id == session && message.contains("it writes a file")
         ))
     );
+}
+
+fn item(number: u32, text: &str) -> CommandItem {
+    CommandItem {
+        number,
+        text: text.to_string(),
+    }
+}
+
+#[tokio::test]
+async fn a_command_gets_its_item_and_the_number() {
+    let f = Setup {
+        auto_approve: true,
+        ..Default::default()
+    }
+    .build(PromptMode::Never);
+    let command = r#"printf '<%s|%s>' "$CODEMASON_ITEM_NUMBER" "$CODEMASON_ITEM""#;
+    let text = "it's \"a\" $(touch marker)\n; touch marker";
+    let session = f.command_session();
+    let end = run_command(&f.env, &session, command, None, Some(&item(1, text))).await;
+    let (code, output) = exited(end);
+    assert_eq!(code, 0);
+    assert!(output.contains(&format!("<1|{text}>")), "{output}");
+    assert!(!f.marker().exists());
+}
+
+/// Runs `MARK` for `item`, answers the question with no, and returns it.
+async fn question(item: Option<&CommandItem>) -> (String, Option<String>, serde_json::Value) {
+    let f = Setup::default().build(PromptMode::Ask);
+    let mut events = f.env.processor.event_bus.subscribe();
+    let session = f.command_session();
+    let answer = async {
+        loop {
+            if let Event::PermissionRequested {
+                session_id,
+                request_id,
+                description,
+                tool_call,
+                ..
+            } = events.recv().await.unwrap()
+            {
+                f.env.processor.event_bus.publish(Event::PermissionReplied {
+                    session_id,
+                    request_id,
+                    allowed: false,
+                    decision: PermissionDecision::Deny,
+                });
+                let call = tool_call.expect("the call");
+                return (description, call.note, call.input);
+            }
+        }
+    };
+    let (end, asked) = tokio::join!(run_command(&f.env, &session, MARK, None, item), answer);
+    not_run(end);
+    assert!(!f.marker().exists());
+    asked
+}
+
+#[tokio::test]
+async fn the_question_shows_the_item_and_what_always_covers() {
+    let (description, note, input) = question(Some(&item(3, "a\u{202e}b"))).await;
+    let expected = "Item 3: a\\u{202e}b\n\"Always\" covers this command for every item.";
+    assert_eq!(note.as_deref(), Some(expected));
+    assert!(description.ends_with(expected), "{description}");
+    assert_eq!(input["command"], MARK, "the call has no item");
+    assert!(!input.to_string().contains("202e"), "{input}");
+
+    let (_, note, _) = question(Some(&item(1, &"\u{e9}".repeat(401)))).await;
+    let cut = format!("Item 1: {}...\n", "\u{e9}".repeat(400));
+    assert!(note.expect("a note").starts_with(&cut));
+}
+
+#[tokio::test]
+async fn a_question_without_an_item_is_as_before() {
+    let (description, note, _) = question(None).await;
+    assert_eq!(note, None);
+    assert!(!description.contains("item"), "{description}");
+}
+
+#[tokio::test]
+async fn a_command_with_an_item_is_refused_like_any_other() {
+    use PermissionAction::{Allow, Deny};
+    let one = item(1, "a");
+    // Nobody can answer.
+    let f = Setup::default().build(PromptMode::Never);
+    not_run(run_command(&f.env, &f.command_session(), MARK, None, Some(&one)).await);
+    assert!(!f.marker().exists());
+
+    let f = Setup::rules(vec![("*", Allow), ("test", Deny)]).build(PromptMode::Ask);
+    not_run(run_command(&f.env, &f.command_session(), MARK, None, Some(&one)).await);
+    assert!(!f.marker().exists());
+}
+
+#[tokio::test]
+async fn an_item_that_a_command_cannot_get_runs_nothing() {
+    let f = Setup {
+        auto_approve: true,
+        ..Default::default()
+    }
+    .build(PromptMode::Never);
+    let zero = item(1, "a\0b");
+    let reason = not_run(run_command(&f.env, &f.command_session(), MARK, None, Some(&zero)).await);
+    assert!(reason.contains("zero byte"), "{reason}");
+    assert!(!f.marker().exists());
+}
+
+/// A hook gets the call, and the item is no part of it.
+#[tokio::test]
+async fn a_hook_does_not_get_the_item() {
+    let f = Setup {
+        config: json!({ "hooks": [{
+            "trigger": "pre_tool_use",
+            "command": "env > seen; cat >> seen",
+        }]}),
+        auto_approve: true,
+        ..Default::default()
+    }
+    .build(PromptMode::Never);
+    let secret = item(1, "some-item-text");
+    let session = f.command_session();
+    exited(run_command(&f.env, &session, MARK, None, Some(&secret)).await);
+    let seen = std::fs::read_to_string(f.dir.path().join("seen")).unwrap();
+    assert!(seen.contains("PATH="), "{seen}");
+    assert!(!seen.contains("some-item-text"), "{seen}");
 }

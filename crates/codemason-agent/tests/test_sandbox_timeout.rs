@@ -315,3 +315,26 @@ async fn an_image_without_setsid_fails_at_once() {
         assert_eq!(output.metadata.expect("metadata")["exit_code"], 127);
     }
 }
+
+/// An item of a For each step can hold anything, and nothing in it may run.
+#[tokio::test]
+async fn a_command_in_a_container_gets_values_as_they_are() {
+    let item = "it's \"a\" $(touch x) `touch x`\n; touch x";
+    for shell in shells() {
+        let dir = crate::test_temp_dir().expect("tempdir");
+        let sandbox = HostShell::new(shell, String::new(), dir.path());
+        let env = vec![
+            ("TEST_ITEM".to_string(), item.to_string()),
+            ("TEST_NUMBER".to_string(), "3".to_string()),
+        ];
+        let command = r#"printf '<%s|%s>' "$TEST_NUMBER" "$TEST_ITEM""#;
+        let run = sandbox.bash(command, 20);
+        let output = codemason_tools_core::bash::with_command_env(env, run).await;
+        let output = output.expect("it runs").content;
+        assert!(
+            output.contains(&format!("<3|{item}>")),
+            "{shell:?}: {output}"
+        );
+        assert!(!dir.path().join("x").exists(), "{shell:?}");
+    }
+}

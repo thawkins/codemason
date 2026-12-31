@@ -784,6 +784,7 @@ fn test_workflow_run_updated() {
         workflow: "release".into(),
         step_id: Some("accept".into()),
         step_session_id: None,
+        item: None,
         status: "waiting".into(),
         message: Some("Ship it?".into()),
     });
@@ -801,6 +802,23 @@ fn test_workflow_run_updated() {
             "message": "Ship it?",
         })
     );
+}
+
+/// A client must not take the end of an item for the end of its step.
+#[test]
+fn test_workflow_item_updated_has_its_number() {
+    let (_, v) = parse_data(&Event::WorkflowRunUpdated {
+        session_id: "starter".into(),
+        run_id: "r1".into(),
+        run_session_id: "run-session".into(),
+        workflow: "release".into(),
+        step_id: Some("each".into()),
+        step_session_id: Some("s3".into()),
+        item: Some(3),
+        status: "done".into(),
+        message: None,
+    });
+    assert_eq!(v["item"], 3);
 }
 
 #[test]

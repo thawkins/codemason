@@ -1062,6 +1062,8 @@ mod test_workflow_discovery;
 mod test_workflow_dry_run;
 #[path = "test_workflow_files.rs"]
 mod test_workflow_files;
+#[path = "test_workflow_foreach.rs"]
+mod test_workflow_foreach;
 #[path = "test_workflow_render.rs"]
 mod test_workflow_render;
 #[path = "test_workflow_runner.rs"]

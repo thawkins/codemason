@@ -876,6 +876,7 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
                 workflow: s("release"),
                 step_id: None,
                 step_session_id: None,
+                item: None,
                 status: s("completed"),
                 message: None,
             },

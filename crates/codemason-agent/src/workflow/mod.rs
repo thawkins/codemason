@@ -2,7 +2,7 @@
 //!
 //! [`desk`] is how an agent's tools reach an open editor, [`discovery`] finds
 //! and checks workflow files, [`files`] opens and saves one, [`steps`] runs one
-//! step, the runner advances one run, `live` tells which runs this process
+//! step, the runner advances one run and `items` a For each step in it, `live` tells which runs this process
 //! advances, [`service`] is what frontends use and
 //! [`render`] turns its answers into text.
 //! Dependencies: `codemason-workflow` (format and rules), `codemason-config`
@@ -11,6 +11,7 @@
 pub mod desk;
 pub mod discovery;
 pub mod files;
+mod items;
 pub(crate) mod live;
 mod progress;
 pub mod render;

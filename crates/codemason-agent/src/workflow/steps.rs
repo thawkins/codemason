@@ -22,7 +22,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use codemason_tools_core::bash::with_command_env;
 use codemason_types::sanitize::redact_secrets;
+use codemason_workflow::items::check_env;
 use codemason_workflow::{Exit, Role};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,7 +35,9 @@ use crate::hooks::{HookConfig, HookTrigger, PostToolUseResult, PreToolUseResult}
 use crate::permission::PermissionAction;
 use crate::session::dispatch::is_permission_denial;
 use crate::session::history::PendingToolCall;
-use crate::session::permissions::{AgentRules, with_permission_log, without_permission_prompts};
+use crate::session::permissions::{
+    AgentRules, with_permission_log, with_question_note, without_permission_prompts,
+};
 use crate::session::processor::{SessionProcessor, dispatch_tool_with_permissions};
 use crate::task::{TaskResult, agent_max_steps, incomplete_reply};
 use crate::tool::{ToolContext, ToolOutput};
@@ -271,6 +275,43 @@ pub fn parse_verdict(reply: &str) -> Option<(Exit, String)> {
     Some((exit, reason))
 }
 
+/// Most characters of an item in a permission question.
+const MAX_ASKED_ITEM_CHARS: usize = 400;
+
+/// The item of a For each step that a command runs for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandItem {
+    /// Its place in the list, from 1.
+    pub number: u32,
+    /// Its text, which anybody can have written.
+    pub text: String,
+}
+
+impl CommandItem {
+    /// The only way in which a command gets the item: a command text that held it
+    /// could run it.
+    fn env(&self) -> Vec<(String, String)> {
+        vec![
+            ("CODEMASON_ITEM".to_string(), self.text.clone()),
+            ("CODEMASON_ITEM_NUMBER".to_string(), self.number.to_string()),
+        ]
+    }
+
+    /// What a permission question says about the item. Rules and "Always" judge
+    /// the text of the command, which is the same for every item.
+    fn note(&self) -> String {
+        let mut text: String = self.text.chars().take(MAX_ASKED_ITEM_CHARS).collect();
+        if text.len() < self.text.len() {
+            text.push_str("...");
+        }
+        format!(
+            "Item {}: {}\n\"Always\" covers this command for every item.",
+            self.number,
+            super::render::visible(&text)
+        )
+    }
+}
+
 /// Run `command` with the `Bash` tool, under the permission checks of an
 /// agent's `Bash` call. Dropping the future stops the command.
 ///
@@ -281,6 +322,7 @@ pub fn parse_verdict(reply: &str) -> Option<(Exit, String)> {
 ///   exported variables per session, so steps must not share one.
 /// * `command` - the shell command.
 /// * `timeout_secs` - the time limit; 120 seconds when `None`.
+/// * `item` - the item that a For each step runs the command for.
 ///
 /// # Returns
 ///
@@ -290,9 +332,14 @@ pub async fn run_command(
     session_id: &str,
     command: &str,
     timeout_secs: Option<u64>,
+    item: Option<&CommandItem>,
 ) -> CommandEnd {
+    if let Some(Err(e)) = item.map(|item| check_env(&item.text)) {
+        let reason = e.to_string();
+        return CommandEnd::NotRun { reason };
+    }
     let mut attempted = command.to_string();
-    let dispatch = dispatch_command(env, session_id, &mut attempted, timeout_secs);
+    let dispatch = dispatch_command(env, session_id, &mut attempted, timeout_secs, item);
     let result = match env.prompts {
         PromptMode::Ask => dispatch.await,
         PromptMode::Never => without_permission_prompts(dispatch).await,
@@ -328,6 +375,7 @@ async fn dispatch_command(
     session_id: &str,
     command: &mut String,
     timeout_secs: Option<u64>,
+    item: Option<&CommandItem>,
 ) -> anyhow::Result<ToolOutput> {
     let processor = &env.processor;
     let rules = processor.job_rules(session_id).await?;
@@ -422,6 +470,11 @@ async fn dispatch_command(
         false,
         false,
         false,
+    );
+    // Around the call only: hooks do not get the item.
+    let dispatch = with_command_env(
+        item.map(CommandItem::env).unwrap_or_default(),
+        with_question_note(item.map(CommandItem::note), dispatch),
     );
     let result = with_permission_log(log, dispatch).await;
     if let Err(e) = &result {

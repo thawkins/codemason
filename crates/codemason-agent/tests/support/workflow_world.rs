@@ -83,10 +83,15 @@ pub struct World {
 impl Drop for World {
     fn drop(&mut self) {
         let runs = self.storage.workflow_runs(usize::MAX).unwrap_or_default();
+        let items = runs
+            .iter()
+            .flat_map(|run| self.storage.workflow_parts(&run.id).unwrap_or_default())
+            .filter_map(|part| part.session_id);
         let sessions = runs
             .iter()
             .flat_map(|run| self.storage.workflow_steps(&run.id).unwrap_or_default())
-            .filter_map(|step| step.session_id);
+            .filter_map(|step| step.session_id)
+            .chain(items);
         for session in sessions {
             let state = PathBuf::from(state_file_path(&session));
             let name = safe_session_id(&session);
@@ -340,7 +345,8 @@ impl World {
 }
 
 /// Step, status and message of the workflow events so far. The second
-/// `running` event of a step, which adds its session, is left out.
+/// `running` event of a step, which adds its session, is left out, and so are the
+/// items of a For each step.
 pub fn updates(events: &mut Receiver<Event>) -> Vec<(Option<String>, String, Option<String>)> {
     let mut updates = Vec::new();
     loop {
@@ -348,6 +354,7 @@ pub fn updates(events: &mut Receiver<Event>) -> Vec<(Option<String>, String, Opt
             Ok(Event::WorkflowRunUpdated {
                 step_id,
                 step_session_id,
+                item: None,
                 status,
                 message,
                 ..

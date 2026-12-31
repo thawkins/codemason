@@ -148,6 +148,7 @@ fn update_with(
         workflow: "flow".to_string(),
         step_id: step.map(|(step, _)| step.to_string()),
         step_session_id: step.and_then(|(_, session)| session.map(str::to_string)),
+        item: None,
         status: status.to_string(),
         message: message.map(str::to_string),
     }

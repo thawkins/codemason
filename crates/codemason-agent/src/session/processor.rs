@@ -389,6 +389,7 @@ pub(crate) async fn dispatch_tool_with_permissions(
         id: tc.id.clone(),
         name: tc.name.clone(),
         input: tool_input.clone(),
+        note: crate::session::permissions::question_note(),
     };
     if tc.name == "Bash" {
         let sub_commands = split_bash_command(&resource);

@@ -135,6 +135,7 @@ fn run_updated() -> Event {
         workflow: "flow".to_string(),
         step_id: None,
         step_session_id: None,
+        item: None,
         status: "running".to_string(),
         message: None,
     }

@@ -94,6 +94,7 @@ impl Fixture {
                 workflow: run.name.clone(),
                 step_id: Some("build".to_string()),
                 step_session_id: Some(child.to_string()),
+                item: None,
                 status: "running".to_string(),
                 message: None,
             },
@@ -243,6 +244,7 @@ fn step_event(step: Option<&str>, status: &str) -> Event {
         workflow: "flow".to_string(),
         step_id: step.map(|_| "build".to_string()),
         step_session_id: step.map(ToString::to_string),
+        item: None,
         status: status.to_string(),
         message: None,
     }
