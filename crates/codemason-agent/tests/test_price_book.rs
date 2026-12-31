@@ -27,6 +27,10 @@ fn catalog(sourced_input: f64) -> Catalog {
         "openrouter": {"models": {
             "test/sourced": {"cost": {"input": sourced_input, "output": 0}},
             "test/free": {"cost": {"input": 0, "output": 0}},
+            "test/filled": {"cost": {"input": 3.3, "output": 2, "cache_read": 0.1,
+                "cache_write": 3, "tiers": [
+                    {"input": 5, "output": 6, "tier": {"type": "context", "size": 2_000_000}},
+                ]}},
         }},
     });
     Catalog::from_models_dev(json.to_string().as_bytes(), now(), None).expect("catalog")
@@ -129,6 +133,46 @@ fn test_order_of_sources() {
         with_prices.price(&request, now()),
         (Some(5.0), CostState::Actual)
     );
+}
+
+/// The cost at the live price `live` of a request for `test/filled`, which has
+/// cache rates and a tier in the catalog. Half of the input is cached.
+fn cost_with_live(live: ListPrice, input: u64) -> f64 {
+    live_prices::record("openrouter", "test/filled", live.clone());
+    let mut request = usage("openrouter", "test/filled", input, 0);
+    request.cache_read_tokens = input / 2;
+    let usd = estimated(&plain_book(), &request);
+    let recorded = live_prices::lookup("openrouter", "test/filled");
+    assert_eq!(recorded, Some(live), "the live list keeps its own price");
+    usd
+}
+
+/// A live list can lack the cache rates and tiers that the catalog has. They
+/// belong to the live price only while both lists agree on the base rates.
+#[test]
+fn test_live_price_is_filled_from_the_catalog() {
+    let live = |input: f64, output: f64| ListPrice {
+        input,
+        output,
+        ..ListPrice::default()
+    };
+    // 1 M fresh and 1 M cached; at 4 M in total the catalog's tier applies.
+    assert_usd(cost_with_live(live(3.3, 2.0), 2_000_000), 3.3 + 0.1);
+    assert_usd(cost_with_live(live(3.3, 2.0), 4_000_000), 4.0 * 5.0);
+
+    // OpenRouter's price per token times a million is not exactly 3.3.
+    let scaled = 0.000_003_3_f64 * 1_000_000.0;
+    assert_ne!(scaled.to_bits(), 3.3_f64.to_bits(), "no rounding error");
+    assert_usd(cost_with_live(live(scaled, 2.0), 2_000_000), 3.3 + 0.1);
+
+    // Another input or output rate: nothing comes from the catalog.
+    assert_usd(cost_with_live(live(3.4, 2.0), 4_000_000), 4.0 * 3.4);
+    assert_usd(cost_with_live(live(3.3, 2.1), 4_000_000), 4.0 * 3.3);
+
+    // A cache rate of the live list is kept.
+    let mut own_rate = live(3.3, 2.0);
+    own_rate.cache_read = Some(0.7);
+    assert_usd(cost_with_live(own_rate, 2_000_000), 3.3 + 0.7);
 }
 
 #[test]

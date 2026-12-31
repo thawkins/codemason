@@ -108,8 +108,13 @@ impl PriceBook {
     ) -> Option<ListPrice> {
         self.entry(provider_id, model_id)
             .or_else(|| self.model_costs.get(provider_id)?.get(model_id).cloned())
-            .or_else(|| live_prices::lookup(provider_id, model_id))
-            .or_else(|| self.catalog.price(provider_id, model_id, at))
+            .or_else(|| {
+                let listed = self.catalog.price(provider_id, model_id, at);
+                match live_prices::lookup(provider_id, model_id) {
+                    Some(live) => Some(fill(live, listed)),
+                    None => listed,
+                }
+            })
     }
 
     /// The user's `prices` entry for a model: one for this provider, else one for
@@ -130,6 +135,28 @@ impl PriceBook {
             tiers: Vec::new(),
         })
     }
+}
+
+/// Adds to a `live` price the cache rates and tiers that it lacks and the
+/// catalog's price has: Hugging Face's list has no cache rates, and OpenRouter's
+/// no tiers. They belong together only while both have the same base rates; if
+/// not, the catalog is out of date for this model and nothing is taken from it.
+fn fill(mut live: ListPrice, listed: Option<ListPrice>) -> ListPrice {
+    let Some(listed) = listed else { return live };
+    if same_rate(live.input, listed.input) && same_rate(live.output, listed.output) {
+        live.cache_read = live.cache_read.or(listed.cache_read);
+        live.cache_write = live.cache_write.or(listed.cache_write);
+        if live.tiers.is_empty() {
+            live.tiers = listed.tiers;
+        }
+    }
+    live
+}
+
+/// Whether two rates are equal apart from rounding: a live rate can be a price
+/// per token times a million, which is not always the exact number.
+fn same_rate(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * a.max(b)
 }
 
 /// The cost of `usage` at `price`. The size of its own prompt picks the tier.
