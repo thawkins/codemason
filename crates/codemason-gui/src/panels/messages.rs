@@ -1268,6 +1268,12 @@ impl MessagesView {
         // messages, one widget each (FR-013), so every one of them is stamped
         // as drawn and gated on its own answer delay (FR-018).
         let answerable = app.note_questions_shown();
+        // Drawing the transcript shows the front permission request in this
+        // window, so its answer delay starts here. The dialog stamps the same
+        // request in the main window, and a torn-off session window has no dialog
+        // at all: without this its card's buttons would stay disabled for good,
+        // in the one view that is meant to answer the request.
+        app.note_permission_front();
         // Before drawing, and whatever is on screen: a question that settled
         // off-screen leaves no draft behind (audit GU-02).
         let session = app.session.session_id.as_deref().unwrap_or_default();
@@ -1687,6 +1693,22 @@ impl MessagesView {
             .count()
     }
 
+    /// Whether each permission card the last frame drew may be answered, in
+    /// transcript order: the front request once its delay has passed, and only
+    /// it.
+    ///
+    /// A card behind the front one is drawn with its buttons disabled, so a test
+    /// can assert that without reading the accessibility tree.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn permission_answerable_flags(&self) -> Vec<bool> {
+        self.entries
+            .iter()
+            .filter(|entry| matches!(entry.kind, EntryKind::Permission))
+            .map(|entry| entry.answerable)
+            .collect()
+    }
+
     /// How many settled records the last frame drew (FR-005, FR-030).
     #[doc(hidden)]
     #[must_use]
@@ -2062,8 +2084,12 @@ impl MessagesView {
         }
         let placed: Vec<(Option<String>, Entry)> = permissions
             .iter()
-            .map(|request| {
-                let mut entry = Entry::permission(request, answerable, rows);
+            .enumerate()
+            .map(|(index, request)| {
+                // Only the front request may be answered: app-core refuses every
+                // other, and a card whose buttons look live but do nothing is
+                // worse than one that says it is waiting its turn.
+                let mut entry = Entry::permission(request, answerable && index == 0, rows);
                 if let Some(height) = previous.get(&entry.id) {
                     entry.height = *height;
                 }

@@ -1556,8 +1556,9 @@ impl App {
     /// since the last call, starting its answer delay
     /// ([`PERMISSION_ANSWER_DELAY`]).
     ///
-    /// Only for a frontend, when it draws the dialog. A request that arrives in a
-    /// session that is not on the screen has not been seen by anyone.
+    /// Only for a frontend, when it draws the request: the permission dialog,
+    /// or the transcript card where the request arrived. A request that arrives
+    /// in a session that is not on the screen has not been seen by anyone.
     pub fn note_permission_front(&mut self) {
         let front = self.session.permission_queue.front().map(|r| r.id.clone());
         let noted = self.session.permission_front.as_ref().map(|(id, _)| id);

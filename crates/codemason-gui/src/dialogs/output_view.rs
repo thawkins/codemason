@@ -168,6 +168,11 @@ fn show_with(ctx: &egui::Context, app: &mut App, state: &mut OutputView) -> bool
                             ScrollTo::FromBottom(f32::from(offset_lines) * row)
                         }
                     });
+                    // A stored session's transcript carries no pending
+                    // permission requests: this is a message log, not a live
+                    // view, so it draws no card for a request that is being
+                    // asked in a live session elsewhere.
+                    let no_permissions = std::collections::VecDeque::new();
                     let source = MessageSource {
                         messages: &content.messages,
                         processing: content.focused && app.session.is_processing,
@@ -180,7 +185,7 @@ fn show_with(ctx: &egui::Context, app: &mut App, state: &mut OutputView) -> bool
                         // A log answers no permission request: the request left
                         // the queue when it was answered, and a stored session's
                         // transcript carries none.
-                        permissions: &app.session.permission_queue,
+                        permissions: &no_permissions,
                         permission_answerable: false,
                         plan: None,
                         plan_anchor: None,

@@ -1,6 +1,6 @@
 //! From a frame of the desktop to the picture of the window in it.
 
-use codemason_desk::picture::{Frame, Order, window_png};
+use codemason_desk::picture::{Frame, Order, window_png, window_rect};
 
 /// A frame with nothing in it, except `fill` from (`left`, `top`).
 fn frame(size: (u32, u32), left: u32, top: u32, window: (u32, u32), fill: [u8; 4]) -> Frame {
@@ -23,6 +23,22 @@ fn frame(size: (u32, u32), left: u32, top: u32, window: (u32, u32), fill: [u8; 4
 
 fn read(png: &[u8]) -> image::RgbaImage {
     image::load_from_memory(png).unwrap().to_rgba8()
+}
+
+#[test]
+fn the_window_rect_is_the_window_and_not_the_frame() {
+    // The frame is the size of the screen on some desktops. A click is checked
+    // against this rectangle and moved by its origin, so it has to be the
+    // window's own place and size: the frame's would let a point fall in the
+    // empty area around the window.
+    let frame = frame((1920, 1080), 14, 12, (500, 350), [0, 0, 0, 255]);
+    assert_eq!(window_rect(&frame).unwrap(), Some((14, 12, 500, 350)));
+}
+
+#[test]
+fn a_frame_with_nothing_in_it_has_no_window_rect() {
+    let frame = frame((64, 48), 0, 0, (0, 0), [0; 4]);
+    assert_eq!(window_rect(&frame).unwrap(), None);
 }
 
 #[test]

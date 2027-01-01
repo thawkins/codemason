@@ -68,6 +68,29 @@ pub fn window_png(frame: &Frame) -> Result<Option<Vec<u8>>> {
     Ok(Some(png.into_inner()))
 }
 
+/// Where the window is in `frame`: left, top, width and height, in the frame's
+/// pixels.
+///
+/// The frame is the size of the screen on some desktops (see the module docs),
+/// so this rectangle - not the frame's own size - is what a point of the window
+/// is checked against, and what such a point is moved by.
+///
+/// # Arguments
+///
+/// * `frame` - what the desktop gave.
+///
+/// # Returns
+///
+/// The window's place, or `None` when the frame has nothing in it.
+///
+/// # Errors
+///
+/// The frame has fewer bytes than its size says.
+pub fn window_rect(frame: &Frame) -> Result<Option<(u32, u32, u32, u32)>> {
+    let picture = pixels(frame)?;
+    Ok(window_in(&picture))
+}
+
 /// The frame with red first and no space between its rows.
 fn pixels(frame: &Frame) -> Result<RgbaImage> {
     let row = (frame.width as usize)

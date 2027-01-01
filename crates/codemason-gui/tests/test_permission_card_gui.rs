@@ -23,6 +23,7 @@ use codemason_gui::palette::palette_for;
 use codemason_gui::panels::messages::MessagesView;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use std::time::Duration;
 
 /// The app plus the view under test, as one kittest state.
 struct State {
@@ -109,6 +110,48 @@ async fn test_a_permission_card_is_drawn_after_the_message_it_arrived_after() {
          anchored where the request was asked",
         after.top(),
         card.bottom()
+    );
+}
+
+#[tokio::test]
+async fn test_only_the_front_permission_card_can_be_answered() {
+    // Two requests are queued: both are drawn, because both were asked here, but
+    // app-core answers only the front one. A card behind it must say so by being
+    // disabled rather than by accepting a click that does nothing.
+    let mut app = support::make_app();
+    app.session.messages = messages("m", &["message one"]);
+    app.session.permission_queue.push_back(request_at(
+        "p-front",
+        "bash",
+        "cargo test",
+        Some("m-0"),
+    ));
+    app.session.permission_queue.push_back(request_at(
+        "p-behind",
+        "bash",
+        "cargo build",
+        Some("m-0"),
+    ));
+    let mut harness = harness(app);
+    harness.run();
+
+    assert_eq!(harness.state().view.permission_count(), 2);
+    assert_eq!(
+        harness.state().view.permission_answerable_flags(),
+        vec![false, false],
+        "neither card answers before the front one's delay has passed"
+    );
+
+    // Past the delay the front request may be answered, and only it.
+    harness
+        .state_mut()
+        .app
+        .advance_permission_clock_for_tests(Duration::from_secs(1));
+    harness.run();
+    assert_eq!(
+        harness.state().view.permission_answerable_flags(),
+        vec![true, false],
+        "the card behind the front request waits its turn"
     );
 }
 
