@@ -11,7 +11,7 @@ use codemason_types::desk::Action;
 /// The evdev code of the left mouse button.
 pub const BUTTON_LEFT: i32 = 0x110;
 
-/// `action` with the point of a click moved from the picture of the window to the
+/// `action` with its point moved from the picture of the window to the
 /// frame it was cut from.
 ///
 /// # Arguments
@@ -26,6 +26,11 @@ pub fn in_frame(action: Action, origin: (u32, u32)) -> Action {
         Action::Click { x, y } => Action::Click {
             x: x.saturating_add(origin.0),
             y: y.saturating_add(origin.1),
+        },
+        Action::At { x, y, action } => Action::At {
+            x: x.saturating_add(origin.0),
+            y: y.saturating_add(origin.1),
+            action,
         },
         Action::Type { .. } | Action::Key { .. } | Action::Scroll { .. } => action,
     }

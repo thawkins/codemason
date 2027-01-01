@@ -29,7 +29,7 @@ mod workflow_world;
 use workflow_world::*;
 
 const CLICK: &str = r#"{"act":{"what":"click","x":3,"y":4}}"#;
-const KEY: &str = r#"{"act":{"what":"key","name":"Return"}}"#;
+const KEY: &str = r#"{"act":{"what":"key","name":"Return","x":5,"y":6}}"#;
 const SEEN: &str = r#"{"verdict":"confirmed","reason":"the file is saved"}"#;
 
 /// A desktop whose windows are 30 by 20 pixels.
@@ -528,4 +528,47 @@ async fn a_model_without_a_price_is_named_for_a_desktop_step() {
     assert_eq!(named(json!({ "save": desktop("Editor") })), ["new-eyes"]);
     let command = json!({ "type": "command", "run": "true" });
     assert_eq!(named(json!({ "build": command })), [""; 0]);
+}
+
+/// Keys go to the window with the focus, which is CodeMason after an answer there. So the
+/// window is clicked first, and the card says it.
+#[tokio::test]
+async fn a_key_goes_to_a_point_of_the_window_that_the_card_names() {
+    let shared = Shared::new().await;
+    let w = seeing(&[KEY, SEEN]);
+    let mut events = w.events();
+    let handle = start(&w, json!({ "save": desktop("Editor") }), PromptMode::Ask).await;
+    let run = handle.run_id.clone();
+    let (session, request, says) = card(&mut events).await;
+    assert!(says.contains("click at 5, 6, then press Return"), "{says}");
+    reply(&w, &session, &request, PermissionDecision::Once);
+    handle.wait().await;
+    let action = Box::new(Action::Key {
+        name: "Return".into(),
+    });
+    assert_eq!(shared.acts(), [Action::At { x: 5, y: 6, action }]);
+    assert_eq!(end_of(&w, &run, "save").0, "confirmed");
+}
+
+/// Without a point nobody knows which window gets it.
+#[tokio::test]
+async fn text_keys_and_scrolls_without_a_point_in_the_window_are_refused() {
+    let shared = Shared::new().await;
+    for (answer, why) in [
+        (r#"{"act":{"what":"type","text":"hi"}}"#, "no point"),
+        (r#"{"act":{"what":"key","name":"Tab","x":3}}"#, "no point"),
+        (
+            r#"{"act":{"what":"scroll","notches":2,"x":3,"y":20}}"#,
+            "outside the window",
+        ),
+    ] {
+        let w = seeing(&[answer]);
+        let handle = start(&w, json!({ "save": desktop("Editor") }), PromptMode::Ask).await;
+        let run = handle.run_id.clone();
+        handle.wait().await;
+        let (exit, reason) = end_of(&w, &run, "save");
+        assert_eq!(exit, "uncertain");
+        assert!(reason.contains(why), "{answer}: {reason}");
+    }
+    assert_eq!(shared.acts(), []);
 }

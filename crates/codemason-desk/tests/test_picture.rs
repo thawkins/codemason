@@ -112,3 +112,12 @@ fn a_click_in_the_picture_lands_on_the_same_point_of_the_frame() {
     let scroll = Action::Scroll { notches: 2 };
     assert_eq!(in_frame(scroll.clone(), picture.origin), scroll);
 }
+
+#[test]
+fn the_point_of_an_aimed_action_is_moved_to_the_frame_too() {
+    let aimed = |x, y| {
+        let action = Box::new(Action::Key { name: "Tab".into() });
+        Action::At { x, y, action }
+    };
+    assert_eq!(in_frame(aimed(3, 4), (14, 12)), aimed(17, 16));
+}

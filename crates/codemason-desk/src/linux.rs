@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::io::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use ashpd::desktop::remote_desktop::{
     Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions,
 };
@@ -257,6 +257,7 @@ impl Desk {
     /// Do `action` in the window, in the session that shows it.
     async fn act(&self, window: u32, action: Action) -> Result<Reply> {
         action.check().map_err(|why| anyhow!(why))?;
+        ensure!(action.is_aimed(), "the action names no point of the window");
         let captured = self.windows().open.get(&window).cloned();
         let captured = captured.context("this window is not shared any more")?;
         let (Some(remote), Shown::Acting(session)) = (&self.remote, &captured.session) else {
@@ -288,12 +289,19 @@ async fn send(
 ) -> Result<()> {
     match action {
         Action::Click { x, y } => {
-            let (x, y) = (f64::from(*x), f64::from(*y));
-            remote
-                .notify_pointer_motion_absolute(session, node, x, y, Default::default())
-                .await?;
+            point(remote, session, node, (*x, *y)).await?;
             press(remote, session, KeyState::Pressed, BUTTON_LEFT).await?;
             press(remote, session, KeyState::Released, BUTTON_LEFT).await?;
+        }
+        Action::At { x, y, action } => {
+            if matches!(**action, Action::Scroll { .. }) {
+                // The wheel needs no focus, and a click could press something.
+                point(remote, session, node, (*x, *y)).await?;
+            } else {
+                let click = Action::Click { x: *x, y: *y };
+                Box::pin(send(remote, session, node, &click)).await?;
+            }
+            Box::pin(send(remote, session, node, action)).await?;
         }
         Action::Type { text } => {
             for c in text.chars() {
@@ -310,6 +318,20 @@ async fn send(
                 .await?;
         }
     }
+    Ok(())
+}
+
+/// Move the pointer to a point of the frame of `node`.
+async fn point(
+    remote: &RemoteDesktop,
+    session: &Session<RemoteDesktop>,
+    node: u32,
+    (x, y): (u32, u32),
+) -> Result<()> {
+    let (x, y) = (f64::from(x), f64::from(y));
+    remote
+        .notify_pointer_motion_absolute(session, node, x, y, Default::default())
+        .await?;
     Ok(())
 }
 

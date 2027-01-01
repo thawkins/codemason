@@ -465,9 +465,9 @@ Branch `claude/desktop-step`. The design is in the pull request for it, which is
   type (file format version 3), its run, and its places in the editor, dry run, start dialog and job
   list. SPEC.md 19H.12. Items 6 and 7 are in it: the step waits only for its card, and a cancel or the
   time limit stops it.
-- **Review of pull request 440** (2027-01-01): 15 comments. 13 are fixed. Two wait for the owner: an
-  operating system lock instead of the process id file (an existing test must change for it), and
-  typing, keys and scrolling, which go to whatever window has the focus or the pointer.
+- **Review of pull request 440** (2027-01-01): 15 comments, all fixed. The owner decided two: text, keys
+  and scrolls name a point that is clicked first, and the lock is one of the operating system (the setup
+  of the takeover test lets go of the first lock for it).
 - **Not done:** the hands-on test on a real desktop. The owner skipped it while away from the computer.
 
 Owner's decisions: the capability is CodeMason's own code, not DeskDive's MCP server; input

@@ -54,8 +54,8 @@ No code or protocol from it is used.
   action (click, type, key, or done with a verdict). `cdmn-desk` performs the action and
   returns the next picture. The loop ends on the model's verdict, the time limit, or an error.
 - **Lock:** `codemason-agent/src/workflow/desktop_lock.rs`, already built and tested. Taken
-  before the first look and released when the step has ended. A lock whose
-  owner process is gone is taken over.
+  before the first look and released when the step has ended. It is a lock of the operating system,
+  so it ends with its process.
 - **Stopping:** the sharing is the person's and stays open. An action that was sent still ends, and
   the lock is held until it has. A `cdmn-desk` that does not finish one is ended.
 - **Waiting:** the desktop's own dialog appears when the window is added in `DESK`, before the run. The
@@ -73,6 +73,11 @@ No code or protocol from it is used.
 
 - The action vocabulary (click, type, key, scroll) and its validation.
 - The lock log line for a takeover.
+
+## Changed after the review (2027-01-01)
+
+- **Aim:** text, keys and scrolls name a point of the window, which is clicked first (a scroll only moves
+  the pointer there). The owner chose this over clicks only. A window that covers the point gets the input.
 - The consent text: screenshots go to the configured model, as `DESK` already says.
 
 ## Tests

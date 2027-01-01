@@ -230,9 +230,6 @@ impl Held {
             .context("there is no folder for the lock of desktop steps")?
             .join("codemason");
         std::fs::create_dir_all(&dir)?;
-        // Two steps of this process would write the same file beside the lock.
-        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(Self(Some(DesktopLock::acquire(&dir, std::process::id())?)))
     }
 }
@@ -254,7 +251,7 @@ struct Hands<'a> {
 }
 
 impl Hands<'_> {
-    /// Whether a click still means the point that was chosen. The person can take long
+    /// Whether the action still means the point that was chosen. The person can take long
     /// to answer, and the window can have another size by then. This look also tells
     /// the program where the window is in the frame now.
     async fn check_place(&self, window: u32) -> Result<()> {
@@ -267,7 +264,7 @@ impl Hands<'_> {
             .unwrap_or_else(PoisonError::into_inner);
         ensure!(
             size == chosen_in,
-            "the window changed its size after the click was chosen, so it was not done"
+            "the window changed its size after the action was chosen, so it was not done"
         );
         Ok(())
     }
@@ -278,10 +275,8 @@ impl DesktopActor for Hands<'_> {
     async fn act(&self, window: u32, action: &Action) -> Result<()> {
         // The person can turn it off while the card is open.
         ensure!(codemason_config::desk::is_on(), DESK_OFF);
-        if matches!(action, Action::Click { .. }) {
-            self.check_place(window).await?;
-            ensure!(codemason_config::desk::is_on(), DESK_OFF);
-        }
+        self.check_place(window).await?;
+        ensure!(codemason_config::desk::is_on(), DESK_OFF);
         let (capture, lock) = (Arc::clone(&self.capture), Arc::clone(&self.lock));
         let action = action.clone();
         // A task, because what was sent to the desktop goes on when the step is
@@ -299,6 +294,10 @@ impl DesktopActor for Hands<'_> {
 fn in_words(action: &Action) -> String {
     match action {
         Action::Click { x, y } => format!("click at {x}, {y}"),
+        Action::At { x, y, action } if matches!(**action, Action::Scroll { .. }) => {
+            format!("{} at {x}, {y}", in_words(action))
+        }
+        Action::At { x, y, action } => format!("click at {x}, {y}, then {}", in_words(action)),
         Action::Type { text } => format!("type \"{}\"", visible_line(text)),
         Action::Key { name } => format!("press {name}"),
         Action::Scroll { notches } if *notches < 0 => format!("scroll up {}", -notches),
@@ -483,11 +482,14 @@ fn instructions() -> String {
          Answer with one JSON object only, one of:\n\
          {{\"act\": {{\"what\": \"click\", \"x\": 10, \"y\": 20}}}} - pixels of the picture from \
          its top left\n\
-         {{\"act\": {{\"what\": \"type\", \"text\": \"...\"}}}} - at most {MAX_TEXT} characters, \
+         {{\"act\": {{\"what\": \"type\", \"text\": \"...\", \"x\": 10, \"y\": 20}}}} - at most {MAX_TEXT} characters, \
          no line breaks\n\
-         {{\"act\": {{\"what\": \"key\", \"name\": \"...\"}}}} - one of {}\n\
-         {{\"act\": {{\"what\": \"scroll\", \"notches\": 3}}}} - at most {MAX_SCROLL}, negative \
-         is up\n\
+         {{\"act\": {{\"what\": \"key\", \"name\": \"...\", \"x\": 10, \"y\": 20}}}} - one of {}\n\
+         {{\"act\": {{\"what\": \"scroll\", \"notches\": 3, \"x\": 10, \"y\": 20}}}} - at most \
+         {MAX_SCROLL}, negative is up\n\
+         Each needs a point of the window. For a text or a key it is clicked first, so choose \
+         the field that is to get it, and where in it, and never a button. A scroll moves the \
+         pointer there without a click.\n\
          {{\"verdict\": \"confirmed\" | \"contradicted\" | \"uncertain\", \"reason\": \"<one or \
          two sentences>\"}} - confirmed: the picture shows the goal; contradicted: it shows that \
          the goal cannot be reached; uncertain: you cannot tell",
@@ -499,9 +501,34 @@ fn instructions() -> String {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Said {
-    act: Option<Action>,
+    act: Option<serde_json::Value>,
     verdict: Option<String>,
     reason: Option<String>,
+}
+
+/// The action in an answer to a picture of `size`, with its point.
+fn read_action(said: serde_json::Value, size: Size) -> Result<Action> {
+    let number = |name: &str| {
+        let number = said.get(name)?.as_u64()?;
+        u32::try_from(number).ok() // no-error-ok: no point, which is said below
+    };
+    let point = number("x").zip(number("y"));
+    let action: Action =
+        serde_json::from_value(said).context("the answer of the model is wrong")?;
+    if let Err(why) = action.check() {
+        bail!("the model chose a wrong action: {why}");
+    }
+    let (x, y) = point.context("the model gave no point of the window for its action")?;
+    ensure!(
+        x < size.0 && y < size.1,
+        "the model chose the point {x}, {y}, outside the window"
+    );
+    Ok(if action.is_aimed() {
+        action
+    } else {
+        let action = Box::new(action);
+        Action::At { x, y, action }
+    })
 }
 
 /// Reads an answer to a picture of `size`.
@@ -509,10 +536,7 @@ fn read_answer(answer: &str, size: Size) -> Result<(Decision, Option<String>)> {
     let object = first_json_object(answer).context("the answer of the model has no JSON")?;
     let said: Said = serde_json::from_str(object).context("the answer of the model is wrong")?;
     let decision = match (said.act, said.verdict.as_deref()) {
-        (Some(Action::Click { x, y }), None) if x >= size.0 || y >= size.1 => {
-            bail!("the model chose a click at {x}, {y}, outside the window")
-        }
-        (Some(action), None) => Decision::Act(action),
+        (Some(action), None) => Decision::Act(read_action(action, size)?),
         (None, Some("confirmed")) => Decision::Done(Verdict::Confirmed),
         (None, Some("contradicted")) => Decision::Done(Verdict::Contradicted),
         (None, Some("uncertain")) => Decision::Done(Verdict::Uncertain),

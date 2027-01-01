@@ -98,7 +98,7 @@ enum Staged {
 /// `Uncategorized`), so compare the raw OS code against fs2's own contention
 /// error as well. Without this a locked target on Windows was reported as an
 /// unreadable error instead of a conflict.
-fn is_lock_contended(error: &std::io::Error) -> bool {
+pub(crate) fn is_lock_contended(error: &std::io::Error) -> bool {
     error.kind() == std::io::ErrorKind::WouldBlock
         || error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
 }

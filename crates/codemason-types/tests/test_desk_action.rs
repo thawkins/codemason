@@ -115,3 +115,28 @@ fn test_desk_action_the_lowest_scroll_is_refused() {
     let lowest = Action::Scroll { notches: i32::MIN };
     assert!(lowest.check().is_err());
 }
+
+fn at(action: Action) -> Action {
+    let action = Box::new(action);
+    Action::At { x: 3, y: 4, action }
+}
+
+/// Only what goes to the focus or the pointer is aimed, and it has the same limits.
+#[test]
+fn test_desk_action_an_aimed_action_is_checked_as_its_own() {
+    assert!(at(Action::Type { text: "hi".into() }).check().is_ok());
+    assert!(at(Action::Type { text: "a\n".into() }).check().is_err());
+    assert!(at(Action::Key { name: "F1".into() }).check().is_err());
+    assert!(at(Action::Click { x: 1, y: 1 }).check().is_err());
+    assert!(at(at(Action::Scroll { notches: 1 })).check().is_err());
+}
+
+#[test]
+fn test_desk_action_text_keys_and_scrolls_are_not_aimed_by_themselves() {
+    let scroll = Action::Scroll { notches: 1 };
+    assert!(!scroll.is_aimed());
+    assert!(!Action::Key { name: "Tab".into() }.is_aimed());
+    assert!(!Action::Type { text: "hi".into() }.is_aimed());
+    assert!(at(scroll).is_aimed());
+    assert!(Action::Click { x: 1, y: 1 }.is_aimed());
+}

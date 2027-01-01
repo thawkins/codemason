@@ -9826,15 +9826,19 @@ Linux only. Such a file has `"version": 3`.
   never answer it. Deny, or no answer within the time of a permission request, ends the step as
   `uncertain`. Input goes through the RemoteDesktop portal in `cdmn-desk`. On a desktop that
   has only the ScreenCast portal a window can be looked at, and the first action ends the step.
-- **A click** is done only if the window still has the size of the picture that it was chosen from. The
-  step looks again just before it clicks, because the answer to the card can take minutes.
+- **Every action names a point** of the window. Text and keys go to whatever window has the focus, and no
+  program can ask for the focus, so the point is clicked first; for a scroll only the pointer is moved
+  there. The card says so ("click at 5, 6, then press Return"). An action without a point, or with one
+  outside the window, is refused. If another window covers the point, that one gets the input.
+- **An action** is done only if the window still has the size of the picture that it was chosen from. The
+  step looks again just before it acts, because the answer to the card can take minutes.
 - **Looking** goes by the rules for `desk_look`, judged once at the start of the step.
 - **Refused.** A workflow with such a step does not load while `DESK` is off. In a run where nobody can
   be asked (a job, `cdmn workflow`) the step fails the run at once. `DESK` is checked again before each
   picture is sent and before each action.
 - **One at a time.** A lock file in the user's data folder lets one desktop step work, over all runs and
-  all codemason processes; a second one ends as `uncertain` and says so. The lock of a process that is
-  gone is taken over.
+  all codemason processes; a second one ends as `uncertain` and says so. It is a lock of the
+  operating system, so it ends with its process; the number in the file only names the owner.
 - **Stopping.** A cancel and the time limit stop the step and take its card away. The time limit counts
   from the start of the step, with the question about looking. An action that has been sent still ends,
   and the lock is held until then. If `cdmn-desk` does not finish an action, it is ended, and the windows
