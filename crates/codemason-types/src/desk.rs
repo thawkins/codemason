@@ -115,7 +115,12 @@ impl Action {
                 }
             }
             Self::Scroll { notches } => {
-                if *notches != 0 && notches.abs() <= MAX_SCROLL {
+                // `abs` is not safe on a value from the wire: it panics on
+                // `i32::MIN` in a build with overflow checks, and without them it
+                // returns a negative number, which passes a `<= MAX_SCROLL` test
+                // and asks the desktop to scroll an enormous distance.
+                // `unsigned_abs` cannot overflow and cannot be negative.
+                if *notches != 0 && notches.unsigned_abs() <= MAX_SCROLL.unsigned_abs() {
                     Ok(())
                 } else {
                     Err(format!(

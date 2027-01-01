@@ -90,6 +90,19 @@ fn test_desk_action_scroll_is_a_nonzero_step_within_the_limit() {
     );
 }
 
+/// A request arrives from the wire, so the number is whatever it says. `i32::MIN` has
+/// no positive counterpart: taking its absolute value panics with overflow checks and
+/// returns a negative number without them, which would pass for a small scroll.
+#[test]
+fn an_extreme_scroll_is_refused() {
+    for notches in [i32::MIN, i32::MAX] {
+        let err = Action::Scroll { notches }
+            .check()
+            .expect_err("an extreme scroll is refused");
+        assert!(err.contains("scroll"), "{err}");
+    }
+}
+
 #[test]
 fn test_desk_action_a_click_is_checked_by_the_window_not_here() {
     assert!(Action::Click { x: 0, y: 0 }.check().is_ok());

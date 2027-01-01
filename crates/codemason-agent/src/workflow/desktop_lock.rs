@@ -91,8 +91,16 @@ pub fn acquire_with(
     for _ in 0..2 {
         match fs::hard_link(&temp, &lock) {
             Ok(()) => {
+                // Holding the name is not the same as holding the lock: a takeover can
+                // have moved the file between the link and this read, and then the name
+                // belongs to somebody else. Only the process whose id is in the file
+                // holds it.
+                let held = read_owner(&lock).ok().flatten() == Some(owner);
                 remove_temp(&temp);
-                return Ok(DesktopLock { path: lock });
+                if held {
+                    return Ok(DesktopLock { path: lock });
+                }
+                return Err(LockError::Busy(0));
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             Err(e) => {
@@ -116,8 +124,31 @@ pub fn acquire_with(
             }
             // The owner is gone, or the file holds no process id: take it over.
             _ => {
-                if let Err(e) = fs::remove_file(&lock) {
-                    if e.kind() != ErrorKind::NotFound {
+                // Removing the lock by name is not safe. Two contenders can read the
+                // same dead owner; the first removes the file and takes the lock, and
+                // the second then removes the lock that was just created and takes it
+                // too, so two desktop steps drive the desktop at once. Renaming is
+                // atomic and only one contender can move a given file, so the loser
+                // finds it gone and simply tries again. What was moved is then checked
+                // to be the stale lock that was judged dead; a fresh one caught in its
+                // place is put back and left to its owner.
+                let aside = dir.join(format!("{LOCK_FILE}.{owner}.stale"));
+                remove_temp(&aside);
+                match fs::rename(&lock, &aside) {
+                    Ok(()) => {
+                        let moved = read_owner(&aside).ok().flatten();
+                        if moved == holder {
+                            remove_temp(&aside);
+                        } else {
+                            let _ = fs::hard_link(&aside, &lock);
+                            remove_temp(&aside);
+                            remove_temp(&temp);
+                            return Err(LockError::Busy(moved.unwrap_or(0)));
+                        }
+                    }
+                    // Another contender moved it first; try the link again.
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => {
                         remove_temp(&temp);
                         return Err(io_error(&lock, e));
                     }

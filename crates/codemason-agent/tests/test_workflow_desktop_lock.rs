@@ -49,3 +49,36 @@ fn test_desktop_lock_with_no_owner_number_is_taken_over() {
     std::fs::write(dir.path().join("desktop.lock"), "not a process").expect("write");
     let _lock = acquire_with(dir.path(), 2, |_| true).expect("taken over");
 }
+
+/// Two contenders that both read the same dead owner must not both take the lock.
+///
+/// Removing the stale file by name let the second contender delete the lock the first
+/// had just created and take it too, so two desktop steps drove the desktop at once.
+/// Only one may win, however the two interleave, and the other is told who holds it.
+#[test]
+fn test_desktop_lock_two_contenders_never_both_take_a_stale_lock() {
+    let root = test_temp_dir().expect("temp dir");
+    for round in 0..40 {
+        let dir = root.path().join(format!("round-{round}"));
+        std::fs::create_dir_all(&dir).expect("round dir");
+        std::fs::write(dir.join("desktop.lock"), "9").expect("stale lock");
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let taken = std::thread::scope(|scope| {
+            let handles = [1u32, 2].map(|owner| {
+                let gate = std::sync::Arc::clone(&gate);
+                let dir = dir.clone();
+                scope.spawn(move || {
+                    // Both read the same dead owner before either takes over.
+                    gate.wait();
+                    acquire_with(&dir, owner, |pid| pid != 9).is_ok()
+                })
+            });
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("joined"))
+                .filter(|took| *took)
+                .count()
+        });
+        assert_eq!(taken, 1, "round {round}: {taken} owners");
+    }
+}

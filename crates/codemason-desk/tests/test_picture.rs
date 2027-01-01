@@ -1,6 +1,6 @@
 //! From a frame of the desktop to the picture of the window in it.
 
-use codemason_desk::picture::{Frame, Order, window_png};
+use codemason_desk::picture::{Frame, Order, window_png, window_png_and_crop};
 
 /// A frame with nothing in it, except `fill` from (`left`, `top`).
 fn frame(size: (u32, u32), left: u32, top: u32, window: (u32, u32), fill: [u8; 4]) -> Frame {
@@ -31,6 +31,24 @@ fn the_empty_edge_is_cut() {
     let frame = frame((1920, 1080), 14, 12, (500, 350), [0, 0, 0, 255]);
     let picture = read(&window_png(&frame).unwrap().unwrap());
     assert_eq!(picture.dimensions(), (500, 350));
+}
+
+/// The picture holds the window alone, so a point of it is not a point of the frame.
+/// Where the window was is what moves one to the other, and a point outside the
+/// picture names nothing at all.
+#[test]
+fn the_crop_says_where_the_window_was_in_the_frame() {
+    let frame = frame((1920, 1080), 14, 12, (500, 350), [0, 0, 0, 255]);
+    let (png, crop) = window_png_and_crop(&frame).unwrap().expect("a window");
+    assert_eq!(
+        (crop.left, crop.top, crop.width, crop.height),
+        (14, 12, 500, 350)
+    );
+    assert_eq!(read(&png).dimensions(), (500, 350));
+    assert_eq!(crop.frame_point(0, 0), Some((14, 12)));
+    assert_eq!(crop.frame_point(499, 349), Some((513, 361)));
+    assert_eq!(crop.frame_point(500, 0), None, "a click past the picture");
+    assert_eq!(crop.frame_point(0, 350), None);
 }
 
 #[test]

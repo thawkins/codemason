@@ -56,6 +56,59 @@ pub struct Frame {
 ///
 /// The frame has fewer bytes than its size says, or the PNG cannot be written.
 pub fn window_png(frame: &Frame) -> Result<Option<Vec<u8>>> {
+    Ok(window_png_and_crop(frame)?.map(|(png, _)| png))
+}
+
+/// Where the window was in the frame the picture was cut from.
+///
+/// The app is shown a picture of the window alone, but an input session is told
+/// where to put the pointer in the whole frame, so a point of the picture has to
+/// be moved by the window's origin before it is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Crop {
+    /// Pixels from the frame's left edge.
+    pub left: u32,
+    /// Pixels from the frame's top edge.
+    pub top: u32,
+    /// Width of the window, in pixels.
+    pub width: u32,
+    /// Height of the window, in pixels.
+    pub height: u32,
+}
+
+impl Crop {
+    /// The point of the frame that a point of the picture names.
+    ///
+    /// # Arguments
+    ///
+    /// * `x` - pixels from the picture's left edge.
+    /// * `y` - pixels from the picture's top edge.
+    ///
+    /// # Returns
+    ///
+    /// The point of the frame, or `None` when `x`, `y` is outside the picture.
+    #[must_use]
+    pub fn frame_point(&self, x: u32, y: u32) -> Option<(u32, u32)> {
+        (x < self.width && y < self.height)
+            .then(|| (self.left.saturating_add(x), self.top.saturating_add(y)))
+    }
+}
+
+/// [`window_png`], with where the window was in the frame.
+///
+/// # Arguments
+///
+/// * `frame` - what the desktop gave.
+///
+/// # Returns
+///
+/// The PNG and the window's place in the frame, or `None` when the frame has
+/// nothing in it.
+///
+/// # Errors
+///
+/// As [`window_png`].
+pub fn window_png_and_crop(frame: &Frame) -> Result<Option<(Vec<u8>, Crop)>> {
     let picture = pixels(frame)?;
     let Some((left, top, width, height)) = window_in(&picture) else {
         return Ok(None);
@@ -65,7 +118,15 @@ pub fn window_png(frame: &Frame) -> Result<Option<Vec<u8>>> {
     window
         .write_to(&mut png, ImageFormat::Png)
         .context("the picture cannot be written as a PNG")?;
-    Ok(Some(png.into_inner()))
+    Ok(Some((
+        png.into_inner(),
+        Crop {
+            left,
+            top,
+            width,
+            height,
+        },
+    )))
 }
 
 /// The frame with red first and no space between its rows.

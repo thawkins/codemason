@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::io::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context as _, Result, anyhow};
@@ -21,7 +22,7 @@ use ashpd::enumflags2::BitFlags;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use codemason_desk::input::{BUTTON_LEFT, keysym_of_char, keysym_of_key};
-use codemason_desk::picture::window_png;
+use codemason_desk::picture::{Crop, window_png_and_crop};
 use codemason_types::desk::{Action, Answer, Ask, Reply, Request};
 use futures::StreamExt as _;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
@@ -31,7 +32,18 @@ use tokio::io::{AsyncBufReadExt as _, BufReader};
 struct Captured {
     session: Session<Screencast>,
     node: u32,
-    input: tokio::sync::Mutex<Option<Session<RemoteDesktop>>>,
+    /// The input session, and the stream in it that acts on the window.
+    ///
+    /// The stream kept here is the input session's own. The capture's stream number
+    /// belongs to the ScreenCast session, and a desktop may give the same window
+    /// another number in a RemoteDesktop session, so the two cannot be compared.
+    input: tokio::sync::Mutex<Option<(Session<RemoteDesktop>, u32)>>,
+    /// Set by [`Desk::stop`], so an action waiting for the person to choose the
+    /// window does not open an input session for a capture that has ended.
+    closed: AtomicBool,
+    /// Where the window was in the frame the last picture was cut from, so a click
+    /// at a point of that picture can be moved into the stream's coordinates.
+    crop: Mutex<Option<Crop>>,
 }
 
 /// The open captures.
@@ -163,6 +175,8 @@ impl Desk {
             session,
             node,
             input: tokio::sync::Mutex::new(None),
+            closed: AtomicBool::new(false),
+            crop: Mutex::new(None),
         });
         let window = {
             let mut windows = self.windows();
@@ -196,54 +210,105 @@ impl Desk {
             .open_pipe_wire_remote(&captured.session, Default::default())
             .await?;
         let node = captured.node;
-        let png = tokio::task::spawn_blocking(move || {
-            crate::capture::one_frame(remote, node).and_then(|frame| window_png(&frame))
+        let picture = tokio::task::spawn_blocking(move || {
+            crate::capture::one_frame(remote, node).and_then(|frame| window_png_and_crop(&frame))
         })
         .await??;
-        Ok(png.map_or(Reply::Empty, |png| Reply::Picture {
-            png: STANDARD.encode(png),
-        }))
+        match picture {
+            Some((png, crop)) => {
+                // Kept, so a click at a point of this picture lands where the picture
+                // shows it: it was cut from the frame at the crop's origin.
+                *captured.crop.lock().unwrap_or_else(PoisonError::into_inner) = Some(crop);
+                Ok(Reply::Picture {
+                    png: STANDARD.encode(png),
+                })
+            }
+            None => Ok(Reply::Empty),
+        }
     }
 
     /// End the capture of a window.
+    ///
+    /// The capture is closed even when the input session cannot be: the window is out
+    /// of the list by then, so a `stop` that gave up would leave the desktop sharing
+    /// that window with nothing left that could end it. The first failure is the one
+    /// reported.
     async fn stop(&self, window: u32) -> Result<Reply> {
-        let captured = self.windows().open.remove(&window);
-        if let Some(captured) = captured {
-            // Taken out first, so the lock is not held while the session closes.
-            let input = captured.input.lock().await.take();
-            if let Some(input) = input {
-                input.close().await?;
-            }
-            captured.session.close().await?;
+        let Some(captured) = self.windows().open.remove(&window) else {
+            return Ok(Reply::Stopped);
+        };
+        // Told before the sessions go, so an action waiting for the person to choose
+        // the window learns that there is nothing left to act in.
+        captured.closed.store(true, Ordering::SeqCst);
+        // Taken out first, so the lock is not held while the session closes.
+        let input = captured.input.lock().await.take();
+        let input_error = match input {
+            Some((session, _)) => session.close().await.err(),
+            None => None,
+        };
+        let capture_error = captured.session.close().await.err();
+        match input_error.or(capture_error) {
+            Some(error) => Err(error.into()),
+            None => Ok(Reply::Stopped),
         }
-        Ok(Reply::Stopped)
     }
 
     /// Do `action` in the window. The input session is opened on the first action, and
-    /// the person chooses the window again for it; it must be the window that is shared.
+    /// the person chooses the window again for it.
+    ///
+    /// The session is opened without holding the input lock. The person is asked to
+    /// choose the window, and that waits for their answer; a `stop` that waited behind
+    /// it could neither cancel the capture nor report that it had stopped. What comes
+    /// back is adopted only if the capture is still open, so an action that outlived
+    /// its window is refused instead of running in a session the person has ended.
     async fn act(&self, window: u32, action: Action) -> Result<Reply> {
         action.check().map_err(|why| anyhow!(why))?;
         let captured = self.windows().open.get(&window).cloned();
         let captured = captured.context("this window is not shared any more")?;
+        if captured.closed.load(Ordering::SeqCst) {
+            anyhow::bail!("this window is not shared any more");
+        }
         let remote = self
             .remote
             .clone()
             .context("this desktop does not let a program press keys or move the pointer")?;
-        let mut input = captured.input.lock().await;
-        if input.is_none() {
-            *input = Some(self.open_input(&remote, captured.node).await?);
+        // A click is given in the picture the app drew; the stream wants a point of
+        // the frame that picture was cut from.
+        let action = in_stream_space(&captured, action)?;
+        // Answered by the lock and released again, because opening the session below
+        // waits for the person and that must not hold up a `stop`.
+        let already_open = captured.input.lock().await.is_some();
+        if !already_open {
+            let opened = self.open_input(&remote).await?;
+            let mut input = captured.input.lock().await;
+            // Another action may have opened one meanwhile, and `stop` may have ended
+            // the capture; either way this session is not the one to act in.
+            if captured.closed.load(Ordering::SeqCst) || input.is_some() {
+                drop(input);
+                let (session, _) = opened;
+                let _ = session.close().await;
+                if captured.closed.load(Ordering::SeqCst) {
+                    anyhow::bail!("this window is not shared any more");
+                }
+            } else {
+                *input = Some(opened);
+            }
         }
-        let session = input.as_ref().context("the input session is missing")?;
-        send(&remote, session, captured.node, &action).await?;
+        let input = captured.input.lock().await;
+        let (session, node) = input.as_ref().context("the input session is missing")?;
+        send(&remote, session, *node, &action).await?;
         Ok(Reply::Acted)
     }
 
-    /// Open the input session for the window whose stream is `node`.
-    async fn open_input(
-        &self,
-        remote: &RemoteDesktop,
-        node: u32,
-    ) -> Result<Session<RemoteDesktop>> {
+    /// Open the input session, and the stream in it that acts on the window the person
+    /// chooses.
+    ///
+    /// The stream returned is this session's own, not the capture's. Comparing the two
+    /// would refuse the first action of every window: the capture's number comes from
+    /// the ScreenCast session, and a RemoteDesktop session starts its own stream for
+    /// the window it is given, which a desktop may number differently. What keeps the
+    /// choice to a single window is `.set_multiple(false)` on the dialog.
+    async fn open_input(&self, remote: &RemoteDesktop) -> Result<(Session<RemoteDesktop>, u32)> {
         let session = remote.create_session(Default::default()).await?;
         let devices = BitFlags::from(DeviceType::Keyboard) | DeviceType::Pointer;
         remote
@@ -270,13 +335,42 @@ impl Desk {
             }
             Err(error) => return Err(error.into()),
         };
-        let chosen = selected.streams().first().map(|s| s.pipe_wire_node_id());
-        if chosen != Some(node) {
-            session.close().await?;
-            anyhow::bail!("choose the window that is shared, not another one");
-        }
-        Ok(session)
+        let node = selected
+            .streams()
+            .first()
+            .context("the desktop gave no window")?
+            .pipe_wire_node_id();
+        Ok((session, node))
     }
+}
+
+/// `action` with a click moved from the picture the app drew into the stream's
+/// coordinates.
+///
+/// `look` cuts the picture down to the window, so a point of the picture is offset by
+/// where the window sat in the frame. A click outside the picture is refused rather
+/// than sent to whatever happens to lie at the frame's edge.
+///
+/// # Arguments
+///
+/// * `captured` - the window, with where its last picture sat in the frame.
+/// * `action` - what to do.
+///
+/// # Errors
+///
+/// A click before any picture has been taken, or one outside the picture.
+fn in_stream_space(captured: &Captured, action: Action) -> Result<Action> {
+    let Action::Click { x, y } = action else {
+        return Ok(action);
+    };
+    let crop = *captured.crop.lock().unwrap_or_else(PoisonError::into_inner);
+    let crop = crop.context(
+        "look at the window before clicking it, so the click lands where the picture shows it",
+    )?;
+    let (x, y) = crop
+        .frame_point(x, y)
+        .context("the click is outside the picture of the window")?;
+    Ok(Action::Click { x, y })
 }
 
 /// Press and release what `action` asks for, in the window whose stream is `node`.
