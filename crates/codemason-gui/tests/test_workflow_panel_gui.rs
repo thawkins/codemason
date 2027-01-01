@@ -1069,7 +1069,7 @@ fn a_pane_shown_again_does_not_take_the_keyboard() {
 // ------------------------------------------------------------ the pane alone
 
 /// An attempt of `step`, finished when it has an `exit`.
-pub(crate) fn attempt(
+pub fn attempt(
     step: &str,
     attempt: u32,
     status: WorkflowStepStatus,
@@ -1091,7 +1091,7 @@ pub(crate) fn attempt(
 }
 
 /// A run of `source` with these attempts, in the folder `/project`.
-pub(crate) fn view(
+pub fn view(
     source: &str,
     status: DisplayStatus,
     steps: Vec<WorkflowStepRow>,
@@ -1146,7 +1146,7 @@ fn waiting_view(status: DisplayStatus, own: bool) -> RunView {
 }
 
 /// Shows `run` with `step` selected.
-pub(crate) fn show(app: &mut App, run: RunView, step: &str) {
+pub fn show(app: &mut App, run: RunView, step: &str) {
     let head = &run.report;
     app.workflow_pane.runs = vec![RunHead {
         id: head.run.id.clone(),
@@ -1161,7 +1161,7 @@ pub(crate) fn show(app: &mut App, run: RunView, step: &str) {
 }
 
 /// The pane alone, `size` large, over an app that `setup` prepared.
-pub(crate) fn pane(size: egui::Vec2, setup: impl FnOnce(&mut App)) -> Harness<'static, App> {
+pub fn pane(size: egui::Vec2, setup: impl FnOnce(&mut App)) -> Harness<'static, App> {
     pane_at(0.25, size, setup)
 }
 
@@ -1202,10 +1202,10 @@ fn palette() -> codemason_gui::palette::Palette {
     )
 }
 
-pub(crate) const WIDE: egui::Vec2 = egui::vec2(900.0, 900.0);
+pub const WIDE: egui::Vec2 = egui::vec2(900.0, 900.0);
 
 /// Every text painted in the last frame, with the rect it covers.
-pub(crate) fn painted(harness: &Harness<'_, App>) -> Vec<(String, egui::Rect)> {
+pub fn painted(harness: &Harness<'_, App>) -> Vec<(String, egui::Rect)> {
     fn collect(shape: &egui::Shape, into: &mut Vec<(String, egui::Rect)>) {
         match shape {
             egui::Shape::Text(text) => into.push((
