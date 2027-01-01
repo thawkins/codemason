@@ -12,6 +12,7 @@ use codemason_gui::dock::PaneId;
 use codemason_gui::palette::palette_for;
 use codemason_gui::panels::messages::MessagesView;
 use codemason_gui::panels::permission_card::{Pending, pending_ui};
+use codemason_gui::panels::workflow_tab::workflow_tab_ui;
 use codemason_gui::shell::Shell;
 use craft_ui::docking::PanelState;
 use egui::accesskit::Role;
@@ -282,4 +283,38 @@ fn test_permission_card_writes_out_hidden_characters() {
     let harness = card(600.0, "ls", details);
     assert!(shows(&harness, r"echo\u{202e}x"), "the command");
     assert!(shows(&harness, "notex"), "the note has none left");
+}
+
+/// The card of a long request in a short Workflow tab scrolls, so that its answers can
+/// be reached.
+#[test]
+fn test_permission_answers_can_be_reached_in_a_short_workflow_tab() {
+    let mut app = support::make_app();
+    app.session.session_id = Some("session".to_string());
+    let mut asked = request("one", None);
+    asked.patterns = vec![vec!["a long target"; 200].join("\n")];
+    app.session.permission_queue.push_back(asked);
+    let size = egui::vec2(600.0, 220.0);
+    let mut harness = Harness::builder().with_size(size).build_ui_state(
+        |ui, app: &mut App| {
+            let palette = palette_for(app, ui.ctx());
+            workflow_tab_ui(ui, app, &palette);
+        },
+        app,
+    );
+    harness.run_steps(4);
+    harness.hover_at(egui::pos2(300.0, 20.0));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -100_000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(30);
+    let view = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    for answer in [ALLOW, ALLOW_ALWAYS, DENY] {
+        let button = harness.get_by_role_and_label(Role::Button, answer).rect();
+        assert!(view.contains_rect(button), "{answer}: {button}");
+    }
 }

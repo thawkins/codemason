@@ -57,7 +57,7 @@ No code or protocol from it is used.
   before the first look and released when the step has ended. A lock whose
   owner process is gone is taken over.
 - **Stopping:** the sharing is the person's and stays open. An action that was sent still ends, and
-  the lock is held until it has.
+  the lock is held until it has. A `cdmn-desk` that does not finish one is ended.
 - **Waiting:** the desktop's own dialog appears when the window is added in `DESK`, before the run. The
   step waits only for its permission card, shown like every other one.
 

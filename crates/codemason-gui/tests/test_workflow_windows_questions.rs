@@ -12,12 +12,14 @@ mod workflows;
 
 use std::time::{Duration, Instant};
 
+use codemason_agent::permission::PermissionRequest;
 use codemason_agent::workflow::DisplayStatus;
 use codemason_app_core::app::workflow_editor::{Answer, Question};
 use codemason_app_core::app::{App, QuitWorkflowsAnswer};
 use codemason_app_core::workflow_editor::{Edit, Selection};
 use codemason_app_core::workflow_pane::WorkflowSide;
 use codemason_gui::dialogs::confirm::QUIT_CONFIRM_TITLE;
+use codemason_gui::dialogs::permission::ALLOW;
 use codemason_gui::dialogs::quit_workflows::{DISCARD_ALL, QUIT_WORKFLOWS_TITLE, SAVE_ALL};
 use codemason_gui::dialogs::workflow_cancel::{CANCEL_RUN_TITLE, CONFIRM_CANCEL_RUN, KEEP_RUN};
 use codemason_gui::dialogs::workflow_editor::{
@@ -31,7 +33,7 @@ use codemason_gui::panels::workflow_editor::RUN;
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, ViewportCommand, ViewportId};
 use egui_kittest::kittest::Queryable;
-use rig::{CTRL, Rig, open_sessions, press, rig};
+use rig::{CTRL, Rig, open_sessions, press, rig, view};
 use workflows::{
     ATTENTION, CARD, describe, description_in, name_in_main, selection_in, two_windows,
     type_description,
@@ -806,6 +808,150 @@ fn a_question_that_waited_for_the_main_tab_calls_once() {
         assert_eq!(ids.map(|id| calls(&rig, id)), [1, 0], "{is_main_drawn}");
         assert!(shows(&rig, &a, START_TITLE));
     }
+}
+
+// -------------------------------------------------------------------- permissions
+
+/// Has a step of the run in `window` ask for a permission in the session that is
+/// selected now, and selects another one.
+///
+/// # Returns
+///
+/// The session that is asked.
+fn ask_and_look_elsewhere(rig: &mut Rig, window: &WindowKey, command: &str) -> String {
+    let run = rig.in_workflow(window, |app| {
+        let run = app.workflow_pane.run.as_ref().expect("a run");
+        run.report.run.run_session_id.clone()
+    });
+    let asked = rig.app().session.session_id.clone().expect("a session");
+    let request = PermissionRequest {
+        id: "asked".to_string(),
+        session_id: "step".to_string(),
+        permission: "bash".to_string(),
+        patterns: vec![command.to_string()],
+        metadata: serde_json::json!({
+            "workflow_step": "flow / build",
+            "workflow_run_session": run,
+            "tool_call": { "name": "bash", "input": { "command": command } },
+        }),
+        tool_call_id: None,
+    };
+    rig.act(|app| {
+        app.advance_permission_clock_for_tests(Duration::ZERO);
+        app.session.permission_queue.push_back(request);
+    });
+    open_sessions(rig, ["elsewhere"]);
+    asked
+}
+
+/// Presses `Y` in `window` and lets it go: a key that is held answers nothing.
+fn press_yes(rig: &mut Rig, window: &WindowKey) {
+    rig.press_in(window, Modifiers::NONE, Key::Y);
+    let mut released = press(Modifiers::NONE, Key::Y);
+    if let Event::Key { pressed, .. } = &mut released {
+        *pressed = false;
+    }
+    rig.windows.push(viewport_id(window), released);
+    rig.steps(3);
+}
+
+fn is_asked(rig: &Rig, session: &str) -> bool {
+    view(rig, session, |view| !view.permission_queue.is_empty())
+}
+
+/// The window keeps its run when another session is selected, and so its question,
+/// which is answered by a click or by a key there.
+#[test]
+fn a_window_asks_for_its_run_whatever_session_is_selected() {
+    for by_key in [false, true] {
+        let (mut rig, [a, b]) = two_runs();
+        let asked = ask_and_look_elsewhere(&mut rig, &a, "ls");
+        let allow = |rig: &Rig, window: &WindowKey| {
+            rig.windows
+                .has_role(viewport_id(window), Role::Button, ALLOW)
+        };
+        assert!(allow(&rig, &a), "by key: {by_key}");
+        assert!(!allow(&rig, &b), "only in the window of the run");
+
+        // Not before a person could read it.
+        press_yes(&mut rig, &a);
+        assert!(is_asked(&rig, &asked));
+        rig.act(support::let_answer_delay_elapse);
+        rig.steps(3);
+        press_yes(&mut rig, &b);
+        assert!(is_asked(&rig, &asked), "a key in another window");
+        if by_key {
+            press_yes(&mut rig, &a);
+        } else {
+            rig.click_button_in(&a, ALLOW);
+        }
+        assert!(!is_asked(&rig, &asked), "by key: {by_key}");
+        rig.steps(5);
+        assert!(!allow(&rig, &a));
+        assert_eq!(rig.app().session.input, "", "no key went to the prompt");
+    }
+}
+
+/// The key after the leader belongs to its sequence: `a` chooses an agent there, and
+/// must not allow anything for good.
+#[test]
+fn a_leader_sequence_in_a_window_answers_no_permission() {
+    for in_one_frame in [false, true] {
+        let (mut rig, [a, _]) = two_runs();
+        let asked = ask_and_look_elsewhere(&mut rig, &a, "ls");
+        rig.act(support::let_answer_delay_elapse);
+        rig.steps(3);
+        let id = viewport_id(&a);
+        rig.windows.push(id, press(CTRL, Key::G));
+        if !in_one_frame {
+            rig.steps(1);
+        }
+        rig.windows.push(id, press(Modifiers::NONE, Key::A));
+        rig.windows.push(id, Event::Text("a".into()));
+        rig.steps(3);
+        assert!(is_asked(&rig, &asked), "in one frame: {in_one_frame}");
+    }
+}
+
+/// The main tab asks for the session that is selected, and for no other one: that one
+/// can have a question of its own in front.
+#[test]
+fn the_main_tab_does_not_show_the_question_of_another_session() {
+    let mut rig = rig();
+    write_waiting_workflow(&rig, "flow");
+    rig.open_workflow("flow");
+    let window = rig.tear_off_workflow();
+    ask_to_start(&mut rig, &window);
+    rig.click_button_in(&window, START);
+    rig.step_until_in(&window, "the run waits", |app| {
+        let run = app.workflow_pane.run.as_ref();
+        run.is_some_and(|run| !run.report.waiting.is_empty())
+    });
+    let run = rig.in_workflow(&window, |app| app.workflow_pane.run.clone());
+    let asked = ask_and_look_elsewhere(&mut rig, &window, "ls");
+    rig.close_window(&window);
+    rig.act(|app| {
+        app.workflow_pane.run = run;
+        app.workflow_side = WorkflowSide::Run;
+    });
+    let selected = rig.app().session.session_id.clone().expect("a session");
+    rig.tear_off_session(&selected);
+    rig.act(|app| {
+        let mut other = app
+            .background
+            .iter()
+            .find(|view| view.session_id.as_deref() == Some(&asked))
+            .and_then(|view| view.permission_queue.front().cloned())
+            .expect("asked");
+        other.id = "other".to_string();
+        other.metadata = serde_json::json!({});
+        app.switch_to_session(&selected).expect("select");
+        app.session.permission_queue.push_back(other);
+    });
+    rig.run("view.workflow");
+    rig.steps(5);
+    let shown = rig.harness.query_all_by_role_and_label(Role::Button, ALLOW);
+    assert_eq!(shown.count(), 0);
 }
 
 // -------------------------------------------------------------------- quitting

@@ -2181,6 +2181,21 @@ fn the_team_settings_edit_blueprint_context_and_time_limit() {
     assert_eq!(team["timeout_secs"], 120);
 }
 
+/// Each key is saved, so a space must stay until the next word is typed.
+#[test]
+fn the_name_of_a_shared_window_can_have_two_words() {
+    let mut rig = open();
+    rig.click(ADD_DESKTOP);
+    rig.tab_to(Role::TextInput, SHARED_WINDOW);
+    for part in ["Editor", " ", "2"] {
+        rig.type_text(part);
+    }
+    let file: Value = serde_json::from_str(rig.document().text()).expect("json");
+    let steps = file["steps"].as_object().expect("steps");
+    let desktop = steps.values().find(|step| step["type"] == "desktop");
+    assert_eq!(desktop.expect("a desktop step")["app"], "Editor 2");
+}
+
 /// The box says "Add", so its buttons do not; a screen reader still hears it.
 #[test]
 fn the_buttons_that_add_a_step_stand_in_a_box_that_says_add() {

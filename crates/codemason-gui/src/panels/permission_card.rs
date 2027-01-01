@@ -149,6 +149,56 @@ pub fn front_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     }
 }
 
+/// Answer the front permission request of the current session with a key of [`HINT`], and
+/// take those keys out of the input. A key that is held down answers nothing, nor does one
+/// that comes after another key in the same frame, which can be the leader of a sequence.
+///
+/// # Arguments
+///
+/// * `ctx` - the context of the window that shows the card.
+/// * `app` - the App whose current session may wait for a permission.
+pub(crate) fn take_keys(ctx: &egui::Context, app: &mut App) {
+    let Some(request) = app.session.permission_queue.front() else {
+        return;
+    };
+    let id = request.id.clone();
+    let mut decision = None;
+    let mut is_after_other = false;
+    ctx.input_mut(|input| {
+        input.events.retain(|event| match event {
+            _ if is_after_other => true,
+            egui::Event::Key {
+                key,
+                pressed: true,
+                repeat,
+                modifiers,
+                ..
+            } => {
+                let meant = match key {
+                    egui::Key::Y if modifiers.is_none() => PermissionDecision::Once,
+                    egui::Key::A if modifiers.is_none() => PermissionDecision::Always,
+                    egui::Key::N if modifiers.is_none() => PermissionDecision::Deny,
+                    _ => {
+                        is_after_other = true;
+                        return true;
+                    }
+                };
+                if !repeat {
+                    decision.get_or_insert(meant);
+                }
+                false
+            }
+            egui::Event::Text(text) => !matches!(text.as_str(), "y" | "a" | "n"),
+            _ => true,
+        });
+    });
+    if let Some(decision) = decision
+        && app.answer_permission_request(&id, decision)
+    {
+        ctx.request_repaint();
+    }
+}
+
 /// The TUI's countdown text: `(m:ss remaining)`, or `(EXPIRED)`.
 fn countdown(remaining_secs: u64) -> String {
     if remaining_secs == 0 {
@@ -173,8 +223,9 @@ fn countdown(remaining_secs: u64) -> String {
 /// * `palette` - the colours of the current theme.
 /// * `pending` - the request whose preview is drawn.
 fn preview(ui: &mut egui::Ui, palette: &Palette, pending: Pending<'_>) {
-    // A long diff or command scrolls, so the answers stay in view.
-    let max_height = ui.ctx().content_rect().height() * 0.4;
+    // A long diff, command or target scrolls, so the answers stay in view. The pane counts,
+    // which can be much lower than the window.
+    let max_height = ui.clip_rect().height() * 0.4;
     match &pending.details.preview {
         Some(PermissionPreview::Diffs(diffs)) => {
             ui.label(CHANGES_LABEL);
@@ -197,7 +248,10 @@ fn preview(ui: &mut egui::Ui, palette: &Palette, pending: Pending<'_>) {
         }
         None => {
             ui.label("Details:");
-            literal(ui, palette, pending.detail);
+            egui::ScrollArea::vertical()
+                .id_salt("permission_details")
+                .max_height(max_height)
+                .show(ui, |ui| literal(ui, palette, pending.detail));
             return;
         }
     }

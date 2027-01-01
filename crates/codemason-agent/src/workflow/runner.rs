@@ -1056,7 +1056,8 @@ impl Runner {
                     desktop_run::ensure_allowed(self.env.prompts)?;
                     Work::Desktop(DesktopWork {
                         goal: self.progress.fill(goal)?,
-                        app: app.clone(),
+                        // DESK keeps no spaces around a name.
+                        app: app.trim().to_string(),
                         timeout_secs: *timeout_secs,
                     })
                 }

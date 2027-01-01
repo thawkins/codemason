@@ -628,7 +628,8 @@ impl Settings<'_> {
     fn shared_window(&mut self, ui: &mut egui::Ui, own: Id, id: &str, app: &str) {
         let field = (step_field(id, SHARED_WINDOW), SHARED_WINDOW, Shape::Line);
         self.text(ui, own, field, app, |text| {
-            let app = text.trim().to_string();
+            // As typed: each key is saved, and a space comes before the next word.
+            let app = text.to_string();
             Ok(Change::Step(id.to_string(), StepChange::SharedWindow(app)))
         });
     }

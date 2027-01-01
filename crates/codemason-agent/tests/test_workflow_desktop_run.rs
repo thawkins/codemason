@@ -15,7 +15,7 @@ use anyhow::Result;
 use codemason_agent::desk::{self, DeskCapture};
 use codemason_agent::event::Event;
 use codemason_agent::llm::{ChatContent, ContentPart};
-use codemason_agent::permission::PermissionDecision;
+use codemason_agent::permission::{PermissionChecker, PermissionDecision};
 use codemason_agent::storage::Storage;
 use codemason_agent::workflow::steps::PromptMode;
 use codemason_agent::workflow::{RunEnd, RunHandle};
@@ -37,6 +37,8 @@ const SEEN: &str = r#"{"verdict":"confirmed","reason":"the file is saved"}"#;
 struct Fake {
     last: Mutex<u32>,
     looks: Mutex<u32>,
+    /// How many looks see the first size; the window is wider after them.
+    steady: Mutex<Option<u32>>,
     acts: Mutex<Vec<Action>>,
 }
 
@@ -47,9 +49,15 @@ impl DeskCapture for Fake {
         Ok(Some(*self.last.lock().unwrap()))
     }
     async fn look(&self, _window: u32) -> Result<Option<Vec<u8>>> {
-        *self.looks.lock().unwrap() += 1;
+        let looks = {
+            let mut looks = self.looks.lock().unwrap();
+            *looks += 1;
+            *looks
+        };
         let mut bytes = Cursor::new(Vec::new());
-        image::DynamicImage::new_rgb8(30, 20).write_to(&mut bytes, image::ImageFormat::Png)?;
+        let is_steady = self.steady.lock().unwrap().is_none_or(|it| looks <= it);
+        let width = if is_steady { 30 } else { 40 };
+        image::DynamicImage::new_rgb8(width, 20).write_to(&mut bytes, image::ImageFormat::Png)?;
         Ok(Some(bytes.into_inner()))
     }
     async fn stop(&self, _window: u32) -> Result<()> {
@@ -78,6 +86,7 @@ fn turn(on: bool) {
 struct Shared {
     fake: Arc<Fake>,
     home: tempfile::TempDir,
+    data_home: Option<std::ffi::OsString>,
     _env: std::sync::MutexGuard<'static, ()>,
 }
 
@@ -91,8 +100,10 @@ impl Shared {
             fake
         }));
         *fake.looks.lock().unwrap() = 0;
+        *fake.steady.lock().unwrap() = None;
         fake.acts.lock().unwrap().clear();
         let home = crate::test_temp_dir().unwrap();
+        let data_home = std::env::var_os("XDG_DATA_HOME");
         // SAFETY: `global_env_lock` keeps the other tests of this process out.
         unsafe { std::env::set_var("XDG_DATA_HOME", home.path()) };
         desk::desk().stop_all().await;
@@ -102,6 +113,7 @@ impl Shared {
         Self {
             fake,
             home,
+            data_home,
             _env: env,
         }
     }
@@ -119,7 +131,12 @@ impl Drop for Shared {
     fn drop(&mut self) {
         turn(false);
         // SAFETY: `_env` is still held.
-        unsafe { std::env::remove_var("XDG_DATA_HOME") };
+        unsafe {
+            match &self.data_home {
+                Some(home) => std::env::set_var("XDG_DATA_HOME", home),
+                None => std::env::remove_var("XDG_DATA_HOME"),
+            }
+        };
     }
 }
 
@@ -133,6 +150,10 @@ fn with_model(replies: &[&'static str], sees: bool) -> World {
 }
 
 fn with_config(replies: &[&'static str], sees: bool, more: Value) -> World {
+    with_approval(replies, sees, more, true)
+}
+
+fn with_approval(replies: &[&'static str], sees: bool, more: Value, yes: bool) -> World {
     let replies = replies.iter().map(|it| ScriptedReply::TextOnly(it));
     let provider = ScriptedProvider {
         more_models: vec![("eyes", sees)],
@@ -144,7 +165,8 @@ fn with_config(replies: &[&'static str], sees: bool, more: Value) -> World {
     }
     let config = serde_json::from_value(config).unwrap();
     let storage = Arc::new(Storage::open_in_memory().unwrap());
-    with_agents(open_with_config(folder(), provider, storage, config), 4)
+    let world = open_with_approval(folder(), provider, storage, config, yes);
+    with_agents(world, 4)
 }
 
 fn desktop(app: &str) -> Value {
@@ -412,4 +434,98 @@ async fn a_rule_against_looking_at_the_window_stops_the_step() {
     let w = with_config(&[SEEN], true, rule("Mail"));
     let handle = start(&w, json!({ "save": desktop("Editor") }), PromptMode::Ask).await;
     assert_eq!(handle.wait().await, RunEnd::Completed);
+}
+
+/// A point chosen in one picture is another point once the window has another size.
+#[tokio::test]
+async fn a_click_is_not_done_when_the_window_changed_its_size() {
+    let shared = Shared::new().await;
+    *shared.fake.steady.lock().unwrap() = Some(1);
+    let w = seeing(&[CLICK, SEEN]);
+    let mut events = w.events();
+    let handle = start(&w, json!({ "save": desktop("Editor") }), PromptMode::Ask).await;
+    let run = handle.run_id.clone();
+    let (session, request, _) = card(&mut events).await;
+    reply(&w, &session, &request, PermissionDecision::Once);
+    handle.wait().await;
+    assert_eq!(shared.acts(), []);
+    let (exit, reason) = end_of(&w, &run, "save");
+    assert_eq!(exit, "uncertain");
+    assert!(reason.contains("changed its size"), "{reason}");
+}
+
+/// Why it stopped is said also after an action that was done.
+#[tokio::test]
+async fn a_later_denial_is_the_reason_of_the_step() {
+    let shared = Shared::new().await;
+    let w = seeing(&[CLICK, KEY]);
+    let mut events = w.events();
+    let handle = start(&w, json!({ "save": desktop("Editor") }), PromptMode::Ask).await;
+    let run = handle.run_id.clone();
+    let (session, request, _) = card(&mut events).await;
+    reply(&w, &session, &request, PermissionDecision::Once);
+    let (session, request, _) = card(&mut events).await;
+    reply(&w, &session, &request, PermissionDecision::Deny);
+    handle.wait().await;
+    assert_eq!(shared.acts().len(), 1);
+    let (exit, reason) = end_of(&w, &run, "save");
+    assert_eq!(exit, "uncertain");
+    assert!(reason.contains("could not be checked"), "{reason}");
+    assert!(reason.contains("did not confirm"), "{reason}");
+}
+
+/// The time limit holds from the start, also while the person is asked about looking.
+#[tokio::test]
+async fn the_time_limit_covers_the_question_about_looking() {
+    let shared = Shared::new().await;
+    let w = with_approval(&[SEEN], true, json!({}), false);
+    let rule = json!({ "permission": "desk_look", "pattern": "*", "action": "ask" });
+    *w.processor.permission_checker.write() =
+        PermissionChecker::new(vec![serde_json::from_value(rule).unwrap()]);
+    let mut events = w.events();
+    let mut save = desktop("Editor");
+    save["timeout_secs"] = json!(1);
+    let handle = start(&w, json!({ "save": save }), PromptMode::Ask).await;
+    let run = handle.run_id.clone();
+    let (_, _, says) = card(&mut events).await;
+    assert!(says.contains("desk_look"), "{says}");
+    let ended = tokio::time::timeout(Duration::from_secs(20), handle.wait()).await;
+    ended.expect("it ended at its time limit");
+    let (exit, reason) = end_of(&w, &run, "save");
+    assert_eq!(exit, "uncertain");
+    assert!(reason.contains("time limit"), "{reason}");
+    assert_eq!(*shared.fake.looks.lock().unwrap(), 0);
+    assert!(!shared.is_locked());
+}
+
+/// The name is typed by hand, and DESK keeps no spaces around one.
+#[tokio::test]
+async fn spaces_around_the_name_of_the_window_do_not_count() {
+    let _shared = Shared::new().await;
+    let w = seeing(&[SEEN]);
+    let handle = start(&w, json!({ "save": desktop("Editor ") }), PromptMode::Ask).await;
+    let run = handle.run_id.clone();
+    handle.wait().await;
+    assert_eq!(end_of(&w, &run, "save").0, "confirmed");
+}
+
+/// The model of a desktop step is that of the default agent.
+#[tokio::test]
+async fn a_model_without_a_price_is_named_for_a_desktop_step() {
+    let _shared = Shared::new().await;
+    // A local model costs nothing, so this one is of a provider that bills.
+    let config = json!({ "agent": { "general": { "model": "some/new-eyes" } } });
+    let config = serde_json::from_value(config).unwrap();
+    let storage = Arc::new(Storage::open_in_memory().unwrap());
+    let world = open_with_approval(folder(), scripted(Vec::new()), storage, config, true);
+    let w = with_agents(world, 4);
+    let named = |steps: Value| {
+        let mut workflow = flow(steps, json!([]));
+        workflow["version"] = json!(3);
+        w.save(&workflow);
+        w.service.unpriced_in(&w.service.load("flow").unwrap())
+    };
+    assert_eq!(named(json!({ "save": desktop("Editor") })), ["new-eyes"]);
+    let command = json!({ "type": "command", "run": "true" });
+    assert_eq!(named(json!({ "build": command })), [""; 0]);
 }

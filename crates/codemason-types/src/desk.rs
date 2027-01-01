@@ -115,7 +115,7 @@ impl Action {
                 }
             }
             Self::Scroll { notches } => {
-                if *notches != 0 && notches.abs() <= MAX_SCROLL {
+                if *notches != 0 && (-MAX_SCROLL..=MAX_SCROLL).contains(notches) {
                     Ok(())
                 } else {
                     Err(format!(

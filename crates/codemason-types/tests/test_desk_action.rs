@@ -108,3 +108,10 @@ fn test_desk_action_request_reads_from_the_wire() {
         }
     );
 }
+
+/// The distance of `i32::MIN` from zero does not fit an `i32`.
+#[test]
+fn test_desk_action_the_lowest_scroll_is_refused() {
+    let lowest = Action::Scroll { notches: i32::MIN };
+    assert!(lowest.check().is_err());
+}

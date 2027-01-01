@@ -249,6 +249,8 @@ The chip shows how many windows are shared (`DESK 2`). **Stop sharing** ends one
   can, and YOLO does not either.
 - `DESK` stays on after a restart, but no window is shared until you choose one again.
 - A minimised window shows nothing. A covered one works.
+- Some desktops let programs look at a window but not act in it. Looking works there; a desktop step
+  ends at its first action and says so.
 - A sub-agent of the chat can look too, and so can a workflow that you start from the chat.
   Scheduled jobs and the workflows they start, the HTTP server and editors that connect over ACP
   cannot. Nor can a chat while something other than the app sends to it.

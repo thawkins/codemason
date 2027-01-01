@@ -27,11 +27,12 @@ use codemason_workflow::Exit;
 use futures::StreamExt as _;
 use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::time::Instant;
 
 use super::desktop_lock::DesktopLock;
 use super::desktop_step::{
-    Choice, Confirmations, Decision, DesktopActor, DesktopConfirm, DesktopDecider, Parts, Verdict,
-    run_goal,
+    Choice, Confirmations, Decision, DesktopActor, DesktopConfirm, DesktopDecider, DesktopError,
+    Parts, Verdict, run_goal_with_reason,
 };
 use super::render::visible_line;
 use super::steps::{PromptMode, StepEnv, StepResult};
@@ -57,6 +58,12 @@ const NOBODY: &str = "a desktop step asks the person before each action, and nob
 
 /// The permission of an action, and the name of what asks.
 const PERMISSION: &str = "desk_act";
+
+/// Why a picture cannot be used.
+const NO_PNG: &str = "the picture of the window is no PNG";
+
+/// Width and height of a picture, in pixels.
+type Size = (u32, u32);
 
 /// The most tokens of an answer; the reasoning of some models counts too.
 const MAX_ANSWER_TOKENS: u32 = 8192;
@@ -110,6 +117,8 @@ pub(super) async fn run(env: &StepEnv, session: &str, work: &DesktopWork) -> Ste
 }
 
 async fn work_to_end(env: &StepEnv, session: &str, work: &DesktopWork) -> Result<(Exit, String)> {
+    // It holds from here on: a question about looking can wait for minutes.
+    let end = Instant::now() + Duration::from_secs(work.timeout_secs);
     let window = desk().find(&work.app).map_err(|error| match error {
         LookError::NoWindows | LookError::Unknown { .. } | LookError::Closed => {
             anyhow!(
@@ -119,9 +128,13 @@ async fn work_to_end(env: &StepEnv, session: &str, work: &DesktopWork) -> Result
         }
         LookError::Capture(_) => anyhow!(error),
     })?;
-    may_look(env, session, &work.app).await?;
-    let lock = Arc::new(Held::take()?);
-    let decider = Chooser::of(env, session).await?;
+    let preparing = async {
+        may_look(env, session, &work.app).await?;
+        let lock = Arc::new(Held::take()?);
+        anyhow::Ok((lock, Chooser::of(env, session).await?))
+    };
+    let prepared = tokio::time::timeout_at(end, preparing).await;
+    let (lock, decider) = prepared.map_err(|_| DesktopError::TimeLimit)??;
     let board = Confirmations::default();
     let confirm = Card {
         board: &board,
@@ -133,6 +146,7 @@ async fn work_to_end(env: &StepEnv, session: &str, work: &DesktopWork) -> Result
     let actor = Hands {
         capture: Arc::clone(capture),
         lock,
+        chosen_in: &decider.seen,
     };
     let parts = Parts {
         capture: capture.as_ref(),
@@ -140,21 +154,22 @@ async fn work_to_end(env: &StepEnv, session: &str, work: &DesktopWork) -> Result
         decider: &decider,
         confirm: &confirm,
     };
-    let limit = Duration::from_secs(work.timeout_secs);
     let run = codemason_types::id::RunId::new();
     let log = env.processor.permission_log_sink(&run).await;
-    let working = run_goal(&parts, window.id, &work.goal, limit);
-    let verdict = with_permission_log(log, working).await?;
+    let limit = end.saturating_duration_since(Instant::now());
+    let working = run_goal_with_reason(&parts, window.id, &work.goal, limit);
+    let (verdict, stopped_by) = with_permission_log(log, working).await?;
     let reason = decider.reason();
     Ok(match verdict {
         Verdict::Confirmed => (Exit::Confirmed, reason.unwrap_or_default()),
         Verdict::Contradicted => (Exit::Contradicted, reason.unwrap_or_default()),
         Verdict::Uncertain => {
             let unchecked = "it acted in the window, but the result could not be checked";
-            (
-                Exit::Uncertain,
-                reason.unwrap_or_else(|| unchecked.to_string()),
-            )
+            let reason = match stopped_by {
+                Some(error) => format!("{unchecked}: {error}"),
+                None => reason.unwrap_or_else(|| unchecked.to_string()),
+            };
+            (Exit::Uncertain, reason)
         }
     })
 }
@@ -231,16 +246,42 @@ impl Drop for Held {
 }
 
 /// Acts in the shared windows.
-struct Hands {
+struct Hands<'a> {
     capture: Arc<dyn DeskCapture>,
     lock: Arc<Held>,
+    /// The size of the picture that the action was chosen from.
+    chosen_in: &'a Mutex<Size>,
+}
+
+impl Hands<'_> {
+    /// Whether a click still means the point that was chosen. The person can take long
+    /// to answer, and the window can have another size by then. This look also tells
+    /// the program where the window is in the frame now.
+    async fn check_place(&self, window: u32) -> Result<()> {
+        let picture = self.capture.look(window).await?;
+        let picture = picture.context("the window has nothing to look at")?;
+        let size = png_size(&picture).context(NO_PNG)?;
+        let chosen_in = *self
+            .chosen_in
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        ensure!(
+            size == chosen_in,
+            "the window changed its size after the click was chosen, so it was not done"
+        );
+        Ok(())
+    }
 }
 
 #[async_trait]
-impl DesktopActor for Hands {
+impl DesktopActor for Hands<'_> {
     async fn act(&self, window: u32, action: &Action) -> Result<()> {
         // The person can turn it off while the card is open.
         ensure!(codemason_config::desk::is_on(), DESK_OFF);
+        if matches!(action, Action::Click { .. }) {
+            self.check_place(window).await?;
+            ensure!(codemason_config::desk::is_on(), DESK_OFF);
+        }
         let (capture, lock) = (Arc::clone(&self.capture), Arc::clone(&self.lock));
         let action = action.clone();
         // A task, because what was sent to the desktop goes on when the step is
@@ -350,6 +391,8 @@ struct Chooser<'a> {
     model: ModelRef,
     client: Arc<dyn LlmClient>,
     prices: PriceBook,
+    /// The size of the latest picture it was given.
+    seen: Mutex<Size>,
     /// Why it gave its verdict.
     reason: Mutex<Option<String>>,
 }
@@ -384,6 +427,7 @@ impl<'a> Chooser<'a> {
             model,
             client,
             prices: PriceBook::new(&config),
+            seen: Mutex::default(),
             reason: Mutex::default(),
         })
     }
@@ -461,7 +505,7 @@ struct Said {
 }
 
 /// Reads an answer to a picture of `size`.
-fn read_answer(answer: &str, size: (u32, u32)) -> Result<(Decision, Option<String>)> {
+fn read_answer(answer: &str, size: Size) -> Result<(Decision, Option<String>)> {
     let object = first_json_object(answer).context("the answer of the model has no JSON")?;
     let said: Said = serde_json::from_str(object).context("the answer of the model is wrong")?;
     let decision = match (said.act, said.verdict.as_deref()) {
@@ -478,7 +522,7 @@ fn read_answer(answer: &str, size: (u32, u32)) -> Result<(Decision, Option<Strin
 }
 
 /// Width and height of a PNG, from its first chunk.
-fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+fn png_size(png: &[u8]) -> Option<Size> {
     let number = |at: usize| {
         let bytes = png.get(at..at + 4)?;
         Some(u32::from_be_bytes(bytes.try_into().ok()?)) // no-error-ok: always 4 bytes
@@ -491,7 +535,8 @@ impl DesktopDecider for Chooser<'_> {
     async fn decide(&self, goal: &str, picture: &[u8], done: &[Action]) -> Result<Decision> {
         // Nothing is sent after the person turned it off.
         ensure!(codemason_config::desk::is_on(), DESK_OFF);
-        let size = png_size(picture).context("the picture of the window is no PNG")?;
+        let size = png_size(picture).context(NO_PNG)?;
+        *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = size;
         let done: Vec<String> = done.iter().map(in_words).collect();
         let done = if done.is_empty() {
             "none".to_string()

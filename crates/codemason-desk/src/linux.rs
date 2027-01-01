@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::io::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result, anyhow, bail};
 use ashpd::desktop::remote_desktop::{
     Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions,
 };
@@ -26,9 +26,18 @@ use codemason_types::desk::{Action, Answer, Ask, Reply, Request};
 use futures::StreamExt as _;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 
-/// One window and the session that shows it and acts in it.
+/// The session of a window.
+enum Shown {
+    /// It shows the window and acts in it.
+    Acting(Session<RemoteDesktop>),
+    /// It only shows the window: this desktop lets no program use its keyboard and
+    /// pointer.
+    Looking(Session<Screencast>),
+}
+
+/// One window and its session.
 struct Captured {
-    session: Session<RemoteDesktop>,
+    session: Shown,
     node: u32,
     /// Where the window began in the frame of the latest picture: the points of a click
     /// are those of that picture.
@@ -46,8 +55,9 @@ struct Windows {
 #[derive(Clone)]
 struct Desk {
     portal: Arc<Screencast>,
-    /// The session portal: one session shows a window and acts in it.
-    remote: Arc<RemoteDesktop>,
+    /// The session portal: one session shows a window and acts in it. `None` where the
+    /// desktop has none, which can still show windows.
+    remote: Option<Arc<RemoteDesktop>>,
     windows: Arc<Mutex<Windows>>,
 }
 
@@ -70,17 +80,14 @@ pub fn run() -> Result<()> {
 /// Answer each line of standard input.
 async fn serve() -> Result<()> {
     let portal = portal().await;
-    // Looking and acting both need the session portal, which a desktop with window
-    // capture has too; without it the window cannot be shared at all.
-    let remote = RemoteDesktop::new().await.ok();
-    let supported = portal.is_some() && remote.is_some();
+    let supported = portal.is_some();
     say(None, Reply::Ready { supported })?;
-    let (Some(portal), Some(remote)) = (portal, remote) else {
+    let Some(portal) = portal else {
         return Ok(());
     };
     let desk = Desk {
         portal: Arc::new(portal),
-        remote: Arc::new(remote),
+        remote: remote().await.map(Arc::new),
         windows: Arc::default(),
     };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -99,6 +106,14 @@ async fn portal() -> Option<Screencast> {
     let portal = Screencast::new().await.ok()?;
     let sources = portal.available_source_types().await.ok()?;
     sources.contains(SourceType::Window).then_some(portal)
+}
+
+/// The portal that acts, if this desktop has one with a keyboard and a pointer.
+async fn remote() -> Option<RemoteDesktop> {
+    let remote = RemoteDesktop::new().await.ok()?;
+    let devices = remote.available_device_types().await.ok()?;
+    let has_both = devices.contains(DeviceType::Keyboard) && devices.contains(DeviceType::Pointer);
+    has_both.then_some(remote)
 }
 
 /// Carry out `ask` and say what came of it.
@@ -137,34 +152,38 @@ impl Desk {
 
     /// Let the person choose a window in the desktop's dialog.
     async fn add(&self) -> Result<Reply> {
-        // The session that shows the window is also the one that acts in it, so it is
-        // opened with the keyboard and pointer, and the desktop asks for both.
-        let session = self.remote.create_session(Default::default()).await?;
-        let devices = BitFlags::from(DeviceType::Keyboard) | DeviceType::Pointer;
-        self.remote
-            .select_devices(
-                &session,
-                SelectDevicesOptions::default().set_devices(devices),
-            )
-            .await?;
         let options = SelectSourcesOptions::default()
             .set_cursor_mode(CursorMode::Hidden)
             .set_sources(BitFlags::from(SourceType::Window))
             .set_multiple(false)
             .set_persist_mode(PersistMode::DoNot);
-        self.portal.select_sources(&session, options).await?;
-        let started = self
-            .remote
-            .start(&session, None, Default::default())
-            .await?
-            .response();
+        let (session, started) = if let Some(remote) = &self.remote {
+            // The session that shows the window is also the one that acts in it, so it
+            // is opened with the keyboard and pointer, and the desktop asks for both.
+            let session = remote.create_session(Default::default()).await?;
+            let devices = BitFlags::from(DeviceType::Keyboard) | DeviceType::Pointer;
+            let devices = SelectDevicesOptions::default().set_devices(devices);
+            remote.select_devices(&session, devices).await?;
+            self.portal.select_sources(&session, options).await?;
+            let started = remote.start(&session, None, Default::default()).await?;
+            let streams = started.response().map(|it| it.streams().to_vec());
+            (Shown::Acting(session), streams)
+        } else {
+            let session = self.portal.create_session(Default::default()).await?;
+            self.portal.select_sources(&session, options).await?;
+            let started = self
+                .portal
+                .start(&session, None, Default::default())
+                .await?;
+            let streams = started.response().map(|it| it.streams().to_vec());
+            (Shown::Looking(session), streams)
+        };
         let streams = match started {
             Ok(streams) => streams,
             Err(ashpd::Error::Response(ResponseError::Cancelled)) => return Ok(Reply::Cancelled),
             Err(error) => return Err(error.into()),
         };
         let node = streams
-            .streams()
             .first()
             .context("the desktop gave no window")?
             .pipe_wire_node_id();
@@ -186,8 +205,9 @@ impl Desk {
 
     /// Say it when the desktop ends the capture, as when the window is closed.
     async fn tell_when_closed(self, window: u32, captured: Arc<Captured>) {
-        if let Ok(mut closed) = captured.session.receive_closed().await {
-            closed.next().await;
+        match &captured.session {
+            Shown::Acting(session) => wait_until_closed(session).await,
+            Shown::Looking(session) => wait_until_closed(session).await,
         }
         // One that was stopped is not in the list any more.
         let was_open = self.windows().open.remove(&window).is_some();
@@ -200,10 +220,11 @@ impl Desk {
     async fn look(&self, window: u32) -> Result<Reply> {
         let captured = self.windows().open.get(&window).cloned();
         let captured = captured.context("this window is not shared any more")?;
-        let remote = self
-            .portal
-            .open_pipe_wire_remote(&captured.session, Default::default())
-            .await?;
+        let options = Default::default();
+        let remote = match &captured.session {
+            Shown::Acting(session) => self.portal.open_pipe_wire_remote(session, options).await?,
+            Shown::Looking(session) => self.portal.open_pipe_wire_remote(session, options).await?,
+        };
         let node = captured.node;
         let picture = tokio::task::spawn_blocking(move || {
             crate::capture::one_frame(remote, node).and_then(|frame| window_picture(&frame))
@@ -225,7 +246,10 @@ impl Desk {
     async fn stop(&self, window: u32) -> Result<Reply> {
         let captured = self.windows().open.remove(&window);
         if let Some(captured) = captured {
-            captured.session.close().await?;
+            match &captured.session {
+                Shown::Acting(session) => session.close().await?,
+                Shown::Looking(session) => session.close().await?,
+            }
         }
         Ok(Reply::Stopped)
     }
@@ -235,13 +259,23 @@ impl Desk {
         action.check().map_err(|why| anyhow!(why))?;
         let captured = self.windows().open.get(&window).cloned();
         let captured = captured.context("this window is not shared any more")?;
+        let (Some(remote), Shown::Acting(session)) = (&self.remote, &captured.session) else {
+            bail!("this desktop lets programs look at a window, but not act in it");
+        };
         let origin = *captured
             .origin
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let action = in_frame(action, origin);
-        send(&self.remote, &captured.session, captured.node, &action).await?;
+        send(remote, session, captured.node, &action).await?;
         Ok(Reply::Acted)
+    }
+}
+
+/// Return when the desktop ends `session`.
+async fn wait_until_closed<T: ashpd::desktop::SessionPortal>(session: &Session<T>) {
+    if let Ok(mut closed) = session.receive_closed().await {
+        closed.next().await;
     }
 }
 

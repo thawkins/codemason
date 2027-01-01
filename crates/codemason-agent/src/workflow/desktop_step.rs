@@ -54,10 +54,10 @@ pub enum DesktopError {
     /// The window has nothing to look at, as when it is minimised.
     #[error("the window has nothing to look at")]
     NothingToSee,
-    /// The time limit passed before any action was done.
+    /// The time limit passed.
     #[error("the time limit passed")]
     TimeLimit,
-    /// The model, the desktop or the confirmation failed before any action was done.
+    /// The model, the desktop or the confirmation failed.
     #[error("the desktop step failed: {0}")]
     Failed(String),
 }
@@ -127,15 +127,34 @@ pub async fn run_goal(
     goal: &str,
     limit: Duration,
 ) -> Result<Verdict, DesktopError> {
+    let (verdict, _why) = run_goal_with_reason(parts, window, goal, limit).await?;
+    Ok(verdict)
+}
+
+/// [`run_goal`], which also says what stopped the loop after an action.
+///
+/// # Arguments
+/// As [`run_goal`].
+///
+/// # Returns
+/// The verdict. When it is [`Verdict::Uncertain`] because something stopped the loop
+/// after an action was done, also what that was.
+///
+/// # Errors
+/// As [`run_goal`].
+pub async fn run_goal_with_reason(
+    parts: &Parts<'_>,
+    window: u32,
+    goal: &str,
+    limit: Duration,
+) -> Result<(Verdict, Option<DesktopError>), DesktopError> {
     let mut done: Vec<Action> = Vec::new();
     let outcome = tokio::time::timeout(limit, rounds(parts, window, goal, &mut done)).await;
-    match outcome {
-        Ok(Ok(verdict)) => Ok(verdict),
-        // The limit passed: an action that was done is not checked, so it is uncertain.
-        Err(_) if !done.is_empty() => Ok(Verdict::Uncertain),
-        Err(_) => Err(DesktopError::TimeLimit),
-        Ok(Err(error)) if done.is_empty() => Err(error),
-        Ok(Err(_)) => Ok(Verdict::Uncertain),
+    match outcome.unwrap_or(Err(DesktopError::TimeLimit)) {
+        Ok(verdict) => Ok((verdict, None)),
+        Err(error) if done.is_empty() => Err(error),
+        // An action that was done is not checked, so it is uncertain.
+        Err(error) => Ok((Verdict::Uncertain, Some(error))),
     }
 }
 

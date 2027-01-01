@@ -58,11 +58,22 @@ pub fn workflow_tab_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     let id = workflow_slot(ui.ctx(), Id::unique("codemason_workflow_tab"));
     let own = egui::UiBuilder::new().scope_id(id);
     ui.scope_builder(own, |ui| {
-        if shows_permission(ui.ctx(), app) {
-            egui::Frame::new()
-                .inner_margin(egui::Margin::same(space::SM as i8))
-                .show(ui, |ui| super::permission_card::front_ui(ui, app, palette));
-        }
+        let ctx = ui.ctx().clone();
+        with_asked_session(&ctx, app, |app| {
+            // It scrolls when the tab is too short for it: its answers are at its end. Each
+            // request starts at its top.
+            let front = app.session.permission_queue.front();
+            let request = front.map(|it| it.id.clone());
+            egui::ScrollArea::vertical()
+                .id_salt(("workflow_permission", request))
+                .max_height(ui.available_height())
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::same(space::SM as i8))
+                        .show(ui, |ui| super::permission_card::front_ui(ui, app, palette));
+                });
+        });
         // A side fills the ui it gets, so it gets what the card has left. The explicit
         // id keeps those of its controls when the card comes and goes.
         let rest = egui::UiBuilder::new()
@@ -75,24 +86,52 @@ pub fn workflow_tab_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     });
 }
 
-/// Whether the permission that the current session waits for is asked over the workflow.
+/// Do `act` with the session whose permission request is asked over the workflow as the
+/// current one.
 ///
-/// It is when the run that is shown has asked. In the main window the tab covers the
-/// transcript too, whose card nobody would see: there it is for any request that the
-/// main window has to answer.
-fn shows_permission(ctx: &egui::Context, app: &App) -> bool {
-    let Some(request) = app.session.permission_queue.front() else {
-        return false;
-    };
-    let asked_by = request.metadata.get("workflow_run_session");
-    let shown = app.workflow_pane.run.as_ref();
-    let is_of_shown_run = app.workflow_side == WorkflowSide::Run
-        && shown.is_some_and(|run| {
-            asked_by.and_then(serde_json::Value::as_str)
-                == Some(run.report.run.run_session_id.as_str())
-        });
+/// It is the request of the run that is shown. In a window of its own that run stays when
+/// another session is selected, so its session need not be the selected one. In the main
+/// window the tab covers the transcript too, whose card nobody would see: there it is any
+/// request that the main window has to answer.
+///
+/// # Returns
+///
+/// What `act` returned, or `None`, with nothing done, when nothing is asked here.
+fn with_asked_session<R>(
+    ctx: &egui::Context,
+    app: &mut App,
+    act: impl FnOnce(&mut App) -> R,
+) -> Option<R> {
     let is_main = ctx.viewport_id() == ViewportId::ROOT;
-    is_of_shown_run || (is_main && crate::dialogs::asks_permission(app))
+    if is_main && crate::dialogs::asks_permission(app) {
+        return Some(act(app));
+    }
+    if app.workflow_side != WorkflowSide::Run {
+        return None;
+    }
+    let run = app.workflow_pane.run.as_ref()?;
+    let run = run.report.run.run_session_id.clone();
+    if is_main {
+        let front = app.session.permission_queue.front()?;
+        return (front.metadata["workflow_run_session"] == run.as_str()).then(|| act(app));
+    }
+    app.with_session_asked_by_run(&run, act)
+}
+
+/// Answer the permission request over the workflow of a window with the keys that its
+/// card names. They are those of the window, so they go to the session of the run. Call
+/// it in the frame of the window, before its keys become shortcuts.
+///
+/// # Arguments
+///
+/// * `ctx` - the context of the window.
+/// * `app` - the App, whose current workflow is that of the window.
+pub(crate) fn take_permission_keys(ctx: &egui::Context, app: &mut App) {
+    if !ctx.text_edit_focused() {
+        with_asked_session(ctx, app, |app| {
+            super::permission_card::take_keys(ctx, app);
+        });
+    }
 }
 
 /// Forget what the workflow that was noted last ([`crate::workflow_slot`]) has left in

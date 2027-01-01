@@ -19,7 +19,7 @@ use base64::engine::general_purpose::STANDARD;
 use codemason_types::desk::{Action, Answer, Ask, Reply, Request};
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::{Notify, oneshot, watch};
 
 /// The name of the program, which is installed beside `cdmn`.
 const PROGRAM: &str = "cdmn-desk";
@@ -61,8 +61,8 @@ struct Running {
     input: tokio::sync::Mutex<Option<Box<dyn AsyncWrite + Send + Unpin>>>,
     shared: Arc<Mutex<Shared>>,
     has_ended: Arc<std::sync::atomic::AtomicBool>,
-    /// Told once the run has ended.
-    ended: Arc<Notify>,
+    /// Closed once the run has ended, and the process with it.
+    ended: watch::Receiver<()>,
     /// Has the reader let go of the process, which kills it.
     kill: Arc<Notify>,
     next: AtomicU64,
@@ -181,16 +181,17 @@ impl Running {
             _ => bail!("{PROGRAM} is of another version"),
         }
 
+        let (ending, ended) = watch::channel(());
         let running = Arc::new(Self {
             input: tokio::sync::Mutex::new(Some(input)),
             shared: Arc::default(),
             has_ended: Arc::default(),
-            ended: Arc::default(),
+            ended,
             kill: Arc::default(),
             next: AtomicU64::new(1),
         });
         let (shared, has_ended) = (Arc::clone(&running.shared), Arc::clone(&running.has_ended));
-        let (ended, kill) = (Arc::clone(&running.ended), Arc::clone(&running.kill));
+        let kill = Arc::clone(&running.kill);
         tokio::spawn(async move {
             loop {
                 let line = tokio::select! {
@@ -206,14 +207,26 @@ impl Running {
             has_ended.store(true, Ordering::SeqCst);
             // Those who wait learn it, because their senders are gone.
             *shared.lock().unwrap_or_else(PoisonError::into_inner) = Shared::default();
-            drop(child);
-            ended.notify_one();
+            // Waited for, so that nothing it still did can come later.
+            if let Some(mut child) = child
+                && let Err(error) = child.kill().await
+            {
+                tracing::warn!(%error, "{PROGRAM} could not be ended");
+            }
+            drop(ending);
         });
         Ok(running)
     }
 
     fn has_ended(&self) -> bool {
         self.has_ended.load(Ordering::SeqCst)
+    }
+
+    /// Wait until the run has ended.
+    async fn wait_for_end(&self) {
+        let mut ended = self.ended.clone();
+        // Nothing is ever sent: this returns when the sender is gone.
+        while ended.changed().await.is_ok() {}
     }
 
     fn shared(&self) -> std::sync::MutexGuard<'_, Shared> {
@@ -311,7 +324,17 @@ impl super::DeskCapture for Helper {
             window: number,
             action: action.clone(),
         };
-        match running.ask(request, Some(PATIENCE)).await? {
+        // No answer does not mean that it stopped: what it began would go on, beside the
+        // next desktop step. So the program is ended, and has ended before this returns.
+        let asked = running.ask(request, None);
+        let Ok(reply) = tokio::time::timeout(PATIENCE, asked).await else {
+            running.kill.notify_one();
+            running.wait_for_end().await;
+            bail!(
+                "{PROGRAM} did not finish the action and was ended. Share the windows again in DESK"
+            );
+        };
+        match reply? {
             Reply::Acted => Ok(()),
             _ => bail!("{PROGRAM} gave a wrong answer"),
         }
@@ -333,7 +356,7 @@ impl super::DeskCapture for Helper {
             // answer holds the run, so dropping our reference would not do it.
             let ending = async {
                 running.input.lock().await.take();
-                running.ended.notified().await;
+                running.wait_for_end().await;
             };
             if tokio::time::timeout(GRACE, ending).await.is_err() {
                 // It hangs, and would go on capturing.

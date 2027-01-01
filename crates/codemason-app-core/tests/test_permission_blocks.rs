@@ -104,3 +104,15 @@ fn test_permission_details_tell_who_asked_for_what_and_for_how_long() {
     let details = PermissionDetails::of(&request, Path::new("."), 1);
     assert_eq!(details.remaining_secs, 30);
 }
+
+/// What is allowed must read as what runs, so a hidden character of the target shows.
+#[test]
+fn test_permission_block_writes_out_the_hidden_characters_of_its_target() {
+    let asked = request("perm-9", "file:write", "foo\u{202e}txt.rs\u{1b}[2J");
+    let block = TranscriptBlock::permission(&asked, Path::new("."), 1);
+    assert_eq!(
+        block.plain_text(),
+        r"Permission required: file:write
+foo\u{202e}txt.rs\u{1b}[2J"
+    );
+}

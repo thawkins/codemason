@@ -807,7 +807,8 @@ impl TranscriptBlock {
             detail: request
                 .patterns
                 .first()
-                .map(|pattern| sanitize_terminal(pattern).into_owned())
+                // Written out, not taken away: what is allowed must read as what runs.
+                .map(|pattern| codemason_agent::workflow::render::visible(pattern))
                 .unwrap_or_default(),
             details: PermissionDetails::of(request, cwd, queued),
         }
