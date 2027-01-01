@@ -36,6 +36,8 @@ pub(in crate::panels::workflow_editor) enum StepChange {
     Blueprint(String),
     Context(String),
     TeamModel(Option<String>),
+    Goal(String),
+    SharedWindow(String),
     Timeout(Option<u64>),
     Repeat(Option<Repeat>),
     RepeatFrom(String),
@@ -123,6 +125,9 @@ impl StepChange {
             (Self::Blueprint(to), Step::Team { blueprint, .. }) => *blueprint = to,
             (Self::Context(to), Step::Team { context, .. }) => *context = to,
             (Self::TeamModel(to), Step::Team { model, .. }) => *model = to,
+            (Self::Goal(to), Step::Desktop { goal, .. }) => *goal = to,
+            (Self::SharedWindow(to), Step::Desktop { app, .. }) => *app = to,
+            (Self::Timeout(Some(to)), Step::Desktop { timeout_secs, .. }) => *timeout_secs = to,
             (
                 Self::Timeout(to),
                 Step::Agent { timeout_secs, .. }
@@ -157,6 +162,8 @@ impl StepChange {
                 | Self::Blueprint(_)
                 | Self::Context(_)
                 | Self::TeamModel(_)
+                | Self::Goal(_)
+                | Self::SharedWindow(_)
                 | Self::Timeout(_)
                 | Self::Repeat(_)
                 | Self::RepeatFrom(_)
@@ -169,6 +176,7 @@ impl StepChange {
                 | Step::Check { .. }
                 | Step::Foreach { .. }
                 | Step::Team { .. }
+                | Step::Desktop { .. }
                 | Step::Approval { .. },
             ) => {}
         }

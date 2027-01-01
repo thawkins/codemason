@@ -10,7 +10,8 @@
 mod support_material;
 
 use codemason_gui::material::card::{
-    BUBBLE_INSET, BubbleRole, CardKind, card_frame, chat_bubble, corner_radius, padding, paint_card,
+    BUBBLE_INSET, BubbleRole, CardKind, card_frame, chat_bubble, corner_radius, labelled_box,
+    padding, paint_card,
 };
 use codemason_gui::metrics::radius;
 use codemason_gui::palette::rgb;
@@ -107,4 +108,36 @@ fn test_material_card_chat_bubbles_tell_the_roles_apart() {
     assert_eq!(user.outer_margin.left, BUBBLE_INSET);
     assert_eq!(assistant.outer_margin.left, 0);
     assert_eq!(user.corner_radius, egui::CornerRadius::same(radius::MD));
+}
+
+/// The label stands in a gap of the top border, and the content inside the border.
+#[test]
+fn test_material_card_labelled_box_has_its_label_in_the_border() {
+    let palette = support_material::palette();
+    let harness = support_material::builder().build_ui(move |ui| {
+        let shown = labelled_box(ui, &palette, "Add", |ui| ui.label("inside").rect);
+        let border = shown.response.rect;
+        assert!(
+            border.contains_rect(shown.inner),
+            "{border} {}",
+            shown.inner
+        );
+        ui.data_mut(|d| d.insert_temp(egui::Id::unique("border"), border));
+    });
+    let border = harness
+        .ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("border")))
+        .expect("drawn");
+    let shapes = &harness.output().shapes;
+    let at = shapes.iter().position(|it| match &it.shape {
+        egui::Shape::Text(text) => text.galley.text() == "Add",
+        _ => false,
+    });
+    let at = at.expect("the label is drawn");
+    let label = shapes[at].shape.visual_bounding_rect();
+    assert!(label.y_range().contains(border.top()), "{label} {border}");
+    let egui::Shape::Rect(gap) = &shapes[at - 1].shape else {
+        panic!("no gap before the label");
+    };
+    assert!(gap.rect.contains_rect(label), "{} {label}", gap.rect);
 }

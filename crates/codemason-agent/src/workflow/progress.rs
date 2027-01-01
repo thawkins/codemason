@@ -159,6 +159,7 @@ impl Progress {
                         | Step::Check { run: None, .. }
                         | Step::Foreach { .. }
                         | Step::Team { .. }
+                        | Step::Desktop { .. }
                         | Step::Approval { .. },
                     )
                     | None => ListSource::Text,
@@ -214,7 +215,8 @@ impl Progress {
                 | Step::Command { .. }
                 | Step::Check { .. }
                 | Step::Foreach { .. }
-                | Step::Team { .. },
+                | Step::Team { .. }
+                | Step::Desktop { .. },
             )
             | None => Err(anyhow!("the stored workflow has no approval `{step}`")),
         }

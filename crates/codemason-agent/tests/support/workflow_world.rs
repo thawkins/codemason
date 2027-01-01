@@ -158,6 +158,17 @@ pub fn open_with_config(
     storage: Arc<Storage>,
     config: Config,
 ) -> World {
+    open_with_approval(dir, provider, storage, config, true)
+}
+
+/// [`open_with_config`], with or without `--yes`.
+pub fn open_with_approval(
+    dir: Arc<tempfile::TempDir>,
+    provider: ScriptedProvider,
+    storage: Arc<Storage>,
+    config: Config,
+    auto_approve: bool,
+) -> World {
     let requests = Arc::clone(&provider.shared_captured);
     if provider.billed {
         storage.set_provider_auth(BILLED, "no-key").unwrap();
@@ -178,7 +189,7 @@ pub fn open_with_config(
         Some(config),
     );
     processor.stream_config.retry_backoff_secs = 0;
-    processor.auto_approve = true;
+    processor.auto_approve = auto_approve;
     let processor = Arc::new(processor);
     World {
         service: service(&processor, dir.path()),

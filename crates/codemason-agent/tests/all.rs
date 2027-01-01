@@ -1076,6 +1076,8 @@ mod test_workflow_desk;
 mod test_workflow_desktop_confirm;
 #[path = "test_workflow_desktop_lock.rs"]
 mod test_workflow_desktop_lock;
+#[path = "test_workflow_desktop_run.rs"]
+mod test_workflow_desktop_run;
 #[path = "test_workflow_desktop_step.rs"]
 mod test_workflow_desktop_step;
 #[path = "test_workflow_discovery.rs"]

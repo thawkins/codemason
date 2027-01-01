@@ -1668,3 +1668,20 @@ async fn a_team_step_is_added_as_a_version_2_file() {
     assert_eq!(teams[0]["blueprint"], "");
     assert_eq!(teams[0]["context"], "");
 }
+
+/// A desktop step is added empty but with a time limit, and the file becomes version 3.
+#[tokio::test]
+async fn a_desktop_step_is_added_as_a_version_3_file() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    assert!(f.app.change_workflow(|d| d.add_step(StepKind::Desktop)));
+    let file: Value = serde_json::from_str(f.document().text()).expect("json");
+    assert_eq!(file["version"], 3);
+    let steps = file["steps"].as_object().expect("steps");
+    let mut steps = steps.values().filter(|step| step["type"] == "desktop");
+    let step = steps.next().expect("a desktop step");
+    assert_eq!(steps.count(), 0, "{file}");
+    assert_eq!(step["goal"], "");
+    assert_eq!(step["app"], "");
+    assert_eq!(step["timeout_secs"], 300);
+}

@@ -172,8 +172,6 @@ pub enum ActiveDialog {
     PluginsList,
     /// The `/loop` setup dialog (`App::loop_setup`).
     LoopSetup,
-    /// The front permission request (`session.permission_queue`).
-    Permission,
     /// The single-button notice (`App::notice_open`).
     Notice,
     /// The `Clear the input queue?` confirmation
@@ -301,7 +299,15 @@ pub(crate) fn has_own_keyboard(app: &App) -> bool {
     )
 }
 
-/// The question of the current session: permission, rollback offer or force-cleanup.
+/// Whether the current session waits for the answer to a permission request in the
+/// window being drawn. Its card (`panels::permission_card`) is no dialog, but takes the
+/// keys as one does.
+pub(crate) fn asks_permission(app: &App) -> bool {
+    !app.session.permission_queue.is_empty() && !app.is_shown_in_own_window()
+}
+
+/// The question of the current session: rollback offer or force-cleanup. It waits while
+/// a permission is asked for, whose card gets the keys.
 ///
 /// # Arguments
 ///
@@ -313,11 +319,8 @@ pub(crate) fn has_own_keyboard(app: &App) -> bool {
 /// its own and that is not the one being drawn.
 #[must_use]
 pub fn session_question(app: &App) -> Option<ActiveDialog> {
-    if app.is_shown_in_own_window() {
+    if app.is_shown_in_own_window() || asks_permission(app) {
         return None;
-    }
-    if !app.session.permission_queue.is_empty() {
-        return Some(ActiveDialog::Permission);
     }
     if app.session.pending_forcecleanup.is_some() {
         return Some(ActiveDialog::ForceCleanup);
@@ -434,13 +437,14 @@ pub(crate) fn close_bound_overlays(ctx: &egui::Context) {
 #[must_use]
 pub fn is_in_front(ctx: &egui::Context, app: &App) -> bool {
     active(app).is_some()
+        || asks_permission(app)
         || app.is_input_locked()
         || overlay_open(ctx)
         || crate::dock_tabs::open_menu(ctx).is_some()
 }
 
 /// Whether a dialog or a menu that takes every key is open, for which the menu of
-/// a fixed tab gives way. A lock with nothing to answer, such as a compaction,
+/// a fixed tab gives way. The card of a permission counts, which takes the keys too. A lock with nothing to answer, such as a compaction,
 /// is not one.
 ///
 /// # Arguments
@@ -452,7 +456,11 @@ pub fn is_in_front(ctx: &egui::Context, app: &App) -> bool {
 ///
 /// `true` while the keys are for such a dialog.
 pub(crate) fn replaces_tab_menu(ctx: &egui::Context, app: &App) -> bool {
-    active(app).is_some() || app.queue_menu_open || app.queue_show_open || overlay_open(ctx)
+    active(app).is_some()
+        || asks_permission(app)
+        || app.queue_menu_open
+        || app.queue_show_open
+        || overlay_open(ctx)
 }
 
 /// Whether what is in front of the main window also stops the panel windows
@@ -520,9 +528,6 @@ impl Front {
             Some(ActiveDialog::QuitWorkflows) => {
                 app.quit_workflows().map(|it| it.number.to_string())
             }
-            Some(ActiveDialog::Permission) => {
-                app.session.permission_queue.front().map(|it| it.id.clone())
-            }
             Some(ActiveDialog::Notice) => {
                 Some(format!("{}\n{}", app.notice_title, app.notice_message))
             }
@@ -583,7 +588,7 @@ impl Front {
     pub(crate) const fn is_question(&self) -> bool {
         matches!(
             self.dialog,
-            Some(ActiveDialog::Permission | ActiveDialog::ForceCleanup | ActiveDialog::Rollback)
+            Some(ActiveDialog::ForceCleanup | ActiveDialog::Rollback)
         )
     }
 }
@@ -648,7 +653,8 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         m.focused()
             .is_none_or(|id| id == model_picker::filter_field_id())
     });
-    if dialog.is_none()
+    let holds_keys = dialog.is_some() || asks_permission(app);
+    if !holds_keys
         && was_open
         && unfocused
         && !crate::panels::workflow_tab::keyboard::waits_for_keyboard(ctx)
@@ -660,7 +666,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         let prompt = prompt_id(ctx);
         ctx.memory_mut(|m| m.request_focus(prompt));
     }
-    ctx.data_mut(|d| d.insert_temp(open_slot, dialog.is_some()));
+    ctx.data_mut(|d| d.insert_temp(open_slot, holds_keys));
     // The model loading and download windows take no keys; they show
     // whenever their state is set, as in the TUI: once, so in the main window or
     // in the one that shows the dialog.
@@ -705,7 +711,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::McpDiscover) => lists::show_mcp_discover(ctx, app),
         Some(ActiveDialog::PluginsList) => lists::show_plugins_list(ctx, app),
         Some(ActiveDialog::LoopSetup) => loop_setup::show(ctx, app),
-        Some(ActiveDialog::Permission) => permission::show(ctx, app),
         Some(ActiveDialog::Notice) => confirm::show_notice(ctx, app),
         Some(ActiveDialog::QuitConfirm) => confirm::show_quit(ctx, app),
         Some(ActiveDialog::QuitWorkflows) => quit_workflows::show(ctx, app),
@@ -811,7 +816,6 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::PluginsList
             | ActiveDialog::OutputView
             | ActiveDialog::Shortcuts
-            | ActiveDialog::Permission
             | ActiveDialog::Notice
             | ActiveDialog::QuitConfirm
             | ActiveDialog::QuitWorkflows
@@ -1109,7 +1113,6 @@ fn apply_caret_press(app: &mut App, press: &text_field::ValuePress) {
             | ActiveDialog::OutputView
             | ActiveDialog::ResearchView
             | ActiveDialog::Shortcuts
-            | ActiveDialog::Permission
             | ActiveDialog::Notice
             | ActiveDialog::QuitConfirm
             | ActiveDialog::QuitWorkflows

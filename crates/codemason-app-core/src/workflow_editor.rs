@@ -79,6 +79,8 @@ pub enum StepKind {
     Foreach,
     /// A team of agents from a blueprint, which is chosen afterwards.
     Team,
+    /// A goal in a window that the person shares.
+    Desktop,
     /// A question to a person.
     Approval,
 }
@@ -1096,6 +1098,12 @@ impl Document {
                 model: None,
                 timeout_secs: None,
             },
+            // Empty until the goal and the window are typed.
+            StepKind::Desktop => Step::Desktop {
+                goal: String::new(),
+                app: String::new(),
+                timeout_secs: 300,
+            },
             StepKind::Approval => Step::Approval {
                 message: String::new(),
             },
@@ -1512,6 +1520,7 @@ fn is_named(workflow: &Workflow, id: &str) -> bool {
                 items.contains(&template) || prompt.as_ref().is_some_and(|p| p.contains(&template))
             }
             Step::Team { context, .. } => context.contains(&template),
+            Step::Desktop { goal, .. } => goal.contains(&template),
             Step::Approval { message } => message.contains(&template),
         })
 }

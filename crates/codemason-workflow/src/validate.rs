@@ -51,9 +51,12 @@ pub fn validate(workflow: &Workflow) -> Vec<Issue> {
         let unsupported = ParseError::UnsupportedVersion(workflow.version);
         issues.push(error(None, unsupported.to_string()));
     } else if workflow.version < needed {
-        let message = format!(
-            "a foreach step or limits.cost_usd needs a newer file format: set \"version\" to {needed}"
-        );
+        let what = if needed == 3 {
+            "a desktop step"
+        } else {
+            "a foreach step or limits.cost_usd"
+        };
+        let message = format!("{what} needs a newer file format: set \"version\" to {needed}");
         issues.push(error(None, message));
     }
     check_names(workflow, &mut issues);
@@ -128,6 +131,7 @@ fn check_limits_and_timeouts(wf: &Workflow, issues: &mut Vec<Issue>) {
             | Step::Check { timeout_secs, .. }
             | Step::Foreach { timeout_secs, .. }
             | Step::Team { timeout_secs, .. } => *timeout_secs,
+            Step::Desktop { timeout_secs, .. } => Some(*timeout_secs),
             Step::Approval { .. } => None,
         };
         if timeout == Some(0) {
@@ -152,6 +156,17 @@ fn check_steps(wf: &Workflow, issues: &mut Vec<Issue>) {
                 }
                 if context.trim().is_empty() {
                     issues.push(error(Some(id), "context is empty".into()));
+                }
+            }
+            Step::Desktop { goal, app, .. } => {
+                for (field, text) in [("goal", goal), ("app", app)] {
+                    if text.trim().is_empty() {
+                        issues.push(error(Some(id), format!("{field} is empty")));
+                    }
+                }
+                if app.contains("{{") {
+                    let message = "templates (`{{`) are not allowed in app";
+                    issues.push(error(Some(id), message.into()));
                 }
             }
             Step::Check {
@@ -254,7 +269,7 @@ fn check_empty_text(wf: &Workflow, issues: &mut Vec<Issue>) {
             Step::Command { run, .. } => ("run", Some(run)),
             Step::Approval { message } => ("message", Some(message)),
             // An error, see `check_steps`.
-            Step::Team { .. } => continue,
+            Step::Team { .. } | Step::Desktop { .. } => continue,
             Step::Check { prompt, run, .. } | Step::Foreach { prompt, run, .. } => match run {
                 Some(run) => ("run", Some(run)),
                 None => ("prompt", prompt.as_ref()),
@@ -321,6 +336,7 @@ fn placeholders(step: &Step) -> impl Iterator<Item = Result<Reference, TemplateE
         Step::Check { prompt, .. } => (prompt.as_deref(), None),
         Step::Foreach { prompt, items, .. } => (prompt.as_deref(), items_reference(items)),
         Step::Team { context, .. } => (Some(context.as_str()), None),
+        Step::Desktop { goal, .. } => (Some(goal.as_str()), None),
         Step::Approval { message } => (Some(message.as_str()), None),
     };
     let items = items.into_iter().map(Ok);
@@ -333,7 +349,10 @@ fn check_templates(wf: &Workflow, issues: &mut Vec<Issue>) {
         let run = match step {
             Step::Command { run, .. } => Some(run),
             Step::Check { run, .. } | Step::Foreach { run, .. } => run.as_ref(),
-            Step::Agent { .. } | Step::Team { .. } | Step::Approval { .. } => None,
+            Step::Agent { .. }
+            | Step::Team { .. }
+            | Step::Desktop { .. }
+            | Step::Approval { .. } => None,
         };
         if run.is_some_and(|run| run.contains("{{")) {
             // Text inserted into a shell command could inject commands.

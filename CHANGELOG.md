@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Workflows: desktop steps** (Linux). One step works in a window that you share in `DESK` until a goal
+  is seen in it. Before each click, key press, scroll or text it asks you on a card: Allow, Deny, or
+  Allow always for the rest of the step. `--yes` and YOLO do not answer it. One such step works at a
+  time. It cannot run from a shell or in a scheduled job, because nobody is there to ask. The file has
+  `"version": 3`, which an older codemason refuses. See SPEC.md section 19H.12.
 - **Workflows: save a swarm.** `/swarm save <name>` opens the active swarm in the workflow
   editor as an unsaved workflow: one agent step per subtask, one `done` link per dependency, and each
   dependent step reads its dependencies' output. It refuses a name that is a workflow and says what the
@@ -75,6 +80,12 @@
   `autofix_add` opens no request from that branch. Before, the dialog offered nothing there and the
   press only ended with the "it can only be pushed by hand" warning. A press that does not come
   from the dialog still refuses, as does a checkout on no branch at all.
+- The buttons that add a step in the workflow editor stand in a box labelled **Add**, which leaves
+  more room for the list of steps.
+- **Permission requests are cards, not dialogs.** A request appears in the transcript of the session
+  that asks, with `Allow`, `Allow always` and `Deny`, and stops no other session. The Workflow
+  tab shows it above the workflow. It has the same preview, countdown and keys (`y`, `a`,
+  `n`) as the dialog had. See SPEC.md, "Permission card".
 - **Auto-fix watches a request for 25 wake-ups, not 10.** `vcs.autofix.max_total_attempts`
   counts the wake-ups of a request across all of its commits since Auto-fix was turned on, and
   its default is now 25, so a request that takes several review rounds is not paused as early.
@@ -108,6 +119,9 @@
 
 ### Fixed
 
+- **`Allow always` in a session that runs on a remote server** was sent as `allow`, so the server
+  asked again the next time. It now gets the answer you gave. The OpenAPI document lists `always`,
+  and the `permission_replied` event has the `decision`.
 - `cdmn session export-archive --include-cost` did nothing. It now adds `cost.json`, with what the
   turns of the session cost.
 - **Compaction on Ollama and Ollama Cloud:** a reasoning model such as

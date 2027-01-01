@@ -221,8 +221,12 @@ fn test_permission_dialog_allow_once_resolves_request() {
     assert!(
         harness
             .query_by_role_and_label(Role::Dialog, PERMISSION_TITLE)
-            .is_some(),
-        "the request shows the permission dialog"
+            .is_none(),
+        "the request is a card in the transcript, not a dialog"
+    );
+    assert!(
+        harness.query_by_label(ALLOW).is_some(),
+        "the request shows its card with Allow"
     );
 
     harness.get_by_label(ALLOW).click();
@@ -245,10 +249,8 @@ fn test_permission_dialog_allow_once_resolves_request() {
     harness.run();
     assert!(harness.state().app().session.permission_queue.is_empty());
     assert!(
-        harness
-            .query_by_role_and_label(Role::Dialog, PERMISSION_TITLE)
-            .is_none(),
-        "the resolved request closes the dialog"
+        harness.query_by_label(ALLOW).is_none(),
+        "the resolved request takes its card away"
     );
 }
 
@@ -737,16 +739,12 @@ fn test_dialog_dispatch_follows_app_core_key_priority() {
             .is_none()
     );
 
+    // Escape closes the panel and does not answer the request: the request stays
+    // pending, drawn as its card in the transcript.
     type_key(&mut harness, egui::Key::Escape, None);
-    assert_eq!(
-        active(harness.state().app()),
-        Some(ActiveDialog::Permission)
-    );
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Dialog, PERMISSION_TITLE)
-            .is_some()
-    );
+    assert_eq!(active(harness.state().app()), None);
+    assert_eq!(harness.state().app().session.permission_queue.len(), 1);
+    assert!(harness.query_by_label(ALLOW).is_some());
 }
 
 #[test]

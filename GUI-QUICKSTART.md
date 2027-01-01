@@ -233,7 +233,8 @@ stands in the bar itself while `DESK` is on.
 ### Let a model look at a window
 
 On Linux, a model in a chat can look at windows that you choose, for example at the program it is
-changing. It can only look, not click or type.
+changing. In a chat it can only look. A desktop step of a workflow can also click and type, and asks
+you before each action; see [QUICKSTART.md](QUICKSTART.md).
 
 1. Type `/desk on`, or click `DESK` in `Details`, and press **Turn on**.
 2. Press **Add window** and choose a window in the dialog of your desktop. Add more the same way.
@@ -248,6 +249,8 @@ The chip shows how many windows are shared (`DESK 2`). **Stop sharing** ends one
   can, and YOLO does not either.
 - `DESK` stays on after a restart, but no window is shared until you choose one again.
 - A minimised window shows nothing. A covered one works.
+- Some desktops let programs look at a window but not act in it. Looking works there; a desktop step
+  ends at its first action and says so.
 - A sub-agent of the chat can look too, and so can a workflow that you start from the chat.
   Scheduled jobs and the workflows they start, the HTTP server and editors that connect over ACP
   cannot. Nor can a chat while something other than the app sends to it.
@@ -576,20 +579,23 @@ those reasons under a `SCAN_INCOMPLETE` heading instead of saying
 
 ### Permission prompts
 
-When the agent asks to edit a file or run a command, the dialog shows the
+When the agent asks to edit a file or run a command, the card shows the
 diff it will make or the full command, so you can check it before allowing it.
 
 When codemason wants to run a shell command, write a file, or perform another
-protected action, a permission dialog appears over the window. You
-have 120 seconds to:
+protected action, a card with `Permission required` appears in the transcript of the
+session that asks. The Workflow tab shows it as well, above the workflow. You have
+120 seconds to:
 
 - **`y`** — allow once
 - **`a`** — allow always for this session
 - **`n`** — deny
 
-The dialog's buttons do the same.
+The buttons `Allow`, `Allow always` and `Deny` do the same. Until you have answered,
+what you type does not go into the prompt.
 
-The dialog title shows a live countdown (e.g. `Permission Required (1:45 remaining)`).
+The card shows a live countdown (e.g. `(1:45 remaining)`) and how many requests are
+queued. Each session has its own requests: one never stops another session.
 
 ### The input queue and the queue-control menu
 

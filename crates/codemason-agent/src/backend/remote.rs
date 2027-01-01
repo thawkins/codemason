@@ -14,7 +14,7 @@
 //! ```text
 //! POST <url>/sessions            { "directory": "<dir>" }   -> { "id": ... }
 //! GET  <url>/sessions/<id>/messages  (SSE; POST body { "content": prompt })
-//! POST <url>/sessions/<id>/permission/<req_id>  { "decision": "allow" }
+//! POST <url>/sessions/<id>/permission/<req_id>  { "decision": "allow" | "always" | "deny" }
 //! ```
 //!
 //! The `send_message` route both starts the turn and streams the resulting
@@ -48,6 +48,7 @@ use codemason_config::{BackendConfig, ExecutionBackendKind};
 use codemason_types::event::CutOff;
 
 use super::{BackendError, BackendErrorKind, BackendToolCall, ExecutionBackend};
+use crate::permission::PermissionDecision;
 use crate::tool::ToolOutput;
 
 /// Timeout for a non-streaming remote request (session create, permission
@@ -700,6 +701,13 @@ impl RemoteBackend {
     /// Forward a permission reply to the remote server (used to answer a remote
     /// tool's `permission_requested`).
     ///
+    /// # Arguments
+    ///
+    /// * `remote_session` - the session's id on the remote server.
+    /// * `request_id` - the request that is answered.
+    /// * `decision` - the answer. The remote server keeps the grant of an
+    ///   `Always`, so it is told apart from `Once`.
+    ///
     /// # Errors
     ///
     /// Returns a [`RemoteError`] when the reply cannot be delivered; the caller
@@ -708,12 +716,16 @@ impl RemoteBackend {
         &self,
         remote_session: &str,
         request_id: &str,
-        allowed: bool,
+        decision: PermissionDecision,
     ) -> Result<(), RemoteError> {
         let base = self.base_url()?;
         let url = format!("{base}/sessions/{remote_session}/permission/{request_id}");
         let body = PermissionReplyBody {
-            decision: if allowed { "allow" } else { "deny" },
+            decision: match decision {
+                PermissionDecision::Once => "allow",
+                PermissionDecision::Always => "always",
+                PermissionDecision::Deny => "deny",
+            },
         };
         let response = self
             .with_auth(self.client().post(url))

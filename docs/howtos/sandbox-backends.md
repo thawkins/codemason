@@ -377,7 +377,7 @@ event stream into the local event bus (FR-021):
 ```text
 POST <url>/sessions                          { "directory": "<dir>" }  -> { "id": ... }
 POST <url>/sessions/<id>/messages           { "content": "<prompt>" } -> text/event-stream
-POST <url>/sessions/<id>/permission/<req_id> { "decision": "allow" }
+POST <url>/sessions/<id>/permission/<req_id> { "decision": "allow" | "always" | "deny" }
 ```
 
 The `send_message` route both starts the turn and streams its events, so one

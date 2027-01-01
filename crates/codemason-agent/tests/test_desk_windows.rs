@@ -8,7 +8,7 @@ use anyhow::Result;
 use codemason_agent::desk::helper::{Helper, Lines};
 use codemason_agent::desk::{Desk, DeskCapture, LookError};
 use codemason_storage::storage::{SessionKind, Storage};
-use codemason_types::desk::{Answer, Ask, Reply, Request};
+use codemason_types::desk::{Action, Answer, Ask, Reply, Request};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream};
 
 /// Windows made up in memory; the picture is what the test put there.
@@ -262,6 +262,25 @@ async fn a_helper_that_does_not_answer_is_given_up() {
     let before = tokio::time::Instant::now();
     assert!(helper.look(window).await.is_err());
     assert!(before.elapsed() < Duration::from_secs(60));
+}
+
+/// What was sent to the desktop goes on in the program, so a program that does not say
+/// that it is done is ended: nothing else may act while it still could.
+#[tokio::test(start_paused = true)]
+async fn a_helper_that_does_not_finish_an_action_is_ended() {
+    let (helper, ends) = helper();
+    let program = answer_with(&ends, |request| {
+        Some(match request {
+            Request::Add => Reply::Added { window: 1 },
+            _ => SILENCE,
+        })
+    });
+    let window = helper.add().await.unwrap().unwrap();
+    let key = Action::Key { name: "Tab".into() };
+    let error = helper.act(window, &key).await.unwrap_err().to_string();
+    assert!(error.contains("was ended"), "{error}");
+    assert!(!helper.is_open(window));
+    drop(program);
 }
 
 #[tokio::test]

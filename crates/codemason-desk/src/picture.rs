@@ -42,72 +42,20 @@ pub struct Frame {
     pub bytes: Vec<u8>,
 }
 
-/// Where a window sat in the frame its picture was cropped from.
-///
-/// The picture is the window alone, while input is addressed in the coordinates of the
-/// captured stream, so the origin has to travel with the picture: a point of the
-/// picture is only a point of the stream once this is added to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WindowPlace {
-    /// The window's left edge in the frame.
-    pub left: u32,
-    /// The window's top edge in the frame.
-    pub top: u32,
-    /// The window's width in pixels.
-    pub width: u32,
-    /// The window's height in pixels.
-    pub height: u32,
+/// The picture of a window, and where the window begins in the frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowPicture {
+    /// The PNG, which has only the window.
+    pub png: Vec<u8>,
+    /// What to add to a point of the picture for the same point of the frame, across
+    /// and down. The desktop wants the points of a click in the frame.
+    pub origin: (u32, u32),
+    /// The window's size: the points of the picture that exist, which a point of a
+    /// click has to be one of.
+    pub size: (u32, u32),
 }
 
-impl WindowPlace {
-    /// Whether `(x, y)` is a point of the window's own picture.
-    #[must_use]
-    pub const fn holds(&self, x: u32, y: u32) -> bool {
-        x < self.width && y < self.height
-    }
-
-    /// The stream point under the picture point `(x, y)`.
-    #[must_use]
-    pub const fn stream_point(&self, x: u32, y: u32) -> (u32, u32) {
-        (self.left + x, self.top + y)
-    }
-}
-
-/// The picture of the window in `frame`, and where that window sat in it.
-///
-/// # Arguments
-///
-/// * `frame` - what the desktop gave.
-///
-/// # Returns
-///
-/// A PNG and its place, or `None` when the frame has nothing in it.
-///
-/// # Errors
-///
-/// The frame has fewer bytes than its size says, or the PNG cannot be written.
-pub fn window_png_and_place(frame: &Frame) -> Result<Option<(Vec<u8>, WindowPlace)>> {
-    let picture = pixels(frame)?;
-    let Some((left, top, width, height)) = window_in(&picture) else {
-        return Ok(None);
-    };
-    let window = image::imageops::crop_imm(&picture, left, top, width, height).to_image();
-    let mut png = Cursor::new(Vec::new());
-    window
-        .write_to(&mut png, ImageFormat::Png)
-        .context("the picture cannot be written as a PNG")?;
-    Ok(Some((
-        png.into_inner(),
-        WindowPlace {
-            left,
-            top,
-            width,
-            height,
-        },
-    )))
-}
-
-/// The picture of the window in `frame`.
+/// The picture of the window in `frame`. [`window_picture`] also says where it begins.
 ///
 /// # Arguments
 ///
@@ -119,9 +67,39 @@ pub fn window_png_and_place(frame: &Frame) -> Result<Option<(Vec<u8>, WindowPlac
 ///
 /// # Errors
 ///
-/// The frame has fewer bytes than its size says, or the PNG cannot be written.
+/// As [`window_picture`].
 pub fn window_png(frame: &Frame) -> Result<Option<Vec<u8>>> {
-    Ok(window_png_and_place(frame)?.map(|(png, _place)| png))
+    Ok(window_picture(frame)?.map(|it| it.png))
+}
+
+/// The picture of the window in `frame`, with its place.
+///
+/// # Arguments
+///
+/// * `frame` - what the desktop gave.
+///
+/// # Returns
+///
+/// The picture, or `None` when the frame has nothing in it.
+///
+/// # Errors
+///
+/// The frame has fewer bytes than its size says, or the PNG cannot be written.
+pub fn window_picture(frame: &Frame) -> Result<Option<WindowPicture>> {
+    let picture = pixels(frame)?;
+    let Some((left, top, width, height)) = window_in(&picture) else {
+        return Ok(None);
+    };
+    let window = image::imageops::crop_imm(&picture, left, top, width, height).to_image();
+    let mut png = Cursor::new(Vec::new());
+    window
+        .write_to(&mut png, ImageFormat::Png)
+        .context("the picture cannot be written as a PNG")?;
+    Ok(Some(WindowPicture {
+        png: png.into_inner(),
+        origin: (left, top),
+        size: (width, height),
+    }))
 }
 
 /// The frame with red first and no space between its rows.

@@ -41,6 +41,7 @@ pub mod log;
 pub mod memory;
 pub mod mermaid;
 pub mod messages;
+pub mod permission_card;
 pub mod plan_widget;
 pub mod prompt;
 pub mod question_widget;

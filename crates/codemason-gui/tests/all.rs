@@ -279,6 +279,8 @@ mod test_panel_windows_gui;
 mod test_panel_windows_keys;
 #[path = "test_panels.rs"]
 mod test_panels;
+#[path = "test_permission_card.rs"]
+mod test_permission_card;
 #[path = "test_plan_widget.rs"]
 mod test_plan_widget;
 #[path = "test_prompt.rs"]

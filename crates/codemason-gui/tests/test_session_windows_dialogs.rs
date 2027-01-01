@@ -747,24 +747,28 @@ fn a_permission_does_not_hide_a_dialog_elsewhere() {
     for id in [&b, &c] {
         ask(&mut rig, id, "one");
     }
+    // A permission is a card in its session's transcript, so it hides nothing and
+    // the palette stays where it is.
     assert_eq!(places(&rig, &windows, PALETTE_TITLE), [false, true, false]);
-    assert_eq!(places(&rig, &windows, PERMISSION_TITLE), [false; 3]);
-    wait(&mut rig);
-    rig.press_in(&windows[1], Modifiers::NONE, Key::Y);
-    rig.press_with(Modifiers::NONE, Key::Y);
-    assert_eq!([&a, &b, &c].map(|id| waiting(&rig, id)), [0, 1, 1]);
-
-    // They come up when it is closed, and nobody has seen them before.
-    rig.press_in(&windows[0], Modifiers::NONE, Key::Escape);
+    // The cards are drawn in their transcripts, and the palette moves none of them.
     assert_eq!(
         places(&rig, &windows, PERMISSION_TITLE),
         [true, false, true]
     );
-    rig.press_in(&windows[1], Modifiers::NONE, Key::Y);
-    assert_eq!(waiting(&rig, &b), 1);
     wait(&mut rig);
+
+    // The palette stops every other window: a `y` answers nothing in any of them.
+    rig.press_in(&windows[1], Modifiers::NONE, Key::Y);
+    rig.press_with(Modifiers::NONE, Key::Y);
+    assert_eq!([&a, &b, &c].map(|id| waiting(&rig, id)), [0, 1, 1]);
+
+    // Closing the palette gives the keys back: each window answers its own card.
+    rig.press_in(&windows[0], Modifiers::NONE, Key::Escape);
+    assert_eq!(places(&rig, &windows, PALETTE_TITLE), [false; 3]);
     rig.press_in(&windows[1], Modifiers::NONE, Key::Y);
     assert_eq!([&b, &c].map(|id| waiting(&rig, id)), [0, 1]);
+    rig.press_with(Modifiers::NONE, Key::Y);
+    assert_eq!([&b, &c].map(|id| waiting(&rig, id)), [0, 0]);
 }
 
 /// [`active`] is made of the two others, and the question of one session is no

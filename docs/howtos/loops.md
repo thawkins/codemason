@@ -157,7 +157,7 @@ tests, because the easiest way to a passing test is to change the test.
 ![The /loop setup dialog with the goal, the verify command sh test.sh, test.sh as read-only and 20 as max steps](images/loops/tests-1-setup.png)
 
 **2. Start it.** Press `Start`. The agent reads the files and wants to change `price.sh`.
-codemason shows the change and asks. Press `Allow once`.
+codemason shows the change and asks. Press `Allow`.
 
 ![The question Permission required for the edit of price.sh, with the changed line](images/loops/tests-2-permission.png)
 
@@ -259,7 +259,7 @@ Leave `checkpoints` on.
 **2. Decide on each deletion.** The agent searches for who calls what, and wants to delete
 `old/price-v1.sh`. With `checkpoints` on, a loop always asks before it uses the `rm` tool, also
 if you have a rule that allows it. No answer within 120 seconds counts as "no". Press
-`Allow once`, and again for `old/price-v2.sh`.
+`Allow`, and again for `old/price-v2.sh`.
 
 ![The question Permission required before old/price-v1.sh is deleted](images/loops/tidy-2-checkpoint.png)
 
@@ -407,7 +407,7 @@ deletions wait 30 minutes, all others still 2:
 A question about an edit or a command waits 2 minutes. No answer counts as `Deny`, and a
 `Deny` there ends the loop with `error`. `Resume` goes on with it.
 
-To let a loop work alone, allow in advance what it needs: press `Always allow` when it asks, or
+To let a loop work alone, allow in advance what it needs: press `Allow always` when it asks, or
 write rules as in [Permissions](permissions.md).
 
 With `checkpoints` on, some actions still ask, whatever you allowed:

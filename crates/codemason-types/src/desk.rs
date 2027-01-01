@@ -59,6 +59,17 @@ pub enum Action {
         /// Notches, between `-MAX_SCROLL` and `MAX_SCROLL`, not zero.
         notches: i32,
     },
+    /// Do `action` at a point of the window. Text and keys go to whatever window has the
+    /// focus, and a scroll to the one under the pointer, which no program can ask for. So
+    /// the point is clicked first, or for a scroll the pointer is moved there.
+    At {
+        /// Horizontal position, as of a click.
+        x: u32,
+        /// Vertical position, as of a click.
+        y: u32,
+        /// A text, a key or a scroll.
+        action: Box<Self>,
+    },
 }
 
 /// The keys an action may press.
@@ -85,16 +96,39 @@ pub const MAX_TEXT: usize = 500;
 pub const MAX_SCROLL: i32 = 10;
 
 impl Action {
+    /// Whether this action names the point of the window that it is for. One that does not
+    /// can end up in another window, so it is not done.
+    #[must_use]
+    pub const fn is_aimed(&self) -> bool {
+        matches!(self, Self::Click { .. } | Self::At { .. })
+    }
+
+    /// The point of the window this action is for, when it names one.
+    #[must_use]
+    pub const fn point(&self) -> Option<(u32, u32)> {
+        match self {
+            Self::Click { x, y } | Self::At { x, y, .. } => Some((*x, *y)),
+            Self::Type { .. } | Self::Key { .. } | Self::Scroll { .. } => None,
+        }
+    }
+
     /// Whether this action may be done at all. It says why not when it may not; the
     /// position of a click is checked against the window by the program that does it.
     ///
     /// # Errors
     ///
     /// A text that is empty, longer than [`MAX_TEXT`] or holds a control character;
-    /// a key that is not in [`KEYS`]; a scroll of zero or beyond [`MAX_SCROLL`].
+    /// a key that is not in [`KEYS`]; a scroll of zero or beyond [`MAX_SCROLL`]; an
+    /// [`Action::At`] with something else than these.
     pub fn check(&self) -> Result<(), String> {
         match self {
             Self::Click { .. } => Ok(()),
+            Self::At { action, .. } => {
+                if action.is_aimed() {
+                    return Err("only a text, a key or a scroll is done at a point".to_string());
+                }
+                action.check()
+            }
             Self::Type { text } => {
                 if text.is_empty() {
                     return Err("the text is empty".to_string());
@@ -115,13 +149,7 @@ impl Action {
                 }
             }
             Self::Scroll { notches } => {
-                // `abs()` panics on `i32::MIN` with overflow checks and stays negative
-                // without them, which would let it through; the magnitude is checked
-                // where it can be represented.
-                if notches
-                    .checked_abs()
-                    .is_some_and(|notches| notches != 0 && notches <= MAX_SCROLL)
-                {
+                if *notches != 0 && (-MAX_SCROLL..=MAX_SCROLL).contains(notches) {
                     Ok(())
                 } else {
                     Err(format!(

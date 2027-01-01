@@ -46,19 +46,20 @@ No code or protocol from it is used.
 
 ## Design
 
-- **Step type:** `desktop` in a version 3 file, with `goal`, `app` (the window's title or
-  process name), `timeout_secs`, and the three exits. Validation rejects it while `DESK` is off.
-- **Loop:** the step starts one capture (as `desk_look`) and one input session in `cdmn-desk`.
+- **Step type:** `desktop` in a version 3 file, with `goal`, `app` (the name that
+  the person gave the shared window in `DESK`), `timeout_secs`, and the three exits. Validation rejects it while `DESK` is off.
+- **Loop:** the step uses the window that the person already shares; one RemoteDesktop session shows
+  it and takes the input.
   Each round it sends the picture and the goal to the step's model, which answers with one
   action (click, type, key, or done with a verdict). `cdmn-desk` performs the action and
   returns the next picture. The loop ends on the model's verdict, the time limit, or an error.
 - **Lock:** `codemason-agent/src/workflow/desktop_lock.rs`, already built and tested. Taken
-  before the session opens and released after both portal sessions are closed. A lock whose
-  owner process is gone is taken over.
-- **Stopping:** every exit closes the input and capture sessions, then checks that they closed.
-  If a session did not close, the step reports that and keeps the lock until CodeMason exits.
-- **Waiting:** the desktop's own consent dialog is the only wait. The step shows "waiting for
-  you at the desktop" while that dialog is open.
+  before the first look and released when the step has ended. It is a lock of the operating system,
+  so it ends with its process.
+- **Stopping:** the sharing is the person's and stays open. An action that was sent still ends, and
+  the lock is held until it has. A `cdmn-desk` that does not finish one is ended.
+- **Waiting:** the desktop's own dialog appears when the window is added in `DESK`, before the run. The
+  step waits only for its permission card, shown like every other one.
 
 ## Open choices for you
 
@@ -72,6 +73,11 @@ No code or protocol from it is used.
 
 - The action vocabulary (click, type, key, scroll) and its validation.
 - The lock log line for a takeover.
+
+## Changed after the review (2027-01-01)
+
+- **Aim:** text, keys and scrolls name a point of the window, which is clicked first (a scroll only moves
+  the pointer there). The owner chose this over clicks only. A window that covers the point gets the input.
 - The consent text: screenshots go to the configured model, as `DESK` already says.
 
 ## Tests

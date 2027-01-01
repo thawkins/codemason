@@ -466,7 +466,10 @@ impl Window {
         let app = self.harness.state_mut().app_mut();
         app.advance_permission_clock_for_tests(Duration::from_secs(1));
         self.harness.run_steps(3);
-        self.button(ALLOW);
+        // By its whole label, which is also the start of that of `Allow always`.
+        let allow = self.harness.get_by_role_and_label(Role::Button, ALLOW);
+        let at = allow.rect().center();
+        self.press_at(at);
         self.harness.run_steps(3);
     }
 

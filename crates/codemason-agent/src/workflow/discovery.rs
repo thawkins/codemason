@@ -328,6 +328,16 @@ pub fn check(workflow: &Workflow, file_name: &str, is_agent: impl Fn(&str) -> bo
             ),
         });
     }
+    if !codemason_config::desk::is_on() {
+        let desktop = workflow.steps.iter();
+        let desktop =
+            desktop.filter(|(_, step)| matches!(step, codemason_workflow::Step::Desktop { .. }));
+        issues.extend(desktop.map(|(id, _)| Issue {
+            step: Some(id.clone()),
+            severity: Severity::Error,
+            message: super::desktop_run::DESK_OFF.to_string(),
+        }));
+    }
     for (role, def) in &workflow.roles {
         if !is_agent(&def.agent) {
             issues.push(Issue {

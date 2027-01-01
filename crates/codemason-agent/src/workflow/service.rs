@@ -327,13 +327,13 @@ impl WorkflowService {
 
     /// The models that the agents of `workflow` would use now and that have no
     /// known price, by name. `limits.cost_usd` does not cover them. The agents of
-    /// Team steps are left out; see [`Self::unpriced_in`].
+    /// Team and desktop steps are left out; see [`Self::unpriced_in`].
     pub fn unpriced_models(&self, workflow: &Workflow) -> Vec<String> {
         self.unpriced(&role_agents(workflow))
     }
 
     /// [`Self::unpriced_models`] of `loaded`, with the leaders and teammates of its
-    /// Team steps.
+    /// Team steps, and the default agent if it has a desktop step.
     pub fn unpriced_in(&self, loaded: &LoadedWorkflow) -> Vec<String> {
         let mut agents = role_agents(&loaded.workflow);
         for step in loaded.workflow.steps.values() {
@@ -350,6 +350,11 @@ impl WorkflowService {
                 let model = mate.model.or_else(|| model.clone());
                 (mate.agent, model)
             }));
+        }
+        let mut steps = loaded.workflow.steps.values();
+        if steps.any(|step| matches!(step, Step::Desktop { .. })) {
+            let config = self.processor.load_config_cached();
+            agents.push((config.default_agent.clone(), None));
         }
         self.unpriced(&agents)
     }
@@ -1236,6 +1241,7 @@ fn role_agents(workflow: &Workflow) -> Vec<(String, Option<String>)> {
         | Step::Foreach { run: Some(_), .. }
         | Step::Command { .. }
         | Step::Team { .. }
+        | Step::Desktop { .. }
         | Step::Approval { .. } => None,
     });
     let roles = used.filter_map(|name| workflow.roles.get(name));

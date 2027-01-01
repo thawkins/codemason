@@ -50,10 +50,10 @@ fn unknown_field_is_an_error() {
 
 #[test]
 fn version_other_than_1_is_an_error() {
-    let text = minimal("{}").replace("\"version\":1", "\"version\":3");
+    let text = minimal("{}").replace("\"version\":1", "\"version\":4");
     assert!(matches!(
         Workflow::parse(&text),
-        Err(ParseError::UnsupportedVersion(3))
+        Err(ParseError::UnsupportedVersion(4))
     ));
 }
 

@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use anyhow::Result;
 use codemason_storage::storage::{SessionKind, Storage};
+use codemason_types::desk::Action;
 
 /// The tool that looks, and the permission it needs.
 pub const TOOL: &str = "desk_look";
@@ -44,6 +45,15 @@ pub trait DeskCapture: Send + Sync {
 
     /// End the capture of a window.
     async fn stop(&self, window: u32) -> Result<()>;
+
+    /// Do `action` in a window. The caller has had the person confirm it.
+    ///
+    /// # Errors
+    ///
+    /// It was not done, or this capture can only look.
+    async fn act(&self, _window: u32, _action: &Action) -> Result<()> {
+        anyhow::bail!("this capture can only look")
+    }
 
     /// Whether the capture of the window is still open.
     fn is_open(&self, window: u32) -> bool;
@@ -231,6 +241,33 @@ impl Desk {
         true
     }
 
+    /// The capture behind the windows.
+    pub(crate) fn capture(&self) -> &Arc<dyn DeskCapture> {
+        &self.capture
+    }
+
+    /// The shared window called `name`.
+    ///
+    /// # Errors
+    ///
+    /// See [`LookError`]; never [`LookError::Capture`].
+    pub fn find(&self, name: &str) -> Result<SharedWindow, LookError> {
+        let open = self.windows();
+        // To the letter, because permission rules go by the name in the call.
+        if let Some(window) = open.iter().find(|it| it.name == name) {
+            return Ok(window.clone());
+        }
+        Err(if self.take_closed(name) {
+            LookError::Closed
+        } else if open.is_empty() {
+            LookError::NoWindows
+        } else {
+            LookError::Unknown {
+                names: open.into_iter().map(|it| it.name).collect(),
+            }
+        })
+    }
+
     /// A PNG of the window called `name` as it is now, or `None` when there is
     /// nothing to see.
     ///
@@ -238,19 +275,7 @@ impl Desk {
     ///
     /// See [`LookError`].
     pub async fn look(&self, name: &str) -> Result<Option<Vec<u8>>, LookError> {
-        let open = self.windows();
-        // To the letter, because permission rules go by the name in the call.
-        let Some(window) = open.iter().find(|it| it.name == name) else {
-            return Err(if self.take_closed(name) {
-                LookError::Closed
-            } else if open.is_empty() {
-                LookError::NoWindows
-            } else {
-                LookError::Unknown {
-                    names: open.into_iter().map(|it| it.name).collect(),
-                }
-            });
-        };
+        let window = self.find(name)?;
         let looked = self.capture.look(window.id).await;
         looked.map_err(|error| {
             if self.capture.is_open(window.id) {

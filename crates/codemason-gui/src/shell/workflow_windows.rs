@@ -315,6 +315,11 @@ impl Shell {
         }
         if asks.is_none() {
             ctx.input_mut(|input| drop(take_keyboard_input(input)));
+        } else if !self.keys.pending_leader() && !dialogs::blocks_panel_windows(ctx, &self.app) {
+            // A key after the leader belongs to its sequence.
+            self.in_workflow(ctx, id, |shell| {
+                workflow_tab::take_permission_keys(ctx, &mut shell.app);
+            });
         }
         self.route_shortcuts(ctx);
     }
