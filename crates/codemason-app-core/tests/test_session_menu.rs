@@ -344,6 +344,103 @@ async fn test_session_menu_delete_refusal_prefers_the_queued_send_over_the_compa
     app.session.pending_send_after_compact = None;
 }
 
+/// The `Compacting` arm: the session is writing its summarised history back
+/// when it finishes, so the delete waits for it.
+#[tokio::test]
+async fn test_session_menu_delete_refusal_names_the_compaction() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.session.compact_in_progress = true;
+
+    app.execute_slash_command(&format!("/session delete {b}"))
+        .await;
+
+    assert!(!app.row_action_confirm_open(), "no dialog");
+    assert!(app.notice_open, "the refusal is shown: {}", app.status);
+    assert_eq!(
+        app.notice_message,
+        format!(
+            "cannot delete {}: {}",
+            untitled(&b),
+            status_text::DELETE_COMPACTING
+        ),
+        "the reason names the compaction"
+    );
+    assert_eq!(
+        app.notice_detail.as_deref(),
+        Some(status_text::DELETE_COMPACTING_HELP),
+        "the advice says the history would come back"
+    );
+    app.session.compact_in_progress = false;
+}
+
+/// The `Run` arm: the run executes *in* the session being deleted - it is not
+/// parked in a sub-session of it - and its parent is inside the tree, so it is
+/// not one of the runs the delete stops by itself. This is the shape a run the
+/// session started for itself has, and the one the headline case (a run left
+/// `suspended` long ago) takes when it is found here rather than under a child.
+#[tokio::test]
+async fn test_session_menu_delete_refusal_names_a_run_in_the_session_itself() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    let mut parked = running_task("t-parked", &b, &b);
+    parked.status = codemason_agent::task::TaskStatus::Suspended;
+    app.active_tasks.push(parked);
+
+    app.execute_slash_command(&format!("/session delete {b}"))
+        .await;
+
+    assert!(!app.row_action_confirm_open(), "no dialog");
+    assert!(app.notice_open, "the refusal is shown: {}", app.status);
+    assert_eq!(
+        app.notice_message,
+        format!(
+            "cannot delete {}: {}",
+            untitled(&b),
+            status_text::delete_run_busy("t-parked", "suspended")
+        ),
+        "the reason names the run and that it is suspended, not running"
+    );
+    assert_eq!(
+        app.notice_detail.as_deref(),
+        Some(status_text::DELETE_RUN_BUSY_HELP),
+        "the advice says a paused run has to be ended, not waited for"
+    );
+    app.active_tasks.clear();
+}
+
+/// The `Dispatching` arm: a turn was sent and `MessageStart` has not arrived, so
+/// `cancel_flag` is set while `is_processing` is not. The session looks idle and
+/// is not, which is exactly the case a vague refusal leaves the reader stuck on.
+#[tokio::test]
+async fn test_session_menu_delete_refusal_names_a_turn_that_has_not_started() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.session.cancel_flag = Some(Arc::new(AtomicBool::new(false)));
+    assert!(
+        !app.session.is_processing,
+        "the turn is sent but has not started"
+    );
+
+    app.execute_slash_command(&format!("/session delete {b}"))
+        .await;
+
+    assert!(!app.row_action_confirm_open(), "no dialog");
+    assert!(app.notice_open, "the refusal is shown: {}", app.status);
+    assert_eq!(
+        app.notice_message,
+        format!(
+            "cannot delete {}: {}",
+            untitled(&b),
+            status_text::DELETE_DISPATCHING
+        ),
+        "the reason says the turn has not started, not that it is running"
+    );
+    assert_eq!(
+        app.notice_detail.as_deref(),
+        Some(status_text::DELETE_TURN_BUSY_HELP),
+        "the advice is the same as for a running turn: press Esc"
+    );
+    app.session.cancel_flag = None;
+}
+
 #[tokio::test]
 async fn test_session_menu_section_slash_commands() {
     let (mut app, a, b) = app_with_sidebar().await;
