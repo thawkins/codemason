@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::io::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result, anyhow, bail};
 use ashpd::desktop::remote_desktop::{
     Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions,
 };
@@ -21,7 +21,7 @@ use ashpd::enumflags2::BitFlags;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use codemason_desk::input::{BUTTON_LEFT, keysym_of_char, keysym_of_key};
-use codemason_desk::picture::window_png;
+use codemason_desk::picture::{WindowPlace, window_png_and_place};
 use codemason_types::desk::{Action, Answer, Ask, Reply, Request};
 use futures::StreamExt as _;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
@@ -30,6 +30,10 @@ use tokio::io::{AsyncBufReadExt as _, BufReader};
 struct Captured {
     session: Session<RemoteDesktop>,
     node: u32,
+    /// Where the window sat in the frame of the last picture taken of it, which is
+    /// what turns a point of that picture into a point of the stream. `None` until the
+    /// window has been looked at.
+    place: Mutex<Option<WindowPlace>>,
 }
 
 /// The open captures.
@@ -165,7 +169,11 @@ impl Desk {
             .first()
             .context("the desktop gave no window")?
             .pipe_wire_node_id();
-        let captured = Arc::new(Captured { session, node });
+        let captured = Arc::new(Captured {
+            session,
+            node,
+            place: Mutex::new(None),
+        });
         let window = {
             let mut windows = self.windows();
             windows.last += 1;
@@ -198,13 +206,22 @@ impl Desk {
             .open_pipe_wire_remote(&captured.session, Default::default())
             .await?;
         let node = captured.node;
-        let png = tokio::task::spawn_blocking(move || {
-            crate::capture::one_frame(remote, node).and_then(|frame| window_png(&frame))
+        let placed = tokio::task::spawn_blocking(move || {
+            crate::capture::one_frame(remote, node).and_then(|frame| window_png_and_place(&frame))
         })
         .await??;
-        Ok(png.map_or(Reply::Empty, |png| Reply::Picture {
+        let Some((png, place)) = placed else {
+            return Ok(Reply::Empty);
+        };
+        // Kept with the capture: the next `Act` addresses input in the stream, and the
+        // picture it was decided from is the window alone.
+        *captured
+            .place
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(place);
+        Ok(Reply::Picture {
             png: STANDARD.encode(png),
-        }))
+        })
     }
 
     /// End the capture of a window.
@@ -221,7 +238,24 @@ impl Desk {
         action.check().map_err(|why| anyhow!(why))?;
         let captured = self.windows().open.get(&window).cloned();
         let captured = captured.context("this window is not shared any more")?;
-        send(&self.remote, &captured.session, captured.node, &action).await?;
+        // A click is a point of the picture the step decided from, and the pointer is
+        // addressed in the stream the picture was cut out of. Both the place of the
+        // window in that stream and the window's own extent come from the last look:
+        // without them the point cannot be placed, and a point outside it is not this
+        // window's to act on.
+        let place = *captured
+            .place
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let place = place.context("look at the window before acting in it")?;
+        send(
+            &self.remote,
+            &captured.session,
+            captured.node,
+            place,
+            &action,
+        )
+        .await?;
         Ok(Reply::Acted)
     }
 }
@@ -231,11 +265,20 @@ async fn send(
     remote: &RemoteDesktop,
     session: &Session<RemoteDesktop>,
     node: u32,
+    place: WindowPlace,
     action: &Action,
 ) -> Result<()> {
     match action {
         Action::Click { x, y } => {
-            let (x, y) = (f64::from(*x), f64::from(*y));
+            if !place.holds(*x, *y) {
+                bail!(
+                    "the point ({x}, {y}) is outside the window, which is {} by {}",
+                    place.width,
+                    place.height
+                );
+            }
+            let (x, y) = place.stream_point(*x, *y);
+            let (x, y) = (f64::from(x), f64::from(y));
             remote
                 .notify_pointer_motion_absolute(session, node, x, y, Default::default())
                 .await?;

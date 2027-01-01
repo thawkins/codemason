@@ -115,7 +115,13 @@ impl Action {
                 }
             }
             Self::Scroll { notches } => {
-                if *notches != 0 && notches.abs() <= MAX_SCROLL {
+                // `abs()` panics on `i32::MIN` with overflow checks and stays negative
+                // without them, which would let it through; the magnitude is checked
+                // where it can be represented.
+                if notches
+                    .checked_abs()
+                    .is_some_and(|notches| notches != 0 && notches <= MAX_SCROLL)
+                {
                     Ok(())
                 } else {
                     Err(format!(

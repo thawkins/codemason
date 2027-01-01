@@ -42,6 +42,71 @@ pub struct Frame {
     pub bytes: Vec<u8>,
 }
 
+/// Where a window sat in the frame its picture was cropped from.
+///
+/// The picture is the window alone, while input is addressed in the coordinates of the
+/// captured stream, so the origin has to travel with the picture: a point of the
+/// picture is only a point of the stream once this is added to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowPlace {
+    /// The window's left edge in the frame.
+    pub left: u32,
+    /// The window's top edge in the frame.
+    pub top: u32,
+    /// The window's width in pixels.
+    pub width: u32,
+    /// The window's height in pixels.
+    pub height: u32,
+}
+
+impl WindowPlace {
+    /// Whether `(x, y)` is a point of the window's own picture.
+    #[must_use]
+    pub const fn holds(&self, x: u32, y: u32) -> bool {
+        x < self.width && y < self.height
+    }
+
+    /// The stream point under the picture point `(x, y)`.
+    #[must_use]
+    pub const fn stream_point(&self, x: u32, y: u32) -> (u32, u32) {
+        (self.left + x, self.top + y)
+    }
+}
+
+/// The picture of the window in `frame`, and where that window sat in it.
+///
+/// # Arguments
+///
+/// * `frame` - what the desktop gave.
+///
+/// # Returns
+///
+/// A PNG and its place, or `None` when the frame has nothing in it.
+///
+/// # Errors
+///
+/// The frame has fewer bytes than its size says, or the PNG cannot be written.
+pub fn window_png_and_place(frame: &Frame) -> Result<Option<(Vec<u8>, WindowPlace)>> {
+    let picture = pixels(frame)?;
+    let Some((left, top, width, height)) = window_in(&picture) else {
+        return Ok(None);
+    };
+    let window = image::imageops::crop_imm(&picture, left, top, width, height).to_image();
+    let mut png = Cursor::new(Vec::new());
+    window
+        .write_to(&mut png, ImageFormat::Png)
+        .context("the picture cannot be written as a PNG")?;
+    Ok(Some((
+        png.into_inner(),
+        WindowPlace {
+            left,
+            top,
+            width,
+            height,
+        },
+    )))
+}
+
 /// The picture of the window in `frame`.
 ///
 /// # Arguments
@@ -56,16 +121,7 @@ pub struct Frame {
 ///
 /// The frame has fewer bytes than its size says, or the PNG cannot be written.
 pub fn window_png(frame: &Frame) -> Result<Option<Vec<u8>>> {
-    let picture = pixels(frame)?;
-    let Some((left, top, width, height)) = window_in(&picture) else {
-        return Ok(None);
-    };
-    let window = image::imageops::crop_imm(&picture, left, top, width, height).to_image();
-    let mut png = Cursor::new(Vec::new());
-    window
-        .write_to(&mut png, ImageFormat::Png)
-        .context("the picture cannot be written as a PNG")?;
-    Ok(Some(png.into_inner()))
+    Ok(window_png_and_place(frame)?.map(|(png, _place)| png))
 }
 
 /// The frame with red first and no space between its rows.

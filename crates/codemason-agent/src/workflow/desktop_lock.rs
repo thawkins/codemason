@@ -1,18 +1,26 @@
 //! The one-at-a-time lock of desktop steps (phase 5, item 5).
 //!
 //! Only one desktop step may drive the desktop at a time, across every workflow and
-//! every CodeMason process. The lock is a file in a folder the caller chooses. It holds
-//! the process id of its owner and is created by hard-linking a fully written temp
-//! file, so a reader never sees it half written. A lock whose owner process is gone is
-//! taken over, so a crash does not block desktop steps for good.
+//! every CodeMason process. The lock is an exclusive OS lock on a file in a folder the
+//! caller chooses: the kernel releases it when the owning process ends, so a crash
+//! cannot block desktop steps for good, and no process has to decide whether another
+//! one is still alive. The file also holds the owner's process id, which is what a
+//! refused caller is told.
 //!
-//! Dependencies: `sysinfo` for the liveness check of the owner process.
+//! The lock is deliberately not a "create the file if it is absent" scheme: deciding
+//! that an existing file's owner is gone and then unlinking it lets two contenders
+//! both remove and both acquire, and the same process would share one temporary file
+//! with itself. An OS lock has neither hazard - it is held by an open file description
+//! rather than by a path's existence, and it is dropped when the process is.
+//!
+//! Dependencies: `fs2` for the exclusive file lock, the same primitive
+//! `mcp::npx_cache` uses for its repair lock.
 
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use fs2::FileExt as _;
 use thiserror::Error;
 
 /// The file name of the lock inside the folder it is taken in.
@@ -35,11 +43,13 @@ pub enum LockError {
     },
 }
 
-/// A taken desktop lock. Release it with [`DesktopLock::release`] once the desktop
-/// session has been confirmed stopped.
+/// A taken desktop lock. The OS lock is released when this value is dropped, which a
+/// desktop step does through [`DesktopLock::release`] once its session has stopped.
 #[derive(Debug)]
 pub struct DesktopLock {
     path: PathBuf,
+    /// Holds the OS lock: it lives exactly as long as the lock is taken.
+    file: fs::File,
 }
 
 impl DesktopLock {
@@ -53,114 +63,47 @@ impl DesktopLock {
     /// [`LockError::Busy`] when another live process holds it, and
     /// [`LockError::Io`] when the folder cannot be used.
     pub fn acquire(dir: &Path, owner: u32) -> Result<Self, LockError> {
-        acquire_with(dir, owner, process_alive)
+        let path = dir.join(LOCK_FILE);
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|source| io_error(&path, source))?;
+        match file.try_lock_exclusive() {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                // The owner's id is a convenience for the message, never a decision:
+                // the lock itself is the OS's to release, so a file that holds no
+                // number is still as taken as its lock says.
+                let holder = fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|text| text.trim().parse().ok());
+                return Err(LockError::Busy(holder.unwrap_or(0)));
+            }
+            Err(e) => return Err(io_error(&path, e)),
+        }
+        // The owner is written only once the lock is ours, so no reader ever sees a
+        // number that belongs to nobody.
+        file.set_len(0).map_err(|source| io_error(&path, source))?;
+        file.write_all(owner.to_string().as_bytes())
+            .map_err(|source| io_error(&path, source))?;
+        file.sync_all().map_err(|source| io_error(&path, source))?;
+        Ok(Self { path, file })
     }
 
     /// Release the lock, so the next desktop step can take it.
     ///
     /// # Errors
-    /// [`LockError::Io`] when the lock file cannot be removed. It then stays taken until
-    /// its owner exits.
+    /// [`LockError::Io`] when the lock file cannot be removed. The lock is released
+    /// either way: it goes with this value's file handle, not with the path.
     pub fn release(self) -> Result<(), LockError> {
-        fs::remove_file(&self.path).map_err(|source| io_error(&self.path, source))
+        let removed = fs::remove_file(&self.path).map_err(|source| io_error(&self.path, source));
+        // `self.file` drops here, which is what actually releases the lock.
+        drop(self.file);
+        removed
     }
-}
-
-/// Take the lock in `dir` for `owner`, asking `alive` whether a process is still running.
-///
-/// Public so that tests can decide which owners are alive; production code uses
-/// [`DesktopLock::acquire`].
-///
-/// # Arguments
-/// * `dir` - the folder that holds the lock file.
-/// * `owner` - the id of the process that takes the lock.
-/// * `alive` - whether the process with this id is still running.
-///
-/// # Errors
-/// As [`DesktopLock::acquire`].
-#[doc(hidden)]
-pub fn acquire_with(
-    dir: &Path,
-    owner: u32,
-    alive: impl Fn(u32) -> bool,
-) -> Result<DesktopLock, LockError> {
-    let lock = dir.join(LOCK_FILE);
-    let temp = dir.join(format!("{LOCK_FILE}.{owner}.tmp"));
-    write_temp(&temp, owner).map_err(|source| io_error(&temp, source))?;
-    // Two rounds: the second follows a stale lock that the first removed.
-    for _ in 0..2 {
-        match fs::hard_link(&temp, &lock) {
-            Ok(()) => {
-                remove_temp(&temp);
-                return Ok(DesktopLock { path: lock });
-            }
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-            Err(e) => {
-                remove_temp(&temp);
-                return Err(io_error(&lock, e));
-            }
-        }
-        let holder = match read_owner(&lock) {
-            Ok(holder) => holder,
-            // Released between the two steps: try again.
-            Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            Err(e) => {
-                remove_temp(&temp);
-                return Err(io_error(&lock, e));
-            }
-        };
-        match holder {
-            Some(pid) if alive(pid) => {
-                remove_temp(&temp);
-                return Err(LockError::Busy(pid));
-            }
-            // The owner is gone, or the file holds no process id: take it over.
-            _ => {
-                if let Err(e) = fs::remove_file(&lock) {
-                    if e.kind() != ErrorKind::NotFound {
-                        remove_temp(&temp);
-                        return Err(io_error(&lock, e));
-                    }
-                }
-            }
-        }
-    }
-    remove_temp(&temp);
-    Err(LockError::Busy(0))
-}
-
-/// Write `owner` to `temp`, which replaces any earlier temp file of this process.
-fn write_temp(temp: &Path, owner: u32) -> io::Result<()> {
-    let _ = fs::remove_file(temp);
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(temp)?;
-    file.write_all(owner.to_string().as_bytes())?;
-    file.sync_all()
-}
-
-/// Remove a temp file; a file that is already gone is fine.
-fn remove_temp(temp: &Path) {
-    let _ = fs::remove_file(temp);
-}
-
-/// The process id in the lock file at `lock`, or `None` when it holds no number.
-fn read_owner(lock: &Path) -> io::Result<Option<u32>> {
-    let text = fs::read_to_string(lock)?;
-    Ok(text.trim().parse().ok())
-}
-
-/// Whether a process with this id is running now.
-fn process_alive(pid: u32) -> bool {
-    let mut system = System::new();
-    let pid = Pid::from_u32(pid);
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&[pid]),
-        false,
-        ProcessRefreshKind::nothing(),
-    );
-    system.process(pid).is_some()
 }
 
 /// A lock error for the file at `path`.
