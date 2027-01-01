@@ -60,6 +60,11 @@ struct Desk {
     /// The input portal, if this desktop has one.
     remote: Option<Arc<RemoteDesktop>>,
     windows: Arc<Mutex<Windows>>,
+    /// Serialises actions across every window. The pointer and the keyboard belong to the
+    /// desktop, not to a window, so two actions in flight can interleave: one moves the
+    /// pointer, the other moves it elsewhere, and the first then clicks where the second
+    /// left it. One at a time is what keeps an action where it was asked for.
+    acting: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// Speak with the app until its end.
@@ -94,6 +99,7 @@ async fn serve() -> Result<()> {
         portal: Arc::new(portal),
         remote: RemoteDesktop::new().await.ok().map(Arc::new),
         windows: Arc::default(),
+        acting: Arc::default(),
     };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Some(line) = lines.next_line().await? {
@@ -268,6 +274,10 @@ impl Desk {
     /// its window is refused instead of running in a session the person has ended.
     async fn act(&self, window: u32, action: Action) -> Result<Reply> {
         action.check().map_err(|why| anyhow!(why))?;
+        // One desktop action at a time, whichever window it is for: the pointer is the
+        // desktop's, so an action half-done while another moves the pointer clicks in the
+        // wrong place. Held until this action has been sent.
+        let _acting = self.acting.lock().await;
         let captured = self.windows().open.get(&window).cloned();
         let captured = captured.context("this window is not shared any more")?;
         if captured.closed.load(Ordering::SeqCst) {

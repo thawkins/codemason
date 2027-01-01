@@ -90,11 +90,16 @@ impl DesktopLock {
 
     /// Release the lock, so the next desktop step can take it.
     ///
-    /// The file is removed only while it still names this owner, and under the same
-    /// guard a takeover uses. A handle released after its lock was taken over would
-    /// otherwise delete the lock that replaced it, and a third process could take the
-    /// name while the new owner is still driving the desktop - the very thing the lock
-    /// exists to stop.
+    /// The file is removed only while it still names this owner, and preferably under the
+    /// same guard a takeover uses. A handle released after its lock was taken over would
+    /// otherwise delete the lock that replaced it, and a third process could take the name
+    /// while the new owner is still driving the desktop - the very thing the lock exists to
+    /// stop.
+    ///
+    /// The guard is waited for rather than insisted on. Giving up when it is busy would
+    /// consume this handle and leave `desktop.lock` behind, which would hold every desktop
+    /// step until this process exits; the owner is read again immediately before the
+    /// removal instead, so a lock that has been replaced is still left to its new owner.
     ///
     /// # Errors
     /// [`LockError::Io`] when the lock file cannot be removed. It then stays taken until
@@ -102,22 +107,32 @@ impl DesktopLock {
     pub fn release(self) -> Result<(), LockError> {
         let dir = self.path.parent().unwrap_or(Path::new("."));
         let guard = dir.join(TAKEOVER_FILE);
-        // While a takeover is deciding about this file, a release must not remove it
-        // from under that decision; the takeover already has the owner's answer.
-        let Ok(_held) = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&guard)
-        else {
-            return Ok(());
-        };
+        // A takeover holds the guard for a handful of instructions, so a short wait is
+        // enough to stay out of its way without ever leaving the lock behind.
+        let mut held = None;
+        for _ in 0..50 {
+            if let Ok(file) = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&guard)
+            {
+                held = Some(file);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let guarded = held.is_some();
         let mine = read_owner(&self.path).ok().flatten() == Some(self.owner);
         let removed = if mine {
             fs::remove_file(&self.path).map_err(|source| io_error(&self.path, source))
         } else {
             Ok(())
         };
-        remove_temp(&guard);
+        drop(held);
+        // Only a guard this call took may be removed; another contender's is not ours.
+        if guarded {
+            remove_temp(&guard);
+        }
         removed
     }
 }

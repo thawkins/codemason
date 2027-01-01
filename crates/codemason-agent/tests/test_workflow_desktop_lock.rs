@@ -64,6 +64,24 @@ fn test_desktop_lock_release_after_takeover_leaves_the_new_owner() {
     assert_eq!(text, "2", "the new owner's lock is left alone");
 }
 
+/// A release while a takeover holds the guard must still remove the lock. Giving up would
+/// consume the only handle and leave `desktop.lock` behind, holding every desktop step
+/// until this process exits.
+#[test]
+fn test_desktop_lock_release_removes_the_lock_while_a_takeover_holds_the_guard() {
+    let dir = test_temp_dir().expect("temp dir");
+    let lock = acquire_with(dir.path(), 1, |_| true).expect("taken");
+    // Stand in for a takeover that is between its re-read and its link.
+    let guard = dir.path().join("desktop.lock.takeover");
+    std::fs::write(&guard, "").expect("guard");
+    lock.release().expect("released");
+    assert!(
+        !dir.path().join("desktop.lock").exists(),
+        "the lock is removed, not left behind"
+    );
+    std::fs::remove_file(&guard).expect("remove guard");
+}
+
 /// Two contenders that both read the same dead owner must not both take the lock.
 ///
 /// Removing the stale file by name let the second contender delete the lock the first
