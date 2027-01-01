@@ -28,7 +28,7 @@ use super::super::workflow_canvas::{Canvas, CanvasEvent, canvas};
 use super::super::workflow_tab::keyboard::{is_covered, is_entered, takes_keyboard};
 use super::keyboard::list_id;
 use super::scroll_box::{ScrollBox, keep_arrows, plain_keys};
-use super::settings::{COMMAND, CONTEXT, GOAL, MESSAGE, PROMPT};
+use super::settings::{COMMAND, COMPARISON, CONTEXT, GOAL, MESSAGE, PROMPT};
 use super::{
     Command, FIT, GRAPH_ASPECT, GRAPH_HEIGHT, LIST_ROWS, LIST_WIDTH, MIN_HEIGHT, SETTINGS_WIDTH,
     View, WIDE, count, icon_line, pane_button, severity_icon,
@@ -594,6 +594,7 @@ impl Pane<'_> {
             Step::Foreach { run: None, .. } => (PROMPT, false),
             Step::Team { .. } => (CONTEXT, false),
             Step::Desktop { .. } => (GOAL, false),
+            Step::Condition { .. } => (COMPARISON, false),
             Step::Check { run: None, .. } => (PROMPT, true),
             Step::Approval { .. } => (MESSAGE, false),
         };

@@ -1061,6 +1061,7 @@ impl Runner {
                         timeout_secs: *timeout_secs,
                     })
                 }
+                Step::Condition { .. } => bail!("a condition cannot run yet"),
                 Step::Approval { message } => Work::Approval {
                     message: self.progress.fill(message)?,
                 },

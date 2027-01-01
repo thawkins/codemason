@@ -17,7 +17,7 @@
 use codemason_agent::workflow::WorkflowService;
 use codemason_app_core::workflow_editor::{
     Document, Edit, Field, Input, Issue, MOST_ITEMS as ITEM_LIMIT, Named, Owner, Repeat, Role,
-    Selection, Severity, Step, Unfinished, is_valid_id,
+    Selection, Severity, Step, Unfinished, condition_words, is_valid_id,
 };
 use codemason_app_core::workflow_pane::{Exit, Link};
 use egui::{Id, Key, Response, UiBuilder};
@@ -61,6 +61,9 @@ pub const TEAM_MODEL: &str = "Model of the team";
 
 /// Label of the field with the goal of a desktop step.
 pub const GOAL: &str = "Goal to see in the window";
+
+/// What a condition compares, in words.
+pub const COMPARISON: &str = "Comparison";
 
 /// Label of the field with the window of a desktop step.
 pub const SHARED_WINDOW: &str = "Name of the shared window";
@@ -562,6 +565,15 @@ impl Settings<'_> {
                 self.long_text(ui, own, id, GOAL, goal);
                 self.timeout(ui, own, id, TIMEOUT, Some(*timeout_secs));
             }
+            Step::Condition {
+                value,
+                field,
+                compare,
+                with,
+            } => self.note(
+                ui,
+                &condition_words(value, field.as_deref(), *compare, with),
+            ),
             Step::Approval { message } => self.long_text(ui, own, id, MESSAGE, message),
         }
         self.links(ui, own, id, step);

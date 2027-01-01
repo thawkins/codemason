@@ -11,9 +11,11 @@ use std::marker::PhantomData;
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::condition::{Compare, With};
+
 /// The newest file format version. Version 2 added For each steps and
-/// `limits.cost_usd`, version 3 desktop steps.
-pub const MAX_VERSION: u32 = 3;
+/// `limits.cost_usd`, version 3 desktop steps, version 4 conditions.
+pub const MAX_VERSION: u32 = 4;
 
 /// Most agents of a Team step at once: the leader, and the teammates that a new
 /// team may have.
@@ -220,6 +222,18 @@ pub enum Step {
         /// desktop without an end.
         timeout_secs: u64,
     },
+    /// Compare a value and take the path of the answer. No model is asked.
+    Condition {
+        /// One placeholder, whose text is compared.
+        value: String,
+        /// Names separated by `.`, to compare one field of a JSON object.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        field: Option<String>,
+        /// How to compare.
+        compare: Compare,
+        /// What to compare with; no template.
+        with: With,
+    },
     /// Wait for a person to approve or reject.
     Approval {
         /// Message shown to the approver.
@@ -261,12 +275,16 @@ pub enum Exit {
     Confirmed,
     /// A check found the work wrong.
     Contradicted,
-    /// A check could not tell.
+    /// A check could not tell, or a condition could not compare.
     Uncertain,
     /// A person approved.
     Approved,
     /// A person rejected.
     Rejected,
+    /// The comparison of a condition holds.
+    Yes,
+    /// The comparison of a condition does not hold.
+    No,
 }
 
 impl Exit {
@@ -280,6 +298,8 @@ impl Exit {
             Self::Uncertain => "uncertain",
             Self::Approved => "approved",
             Self::Rejected => "rejected",
+            Self::Yes => "yes",
+            Self::No => "no",
         }
     }
 
@@ -293,6 +313,8 @@ impl Exit {
             Self::Uncertain,
             Self::Approved,
             Self::Rejected,
+            Self::Yes,
+            Self::No,
         ]
         .into_iter()
         .find(|e| e.as_str() == s)
@@ -310,6 +332,7 @@ impl Step {
             Self::Check { .. } | Self::Desktop { .. } => {
                 &[Exit::Confirmed, Exit::Contradicted, Exit::Uncertain]
             }
+            Self::Condition { .. } => &[Exit::Yes, Exit::No, Exit::Uncertain],
             Self::Approval { .. } => &[Exit::Approved, Exit::Rejected],
         }
     }
@@ -323,6 +346,7 @@ impl Step {
             Self::Foreach { .. } => "foreach",
             Self::Team { .. } => "team",
             Self::Desktop { .. } => "desktop",
+            Self::Condition { .. } => "condition",
             Self::Approval { .. } => "approval",
         }
     }
@@ -330,6 +354,10 @@ impl Step {
 
 /// The lowest `version` a file needs for what `workflow` uses.
 pub fn needed_version(workflow: &Workflow) -> u32 {
+    let has_condition = |step: &Step| matches!(step, Step::Condition { .. });
+    if workflow.steps.values().any(has_condition) {
+        return 4;
+    }
     let has_desktop = |step: &Step| matches!(step, Step::Desktop { .. });
     if workflow.steps.values().any(has_desktop) {
         return 3;

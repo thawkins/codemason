@@ -177,6 +177,7 @@ impl StepChange {
                 | Step::Foreach { .. }
                 | Step::Team { .. }
                 | Step::Desktop { .. }
+                | Step::Condition { .. }
                 | Step::Approval { .. },
             ) => {}
         }

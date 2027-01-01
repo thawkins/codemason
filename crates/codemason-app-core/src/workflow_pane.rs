@@ -253,6 +253,7 @@ impl Graph {
             | Step::Foreach { .. }
             | Step::Team { .. }
             | Step::Desktop { .. }
+            | Step::Condition { .. }
             | Step::Approval { .. } => None,
         });
         Self {

@@ -12,6 +12,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod condition;
 pub mod dry_run;
 pub mod edit;
 pub mod items;
@@ -23,6 +24,7 @@ pub mod state;
 pub mod template;
 pub mod validate;
 
+pub use condition::{Compare, With, condition_words};
 pub use dry_run::{Choice, DryEnd, DryRun, DryStep};
 pub use edit::{Edit, EditError, Edited, apply, free_id, new_text};
 pub use layout::{CARD, COLUMN, ROW, layout};

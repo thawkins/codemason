@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 
 use codemason_app_core::app::App;
 use codemason_app_core::workflow_editor::{
-    Change, Document, Effect, Input, Item, Limits, Mark, ProposalView, Repeat, Role, Step,
+    Change, Document, Effect, Input, Item, Limits, Mark, ProposalView, Repeat, Role, Step, With,
 };
 use codemason_app_core::workflow_pane::{Graph, GraphLink, Link};
 use egui::{FontId, Id, Rect, Response, Role as Kind, Sense, UiBuilder, Vec2, WidgetInfo};
@@ -303,6 +303,20 @@ fn step_facts(step: &Step) -> Vec<Fact> {
             facts.push(Fact::word("window", one_line(app)));
             facts.push(Fact::text("goal", goal));
             timeout = Some(*timeout_secs);
+        }
+        Step::Condition {
+            value,
+            field,
+            compare,
+            with,
+        } => {
+            facts.push(Fact::word("value", one_line(value)));
+            facts.extend(field.iter().map(|it| Fact::word("field", one_line(it))));
+            facts.push(Fact::word("compare", compare.words()));
+            facts.push(match with {
+                With::Number(number) => Fact::word("with the number", number.to_string()),
+                With::Text(text) => Fact::text("with the text", text),
+            });
         }
         Step::Approval { message } => facts.push(Fact::text("message", message)),
     }

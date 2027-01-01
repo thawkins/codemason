@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::condition::{With, is_rounded};
 use crate::model::{MAX_VERSION, ParseError, Step, Workflow, is_valid_id, needed_version};
 use crate::template::{Reference, TemplateError, references, scan};
 
@@ -51,10 +52,10 @@ pub fn validate(workflow: &Workflow) -> Vec<Issue> {
         let unsupported = ParseError::UnsupportedVersion(workflow.version);
         issues.push(error(None, unsupported.to_string()));
     } else if workflow.version < needed {
-        let what = if needed == 3 {
-            "a desktop step"
-        } else {
-            "a foreach step or limits.cost_usd"
+        let what = match needed {
+            4 => "a condition step",
+            3 => "a desktop step",
+            _ => "a foreach step or limits.cost_usd",
         };
         let message = format!("{what} needs a newer file format: set \"version\" to {needed}");
         issues.push(error(None, message));
@@ -132,7 +133,7 @@ fn check_limits_and_timeouts(wf: &Workflow, issues: &mut Vec<Issue>) {
             | Step::Foreach { timeout_secs, .. }
             | Step::Team { timeout_secs, .. } => *timeout_secs,
             Step::Desktop { timeout_secs, .. } => Some(*timeout_secs),
-            Step::Approval { .. } => None,
+            Step::Condition { .. } | Step::Approval { .. } => None,
         };
         if timeout == Some(0) {
             issues.push(error(Some(id), "timeout_secs must be at least 1".into()));
@@ -169,6 +170,7 @@ fn check_steps(wf: &Workflow, issues: &mut Vec<Issue>) {
                     issues.push(error(Some(id), message.into()));
                 }
             }
+            Step::Condition { .. } => check_condition(id, step, issues),
             Step::Check {
                 role,
                 prompt,
@@ -201,7 +203,7 @@ fn check_steps(wf: &Workflow, issues: &mut Vec<Issue>) {
                 run,
                 ..
             } => {
-                if items_reference(items).is_none() {
+                if one_reference(items).is_none() {
                     issues.push(error(
                         Some(id),
                         "items must be one placeholder: `{{inputs.<name>}}` or `{{steps.<id>.output}}`"
@@ -217,6 +219,48 @@ fn check_steps(wf: &Workflow, issues: &mut Vec<Issue>) {
                 check_worker(wf, id, step.kind(), [role, prompt, run], issues);
             }
         }
+    }
+}
+
+/// A condition must have something to compare, and a `with` that fits how.
+fn check_condition(id: &str, step: &Step, issues: &mut Vec<Issue>) {
+    let Step::Condition {
+        value,
+        field,
+        compare,
+        with,
+    } = step
+    else {
+        return;
+    };
+    let mut report = |message: String| issues.push(error(Some(id), message));
+    if one_reference(value).is_none() {
+        report(
+            "value must be one placeholder: `{{inputs.<name>}}` or `{{steps.<id>.output}}`".into(),
+        );
+    }
+    let has_gap = |field: &String| field.split('.').any(|name| name.trim().is_empty());
+    if field.as_ref().is_some_and(has_gap) {
+        report("field must be names separated by `.`".into());
+    }
+    let words = compare.words();
+    match with {
+        With::Text(_) if compare.needs_number() => {
+            report(format!("`{words}` needs a number in with, without quotes"));
+        }
+        With::Text(text) if text.contains("{{") => {
+            report("templates (`{{`) are not allowed in with".into());
+        }
+        With::Text(text) if compare.needs_text() && text.trim().is_empty() => {
+            report(format!("`{words}` needs a text that is not empty in with"));
+        }
+        With::Number(_) if compare.needs_text() => {
+            report(format!("`{words}` needs a text that is not empty in with"));
+        }
+        With::Number(number) if is_rounded(number) => {
+            report(format!("with {number} is too large to compare exactly"));
+        }
+        With::Text(_) | With::Number(_) => {}
     }
 }
 
@@ -251,10 +295,10 @@ fn check_worker(
     issues.push(error(Some(id), format!("{kind} {message}")));
 }
 
-/// The one placeholder that `items` consists of, or `None` for any other text.
-fn items_reference(items: &str) -> Option<Reference> {
-    let is_alone = items.starts_with("{{") && items.find("}}") == items.len().checked_sub(2);
-    let mut found = references(items).ok()?;
+/// The one placeholder that `text` consists of, or `None` for any other text.
+fn one_reference(text: &str) -> Option<Reference> {
+    let is_alone = text.starts_with("{{") && text.find("}}") == text.len().checked_sub(2);
+    let mut found = references(text).ok()?;
     match found.pop()? {
         Reference::Item => None,
         reference => is_alone.then_some(reference),
@@ -269,7 +313,7 @@ fn check_empty_text(wf: &Workflow, issues: &mut Vec<Issue>) {
             Step::Command { run, .. } => ("run", Some(run)),
             Step::Approval { message } => ("message", Some(message)),
             // An error, see `check_steps`.
-            Step::Team { .. } | Step::Desktop { .. } => continue,
+            Step::Team { .. } | Step::Desktop { .. } | Step::Condition { .. } => continue,
             Step::Check { prompt, run, .. } | Step::Foreach { prompt, run, .. } => match run {
                 Some(run) => ("run", Some(run)),
                 None => ("prompt", prompt.as_ref()),
@@ -327,20 +371,21 @@ fn check_links(wf: &Workflow, issues: &mut Vec<Issue>) {
     }
 }
 
-/// The good and bad placeholders of a step. `items` that is not one placeholder
-/// is reported by [`check_steps`] and gives none here.
+/// The good and bad placeholders of a step. `items` or `value` that is not one
+/// placeholder is reported by [`check_steps`] and gives none here.
 fn placeholders(step: &Step) -> impl Iterator<Item = Result<Reference, TemplateError>> {
-    let (text, items) = match step {
+    let (text, alone) = match step {
         Step::Agent { prompt, .. } => (Some(prompt.as_str()), None),
         Step::Command { .. } => (None, None),
         Step::Check { prompt, .. } => (prompt.as_deref(), None),
-        Step::Foreach { prompt, items, .. } => (prompt.as_deref(), items_reference(items)),
+        Step::Foreach { prompt, items, .. } => (prompt.as_deref(), one_reference(items)),
         Step::Team { context, .. } => (Some(context.as_str()), None),
         Step::Desktop { goal, .. } => (Some(goal.as_str()), None),
+        Step::Condition { value, .. } => (None, one_reference(value)),
         Step::Approval { message } => (Some(message.as_str()), None),
     };
-    let items = items.into_iter().map(Ok);
-    items.chain(text.into_iter().flat_map(scan))
+    let alone = alone.into_iter().map(Ok);
+    alone.chain(text.into_iter().flat_map(scan))
 }
 
 /// Placeholders must be known and name things that exist; `run` has none.
@@ -352,6 +397,7 @@ fn check_templates(wf: &Workflow, issues: &mut Vec<Issue>) {
             Step::Agent { .. }
             | Step::Team { .. }
             | Step::Desktop { .. }
+            | Step::Condition { .. }
             | Step::Approval { .. } => None,
         };
         if run.is_some_and(|run| run.contains("{{")) {
