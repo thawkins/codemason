@@ -90,50 +90,37 @@ impl DesktopLock {
 
     /// Release the lock, so the next desktop step can take it.
     ///
-    /// The file is removed only while it still names this owner, and preferably under the
-    /// same guard a takeover uses. A handle released after its lock was taken over would
-    /// otherwise delete the lock that replaced it, and a third process could take the name
-    /// while the new owner is still driving the desktop - the very thing the lock exists to
-    /// stop.
-    ///
-    /// The guard is waited for rather than insisted on. Giving up when it is busy would
-    /// consume this handle and leave `desktop.lock` behind, which would hold every desktop
-    /// step until this process exits; the owner is read again immediately before the
-    /// removal instead, so a lock that has been replaced is still left to its new owner.
+    /// The lock file is moved aside and then checked, rather than read and then unlinked.
+    /// A rename is atomic and takes this file out of the name, so a takeover deciding about
+    /// the name at the same moment cannot end up acting on a file this call is deleting; no
+    /// guard is needed, and a file that turns out not to be this owner's is put back instead
+    /// of being destroyed. Read-then-unlink would delete whatever had replaced this lock, and
+    /// a third process could then take the name while the new owner was still driving the
+    /// desktop.
     ///
     /// # Errors
-    /// [`LockError::Io`] when the lock file cannot be removed. It then stays taken until
-    /// its owner exits.
+    /// [`LockError::Io`] when the lock file cannot be moved or removed.
     pub fn release(self) -> Result<(), LockError> {
         let dir = self.path.parent().unwrap_or(Path::new("."));
-        let guard = dir.join(TAKEOVER_FILE);
-        // A takeover holds the guard for a handful of instructions, so a short wait is
-        // enough to stay out of its way without ever leaving the lock behind.
-        let mut held = None;
-        for _ in 0..50 {
-            if let Ok(file) = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&guard)
-            {
-                held = Some(file);
-                break;
+        let aside = dir.join(format!("{LOCK_FILE}.{}.{}.released", self.owner, stamp()));
+        match fs::rename(&self.path, &aside) {
+            Ok(()) => {
+                if names(&aside, self.owner) {
+                    remove_temp(&aside);
+                    return Ok(());
+                }
+                // A lock that is not this owner's was moved: it belongs to the process that
+                // took over, so it goes back. A name taken again in the meantime is left
+                // alone rather than overwritten, which is why this is a link and not a
+                // rename.
+                let _ = fs::hard_link(&aside, &self.path); // INTENTIONAL: the name may be taken again
+                remove_temp(&aside);
+                Ok(())
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            // Released already, or taken over: either way there is nothing here to remove.
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(io_error(&self.path, e)),
         }
-        let guarded = held.is_some();
-        let mine = names(&self.path, self.owner);
-        let removed = if mine {
-            fs::remove_file(&self.path).map_err(|source| io_error(&self.path, source))
-        } else {
-            Ok(())
-        };
-        drop(held);
-        // Only a guard this call took may be removed; another contender's is not ours.
-        if guarded {
-            remove_temp(&guard);
-        }
-        removed
     }
 }
 

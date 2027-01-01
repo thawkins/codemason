@@ -234,7 +234,12 @@ impl Desk {
                     png: STANDARD.encode(png),
                 })
             }
-            None => Ok(Reply::Empty),
+            None => {
+                // The window gave nothing this time, so the geometry of the last picture no
+                // longer describes what is there: a click must not be placed by it.
+                *captured.crop.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                Ok(Reply::Empty)
+            }
         }
     }
 
@@ -274,10 +279,6 @@ impl Desk {
     /// its window is refused instead of running in a session the person has ended.
     async fn act(&self, window: u32, action: Action) -> Result<Reply> {
         action.check().map_err(|why| anyhow!(why))?;
-        // One desktop action at a time, whichever window it is for: the pointer is the
-        // desktop's, so an action half-done while another moves the pointer clicks in the
-        // wrong place. Held until this action has been sent.
-        let _acting = self.acting.lock().await;
         let captured = self.windows().open.get(&window).cloned();
         let captured = captured.context("this window is not shared any more")?;
         if captured.closed.load(Ordering::SeqCst) {
@@ -287,13 +288,6 @@ impl Desk {
             .remote
             .clone()
             .context("this desktop does not let a program press keys or move the pointer")?;
-        // A click is given in the picture the app drew; the stream wants a point of
-        // the frame that picture was cut from.
-        let action = in_stream_space(&captured, action)?;
-        // Keyboard and wheel events name no window of their own, so the pointer is put
-        // on the shared window before they are sent: that is the only targeting the
-        // protocol offers.
-        let centre = window_centre(&captured)?;
         // Answered by the lock and released again, because opening the session below
         // waits for the person and that must not hold up a `stop`.
         let already_open = captured.input.lock().await.is_some();
@@ -313,6 +307,18 @@ impl Desk {
                 *input = Some(opened);
             }
         }
+        // One desktop action at a time from here to the send: the pointer and the keyboard
+        // belong to the desktop, so two windows must not interleave a move and a click.
+        // Taken only now, because asking the person to choose a window above waits for their
+        // answer and must not block actions on every other window.
+        let _acting = self.acting.lock().await;
+        // A click is given in the picture the app drew; the stream wants a point of the
+        // frame that picture was cut from.
+        let action = in_stream_space(&captured, action)?;
+        // Keyboard and wheel events name no window of their own, so the pointer is put on
+        // the shared window before they are sent: that is the only targeting the protocol
+        // offers.
+        let centre = window_centre(&captured)?;
         let input = captured.input.lock().await;
         // Checked again here, under the lock: an action that was already past the check at
         // the top would otherwise send through a session that `stop`, or the desktop
