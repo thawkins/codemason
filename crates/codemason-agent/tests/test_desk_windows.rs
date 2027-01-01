@@ -200,6 +200,9 @@ async fn the_helper_is_asked_and_its_answers_are_understood() {
             Request::Look { .. } => Reply::Picture { png: "AQI=".into() },
             // It says by itself that the window is gone.
             Request::Stop { window } => Reply::Closed { window },
+            // The app does not act yet, so this helper is never asked; the arm
+            // is here because the request exists and the match is exhaustive.
+            Request::Act { .. } => Reply::Acted,
         })
     });
     let window = helper.add().await.unwrap().unwrap();
