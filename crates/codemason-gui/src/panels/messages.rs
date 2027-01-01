@@ -179,6 +179,9 @@ const CARET_WIDTH: f32 = 7.0;
 /// The kicker over a permission card, naming what it is.
 const PERMISSION_KICKER: &str = "Permission required";
 
+/// What a permission card says when the window's dialog carries its answers.
+const PERMISSION_IN_DIALOG: &str = "Answer it in the permission dialog";
+
 /// What a block asked the caller to do this frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum BlockAction {
@@ -844,6 +847,8 @@ fn permission_anchor(request: &codemason_agent::permission::PermissionRequest) -
 /// * `permission` - the permission the request is for.
 /// * `detail` - the first pattern of the request: what the call will do.
 /// * `answerable` - whether the request may be answered now.
+/// * `buttons` - whether to draw the three answers; `false` where the permission
+///   dialog in this window draws them, and the card only says what is asked.
 ///
 /// # Returns
 ///
@@ -854,6 +859,7 @@ fn permission_card_ui(
     permission: &str,
     detail: &str,
     answerable: bool,
+    buttons: bool,
 ) -> Option<codemason_agent::permission::PermissionDecision> {
     use codemason_agent::permission::PermissionDecision;
 
@@ -872,43 +878,53 @@ fn permission_card_ui(
         if !detail.is_empty() {
             ui.add(egui::Label::new(egui::RichText::new(detail).color(palette.text)).wrap());
         }
-        crate::material::dialog::dialog_actions(ui, |ui| {
-            ui.add_enabled_ui(answerable, |ui| {
-                if button(
-                    ui,
-                    palette,
-                    ButtonKind::Filled,
-                    None,
-                    crate::dialogs::permission::ALLOW,
-                )
-                .clicked()
-                {
-                    chosen = Some(PermissionDecision::Once);
-                }
-                if button(
-                    ui,
-                    palette,
-                    ButtonKind::Tonal,
-                    None,
-                    crate::dialogs::permission::ALLOW_ALWAYS,
-                )
-                .clicked()
-                {
-                    chosen = Some(PermissionDecision::Always);
-                }
-                if button(
-                    ui,
-                    palette,
-                    ButtonKind::Text,
-                    None,
-                    crate::dialogs::permission::DENY,
-                )
-                .clicked()
-                {
-                    chosen = Some(PermissionDecision::Deny);
-                }
+        if buttons {
+            crate::material::dialog::dialog_actions(ui, |ui| {
+                ui.add_enabled_ui(answerable, |ui| {
+                    if button(
+                        ui,
+                        palette,
+                        ButtonKind::Filled,
+                        None,
+                        crate::dialogs::permission::ALLOW,
+                    )
+                    .clicked()
+                    {
+                        chosen = Some(PermissionDecision::Once);
+                    }
+                    if button(
+                        ui,
+                        palette,
+                        ButtonKind::Tonal,
+                        None,
+                        crate::dialogs::permission::ALLOW_ALWAYS,
+                    )
+                    .clicked()
+                    {
+                        chosen = Some(PermissionDecision::Always);
+                    }
+                    if button(
+                        ui,
+                        palette,
+                        ButtonKind::Text,
+                        None,
+                        crate::dialogs::permission::DENY,
+                    )
+                    .clicked()
+                    {
+                        chosen = Some(PermissionDecision::Deny);
+                    }
+                });
             });
-        });
+        } else {
+            // The dialog in this window offers the three answers, so the card
+            // says only what is being asked and where it is answered.
+            ui.label(
+                egui::RichText::new(PERMISSION_IN_DIALOG)
+                    .color(palette.text)
+                    .small(),
+            );
+        }
     });
     chosen
 }
@@ -1063,6 +1079,10 @@ pub struct MessagesView {
     /// The verbosity the entries' blocks were grouped for; a change
     /// regroups every message.
     verbosity: Option<Verbosity>,
+    /// Whether a permission card draws the three answers. It does not where the
+    /// permission dialog is drawn for the same request in the same window, so
+    /// one request never offers two sets of buttons.
+    permission_buttons: bool,
     /// The diffs an Open diff button asked the Diff pane to show.
     pending_diff: Option<(Vec<codemason_app_core::diff_view::FileDiff>, usize)>,
     /// A pending question the reader answered or dismissed this frame, for
@@ -1233,6 +1253,7 @@ impl Default for MessagesView {
             under_pointer: None,
             pending_enlarge: None,
             verbosity: None,
+            permission_buttons: false,
             pending_diff: None,
             pending_question: None,
             pending_permission: None,
@@ -1278,7 +1299,10 @@ impl MessagesView {
         // off-screen leaves no draft behind (audit GU-02).
         let session = app.session.session_id.as_deref().unwrap_or_default();
         question_widget::reconcile(ui.ctx(), session, &app.session.questions);
-        self.show_with_questions(ui, app, palette, &app.session.questions, &answerable)
+        // A torn-off session window raises no permission dialog, so its
+        // transcript card is the only place the request can be answered: it
+        // keeps its buttons.
+        self.show_with_options(ui, app, palette, &app.session.questions, &answerable, true)
     }
 
     /// Draw the transcript of `app` into `ui` with `questions` as the pending
@@ -1309,6 +1333,29 @@ impl MessagesView {
         questions: &[PendingQuestion],
         answerable: &[bool],
     ) -> egui::Response {
+        // The permission dialog is drawn for this session in the same window, so
+        // the card says what is asked without repeating its three answers: two
+        // "Allow" buttons for one request are two surfaces for one decision.
+        self.show_with_options(ui, app, palette, questions, answerable, false)
+    }
+
+    /// Draw the transcript with or without a permission card's answers, which is
+    /// what [`Self::show_with_questions`] and [`Self::show`] differ on.
+    ///
+    /// # Arguments
+    ///
+    /// * `permission_buttons` - whether a permission card draws Allow, Deny and
+    ///   Allow always, or only what is asked because the dialog offers them.
+    fn show_with_options(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &App,
+        palette: &Palette,
+        questions: &[PendingQuestion],
+        answerable: &[bool],
+        permission_buttons: bool,
+    ) -> egui::Response {
+        self.permission_buttons = permission_buttons;
         let source = MessageSource {
             messages: &app.session.messages,
             processing: app.session.is_processing,
@@ -2451,6 +2498,7 @@ impl MessagesView {
                 root,
                 research,
                 reviews,
+                permission_buttons: self.permission_buttons,
             };
             draw_message(&mut child, entry, style, &mut self.markdown, &mut actions);
             for action in actions {
@@ -2531,6 +2579,9 @@ struct BlockStyle<'a> {
     research: &'a [ResearchProgress],
     /// The lists that wait to be checked, which the cards of their runs offer.
     reviews: &'a [PendingReview],
+    /// Whether a permission card draws its three answers; see
+    /// [`MessagesView::show_with_questions`].
+    permission_buttons: bool,
 }
 
 /// Draw one message: its frame for the role, then its blocks. A pending
@@ -2621,6 +2672,7 @@ fn draw_blocks(
         root,
         research,
         reviews,
+        permission_buttons,
     } = style;
     ui.spacing_mut().item_spacing.y = space::XS;
     let mut drawn = 0;
@@ -2718,9 +2770,14 @@ fn draw_blocks(
                 permission,
                 detail,
             } => {
-                if let Some(decision) =
-                    permission_card_ui(ui, palette, permission, detail, entry.answerable)
-                {
+                if let Some(decision) = permission_card_ui(
+                    ui,
+                    palette,
+                    permission,
+                    detail,
+                    entry.answerable,
+                    permission_buttons,
+                ) {
                     actions.push(BlockAction::Permission {
                         request_id: request_id.clone(),
                         decision,
