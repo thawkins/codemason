@@ -17,11 +17,19 @@ this page**, because work went on after it was written (see "Check the state fir
   word. The owner's trial in the app is not reported yet. After it: Team and For each steps (4b).
   Rulings are in the ledger `.superpowers/sdd/2026-12-30-desk-tool/progress.md` of the worktree.
 
+- **State on 2027-01-02:** phases 1 to 5 are merged; the desktop step came last (pull request 440,
+  `cf7321cb`) and has not been tried on a real desktop. Phase 6 has begun with its first item, the
+  Condition step, on branch `claude/condition-step`. Its design,
+  [2027-01-02-condition-step-design.md](../superpowers/specs/2027-01-02-condition-step-design.md), waits for
+  the owner's approval. Then: build plan, build, pull request on the owner's word.
+
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **2027-01-02** The owner chose one comparison for each Condition step, with the exits yes, no and
+  uncertain. Pull request 440 was merged by auto-merge at the owner's word.
 - **03:31 on 2026-12-31** The pull request of the `DESK` tool is open: thawkins/codemason#426.
 - **00:13 on 2026-12-31** The `DESK` tool passed all checks: 23,496 tests, doc tests, clippy,
   dead-code lint, rustdoc, guards, `cargo audit`, `cargo deny`. The final review found no way for a

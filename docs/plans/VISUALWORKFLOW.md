@@ -12,8 +12,9 @@ is still to be done. Phase 4a (triggers) was merged on 2026-12-30 and is documen
 sections 16A and 19F.7. Phase 4b is merged: the For each step (pull request 429) and the Team
 step (pull request 430), documented in SPEC.md sections 19H.9 and 19H.10. Phase 4c (save a swarm as a
 workflow, pull request 433) is merged and documented in SPEC.md section 19H.11. Phase 5 has its images in tool results (pull request 423) and `DESK` and `desk_look`
-(pull request 426) merged; the DeskDive desktop step is not started. The rest is planned in
-section 6.
+(pull request 426) merged, and so was the desktop step on 2027-01-02 (pull request 440), documented in
+SPEC.md section 19H.12. It is CodeMason's own code, not DeskDive's, by the owner's decision, and has not been
+tried on a real desktop yet. Phase 6 is being designed. The rest is planned in section 6.
 Reviewed: [DeskDive](https://github.com/lymvista/DeskDive) v0.4.1 on 2026-12-21
 (README, architecture and CLI docs, `SKILL.md`, and parts of `src/control`,
 `src/daemon`, `src/models` and `src/mcp.rs`). It was read, not installed or run.
@@ -275,8 +276,8 @@ and treat its published performance figures as unverified.
 | 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Built and merged 2026-12-23; look in a real window still to be done |
 | 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Merged: editor, dry run, and drafting by an agent (2026-12-29) |
 | 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Triggers (4a) merged 2026-12-30; For each (pull request 429) and Team (pull request 430) merged; 4c merged (pull request 433) |
-| 5. Desktop | Images in tool results, a tool to look at windows with the `DESK` switch, DeskDive step | A workflow checks a real application window and stops cleanly | Images in tool results merged (pull request 423); `DESK` and `desk_look` merged (pull request 426); the DeskDive desktop step not started |
-| 6. Richer steps | The major functions of Copilot Studio flows that CodeMason lacks (6.7) | Each function is usable in the editor, in a run and in a job, by mouse and by keyboard | Not started |
+| 5. Desktop | Images in tool results, a tool to look at windows with the `DESK` switch, DeskDive step | A workflow checks a real application window and stops cleanly | Images in tool results merged (pull request 423); `DESK` and `desk_look` merged (pull request 426); the desktop step merged 2027-01-02 (pull request 440), as our own code without DeskDive; trial on a real desktop still to be done |
+| 6. Richer steps | The major functions of Copilot Studio flows that CodeMason lacks (6.7) | Each function is usable in the editor, in a run and in a job, by mouse and by keyboard | Item 1 (Condition step): design written 2027-01-02, waiting for approval |
 
 Phase 1 comes before the canvas because the canvas is only as useful as what it
 can run. Phase 2 comes before editing because it tests the drawing approach
