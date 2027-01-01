@@ -5,6 +5,16 @@ CodeMason itself, not reached through DeskDive's MCP server. Items 1 (images in 
 the `DESK` switch, `desk_look`) are built; their design is `2026-12-30-desk-tool-design.md` and
 `2026-12-30-tool-images-design.md`.
 
+**Built so far:** item 2 (this design), and items 4 and 5 — the observe/act loop
+(`codemason_agent::workflow::desktop_step`) and the one-at-a-time lock
+(`codemason_agent::workflow::desktop_lock`), both tested against fakes.
+**Not built:** items 6 and 7 — the workflow format's `desktop` step
+(`codemason_workflow::Step` has no `Desktop` variant and `MAX_VERSION` is still 2), its
+validation, the runner branch that takes the lock and calls `run_goal`, and the actor that
+sends `Request::Act` through `desk::Helper`. Until those land, both modules are
+`#[doc(hidden)]` and no workflow can ask for a desktop step: a file that says
+`type: desktop` is refused as an unknown step.
+
 ## Intent
 
 A workflow can act on a real application window: look at it, operate it towards one goal, and

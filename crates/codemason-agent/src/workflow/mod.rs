@@ -10,7 +10,13 @@
 //! (folders), `codemason-storage` (run records).
 
 pub mod desk;
+// The desktop step's loop and its lock (phase 5, items 4 and 5) are the building
+// blocks of a workflow step that does not exist yet: `codemason_workflow::Step`
+// has no `Desktop` variant and no path of the runner calls `run_goal`, so nothing
+// can reach them. Hidden until the builder integration lands, as `steps` is.
+#[doc(hidden)]
 pub mod desktop_lock;
+#[doc(hidden)]
 pub mod desktop_step;
 pub mod discovery;
 pub mod files;

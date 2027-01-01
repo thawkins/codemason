@@ -7,6 +7,13 @@
 //! [`DesktopActor`] for actions. A desktop step that runs in a trigger never reaches
 //! this loop: the caller refuses it first, because nobody is there to confirm.
 //!
+//! **Not reachable yet.** No workflow can ask for a desktop step: the format has no
+//! `Desktop` variant of `codemason_workflow::Step`, so a file that says
+//! `type: desktop` is refused as an unknown step, and no path of the runner calls
+//! [`run_goal`]. This is the loop of phase 5, item 4, built and tested against fakes
+//! so that the builder integration (items 6 and 7) can call it; the module stays
+//! `#[doc(hidden)]` until then.
+//!
 //! Exits: [`Verdict::Confirmed`], [`Verdict::Contradicted`] and [`Verdict::Uncertain`].
 //! An action was done but the result could not be checked (an error, or the time limit)
 //! is `Uncertain`. Nothing here repeats a run.

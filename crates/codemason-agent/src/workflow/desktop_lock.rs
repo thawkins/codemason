@@ -1,7 +1,15 @@
 //! The one-at-a-time lock of desktop steps (phase 5, item 5).
 //!
-//! Only one desktop step may drive the desktop at a time, across every workflow and
-//! every CodeMason process. The lock is a file in a folder the caller chooses. It holds
+//! **Not reachable yet.** Nothing in production acquires it: the desktop step it
+//! guards has no workflow integration
+//! ([`crate::workflow::desktop_step`](crate::workflow::desktop_step)), so no step
+//! runs, and none can therefore run concurrently. It is built and tested now so
+//! that the integration takes it before a window is opened and releases it on every
+//! exit.
+//!
+//! Once wired, only one desktop step drives the desktop at a time, across every
+//! workflow and every CodeMason process. The lock is a file in a folder the caller
+//! chooses. It holds
 //! the process id of its owner and is created by hard-linking a fully written temp
 //! file, so a reader never sees it half written. A lock whose owner process is gone is
 //! taken over, so a crash does not block desktop steps for good.
