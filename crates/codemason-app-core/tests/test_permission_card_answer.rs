@@ -87,5 +87,8 @@ async fn test_permission_card_before_the_answer_delay_does_nothing() {
     app.note_permission_front();
 
     assert!(!app.answer_permission_request("card-early", PermissionDecision::Always));
-    assert!(replies(&mut bus).is_empty());
+    assert!(
+        replies(&mut bus).is_empty(),
+        "an answer before the delay has run sends nothing"
+    );
 }
