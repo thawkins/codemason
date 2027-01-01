@@ -99,9 +99,10 @@ enum TreeBusy {
         /// reason.
         run: Option<(String, codemason_agent::task::TaskStatus)>,
     },
-    /// A view of the session is flagged as working with nothing behind the
-    /// flag that this code can name.
-    Unnamed,
+    /// A view of the session has a turn that was dispatched and has not started
+    /// yet (`cancel_flag` is set, `is_processing` has not moved), so there is no
+    /// other work to name.
+    Dispatching,
 }
 
 impl TreeBusy {
@@ -126,7 +127,7 @@ impl TreeBusy {
                 }
                 (None, None) => crate::status_text::SESSION_AGENT_BUSY.to_string(),
             },
-            Self::Unnamed => crate::status_text::OTHER_SESSION_BUSY.to_string(),
+            Self::Dispatching => crate::status_text::DELETE_DISPATCHING.to_string(),
         }
     }
 
@@ -155,9 +156,7 @@ impl TreeBusy {
                 run: None,
                 session: None,
             } => crate::status_text::DELETE_CHILD_BUSY_HELP.to_string(),
-            Self::Unnamed => "Open the session and press Esc, then wait until its row in the \
-                              Sessions list stops showing it as working, and delete it again."
-                .to_string(),
+            Self::Dispatching => crate::status_text::DELETE_TURN_BUSY_HELP.to_string(),
         }
     }
 
@@ -167,9 +166,11 @@ impl TreeBusy {
     fn generic(self) -> String {
         match self {
             Self::Child { .. } => crate::status_text::SESSION_AGENT_BUSY.to_string(),
-            Self::Turn | Self::Compacting | Self::SendQueued | Self::Run { .. } | Self::Unnamed => {
-                crate::status_text::OTHER_SESSION_BUSY.to_string()
-            }
+            Self::Turn
+            | Self::Dispatching
+            | Self::Compacting
+            | Self::SendQueued
+            | Self::Run { .. } => crate::status_text::OTHER_SESSION_BUSY.to_string(),
         }
     }
 }
@@ -2863,9 +2864,10 @@ impl App {
         if own_view_turn || views().any(|v| v.is_processing) {
             return TreeBusy::Turn;
         }
-        // A view of the session is flagged as working with nothing behind the
-        // flag this code can name: say only that it works.
-        TreeBusy::Unnamed
+        // A turn was dispatched and has not started yet: `cancel_flag` is set
+        // before `is_processing` moves on `MessageStart`. That is work with a
+        // name of its own, and a session in this window looks idle.
+        TreeBusy::Dispatching
     }
 
     /// Refuses a delete for `reason`: on the status line and in the notice

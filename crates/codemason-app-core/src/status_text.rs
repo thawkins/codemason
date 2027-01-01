@@ -1141,6 +1141,16 @@ pub const DELETE_REFUSED_TITLE: &str = " Cannot delete session ";
 pub const DELETE_TURN_BUSY: &str =
     "this session is still answering a turn; press Esc to stop it, then delete it";
 
+/// A turn of the session was just sent and has not started yet, so the delete
+/// is refused.
+///
+/// `cancel_flag` is set the moment a turn is dispatched, and `is_processing`
+/// only moves when `MessageStart` arrives. A session in that window is working
+/// even though nothing looks like it is, and the turn will write to the
+/// transcript the delete would remove.
+pub const DELETE_DISPATCHING: &str = "this session has a turn that was just sent and has not \
+                                     started yet; press Esc to stop it, then delete it";
+
 /// The session is compacting its history, so the delete is refused.
 pub const DELETE_COMPACTING: &str =
     "this session is still compacting its history; wait for it to finish, then delete it";
