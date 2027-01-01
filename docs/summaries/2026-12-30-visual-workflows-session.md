@@ -20,8 +20,10 @@ this page**, because work went on after it was written (see "Check the state fir
 - **State on 2027-01-02:** phases 1 to 5 are merged; the desktop step came last (pull request 440,
   `cf7321cb`) and has not been tried on a real desktop. Phase 6 has begun with its first item, the
   Condition step, on branch `claude/condition-step`. Its design,
-  [2027-01-02-condition-step-design.md](../superpowers/specs/2027-01-02-condition-step-design.md), waits for
-  the owner's approval. Then: build plan, build, pull request on the owner's word.
+  [2027-01-02-condition-step-design.md](../superpowers/specs/2027-01-02-condition-step-design.md), is
+  approved, with changes to four existing tests. Its build plan,
+  [2027-01-02-condition-step.md](../superpowers/plans/2027-01-02-condition-step.md), waits for the owner's
+  approval. Then: build, pull request on the owner's word.
 
 ## Log, newest first
 

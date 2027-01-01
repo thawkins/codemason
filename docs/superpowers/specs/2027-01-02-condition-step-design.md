@@ -1,6 +1,6 @@
 # Condition step (visual workflows, phase 6, item 1)
 
-Status: waiting for the owner's approval. The owner chose way A below on 2027-01-02, with the
+Status: approved by the owner on 2027-01-02, who chose way A below, with the
 rules in "Comparing". Scope from item 1 in section 6.7 of
 [VISUALWORKFLOW.md](../../plans/VISUALWORKFLOW.md).
 
@@ -157,7 +157,7 @@ warning they have today.
 - File: versions 1 to 4, each new error, and the warning with and without a condition.
 - App: add, change, undo and save a condition by mouse and by keyboard; dry run; live view.
 - Each new test is seen failing first. No existing assertion changes without the owner's word.
-- **Needs the owner's word:** four existing tests use version 4 as the example of a version that is not
+- **Allowed by the owner on 2027-01-02:** four existing tests use version 4 as the example of a version that is not
   known, or state that 3 is the newest. They would use 5 and 4 instead and check the same as now:
   `test_validate.rs`, `test_foreach_format.rs`, `test_model.rs` and `test_desktop_format.rs` in
   `crates/codemason-workflow/tests`.

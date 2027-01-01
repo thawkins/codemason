@@ -277,7 +277,7 @@ and treat its published performance figures as unverified.
 | 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Merged: editor, dry run, and drafting by an agent (2026-12-29) |
 | 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Triggers (4a) merged 2026-12-30; For each (pull request 429) and Team (pull request 430) merged; 4c merged (pull request 433) |
 | 5. Desktop | Images in tool results, a tool to look at windows with the `DESK` switch, DeskDive step | A workflow checks a real application window and stops cleanly | Images in tool results merged (pull request 423); `DESK` and `desk_look` merged (pull request 426); the desktop step merged 2027-01-02 (pull request 440), as our own code without DeskDive; trial on a real desktop still to be done |
-| 6. Richer steps | The major functions of Copilot Studio flows that CodeMason lacks (6.7) | Each function is usable in the editor, in a run and in a job, by mouse and by keyboard | Item 1 (Condition step): design written 2027-01-02, waiting for approval |
+| 6. Richer steps | The major functions of Copilot Studio flows that CodeMason lacks (6.7) | Each function is usable in the editor, in a run and in a job, by mouse and by keyboard | Item 1 (Condition step): design approved 2027-01-02, build plan written |
 
 Phase 1 comes before the canvas because the canvas is only as useful as what it
 can run. Phase 2 comes before editing because it tests the drawing approach
