@@ -11,6 +11,7 @@
 
 pub mod desk;
 pub mod desktop_lock;
+pub mod desktop_step;
 pub mod discovery;
 pub mod files;
 mod items;
