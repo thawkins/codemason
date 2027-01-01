@@ -1182,7 +1182,18 @@ pub const DELETE_RUN_BUSY_HELP: &str = "End the run first: run `/cancel <task>` 
      suspended, not finished, so it keeps the session until it is ended; the run's row leaves \
      the list once it has stopped, and the delete then goes through.";
 
-/// How to get past [`SESSION_AGENT_BUSY`] when a delete is refused.
+/// How to get past a refused delete when a sub-session's own turn blocks it and
+/// no run of the tree is known.
+///
+/// A turn belongs to that sub-session's view, so it is stopped where the
+/// sub-session is: `/cancel` ends a task and the run's row ends a run, and
+/// neither is what is holding this delete.
+pub const DELETE_CHILD_TURN_HELP: &str = "Open that sub-session from its row in the Sessions \
+     list and press Esc to stop its turn, then delete this session. `/cancel` ends a task, not a \
+     turn, so it does not stop this one.";
+
+/// How to get past [`SESSION_AGENT_BUSY`] when a delete is refused and the run
+/// behind it cannot be named.
 pub const DELETE_CHILD_BUSY_HELP: &str = "End the sub-agent or teammate first: run `/cancel \
      <task>` with its id, or use the trash control on its row in the Sessions list. Then delete \
      the session.";
