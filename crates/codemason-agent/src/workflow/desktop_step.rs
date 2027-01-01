@@ -201,11 +201,25 @@ pub struct Confirmations {
     inner: std::sync::Mutex<ConfirmState>,
 }
 
+/// The person's answer to a card: Allow, Deny, or Allow always.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// Do this action.
+    Allow,
+    /// Do not do this action.
+    Deny,
+    /// Do this action, and later actions of the same session in the same window, until
+    /// the window is stopped or the session ends.
+    AllowAlways,
+}
+
 /// The state behind [`Confirmations`].
 #[derive(Default)]
 struct ConfirmState {
     next: u64,
     waiting: Vec<(PendingAction, tokio::sync::oneshot::Sender<bool>)>,
+    /// The session and window pairs the person allowed always.
+    grants: Vec<(String, u32)>,
 }
 
 impl Confirmations {
@@ -224,12 +238,12 @@ impl Confirmations {
             .collect()
     }
 
-    /// Answer the action `id` of `session`: `true` when the person confirms it.
+    /// Answer the action `id` of `session` with `choice`.
     ///
     /// # Returns
     /// `false` when `session` has no action of that number waiting, so a card is never
     /// answered from another session's transcript.
-    pub fn answer(&self, session: &str, id: u64, confirmed: bool) -> bool {
+    pub fn answer(&self, session: &str, id: u64, choice: Choice) -> bool {
         let mut state = self
             .inner
             .lock()
@@ -241,18 +255,35 @@ impl Confirmations {
         else {
             return false;
         };
-        let (_, reply) = state.waiting.remove(at);
+        let (card, reply) = state.waiting.remove(at);
+        if choice == Choice::AllowAlways {
+            state.grants.push((card.session.clone(), card.window));
+        }
         // The loop may have ended meanwhile; then nobody waits for the answer.
-        let _ = reply.send(confirmed); // INTENTIONAL: a step that ended needs no answer
+        let _ = reply.send(choice != Choice::Deny); // INTENTIONAL: a step that ended needs no answer
         true
     }
 
-    /// Refuse every waiting action of `session`, as when its run is stopped.
+    /// End the allow-always grant of `session` for `window`, as when the window is
+    /// stopped. The next action in that window asks again.
+    pub fn forget_window(&self, session: &str, window: u32) {
+        let mut state = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state
+            .grants
+            .retain(|(granted, granted_window)| !(granted == session && *granted_window == window));
+    }
+
+    /// Refuse every waiting action of `session`, as when its run is stopped. Its grants
+    /// end with it.
     pub fn refuse_session(&self, session: &str) {
         let mut state = self
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.grants.retain(|(granted, _)| granted != session);
         let mut kept = Vec::new();
         for (action, reply) in state.waiting.drain(..) {
             if action.session == session {
@@ -290,6 +321,13 @@ impl DesktopConfirm for Asker<'_> {
                 .inner
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Allowed always for this window: no card is raised.
+            let granted = state.grants.iter().any(|(granted, granted_window)| {
+                *granted == self.session && *granted_window == window
+            });
+            if granted {
+                return Ok(true);
+            }
             state.next += 1;
             let pending = PendingAction {
                 id: state.next,
