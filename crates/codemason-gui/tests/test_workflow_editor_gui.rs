@@ -25,11 +25,12 @@ use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::workflow_editor::settings::{
-    ADD_LINK, BLUEPRINT, COMMAND, CONTEXT, TEAM_MODEL, TIMEOUT,
+    ADD_LINK, BLUEPRINT, COMMAND, CONTEXT, GOAL, SHARED_WINDOW, TEAM_MODEL, TIMEOUT,
 };
 use codemason_gui::panels::workflow_editor::{
-    ADD_AGENT, ADD_APPROVAL, ADD_CHECK, ADD_COMMAND, ADD_TEAM, ARRANGE, CREATE, FIT, NAME_LABEL,
-    NO_PROBLEMS, REDO, RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL, UNDO, UNSAVED, workflow_editor_ui,
+    ADD_AGENT, ADD_APPROVAL, ADD_BOX, ADD_CHECK, ADD_COMMAND, ADD_DESKTOP, ADD_TEAM, ARRANGE,
+    CREATE, FIT, NAME_LABEL, NO_PROBLEMS, REDO, RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL, UNDO,
+    UNSAVED, workflow_editor_ui,
 };
 use craft_keymap::Platform;
 use craft_ui::docking::{Action, Layout, PanelState, Placement, Zone};
@@ -2180,6 +2181,57 @@ fn the_team_settings_edit_blueprint_context_and_time_limit() {
     assert_eq!(team["timeout_secs"], 120);
 }
 
+/// The box says "Add", so its buttons do not; a screen reader still hears it.
+#[test]
+fn the_buttons_that_add_a_step_stand_in_a_box_that_says_add() {
+    let rig = open();
+    let shapes = &rig.harness.output().shapes;
+    let is_drawn = |wanted: &str| {
+        shapes.iter().any(|it| match &it.shape {
+            egui::Shape::Text(text) => text.galley.text() == wanted,
+            _ => false,
+        })
+    };
+    assert!(is_drawn(ADD_BOX));
+    for (text, name) in [("Agent", ADD_AGENT), ("Desktop", ADD_DESKTOP)] {
+        assert!(is_drawn(text), "{text}");
+        assert!(!is_drawn(name), "{name}");
+        rig.node_rect(Role::Button, name);
+    }
+}
+
+/// A desktop step is added by keyboard, its fields are saved in the file, which becomes
+/// version 3, and its time limit cannot be left out.
+#[test]
+fn a_desktop_step_is_added_and_edited_by_keyboard() {
+    let mut rig = open();
+    rig.tab_to(Role::Button, ADD_DESKTOP);
+    rig.press(Key::Enter);
+    rig.tab_to(Role::TextInput, SHARED_WINDOW);
+    rig.type_text("Editor");
+    rig.tab_to(Role::MultilineTextInput, GOAL);
+    rig.type_text("The file is saved.");
+    let desktop = |rig: &Rig| {
+        let file: Value = serde_json::from_str(rig.document().text()).expect("json");
+        assert_eq!(file["version"], 3);
+        let steps = file["steps"].as_object().expect("steps").clone();
+        let mut steps = steps.into_iter().map(|(_, step)| step);
+        steps.find(|step| step["type"] == "desktop").expect("it")
+    };
+    let step = desktop(&rig);
+    assert_eq!(step["app"], "Editor");
+    assert_eq!(step["goal"], "The file is saved.");
+    assert_eq!(step["timeout_secs"], 300);
+
+    rig.tab_to(Role::TextInput, TIMEOUT);
+    rig.harness
+        .key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
+    rig.press(Key::Backspace);
+    assert_eq!(desktop(&rig)["timeout_secs"], 300, "not taken out");
+    rig.type_text("90");
+    assert_eq!(desktop(&rig)["timeout_secs"], 90);
+}
+
 /// The picture of a Team step in the editor, for the manual. Made with the
 /// `screenshots` feature; see `screenshots.rs`.
 #[cfg(feature = "screenshots")]
@@ -2198,5 +2250,31 @@ fn test_picture_team_step() {
     std::fs::create_dir_all(&folder).expect("folder");
     image
         .save(folder.join("team-step.png"))
+        .expect("the picture is written");
+}
+
+/// The picture of a desktop step in the editor, for the manual, as
+/// [`test_picture_team_step`].
+#[cfg(feature = "screenshots")]
+#[test]
+fn test_picture_desktop_step() {
+    let desk = codemason_config::desk::DeskConfig {
+        on: true,
+        proof: "proof".into(),
+    };
+    codemason_config::desk::start(&desk, true);
+    let mut rig = open();
+    rig.click(ADD_DESKTOP);
+    rig.tab_to(Role::TextInput, SHARED_WINDOW);
+    rig.type_text("Editor");
+    rig.tab_to(Role::MultilineTextInput, GOAL);
+    rig.type_text("The file is saved.");
+    rig.harness.event(Event::PointerGone);
+    rig.harness.run_steps(20);
+    let image = rig.harness.render().expect("the window is rendered");
+    let folder = crate::test_temp_root().join("screenshots/workflows");
+    std::fs::create_dir_all(&folder).expect("folder");
+    image
+        .save(folder.join("desktop-step.png"))
         .expect("the picture is written");
 }

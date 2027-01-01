@@ -12,8 +12,8 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// The newest file format version. Version 2 added For each steps and
-/// `limits.cost_usd`.
-pub const MAX_VERSION: u32 = 2;
+/// `limits.cost_usd`, version 3 desktop steps.
+pub const MAX_VERSION: u32 = 3;
 
 /// Most agents of a Team step at once: the leader, and the teammates that a new
 /// team may have.
@@ -26,7 +26,7 @@ pub enum ParseError {
     #[error("invalid workflow file: {0}")]
     Json(#[from] serde_json::Error),
     /// The file declares a `version` this build does not understand.
-    #[error("unsupported workflow version {0} (expected 1 or 2)")]
+    #[error("unsupported workflow version {0} (expected 1 to {max})", max = MAX_VERSION)]
     UnsupportedVersion(u32),
 }
 
@@ -208,6 +208,18 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout_secs: Option<u64>,
     },
+    /// Look at and act in a window that the person shares, until a goal is seen. The
+    /// person confirms the actions.
+    Desktop {
+        /// Template of what must be seen in the window.
+        goal: String,
+        /// Name of the shared window. No template: the output of a step must not
+        /// choose the window.
+        app: String,
+        /// Time limit of the whole step in seconds. Not optional: nothing may act on a
+        /// desktop without an end.
+        timeout_secs: u64,
+    },
     /// Wait for a person to approve or reject.
     Approval {
         /// Message shown to the approver.
@@ -295,7 +307,9 @@ impl Step {
             | Self::Command { .. }
             | Self::Foreach { .. }
             | Self::Team { .. } => &[Exit::Done, Exit::Failed],
-            Self::Check { .. } => &[Exit::Confirmed, Exit::Contradicted, Exit::Uncertain],
+            Self::Check { .. } | Self::Desktop { .. } => {
+                &[Exit::Confirmed, Exit::Contradicted, Exit::Uncertain]
+            }
             Self::Approval { .. } => &[Exit::Approved, Exit::Rejected],
         }
     }
@@ -308,6 +322,7 @@ impl Step {
             Self::Check { .. } => "check",
             Self::Foreach { .. } => "foreach",
             Self::Team { .. } => "team",
+            Self::Desktop { .. } => "desktop",
             Self::Approval { .. } => "approval",
         }
     }
@@ -315,6 +330,10 @@ impl Step {
 
 /// The lowest `version` a file needs for what `workflow` uses.
 pub fn needed_version(workflow: &Workflow) -> u32 {
+    let has_desktop = |step: &Step| matches!(step, Step::Desktop { .. });
+    if workflow.steps.values().any(has_desktop) {
+        return 3;
+    }
     let has_new_step = workflow
         .steps
         .values()

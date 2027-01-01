@@ -45,6 +45,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore, onesh
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::MissedTickBehavior;
 
+use super::desktop_run::{self, DesktopWork};
 use super::items::{self, ItemStep};
 use super::live::LiveRun;
 use super::progress::Progress;
@@ -388,6 +389,7 @@ enum Work {
         is_check: bool,
     },
     Team(TeamWork),
+    Desktop(DesktopWork),
     Approval {
         message: String,
     },
@@ -688,6 +690,8 @@ impl Runner {
                 }
                 Work::Agent { is_check, .. } => (1, *is_check),
                 Work::Command { is_check, .. } => (0, *is_check),
+                // The model that chooses the actions counts as one.
+                Work::Desktop(_) => (1, true),
                 Work::Team(team) => match team.blueprint() {
                     Ok(blueprint) => (1 + blueprint.teammates().len(), false),
                     Err(e) => return Ok(Some(cannot_run(&step, &e))),
@@ -782,7 +786,10 @@ impl Runner {
                 let name = team_step::team_name(&self.run.row.id, team.place, attempt, &step);
                 Some(team_step::team_dir(&self.env.working_dir, &name))
             }
-            Work::Agent { .. } | Work::Command { .. } | Work::Approval { .. } => None,
+            Work::Agent { .. }
+            | Work::Command { .. }
+            | Work::Desktop(_)
+            | Work::Approval { .. } => None,
         };
         let task = self.tasks.spawn(context.execute(work));
         self.teams.extend(team.map(|team| (task.id(), team)));
@@ -1041,6 +1048,18 @@ impl Runner {
                     timeout_secs: *timeout_secs,
                     budget: Arc::clone(&self.budget),
                 }),
+                Step::Desktop {
+                    goal,
+                    app,
+                    timeout_secs,
+                } => {
+                    desktop_run::ensure_allowed(self.env.prompts)?;
+                    Work::Desktop(DesktopWork {
+                        goal: self.progress.fill(goal)?,
+                        app: app.clone(),
+                        timeout_secs: *timeout_secs,
+                    })
+                }
                 Step::Approval { message } => Work::Approval {
                     message: self.progress.fill(message)?,
                 },
@@ -1329,6 +1348,16 @@ impl StepContext {
                 }
             }
             Work::Team(team) => self.team(&team).await,
+            Work::Desktop(desktop) => {
+                let mut stop = self.stop.clone();
+                // Dropping it stops it; an action that has begun still ends, and holds
+                // the lock until then.
+                tokio::select! {
+                    biased;
+                    () = stopped(&mut stop) => Ok(None),
+                    end = self.desktop(&desktop) => end,
+                }
+            }
             // The runner records approvals itself.
             Work::Approval { .. } => Ok(None),
         }
@@ -1587,8 +1616,17 @@ impl StepContext {
         tokio::task::spawn_blocking(move || team_step::read_team(&dir)).await?
     }
 
-    /// Run a command in a session of its own.
-    async fn command(&self, command: &str, timeout_secs: Option<u64>, is_check: bool) -> StepEnd {
+    /// Work towards the goal of a desktop step, in a session of its own.
+    async fn desktop(&self, work: &DesktopWork) -> StepEnd {
+        let Some(session) = self.own_session().await? else {
+            return Ok(None);
+        };
+        Ok(Some(desktop_run::run(&self.env, &session, work).await))
+    }
+
+    /// Make a session for a step without an agent, and record it. `None` when the run
+    /// was lost.
+    async fn own_session(&self) -> anyhow::Result<Option<String>> {
         let sessions = Arc::clone(&self.env.processor.session_manager);
         let working_dir = self.env.working_dir.clone();
         let parent = self.env.run_session_id.clone();
@@ -1601,9 +1639,15 @@ impl StepContext {
             .id;
         // Recorded first: a permission prompt must already lead to the run.
         self.session.get_or_init(|| session.clone());
-        if !self.record_session(&session).await? {
+        let is_recorded = self.record_session(&session).await?;
+        Ok(is_recorded.then_some(session))
+    }
+
+    /// Run a command in a session of its own.
+    async fn command(&self, command: &str, timeout_secs: Option<u64>, is_check: bool) -> StepEnd {
+        let Some(session) = self.own_session().await? else {
             return Ok(None);
-        }
+        };
         let end = run_command(
             &self.env,
             &session,

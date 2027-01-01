@@ -59,6 +59,12 @@ pub const BLUEPRINT: &str = "Blueprint";
 /// The model of every agent of a Team step, as `provider/model`; empty for the default.
 pub const TEAM_MODEL: &str = "Model of the team";
 
+/// Label of the field with the goal of a desktop step.
+pub const GOAL: &str = "Goal to see in the window";
+
+/// Label of the field with the window of a desktop step.
+pub const SHARED_WINDOW: &str = "Name of the shared window";
+
 /// Label of the field with the message of an approval.
 pub const MESSAGE: &str = "Message";
 
@@ -546,6 +552,16 @@ impl Settings<'_> {
                 self.long_text(ui, own, id, CONTEXT, context);
                 self.timeout(ui, own, id, TIMEOUT, *timeout_secs);
             }
+            Step::Desktop {
+                goal,
+                app,
+                timeout_secs,
+            } => {
+                self.shared_window(ui, own, id, app);
+                self.note(ui, "The name that you gave the window in DESK.");
+                self.long_text(ui, own, id, GOAL, goal);
+                self.timeout(ui, own, id, TIMEOUT, Some(*timeout_secs));
+            }
             Step::Approval { message } => self.long_text(ui, own, id, MESSAGE, message),
         }
         self.links(ui, own, id, step);
@@ -582,6 +598,7 @@ impl Settings<'_> {
                 PROMPT => StepChange::Prompt(text),
                 COMMAND => StepChange::Run(text),
                 CONTEXT => StepChange::Context(text),
+                GOAL => StepChange::Goal(text),
                 _ => StepChange::Message(text),
             };
             Ok(Change::Step(id.to_string(), change))
@@ -607,6 +624,15 @@ impl Settings<'_> {
         });
     }
 
+    /// The window of a desktop step, typed by the name it is shared with.
+    fn shared_window(&mut self, ui: &mut egui::Ui, own: Id, id: &str, app: &str) {
+        let field = (step_field(id, SHARED_WINDOW), SHARED_WINDOW, Shape::Line);
+        self.text(ui, own, field, app, |text| {
+            let app = text.trim().to_string();
+            Ok(Change::Step(id.to_string(), StepChange::SharedWindow(app)))
+        });
+    }
+
     /// The model of the agents of a Team step; empty means the default.
     fn team_model(&mut self, ui: &mut egui::Ui, own: Id, id: &str, model: Option<&str>) {
         let field = (step_field(id, TEAM_MODEL), TEAM_MODEL, Shape::Line);
@@ -618,9 +644,12 @@ impl Settings<'_> {
 
     fn timeout(&mut self, ui: &mut egui::Ui, own: Id, id: &str, label: &str, timeout: Option<u64>) {
         let shown = timeout.map(|secs| secs.to_string()).unwrap_or_default();
+        // Nothing may act on a desktop without an end.
+        let step = self.document.workflow().steps.get(id);
+        let is_needed = matches!(step, Some(Step::Desktop { .. }));
         let field = (step_field(id, label), label, Shape::Line);
         self.text(ui, own, field, &shown, |text| {
-            let secs = if text.trim().is_empty() {
+            let secs = if text.trim().is_empty() && !is_needed {
                 None
             } else {
                 Some(whole_number(text, 1..=u64::MAX)?)

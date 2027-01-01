@@ -3375,9 +3375,19 @@ that gets too expensive. See
 "review": { "type": "team", "blueprint": "code-review", "context": "Review the last commit." }
 ```
 
-It succeeds only if every task of the team is completed and no teammate failed. Add it from the
-editor's Add team button, then set its blueprint, context, model and time limit. See SPEC.md section
+It succeeds only if every task of the team is completed and no teammate failed. Add it with
+**Team** in the editor's **Add** box, then set its blueprint, context, model and time limit. See SPEC.md section
 19H.10.
+
+**A step that works in a window** (Linux) is a desktop step, with `"version": 3`:
+
+```json
+"save": { "type": "desktop", "goal": "The file is saved.", "app": "Editor", "timeout_secs": 300 }
+```
+
+Turn `DESK` on, add the window and name it `Editor` first. Before each click or key press a card asks
+you: Allow, Deny, or Allow always for the rest of the step. It works only in the app, not in a shell or
+a scheduled job. See SPEC.md section 19H.12.
 
 **2. Check it:**
 

@@ -295,6 +295,15 @@ fn step_facts(step: &Step) -> Vec<Fact> {
             facts.extend(model.iter().map(|it| Fact::word("model", one_line(it))));
             timeout = *timeout_secs;
         }
+        Step::Desktop {
+            goal,
+            app,
+            timeout_secs,
+        } => {
+            facts.push(Fact::word("window", one_line(app)));
+            facts.push(Fact::text("goal", goal));
+            timeout = Some(*timeout_secs);
+        }
         Step::Approval { message } => facts.push(Fact::text("message", message)),
     }
     facts.extend(timeout.map(|secs| Fact::word("timeout", format!("{secs} s"))));

@@ -16,7 +16,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use codemason_types::desk::{Answer, Ask, Reply, Request};
+use codemason_types::desk::{Action, Answer, Ask, Reply, Request};
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{Notify, oneshot};
@@ -303,6 +303,18 @@ impl super::DeskCapture for Helper {
         running.ask(request, Some(PATIENCE)).await?;
         running.shared().open.remove(&window);
         Ok(())
+    }
+
+    async fn act(&self, window: u32, action: &Action) -> Result<()> {
+        let (running, number) = self.holder(window)?;
+        let request = Request::Act {
+            window: number,
+            action: action.clone(),
+        };
+        match running.ask(request, Some(PATIENCE)).await? {
+            Reply::Acted => Ok(()),
+            _ => bail!("{PROGRAM} gave a wrong answer"),
+        }
     }
 
     fn is_open(&self, window: u32) -> bool {

@@ -370,6 +370,9 @@ look, because you chose the window yourself. To be asked each time, and never fo
 YOLO and `--yes` skip these rules, as they do for other tools. `deny` rules in an agent file hold
 there too. To be sure that no model sees a window, do not share it.
 
+A desktop step of a workflow goes by these rules too, judged once when it starts. Each of its actions
+is asked as `desk_act`, which no rule, YOLO or `--yes` answers.
+
 No rule turns `DESK` on; only you can, with the button in its dialog.
 
 ---

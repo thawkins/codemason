@@ -1236,6 +1236,7 @@ fn role_agents(workflow: &Workflow) -> Vec<(String, Option<String>)> {
         | Step::Foreach { run: Some(_), .. }
         | Step::Command { .. }
         | Step::Team { .. }
+        | Step::Desktop { .. }
         | Step::Approval { .. } => None,
     });
     let roles = used.filter_map(|name| workflow.roles.get(name));

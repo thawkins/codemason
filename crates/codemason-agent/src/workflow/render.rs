@@ -279,6 +279,13 @@ pub fn steps(workflow: &Workflow) -> String {
                 );
                 (what, None)
             }
+            Step::Desktop { goal, app, .. } => {
+                let what = format!(
+                    "acts in the shared window {}, asking you before each action, until",
+                    code(app)
+                );
+                (what, Some(goal))
+            }
             Step::Approval { message } => ("asks you to approve".to_string(), Some(message)),
         };
         let end = if text.is_some() { ":" } else { "" };

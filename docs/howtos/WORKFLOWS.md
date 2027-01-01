@@ -39,7 +39,7 @@ Come back to [How workflows work](#how-workflows-work) when you want to build yo
 
 ### Steps and exits
 
-A workflow has six types of step. Every step ends with one of its **exits**, and the
+A workflow has seven types of step. Every step ends with one of its **exits**, and the
 exit decides what runs next.
 
 | Step | Does | Exits |
@@ -50,14 +50,22 @@ exit decides what runs next.
 | `foreach` | Runs an agent or a command once for every item of a list | `done` (every item was), `failed` |
 | `approval` | Asks you and waits, for as long as it takes | `approved`, `rejected` |
 | `team` | Runs a team from a blueprint and waits for it | `done`, `failed` |
+| `desktop` | Works in a window that you share, until a goal is seen in it | `confirmed`, `contradicted`, `uncertain` |
 
 A `team` step runs a team from a blueprint: a leader and its teammates, which work on tasks
 together. It is `done` only when every task is completed and every teammate finished without a
-failure. Add one from the editor's **Add team** button and set its blueprint, context, model and
+failure. Add one from the **Team** button in the editor's **Add** box and set its blueprint, context, model and
 time limit. The start lists each teammate with its agent, and the run shows the leader, the
 teammates and the tasks. The step is `failed` otherwise.
 
 ![The editor with a Team step: blueprint pair and the context Look at the parser](images/workflows/team-step.png)
+
+A `desktop` step (Linux) needs `DESK` on and the window shared under the name in `app`; see
+[GUI-QUICKSTART.md](../../GUI-QUICKSTART.md#let-a-model-look-at-a-window). A card asks you before each
+action: Allow, Deny, or Allow always for the rest of the step. Deny ends the step as `uncertain`. It
+fails in a shell and in a scheduled job, where nobody can be asked.
+
+![The editor with a desktop step: the shared window Editor and the goal The file is saved](images/workflows/desktop-step.png)
 
 A check by a command is `confirmed` with exit code 0 and `contradicted` with any other
 code. If the command cannot run or runs out of time, the check is `uncertain`. A check by
@@ -282,7 +290,7 @@ do. Read the command, then press `Start`.
 ![The question Start this workflow? with the command and the approval message](images/workflows/release-check-5-start.png)
 
 **7. Allow the command.** codemason asks before it runs a command that is not on its list
-of safe commands. Press `Allow once`.
+of safe commands. Press `Allow`.
 
 ![The question Permission required for the command sh test.sh](images/workflows/release-check-6-permission.png)
 
@@ -681,7 +689,7 @@ is wrong on purpose, so that you see what a failed item looks like.
 
 `sh -n` reads a script and does not run it. `"version": 2` is needed for a For each step.
 
-**2. Run it:** type `/workflow run check-scripts`. Press `Start`, then `Allow once` for each item.
+**2. Run it:** type `/workflow run check-scripts`. Press `Start`, then `Allow` for each item.
 Each question names its item. `Always` would allow the command for every item.
 
 **3. Look at the items.** The card says `2 of 3, 1 failed`. Select it, then select an item to see
@@ -962,7 +970,7 @@ To allow a command step for good, add a rule to `codemason.json` in your user co
 
 **The pattern is compared with the name of the program only**, here `sh`. This rule allows every
 command that starts with `sh`, for all agents and not only in workflows. A pattern such as
-`sh test.sh` never matches. If that allows too much, keep pressing `Allow once`. More about rules
+`sh test.sh` never matches. If that allows too much, keep pressing `Allow`. More about rules
 in [permissions.md](permissions.md).
 
 **Keep the cost in hand.** Every attempt of a loop starts its agents again. `agent_starts` is the
@@ -982,7 +990,7 @@ the start names such models. To give one a price, add it to [`prices`](config.md
 
 | Field | Needed | Meaning |
 | --- | --- | --- |
-| `version` | Yes | `1`, or `2` for a file with a For each step or `cost_usd`. The editor sets it. An older codemason refuses `2` |
+| `version` | Yes | `1`, `2` for a file with a For each or Team step or `cost_usd`, or `3` with a desktop step. The editor sets it. An older codemason refuses a version it does not know |
 | `name` | Yes | The same as the file name without `.json` |
 | `description` | No | Shown in lists |
 | `inputs` | No | By name: `{ "required": true }` or `{ "default": "text" }`. All inputs are text |
@@ -1006,6 +1014,7 @@ error, so a typing mistake cannot go unnoticed.
 | `foreach` by an agent | `items`, `max_items` (1 to 500), `role`, `prompt`, and optional `parallel` (1) and `timeout_secs` for each item (3600) |
 | `foreach` by a command | `items`, `max_items` (1 to 500), `run`, and optional `parallel` (1) and `timeout_secs` for each item (120) |
 | `approval` | `message` |
+| `desktop` | `goal`, `app` (the name of the shared window) and `timeout_secs` |
 
 **Tests often take longer than 120 seconds.** Set `timeout_secs` for them.
 

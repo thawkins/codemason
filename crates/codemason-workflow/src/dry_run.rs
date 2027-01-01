@@ -178,6 +178,7 @@ impl DryRun {
                 | Step::Command { .. }
                 | Step::Foreach { .. }
                 | Step::Team { .. }
+                | Step::Desktop { .. }
                 | Step::Approval { .. },
             )
             | None => None,
@@ -227,6 +228,7 @@ impl DryRun {
         let template = match self.workflow.steps.get(step) {
             Some(Step::Agent { prompt, .. }) => prompt,
             Some(Step::Team { context, .. }) => context,
+            Some(Step::Desktop { goal, .. }) => goal,
             Some(Step::Approval { message }) => message,
             Some(
                 Step::Command { run, .. }
@@ -321,7 +323,8 @@ impl DryRun {
                     self.waiting.insert(step);
                     continue;
                 }
-                Some(Step::Agent { .. }) => 1,
+                // The model of a desktop step counts as one.
+                Some(Step::Agent { .. } | Step::Desktop { .. }) => 1,
                 Some(Step::Check { run, .. }) => u32::from(run.is_none()),
                 Some(Step::Foreach { run, max_items, .. }) if run.is_none() => *max_items,
                 Some(Step::Foreach { .. }) => 0,

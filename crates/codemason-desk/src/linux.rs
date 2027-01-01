@@ -20,8 +20,8 @@ use ashpd::desktop::{PersistMode, ResponseError, Session};
 use ashpd::enumflags2::BitFlags;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use codemason_desk::input::{BUTTON_LEFT, keysym_of_char, keysym_of_key};
-use codemason_desk::picture::window_png;
+use codemason_desk::input::{BUTTON_LEFT, in_frame, keysym_of_char, keysym_of_key};
+use codemason_desk::picture::window_picture;
 use codemason_types::desk::{Action, Answer, Ask, Reply, Request};
 use futures::StreamExt as _;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
@@ -30,6 +30,9 @@ use tokio::io::{AsyncBufReadExt as _, BufReader};
 struct Captured {
     session: Session<RemoteDesktop>,
     node: u32,
+    /// Where the window began in the frame of the latest picture: the points of a click
+    /// are those of that picture.
+    origin: Mutex<(u32, u32)>,
 }
 
 /// The open captures.
@@ -165,7 +168,11 @@ impl Desk {
             .first()
             .context("the desktop gave no window")?
             .pipe_wire_node_id();
-        let captured = Arc::new(Captured { session, node });
+        let captured = Arc::new(Captured {
+            session,
+            node,
+            origin: Mutex::default(),
+        });
         let window = {
             let mut windows = self.windows();
             windows.last += 1;
@@ -198,13 +205,20 @@ impl Desk {
             .open_pipe_wire_remote(&captured.session, Default::default())
             .await?;
         let node = captured.node;
-        let png = tokio::task::spawn_blocking(move || {
-            crate::capture::one_frame(remote, node).and_then(|frame| window_png(&frame))
+        let picture = tokio::task::spawn_blocking(move || {
+            crate::capture::one_frame(remote, node).and_then(|frame| window_picture(&frame))
         })
         .await??;
-        Ok(png.map_or(Reply::Empty, |png| Reply::Picture {
-            png: STANDARD.encode(png),
-        }))
+        let Some(picture) = picture else {
+            return Ok(Reply::Empty);
+        };
+        *captured
+            .origin
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = picture.origin;
+        Ok(Reply::Picture {
+            png: STANDARD.encode(picture.png),
+        })
     }
 
     /// End the capture of a window.
@@ -221,6 +235,11 @@ impl Desk {
         action.check().map_err(|why| anyhow!(why))?;
         let captured = self.windows().open.get(&window).cloned();
         let captured = captured.context("this window is not shared any more")?;
+        let origin = *captured
+            .origin
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let action = in_frame(action, origin);
         send(&self.remote, &captured.session, captured.node, &action).await?;
         Ok(Reply::Acted)
     }

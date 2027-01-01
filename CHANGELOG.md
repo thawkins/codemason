@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Workflows: desktop steps** (Linux). One step works in a window that you share in `DESK` until a goal
+  is seen in it. Before each click, key press, scroll or text it asks you on a card: Allow, Deny, or
+  Allow always for the rest of the step. `--yes` and YOLO do not answer it. One such step works at a
+  time. It cannot run from a shell or in a scheduled job, because nobody is there to ask. The file has
+  `"version": 3`, which an older codemason refuses. See SPEC.md section 19H.12.
 - **Workflows: save a swarm.** `/swarm save <name>` opens the active swarm in the workflow
   editor as an unsaved workflow: one agent step per subtask, one `done` link per dependency, and each
   dependent step reads its dependencies' output. It refuses a name that is a workflow and says what the
@@ -65,6 +70,8 @@
 
 ### Changed
 
+- The buttons that add a step in the workflow editor stand in a box labelled **Add**, which leaves
+  more room for the list of steps.
 - **Permission requests are cards, not dialogs.** A request appears in the transcript of the session
   that asks, with `Allow`, `Allow always` and `Deny`, and stops no other session. The Workflow
   tab shows it above the workflow. It has the same preview, countdown and keys (`y`, `a`,

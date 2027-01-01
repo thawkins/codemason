@@ -1037,10 +1037,18 @@ impl SessionProcessor {
     /// is known to take none. If one that is not known takes none, its provider
     /// refuses the request, which is then repeated without them.
     async fn takes_images(&self, turn: &TurnClient) -> bool {
-        let model_ref = &turn.model_ref;
+        self.model_takes_images(&turn.model_ref, &turn.session_config)
+            .await
+    }
+
+    /// [`Self::takes_images`] for a model outside a turn.
+    pub(crate) async fn model_takes_images(
+        &self,
+        model_ref: &crate::agent::ModelRef,
+        config: &codemason_config::Config,
+    ) -> bool {
         let (provider_id, model_id) = (&model_ref.provider_id, &model_ref.model_id);
-        let configured = turn
-            .session_config
+        let configured = config
             .provider
             .get(provider_id.as_str())
             .and_then(|provider| provider.models.get(model_id.as_str()))

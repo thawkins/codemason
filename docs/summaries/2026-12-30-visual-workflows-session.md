@@ -461,7 +461,11 @@ Branch `claude/desktop-step`. The design is in the pull request for it, which is
 - **Built:** the same three answers outside the GUI. The keys `y`, `a`, `n` and the server route
   had them; a remote session, the OpenAPI document and the event stream now do too. There is no
   separate TUI any more.
-- **Next:** the `desktop` step type (file format version 3), waiting and stopping (items 6, 7).
+- **Built** on branch `claude/desktop-step-type`, made from `claude/desktop-step`: the `desktop` step
+  type (file format version 3), its run, and its places in the editor, dry run, start dialog and job
+  list. SPEC.md 19H.12. Items 6 and 7 are in it: the step waits only for its card, and a cancel or the
+  time limit stops it.
+- **Not done:** the hands-on test on a real desktop. The owner skipped it while away from the computer.
 
 Owner's decisions: the capability is CodeMason's own code, not DeskDive's MCP server; input
 goes through the remote desktop portal and is confirmed by a person; a triggered run fails

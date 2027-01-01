@@ -1855,7 +1855,8 @@ is a per-turn function of the run's own tool surface.
 ### 4.8 The `DESK` switch and `desk_look`
 
 A model can look at windows of the person's desktop, if the person has turned `DESK` on and has
-chosen the window. It cannot click or type. Linux only, through the screen-cast portal of the
+chosen the window. It cannot click or type; only a `desktop` step of a workflow can, and a person
+confirms each action (19H.12). Linux only, through the screen-cast portal of the
 desktop; elsewhere the switch is hidden.
 
 - **Turning it on** has one way: the button `Turn on` in its dialog (`App::turn_desk_on`, which does
@@ -9154,7 +9155,8 @@ part, 19H.8; design: `docs/superpowers/specs/2026-12-28-workflow-dry-run-design.
 drafting by an agent (last part, 19H.8; design:
 `docs/superpowers/specs/2026-12-28-workflow-drafting-design.md`), For each steps with a
 cost limit (phase 4b, 19H.9) and the running of Team steps (phase 4b, 19H.10; design of both:
-`docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`).
+`docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`), and desktop steps
+(phase 5, 19H.12).
 
 ### 19H.1 Files and format
 
@@ -9203,8 +9205,8 @@ file stem must equal `name`. A project file hides a user file of the same name.
 - `inputs`: strings, each `required` or with a `default`.
 - `limits` (optional): `agent_starts` (default 50), `minutes` (240), `parallel`
   (4 steps and items at once), `cost_usd` (none; 19H.9).
-- `version`: 1, or 2 for a file with a `foreach` or `team` step or `limits.cost_usd`. A version 1 file
-  that has one of them is an error that names the fix.
+- `version`: 1; 2 for a file with a `foreach` or `team` step or `limits.cost_usd`; 3 for one with a
+  `desktop` step. A lower version than the file needs is an error that names the fix.
 - `timeout_secs` (optional on `agent`, `command` and `check`): defaults 3600 for
   an agent and 120 for a command.
 - `layout` (optional): `[x, y]` by step id, where the editor and the live view draw a step.
@@ -9220,6 +9222,7 @@ file stem must equal `name`. A project file hides a user file of the same name.
 | `check` with `run` | Exit 0 is `confirmed`; any other code, including 128 plus a signal number, is `contradicted`; timeout, refused or could not start is `uncertain` |
 | `foreach` | `done`: every item was `done`, or the list is empty. `failed`: an item failed, or the list cannot be used (19H.9) |
 | `team` | `done`: every task is completed and every teammate finished. `failed`: anything else (19H.10) |
+| `desktop` | `confirmed`: the window shows the goal. `contradicted`: it shows that the goal cannot be reached. `uncertain`: anything else (19H.12) |
 | `approval` | `approved`, `rejected` |
 
 ### 19H.2 Templates
@@ -9475,7 +9478,8 @@ reason is written below them.
 
 **Editing**
 
-- `Add agent`, `Add command`, `Add check`, `Add for each` and `Add approval` add a step
+- The box `Add` has the buttons `Agent`, `Command`, `Check`, `For each`, `Team`, `Desktop` and
+  `Approval` (accessible names `Add agent` and so on). Each adds a step
   with a free id. An agent step, a check or a For each step takes the first role; without one, the role `worker` with the
   agent `general` is added in the same change.
 - The settings show the selected step or link, or with nothing selected the
@@ -9795,6 +9799,44 @@ named and the draft is refused. The save is refused when no swarm is active, whe
 open in the editor, and when a workflow of that name exists. The reply lists what the workflow leaves
 out: the messages between teammates and the swarm's final summary. The swarm stays in memory, so a
 restart loses it. Design: `docs/superpowers/specs/2026-12-31-swarm-as-workflow-design.md`.
+
+### 19H.12 Desktop steps
+
+A `desktop` step acts in one window that the person shares in `DESK` (4.8), until a goal is seen in it.
+Linux only. Such a file has `"version": 3`.
+
+```json
+"save": {
+  "type": "desktop",
+  "goal": "The file is saved as {{inputs.name}}",
+  "app": "Editor",
+  "timeout_secs": 300
+}
+```
+
+- **Fields.** `app` is the name that the person gave the window in `DESK`, to the letter and without a
+  template. All three are required. The step uses a window that is shared already; it neither opens nor
+  ends the sharing.
+- **Each round** sends a picture of the window, the goal and the actions done so far to the model of the
+  default agent, which must take pictures. It answers with one action or a verdict: a click inside the
+  picture, text to type, one key of a fixed list, or a scroll. Any other answer ends the step as
+  `uncertain`. The step counts as one agent start, and its model cost is stored with its session.
+- **Every action is confirmed** by the person on a permission card of the step's session (`desk_act`):
+  Allow, Deny or Allow always, which covers this window until the step ends. `--yes`, YOLO and rules
+  never answer it. Deny, or no answer within the time of a permission request, ends the step as
+  `uncertain`. Input goes through the RemoteDesktop portal in `cdmn-desk`.
+- **Looking** goes by the rules for `desk_look`, judged once at the start of the step.
+- **Refused.** A workflow with such a step does not load while `DESK` is off. In a run where nobody can
+  be asked (a job, `cdmn workflow`) the step fails the run at once. `DESK` is checked again before each
+  picture is sent and before each action.
+- **One at a time.** A lock file in the user's data folder lets one desktop step work, over all runs and
+  all codemason processes; a second one ends as `uncertain` and says so. The lock of a process that is
+  gone is taken over.
+- **Stopping.** A cancel and the time limit stop the step and take its card away. An action that has been
+  sent still ends, and the lock is held until then. An action whose result could not be looked at is
+  `uncertain`, and is never repeated by itself.
+
+Design: `docs/superpowers/specs/2026-12-31-desktop-step-design.md`.
 
 ## 20. Auto-Update Mechanism
 

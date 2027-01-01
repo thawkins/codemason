@@ -233,7 +233,8 @@ stands in the bar itself while `DESK` is on.
 ### Let a model look at a window
 
 On Linux, a model in a chat can look at windows that you choose, for example at the program it is
-changing. It can only look, not click or type.
+changing. In a chat it can only look. A desktop step of a workflow can also click and type, and asks
+you before each action; see [QUICKSTART.md](QUICKSTART.md).
 
 1. Type `/desk on`, or click `DESK` in `Details`, and press **Turn on**.
 2. Press **Add window** and choose a window in the dialog of your desktop. Add more the same way.
