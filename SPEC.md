@@ -2097,7 +2097,7 @@ provider entry (`thinking`, `env`, `models`) still merges.
       ]
     },
     "autofix": {
-      "poll_secs": 60, "max_attempts": 3, "max_total_attempts": 10,
+      "poll_secs": 60, "max_attempts": 3, "max_total_attempts": 25,
       "default_on": true, "wake_on_green": true
     },
     // Pull request review (spec `prreview` FR-001). Global config only, as
@@ -3685,10 +3685,10 @@ does not re-wake the session about the unchanged commit - only genuinely new
 work at that commit, or a new commit, does.
 The per-commit count restarts on every push, so it alone cannot stop an agent
 that pushes on each wake-up ("CI red, push, CI red" for ever). A second cap,
-`vcs.autofix.max_total_attempts` (default 10), counts the request's wake-ups of
+`vcs.autofix.max_total_attempts` (default 25), counts the request's wake-ups of
 every kind across all its commits since Auto-fix was last turned on (ready
 notices are not wake-ups and do not count); reaching it pauses the binding the
-same way (`PR #12 auto-fix paused: 10 wake-ups since it was turned on; needs you`
+same way (`PR #12 auto-fix paused: 25 wake-ups since it was turned on; needs you`
 when only this cap tripped), and `/autofix on` restarts it too. It is a counter on
 the binding (`autofix_wakeups`), not a count of `autofix_events`, so the history
 prune cannot lower it; it is checked again inside the recording transaction, so

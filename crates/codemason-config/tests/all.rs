@@ -189,6 +189,8 @@ mod test_user_dirs_helpers;
 #[path = "test_yolo_persistence.rs"]
 mod test_yolo_persistence;
 
+#[path = "test_autofix_attempt_limits.rs"]
+mod test_autofix_attempt_limits;
 #[path = "test_autofix_wake_on_green.rs"]
 mod test_autofix_wake_on_green;
 #[path = "test_config_load_for.rs"]

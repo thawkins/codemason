@@ -76,6 +76,10 @@
   that asks, with `Allow`, `Allow always` and `Deny`, and stops no other session. The Workflow
   tab shows it above the workflow. It has the same preview, countdown and keys (`y`, `a`,
   `n`) as the dialog had. See SPEC.md, "Permission card".
+- **Auto-fix watches a request for 25 wake-ups, not 10.** `vcs.autofix.max_total_attempts`
+  counts the wake-ups of a request across all of its commits since Auto-fix was turned on, and
+  its default is now 25, so a request that takes several review rounds is not paused as early.
+  Set the key to any number to choose your own; it is still at least 1.
 - **`loop.cost_limit` can be reached sooner.** Input tokens of Bedrock Converse models now count
   towards it; before, they counted as 0. So do the cached input tokens of Anthropic models, also on
   Bedrock, and the thinking tokens of Gemini and xAI.
@@ -83,7 +87,7 @@
   tools, compactions, checks, and requests that were cancelled. Sub-agents have a line of their own.
 - `/stats` charges a turn that used several models to each of them, and says when costs are
   estimates. Turns from before this version without a cost read `cost unknown`.
-- The banner that ends a turn is at the top of the window, below the ribbon.
+- The banner that ends a turn is at the top of the window, below the pane tabs, so it no longer covers them.
 - The `cost` of a model in a project's config no longer counts for what a turn cost.
 - CI no longer runs the feature-gated ACP server tests (`test_acp_server`) as a separate step.
   The tests stay in the repository and run locally with `--features acp-server`.
