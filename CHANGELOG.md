@@ -65,6 +65,10 @@
 
 ### Changed
 
+- **Permission requests are cards, not dialogs.** A request appears in the transcript of the session
+  that asks, with `Allow`, `Allow always` and `Deny`, and stops no other session. The Workflow
+  tab shows it above the workflow. It has the same preview, countdown and keys (`y`, `a`,
+  `n`) as the dialog had. See SPEC.md, "Permission card".
 - **`loop.cost_limit` can be reached sooner.** Input tokens of Bedrock Converse models now count
   towards it; before, they counted as 0. So do the cached input tokens of Anthropic models, also on
   Bedrock, and the thinking tokens of Gemini and xAI.

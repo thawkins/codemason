@@ -449,6 +449,23 @@ Then phase 6: seven functions compared with Copilot Studio (plan 6.7).
 Each one goes: design, the owner's approval, build plan, approval, build, the owner tries it,
 pull request on their word.
 
+## Phase 5, the desktop step (state on 2027-01-01)
+
+Branch `claude/desktop-step`. The design is in the pull request for it, which is open.
+
+- **Built:** acting in a captured window through the RemoteDesktop portal, one desktop step at
+  a time, the loop of a step, and approvals that belong to the session that asks.
+- **Built:** every permission request in the app is a card with Allow, Allow always and Deny,
+  in the transcript of the session that asks and over the workflow in the Workflow tab. No
+  key answers a card that was not drawn in view. SPEC.md, "Permission card".
+- **Next:** the same three answers for the TUI keys and the server routes.
+- **Then:** the `desktop` step type (file format version 3), waiting and stopping (items 6, 7).
+
+Owner's decisions: the capability is CodeMason's own code, not DeskDive's MCP server; input
+goes through the remote desktop portal and is confirmed by a person; a triggered run fails
+at such a step; "Allow always" for the desktop holds for this session and window; wording and
+alerts that exist are used again.
+
 ## Decisions to keep
 
 - **Only a person approves** a workflow step. No agent, tool, trigger or HTTP route can.

@@ -94,6 +94,7 @@ impl Shell {
         self.follow_transcript_request(ctx);
         self.follow_workflow_request(ctx);
         self.follow_workflow_window_requests(ctx);
+        self.follow_permission(ctx);
         // Jump to the end, and the research chip.
         if crate::panels::messages::is_scroll_requested(ctx) {
             self.bring_to_front(ctx, PaneId::Messages);
@@ -122,6 +123,24 @@ impl Shell {
         }
         self.front_key_panes(ctx);
         self.sync_pinned_tabs(ctx);
+    }
+
+    /// Bring the transcript to the front when a permission is asked for: the prompt is
+    /// locked until it is answered, so its card must be in sight. The Workflow tab
+    /// draws the card itself and stays.
+    fn follow_permission(&mut self, ctx: &egui::Context) {
+        let front = self.app.session.permission_queue.front();
+        let asked = front
+            .filter(|_| dialogs::asks_permission(&self.app))
+            .map(|request| request.id.clone());
+        if asked == self.followed_permission {
+            return;
+        }
+        self.followed_permission = asked;
+        let is_workflow = self.layout.panel_state(&PaneId::Workflow) == PanelState::Front;
+        if self.followed_permission.is_some() && !is_workflow {
+            self.bring_to_front(ctx, PaneId::Messages);
+        }
     }
 
     /// Bring the transcript to the front if a session was opened or selected.

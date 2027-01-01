@@ -190,6 +190,11 @@ fn show_with(ctx: &egui::Context, app: &mut App, state: &mut OutputView) -> bool
                         // Nor a draft or proposal of a workflow to decide about.
                         workflows: &[],
                         answerable: &[],
+                        // The overlay shows a transcript, not a session's pending card.
+                        permission: None,
+                        permission_answerable: false,
+                        permissions_queued: 0,
+                        cwd: &app.cwd_path,
                     };
                     // The node is made before the transcript, so its messages
                     // are placed under it.

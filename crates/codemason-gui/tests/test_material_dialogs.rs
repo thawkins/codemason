@@ -37,7 +37,6 @@ use codemason_app_core::project_properties::{Choice, Field, ProjectProperties};
 use codemason_app_core::session_menu::{MenuAction, MenuItem, MenuTarget, SessionMenu};
 use codemason_app_core::theme_tokens::ThemeCatalog;
 use codemason_app_core::workflow_editor::Document;
-use codemason_config::permission::PermissionRequest;
 use codemason_connectors::CatalogueBrowser;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::ActiveDialog;
@@ -52,7 +51,6 @@ use codemason_gui::dialogs::lists::{MCP_DISCOVER_TITLE, PLUGINS_LIST_TITLE, back
 use codemason_gui::dialogs::loop_setup::LOOP_TITLE;
 use codemason_gui::dialogs::model_picker::MODEL_PICKER_TITLE;
 use codemason_gui::dialogs::palette::PALETTE_TITLE;
-use codemason_gui::dialogs::permission::PERMISSION_TITLE;
 use codemason_gui::dialogs::pickers::{CONFIG_SAVES_TITLE, HISTORY_TITLE, THEME_TITLE};
 use codemason_gui::dialogs::properties::properties_title;
 use codemason_gui::dialogs::provider::SELECT_PROVIDER_TITLE;
@@ -132,7 +130,6 @@ fn case(dialog: ActiveDialog) -> Case {
         ActiveDialog::McpDiscover => row(Surface::Dialog, open_mcp_discover),
         ActiveDialog::PluginsList => row(Surface::Dialog, open_plugins_list),
         ActiveDialog::LoopSetup => row(Surface::Dialog, open_loop_setup),
-        ActiveDialog::Permission => row(Surface::Dialog, open_permission),
         ActiveDialog::Notice => row(Surface::Dialog, open_notice),
         ActiveDialog::QuitConfirm => row(Surface::Dialog, open_quit_confirm),
         ActiveDialog::QuitWorkflows => row(Surface::Dialog, open_quit_workflows),
@@ -181,7 +178,6 @@ const VARIANTS: &[ActiveDialog] = &[
     ActiveDialog::McpDiscover,
     ActiveDialog::PluginsList,
     ActiveDialog::LoopSetup,
-    ActiveDialog::Permission,
     ActiveDialog::Notice,
     ActiveDialog::QuitConfirm,
     ActiveDialog::QuitWorkflows,
@@ -483,18 +479,6 @@ fn open_loop_setup(app: &mut App) -> String {
 }
 
 /// The front permission request.
-fn open_permission(app: &mut App) -> String {
-    app.session.permission_queue.push_back(PermissionRequest {
-        id: "perm-sweep".to_string(),
-        session_id: SESSION.to_string(),
-        permission: "bash".to_string(),
-        patterns: vec!["rm -rf target/temp/x".to_string()],
-        metadata: serde_json::Value::Null,
-        tool_call_id: None,
-    });
-    PERMISSION_TITLE.to_string()
-}
-
 /// The single-button notice, whose title is the App's trimmed one.
 fn open_notice(app: &mut App) -> String {
     app.notice_open = true;

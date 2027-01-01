@@ -576,20 +576,23 @@ those reasons under a `SCAN_INCOMPLETE` heading instead of saying
 
 ### Permission prompts
 
-When the agent asks to edit a file or run a command, the dialog shows the
+When the agent asks to edit a file or run a command, the card shows the
 diff it will make or the full command, so you can check it before allowing it.
 
 When codemason wants to run a shell command, write a file, or perform another
-protected action, a permission dialog appears over the window. You
-have 120 seconds to:
+protected action, a card with `Permission required` appears in the transcript of the
+session that asks. The Workflow tab shows it as well, above the workflow. You have
+120 seconds to:
 
 - **`y`** — allow once
 - **`a`** — allow always for this session
 - **`n`** — deny
 
-The dialog's buttons do the same.
+The buttons `Allow`, `Allow always` and `Deny` do the same. Until you have answered,
+what you type does not go into the prompt.
 
-The dialog title shows a live countdown (e.g. `Permission Required (1:45 remaining)`).
+The card shows a live countdown (e.g. `(1:45 remaining)`) and how many requests are
+queued. Each session has its own requests: one never stops another session.
 
 ### The input queue and the queue-control menu
 

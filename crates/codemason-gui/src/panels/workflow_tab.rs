@@ -57,10 +57,42 @@ pub fn workflow_tab_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     // moves to a window or back.
     let id = workflow_slot(ui.ctx(), Id::unique("codemason_workflow_tab"));
     let own = egui::UiBuilder::new().scope_id(id);
-    ui.scope_builder(own, |ui| match app.workflow_side {
-        WorkflowSide::Edit => super::workflow_editor::workflow_editor_ui(ui, app, palette),
-        WorkflowSide::Run => super::workflow::workflow_ui(ui, app, palette),
+    ui.scope_builder(own, |ui| {
+        if shows_permission(ui.ctx(), app) {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::same(space::SM as i8))
+                .show(ui, |ui| super::permission_card::front_ui(ui, app, palette));
+        }
+        // A side fills the ui it gets, so it gets what the card has left. The explicit
+        // id keeps those of its controls when the card comes and goes.
+        let rest = egui::UiBuilder::new()
+            .scope_id(id.with("side"))
+            .max_rect(ui.available_rect_before_wrap());
+        ui.scope_builder(rest, |ui| match app.workflow_side {
+            WorkflowSide::Edit => super::workflow_editor::workflow_editor_ui(ui, app, palette),
+            WorkflowSide::Run => super::workflow::workflow_ui(ui, app, palette),
+        });
     });
+}
+
+/// Whether the permission that the current session waits for is asked over the workflow.
+///
+/// It is when the run that is shown has asked. In the main window the tab covers the
+/// transcript too, whose card nobody would see: there it is for any request that the
+/// main window has to answer.
+fn shows_permission(ctx: &egui::Context, app: &App) -> bool {
+    let Some(request) = app.session.permission_queue.front() else {
+        return false;
+    };
+    let asked_by = request.metadata.get("workflow_run_session");
+    let shown = app.workflow_pane.run.as_ref();
+    let is_of_shown_run = app.workflow_side == WorkflowSide::Run
+        && shown.is_some_and(|run| {
+            asked_by.and_then(serde_json::Value::as_str)
+                == Some(run.report.run.run_session_id.as_str())
+        });
+    let is_main = ctx.viewport_id() == ViewportId::ROOT;
+    is_of_shown_run || (is_main && crate::dialogs::asks_permission(app))
 }
 
 /// Forget what the workflow that was noted last ([`crate::workflow_slot`]) has left in
