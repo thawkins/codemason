@@ -443,6 +443,8 @@ mod test_perf_render_idle;
 mod test_permission_answer_guard;
 #[path = "test_permission_blocks.rs"]
 mod test_permission_blocks;
+#[path = "test_permission_card_answer.rs"]
+mod test_permission_card_answer;
 #[path = "test_permission_countdown.rs"]
 mod test_permission_countdown;
 #[path = "test_permission_preview.rs"]
