@@ -10,6 +10,7 @@
 //! (folders), `codemason-storage` (run records).
 
 pub mod desk;
+pub mod desktop_lock;
 pub mod discovery;
 pub mod files;
 mod items;
