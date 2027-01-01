@@ -156,6 +156,40 @@ fn test_permission_card_scrolls_into_view_when_it_comes() {
     }
 }
 
+/// The height of a card is known only once it was drawn. Until then the transcript can
+/// fit the view, and nothing would scroll to the answers of a tall one.
+#[test]
+fn test_a_tall_permission_card_shows_its_answers_when_it_comes() {
+    for count in 1..8 {
+        let mut app = support::make_app();
+        app.session.session_id = Some("session".to_string());
+        for nr in 0..count {
+            let message = Message::user_text("session", format!("message {nr}"));
+            app.session.messages.push(message);
+        }
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(600.0, 400.0))
+            .build_ui_state(
+                |ui, (app, view): &mut (App, MessagesView)| {
+                    let palette = palette_for(app, ui.ctx());
+                    view.show(ui, app, &palette);
+                    view.apply_actions(ui.ctx(), app);
+                },
+                (app, MessagesView::default()),
+            );
+        harness.run_steps(4);
+        let app = &mut harness.state_mut().0;
+        let last = app.session.messages.last().map(|it| it.id.clone());
+        let mut asked = request("one", last.as_deref());
+        let command = vec!["echo one line"; 30].join("\n");
+        asked.metadata["tool_call"] =
+            serde_json::json!({ "name": "bash", "input": { "command": command } });
+        app.session.permission_queue.push_back(asked);
+        harness.run_steps(10);
+        assert!(card_in_view(&harness), "after {count} messages");
+    }
+}
+
 #[test]
 fn test_permission_out_of_view_does_not_start_its_answer_delay() {
     let mut harness = long_transcript();

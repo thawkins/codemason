@@ -1272,6 +1272,7 @@ impl MessagesView {
             })
             .flatten();
         let is_last = card.is_some_and(|index| index + 1 == self.entries.len());
+        let guessed = card.map(|index| (index, self.entries[index].height));
         let scroll_to = if jump || is_last {
             Some(ScrollTo::Bottom)
         } else {
@@ -1349,6 +1350,13 @@ impl MessagesView {
                 self.scroll_offset = output.state.clamped_offset().y;
                 self.at_bottom = self.scroll_offset >= max_offset - HEIGHT_EPSILON;
             });
+        // The place to scroll to came from a guess of the card's height. It is
+        // scrolled to again until it was drawn with its real height, or a tall card
+        // would stay with its answers below the view.
+        if let Some((index, guess)) = guessed {
+            let is_measured = (self.entries[index].height - guess).abs() <= HEIGHT_EPSILON;
+            self.permission_is_new = !(self.permission_drawn && is_measured);
+        }
         ViewScroll {
             rect: frame.response.rect,
             offset: self.scroll_offset,

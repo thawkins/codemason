@@ -404,7 +404,10 @@ impl Window {
         self.asked(what);
         let first = |app: &App| app.session.permission_queue.front().map(|it| it.id.clone());
         let id = first(self.app());
-        self.button(ALLOW);
+        // By its whole label, which is also the start of that of `Allow always`.
+        let allow = self.harness.get_by_role_and_label(Role::Button, ALLOW);
+        let at = allow.rect().center();
+        self.press_at(at);
         // The next question can be there at once.
         self.step_until("it is answered", |app| first(app) != id);
     }
