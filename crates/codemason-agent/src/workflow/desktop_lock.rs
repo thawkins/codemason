@@ -11,12 +11,33 @@
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use thiserror::Error;
 
 /// The file name of the lock inside the folder it is taken in.
 const LOCK_FILE: &str = "desktop.lock";
+
+/// A number no other acquisition in this process uses.
+///
+/// The temp file a link is published from must be this process's own: two workflows
+/// in one process take the lock with the same owner id, so a name built from the id
+/// alone would let one acquisition remove and rewrite the file another has just filled
+/// and is about to link, publishing a half-written lock that a third contender then
+/// reads as ownerless.
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// A value unique to this acquisition within this process.
+fn stamp() -> u64 {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|it| it.as_nanos() as u64)
+        .unwrap_or(0);
+    // The counter is what makes two acquisitions in the same nanosecond differ.
+    nanos ^ (NEXT.fetch_add(1, Ordering::Relaxed) << 32)
+}
 
 /// Why the lock cannot be taken.
 #[derive(Debug, Error)]
@@ -85,7 +106,8 @@ pub fn acquire_with(
     alive: impl Fn(u32) -> bool,
 ) -> Result<DesktopLock, LockError> {
     let lock = dir.join(LOCK_FILE);
-    let temp = dir.join(format!("{LOCK_FILE}.{owner}.tmp"));
+    let stamp = stamp();
+    let temp = dir.join(format!("{LOCK_FILE}.{owner}.{stamp}.tmp"));
     write_temp(&temp, owner).map_err(|source| io_error(&temp, source))?;
     // Two rounds: the second follows a stale lock that the first removed.
     for _ in 0..2 {
@@ -132,8 +154,7 @@ pub fn acquire_with(
                 // finds it gone and simply tries again. What was moved is then checked
                 // to be the stale lock that was judged dead; a fresh one caught in its
                 // place is put back and left to its owner.
-                let aside = dir.join(format!("{LOCK_FILE}.{owner}.stale"));
-                remove_temp(&aside);
+                let aside = dir.join(format!("{LOCK_FILE}.{owner}.{stamp}.stale"));
                 match fs::rename(&lock, &aside) {
                     Ok(()) => {
                         let moved = read_owner(&aside).ok().flatten();

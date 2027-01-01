@@ -275,6 +275,10 @@ impl Desk {
         // A click is given in the picture the app drew; the stream wants a point of
         // the frame that picture was cut from.
         let action = in_stream_space(&captured, action)?;
+        // Keyboard and wheel events name no window of their own, so the pointer is put
+        // on the shared window before they are sent: that is the only targeting the
+        // protocol offers.
+        let centre = window_centre(&captured)?;
         // Answered by the lock and released again, because opening the session below
         // waits for the person and that must not hold up a `stop`.
         let already_open = captured.input.lock().await.is_some();
@@ -296,7 +300,7 @@ impl Desk {
         }
         let input = captured.input.lock().await;
         let (session, node) = input.as_ref().context("the input session is missing")?;
-        send(&remote, session, *node, &action).await?;
+        send(&remote, session, *node, &action, centre).await?;
         Ok(Reply::Acted)
     }
 
@@ -373,12 +377,42 @@ fn in_stream_space(captured: &Captured, action: Action) -> Result<Action> {
     Ok(Action::Click { x, y })
 }
 
+/// Where the middle of the window is in the frame.
+///
+/// A keyboard or wheel event carries no window: the desktop sends it to whatever has
+/// the focus. Putting the pointer on the window first is the only way the protocol
+/// offers to say which window the input is for, so it needs to know where the window
+/// is, which is what the last picture says. Without a picture there is no answer, and
+/// the input is refused rather than sent to whichever program happens to be focused.
+///
+/// # Arguments
+///
+/// * `captured` - the window, with where its last picture sat in the frame.
+///
+/// # Errors
+///
+/// No picture has been taken of the window yet.
+fn window_centre(captured: &Captured) -> Result<(f64, f64)> {
+    let crop = *captured.crop.lock().unwrap_or_else(PoisonError::into_inner);
+    let crop = crop.context(
+        "look at the window before typing into it, so the input is addressed at the window the picture shows",
+    )?;
+    Ok((
+        f64::from(crop.left) + f64::from(crop.width) / 2.0,
+        f64::from(crop.top) + f64::from(crop.height) / 2.0,
+    ))
+}
+
 /// Press and release what `action` asks for, in the window whose stream is `node`.
+///
+/// `centre` is a point of that window: the keyboard and wheel events name no window of
+/// their own, so the pointer is moved there first.
 async fn send(
     remote: &RemoteDesktop,
     session: &Session<RemoteDesktop>,
     node: u32,
     action: &Action,
+    centre: (f64, f64),
 ) -> Result<()> {
     match action {
         Action::Click { x, y } => {
@@ -390,20 +424,40 @@ async fn send(
             press(remote, session, KeyState::Released, BUTTON_LEFT).await?;
         }
         Action::Type { text } => {
+            place(remote, session, node, centre).await?;
             for c in text.chars() {
                 tap_key(remote, session, keysym_of_char(c)).await?;
             }
         }
         Action::Key { name } => {
+            place(remote, session, node, centre).await?;
             let keysym = keysym_of_key(name).context("the key has no name the desktop knows")?;
             tap_key(remote, session, keysym).await?;
         }
         Action::Scroll { notches } => {
+            place(remote, session, node, centre).await?;
             remote
                 .notify_pointer_axis_discrete(session, Axis::Vertical, *notches, Default::default())
                 .await?;
         }
     }
+    Ok(())
+}
+
+/// Move the pointer to `point` of the window whose stream is `node`.
+///
+/// The wheel and the keyboard are sent to the focused window, so this is what puts the
+/// shared window in front of them.
+async fn place(
+    remote: &RemoteDesktop,
+    session: &Session<RemoteDesktop>,
+    node: u32,
+    point: (f64, f64),
+) -> Result<()> {
+    let (x, y) = point;
+    remote
+        .notify_pointer_motion_absolute(session, node, x, y, Default::default())
+        .await?;
     Ok(())
 }
 
