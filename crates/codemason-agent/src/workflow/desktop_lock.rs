@@ -69,6 +69,9 @@ pub enum LockError {
 #[derive(Debug)]
 pub struct DesktopLock {
     path: PathBuf,
+    /// The process whose id is in the lock file, so that a release can tell its own
+    /// lock from one that replaced it.
+    owner: u32,
 }
 
 impl DesktopLock {
@@ -87,11 +90,35 @@ impl DesktopLock {
 
     /// Release the lock, so the next desktop step can take it.
     ///
+    /// The file is removed only while it still names this owner, and under the same
+    /// guard a takeover uses. A handle released after its lock was taken over would
+    /// otherwise delete the lock that replaced it, and a third process could take the
+    /// name while the new owner is still driving the desktop - the very thing the lock
+    /// exists to stop.
+    ///
     /// # Errors
     /// [`LockError::Io`] when the lock file cannot be removed. It then stays taken until
     /// its owner exits.
     pub fn release(self) -> Result<(), LockError> {
-        fs::remove_file(&self.path).map_err(|source| io_error(&self.path, source))
+        let dir = self.path.parent().unwrap_or(Path::new("."));
+        let guard = dir.join(TAKEOVER_FILE);
+        // While a takeover is deciding about this file, a release must not remove it
+        // from under that decision; the takeover already has the owner's answer.
+        let Ok(_held) = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&guard)
+        else {
+            return Ok(());
+        };
+        let mine = read_owner(&self.path).ok().flatten() == Some(self.owner);
+        let removed = if mine {
+            fs::remove_file(&self.path).map_err(|source| io_error(&self.path, source))
+        } else {
+            Ok(())
+        };
+        remove_temp(&guard);
+        removed
     }
 }
 
@@ -128,7 +155,7 @@ pub fn acquire_with(
                 let held = read_owner(&lock).ok().flatten() == Some(owner);
                 remove_temp(&temp);
                 if held {
-                    return Ok(DesktopLock { path: lock });
+                    return Ok(DesktopLock { path: lock, owner });
                 }
                 return Err(LockError::Busy(0));
             }
@@ -193,7 +220,7 @@ pub fn acquire_with(
                 // Holding the name is not holding the lock: only the process whose id
                 // is in the file has it.
                 if read_owner(&lock).ok().flatten() == Some(owner) {
-                    return Ok(DesktopLock { path: lock });
+                    return Ok(DesktopLock { path: lock, owner });
                 }
                 return Err(LockError::Busy(0));
             }

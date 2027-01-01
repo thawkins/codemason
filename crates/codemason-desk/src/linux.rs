@@ -304,6 +304,13 @@ impl Desk {
             }
         }
         let input = captured.input.lock().await;
+        // Checked again here, under the lock: an action that was already past the check at
+        // the top would otherwise send through a session that `stop`, or the desktop
+        // itself, has ended since. Both set this before they close anything, so the answer
+        // is final by the time it is read here.
+        if captured.closed.load(Ordering::SeqCst) {
+            anyhow::bail!("this window is not shared any more");
+        }
         let (session, node) = input.as_ref().context("the input session is missing")?;
         send(&remote, session, *node, &action, centre).await?;
         Ok(Reply::Acted)

@@ -50,6 +50,20 @@ fn test_desktop_lock_with_no_owner_number_is_taken_over() {
     let _lock = acquire_with(dir.path(), 2, |_| true).expect("taken over");
 }
 
+/// A handle released after its lock was taken over must leave the lock that replaced it.
+/// Removing it by name would let a third process take the name while the new owner is
+/// still driving the desktop.
+#[test]
+fn test_desktop_lock_release_after_takeover_leaves_the_new_owner() {
+    let dir = test_temp_dir().expect("temp dir");
+    let first = acquire_with(dir.path(), 1, |_| true).expect("taken");
+    // The first owner is gone, so the second takes the lock over.
+    let _second = acquire_with(dir.path(), 2, |pid| pid != 1).expect("taken over");
+    first.release().expect("released");
+    let text = std::fs::read_to_string(dir.path().join("desktop.lock")).expect("lock file");
+    assert_eq!(text, "2", "the new owner's lock is left alone");
+}
+
 /// Two contenders that both read the same dead owner must not both take the lock.
 ///
 /// Removing the stale file by name let the second contender delete the lock the first
