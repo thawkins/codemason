@@ -273,7 +273,7 @@ impl Desk {
 }
 
 /// Return when the desktop ends `session`.
-async fn wait_until_closed<T: ashpd::desktop::SessionPortal>(session: &Session<T>) {
+async fn wait_until_closed<T: ashpd::desktop::SessionPortal + Sync>(session: &Session<T>) {
     if let Ok(mut closed) = session.receive_closed().await {
         closed.next().await;
     }
