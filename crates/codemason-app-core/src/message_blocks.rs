@@ -393,6 +393,17 @@ pub enum TranscriptBlock {
         /// painted in clear text (FR-021).
         secret: bool,
     },
+    /// A permission request awaiting the person, drawn as a card in the
+    /// transcript of the session that asked, anchored where the request
+    /// arrived, with the answers Allow, Deny and Allow always.
+    Permission {
+        /// The request id the answer must carry back.
+        request_id: String,
+        /// The permission being asked for, as the agent named it.
+        permission: String,
+        /// The first pattern of the request: what the call will do.
+        detail: String,
+    },
     /// A question that is no longer pending, drawn as a non-interactive
     /// settled record naming what was asked, the answer that was sent and how
     /// it ended (spec `userquestion` FR-005).
@@ -607,6 +618,9 @@ impl TranscriptBlock {
                 };
                 format!("{question}\nAnswer: {answer}\n{}", outcome.label())
             }
+            Self::Permission {
+                permission, detail, ..
+            } => format!("Permission required: {permission}\n{detail}"),
             Self::Plan { text } => text.clone(),
             Self::PlanSettled { decision } => {
                 format!("Plan decided: {}", decision.label())
@@ -692,6 +706,29 @@ impl TranscriptBlock {
             default_index,
             expire_at_ms: request.expire_at_ms,
             secret: request.secret,
+        }
+    }
+
+    /// The permission card for `request`, drawn in the transcript of the session
+    /// that asked.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - the permission request the agent published.
+    ///
+    /// # Returns
+    ///
+    /// A [`TranscriptBlock::Permission`] of it.
+    #[must_use]
+    pub fn permission(request: &codemason_agent::permission::PermissionRequest) -> Self {
+        Self::Permission {
+            request_id: request.id.clone(),
+            permission: sanitize_terminal(&request.permission).into_owned(),
+            detail: request
+                .patterns
+                .first()
+                .map(|pattern| sanitize_terminal(pattern).into_owned())
+                .unwrap_or_default(),
         }
     }
 

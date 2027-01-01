@@ -441,6 +441,8 @@ mod test_parked_session_state;
 mod test_perf_render_idle;
 #[path = "test_permission_answer_guard.rs"]
 mod test_permission_answer_guard;
+#[path = "test_permission_blocks.rs"]
+mod test_permission_blocks;
 #[path = "test_permission_countdown.rs"]
 mod test_permission_countdown;
 #[path = "test_permission_preview.rs"]
