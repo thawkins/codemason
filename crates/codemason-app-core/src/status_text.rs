@@ -1130,6 +1130,72 @@ pub const OTHER_SESSION_BUSY: &str = "that session is running; stop it first";
 pub const SESSION_AGENT_BUSY: &str =
     "a sub-agent or teammate of that session is still running; stop it first";
 
+/// The title of the notice a refused delete raises.
+///
+/// A refused delete leaves the session exactly as it was, so the reason is put
+/// where the answer was given: a status line alone is easy to miss when the
+/// confirmation closes and nothing else on the screen changes.
+pub const DELETE_REFUSED_TITLE: &str = " Cannot delete session ";
+
+/// A turn of the session is still running, so the delete is refused.
+pub const DELETE_TURN_BUSY: &str =
+    "this session is still answering a turn; press Esc to stop it, then delete it";
+
+/// The session is compacting its history, so the delete is refused.
+pub const DELETE_COMPACTING: &str =
+    "this session is still compacting its history; wait for it to finish, then delete it";
+
+/// A message the session has queued is parked behind its compaction.
+pub const DELETE_SEND_QUEUED: &str = "this session has a message waiting behind its \
+                                      compaction; wait for it to finish, then delete it";
+
+/// The run `task` of the session is still `status`, so the delete is refused.
+///
+/// A `suspended` run counts: it is paused, not finished, and it can be resumed
+/// into the session that the delete would remove. The reason names the run and
+/// the state it is in, because "that session is running" is simply not true of
+/// a session whose only work is a run that was parked long ago - and a refusal
+/// nobody can act on is a refusal that reads as nothing having happened.
+#[must_use]
+pub fn delete_run_busy(task: &str, status: &str) -> String {
+    format!("the run {task} of this session is still {status}; stop it, then delete it")
+}
+
+/// How to get past [`DELETE_TURN_BUSY`].
+pub const DELETE_TURN_BUSY_HELP: &str = "Stop the turn first: open the session, or bring its \
+     window forward, and press Esc - the stop control beside the prompt does the same. The \
+     session stops counting as working when the turn ends; delete it then.";
+
+/// How to get past [`DELETE_COMPACTING`].
+pub const DELETE_COMPACTING_HELP: &str = "A compaction writes the session's own history back \
+     when it finishes, so deleting now would leave that history behind. Leave the session open \
+     and wait until it says the compaction is done, then delete it again.";
+
+/// How to get past [`DELETE_SEND_QUEUED`].
+pub const DELETE_SEND_QUEUED_HELP: &str = "The message queued behind the compaction is sent when \
+     the compaction ends, and it starts a turn. Wait for the compaction to finish, stop that turn \
+     if it starts, then delete the session.";
+
+/// How to get past the refusal [`delete_run_busy`] words.
+pub const DELETE_RUN_BUSY_HELP: &str = "End the run first: run `/cancel <task>` with the id named \
+     above, or use the trash control on that run's row in the Sessions list. A paused run is \
+     suspended, not finished, so it keeps the session until it is ended; the run's row leaves \
+     the list once it has stopped, and the delete then goes through.";
+
+/// How to get past [`SESSION_AGENT_BUSY`] when a delete is refused.
+pub const DELETE_CHILD_BUSY_HELP: &str = "End the sub-agent or teammate first: run `/cancel \
+     <task>` with its id, or use the trash control on its row in the Sessions list. Then delete \
+     the session.";
+
+/// The sub-session `session` of the session being deleted still works.
+///
+/// Named rather than called "a sub-agent": a tree can hold several, and the
+/// one that has to be stopped is the one this names.
+#[must_use]
+pub fn delete_child_busy(session: &str) -> String {
+    format!("the sub-session {session} of this session is still running; stop it, then delete it")
+}
+
 /// The named session works, so it is not reset.
 pub const SESSION_RESET_BUSY: &str =
     "that session is still working; wait for it to finish, or stop it, before resetting";

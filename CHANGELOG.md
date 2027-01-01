@@ -21,6 +21,14 @@
 
 ### Fixed
 
+- **Deleting a session says why it was refused.** Confirming a session delete that the guard
+  refused closed the dialog, left the row in place and said nothing where you were looking: the
+  reason went to the status line only. The refusal now opens a dialog titled `Cannot delete
+  session` that names what is still there - the turn, the compaction, the message waiting behind
+  one, or the run and the state it is in (`running`, `suspended`, `terminating`) - and says what to
+  do about it, such as `Esc` for a turn or `/cancel <task>` (or the trash control on the run's row)
+  for a run or sub-agent, after which the delete goes through. A paused run used to be reported as
+  "still running", which is not true of it and left nothing to act on.
 - **Workflows: a cost limit typed in the editor** lost its decimal point: `1.5` in "Most cost in US
   dollars" became 15. The field now keeps the point, and asks for the short form of a number such as
   `2.50`.
