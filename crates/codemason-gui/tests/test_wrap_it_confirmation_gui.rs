@@ -12,7 +12,7 @@ use codemason_app_core::status_text;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::wrap_it::{
     CANCEL_WRAP_IT, CONFIRM_WRAP_IT, Confirmed, READING_TARGETS, TARGET_LABEL, WRAP_IT_TITLE,
-    is_open, open_for, show,
+    is_open, open_for, protected_body, show,
 };
 use codemason_gui::keys::default_keymap;
 use codemason_gui::palette::Palette;
@@ -273,6 +273,7 @@ fn checkout(dir: &Path) {
 fn into_branch(branch: &str) -> Confirmed {
     Confirmed {
         target: Some(branch.to_owned()),
+        force: None,
     }
 }
 
@@ -345,5 +346,123 @@ fn test_wrap_it_without_a_remote_asks_for_no_branch() {
     assert!(harness.query_by_label(TARGET_LABEL).is_none());
     harness.key_press(egui::Key::Enter);
     harness.run();
-    assert_eq!(*harness.state(), [Confirmed { target: None }]);
+    assert_eq!(
+        *harness.state(),
+        [Confirmed {
+            target: None,
+            force: None
+        }]
+    );
+}
+
+/// A repository on `main`, which its remote calls its default branch: the
+/// checkout is on a shared branch, so the dialog has to say so.
+fn shared_checkout(dir: &Path) {
+    git(dir, &["init", "--quiet", "--initial-branch=main"]);
+    git(dir, &["commit", "--quiet", "--allow-empty", "-m", "main"]);
+    git(dir, &["remote", "add", "origin", "file:///nonexistent.git"]);
+    git(dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(
+        dir,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+}
+
+#[test]
+fn test_wrap_it_shared_branch_body_names_the_branch_and_the_target() {
+    let body = protected_body("main", Some("trunk"));
+    assert!(body.contains("`main` is a shared branch"), "{body}");
+    assert!(body.contains("pushes `main` itself"), "{body}");
+    assert!(body.contains("merging it into `trunk`"), "{body}");
+    // With no branch to merge into the sentence still says what is pushed.
+    let alone = protected_body("main", None);
+    assert!(alone.contains("pushes `main` itself."), "{alone}");
+    assert!(!alone.contains("merging it into"), "{alone}");
+}
+
+#[test]
+fn test_wrap_it_on_a_shared_branch_asks_and_answers_force() {
+    let scratch = support::Scratch::new();
+    shared_checkout(scratch.dir());
+    let (runtime, mut harness) = dialog_for(scratch.dir());
+    read_targets(&runtime, &mut harness);
+
+    // The body names the branch it is about to push, so the answer is given
+    // knowingly...
+    assert!(
+        harness
+            .query_by_label_contains("`main` is a shared branch")
+            .is_some(),
+        "the dialog does not say the branch is shared"
+    );
+    // ... and the answer carries that branch, which is what lets app-core wrap the
+    // branch the person read about, and refuse if the checkout has moved by then.
+    harness.get_by_label(CONFIRM_WRAP_IT).click();
+    harness.run();
+    assert_eq!(
+        *harness.state(),
+        [Confirmed {
+            target: None,
+            force: Some("main".to_string())
+        }]
+    );
+}
+
+#[test]
+fn test_wrap_it_does_not_answer_on_the_frame_the_shared_warning_appears() {
+    // The read that reveals a shared branch lands frames after the dialog opened,
+    // so the opening-frame guard is long spent. The frame that first shows the
+    // warning must not be answerable by an Enter meant for what was there before.
+    let scratch = support::Scratch::new();
+    shared_checkout(scratch.dir());
+    let (runtime, mut harness) = dialog_for(scratch.dir());
+    let mut seen = false;
+    for _ in 0..1000 {
+        runtime.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        });
+        harness.run();
+        if harness
+            .query_by_label_contains("`main` is a shared branch")
+            .is_some()
+        {
+            seen = true;
+            break;
+        }
+    }
+    assert!(seen, "the warning never appeared");
+    assert!(
+        harness.state().is_empty(),
+        "the frame that first showed the warning answered itself"
+    );
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(
+        *harness.state(),
+        [Confirmed {
+            target: None,
+            force: Some("main".to_string())
+        }]
+    );
+}
+
+#[test]
+fn test_wrap_it_on_a_feature_branch_asks_nothing_about_a_shared_branch() {
+    let scratch = support::Scratch::new();
+    checkout(scratch.dir());
+    let (runtime, mut harness) = dialog_for(scratch.dir());
+    read_targets(&runtime, &mut harness);
+    assert!(
+        harness
+            .query_by_label_contains("is a shared branch")
+            .is_none(),
+        "a feature branch is not asked about"
+    );
+    harness.get_by_label(CONFIRM_WRAP_IT).click();
+    harness.run();
+    assert_eq!(*harness.state(), [into_branch("feature/parent")]);
 }

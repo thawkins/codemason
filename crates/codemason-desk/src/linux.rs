@@ -42,6 +42,8 @@ struct Captured {
     /// Where the window began in the frame of the latest picture: the points of a click
     /// are those of that picture.
     origin: Mutex<(u32, u32)>,
+    /// How large that window was: a point of a click has to be one of its points.
+    size: Mutex<(u32, u32)>,
 }
 
 /// The open captures.
@@ -191,6 +193,7 @@ impl Desk {
             session,
             node,
             origin: Mutex::default(),
+            size: Mutex::default(),
         });
         let window = {
             let mut windows = self.windows();
@@ -237,6 +240,7 @@ impl Desk {
             .origin
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = picture.origin;
+        *captured.size.lock().unwrap_or_else(PoisonError::into_inner) = picture.size;
         Ok(Reply::Picture {
             png: STANDARD.encode(picture.png),
         })
@@ -267,6 +271,16 @@ impl Desk {
             .origin
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        // The point is one of the picture the step decided from, so it has to be a
+        // point of the window. Without this an out-of-range point is sent as it
+        // stands, and where the desktop puts the pointer is then up to the compositor.
+        let (width, height) = *captured.size.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((x, y)) = action.point() {
+            ensure!(
+                x < width && y < height,
+                "the point ({x}, {y}) is outside the window, which is {width} by {height}"
+            );
+        }
         let action = in_frame(action, origin);
         send(remote, session, captured.node, &action).await?;
         Ok(Reply::Acted)

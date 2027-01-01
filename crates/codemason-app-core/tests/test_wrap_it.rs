@@ -15,7 +15,8 @@ use std::process::Command;
 
 use codemason_app_core::app::UiCommand;
 use codemason_app_core::app::wrap_it::{
-    WRAP_IT_PROMPT, branch_is_protected, default_branch_of, wrap_prompt, wrap_targets,
+    WRAP_IT_PROMPT, branch_is_protected, default_branch_of, default_branch_prompt, wrap_prompt,
+    wrap_targets,
 };
 use codemason_app_core::status_text;
 
@@ -441,23 +442,148 @@ async fn test_wrap_it_targets_start_with_the_parent_branch() {
 
     // Work that is not committed yet: the child is still part of its parent.
     std::fs::write(dir.join("work.txt"), "work").expect("write");
-    assert_eq!(wrap_targets(dir.clone()).await, expected, "uncommitted");
+    assert_eq!(
+        wrap_targets(dir.clone()).await.branches,
+        expected,
+        "uncommitted"
+    );
 
     // The same choice once it is committed, and once the child is pushed: the
     // branch itself is never a target.
     git(&dir, &["add", "work.txt"]);
     git(&dir, &["commit", "--quiet", "-m", "work"]);
-    assert_eq!(wrap_targets(dir.clone()).await, expected, "committed");
+    assert_eq!(
+        wrap_targets(dir.clone()).await.branches,
+        expected,
+        "committed"
+    );
     git(&dir, &["push", "--quiet", "origin", "feature/child"]);
-    assert_eq!(wrap_targets(dir).await, expected, "pushed");
+    assert_eq!(wrap_targets(dir).await.branches, expected, "pushed");
 }
 
 #[tokio::test]
-async fn test_wrap_it_has_no_targets_where_there_is_no_choice() {
+async fn test_wrap_it_reports_a_shared_branch_instead_of_withholding_it() {
+    // No remote: no branch to merge into, and nothing shared to guard.
     let local = repo_on("targets_no_remote", "feature/local");
-    assert!(wrap_targets(local).await.is_empty(), "no remote");
+    let targets = wrap_targets(local).await;
+    assert_eq!(targets.branch.as_deref(), Some("feature/local"));
+    assert!(targets.branches.is_empty(), "no remote");
+    assert!(!targets.protected, "a feature branch is not shared");
+
+    // The remote's own default branch comes back as shared rather than as no
+    // answer at all, so a frontend can name it before it pushes it.
     let shared = clone_on_remote_default("targets_on_default");
-    assert!(wrap_targets(shared).await.is_empty(), "a refused branch");
+    let targets = wrap_targets(shared).await;
+    assert_eq!(targets.branch.as_deref(), Some("trunk"));
+    assert!(targets.protected, "the remote's default branch is shared");
+}
+
+#[tokio::test]
+async fn test_wrap_it_confirmed_wraps_a_shared_branch() {
+    // The dialog asked, and the person said yes: the shared branch is wrapped,
+    // which is the one path that lets it through (`wrap_it_into_confirmed`).
+    let (mut app, _dir) = app_on("confirmed_main", "main");
+    app.session.selected_model = Some("unregistered-test-model".to_string());
+    let before = app.session.messages.len();
+
+    app.wrap_it_into_confirmed("main".to_string(), None);
+    settle(&mut app).await;
+
+    let last = app.session.messages.last().expect("the injected message");
+    assert_eq!(app.session.messages.len(), before + 1);
+    assert_eq!(last.text_content(), WRAP_IT_PROMPT);
+    assert_eq!(app.input_queue_len(), 0, "the turn started, not queued");
+    assert!(
+        !app.status.contains(status_text::PROTECTED_BRANCH),
+        "the confirmed branch is not refused, got {:?}",
+        app.status
+    );
+}
+
+#[tokio::test]
+async fn test_wrap_it_confirmed_for_another_branch_is_refused() {
+    // The dialog named `main`; by the time the check lands the checkout is on
+    // `devel`. The consent was for a branch the person read about, so it is not
+    // spent on this one.
+    let (mut app, dir) = app_on("confirmed_other_branch", "main");
+    app.session.selected_model = Some("unregistered-test-model".to_string());
+    app.wrap_it_into_confirmed("main".to_string(), None);
+    git(&dir, &["symbolic-ref", "HEAD", "refs/heads/devel"]);
+    settle(&mut app).await;
+
+    assert_eq!(app.session.messages.len(), 0, "nothing is injected");
+    assert_eq!(app.input_queue_len(), 0, "nothing is queued");
+    assert_eq!(
+        app.status,
+        status_text::wrap_it_protected("devel"),
+        "the branch nobody was asked about is refused, got {:?}",
+        app.status
+    );
+}
+
+#[tokio::test]
+async fn test_wrap_it_confirmed_waits_for_a_free_boundary_instead_of_queueing() {
+    // A confirmation belongs to the branch the person read about, and a queued entry
+    // is checked again later against a checkout that can have moved. So a confirmed
+    // wrap is never queued - one entry's consent cannot be spent by another's.
+    let (mut app, _dir) = app_on("confirmed_busy", "main");
+    app.session.is_processing = true;
+    app.wrap_it_into_confirmed("main".to_string(), None);
+    settle(&mut app).await;
+
+    assert_eq!(app.input_queue_len(), 0, "nothing is queued");
+    assert!(
+        app.status.contains("a turn is running"),
+        "the status says to wrap again when the turn ends, got {:?}",
+        app.status
+    );
+}
+
+#[tokio::test]
+async fn test_wrap_it_confirmed_on_the_remote_default_asks_for_the_push_alone() {
+    // `autofix_add` refuses a request whose branch is the remote's default, so the
+    // instruction must not promise one: it asks for the commit and the push only.
+    let dir = clone_on_remote_default("confirmed_trunk");
+    let mut app = app_in(dir);
+    app.session.selected_model = Some("unregistered-test-model".to_string());
+    app.wrap_it_into_confirmed("trunk".to_string(), None);
+    settle(&mut app).await;
+
+    let last = app.session.messages.last().expect("the injected message");
+    assert_eq!(last.text_content(), default_branch_prompt());
+    assert!(
+        last.text_content().contains("Do not call `autofix_add`"),
+        "{}",
+        last.text_content()
+    );
+    assert_ne!(
+        last.text_content(),
+        WRAP_IT_PROMPT,
+        "a request cannot be opened from the remote's default branch"
+    );
+}
+
+#[tokio::test]
+async fn test_wrap_it_unconfirmed_queued_press_still_drops_a_shared_branch() {
+    // Without the answer, a press on a shared branch is refused where it always was
+    // and nothing reaches the queue, so no entry can inherit a confirmation.
+    let (mut app, _dir) = app_on("unconfirmed_queued", "main");
+    app.session.is_processing = true;
+    app.wrap_it_into(None);
+    settle(&mut app).await;
+    assert_eq!(app.input_queue_len(), 0, "the press is refused");
+    assert_eq!(
+        app.status,
+        status_text::wrap_it_protected("main"),
+        "the refusal names the branch, got {:?}",
+        app.status
+    );
+
+    app.session.is_processing = false;
+    let before = app.session.messages.len();
+    app.advance_input_queue().await;
+
+    assert_eq!(app.session.messages.len(), before, "no turn was started");
 }
 
 #[tokio::test]

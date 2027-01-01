@@ -4280,7 +4280,9 @@ impl App {
         // and the instruction would then commit and push from a branch this
         // action refuses. Both reads are local (`symbolic-ref`), so no remote is
         // queried on this path: the default branch the press resolved is the one
-        // the re-check compares against.
+        // the re-check compares against. A confirmed press is never queued at all
+        // (`App::start_wrap_turn`), so no entry here carries a consent that another
+        // one could inherit.
         if origin == MessageOrigin::WrapIt {
             let default_branch = self.session.wrap_it_default_branch.clone();
             let branch = current_branch(&self.branch_directory());

@@ -70,6 +70,16 @@
 
 ### Changed
 
+- **Wrap it asks before it pushes a shared branch.** On `main`, `master`, `devel` or the branch
+  the remote calls its default, the confirmation dialog now says so in its body - naming the branch
+  it will commit and push, and the branch the request merges into - and confirming it wraps that
+  branch anyway (`App::wrap_it_into_confirmed`). The answer carries the branch the person read
+  about, so a checkout that moved while the dialog was open is refused rather than wrapped, and a
+  confirmed wrap is never queued behind a running turn: it asks to be pressed again. On the
+  remote's own default branch the instruction asks for the commit and the push alone, because
+  `autofix_add` opens no request from that branch. Before, the dialog offered nothing there and the
+  press only ended with the "it can only be pushed by hand" warning. A press that does not come
+  from the dialog still refuses, as does a checkout on no branch at all.
 - The buttons that add a step in the workflow editor stand in a box labelled **Add**, which leaves
   more room for the list of steps.
 - **Permission requests are cards, not dialogs.** A request appears in the transcript of the session

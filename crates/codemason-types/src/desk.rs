@@ -103,6 +103,15 @@ impl Action {
         matches!(self, Self::Click { .. } | Self::At { .. })
     }
 
+    /// The point of the window this action is for, when it names one.
+    #[must_use]
+    pub const fn point(&self) -> Option<(u32, u32)> {
+        match self {
+            Self::Click { x, y } | Self::At { x, y, .. } => Some((*x, *y)),
+            Self::Type { .. } | Self::Key { .. } | Self::Scroll { .. } => None,
+        }
+    }
+
     /// Whether this action may be done at all. It says why not when it may not; the
     /// position of a click is checked against the window by the program that does it.
     ///

@@ -96,6 +96,14 @@ impl<'a> Confirmation<'a> {
         self
     }
 
+    /// The same dialog with another body: what the command is about to do, said
+    /// for the case this frame is asking about.
+    #[must_use]
+    pub const fn with_body(mut self, body: &'a str) -> Self {
+        self.body = body;
+        self
+    }
+
     /// `id` for `window`, or for all windows.
     fn slot(&self, window: ViewportId, id: Id) -> Id {
         if self.is_per_window {
