@@ -16,8 +16,8 @@ use codemason_storage::{WorkflowRunRow, WorkflowStepRow};
 use codemason_types::sanitize::REDACTION_PLACEHOLDER;
 use codemason_workflow::items::ListSource;
 use codemason_workflow::{
-    Exit, ItemText, OutputView, Reference, RunState, Step, Workflow, references, render,
-    render_item, skipped_output,
+    Decision, Exit, ItemText, OutputView, Reference, RunState, Step, Value, ValueSource, Workflow,
+    decide, references, render, render_item, skipped_output,
 };
 
 use super::steps::CommandItem;
@@ -150,20 +150,10 @@ impl Progress {
                         return Err(anyhow!("the step `{step}` with the list did not run"));
                     }
                 };
-                let source = match self.workflow.steps.get(&step) {
-                    Some(Step::Command { .. } | Step::Check { run: Some(_), .. }) => {
-                        ListSource::Command
-                    }
-                    Some(
-                        Step::Agent { .. }
-                        | Step::Check { run: None, .. }
-                        | Step::Foreach { .. }
-                        | Step::Team { .. }
-                        | Step::Desktop { .. }
-                        | Step::Condition { .. }
-                        | Step::Approval { .. },
-                    )
-                    | None => ListSource::Text,
+                let source = if self.is_command(&step) {
+                    ListSource::Command
+                } else {
+                    ListSource::Text
                 };
                 // A path with a hidden part names another file, or none.
                 if source == ListSource::Command && text.contains(REDACTION_PLACEHOLDER) {
@@ -175,6 +165,69 @@ impl Progress {
                 Ok((text, source))
             }
             Reference::Item => Err(anyhow!("the list cannot be an item")),
+        }
+    }
+
+    /// The answer of the condition `step`. It is uncertain when the step that it
+    /// reads did not run.
+    ///
+    /// # Errors
+    ///
+    /// For a step that validation does not accept.
+    pub(super) fn decide(&self, step: &str) -> anyhow::Result<Decision> {
+        let Some(Step::Condition {
+            value,
+            field,
+            compare,
+            with,
+        }) = self.workflow.steps.get(step)
+        else {
+            return Err(anyhow!("step `{step}` is not a condition"));
+        };
+        let reference = references(value)?.pop();
+        let (text, source) = match reference.context("the value is not a placeholder")? {
+            Reference::Input(name) => {
+                let Some(text) = self.inputs.get(&name) else {
+                    let reason = format!("the input `{name}` has no value");
+                    return Ok(Decision::uncertain(reason));
+                };
+                (text.clone(), ValueSource::Input)
+            }
+            Reference::StepOutput(step) => match self.state.output_view(&step) {
+                OutputView::Latest if self.is_command(&step) => {
+                    (self.latest_output(&step), ValueSource::Command)
+                }
+                OutputView::Latest => (self.latest_output(&step), ValueSource::Other),
+                OutputView::Skipped | OutputView::Empty => {
+                    return Ok(Decision::uncertain(format!(
+                        "the step `{step}` did not run"
+                    )));
+                }
+            },
+            Reference::Item => return Err(anyhow!("the value cannot be an item")),
+        };
+        let value = Value {
+            text: &text,
+            source,
+        };
+        let field = field.as_deref();
+        Ok(decide(value, field, *compare, with, REDACTION_PLACEHOLDER))
+    }
+
+    /// Whether the output of `step` is what the `Bash` tool returned.
+    fn is_command(&self, step: &str) -> bool {
+        match self.workflow.steps.get(step) {
+            Some(Step::Command { .. } | Step::Check { run: Some(_), .. }) => true,
+            Some(
+                Step::Agent { .. }
+                | Step::Check { run: None, .. }
+                | Step::Foreach { .. }
+                | Step::Team { .. }
+                | Step::Desktop { .. }
+                | Step::Condition { .. }
+                | Step::Approval { .. },
+            )
+            | None => false,
         }
     }
 
