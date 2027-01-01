@@ -65,6 +65,10 @@
 
 ### Changed
 
+- **Auto-fix watches a request for 25 wake-ups, not 10.** `vcs.autofix.max_total_attempts`
+  counts the wake-ups of a request across all of its commits since Auto-fix was turned on, and
+  its default is now 25, so a request that takes several review rounds is not paused as early.
+  Set the key to any number to choose your own; it is still at least 1.
 - **`loop.cost_limit` can be reached sooner.** Input tokens of Bedrock Converse models now count
   towards it; before, they counted as 0. So do the cached input tokens of Anthropic models, also on
   Bedrock, and the thinking tokens of Gemini and xAI.

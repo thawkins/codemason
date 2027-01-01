@@ -4975,7 +4975,7 @@ pub struct VcsAutofixConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_attempts: Option<u32>,
     /// Wake-ups per request, across all its commits and trigger kinds, before
-    /// Auto-fix pauses; default 10, at least 1. `max_attempts` alone resets on
+    /// Auto-fix pauses; default 25, at least 1. `max_attempts` alone resets on
     /// every push, so an agent that pushes on each wake-up would never reach it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_total_attempts: Option<u32>,
@@ -5016,10 +5016,10 @@ impl VcsAutofixConfig {
     }
 
     /// Wake-ups per request across all its commits and kinds since Auto-fix
-    /// was last turned on: default 10, at least 1.
+    /// was last turned on: default 25, at least 1.
     #[must_use]
     pub fn max_total_attempts(&self) -> u32 {
-        self.max_total_attempts.unwrap_or(10).max(1)
+        self.max_total_attempts.unwrap_or(25).max(1)
     }
 
     /// Whether new bindings start with Auto-fix on.
