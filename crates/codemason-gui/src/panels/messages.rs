@@ -616,6 +616,10 @@ impl Entry {
                         spec_widget::settled_height(outcome, rows.label)
                     }
                     TranscriptBlock::ResearchRun { .. } => research_card_height(rows),
+                    // A permission request is answered in the permission dialog
+                    // (`crate::dialogs::permission`), so this file draws nothing
+                    // for its block.
+                    TranscriptBlock::Permission { .. } => 0.0,
                     TranscriptBlock::Code { .. } => lines.mul_add(
                         rows.code,
                         rows.header + space::XS + CARD_PADDING + CARD_STROKE,
@@ -2501,6 +2505,10 @@ fn draw_blocks(
             TranscriptBlock::Image { name, path } => {
                 image_block_ui(ui, block, name, path, palette, actions);
             }
+            // A permission request is answered in the permission dialog
+            // (`crate::dialogs::permission`), not from the transcript, so its
+            // block is the record of where it was asked and draws nothing here.
+            TranscriptBlock::Permission { .. } => {}
         }
     }
     if streaming && matches!(entry.kind, EntryKind::Message(MessageRole::Assistant)) {
@@ -2632,7 +2640,9 @@ fn hides_as_thinking(block: &TranscriptBlock) -> bool {
         | TranscriptBlock::SpecSettled { .. }
         // A run's card is its own surface: it is never thinking, never folded
         // into an activity run, and holds no diff.
-        | TranscriptBlock::ResearchRun { .. } => false,
+        | TranscriptBlock::ResearchRun { .. }
+        // Neither is the block of a permission request.
+        | TranscriptBlock::Permission { .. } => false,
     }
 }
 
@@ -3711,6 +3721,9 @@ fn activity_ui(
                     | TranscriptBlock::Workflow { .. }
                     | TranscriptBlock::Spec { .. }
                     | TranscriptBlock::SpecSettled { .. }
+                    // Never folded into a group (`activity::folds`), so a group
+                    // cannot hold one either.
+                    | TranscriptBlock::Permission { .. }
                     | TranscriptBlock::ResearchRun { .. } => {}
                 TranscriptBlock::Diff(diff) => {
                     diff_ui(ui, id.with(index), entry, diff, palette, actions);
@@ -3746,6 +3759,7 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
                     | TranscriptBlock::Workflow { .. }
                     | TranscriptBlock::Spec { .. }
                     | TranscriptBlock::SpecSettled { .. }
+                    | TranscriptBlock::Permission { .. }
                     | TranscriptBlock::ResearchRun { .. } => None,
                 }));
             }
@@ -3765,6 +3779,7 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
             | TranscriptBlock::Workflow { .. }
             | TranscriptBlock::Spec { .. }
             | TranscriptBlock::SpecSettled { .. }
+            | TranscriptBlock::Permission { .. }
             | TranscriptBlock::ResearchRun { .. } => {}
         }
     }
@@ -3825,6 +3840,7 @@ fn thinking_only(group: &ActivityGroup) -> Option<Vec<&[StyledLine]>> {
             | TranscriptBlock::Workflow { .. }
             | TranscriptBlock::Spec { .. }
             | TranscriptBlock::SpecSettled { .. }
+            | TranscriptBlock::Permission { .. }
             | TranscriptBlock::ResearchRun { .. } => None,
         })
         .collect()
