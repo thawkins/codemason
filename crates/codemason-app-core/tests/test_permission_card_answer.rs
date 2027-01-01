@@ -87,5 +87,11 @@ async fn test_permission_card_before_the_answer_delay_does_nothing() {
     app.note_permission_front();
 
     assert!(!app.answer_permission_request("card-early", PermissionDecision::Always));
-    assert!(replies(&mut bus).is_empty());
+    // `assert_eq!`, not `assert!(..is_empty())`: the lint refuses the latter, and
+    // an equality check also prints what was published if an early answer leaks.
+    assert_eq!(
+        replies(&mut bus),
+        Vec::<String>::new(),
+        "an answer before the delay publishes nothing"
+    );
 }
