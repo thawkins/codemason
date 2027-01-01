@@ -62,6 +62,102 @@ fn is_progress_status(status: &str) -> bool {
         || status == crate::status_text::HALTED
 }
 
+/// Work still in flight in a session tree, as a delete has to name it.
+///
+/// A refused delete is only actionable if it says *what* is still there and
+/// *how to end it*, so the guard answers with this value rather than a bare
+/// string: the delete renders [`TreeBusy::reason`] and [`TreeBusy::help`] in
+/// its dialog, while archiving a session and removing a project ask the same
+/// question of the same work and keep the wording they have always used
+/// ([`TreeBusy::generic`]).
+///
+/// Naming the work matters most for a session whose only run was parked as
+/// `suspended` days ago: "that session is running" is not true of it, and a
+/// refusal nobody can act on reads exactly like nothing having happened.
+#[derive(Debug, Clone)]
+enum TreeBusy {
+    /// A turn of the session is still running.
+    Turn,
+    /// The session is compacting its history: a manual compaction, an
+    /// automatic one, or a `/compress` run.
+    Compacting,
+    /// A message the session queued is parked behind its compaction.
+    SendQueued,
+    /// The run `task` of the session is still in `status`.
+    Run {
+        /// The task, as the Agents pane and `/cancel` name it.
+        task: String,
+        /// The state it is still in.
+        status: codemason_agent::task::TaskStatus,
+    },
+    /// A sub-agent or teammate session of the tree still works.
+    Child {
+        /// The sub-session that was seen running, when a view of it is the
+        /// reason.
+        session: Option<String>,
+        /// The run inside the tree that is still live, when that is the
+        /// reason.
+        run: Option<(String, codemason_agent::task::TaskStatus)>,
+    },
+    /// A view of the session is flagged as working with nothing behind the
+    /// flag that this code can name.
+    Unnamed,
+}
+
+impl TreeBusy {
+    /// What is still working, in the words the delete dialog shows.
+    #[must_use]
+    fn reason(&self) -> String {
+        match self {
+            Self::Turn => crate::status_text::DELETE_TURN_BUSY.to_string(),
+            Self::Compacting => crate::status_text::DELETE_COMPACTING.to_string(),
+            Self::SendQueued => crate::status_text::DELETE_SEND_QUEUED.to_string(),
+            Self::Run { task, status } => crate::status_text::delete_run_busy(
+                &codemason_agent::task::display_task_id(task),
+                status.as_str(),
+            ),
+            Self::Child { run, session } => match (run, session) {
+                (Some((task, status)), _) => crate::status_text::delete_run_busy(
+                    &codemason_agent::task::display_task_id(task),
+                    status.as_str(),
+                ),
+                (None, Some(session)) => {
+                    crate::status_text::delete_child_busy(&short_session_id(session))
+                }
+                (None, None) => crate::status_text::SESSION_AGENT_BUSY.to_string(),
+            },
+            Self::Unnamed => crate::status_text::OTHER_SESSION_BUSY.to_string(),
+        }
+    }
+
+    /// What the reader can do to make the delete possible.
+    #[must_use]
+    fn help(&self) -> String {
+        match self {
+            Self::Turn => crate::status_text::DELETE_TURN_BUSY_HELP.to_string(),
+            Self::Compacting => crate::status_text::DELETE_COMPACTING_HELP.to_string(),
+            Self::SendQueued => crate::status_text::DELETE_SEND_QUEUED_HELP.to_string(),
+            Self::Run { .. } => crate::status_text::DELETE_RUN_BUSY_HELP.to_string(),
+            Self::Child { .. } => crate::status_text::DELETE_CHILD_BUSY_HELP.to_string(),
+            Self::Unnamed => "Open the session and press Esc, then wait until its row in the \
+                              Sessions list stops showing it as working, and delete it again."
+                .to_string(),
+        }
+    }
+
+    /// The wording archiving a session and removing a project have always
+    /// used, which says only that the tree is busy.
+    #[must_use]
+    fn generic(self) -> String {
+        match self {
+            Self::Child { .. } => crate::status_text::SESSION_AGENT_BUSY.to_string(),
+            Self::Turn | Self::Compacting | Self::SendQueued | Self::Run { .. } | Self::Unnamed => {
+                crate::status_text::OTHER_SESSION_BUSY.to_string()
+            }
+        }
+    }
+}
+
 /// A team agent a prompt can be typed to.
 enum TeamAgent {
     /// A team leader, running as `agent_name`.
@@ -1716,7 +1812,8 @@ impl App {
             .session_tree_ids(id)
             .map_err(|e| e.to_string())?;
         let started_elsewhere = self.runs_started_elsewhere(&tree);
-        self.check_tree_idle_with(id, &tree, &started_elsewhere)?;
+        self.check_tree_idle_with(id, &tree, &started_elsewhere)
+            .map_err(TreeBusy::generic)?;
         for (task_id, session) in &started_elsewhere {
             self.dispatch_task_cancel(task_id, session);
         }
@@ -2479,13 +2576,16 @@ impl App {
     ///
     /// Returns a message when the session is running or does not exist.
     pub fn request_delete_session(&mut self, id: &str) -> Result<(), String> {
-        let tree = self
-            .storage
-            .session_tree_ids(id)
-            .map_err(|e| e.to_string())?;
-        self.check_tree_idle(id, &tree)?;
+        let tree = match self.storage.session_tree_ids(id) {
+            Ok(tree) => tree,
+            Err(e) => return Err(self.refuse_delete(e.to_string(), None)),
+        };
+        if let Err(busy) = self.check_tree_idle_with(id, &tree, &self.runs_started_elsewhere(&tree))
+        {
+            return Err(self.refuse_tree_busy(busy));
+        }
         if tree.is_empty() {
-            return Err(crate::status_text::session_not_found(id));
+            return Err(self.refuse_delete(crate::status_text::session_not_found(id), None));
         }
         let title = match self.session_title(id) {
             t if t.is_empty() => format!("untitled {}", short_session_id(id)),
@@ -2495,10 +2595,10 @@ impl App {
         // removes the row the path would be read from. A session that works in
         // the project's own checkout has no worktree, and the dialog then offers
         // no worktree choice.
-        let checkout = self
-            .storage
-            .session_checkout(id)
-            .map_err(|e| e.to_string())?;
+        let checkout = match self.storage.session_checkout(id) {
+            Ok(checkout) => checkout,
+            Err(e) => return Err(self.refuse_delete(e.to_string(), None)),
+        };
         let worktree = checkout.and_then(|checkout| {
             let path = checkout.worktree?;
             Some(crate::app::DeleteWorktree {
@@ -2532,13 +2632,17 @@ impl App {
             return Err("no sessions to delete".to_string());
         }
         for id in &ids {
-            let tree = self
-                .storage
-                .session_tree_ids(id)
-                .map_err(|e| e.to_string())?;
-            self.check_tree_idle(id, &tree)?;
+            let tree = match self.storage.session_tree_ids(id) {
+                Ok(tree) => tree,
+                Err(e) => return Err(self.refuse_delete(e.to_string(), None)),
+            };
+            if let Err(busy) =
+                self.check_tree_idle_with(id, &tree, &self.runs_started_elsewhere(&tree))
+            {
+                return Err(self.refuse_tree_busy(busy));
+            }
             if tree.is_empty() {
-                return Err(crate::status_text::session_not_found(id));
+                return Err(self.refuse_delete(crate::status_text::session_not_found(id), None));
             }
         }
         self.open_row_action(crate::app::RowAction::DeleteSessions {
@@ -2590,6 +2694,7 @@ impl App {
     /// Returns the reason the tree is busy.
     pub(super) fn check_tree_idle(&self, id: &str, tree: &[String]) -> Result<(), String> {
         self.check_tree_idle_with(id, tree, &self.runs_started_elsewhere(tree))
+            .map_err(TreeBusy::generic)
     }
 
     /// [`Self::check_tree_idle`] against a run list the caller already read, so a
@@ -2610,27 +2715,11 @@ impl App {
         id: &str,
         tree: &[String],
         started_elsewhere: &[(String, String)],
-    ) -> Result<(), String> {
-        let is_started_elsewhere =
-            |task_id: &str| started_elsewhere.iter().any(|(tid, _)| tid == task_id);
+    ) -> Result<(), TreeBusy> {
         // A run not in `started_elsewhere` belongs to the tree itself and must
         // be refused, even when another run in the same session was started
         // elsewhere and is exempt from the refusal.
-        let other_run = self.active_tasks.iter().any(|task| {
-            !task.status.is_terminal()
-                && task.child_session_id == id
-                && !is_started_elsewhere(&task.id)
-        }) || self
-            .session_processor
-            .agent_manager
-            .get()
-            .is_some_and(|registry| {
-                registry.tasks_now().iter().any(|task| {
-                    !task.status.is_terminal()
-                        && task.child_session_id == id
-                        && !is_started_elsewhere(&task.id)
-                })
-            });
+        let other_run = self.run_of_the_tree(id, started_elsewhere);
         // A turn this window dispatched carries a cancel flag; a run started
         // elsewhere and merely bound to the view does not. So a processing
         // view with a cancel flag is the user's own turn, not the exempt run.
@@ -2638,23 +2727,167 @@ impl App {
             .chain(self.background.iter())
             .filter(|v| v.session_id.as_deref() == Some(id))
             .any(|v| v.is_processing && v.cancel_flag.is_some());
-        if self.session_is_busy(id) && started_elsewhere.is_empty() {
-            return Err(crate::status_text::OTHER_SESSION_BUSY.to_string());
-        }
-        if own_view_turn || other_run {
-            return Err(crate::status_text::OTHER_SESSION_BUSY.to_string());
+        // Both refusals are the same answer, so they are taken together and
+        // explained once: what differs is which work is named, and naming it
+        // is what turns a refusal into something the reader can act on.
+        if (self.session_is_busy(id) && started_elsewhere.is_empty())
+            || own_view_turn
+            || other_run.is_some()
+        {
+            return Err(self.tree_busy(id, own_view_turn, other_run));
         }
         let busy = tree
             .iter()
             .skip(1)
-            .any(|child| self.session_is_running(child))
-            || self.active_tasks.iter().any(|task| {
-                !task.status.is_terminal() && tree.iter().any(|sid| &task.parent_session_id == sid)
+            .find(|child| self.session_is_running(child))
+            .cloned();
+        let child_run = self.child_run_of_the_tree(tree);
+        if busy.is_some() || child_run.is_some() {
+            return Err(TreeBusy::Child {
+                session: busy,
+                run: child_run,
             });
-        if busy {
-            return Err(crate::status_text::SESSION_AGENT_BUSY.to_string());
         }
         Ok(())
+    }
+
+    /// The first run of a sub-session in `tree` that is still live, as the task
+    /// and the status it is in.
+    ///
+    /// # Arguments
+    ///
+    /// * `tree` - the sessions a delete removes together.
+    fn child_run_of_the_tree(
+        &self,
+        tree: &[String],
+    ) -> Option<(String, codemason_agent::task::TaskStatus)> {
+        self.active_tasks
+            .iter()
+            .find(|task| {
+                !task.status.is_terminal() && tree.iter().any(|sid| &task.parent_session_id == sid)
+            })
+            .map(|task| (task.id.clone(), task.status.clone()))
+    }
+
+    /// The first run of the session `id` that no session in the tree started
+    /// and that is still live, as the task and the status it is in.
+    ///
+    /// [`App::active_tasks`] is this window's event-driven mirror and the
+    /// registry is the live record; the union is what names the run that keeps
+    /// the delete from happening whichever of the two knows about it.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the session being deleted.
+    /// * `started_elsewhere` - the runs in the tree that no session in it
+    ///   started, which a delete stops instead of refusing.
+    fn run_of_the_tree(
+        &self,
+        id: &str,
+        started_elsewhere: &[(String, String)],
+    ) -> Option<(String, codemason_agent::task::TaskStatus)> {
+        let live = |task: &codemason_agent::task::TaskEntry| {
+            !task.status.is_terminal()
+                && task.child_session_id == id
+                && !started_elsewhere.iter().any(|(tid, _)| *tid == task.id)
+        };
+        if let Some(task) = self.active_tasks.iter().find(|task| live(task)) {
+            return Some((task.id.clone(), task.status.clone()));
+        }
+        self.session_processor
+            .agent_manager
+            .get()
+            .and_then(|registry| registry.tasks_now().into_iter().find(|task| live(task)))
+            .map(|task| (task.id, task.status))
+    }
+
+    /// Which work keeps session `id` from being deleted.
+    ///
+    /// The order is the order the refusal reads best in: what the session is
+    /// doing to itself (a compaction, a queued message) before what is running
+    /// in it, and the turn last so that a view merely flagged as processing
+    /// still has something to say for itself.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the session whose delete was refused.
+    /// * `own_view_turn` - whether a view of it is processing a turn this
+    ///   window dispatched.
+    /// * `run` - the run of the tree that is still live, when there is one.
+    ///
+    /// # Returns
+    ///
+    /// The work that is still there.
+    #[must_use]
+    fn tree_busy(
+        &self,
+        id: &str,
+        own_view_turn: bool,
+        run: Option<(String, codemason_agent::task::TaskStatus)>,
+    ) -> TreeBusy {
+        let views = || {
+            std::iter::once(&self.session)
+                .chain(self.background.iter())
+                .filter(|v| v.session_id.as_deref() == Some(id))
+        };
+        if views()
+            .any(|v| v.compact_in_progress || v.auto_compact_in_progress || v.compress_in_progress)
+        {
+            return TreeBusy::Compacting;
+        }
+        if views().any(|v| v.pending_send_after_compact.is_some()) {
+            return TreeBusy::SendQueued;
+        }
+        if let Some((task, status)) = run {
+            return TreeBusy::Run { task, status };
+        }
+        if own_view_turn || views().any(|v| v.is_processing) {
+            return TreeBusy::Turn;
+        }
+        // A view of the session is flagged as working with nothing behind the
+        // flag this code can name: say only that it works.
+        TreeBusy::Unnamed
+    }
+
+    /// Refuses a delete for `reason`: on the status line and in the notice
+    /// dialog, and returns the reason so the caller reports it unchanged.
+    ///
+    /// The dialog is the point. A refused delete leaves the session exactly as
+    /// it was - the confirmation closes, the row stays, nothing else on the
+    /// screen moves - so the reason has to be put where the answer was given.
+    /// The status line alone is easy to miss, and a refusal that is not read is
+    /// a delete that "did nothing".
+    ///
+    /// # Arguments
+    ///
+    /// * `reason` - why the delete did not happen.
+    /// * `help` - what the reader can do about it, in the dialog's detail.
+    ///
+    /// # Returns
+    ///
+    /// `reason`, unchanged.
+    fn refuse_delete(&mut self, reason: String, help: Option<String>) -> String {
+        self.status = crate::status_text::session_refused(&reason);
+        self.open_notice(
+            crate::status_text::DELETE_REFUSED_TITLE,
+            reason.clone(),
+            help,
+        );
+        reason
+    }
+
+    /// [`Self::refuse_delete`] for a tree that is still working: the reason
+    /// names the work and the detail says how to end it.
+    ///
+    /// # Arguments
+    ///
+    /// * `busy` - the work keeping the session.
+    ///
+    /// # Returns
+    ///
+    /// The reason, for the caller to report.
+    fn refuse_tree_busy(&mut self, busy: TreeBusy) -> String {
+        self.refuse_delete(busy.reason(), Some(busy.help()))
     }
 
     /// The tasks still executing in a session of `tree` that no session in that
@@ -2803,14 +3036,19 @@ impl App {
         } else {
             (None, None)
         };
-        let tree = self
-            .storage
-            .session_tree_ids(id)
-            .map_err(|e| e.to_string())?;
+        let tree = match self.storage.session_tree_ids(id) {
+            Ok(tree) => tree,
+            Err(e) => return Err(self.refuse_delete(e.to_string(), None)),
+        };
         // Read once: the runs this delete judges it may proceed despite and the
         // runs it cancels are the same set, not two samples of a moving registry.
         let started_elsewhere = self.runs_started_elsewhere(&tree);
-        self.check_tree_idle_with(id, &tree, &started_elsewhere)?;
+        // The session may have started working between the question and the
+        // answer - that is exactly what "confirmed the delete and nothing
+        // happened" looked like - so the refusal is explained here too.
+        if let Err(busy) = self.check_tree_idle_with(id, &tree, &started_elsewhere) {
+            return Err(self.refuse_tree_busy(busy));
+        }
         // A run started in the tree on someone else's behalf is stopped first:
         // its session is about to go, and its own row is the only place from
         // which it can be ended. Requested before the row is deleted, so the run
@@ -2822,22 +3060,25 @@ impl App {
         if self.session.session_id.as_deref() == Some(id) {
             // The view may be processing because of the run just cancelled; that
             // run is ending, so the view is closeable.
-            self.close_focused_session_allowing(cancelled)?;
+            if let Err(reason) = self.close_focused_session_allowing(cancelled) {
+                return Err(self.refuse_delete(reason, None));
+            }
         } else if let Some(index) = self.background.position(id) {
             self.background.remove(index);
         }
-        let deleted = self
-            .session_processor
-            .session_manager
-            .delete_session(id)
-            .map_err(|e| e.to_string())?;
+        let deleted = match self.session_processor.session_manager.delete_session(id) {
+            Ok(deleted) => deleted,
+            Err(e) => return Err(self.refuse_delete(e.to_string(), None)),
+        };
         for gone in &deleted {
             // The tree's other deleted sessions lose their views too: a child
             // that was focused (or parked) must not keep drawing a transcript
             // whose rows are gone.
             if gone != id {
                 if self.session.session_id.as_deref() == Some(gone.as_str()) {
-                    self.close_focused_session_allowing(cancelled)?;
+                    if let Err(reason) = self.close_focused_session_allowing(cancelled) {
+                        return Err(self.refuse_delete(reason, None));
+                    }
                 } else if let Some(index) = self.background.position(gone) {
                     self.background.remove(index);
                 }
