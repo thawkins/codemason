@@ -267,6 +267,19 @@ impl Confirmations {
         true
     }
 
+    /// Withdraw the card `id`, as when the step that raised it ended unanswered.
+    ///
+    /// The waiting sender is dropped, so a reader still waiting on that answer
+    /// reads it as no. Nothing is published: a card nobody waits for is not an
+    /// answer.
+    fn withdraw(&self, id: u64) {
+        let mut state = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.waiting.retain(|(action, _)| action.id != id);
+    }
+
     /// End the allow-always grant of `session` for `window`, as when the window is
     /// stopped. The next action in that window asks again.
     pub fn forget_window(&self, session: &str, window: u32) {
@@ -308,6 +321,24 @@ impl Confirmations {
     }
 }
 
+/// Withdraws a card from [`Confirmations`] when the step that raised it ends.
+///
+/// A step ends by dropping the future that waits for the card, so no code of the
+/// step gets to run afterwards. This guard is what removes the card in that
+/// case: without it a timed-out step left its card in the queue for good, and
+/// [`Confirmations::pending_for`] - which the app draws the card from - kept
+/// reporting a request whose answer is dropped.
+struct Withdrawal<'a> {
+    board: &'a Confirmations,
+    id: u64,
+}
+
+impl Drop for Withdrawal<'_> {
+    fn drop(&mut self) {
+        self.board.withdraw(self.id);
+    }
+}
+
 /// Asks through [`Confirmations`] on behalf of one session.
 pub struct Asker<'a> {
     board: &'a Confirmations,
@@ -318,7 +349,7 @@ pub struct Asker<'a> {
 impl DesktopConfirm for Asker<'_> {
     async fn confirm(&self, window: u32, action: &Action) -> anyhow::Result<bool> {
         let (reply, answer) = tokio::sync::oneshot::channel();
-        {
+        let id = {
             let mut state = self
                 .board
                 .inner
@@ -332,14 +363,23 @@ impl DesktopConfirm for Asker<'_> {
                 return Ok(true);
             }
             state.next += 1;
+            let id = state.next;
             let pending = PendingAction {
-                id: state.next,
+                id,
                 session: self.session.clone(),
                 window,
                 action: action.clone(),
             };
             state.waiting.push((pending, reply));
-        }
+            id
+        };
+        // A step ends by dropping the future that waits for its card: its time limit
+        // fires, or its run is cancelled. The card then goes with it, so a person is
+        // never asked to answer a request whose answer would go nowhere.
+        let _withdrawal = Withdrawal {
+            board: self.board,
+            id,
+        };
         // A question that was dropped without an answer counts as no.
         Ok(answer.await.unwrap_or(false))
     }

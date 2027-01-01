@@ -11,12 +11,22 @@
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use thiserror::Error;
 
 /// The file name of the lock inside the folder it is taken in.
 const LOCK_FILE: &str = "desktop.lock";
+
+/// How many attempts this process has made, which numbers each one's temp file.
+///
+/// The owner's process id alone is not enough: two threads of one process take
+/// the lock concurrently, and [`write_temp`] removes the name it is about to
+/// write, so one attempt would delete the other's finished temp file between its
+/// write and its `hard_link`. The loser then reports an I/O error - no such file
+/// - instead of the lock or [`LockError::Busy`].
+static ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 
 /// Why the lock cannot be taken.
 #[derive(Debug, Error)]
@@ -85,7 +95,9 @@ pub fn acquire_with(
     alive: impl Fn(u32) -> bool,
 ) -> Result<DesktopLock, LockError> {
     let lock = dir.join(LOCK_FILE);
-    let temp = dir.join(format!("{LOCK_FILE}.{owner}.tmp"));
+    // One temp name per attempt, not one per process: see [`ATTEMPTS`].
+    let attempt = ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+    let temp = dir.join(format!("{LOCK_FILE}.{owner}.{attempt}.tmp"));
     write_temp(&temp, owner).map_err(|source| io_error(&temp, source))?;
     // Two rounds: the second follows a stale lock that the first removed.
     for _ in 0..2 {

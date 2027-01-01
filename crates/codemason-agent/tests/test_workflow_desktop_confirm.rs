@@ -166,6 +166,14 @@ async fn test_desktop_confirm_a_loop_waiting_for_an_answer_ends_at_its_time_limi
     };
     let result = run_goal(&parts, 1, "the form is sent", Duration::from_millis(100)).await;
     assert_eq!(result, Err(DesktopError::TimeLimit));
+    // The step ended with its card up. The card goes with it: the app draws the
+    // cards `pending_for` reports, and one whose answer is dropped must not stay
+    // on screen asking for that answer.
+    assert_eq!(
+        confirms.pending_for("session-a").len(),
+        0,
+        "a card whose step ended is withdrawn"
+    );
 }
 
 #[tokio::test]
@@ -249,8 +257,14 @@ async fn test_desktop_confirm_allow_always_on_a_card_whose_step_ended_grants_not
     ended.abort();
     assert!(ended.await.is_err(), "the step ended without an answer");
 
-    assert!(confirms.answer("session-a", id, Choice::AllowAlways));
-    assert_eq!(confirms.pending_for("session-a").len(), 0);
+    // The card went with the step: its number is not a card any more, so it
+    // neither answers nor grants.
+    assert_eq!(
+        confirms.pending_for("session-a").len(),
+        0,
+        "the ended step's card is withdrawn"
+    );
+    assert!(!confirms.answer("session-a", id, Choice::AllowAlways));
 
     // A later step in the same window asks again: no grant was kept. Bounded, so
     // a grant that was kept fails here with a message rather than hanging until
