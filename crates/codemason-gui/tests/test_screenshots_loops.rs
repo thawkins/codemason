@@ -32,7 +32,7 @@ use codemason_gui::Shell;
 use codemason_gui::bridge::spawn_event_bridge;
 use codemason_gui::dialogs::confirm::{KEEP_CHANGES, ROLL_BACK};
 use codemason_gui::dialogs::loop_setup::START;
-use codemason_gui::dialogs::permission::ALLOW_ONCE;
+use codemason_gui::dialogs::permission::ALLOW;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use craft_keymap::Platform;
@@ -404,7 +404,7 @@ impl Window {
         self.asked(what);
         let first = |app: &App| app.session.permission_queue.front().map(|it| it.id.clone());
         let id = first(self.app());
-        self.button(ALLOW_ONCE);
+        self.button(ALLOW);
         // The next question can be there at once.
         self.step_until("it is answered", |app| first(app) != id);
     }

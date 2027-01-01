@@ -359,7 +359,10 @@ pub const KEYBINDINGS: &[(&str, &str)] = &[
     ("Alt+^", "Focus previous teammate (or clear focus)"),
     // -- Dialogs ----------------------------------------------------------
     ("Esc", "Close any open dialog or menu"),
-    ("y / a / n", "Allow / Always / Deny permission request"),
+    (
+        "y / a / n",
+        "Allow / Allow always / Deny permission request",
+    ),
 ];
 
 /// The default leader key.

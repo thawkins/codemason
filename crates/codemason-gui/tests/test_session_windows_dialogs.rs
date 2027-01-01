@@ -28,7 +28,7 @@ use codemason_gui::dialogs::confirm::{
 };
 use codemason_gui::dialogs::model_picker::{FILTER_LABEL, MODEL_PICKER_TITLE};
 use codemason_gui::dialogs::palette::PALETTE_TITLE;
-use codemason_gui::dialogs::permission::{ALLOW_ONCE, PERMISSION_TITLE};
+use codemason_gui::dialogs::permission::{ALLOW, PERMISSION_TITLE};
 use codemason_gui::dialogs::progress::LOADING_LABEL;
 use codemason_gui::dialogs::research_review::{
     ADD_DETAIL, CONTINUE_RUN, HIDE, NEW_DETAIL, TRACK_TITLE,
@@ -1014,14 +1014,14 @@ fn a_click_before_the_question_was_seen_does_not_answer_it() {
     ask(&mut rig, &a, "one");
     ask(&mut rig, &a, "two");
     wait(&mut rig);
-    rig.windows.click(id, ALLOW_ONCE);
+    rig.windows.click(id, ALLOW);
     rig.steps(1);
     assert_eq!(waiting(&rig, &a), 1);
-    rig.windows.click(id, ALLOW_ONCE);
+    rig.windows.click(id, ALLOW);
     rig.steps(1);
     assert_eq!(waiting(&rig, &a), 1);
     wait(&mut rig);
-    rig.windows.click(id, ALLOW_ONCE);
+    rig.windows.click(id, ALLOW);
     rig.steps(3);
     assert_eq!(waiting(&rig, &a), 0);
 }

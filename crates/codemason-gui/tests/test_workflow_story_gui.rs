@@ -11,7 +11,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::workflow_editor::Selection;
 use codemason_app_core::workflow_pane::WorkflowSide;
 use codemason_gui::dialogs::confirm::{QUIT_ACTION, QUIT_CANCEL, QUIT_CONFIRM_TITLE};
-use codemason_gui::dialogs::permission::{ALLOW_ONCE, PERMISSION_TITLE};
+use codemason_gui::dialogs::permission::{ALLOW, PERMISSION_TITLE};
 use codemason_gui::dialogs::workflow_editor as question;
 use codemason_gui::dock::PaneId;
 use codemason_gui::panels::workflow::{APPROVE, STEPS_LABEL as RUN_STEPS_LABEL};
@@ -348,7 +348,7 @@ fn work_with_a_workflow(by_mouse: bool) {
         .act(|app| app.advance_permission_clock_for_tests(delay));
     me.rig.harness.run_steps(2);
     if by_mouse {
-        me.click(ALLOW_ONCE);
+        me.click(ALLOW);
     } else {
         me.rig
             .harness

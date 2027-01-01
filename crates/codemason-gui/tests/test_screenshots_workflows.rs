@@ -33,7 +33,7 @@ use codemason_app_core::workflow_pane::ItemText;
 use codemason_config::{Capabilities, Cost};
 use codemason_gui::Shell;
 use codemason_gui::bridge::spawn_event_bridge;
-use codemason_gui::dialogs::permission::ALLOW_ONCE;
+use codemason_gui::dialogs::permission::ALLOW;
 use codemason_gui::dialogs::workflow_cancel::KEEP_RUN;
 use codemason_gui::dialogs::workflow_editor::START;
 use codemason_gui::keys::default_keymap;
@@ -466,7 +466,7 @@ impl Window {
         let app = self.harness.state_mut().app_mut();
         app.advance_permission_clock_for_tests(Duration::from_secs(1));
         self.harness.run_steps(3);
-        self.button(ALLOW_ONCE);
+        self.button(ALLOW);
         self.harness.run_steps(3);
     }
 

@@ -8,14 +8,14 @@
 //! run with: every hunk of each file an edit will change (in the dialog,
 //! which scrolls; the Diff pane would sit behind it), or the full command a
 //! shell call will run. The
-//! TUI offers three answers, `y` (allow once), `a` (always allow) and `n`
+//! TUI offers three answers, `y` (allow), `a` (allow always) and `n`
 //! (deny); each button sends that key to the App, whose handler publishes
 //! the reply. The keys themselves reach the App through the router.
 //!
 //! The dialog is a Material dialog: the permission is its body text, the
 //! preview sits in a filled card, and the three answers are one right-to-left
-//! action row with Allow once (the confirming action) rightmost. `Deny` is a
-//! text button, `Always allow` tonal, `Allow once` filled.
+//! action row with Allow (the confirming action) rightmost. `Deny` is a
+//! text button, `Allow always` tonal, `Allow` filled.
 //!
 //! app-core answers a request only after it has been shown for
 //! `PERMISSION_ANSWER_DELAY` and only once (`App::permission_answerable`),
@@ -40,11 +40,11 @@ use crate::palette::{Palette, rgb};
 /// Title and accessible label of the dialog.
 pub const PERMISSION_TITLE: &str = "Permission required";
 
-/// The button that allows this request once (`y`).
-pub const ALLOW_ONCE: &str = "Allow once";
+/// The button that allows this request (`y`).
+pub const ALLOW: &str = "Allow";
 
-/// The button that always allows this permission (`a`).
-pub const ALWAYS_ALLOW: &str = "Always allow";
+/// The button that allows this permission from now on (`a`).
+pub const ALLOW_ALWAYS: &str = "Allow always";
 
 /// The button that denies the request (`n`).
 pub const DENY: &str = "Deny";
@@ -56,7 +56,7 @@ pub const CHANGES_LABEL: &str = "Changes:";
 pub const COMMAND_LABEL: &str = "Command:";
 
 /// The keyboard hint under the actions.
-const HINT: &str = "Press y to allow, a to always allow, n to deny";
+const HINT: &str = "Press y to allow, a to allow always, n to deny";
 
 /// Width of the dialog's content, in points.
 const WIDTH: f32 = 520.0;
@@ -189,16 +189,16 @@ fn preview_card(ui: &mut egui::Ui, palette: &Palette, add_contents: impl FnOnce(
     });
 }
 
-/// Draw the three answers, right to left: `Allow once` (filled) rightmost,
-/// then `Always allow` (tonal), then `Deny` (text). Each sends its TUI key,
+/// Draw the three answers, right to left: `Allow` (filled) rightmost,
+/// then `Allow always` (tonal), then `Deny` (text). Each sends its TUI key,
 /// and all three are disabled until app-core lets the request be answered.
 fn actions(ui: &mut egui::Ui, palette: &Palette, answerable: bool) {
     dialog_actions(ui, |ui| {
         ui.add_enabled_ui(answerable, |ui| {
-            if button(ui, palette, ButtonKind::Filled, None, ALLOW_ONCE).clicked() {
+            if button(ui, palette, ButtonKind::Filled, None, ALLOW).clicked() {
                 send_key(ui.ctx(), plain(Key::Char('y')));
             }
-            if button(ui, palette, ButtonKind::Tonal, None, ALWAYS_ALLOW).clicked() {
+            if button(ui, palette, ButtonKind::Tonal, None, ALLOW_ALWAYS).clicked() {
                 send_key(ui.ctx(), plain(Key::Char('a')));
             }
             if button(ui, palette, ButtonKind::Text, None, DENY).clicked() {

@@ -23,7 +23,7 @@ use codemason_gui::dialogs::model_picker::{
     FILTER_LABEL, MODEL_PICKER_TITLE, MODELS_LABEL, filter_field_id,
 };
 use codemason_gui::dialogs::permission::{
-    ALLOW_ONCE, ALWAYS_ALLOW, CHANGES_LABEL, COMMAND_LABEL, DENY, PERMISSION_TITLE,
+    ALLOW, ALLOW_ALWAYS, CHANGES_LABEL, COMMAND_LABEL, DENY, PERMISSION_TITLE,
 };
 use codemason_gui::dialogs::provider::{CONTINUE, PROVIDER_CHOICE_LABEL, SELECT_PROVIDER_TITLE};
 use codemason_gui::dialogs::shortcuts::{CLOSE as SHORTCUTS_CLOSE, SHORTCUTS_TITLE};
@@ -225,7 +225,7 @@ fn test_permission_dialog_allow_once_resolves_request() {
         "the request shows the permission dialog"
     );
 
-    harness.get_by_label(ALLOW_ONCE).click();
+    harness.get_by_label(ALLOW).click();
     harness.run();
 
     let (id, allowed, decision) = reply(&mut bus).expect("the App replied");
@@ -255,7 +255,7 @@ fn test_permission_dialog_allow_once_resolves_request() {
 #[test]
 fn test_permission_dialog_always_and_deny_buttons_reply() {
     for (button, allowed, decision) in [
-        (ALWAYS_ALLOW, true, PermissionDecision::Always),
+        (ALLOW_ALWAYS, true, PermissionDecision::Always),
         (DENY, false, PermissionDecision::Deny),
     ] {
         let (_rt, events, mut harness) = rig(|_| {});
@@ -840,10 +840,10 @@ fn test_permission_double_click_answers_once() {
     wait_shown(&mut harness);
 
     // Two clicks in one frame, then a third in the next frame.
-    harness.get_by_label(ALLOW_ONCE).click();
-    harness.get_by_label(ALLOW_ONCE).click();
+    harness.get_by_label(ALLOW).click();
+    harness.get_by_label(ALLOW).click();
     harness.run();
-    harness.get_by_label(ALLOW_ONCE).click();
+    harness.get_by_label(ALLOW).click();
     harness.run();
     assert_eq!(reply_ids(&mut bus), vec!["req-a"], "one answer, for req-a");
 
@@ -851,7 +851,7 @@ fn test_permission_double_click_answers_once() {
     // double-click lands on it and must not grant it.
     reply_returns(&events, "req-a");
     harness.run();
-    harness.get_by_label(ALLOW_ONCE).click();
+    harness.get_by_label(ALLOW).click();
     harness.run();
     assert_eq!(reply_ids(&mut bus), [] as [std::string::String; 0]);
     assert_eq!(
@@ -861,7 +861,7 @@ fn test_permission_double_click_answers_once() {
     );
 
     wait_shown(&mut harness);
-    harness.get_by_label(ALLOW_ONCE).click();
+    harness.get_by_label(ALLOW).click();
     harness.run();
     assert_eq!(reply_ids(&mut bus), vec!["req-b"]);
 }
@@ -989,7 +989,7 @@ fn test_permission_lost_reply_still_advances_and_unlocks() {
     wait_shown(&mut harness);
 
     // The replies never come back through the bus (a lagged bridge).
-    harness.get_by_label(ALLOW_ONCE).click();
+    harness.get_by_label(ALLOW).click();
     harness.run();
     let app = harness.state().app();
     assert_eq!(
