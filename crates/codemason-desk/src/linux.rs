@@ -26,12 +26,10 @@ use codemason_types::desk::{Action, Answer, Ask, Reply, Request};
 use futures::StreamExt as _;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 
-/// One window and its capture session, and the input session that acts in it once one
-/// has been opened.
+/// One window and the session that shows it and acts in it.
 struct Captured {
-    session: Session<Screencast>,
+    session: Session<RemoteDesktop>,
     node: u32,
-    input: tokio::sync::Mutex<Option<Session<RemoteDesktop>>>,
 }
 
 /// The open captures.
@@ -45,8 +43,8 @@ struct Windows {
 #[derive(Clone)]
 struct Desk {
     portal: Arc<Screencast>,
-    /// The input portal, if this desktop has one.
-    remote: Option<Arc<RemoteDesktop>>,
+    /// The session portal: one session shows a window and acts in it.
+    remote: Arc<RemoteDesktop>,
     windows: Arc<Mutex<Windows>>,
 }
 
@@ -69,18 +67,17 @@ pub fn run() -> Result<()> {
 /// Answer each line of standard input.
 async fn serve() -> Result<()> {
     let portal = portal().await;
-    say(
-        None,
-        Reply::Ready {
-            supported: portal.is_some(),
-        },
-    )?;
-    let Some(portal) = portal else {
+    // Looking and acting both need the session portal, which a desktop with window
+    // capture has too; without it the window cannot be shared at all.
+    let remote = RemoteDesktop::new().await.ok();
+    let supported = portal.is_some() && remote.is_some();
+    say(None, Reply::Ready { supported })?;
+    let (Some(portal), Some(remote)) = (portal, remote) else {
         return Ok(());
     };
     let desk = Desk {
         portal: Arc::new(portal),
-        remote: RemoteDesktop::new().await.ok().map(Arc::new),
+        remote: Arc::new(remote),
         windows: Arc::default(),
     };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -137,15 +134,24 @@ impl Desk {
 
     /// Let the person choose a window in the desktop's dialog.
     async fn add(&self) -> Result<Reply> {
-        let session = self.portal.create_session(Default::default()).await?;
+        // The session that shows the window is also the one that acts in it, so it is
+        // opened with the keyboard and pointer, and the desktop asks for both.
+        let session = self.remote.create_session(Default::default()).await?;
+        let devices = BitFlags::from(DeviceType::Keyboard) | DeviceType::Pointer;
+        self.remote
+            .select_devices(
+                &session,
+                SelectDevicesOptions::default().set_devices(devices),
+            )
+            .await?;
         let options = SelectSourcesOptions::default()
             .set_cursor_mode(CursorMode::Hidden)
-            .set_sources(ashpd::enumflags2::BitFlags::from(SourceType::Window))
+            .set_sources(BitFlags::from(SourceType::Window))
             .set_multiple(false)
             .set_persist_mode(PersistMode::DoNot);
         self.portal.select_sources(&session, options).await?;
         let started = self
-            .portal
+            .remote
             .start(&session, None, Default::default())
             .await?
             .response();
@@ -159,11 +165,7 @@ impl Desk {
             .first()
             .context("the desktop gave no window")?
             .pipe_wire_node_id();
-        let captured = Arc::new(Captured {
-            session,
-            node,
-            input: tokio::sync::Mutex::new(None),
-        });
+        let captured = Arc::new(Captured { session, node });
         let window = {
             let mut windows = self.windows();
             windows.last += 1;
@@ -209,73 +211,18 @@ impl Desk {
     async fn stop(&self, window: u32) -> Result<Reply> {
         let captured = self.windows().open.remove(&window);
         if let Some(captured) = captured {
-            // Taken out first, so the lock is not held while the session closes.
-            let input = captured.input.lock().await.take();
-            if let Some(input) = input {
-                input.close().await?;
-            }
             captured.session.close().await?;
         }
         Ok(Reply::Stopped)
     }
 
-    /// Do `action` in the window. The input session is opened on the first action, and
-    /// the person chooses the window again for it; it must be the window that is shared.
+    /// Do `action` in the window, in the session that shows it.
     async fn act(&self, window: u32, action: Action) -> Result<Reply> {
         action.check().map_err(|why| anyhow!(why))?;
         let captured = self.windows().open.get(&window).cloned();
         let captured = captured.context("this window is not shared any more")?;
-        let remote = self
-            .remote
-            .clone()
-            .context("this desktop does not let a program press keys or move the pointer")?;
-        let mut input = captured.input.lock().await;
-        if input.is_none() {
-            *input = Some(self.open_input(&remote, captured.node).await?);
-        }
-        let session = input.as_ref().context("the input session is missing")?;
-        send(&remote, session, captured.node, &action).await?;
+        send(&self.remote, &captured.session, captured.node, &action).await?;
         Ok(Reply::Acted)
-    }
-
-    /// Open the input session for the window whose stream is `node`.
-    async fn open_input(
-        &self,
-        remote: &RemoteDesktop,
-        node: u32,
-    ) -> Result<Session<RemoteDesktop>> {
-        let session = remote.create_session(Default::default()).await?;
-        let devices = BitFlags::from(DeviceType::Keyboard) | DeviceType::Pointer;
-        remote
-            .select_devices(
-                &session,
-                SelectDevicesOptions::default().set_devices(devices),
-            )
-            .await?;
-        let options = SelectSourcesOptions::default()
-            .set_cursor_mode(CursorMode::Hidden)
-            .set_sources(BitFlags::from(SourceType::Window))
-            .set_multiple(false)
-            .set_persist_mode(PersistMode::DoNot);
-        self.portal.select_sources(&session, options).await?;
-        let started = remote
-            .start(&session, None, Default::default())
-            .await?
-            .response();
-        let selected = match started {
-            Ok(selected) => selected,
-            Err(ashpd::Error::Response(ResponseError::Cancelled)) => {
-                session.close().await?;
-                anyhow::bail!("the window was not chosen")
-            }
-            Err(error) => return Err(error.into()),
-        };
-        let chosen = selected.streams().first().map(|s| s.pipe_wire_node_id());
-        if chosen != Some(node) {
-            session.close().await?;
-            anyhow::bail!("choose the window that is shared, not another one");
-        }
-        Ok(session)
     }
 }
 
