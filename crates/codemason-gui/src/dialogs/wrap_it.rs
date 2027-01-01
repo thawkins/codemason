@@ -13,6 +13,12 @@
 //! there the dialog says so and cannot be confirmed. When there is nothing to
 //! choose, the selector is left out and the command decides as it always did.
 //!
+//! A checkout on a shared branch - `main`, `master`, `devel` or the remote's own
+//! default branch - gets one more line of body: [`protected_body`] names the
+//! branch and the branch the request would merge into, and the answer says the
+//! person meant it ([`Confirmed::force`]). Without that answer the command
+//! refuses there (`codemason_app_core::app::wrap_it::WrapVerdict::Protected`).
+//!
 //! Whether it is open is GUI state (egui memory), not App state: no other
 //! frontend draws it.
 //!
@@ -20,7 +26,7 @@
 
 use std::path::PathBuf;
 
-use codemason_app_core::app::wrap_it::wrap_targets;
+use codemason_app_core::app::wrap_it::{WrapTargets, wrap_targets};
 use egui::Id;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -56,29 +62,58 @@ pub const TARGET_LABEL: &str = "Merge into";
 /// Shown in place of the selector while the branches are read.
 pub const READING_TARGETS: &str = "Reading the branches to merge into...";
 
+/// The body shown when the checkout is on a shared branch: what wrapping it
+/// pushes, and where the request goes, so the answer is given knowingly.
+///
+/// # Arguments
+///
+/// * `branch` - the shared branch the checkout is on.
+/// * `target` - the branch the request merges into, when there is one to show.
+#[must_use]
+pub fn protected_body(branch: &str, target: Option<&str>) -> String {
+    let merge = match target {
+        Some(target) => format!(", with the pull request merging it into `{target}`"),
+        None => String::new(),
+    };
+    format!(
+        "`{branch}` is a shared branch, so this commits and pushes `{branch}` itself{merge}. \
+         Continue only if that is what you mean: a shared branch is normally pushed by hand."
+    )
+}
+
 /// The answer to a confirmed dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Confirmed {
     /// The branch to merge into, or `None` when there was nothing to choose.
     pub target: Option<String>,
+    /// Whether the branch is shared and the person said to wrap it anyway
+    /// ([`codemason_app_core::app::App::wrap_it_into_confirmed`]), which is what
+    /// the body of [`protected_body`] asked about.
+    pub force: bool,
 }
 
 /// The choice of the branch to merge into, kept in egui memory while the dialog
 /// is open.
 #[derive(Clone)]
 struct TargetChoice {
-    /// The branches, `None` until they were read. A closed channel without them
-    /// is a read that did not finish, which leaves nothing to choose.
-    branches: watch::Receiver<Option<Vec<String>>>,
+    /// What the press can do, `None` until it was read. A closed channel without
+    /// an answer is a read that did not finish, which leaves nothing to choose.
+    targets: watch::Receiver<Option<WrapTargets>>,
     /// Index of the chosen branch.
     selected: usize,
 }
 
 impl TargetChoice {
-    /// The branches to choose from, or `None` while they are read.
-    fn read(&self) -> Option<Vec<String>> {
-        let branches = self.branches.borrow().clone();
-        branches.or_else(|| self.branches.has_changed().is_err().then(Vec::new))
+    /// The branch the checkout is on and the branches to choose from, or `None`
+    /// while they are read.
+    fn read(&self) -> Option<WrapTargets> {
+        let targets = self.targets.borrow().clone();
+        targets.or_else(|| {
+            self.targets
+                .has_changed()
+                .is_err()
+                .then(WrapTargets::default)
+        })
     }
 }
 
@@ -116,9 +151,9 @@ pub fn open(ctx: &egui::Context) {
 /// * `runtime` - where git runs, so that the window does not wait for it.
 /// * `dir` - the checkout of the focused session.
 pub fn open_for(ctx: &egui::Context, runtime: &Handle, dir: PathBuf) {
-    let (sender, branches) = watch::channel(None);
+    let (sender, targets) = watch::channel(None);
     let choice = TargetChoice {
-        branches,
+        targets,
         selected: 0,
     };
     ctx.data_mut(|d| d.insert_temp(choice_id(), choice));
@@ -162,17 +197,34 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<Confirmed> {
         return None;
     }
     let Some(mut choice) = ctx.data(|d| d.get_temp::<TargetChoice>(choice_id())) else {
-        return DIALOG
-            .show(ctx, palette)
-            .then_some(Confirmed { target: None });
+        return DIALOG.show(ctx, palette).then_some(Confirmed {
+            target: None,
+            force: false,
+        });
     };
-    let branches = choice.read();
-    let confirmed = DIALOG.show_with(ctx, palette, branches.is_some(), |ui| {
-        let Some(branches) = &branches else {
+    let targets = choice.read();
+    // The branch the selector shows, read before the frame draws it: a click
+    // that changes it and the click that confirms it are never the same frame.
+    let chosen = targets
+        .as_ref()
+        .and_then(|targets| targets.branches.get(choice.selected).cloned());
+    // A shared branch is pushed only when the person says so, so the dialog names
+    // it and the branch the request merges into.
+    let shared = targets
+        .as_ref()
+        .filter(|targets| targets.protected)
+        .and_then(|targets| targets.branch.as_deref());
+    let warning = shared.map(|branch| protected_body(branch, chosen.as_deref()));
+    let dialog = match &warning {
+        Some(body) => DIALOG.with_body(body),
+        None => DIALOG,
+    };
+    let confirmed = dialog.show_with(ctx, palette, targets.is_some(), |ui| {
+        let Some(targets) = &targets else {
             dialog_body(ui, palette, READING_TARGETS);
             return false;
         };
-        if branches.is_empty() {
+        if targets.branches.is_empty() {
             return false;
         }
         let id = choice_id();
@@ -180,14 +232,14 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<Confirmed> {
         // option closes the menu, and the one that opens it moves the focus from
         // the field to an option.
         let was_menu_open = is_menu_open(ui.ctx(), id);
-        let names: Vec<&str> = branches.iter().map(String::as_str).collect();
+        let names: Vec<&str> = targets.branches.iter().map(String::as_str).collect();
         let field = select(ui, palette, id, TARGET_LABEL, &names, &mut choice.selected);
         ui.add_space(space::XL);
         was_menu_open || is_menu_open(ui.ctx(), id) || field.has_focus()
     });
-    let target = branches.and_then(|mut branches| {
-        (choice.selected < branches.len()).then(|| branches.swap_remove(choice.selected))
-    });
     ctx.data_mut(|d| d.insert_temp(choice_id(), choice));
-    confirmed.then_some(Confirmed { target })
+    confirmed.then_some(Confirmed {
+        target: chosen,
+        force: shared.is_some(),
+    })
 }

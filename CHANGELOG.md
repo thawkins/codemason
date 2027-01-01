@@ -65,6 +65,12 @@
 
 ### Changed
 
+- **Wrap it asks before it pushes a shared branch.** On `main`, `master`, `devel` or the branch
+  the remote calls its default, the confirmation dialog now says so in its body - naming the branch
+  it will commit and push, and the branch the request merges into - and confirming it wraps that
+  branch anyway (`App::wrap_it_into_confirmed`). Before, the dialog offered nothing there and the
+  press only ended with the "it can only be pushed by hand" warning. A press that does not come
+  from the dialog still refuses, as does a checkout on no branch at all.
 - **`loop.cost_limit` can be reached sooner.** Input tokens of Bedrock Converse models now count
   towards it; before, they counted as 0. So do the cached input tokens of Anthropic models, also on
   Bedrock, and the thinking tokens of Gemini and xAI.

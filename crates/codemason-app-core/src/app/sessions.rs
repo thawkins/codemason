@@ -2435,6 +2435,7 @@ impl App {
         self.session.queue_awaits_drain = false;
         self.session.queue_awaits_prompt = false;
         self.session.wrap_it_default_branch = None;
+        self.session.wrap_it_confirmed_branch = None;
         self.session.pending_send_after_compact = None;
         self.session.last_input_tokens = 0;
         self.session.unread = false;

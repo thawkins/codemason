@@ -246,8 +246,12 @@ impl Shell {
     /// The command itself is app-core's ([`App::wrap_it_into`]), so the click
     /// that answers the dialog reaches the same backend as
     /// [`UiCommand::WrapIt`]; the difference is that the person said yes first
-    /// and could choose the branch to merge into. Without attached sources there
-    /// is no runtime to run it on, so nothing runs.
+    /// and could choose the branch to merge into. A shared branch reaches
+    /// [`App::wrap_it_into_confirmed`] instead, which is the only way one is
+    /// pushed: the dialog said so in its body (`dialogs::wrap_it::protected_body`)
+    /// and the answer carries it ([`dialogs::wrap_it::Confirmed::force`]).
+    /// Without attached sources there is no runtime to run it on, so nothing
+    /// runs.
     pub(super) fn run_wrap_it(&mut self, ctx: &egui::Context, answer: dialogs::wrap_it::Confirmed) {
         let Some(runtime) = self.runtime() else {
             tracing::debug!("wrap it not run");
@@ -255,7 +259,11 @@ impl Shell {
         };
         // The branch check is spawned, which needs the runtime.
         let _entered = runtime.enter();
-        self.app.wrap_it_into(answer.target);
+        if answer.force {
+            self.app.wrap_it_into_confirmed(answer.target);
+        } else {
+            self.app.wrap_it_into(answer.target);
+        }
         ctx.request_repaint();
     }
 

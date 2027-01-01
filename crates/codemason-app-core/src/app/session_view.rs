@@ -199,6 +199,11 @@ pub struct SessionView {
     /// queue compares against the same answer without querying the remote
     /// again. Cleared with the queue, which is the only place it is used.
     pub wrap_it_default_branch: Option<String>,
+    /// The branch a **Wrap it** press was confirmed on because it is shared
+    /// (`App::wrap_it_into_confirmed`), so the re-check a queued instruction gets
+    /// as it leaves the queue lets that branch through. `None` when the person
+    /// was not asked, which is where a press on a shared branch is refused.
+    pub wrap_it_confirmed_branch: Option<String>,
     /// User message queued while auto-compaction runs: `(text, image_paths)`.
     pub pending_send_after_compact: Option<(String, Vec<std::path::PathBuf>)>,
     // ---- S3a: agent run lifecycle ----
@@ -643,6 +648,7 @@ impl SessionView {
             forked_skill: None,
             queue_awaits_prompt: false,
             wrap_it_default_branch: None,
+            wrap_it_confirmed_branch: None,
             pending_send_after_compact: None,
             session_id: None,
             agent_name,
