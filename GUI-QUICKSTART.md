@@ -409,7 +409,7 @@ at any time to see a breakdown such as config load, provider health check,
 code-index startup, and session creation.
 
 When an agent run completes, a transient banner appears at the top centre of the
-window, below the ribbon:
+window, below the pane tabs:
 
 ```text
 * run complete * 84210+2104 tokens * ~$0.0462 * 38.2s
@@ -1659,7 +1659,7 @@ project's), with the token in `GH_ENTERPRISE_TOKEN`:
       "hosts": [{ "host": "github.example.com", "api_url": "https://github.example.com/api/v3" }]
     },
     "autofix": {
-      "poll_secs": 60, "max_attempts": 3, "max_total_attempts": 10,
+      "poll_secs": 60, "max_attempts": 3, "max_total_attempts": 25,
       "default_on": true, "wake_on_green": true
     }
   }
