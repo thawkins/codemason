@@ -401,3 +401,98 @@ fn the_dry_run_asks_for_the_exit_and_counts_no_agent_and_no_place() {
     run.choose("a", Done).expect("chosen");
     assert_eq!(run.step("b"), DryStep::Running);
 }
+
+/// The warnings about steps in parallel, for the condition `c`, the commands `a`
+/// to `f`, and these links.
+fn parallel_warnings(links: Value) -> Vec<String> {
+    let mut steps = json!({ "c": condition("{{inputs.x}}", json!({})) });
+    for link in links.as_array().expect("links") {
+        for end in ["from", "to"] {
+            let id = link[end].as_str().expect("an id");
+            if id != "c" {
+                steps[id] = command();
+            }
+        }
+    }
+    let mut warnings = messages(&parse(&file(4, steps, links)), Severity::Warning);
+    warnings.retain(|warning| warning.contains("in parallel"));
+    warnings
+}
+
+#[test]
+fn steps_behind_yes_and_no_give_no_warning() {
+    let near = json!([link("c", "yes", "a"), link("c", "no", "b")]);
+    assert_eq!(parallel_warnings(near), [""; 0]);
+    let far = json!([
+        link("c", "yes", "a"),
+        link("a", "done", "d"),
+        link("a", "failed", "d"),
+        link("c", "no", "b"),
+        link("b", "done", "e"),
+        link("c", "uncertain", "f"),
+    ]);
+    assert_eq!(parallel_warnings(far), [""; 0]);
+}
+
+#[test]
+fn steps_behind_the_same_answer_give_the_warning() {
+    let links = json!([link("c", "yes", "a"), link("c", "yes", "b")]);
+    assert_eq!(parallel_warnings(links).len(), 1);
+}
+
+#[test]
+fn a_step_behind_both_answers_gives_the_warning_with_a_parallel_one() {
+    let links = json!([
+        link("c", "yes", "a"),
+        link("c", "no", "a"),
+        link("c", "no", "b"),
+    ]);
+    assert_eq!(parallel_warnings(links).len(), 1);
+}
+
+#[test]
+fn a_step_that_can_also_start_without_the_condition_gives_the_warning() {
+    let links = json!([
+        link("d", "done", "a"),
+        link("d", "done", "c"),
+        link("c", "yes", "a"),
+        link("c", "no", "b"),
+    ]);
+    let warnings = parallel_warnings(links);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("`a` and `b`"), "{warnings:?}");
+}
+
+#[test]
+fn steps_behind_a_check_keep_the_warning() {
+    let steps = json!({
+        "a": command(),
+        "b": command(),
+        "k": { "type": "check", "run": "x" },
+    });
+    let links = json!([link("k", "confirmed", "a"), link("k", "contradicted", "b")]);
+    let warnings = messages(&parse(&file(4, steps, links)), Severity::Warning);
+    assert!(warnings.iter().any(|it| it.contains("in parallel")));
+}
+
+/// The first answer can still have a step at work when the second one comes.
+#[test]
+fn a_condition_that_a_loop_decides_again_keeps_the_warning() {
+    for from in ["c", "d"] {
+        let steps = json!({
+            "d": command(),
+            "c": condition("{{inputs.x}}", json!({})),
+            "a": command(),
+            "b": command(),
+            "k": { "type": "check", "run": "x", "repeat": { "from": from, "max_attempts": 2 } },
+        });
+        let links = json!([
+            link("d", "done", "c"),
+            link("c", "yes", "a"),
+            link("c", "yes", "k"),
+            link("c", "no", "b"),
+        ]);
+        let warnings = messages(&parse(&file(4, steps, links)), Severity::Warning);
+        assert!(warnings.iter().any(|it| it.contains("`a` and `b`")));
+    }
+}

@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::condition::{With, is_rounded};
-use crate::model::{MAX_VERSION, ParseError, Step, Workflow, is_valid_id, needed_version};
+use crate::model::{Exit, MAX_VERSION, ParseError, Step, Workflow, is_valid_id, needed_version};
 use crate::template::{Reference, TemplateError, references, scan};
 
 /// Most items that `max_items` of a For each step allows.
@@ -561,7 +561,7 @@ fn check_parallel_writers(wf: &Workflow, issues: &mut Vec<Issue>) {
     for (i, a) in writers.iter().enumerate() {
         let after_a = wf.reach(a, false);
         for b in &writers[i + 1..] {
-            if !after_a.contains(b) && !wf.reach(b, false).contains(a) {
+            if !after_a.contains(b) && !wf.reach(b, false).contains(a) && !is_either_or(wf, a, b) {
                 issues.push(Issue {
                     step: Some((*a).to_owned()),
                     severity: Severity::Warning,
@@ -572,4 +572,41 @@ fn check_parallel_writers(wf: &Workflow, issues: &mut Vec<Issue>) {
             }
         }
     }
+}
+
+/// Whether a run starts only one of `a` and `b`, because they are behind different
+/// answers of one condition.
+///
+/// A condition that a loop decides again does not count: a step behind its first
+/// answer can still be at work when the second one comes.
+fn is_either_or(wf: &Workflow, a: &str, b: &str) -> bool {
+    wf.steps
+        .iter()
+        .filter(|(_, step)| matches!(step, Step::Condition { .. }))
+        .filter(|(c, _)| {
+            !wf.steps
+                .keys()
+                .any(|k| wf.loop_body(k).contains(c.as_str()))
+        })
+        .any(|(c, _)| {
+            [Exit::Yes, Exit::No, Exit::Uncertain].iter().all(|exit| {
+                let started = started(wf, c, *exit);
+                !(started.contains(a) && started.contains(b))
+            })
+        })
+}
+
+/// The steps that a run can start when the condition `c` ends with `exit`.
+fn started<'a>(wf: &'a Workflow, c: &str, exit: Exit) -> BTreeSet<&'a str> {
+    let first = |id: &&str| !wf.links.iter().any(|link| link.to == **id);
+    let mut stack: Vec<&str> = wf.steps.keys().map(String::as_str).filter(first).collect();
+    let mut seen: BTreeSet<&str> = stack.iter().copied().collect();
+    while let Some(step) = stack.pop() {
+        for link in wf.links.iter().filter(|link| link.from == step) {
+            if (link.from != c || link.on == exit) && seen.insert(&link.to) {
+                stack.push(&link.to);
+            }
+        }
+    }
+    seen
 }
