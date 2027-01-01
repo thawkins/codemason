@@ -1,79 +1,82 @@
 # Desktop step (phase 5, items 2 to 7)
 
-**Status:** draft for approval, 2026-12-31. Items 1 (images in tool results, the `DESK`
-switch, `desk_look`) are built; their design is
-`2026-12-30-desk-tool-design.md` and `2026-12-30-tool-images-design.md`.
+**Status:** revised 2026-12-31 after the owner's correction: the capability is built into
+CodeMason itself, not reached through DeskDive's MCP server. Items 1 (images in tool results,
+the `DESK` switch, `desk_look`) are built; their design is `2026-12-30-desk-tool-design.md` and
+`2026-12-30-tool-images-design.md`.
 
 ## Intent
 
-A workflow can act on a real application window: look at it, operate it for one goal,
-and report whether the goal was met. DeskDive does the looking and the acting; CodeMason
-decides when a step runs, keeps the run safe, and records the result.
+A workflow can act on a real application window: look at it, operate it towards one goal, and
+report whether the goal was met. CodeMason does the looking and the acting itself. Nothing is
+linked to or called through DeskDive.
 
-## What was checked (item 2)
+## Review of DeskDive (item 2, for reference only)
 
-DeskDive is at v0.5.2 (released 2026-12-26), Apache-2.0, not archived, last pushed
-2026-12-29. Its MCP tools match section 5.6: `desktop_observe`, `desktop_act`,
-`overlay_annotate`, `session_status`, `session_resume`, `session_stop`. The plan reviewed
-v0.4.1. Not verified here: its Windows binaries are signed or not, and its performance
-figures. Pin the version in config; do not follow "latest".
+DeskDive v0.5.2 (released 2026-12-26) is Apache-2.0 and not archived. Its design was read for
+ideas: an observe/act loop over the desktop, a goal, and a session that can wait for a person.
+No code or protocol from it is used.
 
 ## Goals
 
-- A `desktop` step: a goal, the application it concerns, a time limit, and exits
-  `confirmed`, `contradicted` and `uncertain`.
+- A `desktop` step: a goal, the window it concerns, a time limit, and exits `confirmed`,
+  `contradicted` and `uncertain`.
+- Each round: look at the window (as `desk_look` does), decide the next action with the
+  configured model, act, look again, until the goal is seen or the time limit passes.
 - Only one desktop step runs at a time, across every workflow and every CodeMason process.
-- A step that waits for a person at DeskDive's own confirmation card shows as
-  "waiting for you at the desktop" on the canvas.
-- A desktop step in a triggered run fails at once, because nobody is there to confirm.
-- Cancel, time-out and Ctrl+C all call `session_stop` and confirm the session ended.
+- A desktop step in a triggered run fails at once: nobody is there to give consent.
+- Cancel and time-out stop the loop and release the desktop; Ctrl+C does the same.
 - "Acted, but could not check" is `uncertain` and never repeats on its own.
 
 ## Non-goals
 
-- Linking DeskDive's code. It is reached through CodeMason's MCP client only.
-- CodeMason's own click or keystroke confirmation. The plan leaves that to DeskDive's card.
+- Any link to, or call through, DeskDive's MCP server or code.
 - Whole-screen capture, video, or sessions that outlive the run.
+- Windows and macOS input in this part. Their window capture is not built either (see
+  `2026-12-30-desk-tool-design.md`), so the step is Linux-only until they are.
 
-## Approaches for the lock (item 5)
+## Approaches for the action layer (open)
 
-1. **Lock file in the app data folder (chosen).** Holds the owner's process id and a
-   start time. A later process takes it when that process is gone. Works across processes
-   with no new service.
-2. A lock in the storage database. Shared, but a crashed run must be cleaned up by
-   hand, and the database is per-project.
+1. **Input through the XDG RemoteDesktop portal, in `cdmn-desk` (recommended).** The same
+   portal family as the window capture, so it works under Wayland and needs no new unsafe code.
+   The desktop shows its own consent dialog when the session starts. Cost: a second portal
+   session, and its consent appears each time the step starts.
+2. Input injected by X11 calls (`XTEST`). Simpler, but does not work under Wayland, and a
+   crate for it would need an audit and the unsafe policy.
 
 ## Design
 
-- **Step type:** `desktop`, version 3 of the file format, with `goal`, `app` (the window's
-  title or process name), `timeout_secs`, and the three exits. Validation rejects a desktop
-  step when `DESK` is off, as `desk_look` is unavailable then.
-- **Run:** the step opens a DeskDive session with `session_status` to check it exists, then
-  calls `desktop_observe` and `desktop_act` through the MCP client until the goal is met,
-  the time limit passes, or the session reports that it needs a person.
-- **Waiting:** a session that reports it is waiting for a person moves the step to the
-  waiting state and keeps the lock. Resuming the step calls `session_resume`.
-- **Lock:** taken before the session opens, released after `session_stop` has been
-  confirmed. A lock whose owner process is gone is taken over, and the takeover is logged.
-- **Stopping:** every exit path calls `session_stop`, then checks with `session_status`
-  that the session ended; if it did not, the step reports that and keeps the lock until the
-  owner exits.
+- **Step type:** `desktop` in a version 3 file, with `goal`, `app` (the window's title or
+  process name), `timeout_secs`, and the three exits. Validation rejects it while `DESK` is off.
+- **Loop:** the step starts one capture (as `desk_look`) and one input session in `cdmn-desk`.
+  Each round it sends the picture and the goal to the step's model, which answers with one
+  action (click, type, key, or done with a verdict). `cdmn-desk` performs the action and
+  returns the next picture. The loop ends on the model's verdict, the time limit, or an error.
+- **Lock:** `codemason-agent/src/workflow/desktop_lock.rs`, already built and tested. Taken
+  before the session opens and released after both portal sessions are closed. A lock whose
+  owner process is gone is taken over.
+- **Stopping:** every exit closes the input and capture sessions, then checks that they closed.
+  If a session did not close, the step reports that and keeps the lock until CodeMason exits.
+- **Waiting:** the desktop's own consent dialog is the only wait. The step shows "waiting for
+  you at the desktop" while that dialog is open.
 
 ## Open choices for you
 
-1. **Confirmation.** (a) Rely on DeskDive's on-screen card for every action, as the plan
-   says. (b) Also require a confirmation in CodeMason before each `desktop_act`. I recommend
-   (a), because the card is shown on the real screen where the action happens.
-2. **Triggered runs.** Fail at once, as the plan says. Recommended.
-3. **Version.** Pin v0.5.2 in config and check its tool names at start. Recommended.
+1. **Input.** The RemoteDesktop portal in `cdmn-desk` (approach 1). Recommended.
+2. **Confirmation per action.** (a) The model's action runs without a question, bounded by the
+   goal and the time limit. (b) Each action also needs a confirmation in CodeMason. I recommend
+   (b) for the first release: an action on a real window should not run unseen.
+3. **Triggered runs.** Fail at once. Recommended.
 
 ## Left to the builder
 
-- The lock file's name and format, and the log line for a takeover.
-- The text of the `DESK` consent, which already says screenshots go to the model.
+- The action vocabulary (click, type, key, scroll) and its validation.
+- The lock log line for a takeover.
+- The consent text: screenshots go to the configured model, as `DESK` already says.
 
 ## Tests
 
-A scripted MCP server stands in for DeskDive: image result, unclear result, lost
-connection, cancel during an action, a session that will not stop, and a second desktop
-step while one holds the lock. The real product is tried by hand before release.
+The loop runs against an in-memory desktop: a scripted model and a fake window whose picture
+changes with each action. Cases: goal reached, time limit, unclear result (`uncertain`), a
+lost portal session, cancel during an action, a session that will not close, and a second step
+while one holds the lock. A hand test on Linux against a real desktop is the final check.
