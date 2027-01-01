@@ -179,3 +179,127 @@ async fn rounds(
         done.push(action);
     }
 }
+
+/// An action that waits for the person to confirm it, in the session that asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingAction {
+    /// Its number, to answer it with [`Confirmations::answer`].
+    pub id: u64,
+    /// The session whose desktop step asked; its transcript shows the card.
+    pub session: String,
+    /// The window the action is done in.
+    pub window: u32,
+    /// What would be done.
+    pub action: Action,
+}
+
+/// The actions that wait for the person, for every session. Each step asks through an
+/// [`Asker`] made by [`Confirmations::asker`]; the app shows a session's cards in that
+/// session's transcript with [`Confirmations::pending_for`] and answers them by session.
+#[derive(Default)]
+pub struct Confirmations {
+    inner: std::sync::Mutex<ConfirmState>,
+}
+
+/// The state behind [`Confirmations`].
+#[derive(Default)]
+struct ConfirmState {
+    next: u64,
+    waiting: Vec<(PendingAction, tokio::sync::oneshot::Sender<bool>)>,
+}
+
+impl Confirmations {
+    /// The actions of `session` that wait, oldest first.
+    #[must_use]
+    pub fn pending_for(&self, session: &str) -> Vec<PendingAction> {
+        let state = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state
+            .waiting
+            .iter()
+            .filter(|(action, _)| action.session == session)
+            .map(|(action, _)| action.clone())
+            .collect()
+    }
+
+    /// Answer the action `id` of `session`: `true` when the person confirms it.
+    ///
+    /// # Returns
+    /// `false` when `session` has no action of that number waiting, so a card is never
+    /// answered from another session's transcript.
+    pub fn answer(&self, session: &str, id: u64, confirmed: bool) -> bool {
+        let mut state = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(at) = state
+            .waiting
+            .iter()
+            .position(|(action, _)| action.id == id && action.session == session)
+        else {
+            return false;
+        };
+        let (_, reply) = state.waiting.remove(at);
+        // The loop may have ended meanwhile; then nobody waits for the answer.
+        let _ = reply.send(confirmed); // INTENTIONAL: a step that ended needs no answer
+        true
+    }
+
+    /// Refuse every waiting action of `session`, as when its run is stopped.
+    pub fn refuse_session(&self, session: &str) {
+        let mut state = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut kept = Vec::new();
+        for (action, reply) in state.waiting.drain(..) {
+            if action.session == session {
+                let _ = reply.send(false); // INTENTIONAL: as in `answer`
+            } else {
+                kept.push((action, reply));
+            }
+        }
+        state.waiting = kept;
+    }
+
+    /// A confirmation for the steps of `session`.
+    #[must_use]
+    pub fn asker<'a>(&'a self, session: &str) -> Asker<'a> {
+        Asker {
+            board: self,
+            session: session.to_string(),
+        }
+    }
+}
+
+/// Asks through [`Confirmations`] on behalf of one session.
+pub struct Asker<'a> {
+    board: &'a Confirmations,
+    session: String,
+}
+
+#[async_trait]
+impl DesktopConfirm for Asker<'_> {
+    async fn confirm(&self, window: u32, action: &Action) -> anyhow::Result<bool> {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        {
+            let mut state = self
+                .board
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.next += 1;
+            let pending = PendingAction {
+                id: state.next,
+                session: self.session.clone(),
+                window,
+                action: action.clone(),
+            };
+            state.waiting.push((pending, reply));
+        }
+        // A question that was dropped without an answer counts as no.
+        Ok(answer.await.unwrap_or(false))
+    }
+}

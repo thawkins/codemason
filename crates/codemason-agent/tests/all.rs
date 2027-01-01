@@ -1072,6 +1072,8 @@ mod test_team_write_cancellation;
 mod test_workflow_cost;
 #[path = "test_workflow_desk.rs"]
 mod test_workflow_desk;
+#[path = "test_workflow_desktop_confirm.rs"]
+mod test_workflow_desktop_confirm;
 #[path = "test_workflow_desktop_lock.rs"]
 mod test_workflow_desktop_lock;
 #[path = "test_workflow_desktop_step.rs"]
