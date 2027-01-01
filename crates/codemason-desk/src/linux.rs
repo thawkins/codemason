@@ -305,7 +305,7 @@ impl Desk {
             if captured.closed.load(Ordering::SeqCst) || input.is_some() {
                 drop(input);
                 let (session, _) = opened;
-                let _ = session.close().await;
+                let _ = session.close().await; // INTENTIONAL: the action is refused either way
                 if captured.closed.load(Ordering::SeqCst) {
                     anyhow::bail!("this window is not shared any more");
                 }

@@ -122,7 +122,7 @@ impl DesktopLock {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         let guarded = held.is_some();
-        let mine = read_owner(&self.path).ok().flatten() == Some(self.owner);
+        let mine = names(&self.path, self.owner);
         let removed = if mine {
             fs::remove_file(&self.path).map_err(|source| io_error(&self.path, source))
         } else {
@@ -167,7 +167,7 @@ pub fn acquire_with(
                 // have moved the file between the link and this read, and then the name
                 // belongs to somebody else. Only the process whose id is in the file
                 // holds it.
-                let held = read_owner(&lock).ok().flatten() == Some(owner);
+                let held = names(&lock, owner);
                 remove_temp(&temp);
                 if held {
                     return Ok(DesktopLock { path: lock, owner });
@@ -218,7 +218,7 @@ pub fn acquire_with(
                 // Read again under the guard: the answer above was read before this
                 // contender held it, so it may name an owner that has been replaced by a
                 // live one since. Moving that lock would be the bug this guard prevents.
-                let current = read_owner(&lock).ok().flatten();
+                let current = owner_of(&lock);
                 if current.is_some_and(&alive) {
                     remove_temp(&guard);
                     remove_temp(&temp);
@@ -234,7 +234,7 @@ pub fn acquire_with(
                 }
                 // Holding the name is not holding the lock: only the process whose id
                 // is in the file has it.
-                if read_owner(&lock).ok().flatten() == Some(owner) {
+                if names(&lock, owner) {
                     return Ok(DesktopLock { path: lock, owner });
                 }
                 return Err(LockError::Busy(0));
@@ -265,6 +265,20 @@ fn remove_temp(temp: &Path) {
 fn read_owner(lock: &Path) -> io::Result<Option<u32>> {
     let text = fs::read_to_string(lock)?;
     Ok(text.trim().parse().ok())
+}
+
+/// The owner named in the lock file at `lock`, or `None` when it names nobody.
+///
+/// A file that cannot be read is treated as naming nobody: a lock that cannot be shown to
+/// be live is one the stale-lock path has to decide about, and a takeover that then finds
+/// a live owner under the guard leaves it alone.
+fn owner_of(lock: &Path) -> Option<u32> {
+    read_owner(lock).ok().flatten() // INTENTIONAL: an unreadable lock names nobody
+}
+
+/// Whether the lock file at `lock` names `owner`, and not some other process.
+fn names(lock: &Path, owner: u32) -> bool {
+    owner_of(lock) == Some(owner)
 }
 
 /// Whether a process with this id is running now.
