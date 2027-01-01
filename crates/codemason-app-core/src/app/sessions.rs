@@ -138,7 +138,23 @@ impl TreeBusy {
             Self::Compacting => crate::status_text::DELETE_COMPACTING_HELP.to_string(),
             Self::SendQueued => crate::status_text::DELETE_SEND_QUEUED_HELP.to_string(),
             Self::Run { .. } => crate::status_text::DELETE_RUN_BUSY_HELP.to_string(),
-            Self::Child { .. } => crate::status_text::DELETE_CHILD_BUSY_HELP.to_string(),
+            // The two halves of `Child` take different actions. A run is ended
+            // by cancelling its task or by its own row's trash control; a turn
+            // belongs to the sub-session's view, so it is stopped by opening
+            // that session and pressing Esc. Telling the reader to cancel a
+            // task that does not exist would send them somewhere that cannot
+            // stop what is holding the delete.
+            Self::Child { run: Some(_), .. } => {
+                crate::status_text::DELETE_RUN_BUSY_HELP.to_string()
+            }
+            Self::Child {
+                run: None,
+                session: Some(_),
+            } => crate::status_text::DELETE_CHILD_TURN_HELP.to_string(),
+            Self::Child {
+                run: None,
+                session: None,
+            } => crate::status_text::DELETE_CHILD_BUSY_HELP.to_string(),
             Self::Unnamed => "Open the session and press Esc, then wait until its row in the \
                               Sessions list stops showing it as working, and delete it again."
                 .to_string(),
@@ -2582,15 +2598,12 @@ impl App {
         };
         if let Err(busy) = self.check_tree_idle_with(id, &tree, &self.runs_started_elsewhere(&tree))
         {
-            return Err(self.refuse_tree_busy(busy));
+            return Err(self.refuse_tree_busy(busy, id));
         }
         if tree.is_empty() {
             return Err(self.refuse_delete(crate::status_text::session_not_found(id), None));
         }
-        let title = match self.session_title(id) {
-            t if t.is_empty() => format!("untitled {}", short_session_id(id)),
-            t => t,
-        };
+        let title = self.delete_subject(id);
         // The checkout is read now, not when the answer arrives: the delete
         // removes the row the path would be read from. A session that works in
         // the project's own checkout has no worktree, and the dialog then offers
@@ -2639,7 +2652,7 @@ impl App {
             if let Err(busy) =
                 self.check_tree_idle_with(id, &tree, &self.runs_started_elsewhere(&tree))
             {
-                return Err(self.refuse_tree_busy(busy));
+                return Err(self.refuse_tree_busy(busy, id));
             }
             if tree.is_empty() {
                 return Err(self.refuse_delete(crate::status_text::session_not_found(id), None));
@@ -2830,13 +2843,19 @@ impl App {
                 .chain(self.background.iter())
                 .filter(|v| v.session_id.as_deref() == Some(id))
         };
+        // The queued send is checked before the compaction flags, because the
+        // ordinary auto-compaction path sets both: the message is waiting *and*
+        // the compaction is running, and reporting only the compaction would
+        // drop the turn that `poll_compaction_result` dispatches the moment the
+        // compaction ends. That turn has to be stopped too, so the advice that
+        // names it is the one to show.
+        if views().any(|v| v.pending_send_after_compact.is_some()) {
+            return TreeBusy::SendQueued;
+        }
         if views()
             .any(|v| v.compact_in_progress || v.auto_compact_in_progress || v.compress_in_progress)
         {
             return TreeBusy::Compacting;
-        }
-        if views().any(|v| v.pending_send_after_compact.is_some()) {
-            return TreeBusy::SendQueued;
         }
         if let Some((task, status)) = run {
             return TreeBusy::Run { task, status };
@@ -2877,17 +2896,46 @@ impl App {
     }
 
     /// [`Self::refuse_delete`] for a tree that is still working: the reason
-    /// names the work and the detail says how to end it.
+    /// names the work, and the session it is about, and the detail says how to
+    /// end it.
+    ///
+    /// The session is named because a selection delete asks about several at
+    /// once, and every turn, compaction and queued-send reason says "this
+    /// session". Without the subject the reader is told that *something* they
+    /// selected is working and left to work out which row to open.
     ///
     /// # Arguments
     ///
     /// * `busy` - the work keeping the session.
+    /// * `id` - the session it keeps.
     ///
     /// # Returns
     ///
     /// The reason, for the caller to report.
-    fn refuse_tree_busy(&mut self, busy: TreeBusy) -> String {
-        self.refuse_delete(busy.reason(), Some(busy.help()))
+    fn refuse_tree_busy(&mut self, busy: TreeBusy, id: &str) -> String {
+        let reason = format!(
+            "cannot delete {}: {}",
+            self.delete_subject(id),
+            busy.reason()
+        );
+        self.refuse_delete(reason, Some(busy.help()))
+    }
+
+    /// How a delete refusal names session `id`: its title, or `untitled <id>`
+    /// when it has none - the same label the confirmation's body uses.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the session a refusal is about.
+    ///
+    /// # Returns
+    ///
+    /// The label to put in front of the reason.
+    fn delete_subject(&self, id: &str) -> String {
+        match self.session_title(id) {
+            title if title.is_empty() => format!("untitled {}", short_session_id(id)),
+            title => title,
+        }
     }
 
     /// The tasks still executing in a session of `tree` that no session in that
@@ -3047,7 +3095,7 @@ impl App {
         // answer - that is exactly what "confirmed the delete and nothing
         // happened" looked like - so the refusal is explained here too.
         if let Err(busy) = self.check_tree_idle_with(id, &tree, &started_elsewhere) {
-            return Err(self.refuse_tree_busy(busy));
+            return Err(self.refuse_tree_busy(busy, id));
         }
         // A run started in the tree on someone else's behalf is stopped first:
         // its session is about to go, and its own row is the only place from
