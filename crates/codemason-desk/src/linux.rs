@@ -295,6 +295,19 @@ async fn send(
             tap_key(remote, session, keysym).await?;
         }
         Action::Scroll { notches } => {
+            // An axis event goes to whatever the pointer is over, so the pointer is put
+            // in the middle of the window first: straight after a click in CodeMason's
+            // own confirmation card, the scroll would otherwise land on CodeMason.
+            let (x, y) = place.stream_point(place.width / 2, place.height / 2);
+            remote
+                .notify_pointer_motion_absolute(
+                    session,
+                    node,
+                    f64::from(x),
+                    f64::from(y),
+                    Default::default(),
+                )
+                .await?;
             remote
                 .notify_pointer_axis_discrete(session, Axis::Vertical, *notches, Default::default())
                 .await?;
