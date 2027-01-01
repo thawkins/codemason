@@ -41,13 +41,16 @@ fn content_top_id(ctx: &egui::Context) -> egui::Id {
     window_slot(ctx, egui::Id::unique("codemason_run_cost_banner_top"))
 }
 
-/// Remember where the content of the window being drawn begins, for the banner to be
-/// below what is above that. The shell of each window calls it in every frame.
+/// Remember the y coordinate where the banner's area begins, so the banner sits below
+/// what is above it. The shell calls it with the lower edge of the title strip and the
+/// ribbon; the dock then replaces that with the lower edge of its pane tab row, which is
+/// the baseline the banner uses while the dock is drawn. A window without a dock
+/// passes the top of its content. Called every frame, before the banner is drawn.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context.
-/// * `top` - the lower edge of the title strip and the ribbon, in points.
+/// * `top` - the y coordinate, in points, below which the banner is placed.
 pub fn set_content_top(ctx: &egui::Context, top: f32) {
     let id = content_top_id(ctx);
     ctx.data_mut(|data| data.insert_temp(id, top));
