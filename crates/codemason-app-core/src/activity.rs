@@ -135,6 +135,8 @@ impl ActivitySummary {
             // one block the user has to act on.
             | TranscriptBlock::Question { .. }
             | TranscriptBlock::QuestionSettled { .. }
+            // A permission request is the block the user must act on too.
+            | TranscriptBlock::Permission { .. }
             // A plan awaiting review is likewise the block the user must act
             // on, so it is never folded into a run.
             | TranscriptBlock::Plan { .. }

@@ -33,6 +33,7 @@ use codemason_agent::backend::{
     validate_remote_backend,
 };
 use codemason_agent::event::EventBus;
+use codemason_agent::permission::PermissionDecision;
 use codemason_agent::tool::{Tool, ToolContext, ToolOutput};
 use codemason_config::{BackendConfig, Config, ExecutionBackendKind};
 use serde_json::{Value, json};
@@ -775,11 +776,11 @@ async fn remote_reply_permission_success_and_failure() {
     .await;
     let backend = RemoteBackend::from_descriptor(&remote_descriptor(&url));
     backend
-        .reply_permission("remote-session-1", "p1", true)
+        .reply_permission("remote-session-1", "p1", PermissionDecision::Once)
         .await
         .expect("allow reply delivered");
     backend
-        .reply_permission("remote-session-1", "p2", false)
+        .reply_permission("remote-session-1", "p2", PermissionDecision::Deny)
         .await
         .expect("deny reply delivered");
     handle.abort();
@@ -797,7 +798,7 @@ async fn remote_reply_permission_success_and_failure() {
     .await;
     let backend = RemoteBackend::from_descriptor(&remote_descriptor(&url));
     let err = backend
-        .reply_permission("remote-session-1", "p3", true)
+        .reply_permission("remote-session-1", "p3", PermissionDecision::Once)
         .await
         .expect_err("a non-2xx permission reply must fail");
     assert_eq!(err.kind(), RemoteErrorKind::Protocol);

@@ -27,7 +27,7 @@ serde_json = { workspace = true }
 # of that name, which is why this is a program of its own and not a part of `cdmn`.
 [target.'cfg(target_os = "linux")'.dependencies]
 # 0.13 and not 0.14: it uses the `zbus` 5 that the GUI has, so there is one copy of it.
-ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "screencast"] }
+ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "screencast", "remote_desktop"] }
 base64 = { workspace = true }
 futures = { workspace = true }
 pipewire = "0.10.1"

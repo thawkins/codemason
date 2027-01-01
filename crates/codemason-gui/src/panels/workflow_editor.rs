@@ -49,7 +49,8 @@ use super::workflow_tab::keyboard::{keep, pane_id, takes_keyboard};
 use super::workflow_tab::{header as tab_header, no_active_workflow};
 use crate::dialogs::is_multiple_click;
 use crate::icons::{Icon, icon_label};
-use crate::material::button::{ButtonKind, HEIGHT, button};
+use crate::material::button::{ButtonKind, HEIGHT, button, focusable_small_button};
+use crate::material::card::labelled_box;
 use crate::material::feedback::error_banner;
 use crate::material::icon_button::{IconButtonKind, icon_button};
 use crate::material::list::list_item;
@@ -86,7 +87,11 @@ pub const RUN: &str = "Run";
 /// The button that starts a dry run, in which nothing is run.
 pub const DRY_RUN: &str = "Dry run";
 
-/// The button that adds an agent step.
+/// The label of the box with the buttons that add a step.
+pub const ADD_BOX: &str = "Add";
+
+/// The accessible name of the button that adds an agent step; its text leaves out what
+/// [`ADD_BOX`] says, as that of the other buttons there.
 pub const ADD_AGENT: &str = "Add agent";
 
 /// The button that adds a command step.
@@ -103,6 +108,9 @@ pub const ADD_APPROVAL: &str = "Add approval";
 
 /// The button that adds a team step.
 pub const ADD_TEAM: &str = "Add team";
+
+/// The button that adds a desktop step.
+pub const ADD_DESKTOP: &str = "Add desktop";
 
 /// Accessible name of the list of steps.
 pub const STEPS_LABEL: &str = "Steps to edit";
@@ -879,7 +887,7 @@ fn regions(ui: &mut egui::Ui, document: &Document, palette: &Palette, commands: 
     let states = states(document);
     let steps = document.workflow().steps.len();
     if ui.available_width() < WIDE {
-        ui.horizontal_wrapped(|ui| add_buttons(ui, palette, commands));
+        add_buttons(ui, palette, commands);
         let rows = (steps + 1).min(LIST_ROWS);
         step_list(
             ui,
@@ -933,21 +941,30 @@ fn regions(ui: &mut egui::Ui, document: &Document, palette: &Palette, commands: 
     });
 }
 
-/// The buttons that add a step.
+/// The buttons that add a step, in a box that says so.
 fn add_buttons(ui: &mut egui::Ui, palette: &Palette, commands: &mut Vec<Command>) {
-    for (icon, label, kind) in [
-        (Icon::Agent, ADD_AGENT, StepKind::Agent),
-        (Icon::Command, ADD_COMMAND, StepKind::Command),
-        (Icon::Search, ADD_CHECK, StepKind::Check),
-        (Icon::Loop, ADD_FOREACH, StepKind::Foreach),
-        (Icon::Template, ADD_TEAM, StepKind::Team),
-        (Icon::Tasks, ADD_APPROVAL, StepKind::Approval),
-    ] {
-        let kind_of = ButtonKind::Outlined;
-        if pane_button(ui, palette, kind_of, Some(icon), label, true).clicked() {
-            commands.push(Command::Add(kind));
-        }
-    }
+    labelled_box(ui, palette, ADD_BOX, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (text, name, kind) in [
+                ("Agent", ADD_AGENT, StepKind::Agent),
+                ("Command", ADD_COMMAND, StepKind::Command),
+                ("Check", ADD_CHECK, StepKind::Check),
+                ("For each", ADD_FOREACH, StepKind::Foreach),
+                ("Team", ADD_TEAM, StepKind::Team),
+                ("Desktop", ADD_DESKTOP, StepKind::Desktop),
+                ("Approval", ADD_APPROVAL, StepKind::Approval),
+            ] {
+                let response = focusable_small_button(ui, palette, text, None);
+                // A screen reader gives the button without its box.
+                ui.ctx()
+                    .accesskit_node_builder(response.id, |node| node.set_label(name));
+                takes_keyboard(ui, &response);
+                if response.clicked() {
+                    commands.push(Command::Add(kind));
+                }
+            }
+        });
+    });
 }
 
 /// How something stands: its worst problem, and all of them counted.

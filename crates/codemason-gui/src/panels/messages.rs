@@ -136,6 +136,7 @@ use crate::metrics::{radius, space, text_size};
 use crate::palette::Palette;
 use crate::panels::code_block::{CodeAction, code_block_ui};
 use crate::panels::mermaid::{is_mermaid, mermaid_ui};
+use crate::panels::permission_card;
 use crate::panels::plan_widget;
 use crate::panels::question_widget::{self, QuestionAction, QuestionBlock, QuestionChoice};
 use crate::panels::research_widget;
@@ -199,6 +200,13 @@ enum BlockAction {
     },
     /// The reader decided the pending plan `decision` this frame.
     Plan(PlanDecision),
+    /// The reader answered the permission request `request_id` with `decision`.
+    Permission {
+        /// The request the card belongs to.
+        request_id: String,
+        /// The answer the reader chose.
+        decision: codemason_agent::permission::PermissionDecision,
+    },
     /// The reader pressed a button on the card with this number, of a workflow that an
     /// agent handed over.
     Workflow(u64, WorkflowAction),
@@ -310,6 +318,9 @@ enum EntryKind {
     /// Neither is a message: each is drawn as its own card with no turn chip
     /// or accent rule, and neither is part of the model's context (FR-001).
     Question,
+    /// A permission request awaiting the reader's answer, drawn as its card
+    /// after the message it arrived after.
+    Permission,
     /// A plan awaiting the reader's decision, or the settled record that
     /// replaced one.
     ///
@@ -397,6 +408,33 @@ impl Entry {
             edit_seq: 0,
             kind: EntryKind::Question,
             blocks: vec![TranscriptBlock::question(request)],
+            answerable,
+            source: String::new(),
+            height: 0.0,
+        };
+        entry.height = entry.estimate(rows);
+        entry
+    }
+
+    /// The entry for a pending permission request, from the core's block for it.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - the permission request the card belongs to.
+    /// * `answerable` - whether the answer delay has passed.
+    /// * `rows` - the row heights to estimate the entry's height from.
+    fn permission(
+        request: &codemason_agent::permission::PermissionRequest,
+        cwd: &std::path::Path,
+        queued: usize,
+        answerable: bool,
+        rows: RowHeights,
+    ) -> Self {
+        let mut entry = Self {
+            id: format!("permission::{}", request.id),
+            edit_seq: 0,
+            kind: EntryKind::Permission,
+            blocks: vec![TranscriptBlock::permission(request, cwd, queued)],
             answerable,
             source: String::new(),
             height: 0.0,
@@ -591,6 +629,8 @@ impl Entry {
                         expire_at_ms,
                         ..
                     } => question_card_height(question, options, expire_at_ms.is_some(), rows),
+                    // The card's label, permission line, detail and answer row.
+                    TranscriptBlock::Permission { .. } => rows.label * 4.0,
                     TranscriptBlock::Plan { text } => plan_card_height(text, rows),
                     TranscriptBlock::PlanSettled { .. } => settled_plan_card_height(rows),
                     TranscriptBlock::Workflow { card, workflow } => {
@@ -641,7 +681,11 @@ impl Entry {
             EntryKind::Message(MessageRole::Assistant) => 0.0,
             // A question, a plan, a spec or a workflow card is drawn as its own
             // card, whose padding its estimate already carries.
-            EntryKind::Question | EntryKind::Plan | EntryKind::Spec | EntryKind::Workflow => 0.0,
+            EntryKind::Question
+            | EntryKind::Permission
+            | EntryKind::Plan
+            | EntryKind::Spec
+            | EntryKind::Workflow => 0.0,
         };
         text.max(rows.label) + gaps + card + space::MD
     }
@@ -854,6 +898,11 @@ pub struct MessagesView {
     last_stream_render: Option<Instant>,
     /// Whether the last frame ended scrolled to the bottom.
     at_bottom: bool,
+    /// Whether the permission card was drawn since
+    /// [`Self::note_drawn_permission`], not only laid out outside the view.
+    permission_drawn: bool,
+    /// Whether the permission card is new here, and has to be scrolled to.
+    permission_is_new: bool,
     /// The scroll offset at the end of the last frame.
     scroll_offset: f32,
     /// `egui_commonmark`'s cache (parsed images, link hooks).
@@ -878,6 +927,8 @@ pub struct MessagesView {
     /// [`MessagesView::apply_actions`] to publish through app-core's single
     /// resolution path.
     pending_plan: Option<PlanDecision>,
+    /// The permission card's answer this frame, to send to its request.
+    pending_permission: Option<(String, codemason_agent::permission::PermissionDecision)>,
     /// The button pressed this frame on the card of a workflow with this number.
     pending_workflow: Option<(u64, WorkflowAction)>,
     /// The research card button pressed this frame (R-20, R-31).
@@ -967,6 +1018,18 @@ pub struct MessageSource<'a> {
     /// safe direction to fail in: a question drawn before its delay was stamped
     /// cannot be answered from a click aimed at what it replaced.
     pub answerable: &'a [bool],
+    /// The permission request awaiting an answer, drawn as a card after the
+    /// message it arrived after; `None` when this session waits on no permission.
+    ///
+    /// Like `questions`, the caller decides which transcript draws it.
+    pub permission: Option<&'a codemason_agent::permission::PermissionRequest>,
+    /// Whether the answer delay of `permission` has passed, so its card may be
+    /// answered.
+    pub permission_answerable: bool,
+    /// How many permission requests wait, with `permission`.
+    pub permissions_queued: usize,
+    /// The working directory a permission's preview is read from.
+    pub cwd: &'a std::path::Path,
 }
 
 /// Where [`MessagesView::show_messages`] moves the view this frame.
@@ -1017,6 +1080,8 @@ impl Default for MessagesView {
             clock: None,
             last_stream_render: None,
             at_bottom: true,
+            permission_drawn: false,
+            permission_is_new: false,
             scroll_offset: 0.0,
             markdown: CommonMarkCache::default(),
             pending_insert: None,
@@ -1026,6 +1091,7 @@ impl Default for MessagesView {
             pending_diff: None,
             pending_question: None,
             pending_plan: None,
+            pending_permission: None,
             pending_workflow: None,
             pending_research: None,
         }
@@ -1061,7 +1127,10 @@ impl MessagesView {
         // off-screen leaves no draft behind (audit GU-02).
         let session = app.session.session_id.as_deref().unwrap_or_default();
         question_widget::reconcile(ui.ctx(), session, &app.session.questions);
-        self.show_with_questions(ui, app, palette, &app.session.questions, &answerable)
+        let response =
+            self.show_with_questions(ui, app, palette, &app.session.questions, &answerable);
+        self.note_drawn_permission(app);
+        response
     }
 
     /// Draw the transcript of `app` into `ui` with `questions` as the pending
@@ -1095,6 +1164,7 @@ impl MessagesView {
         let source = MessageSource {
             messages: &app.session.messages,
             processing: app.session.is_processing,
+            cwd: &app.cwd_path,
             questions,
             // Settled records are non-interactive, so the pane always draws
             // them alongside the pending widgets (FR-005, FR-030).
@@ -1123,6 +1193,9 @@ impl MessagesView {
             halted: app.session.agent_halted,
             workflows: &app.session.workflow_cards,
             answerable,
+            permission: app.session.permission_queue.front(),
+            permissions_queued: app.session.permission_queue.len(),
+            permission_answerable: app.permission_answerable(),
         };
         // The transcript's node is made before its contents, so egui can
         // place every message's widgets under it.
@@ -1189,7 +1262,18 @@ impl MessagesView {
         // transcript takes here, on the frame after the click.
         let jump = take_scroll_to_bottom(ui.ctx());
         let research_slot = scroll_to_research_id(ui.ctx());
-        let scroll_to = if jump {
+        // The prompt is locked until a permission is answered, so its card must be
+        // in view when it comes, wherever the transcript was scrolled to.
+        let card = std::mem::take(&mut self.permission_is_new)
+            .then(|| {
+                self.entries
+                    .iter()
+                    .position(|it| it.kind == EntryKind::Permission)
+            })
+            .flatten();
+        let is_last = card.is_some_and(|index| index + 1 == self.entries.len());
+        let guessed = card.map(|index| (index, self.entries[index].height));
+        let scroll_to = if jump || is_last {
             Some(ScrollTo::Bottom)
         } else {
             scroll_to
@@ -1218,6 +1302,12 @@ impl MessagesView {
                 {
                     // The research chip's request (R-39): the run's card at
                     // the top of the view.
+                    scroll = scroll.vertical_scroll_offset(top);
+                } else if let Some(index) = card.filter(|_| !is_last) {
+                    if self.offsets_dirty {
+                        self.rebuild_offsets();
+                    }
+                    let top = self.offsets.get(index).copied().unwrap_or(0.0);
                     scroll = scroll.vertical_scroll_offset(top);
                 } else if outcome.evicted_height > 0.0 && !self.at_bottom {
                     // Keep the same message at the top of the viewport while
@@ -1260,6 +1350,13 @@ impl MessagesView {
                 self.scroll_offset = output.state.clamped_offset().y;
                 self.at_bottom = self.scroll_offset >= max_offset - HEIGHT_EPSILON;
             });
+        // The place to scroll to came from a guess of the card's height. It is
+        // scrolled to again until it was drawn with its real height, or a tall card
+        // would stay with its answers below the view.
+        if let Some((index, guess)) = guessed {
+            let is_measured = (self.entries[index].height - guess).abs() <= HEIGHT_EPSILON;
+            self.permission_is_new = !(self.permission_drawn && is_measured);
+        }
         ViewScroll {
             rect: frame.response.rect,
             offset: self.scroll_offset,
@@ -1274,6 +1371,15 @@ impl MessagesView {
         self.pending_insert.take()
     }
 
+    /// Start the answer delay of the front permission request if its card was drawn. One
+    /// that is laid out above or below the view has been seen by nobody, and no key may
+    /// answer it.
+    fn note_drawn_permission(&mut self, app: &mut App) {
+        if std::mem::take(&mut self.permission_drawn) {
+            app.note_permission_front();
+        }
+    }
+
     /// Carry out what the view's blocks asked for this frame: Insert puts
     /// the code at the end of the prompt, on a line of its own, and focuses
     /// it; a thumbnail click opens the image view; Open diff shows the Diff
@@ -1283,6 +1389,7 @@ impl MessagesView {
     /// [`Self::show_messages`] calls this after it, with the App it may now
     /// change.
     pub fn apply_actions(&mut self, ctx: &egui::Context, app: &mut App) {
+        self.note_drawn_permission(app);
         if let Some(code) = self.take_insert() {
             let input = &mut app.session.input;
             if !input.is_empty() && !input.ends_with('\n') {
@@ -1314,6 +1421,11 @@ impl MessagesView {
         }
         if let Some(click) = self.pending_research.take() {
             apply_research_click(ctx, app, click);
+            ctx.request_repaint();
+        }
+        if let Some((request_id, decision)) = self.pending_permission.take()
+            && app.answer_permission_request(&request_id, decision)
+        {
             ctx.request_repaint();
         }
         if let Some(decision) = self.pending_plan.take() {
@@ -1660,6 +1772,7 @@ impl MessagesView {
         // then the pending widget, all anchored to the message the plan was
         // proposed in.
         self.sync_plans(source, rows, &anchored_heights);
+        self.sync_permission(source, rows, &anchored_heights);
         // The spec run's card and its settled record are placed the same way,
         // anchored to the message that was last when the run was asked for.
         self.sync_spec(source, rows, &anchored_heights);
@@ -1709,7 +1822,11 @@ impl MessagesView {
         for entry in entries {
             if matches!(
                 entry.kind,
-                EntryKind::Question | EntryKind::Plan | EntryKind::Spec | EntryKind::Workflow
+                EntryKind::Question
+                    | EntryKind::Permission
+                    | EntryKind::Plan
+                    | EntryKind::Spec
+                    | EntryKind::Workflow
             ) {
                 heights.insert(entry.id, entry.height);
             } else {
@@ -1784,6 +1901,47 @@ impl MessagesView {
             }))
             .collect();
         self.place_anchored(placed);
+    }
+
+    /// Place the permission card among the message entries, after the message
+    /// the request arrived after.
+    ///
+    /// Like the questions and plans, the card is remade every frame from the
+    /// session's queue, so it leaves the transcript as soon as the request is
+    /// answered.
+    ///
+    /// # Arguments
+    ///
+    /// * `source` - the messages and the permission request to draw.
+    /// * `rows` - the row heights to estimate the entry's height from.
+    /// * `previous` - each entry's last measured height, by entry id.
+    fn sync_permission(
+        &mut self,
+        source: MessageSource<'_>,
+        rows: RowHeights,
+        previous: &HashMap<String, f32>,
+    ) {
+        let Some(request) = source.permission else {
+            return;
+        };
+        let anchor = request
+            .metadata
+            .get("anchor")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        let mut entry = Entry::permission(
+            request,
+            source.cwd,
+            source.permissions_queued,
+            source.permission_answerable,
+            rows,
+        );
+        if let Some(height) = previous.get(&entry.id) {
+            entry.height = *height;
+        } else {
+            self.permission_is_new = true;
+        }
+        self.place_anchored(vec![(anchor, entry)]);
     }
 
     /// Place the plan entries among the message entries, each after the message
@@ -2140,6 +2298,7 @@ impl MessagesView {
                 reviews,
             };
             draw_message(&mut child, entry, style, &mut self.markdown, &mut actions);
+            self.permission_drawn |= entry.kind == EntryKind::Permission;
             for action in actions {
                 match action {
                     BlockAction::Insert(code) => self.pending_insert = Some(code),
@@ -2163,6 +2322,10 @@ impl MessagesView {
                         });
                     }
                     BlockAction::Plan(decision) => self.pending_plan = Some(decision),
+                    BlockAction::Permission {
+                        request_id,
+                        decision,
+                    } => self.pending_permission = Some((request_id, decision)),
                     BlockAction::Workflow(number, action) => {
                         self.pending_workflow = Some((number, action));
                     }
@@ -2232,7 +2395,11 @@ fn draw_message(
         // A question, a plan, a spec run's or a workflow's card is drawn as its own card,
         // with no turn framing: none of them is a message (spec `userquestion`
         // FR-001).
-        EntryKind::Question | EntryKind::Plan | EntryKind::Spec | EntryKind::Workflow => {
+        EntryKind::Question
+        | EntryKind::Permission
+        | EntryKind::Plan
+        | EntryKind::Spec
+        | EntryKind::Workflow => {
             ui.set_width(ui.available_width());
             draw_blocks(ui, entry, style, markdown, actions);
             return;
@@ -2370,6 +2537,30 @@ fn draw_blocks(
                     answerable: entry.answerable,
                 };
                 pending_question_ui(ui, palette, session, &block, actions);
+            }
+            // A permission request awaiting the person is drawn as its card; the
+            // answer goes back to the request the card belongs to.
+            TranscriptBlock::Permission {
+                request_id,
+                permission,
+                detail,
+                details,
+            } => {
+                if let Some(decision) = permission_card::pending_ui(
+                    ui,
+                    palette,
+                    permission_card::Pending {
+                        permission,
+                        detail,
+                        details,
+                        answerable: entry.answerable,
+                    },
+                ) {
+                    actions.push(BlockAction::Permission {
+                        request_id: request_id.clone(),
+                        decision,
+                    });
+                }
             }
             // A question that is no longer pending is drawn as its settled
             // record, never as a widget (FR-030).
@@ -2625,6 +2816,7 @@ fn hides_as_thinking(block: &TranscriptBlock) -> bool {
         | TranscriptBlock::Diff(_)
         | TranscriptBlock::Question { .. }
         | TranscriptBlock::QuestionSettled { .. }
+        | TranscriptBlock::Permission { .. }
         | TranscriptBlock::Plan { .. }
         | TranscriptBlock::PlanSettled { .. }
         | TranscriptBlock::Workflow { .. }
@@ -3705,6 +3897,7 @@ fn activity_ui(
                     // Never folded into a group (`activity::folds`), so a
                     // group cannot hold one.
                     | TranscriptBlock::Question { .. }
+                    | TranscriptBlock::Permission { .. }
                     | TranscriptBlock::QuestionSettled { .. }
                     | TranscriptBlock::Plan { .. }
                     | TranscriptBlock::PlanSettled { .. }
@@ -3740,6 +3933,7 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
                     | TranscriptBlock::Image { .. }
                     | TranscriptBlock::Activity(_)
                     | TranscriptBlock::Question { .. }
+                    | TranscriptBlock::Permission { .. }
                     | TranscriptBlock::QuestionSettled { .. }
                     | TranscriptBlock::Plan { .. }
                     | TranscriptBlock::PlanSettled { .. }
@@ -3759,6 +3953,7 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
             | TranscriptBlock::Thinking(_)
             | TranscriptBlock::Image { .. }
             | TranscriptBlock::Question { .. }
+            | TranscriptBlock::Permission { .. }
             | TranscriptBlock::QuestionSettled { .. }
             | TranscriptBlock::Plan { .. }
             | TranscriptBlock::PlanSettled { .. }
@@ -3819,6 +4014,7 @@ fn thinking_only(group: &ActivityGroup) -> Option<Vec<&[StyledLine]>> {
             | TranscriptBlock::Activity(_)
             | TranscriptBlock::Diff(_)
             | TranscriptBlock::Question { .. }
+            | TranscriptBlock::Permission { .. }
             | TranscriptBlock::QuestionSettled { .. }
             | TranscriptBlock::Plan { .. }
             | TranscriptBlock::PlanSettled { .. }

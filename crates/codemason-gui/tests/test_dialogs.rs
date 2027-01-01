@@ -23,7 +23,7 @@ use codemason_gui::dialogs::model_picker::{
     FILTER_LABEL, MODEL_PICKER_TITLE, MODELS_LABEL, filter_field_id,
 };
 use codemason_gui::dialogs::permission::{
-    ALLOW_ONCE, ALWAYS_ALLOW, CHANGES_LABEL, COMMAND_LABEL, DENY, PERMISSION_TITLE,
+    ALLOW, ALLOW_ALWAYS, CHANGES_LABEL, COMMAND_LABEL, DENY, PERMISSION_TITLE,
 };
 use codemason_gui::dialogs::provider::{CONTINUE, PROVIDER_CHOICE_LABEL, SELECT_PROVIDER_TITLE};
 use codemason_gui::dialogs::shortcuts::{CLOSE as SHORTCUTS_CLOSE, SHORTCUTS_TITLE};
@@ -221,11 +221,15 @@ fn test_permission_dialog_allow_once_resolves_request() {
     assert!(
         harness
             .query_by_role_and_label(Role::Dialog, PERMISSION_TITLE)
-            .is_some(),
-        "the request shows the permission dialog"
+            .is_none(),
+        "the request is a card in the transcript, not a dialog"
+    );
+    assert!(
+        harness.query_by_label(ALLOW).is_some(),
+        "the request shows its card with Allow"
     );
 
-    harness.get_by_label(ALLOW_ONCE).click();
+    harness.get_by_label(ALLOW).click();
     harness.run();
 
     let (id, allowed, decision) = reply(&mut bus).expect("the App replied");
@@ -245,17 +249,15 @@ fn test_permission_dialog_allow_once_resolves_request() {
     harness.run();
     assert!(harness.state().app().session.permission_queue.is_empty());
     assert!(
-        harness
-            .query_by_role_and_label(Role::Dialog, PERMISSION_TITLE)
-            .is_none(),
-        "the resolved request closes the dialog"
+        harness.query_by_label(ALLOW).is_none(),
+        "the resolved request takes its card away"
     );
 }
 
 #[test]
 fn test_permission_dialog_always_and_deny_buttons_reply() {
     for (button, allowed, decision) in [
-        (ALWAYS_ALLOW, true, PermissionDecision::Always),
+        (ALLOW_ALWAYS, true, PermissionDecision::Always),
         (DENY, false, PermissionDecision::Deny),
     ] {
         let (_rt, events, mut harness) = rig(|_| {});
@@ -737,16 +739,12 @@ fn test_dialog_dispatch_follows_app_core_key_priority() {
             .is_none()
     );
 
+    // Escape closes the panel and does not answer the request: the request stays
+    // pending, drawn as its card in the transcript.
     type_key(&mut harness, egui::Key::Escape, None);
-    assert_eq!(
-        active(harness.state().app()),
-        Some(ActiveDialog::Permission)
-    );
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Dialog, PERMISSION_TITLE)
-            .is_some()
-    );
+    assert_eq!(active(harness.state().app()), None);
+    assert_eq!(harness.state().app().session.permission_queue.len(), 1);
+    assert!(harness.query_by_label(ALLOW).is_some());
 }
 
 #[test]
@@ -840,10 +838,10 @@ fn test_permission_double_click_answers_once() {
     wait_shown(&mut harness);
 
     // Two clicks in one frame, then a third in the next frame.
-    harness.get_by_label(ALLOW_ONCE).click();
-    harness.get_by_label(ALLOW_ONCE).click();
+    harness.get_by_label(ALLOW).click();
+    harness.get_by_label(ALLOW).click();
     harness.run();
-    harness.get_by_label(ALLOW_ONCE).click();
+    harness.get_by_label(ALLOW).click();
     harness.run();
     assert_eq!(reply_ids(&mut bus), vec!["req-a"], "one answer, for req-a");
 
@@ -851,7 +849,7 @@ fn test_permission_double_click_answers_once() {
     // double-click lands on it and must not grant it.
     reply_returns(&events, "req-a");
     harness.run();
-    harness.get_by_label(ALLOW_ONCE).click();
+    harness.get_by_label(ALLOW).click();
     harness.run();
     assert_eq!(reply_ids(&mut bus), [] as [std::string::String; 0]);
     assert_eq!(
@@ -861,7 +859,7 @@ fn test_permission_double_click_answers_once() {
     );
 
     wait_shown(&mut harness);
-    harness.get_by_label(ALLOW_ONCE).click();
+    harness.get_by_label(ALLOW).click();
     harness.run();
     assert_eq!(reply_ids(&mut bus), vec!["req-b"]);
 }
@@ -989,7 +987,7 @@ fn test_permission_lost_reply_still_advances_and_unlocks() {
     wait_shown(&mut harness);
 
     // The replies never come back through the bus (a lagged bridge).
-    harness.get_by_label(ALLOW_ONCE).click();
+    harness.get_by_label(ALLOW).click();
     harness.run();
     let app = harness.state().app();
     assert_eq!(

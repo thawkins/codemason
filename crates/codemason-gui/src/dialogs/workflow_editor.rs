@@ -697,6 +697,11 @@ pub(crate) fn what_it_does<'a>(
             let what = format!("team of blueprint {blueprint}{}", model.unwrap_or_default());
             (Icon::Template, what, None)
         }
+        Step::Desktop { goal, app, .. } => {
+            let what =
+                format!("acts in the shared window {app}, asking you before each action, until");
+            (Icon::Eye, what, Some(goal))
+        }
         Step::Approval { message } => {
             let what = "asks you to approve".to_string();
             (Icon::Tasks, what, Some(message))

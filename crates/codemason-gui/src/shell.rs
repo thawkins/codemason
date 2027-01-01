@@ -131,6 +131,8 @@ pub struct Shell {
     waiting_for_tab: Vec<egui::Event>,
     /// Whether a dialog was in front when the last frame ended.
     had_dialog: bool,
+    /// The permission request whose card was last brought to the front.
+    followed_permission: Option<String>,
     sources: Option<Sources>,
     keys: KeyRouter,
     messages: MessagesView,
@@ -282,6 +284,7 @@ impl Shell {
             prompt: PromptInput::default(),
             waiting_for_tab: Vec::new(),
             had_dialog: false,
+            followed_permission: None,
             sources: None,
             keys: KeyRouter::new(default_keymap(craft_keymap::Platform::current())),
             messages: MessagesView::default(),

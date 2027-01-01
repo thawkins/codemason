@@ -2065,6 +2065,9 @@ impl App {
                         // The call the request is about, with the input it
                         // will run with, for the dialog's preview.
                         "tool_call": tool_call,
+                        // The message the request arrived after, so the card
+                        // is drawn where it was asked (as a question is).
+                        "anchor": self.session.messages.last().map(|m| m.id.clone()),
                     }),
                     tool_call_id: tool_call.map(|call| call.id.clone()),
                 });

@@ -2,14 +2,15 @@
 //!
 //! [`card_frame`] is the frame a card's content is drawn in: medium (12
 //! point) corners and 16 points of padding, with the fill, border and
-//! shadow of its kind.
+//! shadow of its kind. [`labelled_box`] draws a border with a label in it around
+//! controls that belong together.
 //!
 //! Dependencies: `egui`, and this crate's palette and metrics.
 
 use egui::{CornerRadius, Frame, Margin, Stroke, StrokeKind};
 
 use super::elevation_shadow;
-use crate::metrics::radius;
+use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 
 /// Padding inside a card, in points.
@@ -52,6 +53,53 @@ pub fn card_frame(kind: CardKind, palette: &Palette) -> Frame {
             .fill(rgb(m3.surface))
             .stroke(Stroke::new(1.0, rgb(m3.outline_variant))),
     }
+}
+
+/// Draw `content` in an outlined box whose top border has `label` in a gap, as an
+/// outlined text field has, so that the controls in it need not repeat the word.
+///
+/// The gap is filled with `ui`'s `panel_fill`, so a caller on another surface sets
+/// that first. Each control in it still needs an accessible name that makes sense alone.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the box takes its whole width.
+/// * `palette` - the colours.
+/// * `label` - what the controls have in common.
+/// * `content` - draws the controls.
+///
+/// # Returns
+///
+/// What `content` returned, with the response of the box.
+pub fn labelled_box<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let half_line = (text_size::SMALL / 2.0).ceil();
+    ui.add_space(half_line);
+    let shown = Frame::new()
+        .corner_radius(CornerRadius::same(radius::SM))
+        .stroke(Stroke::new(1.0, rgb(palette.m3.outline_variant)))
+        .inner_margin(Margin {
+            top: space::MD as i8,
+            ..Margin::same(space::SM as i8)
+        })
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            content(ui)
+        });
+    let border = shown.response.rect;
+    let colour = rgb(palette.m3.on_surface_variant);
+    let font = egui::FontId::proportional(text_size::SMALL);
+    let text = ui.painter().layout_no_wrap(label.to_string(), font, colour);
+    let size = text.size();
+    let at = egui::pos2(border.left() + space::MD, border.top() - size.y / 2.0);
+    let gap = egui::Rect::from_min_size(at, size).expand2(egui::vec2(space::XS, 0.0));
+    ui.painter().rect_filled(gap, 0.0, ui.visuals().panel_fill);
+    ui.painter().galley(at, text, colour);
+    shown
 }
 
 /// Who wrote a chat bubble's message.

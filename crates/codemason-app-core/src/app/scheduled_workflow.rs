@@ -500,6 +500,9 @@ fn runs_of(workflow: &Workflow) -> Vec<String> {
                 format!("up to {max_items} times, {at_once} at once: {by}")
             }
             Step::Team { blueprint, .. } => format!("team of blueprint \"{blueprint}\""),
+            Step::Desktop { app, .. } => {
+                format!("acts in the window \"{app}\", which fails in a job: nobody can confirm")
+            }
             Step::Approval { .. } => "asks you".to_string(),
         };
         Some(render::visible_line(&format!("{id}: {what}")))

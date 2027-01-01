@@ -23,6 +23,7 @@ use crate::backend::BackendError;
 use crate::backend::remote::{self, RemoteError, RemoteUpdate};
 use crate::event::{Event, EventBus, FinishReason};
 use crate::message::{Message, MessagePart, Role};
+use crate::permission::PermissionDecision;
 use crate::session::processor::SessionProcessor;
 
 /// Resolve the remote backend descriptor the active session is configured for.
@@ -381,15 +382,21 @@ impl SessionProcessor {
                             session_id,
                             request_id,
                             allowed,
-                            ..
+                            decision,
                         }) if session_id == local_session => {
+                            // `allowed` is what a local request goes by.
+                            let decision = if allowed {
+                                decision
+                            } else {
+                                PermissionDecision::Deny
+                            };
                             let known = pending
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .remove(&request_id);
                             if known
                                 && let Err(error) = backend
-                                    .reply_permission(&remote_session, &request_id, allowed)
+                                    .reply_permission(&remote_session, &request_id, decision)
                                     .await
                             {
                                 tracing::warn!(

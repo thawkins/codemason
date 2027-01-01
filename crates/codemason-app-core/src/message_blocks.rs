@@ -51,6 +51,7 @@ use codemason_types::sanitize_terminal::sanitize_terminal;
 
 use crate::message_lines::part_lines;
 use crate::message_text::{canonical_tool_name, capitalize_tool_name, is_agent_notice};
+use crate::permission_preview::{PermissionPreview, permission_preview};
 use crate::styled::{StyledLine, ThemeColor};
 
 /// Where a tool call is in its lifecycle.
@@ -293,6 +294,76 @@ fn table_cells(line: &str) -> Vec<String> {
     cells
 }
 
+/// What a permission card shows besides its detail, taken from the request:
+/// who asked, the note of the call and the preview of its change or command.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PermissionDetails {
+    /// The sub-agent that asked, when one did.
+    pub subagent: Option<String>,
+    /// The workflow step that asked, when one did.
+    pub workflow_step: Option<String>,
+    /// The note the agent gave for the call, sanitised.
+    pub note: Option<String>,
+    /// The full command or the file changes the call will make, when known.
+    pub preview: Option<PermissionPreview>,
+    /// Seconds until the request expires; 0 once it has.
+    pub remaining_secs: u64,
+    /// How many requests the session has waiting, with this one.
+    pub queued: usize,
+}
+
+impl PermissionDetails {
+    /// The details of `request`, read from its metadata and the working
+    /// directory for its preview.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - the permission request the agent published.
+    /// * `cwd` - the working directory the preview of the call is read from.
+    /// * `queued` - how many requests the session has waiting, with this one.
+    ///
+    /// # Returns
+    ///
+    /// The details; a field the request does not carry is `None`.
+    #[must_use]
+    pub fn of(
+        request: &codemason_agent::permission::PermissionRequest,
+        cwd: &std::path::Path,
+        queued: usize,
+    ) -> Self {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let seconds = |key: &str| {
+            request
+                .metadata
+                .get(key)
+                .and_then(serde_json::Value::as_u64)
+        };
+        let asked_at = seconds("created_at").unwrap_or(now);
+        let timeout = seconds("timeout_secs")
+            .unwrap_or(codemason_types::event::DEFAULT_PERMISSION_TIMEOUT_SECS);
+        let text = |key: &str| {
+            request
+                .metadata
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(|value| sanitize_terminal(value).into_owned())
+        };
+        Self {
+            subagent: text("subagent"),
+            workflow_step: text("workflow_step"),
+            note: request.metadata["tool_call"]["note"]
+                .as_str()
+                .map(|note| sanitize_terminal(note).into_owned()),
+            preview: permission_preview(request, cwd),
+            remaining_secs: timeout.saturating_sub(now.saturating_sub(asked_at)),
+            queued,
+        }
+    }
+}
+
 /// One block of a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TranscriptBlock {
@@ -392,6 +463,20 @@ pub enum TranscriptBlock {
         /// Whether the typed answer is a credential, to be masked rather than
         /// painted in clear text (FR-021).
         secret: bool,
+    },
+    /// A permission request awaiting the person, drawn as a card in the
+    /// transcript of the session that asked, anchored where the request
+    /// arrived, with the answers Allow, Deny and Allow always.
+    Permission {
+        /// The request id the answer must carry back.
+        request_id: String,
+        /// The permission being asked for, as the agent named it.
+        permission: String,
+        /// The first pattern of the request: what the call will do.
+        detail: String,
+        /// What the card shows beside the detail: who asked, the note of the
+        /// call and the preview of the change or command.
+        details: PermissionDetails,
     },
     /// A question that is no longer pending, drawn as a non-interactive
     /// settled record naming what was asked, the answer that was sent and how
@@ -607,6 +692,9 @@ impl TranscriptBlock {
                 };
                 format!("{question}\nAnswer: {answer}\n{}", outcome.label())
             }
+            Self::Permission {
+                permission, detail, ..
+            } => format!("Permission required: {permission}\n{detail}"),
             Self::Plan { text } => text.clone(),
             Self::PlanSettled { decision } => {
                 format!("Plan decided: {}", decision.label())
@@ -692,6 +780,37 @@ impl TranscriptBlock {
             default_index,
             expire_at_ms: request.expire_at_ms,
             secret: request.secret,
+        }
+    }
+
+    /// The permission card for `request`, drawn in the transcript of the session
+    /// that asked.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - the permission request the agent published.
+    /// * `cwd` - the working directory the preview of the call is read from.
+    /// * `queued` - how many requests the session has waiting, with this one.
+    ///
+    /// # Returns
+    ///
+    /// A [`TranscriptBlock::Permission`] of it.
+    #[must_use]
+    pub fn permission(
+        request: &codemason_agent::permission::PermissionRequest,
+        cwd: &std::path::Path,
+        queued: usize,
+    ) -> Self {
+        Self::Permission {
+            request_id: request.id.clone(),
+            permission: sanitize_terminal(&request.permission).into_owned(),
+            detail: request
+                .patterns
+                .first()
+                // Written out, not taken away: what is allowed must read as what runs.
+                .map(|pattern| codemason_agent::workflow::render::visible(pattern))
+                .unwrap_or_default(),
+            details: PermissionDetails::of(request, cwd, queued),
         }
     }
 

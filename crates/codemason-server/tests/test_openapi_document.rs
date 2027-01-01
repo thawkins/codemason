@@ -482,3 +482,12 @@ fn test_document_describes_the_report_status_of_a_task() {
     assert_eq!(status["enum"], all);
     assert!(status["description"].is_string(), "{status}");
 }
+
+/// The three answers that the route of a permission request takes are documented.
+#[test]
+fn test_document_describes_the_three_permission_answers() {
+    let doc = openapi::document();
+    let decision = &doc["components"]["schemas"]["PermissionReply"]["properties"]["decision"];
+    let all = serde_json::json!(["allow", "always", "deny"]);
+    assert_eq!(decision["enum"], all);
+}

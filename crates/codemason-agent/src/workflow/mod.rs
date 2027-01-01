@@ -3,13 +3,16 @@
 //! [`desk`] is how an agent's tools reach an open editor, [`discovery`] finds
 //! and checks workflow files, [`files`] opens and saves one, [`steps`] runs one
 //! step, the runner advances one run `items` a For each step in it and `team_step`
-//! a Team step, `live` tells which runs this process
+//! a Team step, `desktop_run` a desktop step (`desktop_step` is its loop), `live` tells which runs this process
 //! advances, [`service`] is what frontends use and
 //! [`render`] turns its answers into text.
 //! Dependencies: `codemason-workflow` (format and rules), `codemason-config`
 //! (folders), `codemason-storage` (run records).
 
 pub mod desk;
+pub mod desktop_lock;
+mod desktop_run;
+pub mod desktop_step;
 pub mod discovery;
 pub mod files;
 mod items;

@@ -17,7 +17,7 @@ use codemason_app_core::app::{
 };
 use codemason_app_core::workflow_editor::Edit;
 use codemason_config::permission::PermissionRequest;
-use codemason_gui::dialogs::permission::ALLOW_ONCE;
+use codemason_gui::dialogs::permission::ALLOW;
 use codemason_gui::dialogs::which_key::WHICH_KEY_TITLE;
 use codemason_gui::dock::PaneId;
 use codemason_gui::panel_windows::{WindowKey, viewport_id};
@@ -756,7 +756,7 @@ fn ask_in(rig: &mut Rig, ids: [&String; 2]) {
 /// The buttons of the question are in the same place for every session.
 #[test]
 fn a_click_in_the_frame_of_a_queued_switch_does_not_answer_the_next_session() {
-    click_around_a_switch(ask_in, ALLOW_ONCE, 1);
+    click_around_a_switch(ask_in, ALLOW, 1);
 }
 
 /// Assistive technology names the control and not the session.
@@ -765,12 +765,12 @@ fn an_accessible_click_in_the_frame_of_a_queued_switch_does_not_answer_the_next_
     let (mut rig, [a, b, c], _) = rig_with_window();
     ask_in(&mut rig, [&b, &c]);
     rig.run_in_window(&a, &[&format!("/session switch {b}")]);
-    rig.harness.get_by_label(ALLOW_ONCE).click_accesskit();
+    rig.harness.get_by_label(ALLOW).click_accesskit();
     rig.steps(3);
     assert_eq!(selected(&rig).as_ref(), Some(&b));
     let left = [&b, &c].map(|id| view(&rig, id, |view| view.permission_queue.len()));
     assert_eq!(left, [1, 1]);
-    rig.harness.get_by_label(ALLOW_ONCE).click_accesskit();
+    rig.harness.get_by_label(ALLOW).click_accesskit();
     rig.steps(3);
     assert_eq!(view(&rig, &b, |view| view.permission_queue.len()), 0);
 }

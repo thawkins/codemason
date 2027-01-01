@@ -11,7 +11,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::workflow_editor::Selection;
 use codemason_app_core::workflow_pane::WorkflowSide;
 use codemason_gui::dialogs::confirm::{QUIT_ACTION, QUIT_CANCEL, QUIT_CONFIRM_TITLE};
-use codemason_gui::dialogs::permission::{ALLOW_ONCE, PERMISSION_TITLE};
+use codemason_gui::dialogs::permission::ALLOW;
 use codemason_gui::dialogs::workflow_editor as question;
 use codemason_gui::dock::PaneId;
 use codemason_gui::panels::workflow::{APPROVE, STEPS_LABEL as RUN_STEPS_LABEL};
@@ -330,7 +330,14 @@ fn work_with_a_workflow(by_mouse: bool) {
         !app.session.permission_queue.is_empty()
     });
     assert_eq!(me.rig.app().workflow_side, WorkflowSide::Run);
-    assert!(me.is_asked(PERMISSION_TITLE));
+    // The card of the request is over the run, which covers the transcript.
+    me.rig.settle();
+    assert!(
+        me.rig
+            .harness
+            .query_by_role_and_label(Role::Button, ALLOW)
+            .is_some()
+    );
     assert!(
         me.rig.is_shown("echo two > said.txt"),
         "what the permission is for"
@@ -348,7 +355,7 @@ fn work_with_a_workflow(by_mouse: bool) {
         .act(|app| app.advance_permission_clock_for_tests(delay));
     me.rig.harness.run_steps(2);
     if by_mouse {
-        me.click(ALLOW_ONCE);
+        me.click(ALLOW);
     } else {
         me.rig
             .harness

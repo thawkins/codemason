@@ -472,6 +472,37 @@ impl App {
         Some(result)
     }
 
+    /// Do `act` while the session whose next permission request comes from a workflow run
+    /// is the current one, whether it is selected, has a window or is parked.
+    ///
+    /// # Arguments
+    ///
+    /// * `run_session` - the session of the run.
+    /// * `act` - what to do.
+    ///
+    /// # Returns
+    ///
+    /// What `act` returned, or `None`, with nothing done, when no open session has such
+    /// a request in front.
+    pub fn with_session_asked_by_run<R>(
+        &mut self,
+        run_session: &str,
+        act: impl FnOnce(&mut Self) -> R,
+    ) -> Option<R> {
+        let is_asked = |view: &&SessionView| {
+            let front = view.permission_queue.front();
+            front.is_some_and(|it| it.metadata["workflow_run_session"] == run_session)
+        };
+        if is_asked(&&self.session) {
+            return Some(act(self));
+        }
+        let id = self.background.iter().find(is_asked)?.session_id.clone()?;
+        let swapped = self.swap_in(&id)?;
+        let result = act(self);
+        self.swap_out(swapped, Selection::Keep);
+        Some(result)
+    }
+
     /// Note which session's window has the keyboard. A session counts as read
     /// when its window gets it, and while it has it.
     ///

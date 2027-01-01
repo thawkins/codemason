@@ -33,7 +33,9 @@ pub const DESK_TITLE: &str = "Let models look at windows";
 
 /// What it means.
 pub const DESK_BODY: &str = "Pictures of the windows you add here are sent to the provider of \
-                             the model you use. Models can look, not click or type.";
+                             the model you use. In a chat a model can look, not click or type. A \
+                             desktop step of a workflow can click and type, and asks you before \
+                             each action.";
 
 /// Turns `DESK` on.
 pub const TURN_ON: &str = "Turn on";

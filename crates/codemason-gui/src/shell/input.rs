@@ -135,7 +135,10 @@ impl Shell {
         // that the keys would go on to the prompt. The menu and the list of the
         // queue take the keys, but `active` does not name them.
         let has_prompt = !crate::panels::prompt::is_in_own_window(ctx, &self.app);
+        // A permission request awaiting an answer takes the keys as its dialog did:
+        // its card answers y, a and n, and no key types into the draft meanwhile.
         let is_taken = dialogs::active(&self.app).is_some()
+            || dialogs::asks_permission(&self.app)
             || self.app.queue_menu_open
             || self.app.queue_show_open
             || (self.app.sidebar.focused && self.app.sidebar.visible);

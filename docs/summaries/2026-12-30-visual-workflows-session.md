@@ -449,6 +449,32 @@ Then phase 6: seven functions compared with Copilot Studio (plan 6.7).
 Each one goes: design, the owner's approval, build plan, approval, build, the owner tries it,
 pull request on their word.
 
+## Phase 5, the desktop step (state on 2027-01-01)
+
+Branch `claude/desktop-step`. The design is in the pull request for it, which is open.
+
+- **Built:** acting in a captured window through the RemoteDesktop portal, one desktop step at
+  a time, the loop of a step, and approvals that belong to the session that asks.
+- **Built:** every permission request in the app is a card with Allow, Allow always and Deny,
+  in the transcript of the session that asks and over the workflow in the Workflow tab. No
+  key answers a card that was not drawn in view. SPEC.md, "Permission card".
+- **Built:** the same three answers outside the GUI. The keys `y`, `a`, `n` and the server route
+  had them; a remote session, the OpenAPI document and the event stream now do too. There is no
+  separate TUI any more.
+- **Built** on branch `claude/desktop-step-type`, made from `claude/desktop-step`: the `desktop` step
+  type (file format version 3), its run, and its places in the editor, dry run, start dialog and job
+  list. SPEC.md 19H.12. Items 6 and 7 are in it: the step waits only for its card, and a cancel or the
+  time limit stops it.
+- **Review of pull request 440** (2027-01-01): 15 comments, all fixed. The owner decided two: text, keys
+  and scrolls name a point that is clicked first, and the lock is one of the operating system (the setup
+  of the takeover test lets go of the first lock for it).
+- **Not done:** the hands-on test on a real desktop. The owner skipped it while away from the computer.
+
+Owner's decisions: the capability is CodeMason's own code, not DeskDive's MCP server; input
+goes through the remote desktop portal and is confirmed by a person; a triggered run fails
+at such a step; "Allow always" for the desktop holds for this session and window; wording and
+alerts that exist are used again.
+
 ## Decisions to keep
 
 - **Only a person approves** a workflow step. No agent, tool, trigger or HTTP route can.

@@ -1883,6 +1883,43 @@ impl App {
         }
     }
 
+    /// Answer the permission request `request_id` of the focused session with
+    /// `decision`, when it is the front request and may be answered now.
+    ///
+    /// The transcript card names the request it belongs to, so the card answers
+    /// that request and no other: a card for a request behind the front one, or
+    /// one that was already answered, does nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `request_id` - the request the card shows.
+    /// * `decision` - once, always or deny.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the request was answered by this call.
+    pub fn answer_permission_request(
+        &mut self,
+        request_id: &str,
+        decision: codemason_agent::permission::PermissionDecision,
+    ) -> bool {
+        let is_front = self
+            .session
+            .permission_queue
+            .front()
+            .is_some_and(|request| request.id == request_id);
+        if !is_front || !self.permission_answerable() {
+            return false;
+        }
+        let verb = match decision {
+            codemason_agent::permission::PermissionDecision::Once => "allow",
+            codemason_agent::permission::PermissionDecision::Always => "allow always",
+            codemason_agent::permission::PermissionDecision::Deny => "deny",
+        };
+        self.answer_front_permission(decision, verb);
+        true
+    }
+
     /// Say on the status line what this session does once no permission
     /// request is left.
     ///

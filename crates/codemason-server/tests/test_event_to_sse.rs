@@ -226,6 +226,25 @@ fn test_permission_replied() {
     assert_eq!(v["allowed"], true);
 }
 
+/// The answer is named as `POST /sessions/{id}/permission/{req_id}` takes it.
+#[test]
+fn test_permission_replied_tells_which_answer_was_given() {
+    use codemason_agent::permission::PermissionDecision;
+    for (decision, named) in [
+        (PermissionDecision::Once, "allow"),
+        (PermissionDecision::Always, "always"),
+        (PermissionDecision::Deny, "deny"),
+    ] {
+        let (_, v) = parse_data(&Event::PermissionReplied {
+            session_id: "s1".into(),
+            request_id: "r1".into(),
+            allowed: decision != PermissionDecision::Deny,
+            decision,
+        });
+        assert_eq!(v["decision"], named);
+    }
+}
+
 #[test]
 fn test_question_requested() {
     let (name, v) = parse_data(&Event::QuestionRequested {

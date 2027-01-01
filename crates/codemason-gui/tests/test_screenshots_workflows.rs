@@ -33,7 +33,7 @@ use codemason_app_core::workflow_pane::ItemText;
 use codemason_config::{Capabilities, Cost};
 use codemason_gui::Shell;
 use codemason_gui::bridge::spawn_event_bridge;
-use codemason_gui::dialogs::permission::ALLOW_ONCE;
+use codemason_gui::dialogs::permission::ALLOW;
 use codemason_gui::dialogs::workflow_cancel::KEEP_RUN;
 use codemason_gui::dialogs::workflow_editor::START;
 use codemason_gui::keys::default_keymap;
@@ -466,7 +466,10 @@ impl Window {
         let app = self.harness.state_mut().app_mut();
         app.advance_permission_clock_for_tests(Duration::from_secs(1));
         self.harness.run_steps(3);
-        self.button(ALLOW_ONCE);
+        // By its whole label, which is also the start of that of `Allow always`.
+        let allow = self.harness.get_by_role_and_label(Role::Button, ALLOW);
+        let at = allow.rect().center();
+        self.press_at(at);
         self.harness.run_steps(3);
     }
 

@@ -42,7 +42,17 @@ pub struct Frame {
     pub bytes: Vec<u8>,
 }
 
-/// The picture of the window in `frame`.
+/// The picture of a window, and where the window begins in the frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowPicture {
+    /// The PNG, which has only the window.
+    pub png: Vec<u8>,
+    /// What to add to a point of the picture for the same point of the frame, across
+    /// and down. The desktop wants the points of a click in the frame.
+    pub origin: (u32, u32),
+}
+
+/// The picture of the window in `frame`. [`window_picture`] also says where it begins.
 ///
 /// # Arguments
 ///
@@ -54,8 +64,25 @@ pub struct Frame {
 ///
 /// # Errors
 ///
-/// The frame has fewer bytes than its size says, or the PNG cannot be written.
+/// As [`window_picture`].
 pub fn window_png(frame: &Frame) -> Result<Option<Vec<u8>>> {
+    Ok(window_picture(frame)?.map(|it| it.png))
+}
+
+/// The picture of the window in `frame`, with its place.
+///
+/// # Arguments
+///
+/// * `frame` - what the desktop gave.
+///
+/// # Returns
+///
+/// The picture, or `None` when the frame has nothing in it.
+///
+/// # Errors
+///
+/// The frame has fewer bytes than its size says, or the PNG cannot be written.
+pub fn window_picture(frame: &Frame) -> Result<Option<WindowPicture>> {
     let picture = pixels(frame)?;
     let Some((left, top, width, height)) = window_in(&picture) else {
         return Ok(None);
@@ -65,7 +92,10 @@ pub fn window_png(frame: &Frame) -> Result<Option<Vec<u8>>> {
     window
         .write_to(&mut png, ImageFormat::Png)
         .context("the picture cannot be written as a PNG")?;
-    Ok(Some(png.into_inner()))
+    Ok(Some(WindowPicture {
+        png: png.into_inner(),
+        origin: (left, top),
+    }))
 }
 
 /// The frame with red first and no space between its rows.

@@ -1067,7 +1067,7 @@ pub fn boundary_for_permission(permission: &str) -> codemason_types::activity::B
 }
 
 /// Report one decision to the dispatch's sink, when it has one.
-fn log_decision(
+pub(crate) fn log_decision(
     tool_name: &str,
     permission: &str,
     principal: codemason_types::activity::Principal,

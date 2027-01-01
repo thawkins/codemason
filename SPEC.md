@@ -418,7 +418,7 @@ Key event types include:
 |-------|---------|
 | `AssistantChunk` | Streaming LLM token or reasoning block |
 | `ToolRequested` / `ToolExecuted` | Tool call lifecycle |
-| `PermissionRequested` / `PermissionReplied` | Permission dialog flow |
+| `PermissionRequested` / `PermissionReplied` | Permission request flow |
 | `QuestionRequested` / `QuestionAnswered` | User question tool |
 | `AgentNotice` | Non-blocking status/information message |
 | `CompressionStarted` / `CompressionFinished` | Context compaction lifecycle (auto pre-send summarisation and emergency overflow compaction) |
@@ -1449,7 +1449,7 @@ sequenceDiagram
     participant User as User
     Tool->>SP: request permission
     SP->>Bus: PermissionRequested
-    Bus->>UI: render dialog
+    Bus->>UI: render card
     User->>UI: decision (allow/deny/always)
     UI->>Bus: PermissionReplied
     Bus->>SP: resume execution
@@ -1855,7 +1855,8 @@ is a per-turn function of the run's own tool surface.
 ### 4.8 The `DESK` switch and `desk_look`
 
 A model can look at windows of the person's desktop, if the person has turned `DESK` on and has
-chosen the window. It cannot click or type. Linux only, through the screen-cast portal of the
+chosen the window. It cannot click or type; only a `desktop` step of a workflow can, and a person
+confirms each action (19H.12). Linux only, through the screen-cast portal of the
 desktop; elsewhere the switch is hidden.
 
 - **Turning it on** has one way: the button `Turn on` in its dialog (`App::turn_desk_on`, which does
@@ -2746,9 +2747,9 @@ carries that call (`tool_call`: id, name and the input it will run with, after
 any `pre_tool_use` hook; `dispatch_tool_with_permissions` sets it through
 `check_permission_for_call`, a task-local around its permission checks, and the
 SSE payload leaves it out). The App keeps it in the queued request's metadata
-and `tool_call_id`, and the permission dialog previews exactly that input
+and `tool_call_id`, and the permission card previews exactly that input
 (`permission_preview::permission_preview`): an edit as every hunk of each file
-it will change, drawn in the dialog (which scrolls) since the Diff pane would
+it will change, drawn in the card (which scrolls) since the Diff pane would
 sit behind it; a `Write` or `create` of an existing file (up to 1 MiB) diffed
 against its current contents; a `Bash` call as its full command under
 `Command:`. A request without a call shows its text under `Details:` as
@@ -3054,7 +3055,7 @@ reasoning only when the provider's wire profile replays it (`echo_reasoning`). A
 | Template dialog | The ribbon's **Insert** tab has a **Template** entry (`UiCommand::Template`), which the shell turns into `dialogs::template::open` because applying a template needs two things a click cannot carry: which template, and the text substituted for its `{{arguments}}` placeholder. It draws a Material dialog (`dialogs::template`) with a list of the templates found for the focused session's directory (personal and project, read once when the dialog opens; reopening it picks up a file added since), an outlined arguments field and **Cancel** / **Apply** actions. Apply with a template highlighted closes it and hands the name, the rendered text and the declared placeholders to `App::apply_template` - the backend `/template <name> [args]` reaches - so the message window gets the same report and the prompt is filled with the rendered text, cursor at the end, ready to edit or send. Apply is disabled while no template is listed. Cancel, `Esc` or a click outside closes it changing nothing. Whether it is open, the highlight and the typed arguments are egui memory, not App state |
 | Prompt | Multi-line editor with slash-command completion and an `@` file browser rooted at the project (see "`@` file browser" above; it opens on the `@` keystroke and is at most half the field's width). It has no visible label; it starts one row tall, grows with its text, and scrolls once the text is taller than eight rows or half the window. Its outlined field sits on the dock's bottom edge, level with the Sessions panel, with 8 points of padding; the prompt pane is fitted to the field's height each frame (`dock::fit_prompt`), so it grows and shrinks at its top only. `Enter` sends; `Shift+Enter` or `Alt+Enter` inserts a new line. A click places the caret where it landed: the App's `session.input_cursor` follows the editor's own caret after egui has applied the pointer interaction (`TextEditOutput::state.cursor`), not the keyboard-event cursor range, so `push_app_cursor` does not push the old index back on the next frame. The input queue is listed above it. Images staged for the next message (`pending_attachments`, from a paste, `Alt+V` or the file dialog) are drawn above it as **removable thumbnails** (`panels/prompt.rs::attachments_row` over `material/thumbnail.rs`): one 64-point picture per image in a `outline_variant` frame, with a filled `Icon::Cross` close mark (a 32-point `icon_button_dense` hit target, labelled `Remove image`) over its top-right corner. The mark calls `App::remove_pending_attachment`, which drops that one list entry and leaves the file on disk, because an attachment is usually the user's own image; an index past the end removes nothing and is not an error, since a click can outrun the list by a frame. A **double click** on a loaded picture opens it at full size through `dialogs/image_view::open` - the entry point the transcript's images already use, so Close, Actual size and Fit to window behave identically - and the attachment stays staged. The picture senses with `Sense::CLICK` rather than `Sense::click()`, so it reports a double click without becoming focusable and `Tab` never lands on a thumbnail. An image the window cannot decode is drawn as its file name in the same frame, so a broken attachment can still be seen and removed, and it reports no double click. The strip is one horizontally scrolling row, so many attachments stay above the prompt instead of pushing the editor off the pane. At the left end of the field sits a `+` button (`ATTACH_MENU_LABEL`, drawn whether or not the prompt is editable so the field never shifts) that opens the attach menu above itself (`panels/prompt.rs::attach_menu`, a foreground `Area` so the pane cannot clip it): **Add files or pictures** opens the native file dialog and **Add folder** the folder dialog, both through `files::request`, the same dialogs the ribbon's **Insert > Images** uses. A chosen image is staged as an image part (`App::attach_file_path` -> `attach_image_path`); any other file or folder is named in the prompt as an `@` mention at the cursor (`App::attach_folder_path`, `mention_path`), never inlined, so a huge log or a binary is not read until the turn is sent. A path holding a space is written in the quoted form the parser reads (`@"my notes/a b.md"`) and a folder keeps its trailing separator, which is what makes it classify as a folder. Files dropped anywhere on the window are attached in the same way (`files::take_dropped`), each of them: an image as an image, another file as an `@` mention, a folder by its name; nothing is attached under a dialog, or beside the note that the session is in its own window. During a compaction they are attached as from the menu, and while the prompt is out in the external editor they wait for its text. This works on Windows, macOS, X11 and Wayland for local files from a file manager; a picture dragged out of a browser that offers no local file, and a file on a remote location, are not taken. A click outside the menu or Esc closes it without choosing, and the prompt keeps its keyboard while it is open. At the right end of the field, last in the same row, a **Clear** button (`CLEAR_LABEL`, a dense Material assist chip, drawn whether or not there is anything to clear so the field never shifts) empties the draft: it clears `session.input` through `App::input_edited(0)`, which moves the caret to the start and closes the `/` and `@` completion menus opened for the text that is gone. The field is laid out the row's width less the button's slot (`chip_dense_width`), so the button is never pushed past the pane's right edge, and the click is acted on after `apply_editor_output` has carried the editor's own caret back, so that caret cannot restore the position of the text it just cleared. The chip is click-only (`Sense::CLICK`), so it never shares the prompt's `Enter`. |
 | Queue | Not shown. The `Queue` dock pane is always closed (`dock::pane_wanted`); the input queue is listed above the prompt and `Alt+Q` opens queue control. Each queued row (`panels/queue.rs::queue_entry_row`) is one horizontal row that leads with its inline `Icon::Cross` icon button (`material::icon_button::icon_button_inline`), labelled `Delete queued entry <n>` (`delete_entry_label`), followed by the numbered preview label truncated at the pane's edge. The button is drawn first so it reads as belonging to the entry beside it rather than to the entry below, and so it keeps its place when a narrow pane makes the label give way. A click calls `App::queue_remove_entry(index)` after the list has been read, so the list is never mutated while it is being drawn; that is the same removal path the `Show` panel's `Del` takes through `queue_show_delete_selected`, so the log line, the highlight clamp and the panel closing on an emptied queue hold for both |
-| Permission dialog | Modal approval dialog with live countdown (120 s) |
+| Permission card | The front permission request is an inline card in the transcript of the session that was asked (`panels/permission_card.rs`), placed after the message it arrived after: who asks, the full command or the diff, the note, a live countdown (120 s), how many are queued, and `Allow` (`y`), `Allow always` (`a`) and `Deny` (`n`). It is no dialog and stops no other window, but until it is answered it takes the keys of the prompt. A new request scrolls its card into view and brings the transcript to the front. The Workflow tab covers the transcript, so it stays and draws the same card at its top, where it scrolls if the tab is short; a workflow in a window of its own draws it for a request of the run it shows, whichever session is selected, and there the same keys answer it |
 | Question block | `AskUserQuestion` is an inline card in the asking session's transcript (options or free text, per-question draft and selection, masked for a secret question, countdown when timed) plus a settled record once it is answered, dismissed or timed out; the anchor message ends at the call, so the reply the model writes after the answer is drawn below the record instead of pushing it down the transcript; there is no window-modal question dialog (spec `userquestion`) |
 | Plan block | A plan awaiting review is an inline card in the transcript of the session that produced it (`panels/plan_widget.rs`), anchored directly after the message that carried the plan; its body is drawn through the transcript's own Markdown renderer and its action row offers `Implement` (filled, rightmost), `Implement with a swarm` (tonal), `Approve` (outlined) and `Reject` (text). Once decided, the card is replaced in place by a one-line record naming the decision, so the plan text is not repeated. The decision travels through `App::resolve_plan_pending`, which writes the settled plan (`SessionView::settled_plans`, capped at `SETTLED_PLANS_MAX`) before clearing `plan_approval_pending`. The card adds no window-wide chord: while one of its buttons holds the keyboard focus the prompt keeps `Tab`, `Shift+Tab`, `Enter` and `Space` in egui's input (`plan_widget::holds_keyboard`) instead of also cycling agents or sending the draft. There is no window-modal plan-approval dialog |
 | Row-action dialog | Yes/No confirmation for destructive row actions (sub-agent kill, background-shell cancel, teammate suspend/shutdown) drawn over the windows, keyboard and mouse answered (spec `agentui` T-009) |
@@ -3066,7 +3067,7 @@ most-recently-focused registry (`App::background`). Bus events are routed
 to the session that owns them (its own id, a sub-agent's parent, or a
 teammate's lead); work for a background session runs the normal handlers
 with that session swapped into focus, so background sessions keep running
-and their permission requests queue on them rather than opening a dialog.
+and their permission requests queue on them rather than being shown.
 The swap (`App::swap_in`/`swap_out`) points `cwd_path` at
 the parked session's directory while its handlers run, and restores the
 focused view's status line and expiry timer, `/` and `@` menus and Teams
@@ -3897,7 +3898,7 @@ status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`
   then. `App::closer_of_bound` and `Overlay::closer_of_bound` say which are bound.
 - **Unseen input.** No key and no click of the frame in which a question or a dialog comes
   up answers it, also when it takes the place of another one. The answer delay of a
-  permission request starts when it is drawn.
+  permission request starts when its card is drawn; one that is out of view has not been.
 
 - **Files** (`shell/file_answers.rs`, `platform/files.rs`). A file dialog starts in the
   folder of the session that asks for it, and the answer goes to that session
@@ -4397,9 +4398,9 @@ case-insensitive sort, and a case-insensitive category collision (for example `U
 and `utility`) keeps the first spelling the index declares, so the result sort never
 relabels a category.
 
-### 6.4 Permission Dialog Countdown
+### 6.4 Permission Countdown
 
-The permission dialog displays a live countdown:
+The permission card displays a live countdown:
 
 - Format: `M:SS` (e.g., `1:45`)
 - Shows `EXPIRED` when the 120-second timeout is reached
@@ -4488,7 +4489,7 @@ The server streams the following event types:
 |-------|-------------|
 | `assistant_chunk` | Token or reasoning block |
 | `tool_requested` / `tool_executed` | Tool lifecycle |
-| `permission_requested` / `permission_replied` | Permission flow |
+| `permission_requested` / `permission_replied` | Permission flow; the reply has the `decision`: `allow`, `always` or `deny` |
 | `question_requested` / `question_answered` | Question tool |
 | `compression_started` / `compression_finished` | Context compaction lifecycle |
 | `subagent_*` / `teammate_*` | Multi-agent lifecycle |
@@ -9154,7 +9155,8 @@ part, 19H.8; design: `docs/superpowers/specs/2026-12-28-workflow-dry-run-design.
 drafting by an agent (last part, 19H.8; design:
 `docs/superpowers/specs/2026-12-28-workflow-drafting-design.md`), For each steps with a
 cost limit (phase 4b, 19H.9) and the running of Team steps (phase 4b, 19H.10; design of both:
-`docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`).
+`docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`), and desktop steps
+(phase 5, 19H.12).
 
 ### 19H.1 Files and format
 
@@ -9203,8 +9205,8 @@ file stem must equal `name`. A project file hides a user file of the same name.
 - `inputs`: strings, each `required` or with a `default`.
 - `limits` (optional): `agent_starts` (default 50), `minutes` (240), `parallel`
   (4 steps and items at once), `cost_usd` (none; 19H.9).
-- `version`: 1, or 2 for a file with a `foreach` or `team` step or `limits.cost_usd`. A version 1 file
-  that has one of them is an error that names the fix.
+- `version`: 1; 2 for a file with a `foreach` or `team` step or `limits.cost_usd`; 3 for one with a
+  `desktop` step. A lower version than the file needs is an error that names the fix.
 - `timeout_secs` (optional on `agent`, `command` and `check`): defaults 3600 for
   an agent and 120 for a command.
 - `layout` (optional): `[x, y]` by step id, where the editor and the live view draw a step.
@@ -9220,6 +9222,7 @@ file stem must equal `name`. A project file hides a user file of the same name.
 | `check` with `run` | Exit 0 is `confirmed`; any other code, including 128 plus a signal number, is `contradicted`; timeout, refused or could not start is `uncertain` |
 | `foreach` | `done`: every item was `done`, or the list is empty. `failed`: an item failed, or the list cannot be used (19H.9) |
 | `team` | `done`: every task is completed and every teammate finished. `failed`: anything else (19H.10) |
+| `desktop` | `confirmed`: the window shows the goal. `contradicted`: it shows that the goal cannot be reached. `uncertain`: anything else (19H.12) |
 | `approval` | `approved`, `rejected` |
 
 ### 19H.2 Templates
@@ -9475,7 +9478,8 @@ reason is written below them.
 
 **Editing**
 
-- `Add agent`, `Add command`, `Add check`, `Add for each` and `Add approval` add a step
+- The box `Add` has the buttons `Agent`, `Command`, `Check`, `For each`, `Team`, `Desktop` and
+  `Approval` (accessible names `Add agent` and so on). Each adds a step
   with a free id. An agent step, a check or a For each step takes the first role; without one, the role `worker` with the
   agent `general` is added in the same change.
 - The settings show the selected step or link, or with nothing selected the
@@ -9795,6 +9799,53 @@ named and the draft is refused. The save is refused when no swarm is active, whe
 open in the editor, and when a workflow of that name exists. The reply lists what the workflow leaves
 out: the messages between teammates and the swarm's final summary. The swarm stays in memory, so a
 restart loses it. Design: `docs/superpowers/specs/2026-12-31-swarm-as-workflow-design.md`.
+
+### 19H.12 Desktop steps
+
+A `desktop` step acts in one window that the person shares in `DESK` (4.8), until a goal is seen in it.
+Linux only. Such a file has `"version": 3`.
+
+```json
+"save": {
+  "type": "desktop",
+  "goal": "The file is saved as {{inputs.name}}",
+  "app": "Editor",
+  "timeout_secs": 300
+}
+```
+
+- **Fields.** `app` is the name that the person gave the window in `DESK`, to the letter and without a
+  template. All three are required. The step uses a window that is shared already; it neither opens nor
+  ends the sharing.
+- **Each round** sends a picture of the window, the goal and the actions done so far to the model of the
+  default agent, which must take pictures. It answers with one action or a verdict: a click inside the
+  picture, text to type, one key of a fixed list, or a scroll. Any other answer ends the step as
+  `uncertain`. The step counts as one agent start, and its model cost is stored with its session.
+- **Every action is confirmed** by the person on a permission card of the step's session (`desk_act`):
+  Allow, Deny or Allow always, which covers this window until the step ends. `--yes`, YOLO and rules
+  never answer it. Deny, or no answer within the time of a permission request, ends the step as
+  `uncertain`. Input goes through the RemoteDesktop portal in `cdmn-desk`. On a desktop that
+  has only the ScreenCast portal a window can be looked at, and the first action ends the step.
+- **Every action names a point** of the window. Text and keys go to whatever window has the focus, and no
+  program can ask for the focus, so the point is clicked first; for a scroll only the pointer is moved
+  there. The card says so ("click at 5, 6, then press Return"). An action without a point, or with one
+  outside the window, is refused. If another window covers the point, that one gets the input.
+- **An action** is done only if the window still has the size of the picture that it was chosen from. The
+  step looks again just before it acts, because the answer to the card can take minutes.
+- **Looking** goes by the rules for `desk_look`, judged once at the start of the step.
+- **Refused.** A workflow with such a step does not load while `DESK` is off. In a run where nobody can
+  be asked (a job, `cdmn workflow`) the step fails the run at once. `DESK` is checked again before each
+  picture is sent and before each action.
+- **One at a time.** A lock file in the user's data folder lets one desktop step work, over all runs and
+  all codemason processes; a second one ends as `uncertain` and says so. It is a lock of the
+  operating system, so it ends with its process; the number in the file only names the owner.
+- **Stopping.** A cancel and the time limit stop the step and take its card away. The time limit counts
+  from the start of the step, with the question about looking. An action that has been sent still ends,
+  and the lock is held until then. If `cdmn-desk` does not finish an action, it is ended, and the windows
+  must be shared again. An action whose result could not be looked at is `uncertain` with the reason, and
+  is never repeated by itself.
+
+Design: `docs/superpowers/specs/2026-12-31-desktop-step-design.md`.
 
 ## 20. Auto-Update Mechanism
 

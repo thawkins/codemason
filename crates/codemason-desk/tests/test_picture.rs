@@ -1,6 +1,8 @@
 //! From a frame of the desktop to the picture of the window in it.
 
-use codemason_desk::picture::{Frame, Order, window_png};
+use codemason_desk::input::in_frame;
+use codemason_desk::picture::{Frame, Order, window_picture, window_png};
+use codemason_types::desk::Action;
 
 /// A frame with nothing in it, except `fill` from (`left`, `top`).
 fn frame(size: (u32, u32), left: u32, top: u32, window: (u32, u32), fill: [u8; 4]) -> Frame {
@@ -98,4 +100,24 @@ fn a_frame_with_too_few_bytes_is_an_error() {
         bytes: Vec::new(),
     };
     assert!(window_png(&huge).is_err());
+}
+
+#[test]
+fn a_click_in_the_picture_lands_on_the_same_point_of_the_frame() {
+    let frame = frame((1920, 1080), 14, 12, (500, 350), [0, 0, 0, 255]);
+    let picture = window_picture(&frame).unwrap().unwrap();
+    assert_eq!(picture.origin, (14, 12));
+    let click = in_frame(Action::Click { x: 100, y: 50 }, picture.origin);
+    assert_eq!(click, Action::Click { x: 114, y: 62 });
+    let scroll = Action::Scroll { notches: 2 };
+    assert_eq!(in_frame(scroll.clone(), picture.origin), scroll);
+}
+
+#[test]
+fn the_point_of_an_aimed_action_is_moved_to_the_frame_too() {
+    let aimed = |x, y| {
+        let action = Box::new(Action::Key { name: "Tab".into() });
+        Action::At { x, y, action }
+    };
+    assert_eq!(in_frame(aimed(3, 4), (14, 12)), aimed(17, 16));
 }
