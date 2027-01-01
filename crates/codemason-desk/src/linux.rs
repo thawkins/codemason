@@ -194,6 +194,11 @@ impl Desk {
         if let Ok(mut closed) = captured.session.receive_closed().await {
             closed.next().await;
         }
+        // Marked before the row goes, and here as well as in `stop`: an action that is
+        // waiting for the person to choose the window must learn that sharing has ended
+        // however it ended, or it would adopt the input session it opened for a capture
+        // that is already over.
+        captured.closed.store(true, Ordering::SeqCst);
         // One that was stopped is not in the list any more.
         let was_open = self.windows().open.remove(&window).is_some();
         if was_open {

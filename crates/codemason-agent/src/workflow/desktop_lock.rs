@@ -17,6 +17,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use thiserror::Error;
 
+/// The file that arbitrates taking over a lock whose owner is gone.
+///
+/// Held for the few instructions a takeover takes. A process that dies while holding it
+/// leaves it behind, and contenders then report busy rather than take a lock another may
+/// hold; it is safe to delete by hand, and a stuck one costs a manual step rather than a
+/// second owner.
+const TAKEOVER_FILE: &str = "desktop.lock.takeover";
+
 /// The file name of the lock inside the folder it is taken in.
 const LOCK_FILE: &str = "desktop.lock";
 
@@ -146,34 +154,48 @@ pub fn acquire_with(
             }
             // The owner is gone, or the file holds no process id: take it over.
             _ => {
-                // Removing the lock by name is not safe. Two contenders can read the
-                // same dead owner; the first removes the file and takes the lock, and
-                // the second then removes the lock that was just created and takes it
-                // too, so two desktop steps drive the desktop at once. Renaming is
-                // atomic and only one contender can move a given file, so the loser
-                // finds it gone and simply tries again. What was moved is then checked
-                // to be the stale lock that was judged dead; a fresh one caught in its
-                // place is put back and left to its owner.
-                let aside = dir.join(format!("{LOCK_FILE}.{owner}.{stamp}.stale"));
-                match fs::rename(&lock, &aside) {
-                    Ok(()) => {
-                        let moved = read_owner(&aside).ok().flatten();
-                        if moved == holder {
-                            remove_temp(&aside);
-                        } else {
-                            let _ = fs::hard_link(&aside, &lock);
-                            remove_temp(&aside);
-                            remove_temp(&temp);
-                            return Err(LockError::Busy(moved.unwrap_or(0)));
-                        }
-                    }
-                    // Another contender moved it first; try the link again.
-                    Err(e) if e.kind() == ErrorKind::NotFound => {}
-                    Err(e) => {
-                        remove_temp(&temp);
-                        return Err(io_error(&lock, e));
-                    }
+                // Taking over is arbitrated by a guard file made with `create_new`, which
+                // is atomic on every platform this runs on. Renaming the stale file aside
+                // is atomic too, but it leaves the name free while the file is put back,
+                // and a contender whose answer was read *before* the winner acquired can
+                // still move that fresh lock aside and take the name - so two desktop
+                // steps would drive the desktop at once, which is the one thing the lock
+                // exists to prevent. The whole takeover therefore happens under the
+                // guard: the re-read, the removal and the link.
+                let guard = dir.join(TAKEOVER_FILE);
+                let Ok(_held) = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&guard)
+                else {
+                    // Another contender is taking over; it will have changed the lock
+                    // by the time this one looks again.
+                    remove_temp(&temp);
+                    return Err(LockError::Busy(0));
+                };
+                // Read again under the guard: the answer above was read before this
+                // contender held it, so it may name an owner that has been replaced by a
+                // live one since. Moving that lock would be the bug this guard prevents.
+                let current = read_owner(&lock).ok().flatten();
+                if current.is_some_and(&alive) {
+                    remove_temp(&guard);
+                    remove_temp(&temp);
+                    return Err(LockError::Busy(current.unwrap_or(0)));
                 }
+                // INTENTIONAL: a lock that is already gone is what this wants.
+                let _ = fs::remove_file(&lock);
+                let linked = fs::hard_link(&temp, &lock).is_ok();
+                remove_temp(&guard);
+                remove_temp(&temp);
+                if !linked {
+                    return Err(LockError::Busy(0));
+                }
+                // Holding the name is not holding the lock: only the process whose id
+                // is in the file has it.
+                if read_owner(&lock).ok().flatten() == Some(owner) {
+                    return Ok(DesktopLock { path: lock });
+                }
+                return Err(LockError::Busy(0));
             }
         }
     }
