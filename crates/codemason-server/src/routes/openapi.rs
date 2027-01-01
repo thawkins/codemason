@@ -1075,7 +1075,7 @@ fn schemas() -> Value {
         "PermissionReply": {
             "type": "object",
             "properties": {
-                "decision": { "type": "string", "enum": ["allow", "deny"] },
+                "decision": { "type": "string", "enum": ["allow", "always", "deny"] },
                 "reason": { "type": "string" }
             },
             "required": ["decision"]

@@ -98,6 +98,9 @@
 
 ### Fixed
 
+- **`Allow always` in a session that runs on a remote server** was sent as `allow`, so the server
+  asked again the next time. It now gets the answer you gave. The OpenAPI document lists `always`,
+  and the `permission_replied` event has the `decision`.
 - `cdmn session export-archive --include-cost` did nothing. It now adds `cost.json`, with what the
   turns of the session cost.
 - **Compaction on Ollama and Ollama Cloud:** a reasoning model such as

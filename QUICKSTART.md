@@ -1823,7 +1823,7 @@ cdmn serve --addr 127.0.0.1:8080
 | POST   | `/sessions/{id}/messages`                | Send a message                 |
 | GET    | `/sessions/{id}/messages`                | Get session messages           |
 | POST   | `/sessions/{id}/abort`                   | Abort session (archives and publishes `SessionAborted` event) |
-| POST   | `/sessions/{id}/permission/{req_id}`     | Reply to a permission request  |
+| POST   | `/sessions/{id}/permission/{req_id}`     | Reply to a permission request: `allow`, `always` or `deny` |
 | GET    | `/events`                                | SSE event stream (at most 64 concurrent connections; further connects get `503`) |
 | GET    | `/v1/models`                             | OpenAI-compatible model list   |
 | POST   | `/v1/chat/completions`                   | OpenAI-compatible chat completion (stream:false JSON; stream:true SSE) |

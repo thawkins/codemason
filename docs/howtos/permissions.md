@@ -1067,7 +1067,8 @@ Valid decisions:
 
 The server maps these to `PermissionDecision` values and publishes a
 `PermissionReplied` event on the event bus, which unblocks the waiting
-`check_permission_with_prompt` call.
+`check_permission_with_prompt` call. The event stream then has a
+`permission_replied` event whose `decision` is the word that was sent.
 
 See `docs/howtos/teams.md` for how team coordination works over the API,
 and the project root `SPEC.md` Section 7 for the full HTTP API reference.

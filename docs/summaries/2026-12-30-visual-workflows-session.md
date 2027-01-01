@@ -458,8 +458,10 @@ Branch `claude/desktop-step`. The design is in the pull request for it, which is
 - **Built:** every permission request in the app is a card with Allow, Allow always and Deny,
   in the transcript of the session that asks and over the workflow in the Workflow tab. No
   key answers a card that was not drawn in view. SPEC.md, "Permission card".
-- **Next:** the same three answers for the TUI keys and the server routes.
-- **Then:** the `desktop` step type (file format version 3), waiting and stopping (items 6, 7).
+- **Built:** the same three answers outside the GUI. The keys `y`, `a`, `n` and the server route
+  had them; a remote session, the OpenAPI document and the event stream now do too. There is no
+  separate TUI any more.
+- **Next:** the `desktop` step type (file format version 3), waiting and stopping (items 6, 7).
 
 Owner's decisions: the capability is CodeMason's own code, not DeskDive's MCP server; input
 goes through the remote desktop portal and is confirmed by a person; a triggered run fails

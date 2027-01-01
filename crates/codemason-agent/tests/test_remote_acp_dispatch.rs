@@ -1410,8 +1410,11 @@ async fn mock_permission_stream(State(state): State<PermissionRelayMock>) -> Res
         .expect("sse response")
 }
 
-#[tokio::test]
-async fn remote_permission_reply_is_forwarded_to_the_remote_server() {
+/// What the remote server is sent when a person answers its permission request with
+/// `decision`: the session, the request and the body of each reply.
+async fn forwarded_replies(
+    decision: codemason_agent::permission::PermissionDecision,
+) -> Vec<(String, String, Value)> {
     let state = PermissionRelayMock {
         replies: Arc::new(std::sync::Mutex::new(Vec::new())),
         reply_notify: Arc::new(tokio::sync::Notify::new()),
@@ -1453,8 +1456,8 @@ async fn remote_permission_reply_is_forwarded_to_the_remote_server() {
                     answer_bus.publish(Event::PermissionReplied {
                         session_id,
                         request_id,
-                        allowed: true,
-                        decision: codemason_agent::permission::PermissionDecision::Once,
+                        allowed: decision != codemason_agent::permission::PermissionDecision::Deny,
+                        decision,
                     });
                     break;
                 }
@@ -1470,16 +1473,35 @@ async fn remote_permission_reply_is_forwarded_to_the_remote_server() {
     responder.abort();
     assert!(outcome.is_ok(), "the turn should finish: {outcome:?}");
 
-    let replies = state
+    handle.abort();
+    state
         .replies
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
+        .clone()
+}
+
+#[tokio::test]
+async fn remote_permission_reply_is_forwarded_to_the_remote_server() {
+    let replies = forwarded_replies(codemason_agent::permission::PermissionDecision::Once).await;
     assert_eq!(replies.len(), 1, "one permission reply must be forwarded");
     assert_eq!(replies[0].0, "remote-session-1");
     assert_eq!(replies[0].1, "p1");
     assert_eq!(replies[0].2["decision"], json!("allow"));
-    handle.abort();
+}
+
+/// The remote server keeps the grant only if it is told that it is one for always.
+#[tokio::test]
+async fn remote_permission_reply_keeps_allow_always_and_deny() {
+    use codemason_agent::permission::PermissionDecision;
+    for (decision, sent) in [
+        (PermissionDecision::Always, "always"),
+        (PermissionDecision::Deny, "deny"),
+    ] {
+        let replies = forwarded_replies(decision).await;
+        let sent_to_remote: Vec<_> = replies.iter().map(|it| &it.2["decision"]).collect();
+        assert_eq!(sent_to_remote, [&json!(sent)]);
+    }
 }
 
 #[tokio::test]

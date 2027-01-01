@@ -11,6 +11,7 @@ use axum::response::sse::Event as SseEvent;
 use std::borrow::Cow;
 
 use codemason_agent::event::{Event, FinishReason};
+use codemason_agent::permission::PermissionDecision;
 use codemason_agent::sanitize::redact_secrets_cow;
 use codemason_types::cost::{CostDetail, RequestCost};
 use serde::Serialize;
@@ -71,6 +72,8 @@ struct PermRepP<'a> {
     session_id: &'a str,
     request_id: &'a str,
     allowed: bool,
+    /// The answer, named as the reply route takes it.
+    decision: &'static str,
 }
 
 #[derive(Serialize)]
@@ -591,11 +594,16 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             session_id,
             request_id,
             allowed,
-            ..
+            decision,
         } => to_data(&PermRepP {
             session_id,
             request_id,
             allowed: *allowed,
+            decision: match decision {
+                PermissionDecision::Once => "allow",
+                PermissionDecision::Always => "always",
+                PermissionDecision::Deny => "deny",
+            },
         }),
         Event::QuestionRequested {
             session_id,

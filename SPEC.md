@@ -4488,7 +4488,7 @@ The server streams the following event types:
 |-------|-------------|
 | `assistant_chunk` | Token or reasoning block |
 | `tool_requested` / `tool_executed` | Tool lifecycle |
-| `permission_requested` / `permission_replied` | Permission flow |
+| `permission_requested` / `permission_replied` | Permission flow; the reply has the `decision`: `allow`, `always` or `deny` |
 | `question_requested` / `question_answered` | Question tool |
 | `compression_started` / `compression_finished` | Context compaction lifecycle |
 | `subagent_*` / `teammate_*` | Multi-agent lifecycle |
