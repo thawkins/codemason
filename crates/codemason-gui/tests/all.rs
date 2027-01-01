@@ -281,6 +281,10 @@ mod test_panel_windows_keys;
 mod test_panels;
 #[path = "test_plan_widget.rs"]
 mod test_plan_widget;
+
+#[path = "test_permission_card_gui.rs"]
+mod test_permission_card_gui;
+
 #[path = "test_prompt.rs"]
 mod test_prompt;
 #[path = "test_provider_credentials_gui.rs"]

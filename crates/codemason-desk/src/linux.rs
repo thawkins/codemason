@@ -221,9 +221,45 @@ impl Desk {
         action.check().map_err(|why| anyhow!(why))?;
         let captured = self.windows().open.get(&window).cloned();
         let captured = captured.context("this window is not shared any more")?;
+        // A click is the one action with a position, and the size that bounds it
+        // is the window's, which only this program knows. Check it here, so a
+        // model cannot move the pointer outside the window a person shared and
+        // click whatever happens to be there.
+        if let Action::Click { x, y } = &action {
+            let (width, height) = window_size(&self.portal, &captured).await?;
+            if *x >= width || *y >= height {
+                return Err(anyhow!(
+                    "the click at {x},{y} is outside the shared window, which is {width} by \
+                     {height} pixels"
+                ));
+            }
+        }
         send(&self.remote, &captured.session, captured.node, &action).await?;
         Ok(Reply::Acted)
     }
+}
+
+/// The size of a captured window, in pixels, as its stream is now.
+///
+/// A frame is received to learn it: the portal reports a stream's node, not its
+/// size, and the window can be resized after it was shared.
+///
+/// # Arguments
+///
+/// * `portal` - the portal that opens the capture's connection.
+/// * `captured` - the window to measure.
+///
+/// # Errors
+///
+/// The connection or the frame cannot be read.
+async fn window_size(portal: &Screencast, captured: &Captured) -> Result<(u32, u32)> {
+    let remote = portal
+        .open_pipe_wire_remote(&captured.session, Default::default())
+        .await?;
+    let node = captured.node;
+    let frame =
+        tokio::task::spawn_blocking(move || crate::capture::one_frame(remote, node)).await??;
+    Ok((frame.width, frame.height))
 }
 
 /// Press and release what `action` asks for, in the window whose stream is `node`.

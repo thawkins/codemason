@@ -256,11 +256,14 @@ impl Confirmations {
             return false;
         };
         let (card, reply) = state.waiting.remove(at);
-        if choice == Choice::AllowAlways {
+        // The loop may have ended meanwhile, as when the step timed out. Then
+        // nobody waits for the answer, and an `Allow always` recorded for it
+        // would let a later step in that window run without its card - a click
+        // on a card whose step is gone is not a grant for the next one.
+        let delivered = reply.send(choice != Choice::Deny).is_ok();
+        if delivered && choice == Choice::AllowAlways {
             state.grants.push((card.session.clone(), card.window));
         }
-        // The loop may have ended meanwhile; then nobody waits for the answer.
-        let _ = reply.send(choice != Choice::Deny); // INTENTIONAL: a step that ended needs no answer
         true
     }
 

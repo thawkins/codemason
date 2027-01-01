@@ -177,6 +177,11 @@ fn show_with(ctx: &egui::Context, app: &mut App, state: &mut OutputView) -> bool
                         // not a live view.
                         questions: &[],
                         settled: &[],
+                        // A log answers no permission request: the request left
+                        // the queue when it was answered, and a stored session's
+                        // transcript carries none.
+                        permissions: &app.session.permission_queue,
+                        permission_answerable: false,
                         plan: None,
                         plan_anchor: None,
                         plans_settled: &[],

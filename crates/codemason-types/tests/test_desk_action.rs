@@ -96,6 +96,17 @@ fn test_desk_action_a_click_is_checked_by_the_window_not_here() {
 }
 
 #[test]
+fn test_desk_action_the_smallest_scroll_is_refused_and_does_not_panic() {
+    // `i32::MIN.abs()` overflows, so a comparison written with `abs` panicked
+    // here: a model-supplied `-2147483648` took the desk down instead of being
+    // refused, and a refused action must never crash the program.
+    let err = Action::Scroll { notches: i32::MIN }
+        .check()
+        .expect_err("refused");
+    assert!(err.contains("notches"), "{err}");
+}
+
+#[test]
 fn test_desk_action_request_reads_from_the_wire() {
     let line = r#"{"id":7,"do":"act","window":3,"action":{"what":"click","x":10,"y":20}}"#;
     let ask: Ask = serde_json::from_str(line).expect("parsed");

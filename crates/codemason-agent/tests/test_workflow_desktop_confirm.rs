@@ -235,3 +235,31 @@ async fn test_desktop_confirm_forgetting_a_window_asks_again() {
     assert!(confirms.answer("session-a", id_again, Choice::Deny));
     assert!(!again.await.expect("joined").expect("answered"));
 }
+
+#[tokio::test]
+async fn test_desktop_confirm_allow_always_on_a_card_whose_step_ended_grants_nothing() {
+    // The step times out and ends while its card is still up. The click then
+    // lands on a card nobody waits for: it must not record an `Allow always`
+    // grant for the session's window, or the next step there would act without
+    // showing the person anything.
+    let confirms = Arc::new(Confirmations::default());
+    let asking = Arc::clone(&confirms);
+    let ended = tokio::spawn(async move { asking.asker("session-a").confirm(7, &click()).await });
+    let id = first_card(&confirms, "session-a").await;
+    ended.abort();
+    assert!(ended.await.is_err(), "the step ended without an answer");
+
+    assert!(confirms.answer("session-a", id, Choice::AllowAlways));
+    assert_eq!(confirms.pending_for("session-a").len(), 0);
+
+    // A later step in the same window asks again: no grant was kept. Bounded, so
+    // a grant that was kept fails here with a message rather than hanging until
+    // the test runner kills the test.
+    let asking = Arc::clone(&confirms);
+    let later = tokio::spawn(async move { asking.asker("session-a").confirm(7, &click()).await });
+    let id_later = tokio::time::timeout(Duration::from_secs(1), first_card(&confirms, "session-a"))
+        .await
+        .expect("a card: the ended step's grant was not kept");
+    assert!(confirms.answer("session-a", id_later, Choice::Deny));
+    assert!(!later.await.expect("joined").expect("answered"));
+}

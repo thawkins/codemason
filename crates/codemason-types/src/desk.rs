@@ -115,7 +115,10 @@ impl Action {
                 }
             }
             Self::Scroll { notches } => {
-                if *notches != 0 && notches.abs() <= MAX_SCROLL {
+                // `unsigned_abs`, not `abs`: `i32::MIN.abs()` overflows, so a
+                // request of `-2147483648` would panic here rather than be
+                // refused, and a refused action must never crash the desk.
+                if *notches != 0 && notches.unsigned_abs() <= MAX_SCROLL.unsigned_abs() {
                     Ok(())
                 } else {
                     Err(format!(
