@@ -14,4 +14,5 @@
 
 #![deny(unsafe_code)]
 
+pub mod input;
 pub mod picture;

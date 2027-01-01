@@ -23,6 +23,108 @@ pub enum Request {
         /// The number from [`Reply::Added`].
         window: u32,
     },
+    /// Do one action in a window. The app has had the person confirm it first.
+    Act {
+        /// The number from [`Reply::Added`].
+        window: u32,
+        /// What to do.
+        action: Action,
+    },
+}
+
+/// One action in a captured window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum Action {
+    /// A click with the left button at a point of the window, in its pixels from the
+    /// top left.
+    Click {
+        /// Horizontal position.
+        x: u32,
+        /// Vertical position.
+        y: u32,
+    },
+    /// Type this text.
+    Type {
+        /// The text; see [`Action::check`] for its limits.
+        text: String,
+    },
+    /// Press one key, by its name in [`KEYS`].
+    Key {
+        /// The name, such as `Return`.
+        name: String,
+    },
+    /// Scroll the wheel; positive moves down.
+    Scroll {
+        /// Notches, between `-MAX_SCROLL` and `MAX_SCROLL`, not zero.
+        notches: i32,
+    },
+}
+
+/// The keys an action may press.
+pub const KEYS: &[&str] = &[
+    "Return",
+    "Escape",
+    "Tab",
+    "BackSpace",
+    "Delete",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Home",
+    "End",
+    "Page_Up",
+    "Page_Down",
+];
+
+/// The longest text one [`Action::Type`] may carry, in characters.
+pub const MAX_TEXT: usize = 500;
+
+/// The most notches one [`Action::Scroll`] may scroll.
+pub const MAX_SCROLL: i32 = 10;
+
+impl Action {
+    /// Whether this action may be done at all. It says why not when it may not; the
+    /// position of a click is checked against the window by the program that does it.
+    ///
+    /// # Errors
+    ///
+    /// A text that is empty, longer than [`MAX_TEXT`] or holds a control character;
+    /// a key that is not in [`KEYS`]; a scroll of zero or beyond [`MAX_SCROLL`].
+    pub fn check(&self) -> Result<(), String> {
+        match self {
+            Self::Click { .. } => Ok(()),
+            Self::Type { text } => {
+                if text.is_empty() {
+                    return Err("the text is empty".to_string());
+                }
+                if text.chars().count() > MAX_TEXT {
+                    return Err(format!("the text is longer than {MAX_TEXT} characters"));
+                }
+                if text.chars().any(char::is_control) {
+                    return Err("the text holds a control character".to_string());
+                }
+                Ok(())
+            }
+            Self::Key { name } => {
+                if KEYS.contains(&name.as_str()) {
+                    Ok(())
+                } else {
+                    Err(format!("the key `{name}` is not allowed"))
+                }
+            }
+            Self::Scroll { notches } => {
+                if *notches != 0 && notches.abs() <= MAX_SCROLL {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "scroll must be 1 to {MAX_SCROLL} notches either way"
+                    ))
+                }
+            }
+        }
+    }
 }
 
 /// A [`Request`] with its number.
@@ -60,6 +162,8 @@ pub enum Reply {
     Empty,
     /// The capture has ended, as asked.
     Stopped,
+    /// The action was done in the window.
+    Acted,
     /// The capture of a window ended by itself; comes unasked.
     Closed {
         /// Its number.
