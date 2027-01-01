@@ -2140,7 +2140,7 @@ reviews on or choose the provider that receives its code.
     "autofix": {
       "poll_secs": 60,
       "max_attempts": 3,
-      "max_total_attempts": 10,
+      "max_total_attempts": 25,
       "default_on": true,
       "wake_on_green": true
     },
@@ -2157,7 +2157,7 @@ reviews on or choose the provider that receives its code.
 | `vcs.github.hosts` | array | `[]` | GitHub Enterprise Server hosts besides `github.com`; each entry has `host` (as it appears in git remotes) and `api_url` (REST base, e.g. `https://github.example.com/api/v3`). The github.com token is never sent to them. |
 | `vcs.autofix.poll_secs` | `u64` | `60` | Seconds between Auto-fix polls; never below 30. |
 | `vcs.autofix.max_attempts` | `u32` | `3` | Wake-ups per trigger kind per head commit before Auto-fix pauses; at least 1. |
-| `vcs.autofix.max_total_attempts` | `u32` | `10` | Wake-ups per request across all its commits and trigger kinds before Auto-fix pauses; at least 1. |
+| `vcs.autofix.max_total_attempts` | `u32` | `25` | Wake-ups per request across all its commits and trigger kinds before Auto-fix pauses; at least 1. |
 | `vcs.autofix.default_on` | `bool` | `true` | Whether a newly bound request starts with Auto-fix on (the Reviews dialog's **Enable Autofix for PRs**). It affects neither reviews nor `/autofix on`. |
 | `vcs.autofix.wake_on_green` | `bool` | `true` | Whether a request that goes green wakes its session as well as publishing the ready notice; it stands down on its own when Auto-merge is armed. |
 | `vcs.review.enabled` | `bool` | `false` | Whether pull requests are reviewed by an agent (`/review on` / `/review off`, and the Reviews dialog's **Auto-Review** switch). |
