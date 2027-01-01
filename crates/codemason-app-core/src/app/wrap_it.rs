@@ -107,6 +107,33 @@ pub struct WrapTargets {
     pub protected: bool,
 }
 
+/// The instruction for a wrap-up from the branch the remote calls its default.
+///
+/// No request can be opened from that branch: `autofix_add` refuses one there
+/// (`refuse_default_branch`), because such a request would merge the shared
+/// branch into another one and, with Auto-fix on, wake the session over the
+/// whole repository's CI. The instruction therefore asks for the push alone and
+/// says why, rather than promising a request the tool will not open.
+#[must_use]
+pub fn default_branch_prompt() -> String {
+    "\
+Wrap this session up.
+
+1. Commit the changes this session made, with a message that says why the change
+   was made, not only what changed. Read `git status` first, and leave anything
+   you did not touch in this session out of the commit - another hand's edits and
+   files it left untracked stay uncommitted - and say what you left out.
+2. Push the branch. It is the branch the remote calls its default, so the push is
+   the whole of the wrap-up.
+3. Do not call `autofix_add`, and do not open a pull request another way: it
+   refuses a request from the remote's default branch, because such a request
+   would merge the shared branch into another one and, with Auto-fix on, wake this
+   session over the whole repository's CI.
+4. Report that the branch was pushed, and that a pull request needs a branch of
+   its own - say what the change is, so the person can open one."
+        .to_string()
+}
+
 /// The branches the request of a wrap-up from `dir` can merge into, and whether
 /// the branch the checkout is on is a shared one.
 ///
@@ -191,9 +218,11 @@ pub struct WrapCheck {
     pub verdict: WrapVerdict,
     /// The branch the person chose to merge into, if they were asked.
     pub target: Option<String>,
-    /// Whether the person confirmed wrapping a shared branch
-    /// ([`App::wrap_it_into_confirmed`]), which a press there otherwise refuses.
-    pub force: bool,
+    /// The shared branch the person was asked about and confirmed, `None` when
+    /// they were not asked. The branch is part of the answer, so a confirmation
+    /// given for one branch never wraps another: the checkout can move while the
+    /// dialog is open, and the verdict is read afterwards.
+    pub force: Option<String>,
 }
 
 /// Whether `branch` is a shared branch a session must not push to: one of
@@ -331,7 +360,9 @@ impl App {
     /// Refused on a protected branch, on a checkout that is on no branch, and on
     /// a checkout whose remote's default branch cannot be established
     /// ([`default_branch_of`]): the session stays untouched and the status line
-    /// says which of those it is.
+    /// says which of those it is. A shared branch is wrapped only by
+    /// [`App::wrap_it_into_confirmed`], which carries the branch the dialog
+    /// named.
     ///
     /// A turn already running takes the instruction onto the input queue rather
     /// than overlapping it, as every other app-dispatched turn does; the
@@ -339,7 +370,7 @@ impl App {
     /// (`App::dispatch_queued_input`), because the turn it waited behind can
     /// switch the checkout to a shared branch first.
     pub fn wrap_it(&mut self) {
-        self.start_wrap_check(None, false);
+        self.start_wrap_check(None, None);
     }
 
     /// [`App::wrap_it`] with the branch the person chose to merge into.
@@ -348,7 +379,7 @@ impl App {
     ///
     /// * `target` - the chosen branch, or `None` when there was no choice.
     pub fn wrap_it_into(&mut self, target: Option<String>) {
-        self.start_wrap_check(target, false);
+        self.start_wrap_check(target, None);
         // As `run_ui_command` does for the commands that carry no value.
         self.arm_status_expiry();
     }
@@ -364,9 +395,12 @@ impl App {
     ///
     /// # Arguments
     ///
+    /// * `branch` - the shared branch the dialog named, as the person saw it. The
+    ///   wrap is refused unless the checkout is still on that branch when the
+    ///   check lands, so a confirmation is never spent on another branch.
     /// * `target` - the chosen branch, or `None` when there was no choice.
-    pub fn wrap_it_into_confirmed(&mut self, target: Option<String>) {
-        self.start_wrap_check(target, true);
+    pub fn wrap_it_into_confirmed(&mut self, branch: String, target: Option<String>) {
+        self.start_wrap_check(target, Some(branch));
         // As `run_ui_command` does for the commands that carry no value.
         self.arm_status_expiry();
     }
@@ -376,9 +410,9 @@ impl App {
     /// # Arguments
     ///
     /// * `target` - the chosen branch, or `None` when there was no choice.
-    /// * `force` - whether the person confirmed a shared branch
-    ///   ([`App::wrap_it_into_confirmed`]).
-    fn start_wrap_check(&mut self, target: Option<String>, force: bool) {
+    /// * `force` - the shared branch the person confirmed
+    ///   ([`App::wrap_it_into_confirmed`]), or `None` when they were not asked.
+    fn start_wrap_check(&mut self, target: Option<String>, force: Option<String>) {
         let Some(session_id) = self.session.session_id.clone() else {
             self.status = crate::status_text::NO_ACTIVE_SESSION.to_string();
             return;
@@ -435,9 +469,11 @@ impl App {
         };
         let message = match verdict {
             WrapVerdict::Refuse { status } => Some(status),
-            // A shared branch a press was not confirmed on is refused here, with
-            // the status line it always had.
-            WrapVerdict::Protected { branch, .. } if !force => {
+            // A shared branch is wrapped only where the dialog named that very
+            // branch: a press nobody was asked about, and one confirmed for another
+            // branch because the checkout moved while the dialog was open, keep the
+            // refusal they always had.
+            WrapVerdict::Protected { branch, .. } if force.as_deref() != Some(branch.as_str()) => {
                 Some(crate::status_text::wrap_it_protected(&branch))
             }
             WrapVerdict::Wrap {
@@ -447,17 +483,26 @@ impl App {
             | WrapVerdict::Protected {
                 branch,
                 default_branch,
-            } => self
-                .with_open_session(&session_id, |app| {
+            } => {
+                // The instruction has to match what the tools will do: a request
+                // cannot be opened from the remote's default branch, so a confirmed
+                // wrap of that branch asks for the push alone.
+                let text = if default_branch.as_deref() == Some(branch.as_str()) {
+                    default_branch_prompt()
+                } else {
+                    wrap_prompt(target.as_deref())
+                };
+                self.with_open_session(&session_id, |app| {
                     // Kept for the re-check a queued instruction gets as it
                     // leaves the queue: it compares against the default branch
                     // this press resolved, without querying the remote again.
                     app.session.wrap_it_default_branch = default_branch;
-                    app.start_wrap_turn(&branch, target.as_deref(), force)
+                    app.start_wrap_turn(&branch, &text, force.as_deref())
                 })
                 .unwrap_or_else(|| {
                     Some("[warn] wrap it: not started, because the session was closed".to_string())
-                }),
+                })
+            }
         };
         let selected = self.is_current_session(&session_id);
         if let Some(message) = message {
@@ -493,25 +538,16 @@ impl App {
     /// # Arguments
     ///
     /// * `branch` - the branch the check allowed, for the message.
-    /// * `target` - the branch the person chose to merge into, if any.
-    /// * `force` - whether the person confirmed a shared branch, so that the
-    ///   re-check a queued instruction gets as it leaves the queue lets `branch`
-    ///   through (`SessionView::wrap_it_confirmed_branch`).
+    /// * `text` - the instruction to send ([`wrap_prompt`], or
+    ///   [`default_branch_prompt`] when no request can be opened from `branch`).
+    /// * `force` - the shared branch the person confirmed, when they were asked.
     ///
     /// # Returns
     ///
     /// What to tell the reader when no turn was started: that the instruction
-    /// was queued, or that the queue is full.
-    fn start_wrap_turn(
-        &mut self,
-        branch: &str,
-        target: Option<&str>,
-        force: bool,
-    ) -> Option<String> {
-        // Only a branch the person confirmed in the dialog is let through the
-        // re-check; set on both paths, so a press that does not queue cannot
-        // leave an earlier confirmation behind for a later one to inherit.
-        self.session.wrap_it_confirmed_branch = force.then(|| branch.to_string());
+    /// was queued, that the queue is full, or that a confirmed shared branch waits
+    /// for a free boundary.
+    fn start_wrap_turn(&mut self, branch: &str, text: &str, force: Option<&str>) -> Option<String> {
         // The same gate an Auto-fix wake-up uses: a dispatched turn sets
         // `cancel_flag` at once but `is_processing` only on `MessageStart`, so
         // both are read and a second command queues instead of overlapping.
@@ -521,11 +557,22 @@ impl App {
             || self.session.auto_compact_in_progress
             || self.session.pending_send_after_compact.is_some();
         if busy {
+            // A confirmed shared branch is never queued. The confirmation is for
+            // the branch as the person saw it, and a queued entry is checked again
+            // later against a checkout that can have moved; carrying the consent
+            // with one entry and not another is what a queue of entries cannot say
+            // without each entry holding its own. It waits for a free boundary and
+            // asks again.
+            if force.is_some() {
+                return Some(format!(
+                    "wrap it: a turn is running - wrap `{branch}` again when it ends"
+                ));
+            }
             if self.session.input_queue.len() >= self.input_queue_capacity {
                 return Some(crate::status_text::turn_queue_full("wrap it"));
             }
             self.session.input_queue.push_back(QueuedInput {
-                text: wrap_prompt(target),
+                text: text.to_string(),
                 image_paths: Vec::new(),
                 origin: MessageOrigin::WrapIt,
             });
@@ -533,7 +580,7 @@ impl App {
                 "wrap it: queued behind the running turn (`{branch}`)"
             ));
         }
-        self.dispatch_message(wrap_prompt(target), Vec::new(), MessageOrigin::WrapIt);
+        self.dispatch_message(text.to_string(), Vec::new(), MessageOrigin::WrapIt);
         None
     }
 }

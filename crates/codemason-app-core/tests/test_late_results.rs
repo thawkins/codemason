@@ -849,7 +849,7 @@ fn deliver_wrap(app: &mut App, id: &str, verdict: WrapVerdict) {
         session_id: id.to_string(),
         verdict,
         target: None,
-        force: false,
+        force: None,
     });
     assert!(app.poll_wrap_it_result());
 }

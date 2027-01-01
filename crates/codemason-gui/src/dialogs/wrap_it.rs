@@ -86,10 +86,11 @@ pub fn protected_body(branch: &str, target: Option<&str>) -> String {
 pub struct Confirmed {
     /// The branch to merge into, or `None` when there was nothing to choose.
     pub target: Option<String>,
-    /// Whether the branch is shared and the person said to wrap it anyway
-    /// ([`codemason_app_core::app::App::wrap_it_into_confirmed`]), which is what
-    /// the body of [`protected_body`] asked about.
-    pub force: bool,
+    /// The shared branch the body named, when it named one
+    /// ([`protected_body`]): the person said to wrap that branch anyway
+    /// ([`codemason_app_core::app::App::wrap_it_into_confirmed`]), and app-core
+    /// refuses the wrap if the checkout is on another one by then.
+    pub force: Option<String>,
 }
 
 /// The choice of the branch to merge into, kept in egui memory while the dialog
@@ -101,6 +102,9 @@ struct TargetChoice {
     targets: watch::Receiver<Option<WrapTargets>>,
     /// Index of the chosen branch.
     selected: usize,
+    /// Whether the shared-branch warning has been on screen for a frame. The
+    /// frame it first appears is not an answer: nobody has read it yet.
+    warning_shown: bool,
 }
 
 impl TargetChoice {
@@ -155,6 +159,7 @@ pub fn open_for(ctx: &egui::Context, runtime: &Handle, dir: PathBuf) {
     let choice = TargetChoice {
         targets,
         selected: 0,
+        warning_shown: false,
     };
     ctx.data_mut(|d| d.insert_temp(choice_id(), choice));
     DIALOG.open(ctx);
@@ -199,7 +204,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<Confirmed> {
     let Some(mut choice) = ctx.data(|d| d.get_temp::<TargetChoice>(choice_id())) else {
         return DIALOG.show(ctx, palette).then_some(Confirmed {
             target: None,
-            force: false,
+            force: None,
         });
     };
     let targets = choice.read();
@@ -214,32 +219,52 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<Confirmed> {
         .as_ref()
         .filter(|targets| targets.protected)
         .and_then(|targets| targets.branch.as_deref());
-    let warning = shared.map(|branch| protected_body(branch, chosen.as_deref()));
+    // The dialog's own words stay: the shared-branch warning adds to what the press
+    // does, it does not replace the ask to commit only this session's own work.
+    let warning = shared.map(|branch| {
+        format!(
+            "{WRAP_IT_BODY}\n\n{}",
+            protected_body(branch, chosen.as_deref())
+        )
+    });
+    // The body changes when the read lands on a shared branch. That frame is the
+    // first one showing the warning, and the frame that opened the dialog was long
+    // ago, so its opening-frame guard is spent: neither the button nor `Enter` may
+    // answer it until the person has read what it says.
+    let first_warning_frame = warning.is_some() && !choice.warning_shown;
+    if first_warning_frame {
+        choice.warning_shown = true;
+    }
     let dialog = match &warning {
         Some(body) => DIALOG.with_body(body),
         None => DIALOG,
     };
-    let confirmed = dialog.show_with(ctx, palette, targets.is_some(), |ui| {
-        let Some(targets) = &targets else {
-            dialog_body(ui, palette, READING_TARGETS);
-            return false;
-        };
-        if targets.branches.is_empty() {
-            return false;
-        }
-        let id = choice_id();
-        // Read before and after the select is drawn: the Enter that takes an
-        // option closes the menu, and the one that opens it moves the focus from
-        // the field to an option.
-        let was_menu_open = is_menu_open(ui.ctx(), id);
-        let names: Vec<&str> = targets.branches.iter().map(String::as_str).collect();
-        let field = select(ui, palette, id, TARGET_LABEL, &names, &mut choice.selected);
-        ui.add_space(space::XL);
-        was_menu_open || is_menu_open(ui.ctx(), id) || field.has_focus()
-    });
+    let confirmed = dialog.show_with(
+        ctx,
+        palette,
+        targets.is_some() && !first_warning_frame,
+        |ui| {
+            let Some(targets) = &targets else {
+                dialog_body(ui, palette, READING_TARGETS);
+                return false;
+            };
+            if targets.branches.is_empty() {
+                return false;
+            }
+            let id = choice_id();
+            // Read before and after the select is drawn: the Enter that takes an
+            // option closes the menu, and the one that opens it moves the focus from
+            // the field to an option.
+            let was_menu_open = is_menu_open(ui.ctx(), id);
+            let names: Vec<&str> = targets.branches.iter().map(String::as_str).collect();
+            let field = select(ui, palette, id, TARGET_LABEL, &names, &mut choice.selected);
+            ui.add_space(space::XL);
+            was_menu_open || is_menu_open(ui.ctx(), id) || field.has_focus()
+        },
+    );
     ctx.data_mut(|d| d.insert_temp(choice_id(), choice));
     confirmed.then_some(Confirmed {
         target: chosen,
-        force: shared.is_some(),
+        force: shared.map(str::to_string),
     })
 }

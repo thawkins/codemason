@@ -2257,11 +2257,9 @@ impl App {
         self.session.queue_awaits_focus = false;
         self.session.queue_awaits_drain = false;
         self.session.queue_awaits_prompt = false;
-        // The default branch and the confirmed one kept for a queued **Wrap it**
-        // entry's re-check are only ever read with that entry, so they go with
-        // the queue.
+        // The default branch kept for a queued **Wrap it** entry's re-check is
+        // only ever read with that entry, so it goes with the queue.
         self.session.wrap_it_default_branch = None;
-        self.session.wrap_it_confirmed_branch = None;
         // The queue-entry panel has nothing left to list once the queue is
         // emptied, so it closes with the entries.
         self.queue_show_open = false;
@@ -4280,13 +4278,13 @@ impl App {
         // waited behind can have switched the checkout from a feature branch to
         // a shared one (or detached HEAD) after the press passed its own check,
         // and the instruction would then commit and push from a branch this
-        // action refuses - unless the person confirmed that very branch in the
-        // dialog (`App::wrap_it_into_confirmed`). Both reads are local
-        // (`symbolic-ref`), so no remote is queried on this path: the default
-        // branch the press resolved is the one the re-check compares against.
+        // action refuses. Both reads are local (`symbolic-ref`), so no remote is
+        // queried on this path: the default branch the press resolved is the one
+        // the re-check compares against. A confirmed press is never queued at all
+        // (`App::start_wrap_turn`), so no entry here carries a consent that another
+        // one could inherit.
         if origin == MessageOrigin::WrapIt {
             let default_branch = self.session.wrap_it_default_branch.clone();
-            let confirmed = self.session.wrap_it_confirmed_branch.take();
             let branch = current_branch(&self.branch_directory());
             let refusal = match branch.as_deref() {
                 None => Some(
@@ -4294,12 +4292,7 @@ impl App {
                      dropped"
                         .to_string(),
                 ),
-                // Only the branch the person confirmed is let through: another
-                // shared one is still dropped, because nobody was asked about it.
-                Some(branch)
-                    if branch_is_protected(branch, default_branch.as_deref())
-                        && confirmed.as_deref() != Some(branch) =>
-                {
+                Some(branch) if branch_is_protected(branch, default_branch.as_deref()) => {
                     Some(crate::status_text::wrap_it_dropped(branch))
                 }
                 Some(_) => None,

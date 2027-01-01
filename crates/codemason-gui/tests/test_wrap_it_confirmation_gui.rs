@@ -273,7 +273,7 @@ fn checkout(dir: &Path) {
 fn into_branch(branch: &str) -> Confirmed {
     Confirmed {
         target: Some(branch.to_owned()),
-        force: false,
+        force: None,
     }
 }
 
@@ -350,7 +350,7 @@ fn test_wrap_it_without_a_remote_asks_for_no_branch() {
         *harness.state(),
         [Confirmed {
             target: None,
-            force: false
+            force: None
         }]
     );
 }
@@ -399,15 +399,53 @@ fn test_wrap_it_on_a_shared_branch_asks_and_answers_force() {
             .is_some(),
         "the dialog does not say the branch is shared"
     );
-    // ... and the answer carries that consent, which is what lets app-core wrap
-    // a branch it otherwise refuses.
+    // ... and the answer carries that branch, which is what lets app-core wrap the
+    // branch the person read about, and refuse if the checkout has moved by then.
     harness.get_by_label(CONFIRM_WRAP_IT).click();
     harness.run();
     assert_eq!(
         *harness.state(),
         [Confirmed {
             target: None,
-            force: true
+            force: Some("main".to_string())
+        }]
+    );
+}
+
+#[test]
+fn test_wrap_it_does_not_answer_on_the_frame_the_shared_warning_appears() {
+    // The read that reveals a shared branch lands frames after the dialog opened,
+    // so the opening-frame guard is long spent. The frame that first shows the
+    // warning must not be answerable by an Enter meant for what was there before.
+    let scratch = support::Scratch::new();
+    shared_checkout(scratch.dir());
+    let (runtime, mut harness) = dialog_for(scratch.dir());
+    let mut seen = false;
+    for _ in 0..1000 {
+        runtime.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        });
+        harness.run();
+        if harness
+            .query_by_label_contains("`main` is a shared branch")
+            .is_some()
+        {
+            seen = true;
+            break;
+        }
+    }
+    assert!(seen, "the warning never appeared");
+    assert!(
+        harness.state().is_empty(),
+        "the frame that first showed the warning answered itself"
+    );
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(
+        *harness.state(),
+        [Confirmed {
+            target: None,
+            force: Some("main".to_string())
         }]
     );
 }
