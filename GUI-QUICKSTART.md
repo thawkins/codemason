@@ -409,7 +409,7 @@ at any time to see a breakdown such as config load, provider health check,
 code-index startup, and session creation.
 
 When an agent run completes, a transient banner appears at the top centre of the
-window, below the ribbon:
+window, below the pane tabs:
 
 ```text
 * run complete * 84210+2104 tokens * ~$0.0462 * 38.2s

@@ -59,6 +59,7 @@ use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::dialogs::{ActiveDialog, active};
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panel_windows::viewport_id;
+use codemason_gui::panels::log::LOG_LABEL;
 use codemason_gui::panels::plan_widget::{PLAN_WAITING_LABEL, REJECT};
 use codemason_gui::panels::prompt::{PROMPT_LABEL, prompt_id};
 use codemason_gui::panels::question_widget::{
@@ -1432,6 +1433,25 @@ fn test_run_cost_banner_is_a_material_snackbar_with_a_dismiss_action() {
             .query_by_role_and_label(Role::MenuItem, DISMISS_BANNER)
             .is_none(),
         "the action is a button, not a menu row"
+    );
+}
+
+/// The banner starts below the pane tab row, so it does not cover the tabs.
+#[test]
+fn test_run_cost_banner_sits_below_the_pane_tab_row() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        app.session.run_cost_banner = Some("* run complete * 10+20 tokens *".to_string());
+        app.session.run_cost_banner_at = Some(std::time::Instant::now());
+    });
+    harness.run();
+    let tab = harness.get_by_role_and_label(Role::Tab, LOG_LABEL).rect();
+    let banner = harness
+        .get_by_role_and_label(Role::Status, BANNER_LABEL)
+        .rect();
+    assert!(
+        banner.top() >= tab.bottom(),
+        "the banner {banner:?} covers the tab row, which ends at {}",
+        tab.bottom()
     );
 }
 

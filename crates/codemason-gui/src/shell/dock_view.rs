@@ -26,6 +26,9 @@ impl Shell {
     pub(super) fn show_dock(&mut self, ui: &mut egui::Ui, palette: &Palette) -> Option<egui::Rect> {
         let mut style = DockStyle::from_ui(ui);
         m3_dock_style(&mut style, palette);
+        // The tab row is the top of the dock, so the turn banner starts below it
+        // and does not cover the tabs.
+        dialogs::banner::set_content_top(ui.ctx(), ui.max_rect().top() + style.tab_height);
         let mut sessions_rect = None;
         let now = ui.input(|i| i.time);
         let fade = crate::material::motion_time(ui.ctx());
