@@ -255,6 +255,8 @@ mod test_material_tabs;
 mod test_material_text_field;
 #[path = "test_material_thumbnail.rs"]
 mod test_material_thumbnail;
+#[path = "test_mcp_servers_dialog_gui.rs"]
+mod test_mcp_servers_dialog_gui;
 #[path = "test_menu.rs"]
 mod test_menu;
 #[path = "test_mermaid_gui.rs"]

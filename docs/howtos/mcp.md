@@ -62,7 +62,8 @@ All three feed the same client and the same enable/disable ledger.
 ## 2. Installing MCP Servers
 
 codemason does not install servers for you - install the server itself first, then
-add a `mcp` entry (or let `/mcp discover` find it). There are three common
+add a `mcp` entry (the `/mcp add` form writes one for you, `/mcp discover` can
+adopt an installed one, or you can edit the file by hand). There are three common
 install routes.
 
 ### Route A - Node / `npx` (no install step needed)
@@ -141,8 +142,10 @@ npm global directories, and in the MCP registry directories:
 | `aws-kb-retrieval` | `mcp-server-aws-kb-retrieval` |
 | `exa` | `mcp-server-exa` |
 
-Any server not in this table can still be used - add it to `codemason.json` by hand
-(section 4). Discovery is a convenience, not a requirement.
+Any server not in this table can still be used - add it with `/mcp add`, which
+opens a form and writes the `mcp.<id>` entry for you, or add the entry to
+`codemason.json` by hand (section 4). Discovery is a convenience, not a
+requirement.
 
 ---
 

@@ -18,6 +18,14 @@
   is asked, so it costs nothing. What cannot be compared is `uncertain`, never a guess. Add it with
   `Condition` in the editor's `Add` box. The file has `"version": 4`, which an older codemason refuses.
   See SPEC.md section 19H.13 and the seventh example in `docs/howtos/WORKFLOWS.md`.
+- **One dialog to manage and install MCP servers.** `/mcp manage` opens a Material dialog with three tabs.
+  `Installed` lists every server the session has - configured and bridged - with its status word, transport,
+  tool count and source, a details pane naming the credential variables a definition declares, and
+  `Space`/`r` to enable, disable or remove the highlighted one. `Discover` adopts what the scan proposed.
+  `Add` is a form that writes a validated `mcp.<id>` entry to the user-global `codemason.json`, leaving
+  every other key alone and refusing an id that already exists. `/mcp add` opens the same dialog on its
+  form, and the GUI ribbon's MCP Servers button now opens it. Every action runs through the path the slash
+  commands already use. See SPEC.md section 6.2 and `docs/howtos/slashcommands/mcp.md`.
 
 ### Changed
 

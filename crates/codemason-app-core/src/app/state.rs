@@ -4522,6 +4522,16 @@ pub struct App {
     /// `mcp_state.json` ledger): `true` enabled, `false` disabled. An id absent
     /// from the map is enabled, so a newly added server shows as enabled.
     pub mcp_enabled_map: std::collections::HashMap<String, bool>,
+    /// The MCP management dialog (spec `mcpmanage` FR-001): its tab, rows,
+    /// discovered-server list and add form. `None` while it is closed.
+    ///
+    /// Boxed on purpose: the state is a few hundred bytes of lists and form
+    /// fields, and holding it inline grew `App` enough to push every future that
+    /// owns an `App` past clippy's 16 KiB `large_futures` threshold (the GUI
+    /// launcher and several tests). One indirection here is cheaper than a
+    /// `Box::pin` at every such call site, and the dialog is closed most of the
+    /// time anyway.
+    pub mcp_manager: Option<Box<super::mcp_servers::McpServersState>>,
     /// Optional code index for codebase search and symbol lookup.
     pub code_index: Option<Arc<codemason_codeindex::CodeIndex>>,
     /// Whether code indexing is enabled in configuration.

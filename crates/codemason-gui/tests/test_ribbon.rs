@@ -404,10 +404,14 @@ fn test_ribbon_agent_tab_has_addons_group() {
                 Icon::Connectors,
                 RibbonAction::Menu(MenuAction::Command(UiCommand::Connectors))
             ),
+            // The entry opens the MCP management dialog, which inspects,
+            // enables, disables, removes and adds servers (spec `mcpmanage`
+            // FR-001); `/mcp discover` is still reachable from the dialog's
+            // Discover tab and as a slash command.
             (
                 "MCP Servers",
                 Icon::Mcp,
-                RibbonAction::Menu(MenuAction::Command(UiCommand::McpDiscover))
+                RibbonAction::Menu(MenuAction::Command(UiCommand::McpServers))
             ),
         ]
     );

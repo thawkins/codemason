@@ -377,6 +377,8 @@ mod test_mcp_discover_panel;
 mod test_mcp_notifications;
 #[path = "test_mcp_remove.rs"]
 mod test_mcp_remove;
+#[path = "test_mcp_servers_dialog.rs"]
+mod test_mcp_servers_dialog;
 #[path = "test_memory_clear_confirm.rs"]
 mod test_memory_clear_confirm;
 #[path = "test_memory_panel.rs"]

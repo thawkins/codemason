@@ -38,6 +38,7 @@ mod input_handler;
 pub(crate) mod loop_commands;
 mod loop_dialog;
 pub mod mcp_notifications;
+pub mod mcp_servers;
 mod theme_editor;
 pub mod trigger_poller;
 pub use self::md_worker::MdWorker;

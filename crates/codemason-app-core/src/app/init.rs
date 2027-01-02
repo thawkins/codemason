@@ -316,6 +316,7 @@ impl App {
             mcp_client_adopted: false,
             mcp_startup_reported: false,
             mcp_enabled_map: codemason_agent::mcp::McpEnableLedger::load().to_map(),
+            mcp_manager: None,
             mcp_discover: None,
             plugins_list: None,
             loop_setup: None,

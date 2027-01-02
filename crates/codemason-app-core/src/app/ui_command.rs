@@ -85,6 +85,9 @@ pub enum UiCommand {
     Connectors,
     /// Scan for MCP servers and open the discovery dialog.
     McpDiscover,
+    /// Open the MCP management dialog: inspect, enable, disable, remove and add
+    /// servers (spec `mcpmanage` FR-001).
+    McpServers,
     /// Open the theme picker.
     Theme,
     /// Print the focused session's cost summary.
@@ -212,6 +215,11 @@ impl App {
             UiCommand::McpDiscover => {
                 // INTENTIONAL: the discovery dialog reports its own failures.
                 let _ = self.slash_mcp("discover").await;
+            }
+            UiCommand::McpServers => {
+                self.open_mcp_servers(crate::app::mcp_servers::McpServersTab::Installed)
+                    .await;
+                self.status = "mcp: manage".to_string();
             }
             UiCommand::Theme => self.open_theme_picker(),
             UiCommand::Cost => {
