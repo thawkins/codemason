@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 use codemason_agent::workflow::desk::{DeskError, MAX_STEPS, MAX_TEXT, ProposalState};
 use codemason_agent::workflow::{WorkflowFile, WorkflowService, check};
 pub use codemason_workflow::{
-    CARD, Change, Edit, EditError, Effect, Input, Issue, Item, Limits, MOST_ITEMS, Mark, Repeat,
-    Role, Severity, Step, Workflow, free_id, is_valid_id,
+    CARD, Change, Compare, Edit, EditError, Effect, Input, Issue, Item, Limits, MOST_ITEMS, Mark,
+    Repeat, Role, Severity, Step, With, Workflow, condition_words, free_id, is_valid_id,
 };
 use codemason_workflow::{
     COLUMN, Edited, Link, ParseError, Preview, Proposal, ROW, SpliceError, apply, layout, new_text,
@@ -81,6 +81,8 @@ pub enum StepKind {
     Team,
     /// A goal in a window that the person shares.
     Desktop,
+    /// A comparison that chooses the path; what it compares is chosen afterwards.
+    Condition,
     /// A question to a person.
     Approval,
 }
@@ -1104,6 +1106,13 @@ impl Document {
                 app: String::new(),
                 timeout_secs: 300,
             },
+            // Without a value the problems say what to do.
+            StepKind::Condition => Step::Condition {
+                value: String::new(),
+                field: None,
+                compare: Compare::Is,
+                with: With::Text(String::new()),
+            },
             StepKind::Approval => Step::Approval {
                 message: String::new(),
             },
@@ -1521,6 +1530,7 @@ fn is_named(workflow: &Workflow, id: &str) -> bool {
             }
             Step::Team { context, .. } => context.contains(&template),
             Step::Desktop { goal, .. } => goal.contains(&template),
+            Step::Condition { value, .. } => value.contains(&template),
             Step::Approval { message } => message.contains(&template),
         })
 }

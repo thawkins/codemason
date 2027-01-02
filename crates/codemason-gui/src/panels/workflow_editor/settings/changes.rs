@@ -4,10 +4,11 @@
 //! Dependencies: `codemason-app-core` for the document and its edits.
 
 use codemason_app_core::workflow_editor::{
-    Document, Edit, Field, Input, Limits, Named, Owner, Repeat, Role, Step, Workflow, free_id,
+    Compare, Document, Edit, Field, Input, Limits, Named, Owner, Repeat, Role, Step, With,
+    Workflow, free_id,
 };
 
-use super::ATTEMPTS;
+use super::{ATTEMPTS, WITH};
 
 /// One changed setting. It is made on the document as it is by then, so that two
 /// changes in one frame both count.
@@ -45,13 +46,22 @@ pub(in crate::panels::workflow_editor) enum StepChange {
     Items(String),
     MostItems(u32),
     AtOnce(Option<u32>),
+    Value(String),
+    Field(Option<String>),
+    /// How it compares, and the `with` that fits.
+    Compare(Compare, With),
+    With(With),
 }
 
 impl Change {
-    /// The field that is no longer shown once it is made.
+    /// The field whose unfinished text no longer counts once it is made.
     pub(in crate::panels::workflow_editor) fn field_that_goes(&self) -> Option<Field> {
         match self {
             Self::Step(id, StepChange::Repeat(None)) => Some(step_field(id, ATTEMPTS)),
+            // A number that is half typed stays, when the new comparison has one too.
+            Self::Step(id, StepChange::Compare(_, With::Text(_)) | StepChange::With(_)) => {
+                Some(step_field(id, WITH))
+            }
             Self::Step(..)
             | Self::Description(_)
             | Self::AgentStarts(_)
@@ -139,6 +149,13 @@ impl StepChange {
             (Self::Items(to), Step::Foreach { items, .. }) => *items = to,
             (Self::MostItems(to), Step::Foreach { max_items, .. }) => *max_items = to,
             (Self::AtOnce(to), Step::Foreach { parallel, .. }) => *parallel = to,
+            (Self::Value(to), Step::Condition { value, .. }) => *value = to,
+            (Self::Field(to), Step::Condition { field, .. }) => *field = to,
+            (Self::Compare(to, fitting), Step::Condition { compare, with, .. }) => {
+                *compare = to;
+                *with = fitting;
+            }
+            (Self::With(to), Step::Condition { with, .. }) => *with = to,
             (Self::Repeat(to), Step::Check { repeat, .. }) => *repeat = to,
             (
                 Self::RepeatFrom(to),
@@ -170,13 +187,18 @@ impl StepChange {
                 | Self::Attempts(_)
                 | Self::Items(_)
                 | Self::MostItems(_)
-                | Self::AtOnce(_),
+                | Self::AtOnce(_)
+                | Self::Value(_)
+                | Self::Field(_)
+                | Self::Compare(..)
+                | Self::With(_),
                 Step::Agent { .. }
                 | Step::Command { .. }
                 | Step::Check { .. }
                 | Step::Foreach { .. }
                 | Step::Team { .. }
                 | Step::Desktop { .. }
+                | Step::Condition { .. }
                 | Step::Approval { .. },
             ) => {}
         }

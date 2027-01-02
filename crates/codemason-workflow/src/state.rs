@@ -246,7 +246,7 @@ impl RunState {
 /// True for the exits that end a path successfully when nothing is linked to them.
 const fn ends_well(exit: Exit) -> bool {
     match exit {
-        Exit::Done | Exit::Confirmed | Exit::Approved => true,
+        Exit::Done | Exit::Confirmed | Exit::Approved | Exit::Yes | Exit::No => true,
         Exit::Failed | Exit::Contradicted | Exit::Uncertain | Exit::Rejected => false,
     }
 }
