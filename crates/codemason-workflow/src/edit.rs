@@ -403,6 +403,7 @@ fn rename_step_references(workflow: &mut Workflow, from: &str, to: &str) {
         | Step::Foreach { .. }
         | Step::Team { .. }
         | Step::Desktop { .. }
+        | Step::Condition { .. }
         | Step::Approval { .. } => None,
     });
     for id in ends.chain(repeats).filter(|id| *id == from) {
@@ -426,16 +427,18 @@ fn rename_role_references(workflow: &mut Workflow, from: &str, to: &str) {
     let roles = workflow.steps.values_mut().filter_map(|step| match step {
         Step::Agent { role, .. } => Some(role),
         Step::Check { role, .. } | Step::Foreach { role, .. } => role.as_mut(),
-        Step::Command { .. } | Step::Team { .. } | Step::Desktop { .. } | Step::Approval { .. } => {
-            None
-        }
+        Step::Command { .. }
+        | Step::Team { .. }
+        | Step::Desktop { .. }
+        | Step::Condition { .. }
+        | Step::Approval { .. } => None,
     });
     for role in roles.filter(|role| *role == from) {
         *role = to.into();
     }
 }
 
-/// Rename in prompts, messages and lists. A `run` has no templates.
+/// Rename in prompts, messages, lists and compared values. A `run` has no templates.
 fn rename_in_templates(workflow: &mut Workflow, from: &Reference, to: &Reference) {
     let templates = workflow.steps.values_mut().flat_map(|step| match step {
         Step::Agent { prompt, .. } => [Some(prompt), None],
@@ -443,6 +446,7 @@ fn rename_in_templates(workflow: &mut Workflow, from: &Reference, to: &Reference
         Step::Foreach { items, prompt, .. } => [Some(items), prompt.as_mut()],
         Step::Team { context, .. } => [Some(context), None],
         Step::Desktop { goal, .. } => [Some(goal), None],
+        Step::Condition { value, .. } => [Some(value), None],
         Step::Approval { message } => [Some(message), None],
         Step::Command { .. } => [None, None],
     });

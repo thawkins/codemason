@@ -14,6 +14,8 @@
 //! A For each step runs nothing itself: its items are started, stored and stopped
 //! as steps are, and each takes one of the places that `parallel` of the run gives.
 //!
+//! A Condition step is answered at once by the runner itself. It takes no place.
+//!
 //! A Team step is one place too, whatever its team does. The runner only watches
 //! the team: it stores what the team is doing as the parts of the step, judges the
 //! team when its leader ends and then removes it.
@@ -441,6 +443,8 @@ pub(super) struct Runner {
     budget: Arc<Budget>,
     /// The limit after which nothing new starts, once one is reached.
     limit_reached: Option<&'static str>,
+    /// Whether a condition was answered whose links were not followed yet.
+    has_decided: bool,
     time_limit_reached: bool,
     stop: watch::Sender<bool>,
     last_beat: Instant,
@@ -493,6 +497,7 @@ impl Runner {
             teams: HashMap::new(),
             sessions: Vec::new(),
             limit_reached: None,
+            has_decided: false,
             time_limit_reached: false,
             stop: watch::Sender::new(false),
             last_beat: Instant::now(),
@@ -576,6 +581,10 @@ impl Runner {
                     }
                     if let Some(halt) = self.start_steps().await? {
                         return Ok(halt);
+                    }
+                    // Nothing else would tell that there is a result to read.
+                    if std::mem::take(&mut self.has_decided) {
+                        continue;
                     }
                     if self.running.is_empty() {
                         if let Some(limit) = self.limit_reached {
@@ -671,6 +680,13 @@ impl Runner {
             }
             if self.is_cost_reached().await? {
                 break;
+            }
+            // It is answered here, so it needs no place.
+            if let Some(Step::Condition { .. }) = self.progress.workflow.steps.get(&step) {
+                if let Some(halt) = self.decide_condition(&step).await? {
+                    return Ok(Some(halt));
+                }
+                continue;
             }
             let work = match self.work(&step) {
                 Ok(work) => work,
@@ -938,6 +954,31 @@ impl Runner {
         self.finish_step(step, attempt, items::result(parts)?).await
     }
 
+    /// Record a new attempt of the condition `step` and store its answer, which is
+    /// its output too.
+    async fn decide_condition(&mut self, step: &str) -> anyhow::Result<Option<Halt>> {
+        let decision = match self.progress.decide(step) {
+            Ok(decision) => decision,
+            Err(e) => return Ok(Some(cannot_run(step, &e))),
+        };
+        let running = WorkflowStepStatus::Running;
+        let Some(attempt) = self.record_start(step, running, false).await? else {
+            return Ok(Some(Halt::Lost));
+        };
+        if let Some(halt) = self.beat_after_start().await? {
+            return Ok(Some(halt));
+        }
+        self.run.publish(Some(step), None, running.as_str(), None);
+        let result = StepResult {
+            exit: decision.exit,
+            output: decision.reason.clone(),
+            reason: Some(decision.reason),
+        };
+        self.has_decided = true;
+        let owned = self.finish_step(step, attempt, result).await?;
+        Ok((!owned).then_some(Halt::Lost))
+    }
+
     /// Store the result of an attempt. Returns `false` when the run was lost.
     async fn finish_step(
         &self,
@@ -1061,6 +1102,7 @@ impl Runner {
                         timeout_secs: *timeout_secs,
                     })
                 }
+                Step::Condition { .. } => bail!("a condition is answered, not run"),
                 Step::Approval { message } => Work::Approval {
                     message: self.progress.fill(message)?,
                 },

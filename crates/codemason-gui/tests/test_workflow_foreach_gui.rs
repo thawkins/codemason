@@ -143,6 +143,25 @@ fn the_cost_limit_can_be_set_and_cleared() {
     assert_eq!(rig.stored("/limits/cost_usd"), Value::Null);
 }
 
+/// Each key is stored, and the field shows what the file holds then.
+#[test]
+fn a_cost_can_be_typed_key_by_key() {
+    let mut rig = open_with(&flow());
+    rig.select(Selection::Workflow);
+    for (typed, cost) in [
+        ("1.5", 1.5),
+        ("10.05", 10.05),
+        ("2.50", 2.5),
+        ("0.25", 0.25),
+    ] {
+        rig.fill(COST, "");
+        for key in typed.chars() {
+            rig.type_text(&key.to_string());
+        }
+        assert_eq!(rig.stored("/limits/cost_usd"), cost, "{typed}");
+    }
+}
+
 #[test]
 fn the_start_dialog_shows_what_will_run_and_models_without_a_price() {
     let mut rig = open_with(&flow());

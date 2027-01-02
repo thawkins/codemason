@@ -33,8 +33,8 @@ use codemason_agent::workflow::desk::{
 use codemason_config::permission::{Permission, PermissionRule};
 use codemason_config::{ExecutionBackendKind, LazyLoadMode};
 use codemason_workflow::{
-    Change, EditError, Exit, Input, Issue, Limits, Misfit, Repeat, Role, Severity, Step, Workflow,
-    validate,
+    Change, Compare, EditError, Exit, Input, Issue, Limits, Misfit, Repeat, Role, Severity, Step,
+    Workflow, validate,
 };
 use serde_json::{Value, json};
 
@@ -881,6 +881,51 @@ async fn a_draft_and_a_proposal_are_handed_over() {
     assert_eq!(calls.len(), 2);
     assert!(calls[0].starts_with("draft ") && !calls[0].contains("layout"));
     assert_eq!(calls[1], format!("propose flow {} 1", revision("{}")));
+}
+
+#[tokio::test]
+async fn a_drafted_condition_is_accepted_and_a_wrong_one_is_explained() {
+    let (registry, _) = registry();
+    let schema = registry.get("workflow_draft").unwrap().parameters_schema();
+    let workflow = &schema["properties"]["workflow"]["properties"];
+    let has = |list: &Value, item: Value| list.as_array().unwrap().contains(&item);
+    assert!(has(&workflow["version"]["enum"], json!(4)));
+    let step = &workflow["steps"]["additionalProperties"]["properties"];
+    assert!(has(&step["type"]["enum"], json!("condition")));
+    for compare in Compare::ALL {
+        let name = serde_json::to_value(compare).unwrap();
+        assert!(FORMAT.contains(&format!("`{}`", name.as_str().unwrap())));
+        assert!(has(&step["compare"]["enum"], name));
+    }
+    for field in ["value", "field", "with"] {
+        assert!(step[field].is_object(), "{field}");
+        assert!(FORMAT.contains(&format!("`{field}`")), "{field}");
+    }
+    let exits = &workflow["links"]["items"]["properties"]["on"]["enum"];
+    assert!(has(exits, json!("yes")) && has(exits, json!("no")));
+
+    let drafted = |with: Value| {
+        let mut input = draft_input();
+        let workflow = &mut input["workflow"];
+        workflow["version"] = json!(4);
+        workflow["steps"]["enough"] = json!({
+            "type": "condition", "value": "{{steps.test.output}}",
+            "compare": "at_least", "with": with,
+        });
+        let link = json!({ "from": "test", "on": "done", "to": "enough" });
+        workflow["links"].as_array_mut().unwrap().push(link);
+        input
+    };
+    let desk = Arc::new(StandIn::default());
+    let out = run(&desk, "workflow_draft", drafted(json!(80))).await;
+    assert!(out.unwrap().ends_with(HANDED_OVER));
+    assert!(desk.calls()[0].contains("at_least"));
+    let of_wrong = Workflow::parse(&drafted(json!("80"))["workflow"].to_string()).unwrap();
+    let issues = validate(&of_wrong);
+    *desk.answer.lock().unwrap() = Some(Err(DeskError::Invalid(issues)));
+    let said = run(&desk, "workflow_draft", drafted(json!("80"))).await;
+    let said = said.unwrap_err();
+    assert!(said.contains("enough") && said.contains("number"), "{said}");
 }
 
 #[tokio::test]

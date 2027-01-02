@@ -9,11 +9,13 @@
 //! Dependencies: `codemason-agent` (run reports), `codemason-storage` (step
 //! records), `codemason-workflow` (the file format and step positions).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use codemason_agent::workflow::render::visible_line;
 use codemason_agent::workflow::team_step::TeamPart;
 use codemason_agent::workflow::{
     DisplayStatus, PartCount, RunHandle, RunHead, RunReport, WorkflowError,
@@ -24,7 +26,7 @@ use codemason_storage::{
 use codemason_types::strutil::floor_char_boundary;
 use codemason_workflow::items::item_text;
 pub use codemason_workflow::{Exit, Link};
-use codemason_workflow::{Step, Workflow, layout};
+use codemason_workflow::{Step, Workflow, condition_words, layout};
 use tokio::task::JoinHandle;
 
 /// How often a shown pane reads its run again. A run that another process
@@ -175,6 +177,36 @@ pub struct ItemKey {
     pub number: u32,
 }
 
+/// What a card says of `step` below its name: its type, or what a condition compares,
+/// in words.
+#[must_use]
+pub fn card_kind(step: &Step) -> Cow<'static, str> {
+    comparison(step).map_or(Cow::Borrowed(step.kind()), Cow::Owned)
+}
+
+/// What `step` compares, on one line; `None` unless it is a condition with a value.
+fn comparison(step: &Step) -> Option<String> {
+    match step {
+        Step::Condition {
+            value,
+            field,
+            compare,
+            with,
+        } if !value.is_empty() => {
+            let words = condition_words(value, field.as_deref(), *compare, with);
+            Some(visible_line(&words))
+        }
+        Step::Condition { .. }
+        | Step::Agent { .. }
+        | Step::Command { .. }
+        | Step::Check { .. }
+        | Step::Foreach { .. }
+        | Step::Team { .. }
+        | Step::Desktop { .. }
+        | Step::Approval { .. } => None,
+    }
+}
+
 /// How far the items of a step are, such as `3 of 8, 1 failed`.
 fn progress(count: PartCount) -> String {
     let done = format!("{} of {}", count.done, count.total);
@@ -198,6 +230,8 @@ pub struct StepView {
     pub attempts: Vec<WorkflowStepRow>,
     /// How far the items of the latest attempt are; `None` for a step without items.
     pub progress: Option<String>,
+    /// What a condition compares, in words; `None` for any other step.
+    pub comparison: Option<String>,
     /// The items of each attempt of a For each step, in order.
     items: BTreeMap<u32, Vec<ItemView>>,
 }
@@ -253,6 +287,7 @@ impl Graph {
             | Step::Foreach { .. }
             | Step::Team { .. }
             | Step::Desktop { .. }
+            | Step::Condition { .. }
             | Step::Approval { .. } => None,
         });
         Self {
@@ -322,7 +357,7 @@ impl RunView {
             Ok(workflow) => workflow
                 .step_order()
                 .into_iter()
-                .map(|id| StepView::not_started(id, workflow.steps.get(id).map(Step::kind)))
+                .map(|id| StepView::not_started(id, workflow.steps.get(id)))
                 .collect(),
             Err(_) => Vec::new(),
         };
@@ -407,13 +442,14 @@ impl RunView {
 }
 
 impl StepView {
-    fn not_started(id: &str, kind: Option<&'static str>) -> Self {
+    fn not_started(id: &str, step: Option<&Step>) -> Self {
         Self {
             id: id.to_string(),
-            kind,
+            kind: step.map(Step::kind),
             state: StepState::NotStarted,
             attempts: Vec::new(),
             progress: None,
+            comparison: step.and_then(comparison),
             items: BTreeMap::new(),
         }
     }

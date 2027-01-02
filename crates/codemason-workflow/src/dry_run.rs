@@ -3,12 +3,14 @@
 //! Nothing is started. [`DryRun`] must take the path of the real runner, so it
 //! keeps [`RunState`] for what may run and repeats the runner's start rules:
 //! the `parallel` limit, the agent limit, and approvals that are asked without
-//! taking a place. It does no I/O. Depends on [`crate::model`],
+//! taking a place. A condition is decided at once in a real run, so it takes no
+//! place either. It does no I/O. Depends on [`crate::model`],
 //! [`crate::state`] and [`crate::template`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::condition::condition_words;
 use crate::model::{Exit, MAX_TEAM_AGENTS, Step, Workflow};
 use crate::state::{Outcome, OutputView, RunState, StateError};
 use crate::template::{Reference, TemplateError, references, render, skipped_output};
@@ -66,7 +68,7 @@ pub struct DryRun {
     workflow: Arc<Workflow>,
     state: RunState,
     choices: Vec<Choice>,
-    /// Commands and agents that were started and have no result yet.
+    /// Commands, agents and conditions that were started and have no result yet.
     running: BTreeSet<String>,
     /// Approvals that were asked and have no answer yet.
     waiting: BTreeSet<String>,
@@ -179,6 +181,7 @@ impl DryRun {
                 | Step::Foreach { .. }
                 | Step::Team { .. }
                 | Step::Desktop { .. }
+                | Step::Condition { .. }
                 | Step::Approval { .. },
             )
             | None => None,
@@ -216,7 +219,7 @@ impl DryRun {
     }
 
     /// The prompt or message of `step` with `inputs` and placeholders filled
-    /// in, or its command as it is. `None` for an unknown step.
+    /// in, its command as it is, or a condition in words. `None` for an unknown step.
     ///
     /// # Errors
     /// [`TemplateError`] for a template that validation does not accept.
@@ -230,6 +233,15 @@ impl DryRun {
             Some(Step::Team { context, .. }) => context,
             Some(Step::Desktop { goal, .. }) => goal,
             Some(Step::Approval { message }) => message,
+            Some(Step::Condition {
+                value,
+                field,
+                compare,
+                with,
+            }) => {
+                let words = condition_words(value, field.as_deref(), *compare, with);
+                return Ok(Some(words));
+            }
             Some(
                 Step::Command { run, .. }
                 | Step::Check { run: Some(run), .. }
@@ -307,6 +319,13 @@ impl DryRun {
         render(template, &inputs, &outputs).map(Some)
     }
 
+    /// How many running steps count towards the `parallel` limit.
+    fn places_taken(&self) -> usize {
+        let is_condition =
+            |id: &&String| matches!(self.workflow.steps.get(*id), Some(Step::Condition { .. }));
+        self.running.iter().filter(|id| !is_condition(id)).count()
+    }
+
     /// Start every step that may start now, by the rules of the runner.
     fn start_steps(&mut self) {
         let limits = self.workflow.limits;
@@ -323,6 +342,11 @@ impl DryRun {
                     self.waiting.insert(step);
                     continue;
                 }
+                // Nothing is started for it, so it needs no free place.
+                Some(Step::Condition { .. }) => {
+                    self.running.insert(step);
+                    continue;
+                }
                 // The model of a desktop step counts as one.
                 Some(Step::Agent { .. } | Step::Desktop { .. }) => 1,
                 Some(Step::Check { run, .. }) => u32::from(run.is_none()),
@@ -337,7 +361,7 @@ impl DryRun {
                 break;
             }
             // Later approvals can still be asked.
-            if self.running.len() >= parallel.max(1) {
+            if self.places_taken() >= parallel.max(1) {
                 continue;
             }
             let left = limits.agent_starts.saturating_sub(self.agent_starts);

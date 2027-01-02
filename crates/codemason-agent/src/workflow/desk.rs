@@ -284,7 +284,8 @@ pub const FORMAT_EXAMPLE: &str = format_example!();
 pub const FORMAT: &str = concat!(
     r#"A workflow is one JSON object. Unknown fields are errors.
 
-- `version`: 1, or 2 when it has a `foreach` or `team` step or `cost_usd`.
+- `version`: 1, or 2 when it has a `foreach` or `team` step or `cost_usd`, or 4 when it has a
+  `condition`.
 - `name`, and every step id, role name and input name: lowercase letters, digits, `-`, `_`.
 - `description`: optional text.
 - `inputs`: by name, what the person gives at the start: `required` (true or false) or a
@@ -299,6 +300,12 @@ pub const FORMAT: &str = concat!(
   - `check`: either `role` and `prompt`, or `run`. Exits: `confirmed`, `contradicted`,
     `uncertain`. Optional `repeat`: when contradicted, run again `from` that earlier step up
     to this check, with `max_attempts` (2 to 10) in total.
+  - `condition`: compares a value and runs nothing. `value`, one placeholder; optional `field`,
+    names separated by `.` in a JSON object; `compare`, one of `is`, `is_not`, `contains`,
+    `not_contains`, `more_than`, `at_least`, `less_than`, `at_most`; and `with`, a text or a
+    number. Sizes need a number, `contains` needs a text. Of a `command` only stdout counts.
+    Case counts. Exits: `yes`, `no`, `uncertain` (it cannot be compared: no such field, or
+    not a number).
   - `foreach`: does the same for every item of a list. `items`, one placeholder whose text
     is a JSON array; `max_items` (1 to 500, a longer list fails); optional `parallel`
     (default 1); and either `role` and `prompt`, where `{{item}}` is the item, or `run`,
@@ -318,8 +325,8 @@ pub const FORMAT: &str = concat!(
 Rules:
 - Steps without an incoming link start first. Links must not form a cycle: use `repeat`.
 - A step runs when all links to it are decided and at least one fired.
-- An exit without a link ends that path: with success for `done`, `confirmed` and `approved`;
-  any other fails the run.
+- An exit without a link ends that path: with success for `done`, `confirmed`, `approved`,
+  `yes` and `no`; any other fails the run.
 - `{{inputs.<name>}}` and `{{steps.<id>.output}}` work in `prompt` and `message`, never in
   `run`. A step can read the steps on a path to it, and the check that repeats it.
 - All steps share one folder, so do not let two steps that change files run in parallel.

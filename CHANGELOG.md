@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Workflows: Condition steps.** One step compares an input or the output of an earlier step, or one
+  field of its JSON, with a text or a number, and the run goes on by `yes`, `no` or `uncertain`. No agent
+  is asked, so it costs nothing. What cannot be compared is `uncertain`, never a guess. Add it with
+  `Condition` in the editor's `Add` box. The file has `"version": 4`, which an older codemason refuses.
+  See SPEC.md section 19H.13 and the seventh example in `docs/howtos/WORKFLOWS.md`.
+
+### Fixed
+
+- **Workflows: a cost limit typed in the editor** lost its decimal point: `1.5` in "Most cost in US
+  dollars" became 15. The field now keeps the point, and asks for the short form of a number such as
+  `2.50`.
+
 ## [1.0.202] - 2027-01-02
 
 ### Added

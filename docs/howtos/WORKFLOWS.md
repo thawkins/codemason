@@ -5,7 +5,7 @@ steps with links between them, and run it as often as you want. codemason starts
 step at the right time, repeats work that fails a check, and stops to ask you where you
 said it should.
 
-This manual explains how workflows work and how to set them up, then builds six of them
+This manual explains how workflows work and how to set them up, then builds seven of them
 step by step:
 
 | Example | Shows | Needs a model |
@@ -16,6 +16,7 @@ step by step:
 | [4. fix-until-green](#example-4-fix-until-green) | A loop around your tests, with two different endings | Yes |
 | [5. test-and-review](#example-5-ask-the-agent) | The agent draws the workflow for you, and changes it | Yes |
 | [6. check-scripts](#example-6-check-scripts) | One command for every item of a list | No |
+| [7. coverage-gate](#example-7-go-on-only-from-80-per-cent) | A path that depends on a number | No |
 
 **New to workflows?** Do [Setup](#setup) and then [Example 1](#example-1-release-check).
 Come back to [How workflows work](#how-workflows-work) when you want to build your own.
@@ -24,7 +25,8 @@ Come back to [How workflows work](#how-workflows-work) when you want to build yo
 - [Setup](#setup)
 - Examples [1](#example-1-release-check), [2](#example-2-build-and-review),
   [3](#example-3-project-audit), [4](#example-4-fix-until-green),
-  [5](#example-5-ask-the-agent) and [6](#example-6-check-scripts)
+  [5](#example-5-ask-the-agent), [6](#example-6-check-scripts) and
+  [7](#example-7-go-on-only-from-80-per-cent)
 - [Try a workflow before you run it](#try-a-workflow-before-you-run-it)
 - [Follow, stop and continue a run](#follow-stop-and-continue-a-run)
 - [Run workflows from a shell or a script](#run-workflows-from-a-shell-or-a-script)
@@ -39,7 +41,7 @@ Come back to [How workflows work](#how-workflows-work) when you want to build yo
 
 ### Steps and exits
 
-A workflow has seven types of step. Every step ends with one of its **exits**, and the
+A workflow has eight types of step. Every step ends with one of its **exits**, and the
 exit decides what runs next.
 
 | Step | Does | Exits |
@@ -47,6 +49,7 @@ exit decides what runs next.
 | `agent` | Gives a prompt to an agent, which can read, edit and run things | `done`, `failed` |
 | `command` | Runs a shell command | `done` (exit code 0), `failed` |
 | `check` | Judges the work, with an agent or a command | `confirmed`, `contradicted`, `uncertain` |
+| `condition` | Compares a value with a text or a number | `yes`, `no`, `uncertain` |
 | `foreach` | Runs an agent or a command once for every item of a list | `done` (every item was), `failed` |
 | `approval` | Asks you and waits, for as long as it takes | `approved`, `rejected` |
 | `team` | Runs a team from a blueprint and waits for it | `done`, `failed` |
@@ -70,6 +73,14 @@ window on top of it would get the click and the text.
 
 ![The editor with a desktop step: the shared window Editor and the goal The file is saved](images/workflows/desktop-step.png)
 
+A `condition` compares an input or the output of an earlier step, and runs nothing: no agent, no cost.
+It can compare one field of a JSON object, such as `coverage.lines`. Of a command only what it prints
+counts, not its errors. Capital letters count, and spaces around a text do not. It is `uncertain` when
+there is nothing sound to compare, for example when the field is missing or `80%` stands where a number
+is needed.
+
+![The editor with a condition: the field coverage.lines of the output of test, compared with 80](images/workflows/condition-step.png)
+
 A check by a command is `confirmed` with exit code 0 and `contradicted` with any other
 code. If the command cannot run or runs out of time, the check is `uncertain`. A check by
 an agent is `uncertain` too when the agent does not give a clear verdict.
@@ -88,7 +99,7 @@ An exit does not need a link. What happens without one depends on the exit:
 
 | Exit without a link | What happens |
 | --- | --- |
-| `done`, `confirmed`, `approved` | This path ends well |
+| `done`, `confirmed`, `approved`, `yes`, `no` | This path ends well |
 | `failed`, `contradicted`, `uncertain`, `rejected` | The run fails: no new step starts, and steps that are running finish |
 
 So you only need links for a bad exit if you want to do something about it. A run is
@@ -713,6 +724,48 @@ In the editor, use `Add for each`, choose the `List` and set `Each item by`.
 
 ---
 
+## Example 7: go on only from 80 per cent
+
+A command prints a number, and a condition decides by it. Save this as
+`.codemason/workflows/coverage-gate.json`:
+
+```json
+{
+  "version": 4,
+  "name": "coverage-gate",
+  "description": "Go on only when the tests cover enough.",
+  "steps": {
+    "test": { "type": "command", "run": "echo '{\"coverage\": {\"lines\": 75}}'" },
+    "enough": {
+      "type": "condition",
+      "value": "{{steps.test.output}}",
+      "field": "coverage.lines",
+      "compare": "at_least",
+      "with": 80
+    },
+    "release": { "type": "command", "run": "echo ready to release" },
+    "ask": {
+      "type": "approval",
+      "message": "The tests do not cover enough: {{steps.enough.output}}. Go on all the same?"
+    }
+  },
+  "links": [
+    { "from": "test", "on": "done", "to": "enough" },
+    { "from": "enough", "on": "yes", "to": "release" },
+    { "from": "enough", "on": "no", "to": "ask" }
+  ]
+}
+```
+
+Run it with `/workflow run coverage-gate`. The condition says `75 is not at least 80`, so the run asks you
+and shows that reason. Change 75 to 85 and run it again: now `release` runs and nobody is asked. In a
+real project put the command of your tests in place of `echo`, one that prints a report as JSON.
+
+`uncertain` has no link here. If the command prints something else, the run fails and says why,
+instead of going on by a guess.
+
+---
+
 ## Try a workflow before you run it
 
 Press `Dry run` in the editor. You say how each step ends, and codemason shows where a real run
@@ -993,7 +1046,7 @@ the start names such models. To give one a price, add it to [`prices`](config.md
 
 | Field | Needed | Meaning |
 | --- | --- | --- |
-| `version` | Yes | `1`, `2` for a file with a For each or Team step or `cost_usd`, or `3` with a desktop step. The editor sets it. An older codemason refuses a version it does not know |
+| `version` | Yes | `1`, `2` for a file with a For each or Team step or `cost_usd`, `3` with a desktop step, or `4` with a condition. The editor sets it. An older codemason refuses a version it does not know |
 | `name` | Yes | The same as the file name without `.json` |
 | `description` | No | Shown in lists |
 | `inputs` | No | By name: `{ "required": true }` or `{ "default": "text" }`. All inputs are text |
@@ -1014,6 +1067,7 @@ error, so a typing mistake cannot go unnoticed.
 | `command` | `run`, and optional `timeout_secs` (120) |
 | `check` by an agent | `role`, `prompt`, and optional `repeat` and `timeout_secs` (3600) |
 | `check` by a command | `run`, and optional `repeat` and `timeout_secs` (120) |
+| `condition` | `value` (one placeholder), `compare` (`is`, `is_not`, `contains`, `not_contains`, `more_than`, `at_least`, `less_than`, `at_most`), `with` (a text or a number), and optional `field` |
 | `foreach` by an agent | `items`, `max_items` (1 to 500), `role`, `prompt`, and optional `parallel` (1) and `timeout_secs` for each item (3600) |
 | `foreach` by a command | `items`, `max_items` (1 to 500), `run`, and optional `parallel` (1) and `timeout_secs` for each item (120) |
 | `approval` | `message` |

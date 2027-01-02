@@ -16,8 +16,8 @@
 
 use codemason_agent::workflow::WorkflowService;
 use codemason_app_core::workflow_editor::{
-    Document, Edit, Field, Input, Issue, MOST_ITEMS as ITEM_LIMIT, Named, Owner, Repeat, Role,
-    Selection, Severity, Step, Unfinished, is_valid_id,
+    Compare, Document, Edit, Field, Input, Issue, MOST_ITEMS as ITEM_LIMIT, Named, Owner, Repeat,
+    Role, Selection, Severity, Step, Unfinished, With, is_valid_id,
 };
 use codemason_app_core::workflow_pane::{Exit, Link};
 use egui::{Id, Key, Response, UiBuilder};
@@ -61,6 +61,27 @@ pub const TEAM_MODEL: &str = "Model of the team";
 
 /// Label of the field with the goal of a desktop step.
 pub const GOAL: &str = "Goal to see in the window";
+
+/// What a condition compares, in words.
+pub const COMPARISON: &str = "Comparison";
+
+/// Label of the choice of what a condition reads.
+pub const VALUE: &str = "Value";
+
+/// Label of the field with the part of a JSON object that a condition compares.
+pub const FIELD: &str = "Field";
+
+/// Label of the choice of how a condition compares.
+pub const COMPARE: &str = "Compare";
+
+/// Label of the field with what a condition compares its value with.
+pub const WITH: &str = "With";
+
+/// Label of the choice between texts and numbers.
+pub const WITH_KIND: &str = "Compare as";
+
+/// The two kinds of what a condition compares.
+pub const WITH_KINDS: [&str; 2] = ["Text", "Number"];
 
 /// Label of the field with the window of a desktop step.
 pub const SHARED_WINDOW: &str = "Name of the shared window";
@@ -253,15 +274,37 @@ fn limit(text: &str, range: std::ops::RangeInclusive<u64>) -> Result<u32, String
 }
 
 /// The most a run may cost from `text`, or none when it is empty.
+///
+/// One that the field would show in another way, such as `1.`, is refused: the field
+/// shows what the file holds, so the point was lost and 1.5 became 15.
 fn cost(text: &str) -> Result<Option<f64>, String> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(None);
     }
     let cost = text.parse().ok();
-    cost.filter(|cost: &f64| cost.is_finite() && *cost > 0.0)
-        .map(Some)
-        .ok_or_else(|| "use a number that is more than 0".to_string())
+    let cost = cost
+        .filter(|cost: &f64| cost.is_finite() && *cost > 0.0)
+        .ok_or("use a number that is more than 0")?;
+    if cost.to_string() != text {
+        return Err(format!("write this number as {cost}"));
+    }
+    Ok(Some(cost))
+}
+
+/// The number that `text` is.
+///
+/// One that the field would show in another way, such as 1.50, is refused as well. The
+/// field shows what the file holds, so a person could else never type 1.505.
+fn number(text: &str) -> Result<With, String> {
+    let text = text.trim();
+    match With::number(text) {
+        Some(With::Number(number)) if number.to_string() != text => {
+            Err(format!("write this number as {number}"))
+        }
+        Some(with) => Ok(with),
+        None => Err("use a number such as 80 or 0.5".to_string()),
+    }
 }
 
 /// The settings while they are drawn.
@@ -562,6 +605,17 @@ impl Settings<'_> {
                 self.long_text(ui, own, id, GOAL, goal);
                 self.timeout(ui, own, id, TIMEOUT, Some(*timeout_secs));
             }
+            Step::Condition {
+                value,
+                field,
+                compare,
+                with,
+            } => {
+                self.value(ui, own, id, value);
+                self.field(ui, own, id, field.as_deref());
+                self.compare(ui, own, id, *compare, with);
+                self.with(ui, own, id, *compare, with);
+            }
             Step::Approval { message } => self.long_text(ui, own, id, MESSAGE, message),
         }
         self.links(ui, own, id, step);
@@ -659,6 +713,28 @@ impl Settings<'_> {
         });
     }
 
+    /// The choice of one of a few `names`, of which `at` is chosen; whether it
+    /// changed.
+    fn segments(
+        &self,
+        ui: &mut egui::Ui,
+        own: Id,
+        label: &str,
+        names: &[&str],
+        at: &mut usize,
+    ) -> bool {
+        part(ui, own.with(label), |ui| {
+            let response = segmented_field(ui, self.palette, label, names, at, None);
+            for index in 0..names.len() {
+                let segment = field_segment_id(ui, label, index);
+                if let Some(segment) = ui.ctx().read_response(segment) {
+                    takes_keyboard(ui, &segment);
+                }
+            }
+            response.changed()
+        })
+    }
+
     /// The choice between an agent and a command. A file can have both or none,
     /// and then either choice puts it right.
     fn worker(&mut self, ui: &mut egui::Ui, own: Id, id: &str, label: &str, forms: [bool; 2]) {
@@ -667,17 +743,7 @@ impl Settings<'_> {
             [false, true] => 1,
             [true, true] | [false, false] => CHECK_FORMS.len(),
         };
-        let chosen = part(ui, own.with(label), |ui| {
-            let response = segmented_field(ui, self.palette, label, &CHECK_FORMS, &mut at, None);
-            for index in 0..CHECK_FORMS.len() {
-                let segment = field_segment_id(ui, label, index);
-                if let Some(segment) = ui.ctx().read_response(segment) {
-                    takes_keyboard(ui, &segment);
-                }
-            }
-            response.changed()
-        });
-        if chosen {
+        if self.segments(ui, own, label, &CHECK_FORMS, &mut at) {
             self.commands.push(Command::SwitchWorker {
                 id: id.to_string(),
                 by_agent: at == 0,
@@ -685,9 +751,20 @@ impl Settings<'_> {
         }
     }
 
-    /// The choice of the list: the output of a step before `id`, or an input. The
-    /// file holds a placeholder, which would have to be typed without a mistake.
-    fn list(&mut self, ui: &mut egui::Ui, own: Id, id: &str, items: &str) {
+    /// The choice of what step `id` reads: the output of a step before it, or an
+    /// input. The file holds a placeholder, which would have to be typed without a
+    /// mistake. `of` names what is missing when there is nothing to choose, and else
+    /// `note` says what is needed.
+    ///
+    /// Returns the placeholder that was chosen instead of `current`.
+    fn source(
+        &self,
+        ui: &mut egui::Ui,
+        own: Id,
+        id: &str,
+        (label, of, note): (&str, &str, &str),
+        current: &str,
+    ) -> Option<String> {
         let workflow = self.document.workflow();
         let inputs = workflow.inputs.keys();
         let inputs = inputs.map(|name| (format!("Input {name}"), format!("{{{{inputs.{name}}}}}")));
@@ -696,22 +773,112 @@ impl Settings<'_> {
             let output = format!("{{{{steps.{step}.output}}}}");
             (format!("Output of {step}"), output)
         });
-        let lists: Vec<(String, String)> = inputs.chain(before).collect();
-        let names: Vec<&str> = lists.iter().map(|(name, _)| name.as_str()).collect();
-        let current = lists.iter().find(|(_, list)| list == items);
-        let current = current.map_or(items, |(name, _)| name.as_str());
-        let chosen = self.choice(ui, own, (LIST, LIST), &names, Some(current), false);
-        if let Some((_, list)) = chosen.and_then(|it| lists.iter().find(|(name, _)| *name == it)) {
-            self.set_step(id, StepChange::Items(list.clone()));
+        let sources: Vec<(String, String)> = inputs.chain(before).collect();
+        let names: Vec<&str> = sources.iter().map(|(name, _)| name.as_str()).collect();
+        let known = sources.iter().find(|(_, source)| source == current);
+        let current = known.map_or(current, |(name, _)| name.as_str());
+        let chosen = self.choice(ui, own, (label, label), &names, Some(current), false);
+        if sources.is_empty() {
+            let how = "Link a step to this one, or add an input to the workflow, to choose its";
+            self.note(ui, &format!("{how} {of}."));
+        } else {
+            self.note(ui, note);
         }
+        let chosen = chosen?;
+        let mut sources = sources.into_iter();
+        sources.find_map(|(name, source)| (name == chosen).then_some(source))
+    }
+
+    /// The choice of the list of a For each step.
+    fn list(&mut self, ui: &mut egui::Ui, own: Id, id: &str, items: &str) {
+        let note = "It has to be a JSON array, such as [\"a\", \"b\"].";
+        if let Some(list) = self.source(ui, own, id, (LIST, "list", note), items) {
+            self.set_step(id, StepChange::Items(list));
+        }
+    }
+
+    /// The choice of what a condition reads.
+    fn value(&mut self, ui: &mut egui::Ui, own: Id, id: &str, value: &str) {
+        let note = "Of a command only what it prints counts, not its errors.";
+        if let Some(value) = self.source(ui, own, id, (VALUE, "value", note), value) {
+            self.set_step(id, StepChange::Value(value));
+        }
+    }
+
+    /// The part of a JSON object that a condition compares; empty for all of it.
+    fn field(&mut self, ui: &mut egui::Ui, own: Id, id: &str, of_value: Option<&str>) {
+        let field = (step_field(id, FIELD), FIELD, Shape::Line);
+        self.text(ui, own, field, of_value.unwrap_or_default(), |text| {
+            let text = Some(text.to_string()).filter(|text| !text.is_empty());
+            Ok(Change::Step(id.to_string(), StepChange::Field(text)))
+        });
         self.note(
             ui,
-            if lists.is_empty() {
-                "Link a step to this one, or add an input to the workflow, to choose its list."
-            } else {
-                "It has to be a JSON array, such as [\"a\", \"b\"]."
-            },
+            "Empty for the whole value. For one field of a JSON object its name, such as state or \
+             coverage.lines.",
         );
+    }
+
+    /// The choice of how a condition compares.
+    ///
+    /// What is typed in the field for `with` stays there, or goes over into the text.
+    fn compare(&mut self, ui: &mut egui::Ui, own: Id, id: &str, compare: Compare, with: &With) {
+        let words = Compare::ALL.map(Compare::words);
+        let label = (COMPARE, COMPARE);
+        let chosen = self.choice(ui, own, label, &words, Some(compare.words()), true);
+        let chosen = chosen.and_then(|it| Compare::ALL.into_iter().find(|to| to.words() == it));
+        if let Some(compare) = chosen {
+            let field = step_field(id, WITH);
+            let typed = self.document.unfinished_in(&field);
+            let with = match typed.filter(|_| compare.needs_text()) {
+                Some(typed) => With::Text(typed.text.clone()),
+                None => with.clone().fitted(compare),
+            };
+            self.set_step(id, StepChange::Compare(compare, with));
+        }
+    }
+
+    /// What a condition compares its value with, and, where both can be, whether that
+    /// is a text or a number.
+    fn with(&mut self, ui: &mut egui::Ui, own: Id, id: &str, compare: Compare, with: &With) {
+        let is_number = matches!(with, With::Number(_));
+        let shown = match with {
+            // As it can be typed: 80 also when the file has 80.0.
+            With::Number(number) => match With::number(&number.to_string()) {
+                Some(With::Number(number)) => number.to_string(),
+                Some(With::Text(_)) | None => number.to_string(),
+            },
+            With::Text(text) => text.clone(),
+        };
+        let field = step_field(id, WITH);
+        if !compare.needs_number() && !compare.needs_text() {
+            let mut at = usize::from(is_number);
+            if self.segments(ui, own, WITH_KIND, &WITH_KINDS, &mut at) {
+                // Also what was typed and is no number.
+                let typed = self.document.unfinished_in(&field);
+                let text = typed.map_or(&shown, |it| &it.text).clone();
+                let with = if at == 0 {
+                    With::Text(text)
+                } else {
+                    With::number(&text).unwrap_or_else(|| With::Number(0.into()))
+                };
+                self.set_step(id, StepChange::With(with));
+            }
+        }
+        self.text(ui, own, (field, WITH, Shape::Line), &shown, |text| {
+            let with = if is_number {
+                number(text)?
+            } else {
+                With::Text(text.to_string())
+            };
+            Ok(Change::Step(id.to_string(), StepChange::With(with)))
+        });
+        if !is_number {
+            self.note(
+                ui,
+                "Upper and lower case differ. Spaces around the text do not count.",
+            );
+        }
     }
 
     /// How many items there may be, and how many at the same time.
