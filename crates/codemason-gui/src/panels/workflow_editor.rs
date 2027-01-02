@@ -33,7 +33,7 @@ use codemason_app_core::workflow_dry_run::{DryRunView, Shown};
 use codemason_app_core::workflow_editor::{
     Document, Edit, EditError, Field, Issue, Named, Selection, Severity, StepKind, Unfinished,
 };
-use codemason_app_core::workflow_pane::{Exit, Link};
+use codemason_app_core::workflow_pane::{Exit, Link, card_kind};
 use egui::{Id, Key, Rect, Response, ScrollArea, Sense, Vec2, ViewportId};
 
 use dry_run::dry_run_ui;
@@ -99,6 +99,9 @@ pub const ADD_COMMAND: &str = "Add command";
 
 /// The button that adds a check step.
 pub const ADD_CHECK: &str = "Add check";
+
+/// The button that adds a condition step.
+pub const ADD_CONDITION: &str = "Add condition";
 
 /// The button that adds a step that does the same for every item of a list.
 pub const ADD_FOREACH: &str = "Add for each";
@@ -949,6 +952,7 @@ fn add_buttons(ui: &mut egui::Ui, palette: &Palette, commands: &mut Vec<Command>
                 ("Agent", ADD_AGENT, StepKind::Agent),
                 ("Command", ADD_COMMAND, StepKind::Command),
                 ("Check", ADD_CHECK, StepKind::Check),
+                ("Condition", ADD_CONDITION, StepKind::Condition),
                 ("For each", ADD_FOREACH, StepKind::Foreach),
                 ("Team", ADD_TEAM, StepKind::Team),
                 ("Desktop", ADD_DESKTOP, StepKind::Desktop),
@@ -1023,8 +1027,13 @@ fn step_list(
         Selection::Link(_) => None,
     };
     let itself = format!("Workflow {}", document.file().name);
-    let titles = std::iter::once((itself.as_str(), ""))
-        .chain(steps.iter().map(|(id, s)| (id.as_str(), s.kind())));
+    let kinds: Vec<_> = steps.values().map(card_kind).collect();
+    let titles = std::iter::once((itself.as_str(), "")).chain(
+        steps
+            .keys()
+            .map(String::as_str)
+            .zip(kinds.iter().map(AsRef::as_ref)),
+    );
     let shown = document.file().path.display().to_string();
     let list = StepList {
         id: list_id(ui.ctx()),
@@ -1075,15 +1084,16 @@ fn graph(
         .and_then(|id| steps.get(id))
         .map_or(&[][..], |step| step.exits());
     let shown = document.file().path.display().to_string();
-    let cards = steps.iter().zip(states.iter().skip(1));
+    let kinds: Vec<_> = steps.values().map(card_kind).collect();
+    let cards = steps.keys().zip(&kinds).zip(states.iter().skip(1));
     let canvas_shown = Canvas {
         slot: CANVAS,
         shown: &shown,
         graph: document.graph(),
         cards: cards
-            .map(|((id, step), state)| {
+            .map(|((id, kind), state)| {
                 let id = id.as_str();
-                (id, card_of(id, step.kind(), state, selected == Some(id)))
+                (id, card_of(id, kind, state, selected == Some(id)))
             })
             .collect(),
         selected,

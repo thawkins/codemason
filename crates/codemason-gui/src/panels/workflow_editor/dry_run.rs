@@ -17,10 +17,12 @@
 //! Dependencies: `egui`, `codemason-app-core` for the dry run, and
 //! [`crate::material`].
 
+use std::borrow::Cow;
+
 use codemason_app_core::app::App;
 use codemason_app_core::workflow_dry_run::{DryEnd, DryRun, DryRunView, DryStep, Shown};
 use codemason_app_core::workflow_editor::{Document, Input, Step};
-use codemason_app_core::workflow_pane::{Exit, StepState};
+use codemason_app_core::workflow_pane::{Exit, StepState, card_kind};
 use egui::{Event, FontId, Id, Key, Rect, Response, Role, ScrollArea, Vec2, WidgetInfo};
 
 use super::super::workflow::{StepList, look};
@@ -28,7 +30,7 @@ use super::super::workflow_canvas::{Canvas, CanvasEvent, canvas};
 use super::super::workflow_tab::keyboard::{is_covered, is_entered, takes_keyboard};
 use super::keyboard::list_id;
 use super::scroll_box::{ScrollBox, keep_arrows, plain_keys};
-use super::settings::{COMMAND, CONTEXT, GOAL, MESSAGE, PROMPT};
+use super::settings::{COMMAND, COMPARISON, CONTEXT, GOAL, MESSAGE, PROMPT};
 use super::{
     Command, FIT, GRAPH_ASPECT, GRAPH_HEIGHT, LIST_ROWS, LIST_WIDTH, MIN_HEIGHT, SETTINGS_WIDTH,
     View, WIDE, count, icon_line, pane_button, severity_icon,
@@ -156,7 +158,7 @@ pub(super) fn dry_run_ui(
 /// A step as the path or the graph shows it, with what its card borrows.
 struct Row {
     title: String,
-    kind: &'static str,
+    kind: Cow<'static, str>,
     state: DryStep,
 }
 
@@ -165,7 +167,7 @@ impl Row {
         let (state, icon, tone) = standing(self.state);
         StepCard {
             title: &self.title,
-            kind: self.kind,
+            kind: &self.kind,
             state,
             icon,
             tone,
@@ -380,10 +382,10 @@ impl Pane<'_> {
         Id::unique((self.view.shown_step(), at, choices))
     }
 
-    /// The type of a step.
-    fn kind(&self, id: &str) -> &'static str {
+    /// What a card says of a step below its name.
+    fn kind(&self, id: &str) -> Cow<'static, str> {
         let step = self.view.workflow().steps.get(id);
-        step.map_or("step", Step::kind)
+        step.map_or(Cow::Borrowed("step"), card_kind)
     }
 
     /// Every result that was chosen, and then the open steps, in a list of this
@@ -446,7 +448,7 @@ impl Pane<'_> {
             .map(|(id, step)| {
                 let row = Row {
                     title: plain(ui, id),
-                    kind: step.kind(),
+                    kind: card_kind(step),
                     state: run.step(id),
                 };
                 (id.as_str(), row)
@@ -594,6 +596,7 @@ impl Pane<'_> {
             Step::Foreach { run: None, .. } => (PROMPT, false),
             Step::Team { .. } => (CONTEXT, false),
             Step::Desktop { .. } => (GOAL, false),
+            Step::Condition { .. } => (COMPARISON, false),
             Step::Check { run: None, .. } => (PROMPT, true),
             Step::Approval { .. } => (MESSAGE, false),
         };

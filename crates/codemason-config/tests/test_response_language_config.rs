@@ -2,27 +2,27 @@
 //!
 //! The field names the language the model must answer in. It is a value (not an
 //! additive list), so a project-level setting overrides the global one, and it
-//! must round-trip through JSON. An omitted key defaults to English, so a model
-//! that would otherwise drift back to its training language is constrained
-//! without any setup; an explicitly blank value is the opt-out.
+//! must round-trip through JSON. Pinning the answer language is opt-in: an
+//! omitted key (or a blank value) injects nothing and leaves the model's own
+//! default alone.
 
 use codemason_config::Config;
 
 #[test]
-fn test_response_language_defaults_to_english() {
+fn test_response_language_is_unset_by_default() {
     assert_eq!(
         Config::default().response_language.as_deref(),
-        Some("English"),
-        "a config that never names a language must still pin English"
+        None,
+        "a config that never names a language must inject no language rule"
     );
 }
 
 #[test]
-fn test_response_language_defaults_to_english_when_key_is_omitted() {
+fn test_response_language_is_unset_when_key_is_omitted() {
     // The serde default must agree with `Config::default()`, or a parsed config
     // and a constructed one would behave differently.
     let config: Config = serde_json::from_str("{}").expect("parse");
-    assert_eq!(config.response_language.as_deref(), Some("English"));
+    assert_eq!(config.response_language.as_deref(), None);
 }
 
 #[test]
@@ -42,12 +42,21 @@ fn test_response_language_parses_from_json() {
 
 #[test]
 fn test_response_language_is_written_when_set() {
-    // The default is now a real value, so it is serialised: a save writes the
-    // language out, which is what lets a user see and change it in their config.
-    let json = serde_json::to_string(&Config::default()).expect("serialize");
+    // The key is opt-in, so a default config does not carry it at all; once a
+    // user sets it, a save writes the language out so it stays visible and
+    // editable in their config.
+    let default_json = serde_json::to_string(&Config::default()).expect("serialize");
+    assert!(
+        !default_json.contains("response_language"),
+        "an unset language must not be written: {default_json}"
+    );
+
+    let config: Config =
+        serde_json::from_str(r#"{"response_language": "English"}"#).expect("parse");
+    let json = serde_json::to_string(&config).expect("serialize");
     assert!(
         json.contains(r#""response_language":"English""#),
-        "the default language must be visible in a saved config: {json}"
+        "a set language must be written: {json}"
     );
 }
 

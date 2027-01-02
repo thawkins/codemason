@@ -32,7 +32,7 @@ use codemason_agent::workflow::{LoadedWorkflow, render};
 use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::{Answer, Asked, Next, Question};
 use codemason_app_core::diff_view::FileDiff;
-use codemason_app_core::workflow_editor::{Document, Input, Role, Step, Workflow};
+use codemason_app_core::workflow_editor::{Document, Input, Role, Step, Workflow, condition_words};
 use egui::{FontId, Id, Key, ScrollArea};
 
 use super::{
@@ -701,6 +701,15 @@ pub(crate) fn what_it_does<'a>(
             let what =
                 format!("acts in the shared window {app}, asking you before each action, until");
             (Icon::Eye, what, Some(goal))
+        }
+        Step::Condition {
+            value,
+            field,
+            compare,
+            with,
+        } => {
+            let words = condition_words(value, field.as_deref(), *compare, with);
+            (Icon::Merge, format!("goes on by whether {words}"), None)
         }
         Step::Approval { message } => {
             let what = "asks you to approve".to_string();

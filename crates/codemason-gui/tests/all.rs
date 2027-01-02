@@ -526,6 +526,8 @@ mod test_websearch_dialog_gui;
 mod test_websearch_test_dialog_gui;
 #[path = "test_workflow_canvas.rs"]
 mod test_workflow_canvas;
+#[path = "test_workflow_condition_gui.rs"]
+mod test_workflow_condition_gui;
 #[path = "test_workflow_drafting_story_gui.rs"]
 mod test_workflow_drafting_story_gui;
 #[path = "test_workflow_dry_run_gui.rs"]

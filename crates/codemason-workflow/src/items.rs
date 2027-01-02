@@ -15,8 +15,11 @@ const MAX_ENV_BYTES: usize = 32_000;
 /// Most characters of the output of one item in the output of the step.
 const MAX_OUTPUT_CHARS: usize = 4_000;
 
+/// What stands at the end of an output that was cut.
+pub(crate) const CUT_OUTPUT: &str = "[output cut at 4000 characters]";
+
 /// The line with which the `Bash` tool begins what a command wrote to stderr.
-const STDERR: &str = "[stderr]";
+pub(crate) const STDERR: &str = "[stderr]";
 
 /// Where the text of a list comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,7 +129,7 @@ pub fn parse_items(
 }
 
 /// What is in the code fence that `text` consists of, or `text`.
-fn inside_fence(text: &str) -> &str {
+pub(crate) fn inside_fence(text: &str) -> &str {
     let trimmed = text.trim();
     let inside = trimmed
         .strip_prefix("```")
@@ -182,7 +185,8 @@ pub fn results_json(mut results: Vec<ItemResult>) -> serde_json::Result<String> 
     for result in &mut results {
         if let Some((end, _)) = result.output.char_indices().nth(MAX_OUTPUT_CHARS) {
             result.output.truncate(end);
-            result.output.push_str("\n[output cut at 4000 characters]");
+            result.output.push('\n');
+            result.output.push_str(CUT_OUTPUT);
         }
     }
     serde_json::to_string(&results)

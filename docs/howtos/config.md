@@ -210,7 +210,7 @@ global value is never copied into a project file.
 | `provider` | Deep merge per provider key: provider-level `api`, `env`, `thinking`, and `options` are replaced when the overlay specifies them, while `models` entries are merged per-model-id so a partial overlay (e.g. `provider.openrouter.models."anthropic/claude-sonnet-4".thinking`) does not discard lower-layer fields such as `name` or `capabilities`. Model-level `thinking` overrides provider-level `thinking`. |
 | `agent`, `command`, `mcp` | Per-key overlay replaces base entry. |
 | `permission`, `instructions`, `skill_dirs`, `hooks` | Append (union). |
-| `response_language` | Overlay overrides base when `Some` (a value, not additive; default `"English"`, `""` opts out). |
+| `response_language` | Overlay overrides base when `Some` (a value, not additive; unset means no language rule, so the key is opt-in). |
 | `bash.allowlist`, `bash.denylist` | Union (deduplicated). |
 | `prices` | Last-wins per `provider` and `model` (overlay entry replaces base entry for the same two). |
 | `code_index` | Overlay wins **only** for explicitly-set fields. The `specified` flags are propagated so the value survives a reload. |
@@ -693,14 +693,22 @@ The language the model must answer in, e.g. `"English"`.
 }
 ```
 
-Type: `Option<String>`. Default: `"English"`. A project-level value overrides the
-global one.
+Type: `Option<String>`. Default: unset (no language rule). A project-level value
+overrides the global one.
 
-The default is `"English"`, so a config that never mentions the key still pins
-the answer language: no setup is needed to stop a model drifting. Set the key to
-any other language to answer in that one, or to `""` to opt out and leave the
-model's own default alone (no section is emitted for a blank or whitespace-only
-value).
+Pinning the answer language is **opt-in**: a config that never mentions the key
+injects no rule, so the model keeps its own default. Set the key to a language to
+turn the rule on; an empty or whitespace-only value injects nothing, so `""` is
+the way to switch it off again without deleting the key.
+
+The key drives two things:
+
+- a `## Response Language` section in the system prompt, so models that drift
+  into another language are constrained;
+- a one-line `[Reply in <language>.]` reminder on the newest user message of each
+  request, because in a long session the section sits hundreds of thousands of
+  tokens away from where the model writes. The reminder is added to the outgoing
+  request only, never to the stored history, so reminders do not pile up.
 
 This is the fix for models that drift into another language. DeepSeek models in
 particular are trained predominantly on Chinese data and default to Chinese
@@ -713,7 +721,7 @@ it outranks tool output, source material, earlier turns and compacted summaries.
 It reaches tool-free single-step agents too, which take the early return that
 skips project context.
 
-To opt out, write the key explicitly as an empty string:
+To switch the rule off, either delete the key or write it as an empty string:
 
 ```json
 {

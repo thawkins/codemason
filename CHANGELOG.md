@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Workflows: Condition steps.** One step compares an input or the output of an earlier step, or one
+  field of its JSON, with a text or a number, and the run goes on by `yes`, `no` or `uncertain`. No agent
+  is asked, so it costs nothing. What cannot be compared is `uncertain`, never a guess. Add it with
+  `Condition` in the editor's `Add` box. The file has `"version": 4`, which an older codemason refuses.
+  See SPEC.md section 19H.13 and the seventh example in `docs/howtos/WORKFLOWS.md`.
 - **One dialog to manage and install MCP servers.** `/mcp manage` opens a Material dialog with three tabs.
   `Installed` lists every server the session has - configured and bridged - with its status word, transport,
   tool count and source, a details pane naming the credential variables a definition declares, and
@@ -12,6 +17,21 @@
   every other key alone and refusing an id that already exists. `/mcp add` opens the same dialog on its
   form, and the GUI ribbon's MCP Servers button now opens it. Every action runs through the path the slash
   commands already use. See SPEC.md section 3.2.3 and `docs/howtos/slashcommands/mcp.md`.
+
+### Changed
+
+- **The reply-language rule is opt-in.** `response_language` no longer defaults to `"English"`, so a
+  config that never mentions the key sends neither the `## Response Language` system-prompt section
+  nor the `[Reply in <language>.]` reminder on the newest user message of each request: the model
+  keeps its own language unless you ask for one. Set the key to a language to turn the rule on, and
+  to `""` (or delete it) to switch it off. A default config no longer writes the key.
+  `docs/howtos/config.md` 7.8a describes it.
+
+### Fixed
+
+- **Workflows: a cost limit typed in the editor** lost its decimal point: `1.5` in "Most cost in US
+  dollars" became 15. The field now keeps the point, and asks for the short form of a number such as
+  `2.50`.
 
 ## [1.0.202] - 2027-01-02
 

@@ -20,9 +20,9 @@ use std::collections::BTreeMap;
 
 use codemason_app_core::app::App;
 use codemason_app_core::workflow_editor::{
-    Change, Document, Effect, Input, Item, Limits, Mark, ProposalView, Repeat, Role, Step,
+    Change, Document, Effect, Input, Item, Limits, Mark, ProposalView, Repeat, Role, Step, With,
 };
-use codemason_app_core::workflow_pane::{Graph, GraphLink, Link};
+use codemason_app_core::workflow_pane::{Graph, GraphLink, Link, card_kind};
 use egui::{FontId, Id, Rect, Response, Role as Kind, Sense, UiBuilder, Vec2, WidgetInfo};
 
 use super::super::workflow_canvas::{Canvas, canvas};
@@ -303,6 +303,20 @@ fn step_facts(step: &Step) -> Vec<Fact> {
             facts.push(Fact::word("window", one_line(app)));
             facts.push(Fact::text("goal", goal));
             timeout = Some(*timeout_secs);
+        }
+        Step::Condition {
+            value,
+            field,
+            compare,
+            with,
+        } => {
+            facts.push(Fact::word("value", one_line(value)));
+            facts.extend(field.iter().map(|it| Fact::word("field", one_line(it))));
+            facts.push(Fact::word("compare", compare.words()));
+            facts.push(match with {
+                With::Number(number) => Fact::word("with the number", number.to_string()),
+                With::Text(text) => Fact::text("with the text", text),
+            });
         }
         Step::Approval { message } => facts.push(Fact::text("message", message)),
     }
@@ -1018,18 +1032,23 @@ pub(super) fn graph(
     let asked: View = ui.data_mut(|d| d.remove_temp(slot)).unwrap_or_default();
     let steps = &view.preview.workflow.steps;
     let titles: Vec<String> = steps.keys().map(|id| plain(ui, id)).collect();
-    let cards = steps.iter().zip(&titles).map(|((id, step), title)| {
-        let (state, icon, tone) = look(view.preview.steps.get(id).copied());
-        let card = StepCard {
-            title,
-            kind: step.kind(),
-            state,
-            icon,
-            tone,
-            selected: false,
-        };
-        (id.as_str(), card)
-    });
+    let kinds: Vec<_> = steps.values().map(card_kind).collect();
+    let cards = steps
+        .keys()
+        .zip(&kinds)
+        .zip(&titles)
+        .map(|((id, kind), title)| {
+            let (state, icon, tone) = look(view.preview.steps.get(id).copied());
+            let card = StepCard {
+                title,
+                kind,
+                state,
+                icon,
+                tone,
+                selected: false,
+            };
+            (id.as_str(), card)
+        });
     // Another proposal is fitted into the canvas anew.
     let shown = format!("{} {}", view.number, document.file().path.display());
     let graph = marked(document.graph(), view);

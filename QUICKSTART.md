@@ -3392,6 +3392,16 @@ place in the window that is to get it, and the card names that place, because no
 desktop for the focus. Keep the window uncovered: a window on top of that place would get the click and
 the text. See SPEC.md section 19H.12.
 
+**A path that depends on a value** is a Condition step, with `"version": 4`:
+
+```json
+"enough": { "type": "condition", "value": "{{steps.test.output}}", "field": "coverage.lines", "compare": "at_least", "with": 80 }
+```
+
+Link its exits `yes`, `no` and `uncertain` to what comes next. `uncertain` means that the value could not
+be compared, and fails the run unless it has a link. Add it with **Condition** in the editor's **Add**
+box. See [example 7](docs/howtos/WORKFLOWS.md#example-7-go-on-only-from-80-per-cent) in the how-to.
+
 **2. Check it:**
 
 ```sh

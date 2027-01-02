@@ -5,11 +5,18 @@
 //! correction is lost at the next compaction. The section is therefore part of
 //! the system prompt, which is rebuilt from config on every step.
 //!
-//! These tests pin the properties that make the feature safe: an omitted key
-//! still emits the English section (so no setup is needed), a blank value is the
-//! explicit opt-out and emits nothing, a set value emits the named language, and
-//! the section reaches both a tool-bearing agent and the tool-free early-return
-//! path.
+//! These tests pin the properties that make the feature safe: the rule is
+//! opt-in, so a config that never names a language emits nothing, a blank value
+//! behaves the same way, a set value emits the named language, and the section
+//! reaches both a tool-bearing agent and the tool-free early-return path.
+//!
+//! The reminder half is appended by the agent loop (`session/loop_steps.rs`),
+//! not by `append_language_reminder`'s own callers, so the two `..._by_the_loop`
+//! tests below run a real turn with a scripted model and inspect the outgoing
+//! requests. Without them a fallback reintroduced in the loop (treating an unset
+//! config as English there) would pass every other test in the workspace: the
+//! config tests never see the loop, and the builder tests pass the language as an
+//! argument.
 
 use std::path::Path;
 
@@ -17,7 +24,13 @@ use codemason_agent::agent::{
     AgentInfo, AgentMode, build_response_language_section,
     build_system_prompt_with_storage_and_memory_and_config, builtin_agents,
 };
+use codemason_agent::llm::{ChatContent, ChatRequest, ContentPart};
 use codemason_config::Config;
+use serde_json::json;
+
+#[path = "support/agent_turn.rs"]
+mod agent_turn;
+use agent_turn::Project;
 
 /// The built-in agent named `name`, which must exist.
 fn builtin(name: &str) -> &'static AgentInfo {
@@ -47,13 +60,14 @@ fn tool_free(agent: &AgentInfo) -> AgentInfo {
 }
 
 #[test]
-fn test_response_language_section_defaults_to_english() {
-    // No configuration at all still pins the answer language: a model that would
-    // otherwise drift back to its training language is constrained out of the box.
+fn test_response_language_section_is_absent_when_unset() {
+    // Pinning the answer language is opt-in: a config that never names one must
+    // leave the model's own default alone rather than being told English.
     let config = Config::default();
-    let section = build_response_language_section(Some(&config)).expect("section is emitted");
-    assert!(section.starts_with("## Response Language"), "{section}");
-    assert!(section.contains("in English"), "{section}");
+    assert!(
+        build_response_language_section(Some(&config)).is_none(),
+        "an unset language must emit no section"
+    );
 }
 
 #[test]
@@ -176,4 +190,53 @@ fn test_tool_free_agent_mode_is_preserved() {
     // Guard for `tool_free`: the helper must not accidentally change the mode,
     // or the tool-free test would assert against the wrong code path.
     assert_eq!(tool_free(builtin("general")).mode, AgentMode::Primary);
+}
+
+/// The newest message of `request`, its text parts joined.
+fn newest_message_text(request: &ChatRequest) -> String {
+    let Some(last) = request.messages.last() else {
+        return String::new();
+    };
+    match &last.content {
+        ChatContent::Text(text) => text.clone(),
+        ChatContent::Parts(parts) => parts
+            .iter()
+            .filter_map(|part| match part {
+                ContentPart::Text { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+#[tokio::test]
+async fn test_reply_language_reminder_is_absent_from_a_default_config_turn() {
+    // The loop appends the reminder, so the opt-in default has to be proved
+    // there: a default-config turn must send none, on any of its requests.
+    let project = Project::new();
+    let (_, requests) = project.turn("general", &[]).await;
+    assert!(!requests.is_empty(), "the turn must reach the model");
+    for request in &requests {
+        let text = newest_message_text(request);
+        assert!(
+            !text.contains("[Reply in"),
+            "a config that names no language must add no reminder: {text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_reply_language_reminder_is_appended_by_the_loop_when_configured() {
+    // The positive half of the same path: a configured language still reaches the
+    // newest user message of the request the loop sends.
+    let mut project = Project::new();
+    project.config = json!({ "response_language": "French" });
+    let (_, requests) = project.turn("general", &[]).await;
+    let request = requests.last().expect("the turn must reach the model");
+    let text = newest_message_text(request);
+    assert!(
+        text.contains("[Reply in French.]"),
+        "the loop must append the configured language: {text}"
+    );
 }

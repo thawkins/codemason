@@ -569,6 +569,46 @@ async fn a_missing_workflow_a_broken_one_and_a_missing_input_end_as_error() {
     assert_eq!(world.script.requests(), Vec::<String>::new());
 }
 
+#[tokio::test]
+async fn a_job_chooses_by_a_field_of_the_payload() {
+    let world = World::new();
+    world.save(&json!({
+        "version": 4,
+        "name": "flow",
+        "inputs": { "issue": { "required": true } },
+        "steps": {
+            "open": {
+                "type": "condition",
+                "value": "{{inputs.issue}}",
+                "field": "issue.state",
+                "compare": "is",
+                "with": "open"
+            },
+            "stop": { "type": "command", "run": "exit 1" }
+        },
+        "links": [{ "from": "open", "on": "no", "to": "stop" }]
+    }));
+    let job = world.hook("triage", &[("issue", "{{payload}}")]);
+    let process = world.process(vec![job]);
+    for (index, (body, outcome)) in [
+        (r#"{"issue":{"state":"open"}}"#, RunOutcome::Success),
+        (r#"{"issue":{"state":"closed"}}"#, RunOutcome::Error),
+        ("not JSON", RunOutcome::Error),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let started = process
+            .engine
+            .run_webhook("triage", world.launch.path(), body)
+            .await;
+        started.expect("it starts");
+        let runs = world.ended(JobSource::Config, "triage").await;
+        assert_eq!(runs[index].outcome, Some(outcome), "{body}: {runs:?}");
+    }
+    assert_eq!(world.script.requests(), Vec::<String>::new());
+}
+
 /// The command of a check is one too.
 #[tokio::test]
 async fn a_payload_reaches_no_command_of_a_check() {
