@@ -447,11 +447,9 @@ fn add_tab(
                 ui.add_space(space::SM);
             }
             if let Some(error) = &state.form_error {
-                ui.label(
-                    RichText::new(error)
-                        .size(text_size::SMALL)
-                        .color(rgb(palette.m3.error)),
-                );
+                // The shared component, not a hand-styled label: every dialog's
+                // error text looks and reads the same (test_material_dialog).
+                crate::material::dialog::dialog_error(ui, palette, error);
                 ui.add_space(space::SM);
             }
             if button(ui, palette, ButtonKind::Filled, None, ADD).clicked() {
