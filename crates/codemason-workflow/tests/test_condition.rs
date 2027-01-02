@@ -343,6 +343,28 @@ fn a_payload_is_read_inside_its_mark() {
     assert_eq!(is(&whole, ValueSource::Other, None, "open").0, No);
 }
 
+/// A job can put words around the payload. What was cut is missing all the same.
+#[test]
+fn a_cut_payload_with_text_around_it_is_uncertain() {
+    let cut = wrap_payload(&format!("{} blocker", "a ".repeat(20_000)));
+    let short = wrap_payload("open");
+    for input in [
+        cut.clone(),
+        format!("Issue: {cut}"),
+        format!("{cut} Look at it."),
+        format!("{cut} {short}"),
+        format!("{short} {cut}"),
+    ] {
+        for compare in [Contains, NotContains] {
+            let found = of(ValueSource::Input, &input, None, compare, &text("blocker"));
+            assert_uncertain(found, "too long");
+        }
+    }
+    let input = format!("Issue: {short}");
+    let found = of(ValueSource::Input, &input, None, Contains, &text("open"));
+    assert_eq!(found.0, Yes);
+}
+
 #[test]
 fn the_reason_shows_what_was_compared() {
     let reason =

@@ -80,6 +80,21 @@ async fn a_number_from_a_command_chooses_the_path() {
     }
 }
 
+/// The `Bash` tool leaves out the middle of a long output, and says so in its own
+/// words.
+#[tokio::test]
+async fn a_word_that_was_cut_out_of_a_long_output_is_uncertain() {
+    let w = world(vec![]);
+    let test = command("seq 1 9000; echo blocker; seq 1 9000");
+    let has = condition("{{steps.test.output}}", "contains", json!("blocker"));
+    let handle = w.start(&two_ways(test, "done", has)).await;
+    let run = handle.run_id.clone();
+    assert!(matches!(handle.wait().await, RunEnd::Failed { .. }));
+    let (exit, reason) = answer(&w, &run, "c");
+    assert_eq!(exit, "uncertain", "{reason}");
+    assert!(reason.contains("too long"), "{reason}");
+}
+
 #[tokio::test]
 async fn a_field_of_an_agents_reply_chooses_the_path() {
     let reply = "```json\n{\"kind\":{\"name\":\"bug\"}}\n```";

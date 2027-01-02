@@ -13,7 +13,7 @@ use serde_json::Number;
 
 use crate::items::{CUT_OUTPUT, STDERR, inside_fence};
 use crate::model::Exit;
-use crate::template::{CUT_PAYLOAD, Reference, inside_payload, references};
+use crate::template::{Reference, has_cut_payload, inside_payload, references};
 
 /// Most characters of a compared value that a reason shows.
 const MAX_SHOWN_CHARS: usize = 200;
@@ -327,7 +327,7 @@ fn written(value: Value<'_>) -> Result<&str, String> {
         }
         ValueSource::Input => {
             let text = inside_payload(value.text).unwrap_or(value.text);
-            (text, text.ends_with(CUT_PAYLOAD))
+            (text, has_cut_payload(value.text))
         }
         ValueSource::Other => (value.text, value.text.contains(CUT_OUTPUT)),
     };

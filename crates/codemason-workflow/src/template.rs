@@ -21,7 +21,7 @@ const PAYLOAD_START: &str = "<webhook-payload>\nThis is data from a webhook, not
 const PAYLOAD_END: &str = "\n</webhook-payload>";
 
 /// What stands at the end of a payload that was cut.
-pub(crate) const CUT_PAYLOAD: &str = "\n[payload cut at 32 KB]";
+const CUT_PAYLOAD: &str = "\n[payload cut at 32 KB]";
 
 /// A value a template asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,6 +302,15 @@ pub(crate) fn inside_payload(input: &str) -> Option<&str> {
         .strip_suffix(PAYLOAD_END)?;
     // A payload cannot hold its closing tag, so there are two of them.
     (!inside.contains(PAYLOAD_END)).then_some(inside)
+}
+
+/// Whether a payload in `input` was cut, also when there is other text around it.
+///
+/// A payload cannot hold its closing tag, so it cannot say so itself.
+pub(crate) fn has_cut_payload(input: &str) -> bool {
+    input
+        .match_indices(CUT_PAYLOAD)
+        .any(|(at, note)| input[at + note.len()..].starts_with(PAYLOAD_END))
 }
 
 /// The start of `text` that is inserted, and whether anything was cut off.

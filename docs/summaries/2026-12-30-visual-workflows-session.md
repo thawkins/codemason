@@ -32,9 +32,12 @@ this page**, because work went on after it was written (see "Check the state fir
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
-- **2027-01-02** The Condition step works in the file format, the runner and validation (Tasks 1 to 4,
-  committed). The editor, the drafting tools and the documents are written and being checked
-  (Tasks 5 and 6).
+- **2027-01-02** The Condition step is built, tested (5,643 tests and all checks) and reviewed on
+  `claude/condition-step`; push and pull request wait for the owner's word. The review found that a
+  cut webhook text with words around it gave a false answer; fixed. A cost limit typed as `1.5` became
+  15, also on `main`; fixed in a commit of its own. Open question to the owner: whether the unfinished
+  text of a failed agent is `uncertain`. Small points left for later are in the ledger.
+  Builds of a worktree use its own `target`: a shared one mixed up two checkouts.
 - **2027-01-02** The owner chose one comparison for each Condition step, with the exits yes, no and
   uncertain. Pull request 440 was merged by auto-merge at the owner's word.
 - **03:31 on 2026-12-31** The pull request of the `DESK` tool is open: thawkins/codemason#426.
