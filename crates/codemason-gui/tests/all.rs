@@ -27,6 +27,9 @@ pub mod frame;
 #[path = "screenshots.rs"]
 pub mod screenshots;
 #[cfg(feature = "screenshots")]
+#[path = "test_screenshots_context_pane.rs"]
+mod test_screenshots_context_pane;
+#[cfg(feature = "screenshots")]
 #[path = "test_screenshots_delete_project.rs"]
 mod test_screenshots_delete_project;
 #[cfg(feature = "screenshots")]
@@ -439,6 +442,8 @@ mod test_connector_catalogue_mouse_gui;
 mod test_connector_catalogue_panel_gui;
 #[path = "test_connector_dialog_gui.rs"]
 mod test_connector_dialog_gui;
+#[path = "test_context_panel_layout_gui.rs"]
+mod test_context_panel_layout_gui;
 #[path = "test_context_panel_t002_gui.rs"]
 mod test_context_panel_t002_gui;
 #[path = "test_context_panel_t010_gui.rs"]
