@@ -58,6 +58,18 @@ fn running_task(id: &str, parent: &str, child: &str) -> TaskEntry {
     }
 }
 
+/// The last eight characters of `id`, as `short_session_id` shows a session
+/// (the tail, so an id keeps its distinguishing characters).
+fn short(id: &str) -> String {
+    let skip = id.chars().count().saturating_sub(8);
+    id.chars().skip(skip).collect()
+}
+
+/// The label a delete refusal names session `id` by when it has no title.
+fn untitled(id: &str) -> String {
+    format!("untitled {}", short(id))
+}
+
 /// Write the two-task spec `sample` under `root`, and return the specs root and
 /// the runner a `/spec impl` run drives.
 async fn sample_spec(
@@ -149,9 +161,284 @@ async fn test_session_menu_delete_refuses_a_running_session() {
     );
     assert_eq!(
         app.status,
-        status_text::session_refused(status_text::OTHER_SESSION_BUSY)
+        status_text::session_refused(format!(
+            "cannot delete {}: {}",
+            untitled(&b),
+            status_text::DELETE_TURN_BUSY
+        ))
     );
     app.session.is_processing = false;
+}
+
+/// The refusal is a dialog, not only a status line: the confirmation closes,
+/// the row stays and nothing else on the screen moves, so a reason the reader
+/// has to go looking for is a delete that "did nothing". It says what is still
+/// working and what to do about it.
+#[tokio::test]
+async fn test_session_menu_delete_refusal_says_why_and_how_in_a_dialog() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.session.is_processing = true;
+
+    app.execute_slash_command(&format!("/session delete {b}"))
+        .await;
+
+    assert!(app.notice_open, "the refusal is shown: {}", app.status);
+    assert_eq!(app.notice_title.trim(), "Cannot delete session");
+    assert_eq!(
+        app.notice_message,
+        format!(
+            "cannot delete {}: {}",
+            untitled(&b),
+            status_text::DELETE_TURN_BUSY
+        ),
+        "the dialog names the session and what is still working"
+    );
+    assert_eq!(
+        app.notice_detail.as_deref(),
+        Some(status_text::DELETE_TURN_BUSY_HELP),
+        "the dialog says how to get past the refusal"
+    );
+    app.session.is_processing = false;
+}
+
+/// Answering `Yes` can still be refused: the session may have started working
+/// between the question and the answer. That refusal is explained in the same
+/// dialog, which is what the person who confirmed and saw nothing happen needs.
+#[tokio::test]
+async fn test_session_menu_delete_answered_yes_is_refused_in_a_dialog_when_it_started_working() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+
+    app.execute_slash_command(&format!("/session delete {b}"))
+        .await;
+    assert!(app.row_action_confirm_open(), "{}", app.status);
+
+    app.session.is_processing = true;
+
+    app.handle_key_event(key(KeyCode::Right)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert!(!app.row_action_confirm_open(), "the question is answered");
+    assert!(app.notice_open, "the refusal is shown: {}", app.status);
+    assert_eq!(
+        app.notice_message,
+        format!(
+            "cannot delete {}: {}",
+            untitled(&b),
+            status_text::DELETE_TURN_BUSY
+        )
+    );
+    assert!(
+        app.storage.get_session(&b).expect("get").is_some(),
+        "the session is left as it was"
+    );
+    app.session.is_processing = false;
+}
+
+/// The reason names the run and the state it is in. "A sub-agent or teammate
+/// of that session is still running" is not true of a run that was parked as
+/// suspended long ago, and a refusal nobody can act on reads as nothing having
+/// happened.
+#[tokio::test]
+async fn test_session_menu_delete_refusal_names_a_paused_run_and_how_to_end_it() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    let child = format!("{b}-child");
+    app.storage
+        .create_session_with(&child, "/nonexistent/menu", Some(&b), SessionKind::Subagent)
+        .expect("child");
+    let mut paused = running_task("t-paused", &b, &child);
+    paused.status = codemason_agent::task::TaskStatus::Suspended;
+    app.active_tasks.push(paused);
+
+    app.execute_slash_command(&format!("/session delete {b}"))
+        .await;
+
+    assert!(!app.row_action_confirm_open(), "no dialog");
+    assert!(app.notice_open, "the refusal is shown: {}", app.status);
+    assert_eq!(
+        app.notice_message,
+        format!(
+            "cannot delete {}: {}",
+            untitled(&b),
+            status_text::delete_run_busy("t-paused", "suspended")
+        ),
+        "the reason names the session, the run and its state"
+    );
+    assert_eq!(
+        app.notice_detail.as_deref(),
+        Some(status_text::DELETE_RUN_BUSY_HELP),
+        "the dialog says how to end the run"
+    );
+    assert!(
+        app.storage.get_session(&b).expect("get").is_some(),
+        "the session stays"
+    );
+}
+
+/// A sub-session's own turn blocks the delete with no run behind it, and a turn
+/// is not a task: `/cancel` and a run's row end tasks, so pointing at them would
+/// send the reader somewhere that cannot stop what is holding the delete. The
+/// help has to say to open that sub-session and press Esc.
+#[tokio::test]
+async fn test_session_menu_delete_refusal_names_the_child_turn_and_how_to_stop_it() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    let child = format!("{b}-child");
+    app.storage
+        .create_session_with(&child, "/nonexistent/menu", Some(&b), SessionKind::Subagent)
+        .expect("child");
+    app.switch_to_session(&child).expect("focus child");
+    app.session.is_processing = true;
+
+    app.execute_slash_command(&format!("/session delete {b}"))
+        .await;
+
+    assert!(!app.row_action_confirm_open(), "no dialog");
+    assert!(app.notice_open, "the refusal is shown: {}", app.status);
+    assert_eq!(
+        app.notice_message,
+        format!(
+            "cannot delete {}: {}",
+            untitled(&b),
+            status_text::delete_child_busy(&short(&child))
+        ),
+        "the reason names the sub-session whose turn it is"
+    );
+    assert_eq!(
+        app.notice_detail.as_deref(),
+        Some(status_text::DELETE_CHILD_TURN_HELP),
+        "a turn is stopped by opening the sub-session, not by cancelling a task"
+    );
+    app.session.is_processing = false;
+}
+
+/// The ordinary auto-compaction path sets the compaction flag *and* parks the
+/// message behind it. Reporting only the compaction hides the turn that
+/// `poll_compaction_result` dispatches the moment the compaction ends, so the
+/// queued send is what the reason has to name - and its advice already says
+/// that turn has to be stopped too.
+#[tokio::test]
+async fn test_session_menu_delete_refusal_prefers_the_queued_send_over_the_compaction() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.session.auto_compact_in_progress = true;
+    app.session.pending_send_after_compact = Some(("next".to_string(), Vec::new()));
+
+    app.execute_slash_command(&format!("/session delete {b}"))
+        .await;
+
+    assert!(!app.row_action_confirm_open(), "no dialog");
+    assert!(app.notice_open, "the refusal is shown: {}", app.status);
+    assert_eq!(
+        app.notice_message,
+        format!(
+            "cannot delete {}: {}",
+            untitled(&b),
+            status_text::DELETE_SEND_QUEUED
+        ),
+        "the message waiting behind the compaction is what the reason names"
+    );
+    assert_eq!(
+        app.notice_detail.as_deref(),
+        Some(status_text::DELETE_SEND_QUEUED_HELP),
+        "the advice names the turn the queued message starts"
+    );
+    app.session.auto_compact_in_progress = false;
+    app.session.pending_send_after_compact = None;
+}
+
+/// The `Compacting` arm: the session is writing its summarised history back
+/// when it finishes, so the delete waits for it.
+#[tokio::test]
+async fn test_session_menu_delete_refusal_names_the_compaction() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.session.compact_in_progress = true;
+
+    app.execute_slash_command(&format!("/session delete {b}"))
+        .await;
+
+    assert!(!app.row_action_confirm_open(), "no dialog");
+    assert!(app.notice_open, "the refusal is shown: {}", app.status);
+    assert_eq!(
+        app.notice_message,
+        format!(
+            "cannot delete {}: {}",
+            untitled(&b),
+            status_text::DELETE_COMPACTING
+        ),
+        "the reason names the compaction"
+    );
+    assert_eq!(
+        app.notice_detail.as_deref(),
+        Some(status_text::DELETE_COMPACTING_HELP),
+        "the advice says the history would come back"
+    );
+    app.session.compact_in_progress = false;
+}
+
+/// The `Run` arm: the run executes *in* the session being deleted - it is not
+/// parked in a sub-session of it - and its parent is inside the tree, so it is
+/// not one of the runs the delete stops by itself. This is the shape a run the
+/// session started for itself has, and the one the headline case (a run left
+/// `suspended` long ago) takes when it is found here rather than under a child.
+#[tokio::test]
+async fn test_session_menu_delete_refusal_names_a_run_in_the_session_itself() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    let mut parked = running_task("t-parked", &b, &b);
+    parked.status = codemason_agent::task::TaskStatus::Suspended;
+    app.active_tasks.push(parked);
+
+    app.execute_slash_command(&format!("/session delete {b}"))
+        .await;
+
+    assert!(!app.row_action_confirm_open(), "no dialog");
+    assert!(app.notice_open, "the refusal is shown: {}", app.status);
+    assert_eq!(
+        app.notice_message,
+        format!(
+            "cannot delete {}: {}",
+            untitled(&b),
+            status_text::delete_run_busy("t-parked", "suspended")
+        ),
+        "the reason names the run and that it is suspended, not running"
+    );
+    assert_eq!(
+        app.notice_detail.as_deref(),
+        Some(status_text::DELETE_RUN_BUSY_HELP),
+        "the advice says a paused run has to be ended, not waited for"
+    );
+    app.active_tasks.clear();
+}
+
+/// The `Dispatching` arm: a turn was sent and `MessageStart` has not arrived, so
+/// `cancel_flag` is set while `is_processing` is not. The session looks idle and
+/// is not, which is exactly the case a vague refusal leaves the reader stuck on.
+#[tokio::test]
+async fn test_session_menu_delete_refusal_names_a_turn_that_has_not_started() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.session.cancel_flag = Some(Arc::new(AtomicBool::new(false)));
+    assert!(
+        !app.session.is_processing,
+        "the turn is sent but has not started"
+    );
+
+    app.execute_slash_command(&format!("/session delete {b}"))
+        .await;
+
+    assert!(!app.row_action_confirm_open(), "no dialog");
+    assert!(app.notice_open, "the refusal is shown: {}", app.status);
+    assert_eq!(
+        app.notice_message,
+        format!(
+            "cannot delete {}: {}",
+            untitled(&b),
+            status_text::DELETE_DISPATCHING
+        ),
+        "the reason says the turn has not started, not that it is running"
+    );
+    assert_eq!(
+        app.notice_detail.as_deref(),
+        Some(status_text::DELETE_TURN_BUSY_HELP),
+        "the advice is the same as for a running turn: press Esc"
+    );
+    app.session.cancel_flag = None;
 }
 
 #[tokio::test]
@@ -496,7 +783,12 @@ async fn test_session_menu_delete_refuses_while_a_sub_agent_runs() {
     assert!(!app.row_action_confirm_open(), "no dialog");
     assert_eq!(
         app.status,
-        status_text::session_refused(status_text::SESSION_AGENT_BUSY)
+        status_text::session_refused(format!(
+            "cannot delete {}: {}",
+            untitled(&a),
+            status_text::delete_run_busy("t1", "running")
+        )),
+        "the refusal names the session and the run that is still there"
     );
     assert!(app.storage.get_session(&a).expect("get").is_some());
 }
@@ -797,7 +1089,11 @@ async fn test_session_menu_delete_refuses_a_user_turn_beside_a_scheduled_run() {
     );
     assert_eq!(
         app.status,
-        status_text::session_refused(status_text::OTHER_SESSION_BUSY)
+        status_text::session_refused(format!(
+            "cannot delete {}: {}",
+            untitled(run),
+            status_text::DELETE_TURN_BUSY
+        ))
     );
 }
 
