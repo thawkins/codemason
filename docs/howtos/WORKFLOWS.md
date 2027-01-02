@@ -63,9 +63,10 @@ teammates and the tasks. The step is `failed` otherwise.
 A `desktop` step (Linux) needs `DESK` on and the window shared under the name in `app`; see
 [GUI-QUICKSTART.md](../../GUI-QUICKSTART.md#let-a-model-look-at-a-window). A card asks you before each
 action: Allow, Deny, or Allow always for the rest of the step. Deny ends the step as `uncertain`. It
-fails in a shell and in a scheduled job, where nobody can be asked. Before it types or presses a key it
-clicks the place in the window that is to get it, and the card names that place. Keep the window
-uncovered: a window on top of it would get the click and the text.
+fails in a shell and in a scheduled job, where nobody can be asked, and only one desktop step works at
+a time: a second one ends as `uncertain` and says so. Before it types or presses a key it clicks the
+place in the window that is to get it, and the card names that place. Keep the window uncovered: a
+window on top of it would get the click and the text.
 
 ![The editor with a desktop step: the shared window Editor and the goal The file is saved](images/workflows/desktop-step.png)
 

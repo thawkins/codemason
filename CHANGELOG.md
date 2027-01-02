@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.202] - 2027-01-02
 
 ### Added
 
@@ -119,6 +119,18 @@
 
 ### Fixed
 
+- **Desktop steps** (Linux) act only on what was seen and answered. The lock is the operating
+  system's (`fs2` on `desktop.lock`, held by an open file description), so it ends with its process:
+  before, a lock whose recorded owner looked dead could be unlinked and taken over by two
+  contenders at once, and two steps drove the desktop together. A click is placed with the window's
+  own geometry, so it lands where the picture showed instead of offset by the window's corner, and a
+  scroll moves the pointer into the window first, so it is the window's scroll and not CodeMason's.
+  An action counts as attempted before it is done, so a click that typed a prefix and then ran out of
+  time ends as `uncertain` rather than `failed` with the desktop supposedly untouched. The card of a
+  step that has ended is taken away, and answering an expired card no longer lets every later action
+  of that window through unconfirmed. The time limit counts from the start of the step, with the
+  question about looking, `cdmn-desk` is ended when it does not finish an action (before, that action
+  went on beside the next step), and the price check counts the model of a desktop step.
 - **`Allow always` in a session that runs on a remote server** was sent as `allow`, so the server
   asked again the next time. It now gets the answer you gave. The OpenAPI document lists `always`,
   and the `permission_replied` event has the `decision`.

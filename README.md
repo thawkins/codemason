@@ -112,7 +112,7 @@ changed in each release. It began as a fork of
 [ragent](https://github.com/thawkins/ragent), a terminal coding agent by the same
 author, and has since been rebuilt around the desktop window.
 
-It is a Cargo workspace of 19 crates. [AGENTS.md](AGENTS.md) and
+It is a Cargo workspace of 20 crates. [AGENTS.md](AGENTS.md) and
 [AGENTS-LANGUAGE.md](AGENTS-LANGUAGE.md) hold the rules for contributing, and
 [STATS.md](STATS.md) the size of the code.
 

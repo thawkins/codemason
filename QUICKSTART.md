@@ -3387,7 +3387,10 @@ It succeeds only if every task of the team is completed and no teammate failed. 
 
 Turn `DESK` on, add the window and name it `Editor` first. Before each click or key press a card asks
 you: Allow, Deny, or Allow always for the rest of the step. It works only in the app, not in a shell or
-a scheduled job. See SPEC.md section 19H.12.
+a scheduled job, and only one such step works at a time. Before it types or presses a key it clicks the
+place in the window that is to get it, and the card names that place, because no program can ask the
+desktop for the focus. Keep the window uncovered: a window on top of that place would get the click and
+the text. See SPEC.md section 19H.12.
 
 **2. Check it:**
 

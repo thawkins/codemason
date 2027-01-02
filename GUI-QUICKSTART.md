@@ -234,7 +234,9 @@ stands in the bar itself while `DESK` is on.
 
 On Linux, a model in a chat can look at windows that you choose, for example at the program it is
 changing. In a chat it can only look. A desktop step of a workflow can also click and type, and asks
-you before each action; see [QUICKSTART.md](QUICKSTART.md).
+you before each action; see [QUICKSTART.md](QUICKSTART.md). It clicks the place in the window that is
+to get the text or the key first, because no program can ask the desktop for the focus, so keep the
+window uncovered. Only one desktop step works at a time.
 
 1. Type `/desk on`, or click `DESK` in `Details`, and press **Turn on**.
 2. Press **Add window** and choose a window in the dialog of your desktop. Add more the same way.
