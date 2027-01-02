@@ -456,8 +456,8 @@ pub const TABS: &[RibbonTab] = &[
                     command(
                         "MCP Servers",
                         Icon::Mcp,
-                        UiCommand::McpDiscover,
-                        "Scan for Model Context Protocol servers and manage them.",
+                        UiCommand::McpServers,
+                        "Inspect, enable, disable, remove and add Model Context Protocol servers.",
                     ),
                 ],
             },

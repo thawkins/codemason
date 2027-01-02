@@ -4258,7 +4258,7 @@ The code is `codemason-agent::session::{loop_store, loop_resume, loop_capture}`.
 | `/dirs` | Show configured writable directories |
 | `/status` / `/mouse` | UI preferences |
 | `/skill` / `/skills` | Load or inspect skill packs |
-| `/mcp [status]\|config\|discover\|connect <id>\|disconnect <id>` | MCP server status, discovery location report, and enable/disable |
+| `/mcp [status]\|config\|discover\|connect <id>\|disconnect <id>\|remove <id>\|manage\|add` | MCP server status, discovery location report, enable/disable, removal, and the management dialog (`/mcp manage` inspects, enables, disables, removes and adds servers; `/mcp add` opens it on its add form, which writes a validated `mcp.<id>` entry to the user-global `codemason.json`) |
 | `/update` / `/update install` / `/update help` | Check GitHub releases for a newer version, install it (SHA-256 verified), or show usage ([section 20](#20-auto-update-mechanism)) |
 
 ### 6.3 GUI Component Architecture

@@ -21,6 +21,7 @@ mod support;
 use std::time::Duration;
 
 use codemason_agent::workflow::{Scope, WorkflowFile};
+use codemason_app_core::app::mcp_servers::McpServersState;
 use codemason_app_core::app::workflow_editor::{Next, Question};
 use codemason_app_core::app::{
     App, BackendPanelRow, BackendPanelState, ConfigSavePickerState, DeleteWorktree,
@@ -49,6 +50,7 @@ use codemason_gui::dialogs::confirm::{
 use codemason_gui::dialogs::context_menu::CONTEXT_MENU_LABEL;
 use codemason_gui::dialogs::lists::{MCP_DISCOVER_TITLE, PLUGINS_LIST_TITLE, backend_title};
 use codemason_gui::dialogs::loop_setup::LOOP_TITLE;
+use codemason_gui::dialogs::mcp_servers::TITLE as MCP_SERVERS_TITLE;
 use codemason_gui::dialogs::model_picker::MODEL_PICKER_TITLE;
 use codemason_gui::dialogs::palette::PALETTE_TITLE;
 use codemason_gui::dialogs::pickers::{CONFIG_SAVES_TITLE, HISTORY_TITLE, THEME_TITLE};
@@ -128,6 +130,7 @@ fn case(dialog: ActiveDialog) -> Case {
         ActiveDialog::ModelPicker => row(Surface::Dialog, open_model_picker),
         ActiveDialog::Router => row(Surface::Dialog, open_router),
         ActiveDialog::McpDiscover => row(Surface::Dialog, open_mcp_discover),
+        ActiveDialog::McpServers => row(Surface::Dialog, open_mcp_servers),
         ActiveDialog::PluginsList => row(Surface::Dialog, open_plugins_list),
         ActiveDialog::LoopSetup => row(Surface::Dialog, open_loop_setup),
         ActiveDialog::Notice => row(Surface::Dialog, open_notice),
@@ -176,6 +179,7 @@ const VARIANTS: &[ActiveDialog] = &[
     ActiveDialog::ModelPicker,
     ActiveDialog::Router,
     ActiveDialog::McpDiscover,
+    ActiveDialog::McpServers,
     ActiveDialog::PluginsList,
     ActiveDialog::LoopSetup,
     ActiveDialog::Notice,
@@ -448,6 +452,15 @@ fn open_mcp_discover(app: &mut App) -> String {
         feedback: None,
     });
     MCP_DISCOVER_TITLE.to_string()
+}
+
+/// The MCP management dialog.
+fn open_mcp_servers(app: &mut App) -> String {
+    app.mcp_manager = Some(McpServersState::new(
+        Vec::new(),
+        codemason_app_core::app::mcp_servers::McpServersTab::Installed,
+    ));
+    MCP_SERVERS_TITLE.to_string()
 }
 
 /// The `/plugins list` dialog.

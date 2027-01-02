@@ -758,6 +758,13 @@ async fn dialog_key(app: &mut App, key: KeyInput) -> KeyResult {
         return KeyResult::Done(None);
     }
 
+    // If the MCP management dialog is active, route all keys there (spec
+    // `mcpmanage` FR-004).
+    if app.mcp_manager.is_some() {
+        crate::app::mcp_servers::handle_mcp_servers_key(app, key).await;
+        return KeyResult::Done(None);
+    }
+
     // If MCP discover dialog is active, route all keys there
     if app.mcp_discover.is_some() {
         handle_mcp_discover_key(app, key).await;

@@ -53,6 +53,7 @@ pub mod image_view;
 pub mod job_notice;
 pub mod lists;
 pub mod loop_setup;
+pub mod mcp_servers;
 pub mod memory_edit;
 pub mod model_picker;
 pub mod new_session;
@@ -168,6 +169,8 @@ pub enum ActiveDialog {
     Provider,
     /// The `/mcp discover` dialog (`App::mcp_discover`).
     McpDiscover,
+    /// The MCP management dialog (`App::mcp_manager`, spec `mcpmanage` FR-001).
+    McpServers,
     /// The `/plugins list` dialog (`App::plugins_list`).
     PluginsList,
     /// The `/loop` setup dialog (`App::loop_setup`).
@@ -233,6 +236,7 @@ impl From<AppDialog> for ActiveDialog {
             AppDialog::Router => Self::Router,
             AppDialog::Provider => Self::Provider,
             AppDialog::McpDiscover => Self::McpDiscover,
+            AppDialog::McpServers => Self::McpServers,
             AppDialog::PluginsList => Self::PluginsList,
             AppDialog::LoopSetup => Self::LoopSetup,
             AppDialog::Notice => Self::Notice,
@@ -552,6 +556,7 @@ impl Front {
             | Some(ActiveDialog::Router)
             | Some(ActiveDialog::Provider)
             | Some(ActiveDialog::McpDiscover)
+            | Some(ActiveDialog::McpServers)
             | Some(ActiveDialog::PluginsList)
             | Some(ActiveDialog::LoopSetup)
             | Some(ActiveDialog::QueueClear)
@@ -709,6 +714,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::ModelPicker) => model_picker::show(ctx, app),
         Some(ActiveDialog::Router) => router::show(ctx, app),
         Some(ActiveDialog::McpDiscover) => lists::show_mcp_discover(ctx, app),
+        Some(ActiveDialog::McpServers) => mcp_servers::show(ctx, app),
         Some(ActiveDialog::PluginsList) => lists::show_plugins_list(ctx, app),
         Some(ActiveDialog::LoopSetup) => loop_setup::show(ctx, app),
         Some(ActiveDialog::Notice) => confirm::show_notice(ctx, app),
@@ -813,6 +819,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::Router
             | ActiveDialog::BackendPanel
             | ActiveDialog::McpDiscover
+            | ActiveDialog::McpServers
             | ActiveDialog::PluginsList
             | ActiveDialog::OutputView
             | ActiveDialog::Shortcuts
@@ -1109,6 +1116,7 @@ fn apply_caret_press(app: &mut App, press: &text_field::ValuePress) {
             | ActiveDialog::Router
             | ActiveDialog::BackendPanel
             | ActiveDialog::McpDiscover
+            | ActiveDialog::McpServers
             | ActiveDialog::PluginsList
             | ActiveDialog::OutputView
             | ActiveDialog::ResearchView

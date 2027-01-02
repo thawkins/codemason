@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **One dialog to manage and install MCP servers.** `/mcp manage` opens a Material dialog with three tabs.
+  `Installed` lists every server the session has - configured and bridged - with its status word, transport,
+  tool count and source, a details pane naming the credential variables a definition declares, and
+  `Space`/`r` to enable, disable or remove the highlighted one. `Discover` adopts what the scan proposed.
+  `Add` is a form that writes a validated `mcp.<id>` entry to the user-global `codemason.json`, leaving
+  every other key alone and refusing an id that already exists. `/mcp add` opens the same dialog on its
+  form, and the GUI ribbon's MCP Servers button now opens it. Every action runs through the path the slash
+  commands already use. See SPEC.md section 3.2.3 and `docs/howtos/slashcommands/mcp.md`.
+
 ## [1.0.202] - 2027-01-02
 
 ### Added

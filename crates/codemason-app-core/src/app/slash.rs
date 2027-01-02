@@ -6315,7 +6315,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
         match sub {
             "help" => {
                 self.append_assistant_text(
-                            "From: /mcp help\n\n## /mcp \u{2014} Model Context Protocol servers\n\n| Subcommand | Description |\n|---|---|\n| `/mcp` | Show all registered servers, their enabled state and their tools |\n| `/mcp config` | Show where codemason looks for MCP definitions, counts per location, and servers found |\n| `/mcp discover` | Scan the environment for known MCP servers and open the discover dialog |\n| `/mcp connect <id>` | Enable a server and connect it now (no restart needed) |\n| `/mcp disconnect <id>` | Disable a server and disconnect it now; the choice persists globally |\n| `/mcp remove <id>` | Disconnect a configured server and delete its `codemason.json` entry |\n| `/mcp help` | Show this help |\n\nEnabled state is stored globally in `<state dir>/mcp_state.json`, so a server\ndisabled here stays disabled in every project. A newly added server is enabled\nby default.\n\nBridged servers are refused by `/mcp remove`: a server whose definition lives in\nthe `mcpServers` section of an installed plugin, or in a connector's manifest,\nis removed with `/plugins remove <id>` or `/connectors remove <id>` instead.",
+                            "From: /mcp help\n\n## /mcp \u{2014} Model Context Protocol servers\n\n| Subcommand | Description |\n|---|---|\n| `/mcp` | Show all registered servers, their enabled state and their tools |\n| `/mcp config` | Show where codemason looks for MCP definitions, counts per location, and servers found |\n| `/mcp discover` | Scan the environment for known MCP servers and open the discover dialog |\n| `/mcp connect <id>` | Enable a server and connect it now (no restart needed) |\n| `/mcp disconnect <id>` | Disable a server and disconnect it now; the choice persists globally |\n| `/mcp remove <id>` | Disconnect a configured server and delete its `codemason.json` entry |\n| `/mcp manage` | Open the MCP management dialog: inspect, enable, disable, remove and add servers |\n| `/mcp add` | Open the same dialog on its add form |\n| `/mcp help` | Show this help |\n\nEnabled state is stored globally in `<state dir>/mcp_state.json`, so a server\ndisabled here stays disabled in every project. A newly added server is enabled\nby default.\n\nBridged servers are refused by `/mcp remove`: a server whose definition lives in\nthe `mcpServers` section of an installed plugin, or in a connector's manifest,\nis removed with `/plugins remove <id>` or `/connectors remove <id>` instead.",
                         );
                 self.status = crate::status_text::MCP_HELP.to_string();
                 return std::ops::ControlFlow::Break(());
@@ -6349,6 +6349,21 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                     feedback: None,
                 });
 
+                return std::ops::ControlFlow::Break(());
+            }
+            // The management dialog (spec `mcpmanage` FR-001): inspect, enable,
+            // disable, remove and add servers from one surface.
+            "manage" => {
+                self.open_mcp_servers(crate::app::mcp_servers::McpServersTab::Installed)
+                    .await;
+                self.status = "mcp: manage".to_string();
+                return std::ops::ControlFlow::Break(());
+            }
+            // The same dialog, opened on its add form (FR-002).
+            "add" => {
+                self.open_mcp_servers(crate::app::mcp_servers::McpServersTab::Add)
+                    .await;
+                self.status = "mcp: add".to_string();
                 return std::ops::ControlFlow::Break(());
             }
             "remove" => {

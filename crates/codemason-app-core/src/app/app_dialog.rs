@@ -60,6 +60,8 @@ pub enum AppDialog {
     Provider,
     /// The `/mcp discover` dialog (`App::mcp_discover`).
     McpDiscover,
+    /// The MCP management dialog (`App::mcp_manager`, spec `mcpmanage` FR-001).
+    McpServers,
     /// The `/plugins list` dialog (`App::plugins_list`).
     PluginsList,
     /// The `/loop` setup dialog (`App::loop_setup`).
@@ -174,6 +176,7 @@ impl App {
             (AppDialog::Sandboxes, self.sandbox_panel.is_some()),
             (AppDialog::Shortcuts, self.show_shortcuts),
             (AppDialog::McpDiscover, self.mcp_discover.is_some()),
+            (AppDialog::McpServers, self.mcp_manager.is_some()),
             (AppDialog::PluginsList, self.plugins_list.is_some()),
             (AppDialog::LoopSetup, self.loop_setup.is_some()),
             (AppDialog::Notice, self.notice_open),
@@ -225,6 +228,7 @@ impl App {
             AppDialog::ConnectorStore => Some(Self::close_connector_catalogue),
             AppDialog::BackendPanel => Some(Self::close_backend_panel),
             AppDialog::McpDiscover => Some(|app| app.mcp_discover = None),
+            AppDialog::McpServers => Some(|app| app.mcp_manager = None),
             AppDialog::PluginsList => Some(|app| app.plugins_list = None),
             AppDialog::LoopSetup => Some(|app| super::handle_loop_setup_key(app, ESCAPE)),
             AppDialog::MemoryClear => Some(Self::close_memory_clear_confirm),
