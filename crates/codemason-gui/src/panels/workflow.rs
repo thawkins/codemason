@@ -924,6 +924,7 @@ fn details(
 ) -> egui::Rect {
     let m3 = &palette.m3;
     let (run, step) = (chosen.run, chosen.step);
+    let typing = ui.scope_id().with(("typing", &run.report.run.id, &step.id));
     // The state of the details (what is open or scrolled) and their buttons
     // belong to one attempt: a press never lands on a step drawn later.
     ui.push_id((&run.report.run.id, &step.id, step.attempts.len()), |ui| {
@@ -944,7 +945,7 @@ fn details(
         if step.fields.is_empty() {
             decision(ui, palette, run, step, note, blocked, request);
         } else {
-            form::form(ui, palette, run, step, drafts, blocked, request);
+            form::form(ui, palette, run, step, (drafts, typing), blocked, request);
         }
         *asked.bottom_mut() = ui.min_rect().bottom();
         if let Some(attempt) = latest {

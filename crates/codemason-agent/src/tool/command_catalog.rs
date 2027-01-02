@@ -122,7 +122,7 @@ const DRIFT_SUBS: &[&str] = &["on", "off", "label", "export", "help"];
 // (`uniformtools` FR-033). The help and the parameter hint name it.
 const WORKFLOW_SUBS: &[&str] = &[
     "list", "show", "validate", "run", "new", "runs", "status", "view", "approve", "reject",
-    "cancel", "resume", "help",
+    "answer", "decline", "cancel", "resume", "help",
 ];
 const TOOLCHAIN_SUBS: &[&str] = &["list", "help"];
 const PROMPT_SUBS: &[&str] = &["help", "primary", "subagent", "list"];
@@ -741,7 +741,7 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
     },
     CommandCatalogEntry {
         trigger: "workflow",
-        description: "Multi-agent workflows: /workflow [list] | show|validate|run|edit|new <name> | runs | status|view|approve|reject|cancel|resume <run> | help",
+        description: "Multi-agent workflows: /workflow [list] | show|validate|run|edit|new <name> | runs | status|view|approve|reject|answer|decline|cancel|resume <run> | help",
         subcommands: WORKFLOW_SUBS,
         flags: EMPTY,
     },

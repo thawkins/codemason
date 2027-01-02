@@ -1034,6 +1034,38 @@ async fn the_lists_say_how_a_workflow_stands_and_where_it_runs() {
     assert_eq!(standing().await, "running");
 }
 
+/// The list tells a form from an approval.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_list_says_that_a_job_waits_for_answers() {
+    let env = WorkflowEnv::new();
+    let state = env.state();
+    let app = router(state.clone());
+    let waits = async || {
+        let job = listed(&app, "triage").await;
+        assert_fields_documented("ScheduledJob", &job);
+        (job["waiting"].clone(), job["waits_for_answer"].clone())
+    };
+    assert_eq!(waits().await, (false.into(), false.into()));
+
+    let ask = serde_json::json!({
+        "version": 5,
+        "name": "flow",
+        "inputs": { "issue": { "required": true } },
+        "steps": { "accept": {
+            "type": "ask",
+            "message": "Which one?",
+            "fields": [{ "name": "version", "type": "text" }],
+        } },
+        "links": [],
+    });
+    let file = env.folder.join(".codemason/workflows/flow.json");
+    std::fs::write(file, ask.to_string()).expect("write");
+    post_triage(&app, WEBHOOK_BODY).await;
+    wait_for_approval(&state).await;
+    assert_eq!(waits().await, (true.into(), true.into()));
+}
+
 #[test]
 fn the_document_names_a_waiting_run_as_a_reason_not_to_start() {
     let document = codemason_server::routes::openapi::document();

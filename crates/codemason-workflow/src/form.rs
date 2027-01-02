@@ -34,6 +34,9 @@ pub enum AnswerError {
     /// A number that would be rounded.
     #[error("is too large to keep exactly")]
     TooLarge,
+    /// A number with digits that would be lost.
+    #[error("has more digits than can be kept exactly")]
+    TooManyDigits,
     /// None of the options of a choice.
     #[error("is not one of the options")]
     NotAnOption,
@@ -137,6 +140,9 @@ impl Field {
             FieldType::Text if trimmed.len() > MAX_ANSWER_BYTES => Err(AnswerError::TooLong),
             FieldType::Text => Ok(Value::from(trimmed)),
             FieldType::Number => match With::number(trimmed) {
+                Some(With::Number(number)) if decimal(trimmed) != decimal(&number.to_string()) => {
+                    Err(AnswerError::TooManyDigits)
+                }
                 Some(With::Number(number)) => Ok(Value::Number(number)),
                 Some(With::Text(_)) | None if serde_json::from_str::<Number>(trimmed).is_ok() => {
                     Err(AnswerError::TooLarge)
@@ -174,6 +180,25 @@ impl Field {
         let mut texts = texts.into_iter().flatten().chain(&self.options);
         texts.any(|text| text.contains("{{"))
     }
+}
+
+/// A JSON number as its sign, its digits without zeros at either end, and the power of
+/// ten of the last digit, so that `1.50` and `15e-1` are the same. `None` when the
+/// exponent is out of any range.
+fn decimal(number: &str) -> Option<(bool, String, i64)> {
+    let (mantissa, exponent) = number.split_once(['e', 'E']).unwrap_or((number, "0"));
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{}{fraction}", whole.trim_start_matches('-'));
+    let digits = digits.trim_start_matches('0');
+    let kept = digits.trim_end_matches('0');
+    if kept.is_empty() {
+        return Some((false, String::new(), 0));
+    }
+    let dropped = i64::try_from(digits.len() - kept.len()).ok()?;
+    let fraction = i64::try_from(fraction.len()).ok()?;
+    let exponent: i64 = exponent.parse().ok()?;
+    let power = exponent.checked_add(dropped)?.checked_sub(fraction)?;
+    Some((whole.starts_with('-'), kept.to_owned(), power))
 }
 
 /// What a form asks for, as a person reads it: the labels of its fields.

@@ -284,6 +284,7 @@ async fn list_jobs(State(state): State<AppState>) -> Response {
                 "next_due": job.upcoming().map(|due| due.to_rfc3339()),
                 "running": job.running,
                 "waiting": job.waiting,
+                "waits_for_answer": job.waits_for_answer,
             })
         })
         .collect();

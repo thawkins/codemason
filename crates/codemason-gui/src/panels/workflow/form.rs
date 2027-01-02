@@ -44,6 +44,14 @@ pub const STORED_NOTE: &str = "Your answers are stored with the run and can go t
 pub const ALREADY_ANSWERED: &str =
     "This step no longer waits for answers. What you type is not used.";
 
+/// Shown over a form that a loop asks for another time.
+pub const ASKS_AGAIN: &str = "This step asks again. This is a new form.";
+
+/// Shown at a text that is still being typed when the form was answered and the step
+/// asks again.
+pub const EARLIER_FORM: &str =
+    "The form you were filling in was answered. What you type here is not used.";
+
 /// The choice of an optional field that leaves it empty.
 pub const NO_ANSWER: &str = "No answer";
 
@@ -59,6 +67,8 @@ const TEXT_HEIGHT: f32 = 84.0;
 /// The text that has the keyboard, which is kept for when its form is gone.
 #[derive(Clone)]
 struct Typing {
+    /// The attempt that asked for it.
+    attempt: u32,
     id: Id,
     label: String,
     text: String,
@@ -69,6 +79,8 @@ struct Typing {
 /// # Arguments
 ///
 /// * `drafts` - what is typed in every form that waits.
+/// * `slot` - where the text that has the keyboard is kept: one place for all attempts,
+///   as it outlives the one that asked for it.
 /// * `blocked` - whether an action runs, so that nothing can be sent.
 /// * `request` - takes what was pressed.
 pub(super) fn form(
@@ -76,7 +88,7 @@ pub(super) fn form(
     palette: &Palette,
     run: &RunView,
     step: &StepView,
-    drafts: &mut FormDrafts,
+    (drafts, slot): (&mut FormDrafts, Id),
     blocked: bool,
     request: &mut Option<Request>,
 ) {
@@ -100,10 +112,20 @@ pub(super) fn form(
         let colour = rgb(palette.m3.on_surface);
         paragraph(ui, DECISION_NEEDS_RESUME, text_size::BODY, colour);
     }
-    let slot = ui.scope_id().with("typing");
     if !waits {
-        late_text(ui, palette, slot);
+        late_text(ui, palette, slot, ALREADY_ANSWERED);
         return;
+    }
+    if step.attempts.len() > 1 {
+        let colour = rgb(palette.m3.on_surface);
+        paragraph(ui, ASKS_AGAIN, text_size::BODY, colour);
+    }
+    let is_late = |typing: &Typing| typing.attempt != attempt;
+    if ui
+        .data(|d| d.get_temp::<Typing>(slot))
+        .is_some_and(|it| is_late(&it))
+    {
+        late_text(ui, palette, slot, EARLIER_FORM);
     }
     let key = FormKey {
         run: run.report.run.run_session_id.clone(),
@@ -122,6 +144,7 @@ pub(super) fn form(
             let control = one_field(ui, palette, field, &mut text);
             if control.has_focus() && matches!(field.kind, FieldType::Text | FieldType::Number) {
                 typing = Some(Typing {
+                    attempt,
                     id: control.id,
                     label: one_line(field.shown_label()),
                     text: text.clone(),
@@ -138,6 +161,8 @@ pub(super) fn form(
         Some(typing) => {
             d.insert_temp(slot, typing);
         }
+        // A late text goes by itself, once it has lost the keyboard.
+        None if d.get_temp::<Typing>(slot).is_some_and(|it| is_late(&it)) => {}
         None => d.remove::<Typing>(slot),
     });
     if answers {
@@ -325,8 +350,8 @@ fn reason(why: AnswerError) -> String {
 
 /// The text that a person types while someone else has answered the form, for as long
 /// as it keeps the keyboard. If it went away they would type on into the prompt. What
-/// is typed here is dropped when they leave.
-fn late_text(ui: &mut egui::Ui, palette: &Palette, slot: Id) {
+/// is typed here is dropped when they leave. `why` says so over it.
+fn late_text(ui: &mut egui::Ui, palette: &Palette, slot: Id, why: &str) {
     let Some(mut typing) = ui.data(|d| d.get_temp::<Typing>(slot)) else {
         return;
     };
@@ -335,7 +360,7 @@ fn late_text(ui: &mut egui::Ui, palette: &Palette, slot: Id) {
         return;
     }
     let colour = rgb(palette.m3.on_surface);
-    paragraph(ui, ALREADY_ANSWERED, text_size::BODY, colour);
+    paragraph(ui, why, text_size::BODY, colour);
     ui.add_space(space::XS);
     let (label, text) = (typing.label.clone(), &mut typing.text);
     let area = outlined_text_area(

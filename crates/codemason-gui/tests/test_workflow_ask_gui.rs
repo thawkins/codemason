@@ -14,7 +14,7 @@ use codemason_app_core::app::App;
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::workflow::form::{
-    ALREADY_ANSWERED, DECLINE, EMPTY_ANSWER, NO_ANSWER, SEND, STORED_NOTE,
+    ALREADY_ANSWERED, ASKS_AGAIN, DECLINE, EARLIER_FORM, EMPTY_ANSWER, NO_ANSWER, SEND, STORED_NOTE,
 };
 use codemason_gui::panels::workflow::{APPROVE, RUN_LABEL};
 use codemason_storage::{DecideOutcome, NewWorkflowRun, WorkflowStepRow, WorkflowStepStatus};
@@ -369,6 +369,52 @@ fn a_late_answer_is_refused_and_the_keyboard_stays() {
     rig.assert_answered(output);
     rig.press(Key::Escape);
     assert!(!rig.is_shown(ALREADY_ANSWERED));
+}
+
+/// Someone else answers while a person types, and a loop asks at once again: the form
+/// says so, and no key lands in the prompt or in the new form.
+#[test]
+fn a_form_that_is_asked_again_says_so_and_the_keyboard_stays() {
+    let mut rig = rig(&fields());
+    assert!(!rig.is_shown(ASKS_AGAIN));
+    rig.harness.state_mut().app_mut().session.input = "/help".to_string();
+    rig.tab_to(Role::MultilineTextInput, "Version, required");
+    rig.type_text("1.");
+    let storage = &rig.app().storage;
+    let output = r#"{"version":"9","testers":3,"channel":"beta","publish":"no"}"#;
+    let done = storage.decide_workflow_step(RUN, "details", None, "answered", output, 3);
+    assert_eq!(done.expect("decide"), DecideOutcome::Recorded);
+    let waiting = WorkflowStepStatus::Waiting;
+    let again = storage.start_workflow_step(RUN, "other", "details", waiting, false, 4);
+    assert_eq!(again.expect("start"), Some(2));
+    rig.harness.state_mut().app_mut().workflow_pane.read_at = None;
+    rig.step_until("the new attempt is shown", |app| {
+        let run = app.workflow_pane.run.as_ref().expect("a run");
+        let mut steps = run.steps.iter();
+        steps.any(|step| step.id == "details" && step.attempts.len() == 2)
+    });
+    assert!(rig.is_shown(ASKS_AGAIN) && rig.is_shown(EARLIER_FORM));
+    assert!(!rig.is_shown(ALREADY_ANSWERED));
+    rig.type_text("0");
+    rig.press(Key::Enter);
+    let app = rig.app();
+    assert_eq!(app.session.input, "/help", "nothing reached the prompt");
+    assert!(app.session.messages.is_empty());
+    assert!(app.workflow_forms.is_empty(), "nor the new form");
+
+    rig.press(Key::Escape);
+    assert!(rig.is_shown(ASKS_AGAIN) && !rig.is_shown(EARLIER_FORM));
+    rig.click("Version, required");
+    rig.type_text("2.0");
+    rig.click("stable");
+    rig.click(SEND);
+    rig.finish_action();
+    let steps = rig.app().storage.workflow_steps(RUN).expect("steps");
+    let mut steps = steps.iter().filter(|step| step.step == "details");
+    assert_eq!(steps.next().expect("first").output.as_deref(), Some(output));
+    let second = steps.next().expect("second").output.as_deref();
+    let sent = r#"{"version":"2.0","testers":3,"channel":"stable","publish":"no"}"#;
+    assert_eq!(second, Some(sent));
 }
 
 #[test]

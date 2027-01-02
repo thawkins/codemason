@@ -1121,7 +1121,7 @@ impl App {
             // The help and the parameter hint name it.
             "workflow" => &[
                 "list", "show", "validate", "run", "new", "runs", "status", "view", "approve",
-                "reject", "cancel", "resume", "help",
+                "reject", "answer", "decline", "cancel", "resume", "help",
             ],
             "skill" => &["list", "help"],
             "backend" => &[

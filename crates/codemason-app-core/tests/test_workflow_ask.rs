@@ -11,10 +11,11 @@ mod workflow_support;
 
 use std::time::Instant;
 
+use codemason_agent::tool::command_catalog::COMMAND_CATALOG;
 use codemason_agent::workflow::{Decided, PromptMode, Reply, WorkflowService};
 use codemason_app_core::agent_rows::{awaits_user, tip};
-use codemason_app_core::app::App;
 use codemason_app_core::app::job_notice::JobNotice;
+use codemason_app_core::app::{App, SLASH_COMMANDS};
 use codemason_app_core::session_map::MapApproval;
 use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows, refresh_if_dirty};
 use codemason_app_core::workflow_pane::{FormKey, RunView, WorkflowPaneAction, WorkflowSide};
@@ -301,10 +302,11 @@ async fn a_half_filled_form_keeps_its_place_in_the_tab() {
 }
 
 #[tokio::test]
-async fn a_new_attempt_starts_fresh() {
+async fn the_newest_attempt_is_the_one_that_is_answered() {
     let mut f = Fixture::new();
     let run = f.start_and_park(&form()).await;
-    let old = type_version(&mut f, &run, "1.0").await;
+    f.app.open_workflow_pane(Some(run));
+    f.finish_reads().await;
     let pane = &mut f.app.workflow_pane;
     let mut report = pane.run.as_ref().expect("a run").report.clone();
     let mut again = report.steps[0].clone();
@@ -318,8 +320,9 @@ async fn a_new_attempt_starts_fresh() {
         attempt,
     };
     assert!(view.allows(&action(2)));
-    let new = FormKey { attempt: 2, ..old };
-    assert!(!f.app.workflow_forms.contains_key(&new));
+    let step = view.steps.iter().find(|step| step.id == "details");
+    let newest = step.and_then(|step| step.attempts.last());
+    assert_eq!(newest.expect("an attempt").attempt, 2);
 }
 
 #[tokio::test]
@@ -347,5 +350,23 @@ async fn a_form_takes_no_decision_and_an_approval_no_answer() {
             (view.allows(&decline), view.allows(&reject)),
             (is_form, !is_form)
         );
+    }
+}
+
+/// A person who types `/workflow ` finds the two words.
+#[tokio::test]
+async fn the_commands_of_a_form_are_offered() {
+    let f = Fixture::new();
+    let offered = f.app.get_command_suggestions("workflow");
+    let entry = COMMAND_CATALOG.iter().find(|it| it.trigger == "workflow");
+    let entry = entry.expect("the command");
+    let listed = SLASH_COMMANDS.iter().find(|it| it.trigger == "workflow");
+    let listed = listed.expect("the command").description;
+    for word in ["answer", "decline"] {
+        assert!(offered.iter().any(|it| it == word), "{word}: {offered:?}");
+        assert!(entry.subcommands.contains(&word), "{word}");
+        for text in [entry.description, listed] {
+            assert!(text.contains(word), "{word}: {text}");
+        }
     }
 }

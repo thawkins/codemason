@@ -97,6 +97,33 @@ fn a_number_is_exact_or_refused() {
     }
 }
 
+/// The stored number is the one that was typed, or none is stored.
+#[test]
+fn a_number_never_loses_digits() {
+    for typed in [
+        "123456789012.123456",
+        "3.14159265358979323846",
+        "0.1000000000000000000001",
+        "1e-400",
+    ] {
+        let stored = plain("number").check(typed);
+        assert_eq!(stored, Err(AnswerError::TooManyDigits), "{typed}");
+    }
+    for (typed, stored) in [
+        ("0.1", json!(0.1)),
+        ("-12.50", json!(-12.5)),
+        ("1.5e3", json!(1500)),
+        ("25E-2", json!(0.25)),
+        ("-0.0", json!(0)),
+        ("0e5", json!(0)),
+        ("1e-7", json!(1e-7)),
+        ("123456789012.1234", json!(123_456_789_012.123_4)),
+        ("18446744073709551615", json!(u64::MAX)),
+    ] {
+        assert_eq!(plain("number").check(typed), Ok(stored), "{typed}");
+    }
+}
+
 #[test]
 fn an_option_must_match_exactly() {
     for bad in ["Beta", "bet", "3"] {

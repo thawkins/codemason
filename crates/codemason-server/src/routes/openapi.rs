@@ -1264,7 +1264,11 @@ fn schemas() -> Value {
                 "running": { "type": "boolean" },
                 "waiting": {
                     "type": "boolean",
-                    "description": "Whether its workflow waits for a person to answer an approval"
+                    "description": "Whether its workflow waits for a person: for an approval or for the answers to a form"
+                },
+                "waits_for_answer": {
+                    "type": "boolean",
+                    "description": "Whether what it waits for is the answers to a form"
                 }
             },
             "required": ["id", "trigger", "backend", "enabled"]

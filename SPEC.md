@@ -4241,7 +4241,7 @@ The code is `codemason-agent::session::{loop_store, loop_resume, loop_capture}`.
 | `/security on\|off\|status\|revert\|help` | LLM security-analyzer mode (spec `openhands` FR-006, FR-017). `security-analyzer` is accepted as an alias. See section 19D.7 |
 | `/drift [on\|off\|label <value>\|export <path>\|help]` | Drift watcher (spec `driftwatch` FR-011 to FR-013, FR-021 to FR-023). `/drift` shows the mode, address, counts and the last five checks of this session; `on` and `off` set `drift_watch.mode` in the user-global config; `label` labels this session's latest successful check; `export` writes the labelled checks to a new file. `/drift off` also runs during a turn. See section 19G |
 | `/scheduled [list]\|add\|remove\|enable\|disable\|detail\|run\|log\|help` | Manage the scheduled jobs of the app and run those of the user config (spec `openhands` FR-013, FR-014, FR-018). CLI parity via `cdmn scheduled` for `list`, `run` and `log`. See sections 16A and 19F |
-| `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|view [run]\|edit [name]\|new <name>\|help` | Saved multi-agent workflows: write, start, watch, approve, cancel and resume them. `/workflow cancel`, `view`, `edit` and `new` also run while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`, except `view`, `edit` and `new`. See section 19H |
+| `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|answer <run> [step]\|decline <run> [step]\|cancel <run>\|resume <run>\|view [run]\|edit [name]\|new <name>\|help` | Saved multi-agent workflows: write, start, watch, approve, answer, cancel and resume them. `/workflow cancel`, `view`, `edit` and `new` also run while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`, except `view`, `edit` and `new`. See section 19H |
 | `/i18n on\|off\|status\|list\|<locale>\|help` | UI internationalisation: enable translation, set the locale, list installed catalogs (spec `openhands` FR-027) |
 | `/queue list\|clear\|next\|help` | Inspect the message input queue (messages and slash commands submitted while the agent executes; spec `inputqueue` FR-013/FR-017 amendment). An entry that starts a turn holds back the ones behind it until that turn has ended, `/plan` and both turns of `/spec add` included |
 | `/toolchain list [lang] [--json]` | Language toolchain report |
@@ -4431,9 +4431,9 @@ cdmn serve --addr 127.0.0.1:3000   # --addr defaults to 127.0.0.1:3000
 | GET | `/v1/models` | OpenAI-compatible model list (spec `openhands` FR-003) |
 | POST | `/v1/chat/completions` | OpenAI-compatible chat completion; `stream:false` returns JSON, `stream:true` returns `chat.completion.chunk` SSE (spec `openhands` FR-003, FR-011, FR-012) |
 | POST | `/scheduled/{id}/webhook` | Public webhook of a scheduled job: start a run with the request body as context (spec `openhands` FR-013); `409` while the last run of its workflow is unfinished |
-| GET | `/scheduled` | List the scheduled jobs of the config: the backend of the next run, whether a run is `running` and whether it is `waiting` for an approval (bearer) |
-| GET | `/scheduled/runs/{id}` | List the newest runs of a config job; `standing` is how the workflow run of each stands now: `running`, `waiting`, `interrupted` or `{"ended": <outcome>}` (bearer) |
-| POST | `/scheduled/{id}/run` | Start a manual run now; `409` while one is live in the same folder, or waits for an approval (bearer) |
+| GET | `/scheduled` | List the scheduled jobs of the config: the backend of the next run, whether a run is `running`, whether it is `waiting` for a person, and with `waits_for_answer` whether for the answers to a form and not for an approval (bearer) |
+| GET | `/scheduled/runs/{id}` | List the newest runs of a config job; `standing` is how the workflow run of each stands now: `running`, `waiting`, `waiting_for_answer`, `interrupted` or `{"ended": <outcome>}` (bearer) |
+| POST | `/scheduled/{id}/run` | Start a manual run now; `409` while one is live in the same folder, or waits for an approval or the answers to a form (bearer) |
 | GET | `/research` | List research items; `?all` (also `?all=true` or `?all=1`) includes archived items, `?q=` keeps those whose name, title, topic or status contains the text |
 | POST | `/research` | Create + run a research session of `type` `report` (default), `compare` or `track` (returns `202 Accepted` with `Location` header; `503` when a comparison or tracker has no model) |
 | GET | `/research/{name}` | Show one research item (supports `?full=true` for extended metadata) |
@@ -7263,7 +7263,7 @@ the app job of that id cannot be read. Config ids ignore ASCII case, app ids do 
 | Source and state | `app` or `config`; `on`, `paused` (app) or `Off in config` (config) |
 | Webhook | `Runs on webhook /scheduled/<id>/webhook` in place of a schedule |
 | Agent | The agent, or `Workflow: <name>` |
-| Notes | A backend other than `local`, the kinds of the notifications, `running` or `waiting for approval` |
+| Notes | A backend other than `local`, the kinds of the notifications, `running`, `waiting for approval` or `waiting for an answer` |
 | Warnings | A job that never runs, because it sets `workflow` together with a field of an agent job (19F.1); no webhook secret named, or its variable not set; an id that an earlier config job has; the id `runs`, which cannot be reached over HTTP |
 
 Only the name of a secret's variable and whether it is set are shown, never the value.
@@ -7283,8 +7283,8 @@ The ribbon's **Agent** tab ends with a **Schedule** group carrying **Scheduled**
 which opens a Material modal (`codemason_gui::dialogs::scheduled`) over the jobs that
 `/scheduled list` reports, read through `App::scheduled_jobs`:
 
-- one card per job, with badges for its source and state (and `running`, `waiting for approval`
-  or `Research`), a labelled line **Schedule:** in full words (`every 2 weeks`), its agent or
+- one card per job, with badges for its source and state (and `running`, `waiting for approval`,
+  `waiting for an answer` or `Research`), a labelled line **Schedule:** in full words (`every 2 weeks`), its agent or
   `Workflow: <name>`, next and last run, folder, a backend other than `local`, its
   notifications, its prompt as a one-line preview, and its warnings. A config job that starts
   at a clock time shows its schedule as it was typed, here and in `/scheduled` and
@@ -9923,7 +9923,8 @@ has `"version": 5`.
   text: a placeholder there is an error, and only `message` takes them.
 - **Exits.** `answered` and `declined`. Without a link `answered` ends the path well, and `declined` fails the run.
 - **Answers.** A text has up to 32 KB and is kept without the spaces and line ends around it; one that is
-  too long is refused, never cut. A number has the form that JSON allows, a whole one up to 64 bits. A tick is
+  too long is refused, never cut. A number has the form that JSON allows, a whole one up to 64 bits; one with digits that
+  would be lost is refused, never rounded. A tick is
   `"yes"` or `"no"`. Not filled is `""` for a text and `null` for a number and a choice.
 - **Output:** one JSON object with every field in the order of the form, and empty after `declined`.
 - **Reading.** `{{steps.details.answers.version}}` inserts one answer as plain text, like an input, because a
@@ -9942,8 +9943,9 @@ has `"version": 5`.
   buttons, from six options on a menu. `Send` is off while an answer is missing or not valid; the reason stands
   under a field once it was left. Enter in a text is a new line and never sends. What is typed is kept for each
   run, step and attempt while the app is open, until the step is answered or the run ends; it is not stored before
-  `Send`. A line says that the answers are stored with the run and can go to the model. There is no field for a
-  password.
+  `Send`. If someone else answers meanwhile, the form says so, also when a loop asks again at once, and the text
+  that was being typed keeps the keyboard until it is left. A line says that the answers are stored with the
+  run and can go to the model. There is no field for a password.
 - **Being told.** A form shows where an approval does, with "answer" in place of "approval": the session
   map, tab and window titles, and the notice, lists and messages of a job. The row of the session that started
   the run has the mark of a permission request while either waits.
