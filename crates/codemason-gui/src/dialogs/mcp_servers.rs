@@ -122,7 +122,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             ui.add_space(space::SM);
             match state.tab {
                 McpServersTab::Installed => installed_tab(ui, &palette, &mut state, &mut keys),
-                McpServersTab::Discover => discover_tab(ui, &palette, &mut state),
+                McpServersTab::Discover => discover_tab(ui, &palette, &mut state, &mut keys),
                 McpServersTab::Add => add_tab(ui, &palette, &mut state, &mut keys),
             }
             ui.add_space(space::MD);
@@ -240,6 +240,18 @@ fn installed_tab(
         );
     });
     ui.add_space(space::SM);
+    if let Some(pending) = &state.pending_remove {
+        // Removing an entry deletes the credentials inside it, so the prompt says
+        // so, and a second press is what confirms it (FR-009).
+        crate::material::dialog::dialog_error(
+            ui,
+            palette,
+            &format!(
+                "Remove `{pending}`? Its credentials are deleted with it, and there is no undo. \
+                 Press r to confirm, Esc to cancel."
+            ),
+        );
+    }
     ui.horizontal(|ui| {
         if button(ui, palette, ButtonKind::Filled, None, TOGGLE).clicked() {
             keys.push(plain(Key::Char(' ')));
@@ -284,6 +296,12 @@ fn details(ui: &mut egui::Ui, palette: &Palette, row: &McpServerRow) {
         if row.enabled { "yes" } else { "no" },
     );
     detail_field(ui, palette, "Transport", &row.transport);
+    // FR-023: a credential can sit in a command argument or in the URL
+    // (`?token=...`, or user info), so the endpoint is redacted like `env` and
+    // `headers` are, and shown with any URL user info stripped.
+    let endpoint = codemason_agent::sanitize::mask_url_credentials(
+        &codemason_agent::sanitize::redact_secrets(&row.endpoint),
+    );
     detail_field(
         ui,
         palette,
@@ -292,7 +310,7 @@ fn details(ui: &mut egui::Ui, palette: &Palette, row: &McpServerRow) {
         } else {
             "URL"
         },
-        &row.endpoint,
+        &endpoint,
     );
     detail_field(ui, palette, "Source", &row.source);
     if let Some(declaration) = &row.declaration {
@@ -323,8 +341,13 @@ fn details(ui: &mut egui::Ui, palette: &Palette, row: &McpServerRow) {
     }
 }
 
-/// Draw the Discover tab (FR-013, FR-015).
-fn discover_tab(ui: &mut egui::Ui, palette: &Palette, state: &mut McpServersState) {
+/// Draw the Discover tab (FR-013 - FR-015).
+fn discover_tab(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    state: &mut McpServersState,
+    keys: &mut Vec<KeyInput>,
+) {
     if state.discover.is_empty() {
         material_hint(
             ui,
@@ -376,6 +399,14 @@ fn discover_tab(ui: &mut egui::Ui, palette: &Palette, state: &mut McpServersStat
                 }
             }
         });
+    ui.add_space(space::SM);
+    ui.horizontal(|ui| {
+        // The same pointer control the Installed tab gives the same action: a
+        // row click only selects, so without this the action needs Space.
+        if button(ui, palette, ButtonKind::Filled, None, TOGGLE).clicked() {
+            keys.push(plain(Key::Char(' ')));
+        }
+    });
 }
 
 /// The short source label a discovered row prints.

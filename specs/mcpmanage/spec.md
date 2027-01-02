@@ -60,7 +60,12 @@ notification routing and bridging are unchanged.
   server's enabled state and applies it live, through the same path as
   `/mcp connect` / `/mcp disconnect`.
 - **FR-009** `r` (and the Remove button) removes the highlighted configured
-  server through the same path as `/mcp remove`.
+  server through the same path as `/mcp remove`, in **two steps**: the first
+  press arms the removal and says what it will delete, the second performs it,
+  and Escape cancels the armed removal without closing the dialog. A removal
+  deletes the entry's `env` and `headers` values and there is no undo, so one
+  stray press must not do it. Moving the highlight or switching tab drops the
+  armed removal, because it names the row it was raised on.
 - **FR-010** Remove is refused for a bridged server, with the owner's own
   removal command named in the row's feedback, exactly as `/mcp remove` refuses
   it. The refusal is not a silent no-op.
@@ -85,10 +90,14 @@ notification routing and bridging are unchanged.
 
 - **FR-016** The tab is a form: an id, a transport (`stdio`, `http`, `sse`), and
   the fields the transport needs - command plus arguments for stdio, URL for
-  HTTP/SSE - plus environment variables and headers.
+  HTTP/SSE - plus environment variables and headers. Arguments are split on
+  whitespace with `"..."` and `'...'` grouping and the quotes are not part of the
+  argument, so a path containing a space is one argument.
 - **FR-017** Environment variables are entered one `NAME=value` per line and
   headers one `Name: value` per line; a malformed line is reported against the
-  field, not silently dropped.
+  field, not silently dropped. `Alt+Enter` starts a line, so the per-line form is
+  reachable from the keyboard, and a newline is the only separator so a comma is
+  ordinary content.
 - **FR-018** Submitting the form validates the definition with
   `codemason_agent::mcp::validate_mcp_config` before anything is written. A
   definition that fails validation is refused with the error shown and nothing
@@ -109,7 +118,9 @@ notification routing and bridging are unchanged.
 - **FR-022** The dialog reports what it changed in the session status line, so
   the status bar and the transcript agree with it.
 - **FR-023** An MCP value is never printed unredacted: `env` and `headers` are
-  named in the details pane, never shown.
+  named in the details pane, never shown, and the endpoint is redacted too, so a
+  credential passed as a command argument or carried in the URL (user info or a
+  `?token=` query) is not readable there.
 
 ## Non-Functional Requirements
 

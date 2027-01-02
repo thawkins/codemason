@@ -68,14 +68,16 @@ inventory with the registry name each tool is callable under
 
 | Tab | What it does |
 | --- | --- |
-| `Installed` | Every server the session has - configured and bridged - with its status word, transport, tool count and source. `Up`/`Down` select, `Space` enables or disables, `r` removes a configured server. A details pane shows the highlighted server's endpoint, the file that declares it, its owner, its tool names, and the **names** of the credentials its definition declares. |
-| `Discover` | What the scan proposed, with whether each row is on. `Space` adopts or switches off the highlighted row, writing a `codemason.json` entry only for a server that has none. |
+| `Installed` | Every server the session has - configured and bridged - with its status word, transport, tool count and source. `Up`/`Down` select, `Space` enables or disables, `r` removes a configured server (twice: the first press asks, because the entry's credentials go with it), `Esc` answers the prompt or closes the dialog. A details pane shows the highlighted server's endpoint, the file that declares it, its owner, its tool names, and the **names** of the credentials its definition declares. A credential inside the command or the URL is redacted there too. |
+| `Discover` | What the scan proposed, with whether each row is on. `Space` - or the **Enable / disable** button - adopts or switches off the highlighted row, writing a `codemason.json` entry only for a server that has none. |
 | `Add` | A form: id, transport (`stdio`, `http`, `sse`), the command and arguments a stdio definition needs or the URL an HTTP/SSE one needs, plus environment variables and headers. `Tab`/`Up`/`Down` move between the fields the transport shows, `Space` cycles the transport, `Alt+Enter` starts a new line, `Enter` adds. |
 
 Environment variables are entered one `NAME=value` per line and headers one
 `Name: value` per line. `Alt+Enter` starts a new line, and a pasted block keeps
 its own. A line is the only separator, so a comma is ordinary content: a header
-such as `Accept: text/html,application/xml` survives intact.
+such as `Accept: text/html,application/xml` survives intact. Arguments are split
+on spaces, and a quoted run is one argument, so
+`-p "/home/me/My Docs"` passes that path as a single argument.
 The definition is validated before anything is written, and it is written as an
 `mcp.<id>` entry in the user-global `codemason.json` with every other key left
 alone. An id that already exists - configured or bridged - is refused rather than

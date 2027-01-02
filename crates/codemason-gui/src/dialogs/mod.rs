@@ -804,6 +804,15 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
                 rewrite_pastes_as_text(ctx);
             }
         }
+        Some(ActiveDialog::McpServers) => {
+            // The MCP dialog's fields are painted over App-owned `InputField`s,
+            // not egui editors, so a paste has to travel the router as the
+            // characters it carries; otherwise Ctrl+V and the menu's Paste are
+            // dropped on the floor.
+            if !ctx.text_edit_focused() {
+                rewrite_pastes_as_text(ctx);
+            }
+        }
         Some(ActiveDialog::PluginStore) => {
             // The plugin catalogue's painted search field, as the connector one.
             if !ctx.text_edit_focused() {
@@ -819,7 +828,6 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::Router
             | ActiveDialog::BackendPanel
             | ActiveDialog::McpDiscover
-            | ActiveDialog::McpServers
             | ActiveDialog::PluginsList
             | ActiveDialog::OutputView
             | ActiveDialog::Shortcuts

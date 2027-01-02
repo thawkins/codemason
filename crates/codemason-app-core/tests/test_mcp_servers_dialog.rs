@@ -661,6 +661,129 @@ fn test_the_form_shows_every_field_a_transport_needs() {
     }
 }
 
+/// The user-global config file inside `temp`, which is where a definition is
+/// written and removed.
+fn config_path(temp: &tempfile::TempDir) -> std::path::PathBuf {
+    temp.path()
+        .join(".config")
+        .join("codemason")
+        .join("codemason.json")
+}
+
+/// Read the user-global config as JSON.
+fn read_config(temp: &tempfile::TempDir) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(config_path(temp)).expect("read the config"))
+        .expect("the config is JSON")
+}
+
+/// FR-009: removal asks first, because it deletes the entry's credentials too.
+#[tokio::test]
+async fn test_remove_asks_before_it_deletes() {
+    let (_guard, _env, temp) = enter_project(ONE_SERVER);
+    let mut app = support::make_app();
+    app.open_mcp_servers(McpServersTab::Installed).await;
+
+    press(&mut app, KeyCode::Char('r')).await;
+
+    assert_eq!(
+        app.mcp_manager
+            .as_ref()
+            .expect("open")
+            .pending_remove
+            .as_deref(),
+        Some("filesystem"),
+        "the first press arms the removal"
+    );
+    assert!(
+        read_config(&temp)["mcp"]["filesystem"].is_object(),
+        "nothing is deleted yet"
+    );
+
+    press(&mut app, KeyCode::Char('r')).await;
+
+    assert!(
+        app.mcp_manager
+            .as_ref()
+            .expect("open")
+            .pending_remove
+            .is_none(),
+        "the prompt is answered"
+    );
+    assert!(
+        read_config(&temp)["mcp"]["filesystem"].is_null(),
+        "the second press removes it"
+    );
+}
+
+/// FR-009: Escape answers the prompt instead of closing the dialog, and leaves
+/// the definition alone.
+#[tokio::test]
+async fn test_escape_cancels_the_armed_removal_without_closing() {
+    let (_guard, _env, temp) = enter_project(ONE_SERVER);
+    let mut app = support::make_app();
+    app.open_mcp_servers(McpServersTab::Installed).await;
+    press(&mut app, KeyCode::Char('r')).await;
+
+    press(&mut app, KeyCode::Esc).await;
+
+    let state = app.mcp_manager.as_ref().expect("the dialog stays open");
+    assert!(state.pending_remove.is_none(), "the prompt is cancelled");
+    assert!(
+        read_config(&temp)["mcp"]["filesystem"].is_object(),
+        "the definition survives"
+    );
+
+    press(&mut app, KeyCode::Esc).await;
+    assert!(app.mcp_manager.is_none(), "a second Escape closes");
+}
+
+/// FR-009: moving the highlight cannot confirm a removal aimed at another row.
+#[tokio::test]
+async fn test_moving_the_highlight_drops_the_armed_removal() {
+    let (_guard, _env, _temp) = enter_project(ONE_SERVER);
+    let mut app = support::make_app();
+    app.open_mcp_servers(McpServersTab::Installed).await;
+    press(&mut app, KeyCode::Char('r')).await;
+
+    press(&mut app, KeyCode::Down).await;
+
+    assert!(
+        app.mcp_manager
+            .as_ref()
+            .expect("open")
+            .pending_remove
+            .is_none(),
+        "the arm names the row it was raised on"
+    );
+}
+
+/// FR-016: a quoted argument is one argument, so a path with a space works.
+#[tokio::test]
+async fn test_quoted_arguments_stay_one_argument() {
+    let (_guard, _env, temp) = enter_project("{}");
+    let mut app = support::make_app();
+    app.open_mcp_servers(McpServersTab::Add).await;
+    if let Some(state) = app.mcp_manager.as_mut() {
+        use codemason_app_core::input_field::InputField;
+        state.form.id = InputField::with_text("files");
+        state.form.command = InputField::with_text("npx");
+        state.form.args = InputField::with_text("-y server-filesystem \"/home/me/My Docs\"");
+    }
+
+    app.mcp_servers_submit_add().await.expect("the write");
+
+    let written = read_config(&temp);
+    let args = written["mcp"]["files"]["args"]
+        .as_array()
+        .expect("the definition carries its arguments");
+    assert_eq!(
+        args.len(),
+        3,
+        "the quoted path is one argument, without its quotes: {args:?}"
+    );
+    assert_eq!(args[2], "/home/me/My Docs");
+}
+
 /// FR-012: a slash report reduces to its one-line result.
 #[test]
 fn test_feedback_line_extracts_the_result() {

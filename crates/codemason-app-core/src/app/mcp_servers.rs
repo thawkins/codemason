@@ -215,7 +215,7 @@ impl McpAddField {
             Self::Id => "filesystem",
             Self::Transport => "",
             Self::Command => "npx",
-            Self::Args => "-y @modelcontextprotocol/server-filesystem /path",
+            Self::Args => "-y @modelcontextprotocol/server-filesystem \"/home/me/My Docs\"",
             Self::Url => "https://example.test/mcp",
             Self::Env => "GITHUB_TOKEN=... (one per line; Alt+Enter adds a line)",
             Self::Headers => "Authorization: Bearer ... (one per line; Alt+Enter adds a line)",
@@ -317,12 +317,7 @@ impl McpAddForm {
                     .trimmed_text()
                     .ok_or_else(|| "Command is required for a stdio server".to_string())?;
                 config.command = Some(command);
-                config.args = self
-                    .args
-                    .text()
-                    .split_whitespace()
-                    .map(str::to_string)
-                    .collect();
+                config.args = split_args(self.args.text());
             }
             McpTransport::Http | McpTransport::Sse => {
                 let url = self
@@ -338,6 +333,44 @@ impl McpAddForm {
             parse_pairs(self.headers.text(), ':').map_err(|error| format!("Headers: {error}"))?;
         Ok((id, config))
     }
+}
+
+/// Split an argument line into arguments, honouring quotes (FR-016).
+///
+/// Splitting on whitespace alone turns `-p "/home/me/My Docs"` into three
+/// arguments and keeps the quotes as literal characters, so a path with a space
+/// cannot be entered at all. A double- or single-quoted run is one argument and
+/// the quotes are not part of it; an unterminated quote simply runs to the end.
+#[must_use]
+fn split_args(raw: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut started = false;
+    let mut quote: Option<char> = None;
+    for ch in raw.chars() {
+        match quote {
+            Some(open) if ch == open => quote = None,
+            Some(_) => current.push(ch),
+            None if ch == '"' || ch == '\'' => {
+                quote = Some(ch);
+                started = true;
+            }
+            None if ch.is_whitespace() => {
+                if started {
+                    out.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            None => {
+                current.push(ch);
+                started = true;
+            }
+        }
+    }
+    if started {
+        out.push(current);
+    }
+    out
 }
 
 /// Split a `NAME=value` / `Name: value` field into a map (FR-017).
@@ -443,6 +476,14 @@ pub struct McpServersState {
     pub form_field: McpAddField,
     /// The add form's error, shown against the form (FR-018).
     pub form_error: Option<String>,
+    /// The server a first `r` (or Remove click) armed for removal (FR-009).
+    ///
+    /// Removing a configured server deletes its entry from `codemason.json`,
+    /// including the `env` and `headers` values in it, and there is no undo. The
+    /// first press therefore only arms the removal, and the second confirms it;
+    /// Escape cancels. The id is stored rather than a bool so moving the
+    /// highlight cannot confirm a removal the reader aimed at another row.
+    pub pending_remove: Option<String>,
 }
 
 impl McpServersState {
@@ -461,6 +502,7 @@ impl McpServersState {
             form: McpAddForm::default(),
             form_field: McpAddField::Id,
             form_error: None,
+            pending_remove: None,
         }
     }
 
@@ -637,6 +679,7 @@ impl App {
             return;
         };
         state.tab = tab;
+        state.pending_remove = None;
         if tab == McpServersTab::Discover && !state.discover_scanned {
             self.mcp_servers_scan(&mut state).await;
         }
@@ -652,6 +695,11 @@ impl App {
             return;
         };
         let (id, enabled, bridged) = (row.id.clone(), row.enabled, row.is_bridged());
+        if let Some(state) = self.mcp_manager.as_mut() {
+            // A toggle is a decision about another action, so it drops an armed
+            // removal rather than leaving it to fire on a later press.
+            state.pending_remove = None;
+        }
         let report = if bridged {
             self.set_bridged_mcp_server_enabled(&id, !enabled).await
         } else {
@@ -660,12 +708,33 @@ impl App {
         self.mcp_servers_after_change(report).await;
     }
 
-    /// Remove the highlighted Installed server (FR-009, FR-010).
+    /// Remove the highlighted Installed server, in two steps (FR-009, FR-010).
+    ///
+    /// The first call arms the removal and the second performs it: deleting the
+    /// entry takes the credentials in its `env` and `headers` with it and there
+    /// is no undo, so one stray key press must not do it.
     pub(crate) async fn mcp_servers_remove_selected(&mut self) {
         let Some(row) = self.mcp_manager.as_ref().and_then(|s| s.highlighted()) else {
             return;
         };
         let id = row.id.clone();
+        let armed = self
+            .mcp_manager
+            .as_ref()
+            .is_some_and(|state| state.pending_remove.as_deref() == Some(id.as_str()));
+        if !armed {
+            if let Some(state) = self.mcp_manager.as_mut() {
+                state.pending_remove = Some(id.clone());
+                state.feedback = Some(format!(
+                    "Press r again to remove `{id}` and the credentials in it, or Esc to cancel"
+                ));
+            }
+            self.status = format!("mcp: press r again to remove {id}");
+            return;
+        }
+        if let Some(state) = self.mcp_manager.as_mut() {
+            state.pending_remove = None;
+        }
         let report = self.remove_mcp_server(&id).await;
         self.mcp_servers_after_change(report).await;
     }
@@ -803,6 +872,14 @@ impl App {
 /// focused field; the transport switcher cycles with the arrows or `Space`.
 pub async fn handle_mcp_servers_key(app: &mut App, key: KeyInput) {
     if key.key == Key::Esc {
+        // An armed removal is cancelled first: Escape answers the prompt it
+        // raised, and only a second Escape closes the dialog.
+        if let Some(state) = app.mcp_manager.as_mut()
+            && state.pending_remove.take().is_some()
+        {
+            state.feedback = Some("Removal cancelled".to_string());
+            return;
+        }
         app.mcp_manager = None;
         return;
     }
@@ -833,6 +910,9 @@ pub async fn handle_mcp_servers_key(app: &mut App, key: KeyInput) {
         Key::BackTab | Key::Left => app.mcp_servers_set_tab(tab.previous()).await,
         Key::Up | Key::Char('k') => {
             if let Some(state) = app.mcp_manager.as_mut() {
+                // Moving the highlight drops an armed removal: it names the row
+                // the reader aimed at, and a second `r` elsewhere must not fire it.
+                state.pending_remove = None;
                 if is_installed {
                     state.selected = state.selected.saturating_sub(1);
                 } else {
@@ -842,6 +922,7 @@ pub async fn handle_mcp_servers_key(app: &mut App, key: KeyInput) {
         }
         Key::Down | Key::Char('j') => {
             if let Some(state) = app.mcp_manager.as_mut() {
+                state.pending_remove = None;
                 if is_installed {
                     let last = state.rows.len().saturating_sub(1);
                     if state.selected < last {
@@ -857,6 +938,7 @@ pub async fn handle_mcp_servers_key(app: &mut App, key: KeyInput) {
         }
         Key::Home => {
             if let Some(state) = app.mcp_manager.as_mut() {
+                state.pending_remove = None;
                 if is_installed {
                     state.selected = 0;
                 } else {
@@ -866,6 +948,7 @@ pub async fn handle_mcp_servers_key(app: &mut App, key: KeyInput) {
         }
         Key::End => {
             if let Some(state) = app.mcp_manager.as_mut() {
+                state.pending_remove = None;
                 if is_installed {
                     state.selected = state.rows.len().saturating_sub(1);
                 } else {
@@ -943,6 +1026,19 @@ async fn handle_add_key(app: &mut App, key: KeyInput) {
                 }
             }
         },
+        // A paste arrives as its characters, one press each. A newline is the
+        // credential lists' separator and has no place in a one-line field, so it
+        // becomes a space there (and the line is kept in Env and Headers).
+        Key::Char('\n') | Key::Char('\t')
+            if !matches!(field, McpAddField::Env | McpAddField::Headers) =>
+        {
+            if let Some(state) = app.mcp_manager.as_mut()
+                && let Some(text) = state.form.field_mut(field)
+            {
+                text.insert_char(' ');
+                state.form_error = None;
+            }
+        }
         _ => {
             if let Some(state) = app.mcp_manager.as_mut()
                 && let Some(text) = state.form.field_mut(field)
