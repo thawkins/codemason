@@ -657,12 +657,14 @@ fn kind_of(step: &StepView) -> &'static str {
 }
 
 /// `step` as the graph and the list show it. One with items has their count in place
-/// of its type.
+/// of its type, and a condition what it compares.
 fn card_of(step: &StepView, selected: bool) -> StepCard<'_> {
     let (icon, tone) = look(step.state);
     StepCard {
         title: &step.id,
-        kind: step.progress.as_deref().unwrap_or_else(|| kind_of(step)),
+        kind: (step.progress.as_deref())
+            .or(step.comparison.as_deref())
+            .unwrap_or_else(|| kind_of(step)),
         state: step.state.as_str(),
         icon,
         tone,
@@ -907,6 +909,9 @@ fn details(
             about = format!("{about}, attempt {}", step.attempts.len());
         }
         paragraph(ui, &about, text_size::BODY, rgb(m3.on_surface_variant));
+        if let Some(comparison) = &step.comparison {
+            paragraph(ui, comparison, text_size::BODY, rgb(m3.on_surface));
+        }
 
         let latest = step.attempts.last();
         session_button(ui, palette, latest, OPEN_SESSION, request);

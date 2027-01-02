@@ -496,3 +496,60 @@ fn a_condition_that_a_loop_decides_again_keeps_the_warning() {
         assert!(warnings.iter().any(|it| it.contains("`a` and `b`")));
     }
 }
+
+/// The file keeps how a person wrote a number, as it does for every other one.
+#[test]
+fn a_number_written_in_another_way_is_no_change() {
+    for (written, set) in [("80", json!(80.0)), ("80.0", json!(80)), ("8e1", json!(80))] {
+        let step = r#"{"type":"condition","value":"{{inputs.x}}","compare":"is","with":WITH}"#;
+        let text = file(4, json!({ "c": {} }), json!([]));
+        let text = text.replace(
+            r#""c":{}"#,
+            &format!("\"c\":{}", step.replace("WITH", written)),
+        );
+        let step = condition("{{inputs.x}}", json!({ "with": set }));
+        let edit = Edit::SetStep {
+            id: "c".into(),
+            step: serde_json::from_value(step).expect("a step"),
+        };
+        let edited = apply(&text, &edit).expect("made");
+        assert_eq!(edited.text, text, "{written}");
+    }
+    // Numbers that are not the same stay apart.
+    let with = |text: &str| serde_json::from_str::<With>(text).expect("a number");
+    assert_ne!(with("9007199254740993"), with("9007199254740992"));
+    assert_ne!(with("9007199254740993"), with("9007199254740992.0"));
+    assert_ne!(with("0.5"), with("0"));
+    assert_ne!(with("80"), With::Text("80".into()));
+}
+
+#[test]
+fn a_typed_number_is_taken_in_its_shortest_form() {
+    let number = |text| match With::number(text) {
+        Some(With::Number(number)) => Some(number.to_string()),
+        Some(With::Text(_)) | None => None,
+    };
+    for (typed, taken) in [
+        ("80", "80"),
+        ("80.0", "80"),
+        (" 8e1 ", "80"),
+        ("1.50", "1.5"),
+    ] {
+        assert_eq!(number(typed).as_deref(), Some(taken));
+    }
+    for bad in ["", "1.", "x", "1,5", "18446744073709551616"] {
+        assert_eq!(number(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn with_follows_the_comparison() {
+    let text = || With::Text("8e1".into());
+    let number = || With::Number(5.into());
+    assert_eq!(text().fitted(Compare::AtLeast), With::Number(80.into()));
+    assert_eq!(text().fitted(Compare::Is), text());
+    assert_eq!(number().fitted(Compare::Contains), With::Text("5".into()));
+    assert_eq!(number().fitted(Compare::IsNot), number());
+    let none = With::Text("open".into()).fitted(Compare::LessThan);
+    assert_eq!(none, With::Number(0.into()));
+}

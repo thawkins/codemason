@@ -946,6 +946,8 @@ mod test_ui_command;
 mod test_ui_command_toggle_parity;
 #[path = "test_workflow_command.rs"]
 mod test_workflow_command;
+#[path = "test_workflow_condition.rs"]
+mod test_workflow_condition;
 #[path = "test_workflow_document.rs"]
 mod test_workflow_document;
 #[path = "test_workflow_drafting.rs"]

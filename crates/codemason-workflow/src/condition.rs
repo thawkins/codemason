@@ -119,7 +119,10 @@ impl Compare {
 
 /// What a condition compares its value with. The kind decides how: as a number
 /// or as a text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Two numbers are equal when they are the same number, however they are written. An
+/// edit of a file sees them so too, and keeps what a person wrote.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum With {
     /// A number.
@@ -128,7 +131,39 @@ pub enum With {
     Text(String),
 }
 
+impl PartialEq for With {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Number(a), Self::Number(b)) => shortest(a) == shortest(b),
+            (Self::Text(a), Self::Text(b)) => a == b,
+            (Self::Number(_), Self::Text(_)) | (Self::Text(_), Self::Number(_)) => false,
+        }
+    }
+}
+
+impl Eq for With {}
+
 impl With {
+    /// The number that `text` is, in its shortest form: 80 for `80.0`. `None` when it
+    /// is none, or one that cannot be compared exactly.
+    pub fn number(text: &str) -> Option<Self> {
+        let number: Number = serde_json::from_str(text.trim()).ok()?;
+        (!is_rounded(&number)).then(|| Self::Number(shortest(&number)))
+    }
+
+    /// The same, as far as `compare` allows: a number becomes its text, and a text
+    /// the number that it is, or 0.
+    #[must_use]
+    pub fn fitted(self, compare: Compare) -> Self {
+        match self {
+            Self::Number(number) if compare.needs_text() => Self::Text(number.to_string()),
+            Self::Text(text) if compare.needs_number() => {
+                Self::number(&text).unwrap_or_else(|| Self::Number(0.into()))
+            }
+            with @ (Self::Number(_) | Self::Text(_)) => with,
+        }
+    }
+
     /// It as a person reads it: a text in quotes.
     fn words(&self) -> String {
         match self {
@@ -138,11 +173,23 @@ impl With {
     }
 }
 
+/// From here on an `f64` cannot hold every whole number.
+const EXACT: f64 = 9_007_199_254_740_992.0;
+
+/// `number` without a fraction that is 0, so that the same number is always written
+/// in the same way.
+fn shortest(number: &Number) -> Number {
+    let whole = number
+        .as_f64()
+        .filter(|it| number.is_f64() && it.fract() == 0.0 && it.abs() < EXACT)
+        // Without an exponent and without a fraction; `-0` is 0 as well.
+        .and_then(|it| format!("{it:.0}").parse::<i64>().ok());
+    whole.map_or_else(|| number.clone(), Number::from)
+}
+
 /// Whether `number` is a whole number that lost digits when it was read: one that
 /// does not fit 64 bits is kept as an `f64`, where several are the same.
 pub(crate) fn is_rounded(number: &Number) -> bool {
-    /// From here on an `f64` cannot hold every whole number.
-    const EXACT: f64 = 9_007_199_254_740_992.0;
     number.is_f64() && number.as_f64().is_none_or(|it| it.abs() >= EXACT)
 }
 
