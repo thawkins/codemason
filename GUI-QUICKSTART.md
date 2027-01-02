@@ -1478,7 +1478,8 @@ The two icons:
   a blocked teammate stays blocked until its dependencies finish. Pausing a
   session stops its running turn; running it resumes the halted turn.
   Clicking a greyed icon does nothing (it does not open the row).
-- **Trash can**: delete. A session is deleted with its sub-agent sessions; a
+- **Trash can**: delete. A session is deleted with its sub-agent sessions. If
+  something in it still works, a dialog says what, and how to end it first. A
   sub-agent is cancelled and its session deleted; a teammate is shut down
   and removed from its team, and the tasks it had claimed go back to the
   team as unassigned; a running shell task is killed (`Kill`) and a
