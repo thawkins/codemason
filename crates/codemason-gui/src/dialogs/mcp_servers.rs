@@ -26,7 +26,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::app::mcp_servers::{
     McpAddField, McpServerRow, McpServersState, McpServersTab,
 };
-use codemason_app_core::input_event::Key;
+use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 use egui::{RichText, Vec2};
 
 use crate::dialogs::stores::frame::{detail_field, detail_heading};
@@ -102,7 +102,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         return false;
     };
     let palette = palette_for(app, ctx);
-    let mut keys: Vec<Key> = Vec::new();
+    let mut keys: Vec<KeyInput> = Vec::new();
 
     let (_, close) = material_modal_closable(
         ctx,
@@ -141,24 +141,37 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
 
     app.mcp_manager = Some(state);
     if close {
-        keys.push(Key::Esc);
+        keys.push(plain(Key::Esc));
     }
     for key in keys {
-        send_key(ctx, plain(key));
+        send_key(ctx, key);
     }
     true
 }
 
+/// Control held, for the tab keys.
+///
+/// `Ctrl+Tab` is the tab key because it cannot be typed: reserving `[`/`]`
+/// instead would make an IPv6 URL literal or a bracketed argument impossible to
+/// enter in the add form.
+const CTRL: Modifiers = Modifiers {
+    ctrl: true,
+    alt: false,
+    shift: false,
+    cmd: false,
+};
+
 /// The keys that move the tab bar from `from` to `to`, taking the shorter way.
-fn tab_keys(from: McpServersTab, to: McpServersTab) -> Vec<Key> {
+fn tab_keys(from: McpServersTab, to: McpServersTab) -> Vec<KeyInput> {
     let count = McpServersTab::ALL.len();
     let forward = (to.index() + count - from.index()) % count;
     let backward = count - forward;
-    if forward <= backward {
-        vec![Key::Char(']'); forward]
+    let key = if forward <= backward {
+        Key::Tab
     } else {
-        vec![Key::Char('['); backward]
-    }
+        Key::BackTab
+    };
+    vec![KeyInput { key, mods: CTRL }; forward.min(backward)]
 }
 
 /// Draw the Installed tab (FR-005, FR-006).
@@ -166,7 +179,7 @@ fn installed_tab(
     ui: &mut egui::Ui,
     palette: &Palette,
     state: &mut McpServersState,
-    keys: &mut Vec<Key>,
+    keys: &mut Vec<KeyInput>,
 ) {
     if state.rows.is_empty() {
         material_hint(ui, palette, NO_SERVERS);
@@ -184,7 +197,17 @@ fn installed_tab(
                     .id_salt("codemason_mcp_servers_rows")
                     .max_height(height)
                     .show(ui, |ui| {
+                        // Only the rows intersecting the viewport are laid out
+                        // (NFR-002): egui culls painting, not layout, so a machine
+                        // whose scans found hundreds of servers would otherwise
+                        // lay out every row on every frame.
+                        let clip = ui.clip_rect();
                         for (index, row) in state.rows.iter().enumerate() {
+                            let top = ui.cursor().top();
+                            if top + DENSE_HEIGHT < clip.top() || top > clip.bottom() {
+                                ui.add_space(DENSE_HEIGHT);
+                                continue;
+                            }
                             let response = dense_item_option_sized(
                                 ui,
                                 palette,
@@ -219,7 +242,7 @@ fn installed_tab(
     ui.add_space(space::SM);
     ui.horizontal(|ui| {
         if button(ui, palette, ButtonKind::Filled, None, TOGGLE).clicked() {
-            keys.push(Key::Char(' '));
+            keys.push(plain(Key::Char(' ')));
         }
         let removable = state
             .rows
@@ -232,7 +255,7 @@ fn installed_tab(
             .inner
             .clicked();
         if removed {
-            keys.push(Key::Char('r'));
+            keys.push(plain(Key::Char('r')));
         }
     });
 }
@@ -319,7 +342,15 @@ fn discover_tab(ui: &mut egui::Ui, palette: &Palette, state: &mut McpServersStat
         .id_salt("codemason_mcp_servers_discover")
         .max_height(height)
         .show(ui, |ui| {
+            // Virtualised for the same reason as the Installed rows (NFR-002):
+            // a PATH + npm + registry scan can propose hundreds of servers.
+            let clip = ui.clip_rect();
             for (index, server) in state.discover.iter().enumerate() {
+                let top = ui.cursor().top();
+                if top + DENSE_HEIGHT < clip.top() || top > clip.bottom() {
+                    ui.add_space(DENSE_HEIGHT);
+                    continue;
+                }
                 let marker = if state.discover_enabled.get(index).copied().unwrap_or(false) {
                     "[x]"
                 } else {
@@ -367,7 +398,12 @@ fn shown_fields(transport: &codemason_config::McpTransport) -> Vec<McpAddField> 
 }
 
 /// Draw the Add tab (FR-016 - FR-019).
-fn add_tab(ui: &mut egui::Ui, palette: &Palette, state: &mut McpServersState, keys: &mut Vec<Key>) {
+fn add_tab(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    state: &mut McpServersState,
+    keys: &mut Vec<KeyInput>,
+) {
     let transport = state.form.transport.clone();
     let field_width = (ui.available_width() * FORM_SHARE).max(240.0);
     let mut focus: Option<McpAddField> = None;
@@ -419,7 +455,7 @@ fn add_tab(ui: &mut egui::Ui, palette: &Palette, state: &mut McpServersState, ke
                 ui.add_space(space::SM);
             }
             if button(ui, palette, ButtonKind::Filled, None, ADD).clicked() {
-                keys.push(Key::Enter);
+                keys.push(plain(Key::Enter));
             }
         },
     );

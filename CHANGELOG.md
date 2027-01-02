@@ -16,7 +16,7 @@
   `Add` is a form that writes a validated `mcp.<id>` entry to the user-global `codemason.json`, leaving
   every other key alone and refusing an id that already exists. `/mcp add` opens the same dialog on its
   form, and the GUI ribbon's MCP Servers button now opens it. Every action runs through the path the slash
-  commands already use. See SPEC.md section 3.2.3 and `docs/howtos/slashcommands/mcp.md`.
+  commands already use. See SPEC.md section 6.2 and `docs/howtos/slashcommands/mcp.md`.
 
 ### Changed
 

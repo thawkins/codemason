@@ -217,8 +217,8 @@ impl McpAddField {
             Self::Command => "npx",
             Self::Args => "-y @modelcontextprotocol/server-filesystem /path",
             Self::Url => "https://example.test/mcp",
-            Self::Env => "GITHUB_TOKEN=... (one per line, or comma-separated)",
-            Self::Headers => "Authorization: Bearer ... (one per line, or comma-separated)",
+            Self::Env => "GITHUB_TOKEN=... (one per line; Alt+Enter adds a line)",
+            Self::Headers => "Authorization: Bearer ... (one per line; Alt+Enter adds a line)",
         }
     }
 
@@ -342,8 +342,11 @@ impl McpAddForm {
 
 /// Split a `NAME=value` / `Name: value` field into a map (FR-017).
 ///
-/// Entries are separated by a newline or a comma, so a pasted multi-line block
-/// and a single-line comma-separated list both work.
+/// Entries are separated by a newline only. A comma is ordinary content, so a
+/// header value such as `Accept: text/html,application/xml` or an environment
+/// value that carries one survives intact; splitting on commas silently turned
+/// `X=a,b` into a wrong pair or a baffling error. A line is added with
+/// Alt+Enter, and a pasted block carries its own.
 ///
 /// # Errors
 ///
@@ -351,7 +354,7 @@ impl McpAddForm {
 fn parse_pairs(raw: &str, separator: char) -> Result<HashMap<String, String>, String> {
     let mut out: HashMap<String, String> = HashMap::new();
     for entry in raw
-        .split(['\n', ','])
+        .split('\n')
         .map(str::trim)
         .filter(|entry| !entry.is_empty())
     {
@@ -365,6 +368,34 @@ fn parse_pairs(raw: &str, separator: char) -> Result<HashMap<String, String>, St
         out.insert(name.to_string(), value.trim().to_string());
     }
     Ok(out)
+}
+
+/// The field after (or before) `field` that `transport` shows (FR-016).
+///
+/// [`McpAddField::next`] and [`McpAddField::previous`] cycle all seven fields, so
+/// a transport that hides one would otherwise leave the reader focused on a field
+/// nothing draws: two dead key presses, no visible focus, and typing that goes
+/// into an invisible field.
+///
+/// Every transport shows `Id`, `Transport`, `Env` and `Headers`, so the walk
+/// always terminates before it wraps.
+fn shown_neighbour(field: McpAddField, transport: &McpTransport, forward: bool) -> McpAddField {
+    let mut candidate = if forward {
+        field.next()
+    } else {
+        field.previous()
+    };
+    for _ in 0..McpAddField::ALL.len() {
+        if candidate.applies_to(transport.clone()) {
+            break;
+        }
+        candidate = if forward {
+            candidate.next()
+        } else {
+            candidate.previous()
+        };
+    }
+    candidate
 }
 
 /// Check that a server id is usable as a config key and a tool-name prefix.
@@ -759,13 +790,17 @@ impl App {
 
 /// Handle a key while the MCP management dialog is open (FR-004).
 ///
-/// In `Installed`/`Discover` the arrows (or `j`/`k`) move the highlight,
-/// `Space` applies the tab's action, `r` removes the highlighted configured
-/// server, and `Tab`/`BackTab` (or the left/right arrows) change tab. `]` and
-/// `[` change tab on every tab, including `Add`. In `Add` the arrows and
-/// `Tab`/`BackTab` move between fields, `Enter` submits, and every other key
-/// edits the focused field; the transport switcher cycles with the arrows or
-/// `Space`.
+/// `Ctrl+Tab` and `Ctrl+BackTab` change tab on every tab. They are the tab keys
+/// because no character the add form can hold is spent on navigation: `[`, `]`
+/// and `,` all type normally, which an IPv6 URL literal such as
+/// `http://[::1]:8080/mcp` or a comma-bearing header value needs.
+///
+/// In `Installed`/`Discover` the arrows (or `j`/`k`) move the highlight, `Space`
+/// applies the tab's action, `r` removes the highlighted configured server, and
+/// `Tab`/`BackTab` (or the left/right arrows) also change tab. In `Add` the
+/// arrows and `Tab`/`BackTab` move between the fields the transport shows,
+/// `Enter` submits, `Alt+Enter` starts a new line, and every other key edits the
+/// focused field; the transport switcher cycles with the arrows or `Space`.
 pub async fn handle_mcp_servers_key(app: &mut App, key: KeyInput) {
     if key.key == Key::Esc {
         app.mcp_manager = None;
@@ -774,19 +809,18 @@ pub async fn handle_mcp_servers_key(app: &mut App, key: KeyInput) {
     let Some(tab) = app.mcp_manager.as_ref().map(|state| state.tab) else {
         return;
     };
-    // The bracket keys change tab on every tab, including `Add`, where `Tab` is
-    // the field key. They are the only two characters the form reserves, so the
-    // tab bar is one key model across the three tabs.
-    match key.key {
-        Key::Char(']') => {
-            app.mcp_servers_set_tab(tab.next()).await;
-            return;
+    if key.mods.ctrl {
+        match key.key {
+            Key::Tab => {
+                app.mcp_servers_set_tab(tab.next()).await;
+                return;
+            }
+            Key::BackTab => {
+                app.mcp_servers_set_tab(tab.previous()).await;
+                return;
+            }
+            _ => {}
         }
-        Key::Char('[') => {
-            app.mcp_servers_set_tab(tab.previous()).await;
-            return;
-        }
-        _ => {}
     }
     if tab == McpServersTab::Add {
         handle_add_key(app, key).await;
@@ -859,19 +893,41 @@ async fn handle_add_key(app: &mut App, key: KeyInput) {
     let field = state.form_field;
     let transport = state.form.transport.clone();
     match key.key {
+        // Alt+Enter starts a new line, so the `NAME=value`-per-line entry form
+        // FR-017 names first is reachable by typing; plain Enter submits.
+        Key::Enter if key.mods.alt => {
+            if let Some(state) = app.mcp_manager.as_mut()
+                && let Some(text) = state.form.field_mut(field)
+            {
+                text.insert_char('\n');
+                state.form_error = None;
+            }
+        }
+        // A hidden field is skipped rather than focused: the form draws only the
+        // fields the transport shows (FR-016).
         Key::Tab | Key::Down => {
             if let Some(state) = app.mcp_manager.as_mut() {
-                state.form_field = field.next();
+                state.form_field = shown_neighbour(field, &transport, true);
             }
         }
         Key::BackTab | Key::Up => {
             if let Some(state) = app.mcp_manager.as_mut() {
-                state.form_field = field.previous();
+                state.form_field = shown_neighbour(field, &transport, false);
             }
         }
         Key::Left | Key::Right | Key::Char(' ') if field == McpAddField::Transport => {
+            let next = McpAddForm::next_transport(transport);
             if let Some(state) = app.mcp_manager.as_mut() {
-                state.form.transport = McpAddForm::next_transport(transport);
+                state.form.transport = next.clone();
+                // The new transport may hide the field that had focus (Command
+                // and Arguments for HTTP/SSE, URL for stdio), which would strand
+                // it on a field nothing draws.
+                if !state.form_field.applies_to(next.clone()) {
+                    state.form_field = McpAddField::ALL
+                        .into_iter()
+                        .find(|candidate| candidate.applies_to(next.clone()))
+                        .unwrap_or(McpAddField::Id);
+                }
             }
         }
         Key::Enter => match app.mcp_servers_submit_add().await {

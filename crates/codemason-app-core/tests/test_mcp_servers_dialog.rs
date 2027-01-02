@@ -23,7 +23,7 @@ use crate::term_events::CrosstermAppExt;
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 
 use codemason_app_core::app::App;
-use codemason_app_core::app::mcp_servers::{McpServersTab, feedback_line};
+use codemason_app_core::app::mcp_servers::{McpAddField, McpServersTab, feedback_line};
 use codemason_app_core::app::{AppDialog, UiCommand};
 
 #[path = "support/mod.rs"]
@@ -103,6 +103,41 @@ async fn press(app: &mut App, code: KeyCode) {
         .await;
 }
 
+/// Press a key with modifiers through the full input path.
+async fn press_mod(app: &mut App, code: KeyCode, mods: KeyModifiers) {
+    app.handle_key_event(KeyEvent::new(code, mods)).await;
+}
+
+/// A discovered server whose executable is this test binary, so the validation
+/// that guards a persisted definition (SEC-082) accepts it without a real server
+/// being installed.
+fn discovered(id: &str) -> codemason_agent::mcp::discovery::DiscoveredMcpServer {
+    codemason_agent::mcp::discovery::DiscoveredMcpServer {
+        id: id.to_string(),
+        name: format!("{id} MCP Server"),
+        executable: std::env::current_exe().expect("current exe"),
+        args: Vec::new(),
+        env: std::collections::HashMap::new(),
+        source: codemason_agent::mcp::discovery::McpDiscoverySource::SystemPath,
+        definition_file: None,
+    }
+}
+
+/// Open the Discover tab with `servers` injected, so no test scans the machine
+/// (FR-013).
+async fn open_discover(
+    app: &mut App,
+    servers: Vec<codemason_agent::mcp::discovery::DiscoveredMcpServer>,
+) {
+    app.open_mcp_servers(McpServersTab::Discover).await;
+    if let Some(state) = app.mcp_manager.as_mut() {
+        state.discover_enabled = vec![false; servers.len()];
+        state.discover = servers;
+        state.discover_scanned = true;
+        state.discover_selected = 0;
+    }
+}
+
 /// FR-001: the ribbon's MCP entry opens the dialog on Installed.
 #[tokio::test]
 async fn test_mcp_servers_entry_opens_the_dialog_on_installed() {
@@ -129,35 +164,234 @@ async fn test_open_on_the_add_tab_shows_the_form() {
     assert_eq!(state.tab, McpServersTab::Add);
 }
 
-/// FR-002: the bracket keys move the tab bar and wrap.
+/// FR-002: `Ctrl+Tab` and `Ctrl+BackTab` move the tab bar and wrap.
+///
+/// The tab keys carry Ctrl on purpose: reserving `[`/`]` instead made them
+/// untypeable in every add-form field, which an IPv6 URL literal needs.
 #[tokio::test]
-async fn test_bracket_keys_cycle_the_tabs() {
+async fn test_ctrl_tab_cycles_the_tabs() {
     let (_guard, _env, _temp) = enter_project("{}");
     let mut app = support::make_app();
     app.open_mcp_servers(McpServersTab::Installed).await;
 
-    press(&mut app, KeyCode::Char(']')).await;
+    press_mod(&mut app, KeyCode::Tab, KeyModifiers::CONTROL).await;
     assert_eq!(
         app.mcp_manager.as_ref().expect("open").tab,
         McpServersTab::Discover
     );
 
-    press(&mut app, KeyCode::Char(']')).await;
+    press_mod(&mut app, KeyCode::Tab, KeyModifiers::CONTROL).await;
     assert_eq!(
         app.mcp_manager.as_ref().expect("open").tab,
         McpServersTab::Add
     );
 
-    press(&mut app, KeyCode::Char(']')).await;
+    press_mod(&mut app, KeyCode::Tab, KeyModifiers::CONTROL).await;
     assert_eq!(
         app.mcp_manager.as_ref().expect("open").tab,
         McpServersTab::Installed
     );
 
-    press(&mut app, KeyCode::Char('[')).await;
+    press_mod(&mut app, KeyCode::BackTab, KeyModifiers::CONTROL).await;
     assert_eq!(
         app.mcp_manager.as_ref().expect("open").tab,
         McpServersTab::Add
+    );
+}
+
+/// FR-016, FR-017: `[`, `]` and `,` reach the field they are typed in.
+///
+/// A comma is ordinary content in a header value, and brackets appear in an IPv6
+/// URL literal, so none of the three may be spent on navigation.
+#[tokio::test]
+async fn test_brackets_and_a_comma_type_into_the_add_form() {
+    let (_guard, _env, _temp) = enter_project("{}");
+    let mut app = support::make_app();
+    app.open_mcp_servers(McpServersTab::Add).await;
+    if let Some(state) = app.mcp_manager.as_mut() {
+        state.form.transport = codemason_config::McpTransport::Http;
+        state.form_field = McpAddField::Url;
+    }
+
+    for code in [KeyCode::Char('['), KeyCode::Char(']'), KeyCode::Char(',')] {
+        press(&mut app, code).await;
+    }
+
+    let state = app.mcp_manager.as_ref().expect("open");
+    assert_eq!(
+        state.form.url.text(),
+        "[],",
+        "the characters reach the field"
+    );
+    assert_eq!(
+        state.tab,
+        McpServersTab::Add,
+        "and none of them changes tab"
+    );
+}
+
+/// FR-016: `Tab` visits only the fields the transport shows.
+///
+/// A hidden field that takes focus is a dead key press and an invisible place to
+/// type, so the walk skips it.
+#[tokio::test]
+async fn test_add_tab_skips_the_fields_the_transport_hides() {
+    let (_guard, _env, _temp) = enter_project("{}");
+    let mut app = support::make_app();
+    app.open_mcp_servers(McpServersTab::Add).await;
+
+    // stdio: Args -> Env, never the hidden URL.
+    if let Some(state) = app.mcp_manager.as_mut() {
+        state.form_field = McpAddField::Args;
+    }
+    press(&mut app, KeyCode::Tab).await;
+    assert_eq!(
+        app.mcp_manager.as_ref().expect("open").form_field,
+        McpAddField::Env,
+        "the URL a stdio definition does not have is skipped"
+    );
+
+    // HTTP: Transport -> URL, never the hidden Command or Arguments.
+    if let Some(state) = app.mcp_manager.as_mut() {
+        state.form.transport = codemason_config::McpTransport::Http;
+        state.form_field = McpAddField::Transport;
+    }
+    press(&mut app, KeyCode::Tab).await;
+    assert_eq!(
+        app.mcp_manager.as_ref().expect("open").form_field,
+        McpAddField::Url,
+        "the command an HTTP definition does not have is skipped"
+    );
+
+    // And walking back skips them again.
+    press(&mut app, KeyCode::Tab).await;
+    press(&mut app, KeyCode::BackTab).await;
+    assert_eq!(
+        app.mcp_manager.as_ref().expect("open").form_field,
+        McpAddField::Url
+    );
+}
+
+/// FR-017: `Alt+Enter` starts a new line, so the per-line entry form is
+/// reachable from the keyboard; `Enter` alone submits.
+#[tokio::test]
+async fn test_alt_enter_starts_a_new_line_in_a_credential_field() {
+    let (_guard, _env, _temp) = enter_project("{}");
+    let mut app = support::make_app();
+    app.open_mcp_servers(McpServersTab::Add).await;
+    if let Some(state) = app.mcp_manager.as_mut() {
+        state.form_field = McpAddField::Env;
+        state.form.env = codemason_app_core::input_field::InputField::with_text("A=1");
+    }
+
+    press_mod(&mut app, KeyCode::Enter, KeyModifiers::ALT).await;
+    for ch in ['B', '=', '2'] {
+        press(&mut app, KeyCode::Char(ch)).await;
+    }
+
+    let state = app.mcp_manager.as_ref().expect("open");
+    assert_eq!(
+        state.form.env.text(),
+        "A=1\nB=2",
+        "the newline separates the two entries"
+    );
+    assert!(state.form_error.is_none(), "Alt+Enter does not submit");
+}
+
+/// FR-017 - FR-019: a header value that carries a comma survives the write.
+#[tokio::test]
+async fn test_a_value_with_a_comma_survives_the_write() {
+    let (_guard, _env, temp) = enter_project("{}");
+    let mut app = support::make_app();
+    app.open_mcp_servers(McpServersTab::Add).await;
+    if let Some(state) = app.mcp_manager.as_mut() {
+        use codemason_app_core::input_field::InputField;
+        state.form.id = InputField::with_text("svc");
+        state.form.transport = codemason_config::McpTransport::Http;
+        state.form.url = InputField::with_text("https://example.test/mcp");
+        state.form.headers = InputField::with_text("Accept: text/html,application/xml");
+    }
+
+    app.mcp_servers_submit_add().await.expect("the write");
+
+    let path = temp
+        .path()
+        .join(".config")
+        .join("codemason")
+        .join("codemason.json");
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read the config"))
+            .expect("the config is JSON");
+    assert_eq!(
+        written["mcp"]["svc"]["headers"]["Accept"], "text/html,application/xml",
+        "the comma is content, not a separator"
+    );
+}
+
+/// FR-013: the Discover highlight moves and clamps at the ends.
+#[tokio::test]
+async fn test_discover_navigation_clamps_at_the_ends() {
+    let (_guard, _env, _temp) = enter_project("{}");
+    let mut app = support::make_app();
+    open_discover(
+        &mut app,
+        vec![discovered("a"), discovered("b"), discovered("c")],
+    )
+    .await;
+
+    press(&mut app, KeyCode::Down).await;
+    assert_eq!(app.mcp_manager.as_ref().expect("open").discover_selected, 1);
+
+    press(&mut app, KeyCode::Down).await;
+    press(&mut app, KeyCode::Down).await;
+    assert_eq!(
+        app.mcp_manager.as_ref().expect("open").discover_selected,
+        2,
+        "clamped at the last row"
+    );
+
+    press(&mut app, KeyCode::Up).await;
+    assert_eq!(app.mcp_manager.as_ref().expect("open").discover_selected, 1);
+}
+
+/// FR-014: `Space` adopts the highlighted row and only that row, and the
+/// parallel `discover`/`discover_enabled` vectors stay aligned.
+#[tokio::test]
+async fn test_discover_toggle_flips_only_the_highlighted_row() {
+    let (_guard, _env, temp) = enter_project("{}");
+    let mut app = support::make_app();
+    open_discover(&mut app, vec![discovered("alpha"), discovered("beta")]).await;
+    press(&mut app, KeyCode::Down).await;
+
+    press(&mut app, KeyCode::Char(' ')).await;
+
+    let state = app.mcp_manager.as_ref().expect("open");
+    assert_eq!(
+        state.discover_enabled,
+        vec![false, true],
+        "only the highlighted row flips"
+    );
+    assert_eq!(state.discover_selected, 1, "the highlight does not move");
+    assert!(
+        state.feedback.is_some(),
+        "the action reports what it changed"
+    );
+
+    let path = temp
+        .path()
+        .join(".config")
+        .join("codemason")
+        .join("codemason.json");
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read the config"))
+            .expect("the config is JSON");
+    assert!(
+        written["mcp"]["beta"].is_object(),
+        "the adopted row is written to the config"
+    );
+    assert!(
+        written["mcp"]["alpha"].is_null(),
+        "the row that was not adopted is not"
     );
 }
 
@@ -323,7 +557,7 @@ async fn test_add_writes_the_entry_and_keeps_every_other_key() {
         state.form.command = codemason_app_core::input_field::InputField::with_text("npx");
         state.form.args =
             codemason_app_core::input_field::InputField::with_text("-y server-filesystem /tmp");
-        state.form.env = codemason_app_core::input_field::InputField::with_text("A=1, B=2");
+        state.form.env = codemason_app_core::input_field::InputField::with_text("A=1\nB=2");
     }
 
     app.mcp_servers_submit_add().await.expect("the write");

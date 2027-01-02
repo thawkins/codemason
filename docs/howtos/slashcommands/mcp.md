@@ -70,17 +70,20 @@ inventory with the registry name each tool is callable under
 | --- | --- |
 | `Installed` | Every server the session has - configured and bridged - with its status word, transport, tool count and source. `Up`/`Down` select, `Space` enables or disables, `r` removes a configured server. A details pane shows the highlighted server's endpoint, the file that declares it, its owner, its tool names, and the **names** of the credentials its definition declares. |
 | `Discover` | What the scan proposed, with whether each row is on. `Space` adopts or switches off the highlighted row, writing a `codemason.json` entry only for a server that has none. |
-| `Add` | A form: id, transport (`stdio`, `http`, `sse`), the command and arguments a stdio definition needs or the URL an HTTP/SSE one needs, plus environment variables and headers. `Tab`/`Up`/`Down` move, `Space` cycles the transport, `Enter` adds. |
+| `Add` | A form: id, transport (`stdio`, `http`, `sse`), the command and arguments a stdio definition needs or the URL an HTTP/SSE one needs, plus environment variables and headers. `Tab`/`Up`/`Down` move between the fields the transport shows, `Space` cycles the transport, `Alt+Enter` starts a new line, `Enter` adds. |
 
 Environment variables are entered one `NAME=value` per line and headers one
-`Name: value` per line; a comma also separates entries, so a pasted list works.
+`Name: value` per line. `Alt+Enter` starts a new line, and a pasted block keeps
+its own. A line is the only separator, so a comma is ordinary content: a header
+such as `Accept: text/html,application/xml` survives intact.
 The definition is validated before anything is written, and it is written as an
 `mcp.<id>` entry in the user-global `codemason.json` with every other key left
 alone. An id that already exists - configured or bridged - is refused rather than
 overwritten.
 
-`]` and `[` change tab on every tab, including `Add`, where `Tab` moves between
-fields instead. `Esc` closes the dialog.
+`Ctrl+Tab` and `Ctrl+BackTab` change tab on every tab. `Tab` moves between fields
+on `Add`, where `[`, `]` and `,` type normally so an IPv6 URL such as
+`http://[::1]:8080/mcp` can be entered. `Esc` closes the dialog.
 
 ## Examples
 

@@ -39,10 +39,12 @@ notification routing and bridging are unchanged.
 
 ### Installed tab - inspection
 
-- **FR-005** Each row shows the server id, a status word with a status badge
+- **FR-005** Each row shows the server id, its status **as a word**
   (`connected`, `disabled`, `needs auth`, `failed: <error>`), its transport, its
   tool count and its source: `codemason.json` for a configured server, or the
-  owner label and id for a bridged one.
+  owner label and id for a bridged one. The status is a word and not a coloured
+  badge so the row keeps one accessible name and its state never depends on
+  colour alone (NFR-005); the dense list row carries a single text label.
 - **FR-006** A details pane shows the highlighted row's definition: the
   transport, the endpoint (the command and its arguments for stdio, the URL for
   HTTP/SSE), the file that declares it, the owner when it is bridged, the

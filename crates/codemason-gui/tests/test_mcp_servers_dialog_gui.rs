@@ -173,6 +173,28 @@ fn test_add_tab_draws_the_form() {
     assert!(has_label(&harness, "Add server"), "the submit button");
 }
 
+/// NFR-002: only the rows intersecting the viewport are laid out.
+///
+/// A scan of `PATH` + npm global + the registry directories can propose hundreds
+/// of servers, and egui culls painting but not layout, so an un-virtualised list
+/// would lay out every row on every frame.
+#[test]
+fn test_only_the_visible_rows_are_laid_out() {
+    let rows: Vec<McpServerRow> = (0..200)
+        .map(|index| row(&format!("server-{index:03}"), McpStatus::Disabled, true))
+        .collect();
+    let state = McpServersState::new(rows, McpServersTab::Installed);
+    let (_runtime, harness) = open(state);
+
+    // Every row headline carries its tool count, so this counts laid-out rows.
+    let laid_out = harness.query_all_by_label_contains("tool(s)").count();
+    assert!(laid_out > 0, "the visible rows are drawn");
+    assert!(
+        laid_out < 200,
+        "only the visible rows are laid out, not all 200 (laid out {laid_out})"
+    );
+}
+
 /// FR-015: an empty Discover tab says what the scan searched, so it reads as
 /// "nothing installed" rather than as a failure.
 #[test]
