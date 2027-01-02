@@ -50,6 +50,9 @@ pub struct WindowPicture {
     /// What to add to a point of the picture for the same point of the frame, across
     /// and down. The desktop wants the points of a click in the frame.
     pub origin: (u32, u32),
+    /// The window's size: the points of the picture that exist, which a point of a
+    /// click has to be one of.
+    pub size: (u32, u32),
 }
 
 /// The picture of the window in `frame`. [`window_picture`] also says where it begins.
@@ -95,6 +98,7 @@ pub fn window_picture(frame: &Frame) -> Result<Option<WindowPicture>> {
     Ok(Some(WindowPicture {
         png: png.into_inner(),
         origin: (left, top),
+        size: (width, height),
     }))
 }
 

@@ -9,6 +9,17 @@
   is asked, so it costs nothing. What cannot be compared is `uncertain`, never a guess. Add it with
   `Condition` in the editor's `Add` box. The file has `"version": 4`, which an older codemason refuses.
   See SPEC.md section 19H.13 and the seventh example in `docs/howtos/WORKFLOWS.md`.
+
+### Fixed
+
+- **Workflows: a cost limit typed in the editor** lost its decimal point: `1.5` in "Most cost in US
+  dollars" became 15. The field now keeps the point, and asks for the short form of a number such as
+  `2.50`.
+
+## [1.0.202] - 2027-01-02
+
+### Added
+
 - **Workflows: desktop steps** (Linux). One step works in a window that you share in `DESK` until a goal
   is seen in it. Before each click, key press, scroll or text it asks you on a card: Allow, Deny, or
   Allow always for the rest of the step. `--yes` and YOLO do not answer it. One such step works at a
@@ -75,6 +86,16 @@
 
 ### Changed
 
+- **Wrap it asks before it pushes a shared branch.** On `main`, `master`, `devel` or the branch
+  the remote calls its default, the confirmation dialog now says so in its body - naming the branch
+  it will commit and push, and the branch the request merges into - and confirming it wraps that
+  branch anyway (`App::wrap_it_into_confirmed`). The answer carries the branch the person read
+  about, so a checkout that moved while the dialog was open is refused rather than wrapped, and a
+  confirmed wrap is never queued behind a running turn: it asks to be pressed again. On the
+  remote's own default branch the instruction asks for the commit and the push alone, because
+  `autofix_add` opens no request from that branch. Before, the dialog offered nothing there and the
+  press only ended with the "it can only be pushed by hand" warning. A press that does not come
+  from the dialog still refuses, as does a checkout on no branch at all.
 - The buttons that add a step in the workflow editor stand in a box labelled **Add**, which leaves
   more room for the list of steps.
 - **Permission requests are cards, not dialogs.** A request appears in the transcript of the session
@@ -114,9 +135,18 @@
 
 ### Fixed
 
-- **Workflows: a cost limit typed in the editor** lost its decimal point: `1.5` in "Most cost in US
-  dollars" became 15. The field now keeps the point, and asks for the short form of a number such as
-  `2.50`.
+- **Desktop steps** (Linux) act only on what was seen and answered. The lock is the operating
+  system's (`fs2` on `desktop.lock`, held by an open file description), so it ends with its process:
+  before, a lock whose recorded owner looked dead could be unlinked and taken over by two
+  contenders at once, and two steps drove the desktop together. A click is placed with the window's
+  own geometry, so it lands where the picture showed instead of offset by the window's corner, and a
+  scroll moves the pointer into the window first, so it is the window's scroll and not CodeMason's.
+  An action counts as attempted before it is done, so a click that typed a prefix and then ran out of
+  time ends as `uncertain` rather than `failed` with the desktop supposedly untouched. The card of a
+  step that has ended is taken away, and answering an expired card no longer lets every later action
+  of that window through unconfirmed. The time limit counts from the start of the step, with the
+  question about looking, `cdmn-desk` is ended when it does not finish an action (before, that action
+  went on beside the next step), and the price check counts the model of a desktop step.
 - **`Allow always` in a session that runs on a remote server** was sent as `allow`, so the server
   asked again the next time. It now gets the answer you gave. The OpenAPI document lists `always`,
   and the `permission_replied` event has the `decision`.

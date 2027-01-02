@@ -217,14 +217,22 @@ async fn test_desktop_step_a_failed_action_is_uncertain_when_an_earlier_one_was_
     )
     .await;
     assert_eq!(result, Ok(Verdict::Uncertain));
+    // One action reached the actor; the second failed before it recorded anything.
     assert_eq!(done.len(), 1);
 }
 
 #[tokio::test]
-async fn test_desktop_step_a_failed_first_action_is_an_error_not_a_verdict() {
+async fn test_desktop_step_a_failed_first_action_is_uncertain_because_it_may_have_acted() {
+    // An actor can type a prefix or press a button and then fail, so a step whose
+    // first action failed cannot claim the desktop is untouched: the attempt is
+    // recorded before the call, which is what makes the verdict `Uncertain` rather
+    // than an error. The actor's own record holds only what it completed.
     let (result, done) = run(true, vec![act(click())], vec![true], Some(0), false, LONG).await;
-    assert!(matches!(result, Err(DesktopError::Failed(_))), "{result:?}");
-    assert_eq!(done.len(), 0, "no action was done");
+    assert_eq!(result, Ok(Verdict::Uncertain), "{result:?}");
+    assert!(
+        done.is_empty(),
+        "the actor failed before it recorded anything"
+    );
 }
 
 #[tokio::test]

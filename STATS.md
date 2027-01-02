@@ -1,6 +1,6 @@
 # Project Statistics
 
-**Version:** 1.0.201
+**Version:** 1.0.202
 
 **Change history:** this file records project statistics only. Release notes,
 per-version change summaries and the commits behind the figures below live in
@@ -11,22 +11,22 @@ per-version change summaries and the commits behind the figures below live in
 
 | Metric | Value |
 |---|---|
-| Total Rust lines | 1,289,197 (1,275,420 in `crates/` + 13,777 in root `src/`/`tests/`) |
-| Total Rust files | 3,014 (2,978 under `crates/` + 36 in root `src/`/`tests/`) |
-| Tests defined | 23,191 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
-| Test files | 1,677 consolidated `tests/test_*.rs` files (1,661 under the crate `tests/` trees + 16 in the root `tests/` tree), plus 124 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
-| Test binaries | 20 consolidated `[[test]] name = "all"` integration targets (one per crate, plus the root `codemason` package) plus the crate lib targets and the root bin |
-| Tests executed | 22,941 run by `cargo nextest run --workspace` on 2026-12-29, all passed (31 more skipped, 10 of them the tests against a Kubernetes cluster) |
+| Total Rust lines | 1,338,605 (1,329,176 in `crates/` + 9,429 in root `src/`/`tests/`) |
+| Total Rust files | 3,146 (3,108 under `crates/` + 38 in root `src/`/`tests/`) |
+| Tests defined | 23,208 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
+| Test files | 1,756 consolidated `tests/test_*.rs` files (1,738 under the crate `tests/` trees + 18 in the root `tests/` tree), plus 124 `tests/inline/*` modules, 21 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
+| Test binaries | 21 consolidated `[[test]] name = "all"` integration targets (one per crate, plus the root `codemason` package) plus the crate lib targets and the root bin |
+| Tests executed | 24,054 run by `cargo nextest run --workspace --no-fail-fast` on 2027-01-02 in 1,371 s, all passed (31 more skipped, 10 of them the tests against a Kubernetes cluster); nextest counts every generated case, so the run is larger than the `#[test]` attribute count above |
 | Line coverage | 87.32% (181,353 of 207,677 instrumented lines; measured 2026-12-13, not re-measured this pass) |
 | Benchmark files | 17 (+1 in `vendor/html2text`) |
 | Tools registered | 159 in 22 families, and 3 more in the desktop app (`workflow_read`, `workflow_draft`, `workflow_propose`) (`mf_screenshot` engine-gated above the shown count); 152 at the `1.0.171` tree, +4 from the GitHub and GitLab review-thread pairs, +1 `trigger_add`, +2 the lazy-loading meta-tools `tool_search` and `load_tools` |
 | Supported languages (code index) | 15+ (Rust, Python, TypeScript/JavaScript, Go, C/C++, Java, OpenSCAD, Terraform, CMake, Gradle, Maven) |
-| Workspace crates | 19 crates in `crates/` plus the root `codemason` binary package (20 workspace members) |
+| Workspace crates | 20 crates in `crates/` plus the root `codemason` binary package (21 workspace members) |
 | Specs on disk | 69 directories in `specs/` |
 | Research output formats | 6 (`report`, `executive-summary`, `comparison-table`, `source-bibliography`, `imrad`, `newsletter`) |
-| Documentation | 27 top-level how-tos (+ 50 generated PDFs), 23 files in `docs/howtos/tools/` (22 per-category tool how-tos + `INDEX.md`, + 46 generated PDFs), 83 files in `docs/howtos/slashcommands/` (command pages + `INDEX.md`, + 174 generated PDFs) |
+| Documentation | 28 top-level how-tos (+ 51 generated PDFs), 23 files in `docs/howtos/tools/` (22 per-category tool how-tos + `INDEX.md`, + 46 generated PDFs), 83 files in `docs/howtos/slashcommands/` (command pages + `INDEX.md`, + 174 generated PDFs) |
 | Authors | 1 |
-| Version | 1.0.201 |
+| Version | 1.0.202 |
 
 The registry stands at **156 tools across 21 families** at `1.0.191`: the GitHub
 and GitLab review follow-through added four tools (`github_reply_review_thread`
@@ -449,12 +449,12 @@ ratios are kept as history rather than re-derived.
 
 ---
 
-_Generated 2026-12-29 (`v1.0.201`): the tables above are re-measured on this
-tree - 3,014 tracked Rust files (2,978 in `crates/` plus 36 in the root `src/` and
-`tests/`), 1,289,197 lines and 23,191 test attributes. The coverage figure
+_Generated 2027-01-02 (`v1.0.202`): the tables above are re-measured on this
+tree - 3,146 tracked Rust files (3,108 in `crates/` plus 38 in the root `src/` and
+`tests/`), 1,338,605 lines and 23,208 test attributes. The coverage figure
 (87.32%) is the 2026-12-13 measurement recorded in
 [`docs/BUILDSTATS.md`](docs/BUILDSTATS.md) and was not re-run for this pass.
-`codemason-telemetry` is deleted, so `crates/` holds 19 packages plus the root
+`codemason-telemetry` is deleted, so `crates/` holds 20 packages plus the root
 binary package. Build, test and coverage costs are recorded in
 [`docs/BUILDSTATS.md`](docs/BUILDSTATS.md); what each release changed is in
 [`CHANGELOG.md`](CHANGELOG.md)._

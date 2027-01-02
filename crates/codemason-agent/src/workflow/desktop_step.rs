@@ -190,12 +190,16 @@ async fn rounds(
         if !confirmed {
             return Err(DesktopError::Declined);
         }
+        // Recorded before it is done, not after: an actor that fails or runs out of
+        // time may already have typed a prefix or pressed a button, so the step cannot
+        // claim the desktop is untouched. `done` is what decides `Uncertain` over
+        // `Failed`, so the intent has to be on it before the side effect is possible.
+        done.push(action.clone());
         parts
             .actor
             .act(window, &action)
             .await
             .map_err(|e| DesktopError::Failed(format!("{e:#}")))?;
-        done.push(action);
     }
 }
 
@@ -275,11 +279,14 @@ impl Confirmations {
             return false;
         };
         let (card, reply) = state.waiting.remove(at);
-        if choice == Choice::AllowAlways {
+        // The loop may have ended meanwhile; then nobody waits for the answer.
+        let answered = reply.send(choice != Choice::Deny).is_ok();
+        // A grant is recorded only when the step is still waiting for this answer. A
+        // card whose step has ended - a time limit, a stopped run - would otherwise
+        // let every later action of that window through unconfirmed.
+        if answered && choice == Choice::AllowAlways {
             state.grants.push((card.session.clone(), card.window));
         }
-        // The loop may have ended meanwhile; then nobody waits for the answer.
-        let _ = reply.send(choice != Choice::Deny); // INTENTIONAL: a step that ended needs no answer
         true
     }
 
@@ -334,7 +341,7 @@ pub struct Asker<'a> {
 impl DesktopConfirm for Asker<'_> {
     async fn confirm(&self, window: u32, action: &Action) -> anyhow::Result<bool> {
         let (reply, answer) = tokio::sync::oneshot::channel();
-        {
+        let id = {
             let mut state = self
                 .board
                 .inner
@@ -348,15 +355,43 @@ impl DesktopConfirm for Asker<'_> {
                 return Ok(true);
             }
             state.next += 1;
+            let id = state.next;
             let pending = PendingAction {
-                id: state.next,
+                id,
                 session: self.session.clone(),
                 window,
                 action: action.clone(),
             };
             state.waiting.push((pending, reply));
-        }
+            id
+        };
+        // The card goes with this call: a step that ends while it waits - a time limit,
+        // a stopped run - must not leave a card behind that nobody is waiting for and
+        // that a person could still "answer".
+        let _card = PendingCard {
+            board: self.board,
+            id,
+        };
         // A question that was dropped without an answer counts as no.
         Ok(answer.await.unwrap_or(false))
+    }
+}
+
+/// Removes the card of one confirmation when the step that raised it is dropped.
+struct PendingCard<'a> {
+    /// The board the card was raised on.
+    board: &'a Confirmations,
+    /// The card's number.
+    id: u64,
+}
+
+impl Drop for PendingCard<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .board
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.waiting.retain(|(action, _)| action.id != self.id);
     }
 }
