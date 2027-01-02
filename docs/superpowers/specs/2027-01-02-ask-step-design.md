@@ -1,7 +1,7 @@
 # Ask for information step (visual workflows, phase 6, item 2)
 
-Status: written on 2027-01-02, waits for the owner's approval. The owner chose fixed options for a
-choice, and agreed to the outline. Scope from item 2 in section 6.7 of
+Status: approved by the owner on 2027-01-02, with the session row mark for approvals and the changes
+to four tests. The owner chose fixed options for a choice. Scope from item 2 in section 6.7 of
 [VISUALWORKFLOW.md](../../plans/VISUALWORKFLOW.md).
 
 ## Intent
@@ -196,7 +196,7 @@ has no such field. An empty message is a warning, as for an approval.
   change of step, run and window; every place that tells of a waiting approval, with a form; the
   session row with a form and with an approval.
 - Each new test is seen failing first. No existing assertion changes without the owner's word.
-- **Asked of the owner with this design:** four existing tests in `crates/codemason-workflow/tests`.
+- **Allowed by the owner on 2027-01-02:** four existing tests in `crates/codemason-workflow/tests`.
   `test_model.rs`, `test_validate.rs` and `test_foreach_format.rs` use version 5 as the example of an
   unknown version, and one of them says "expected 1 to 4". They would use 6 and "1 to 5".
   `test_desktop_format.rs` states that 4 is the newest version and would say 5. They check the same as now.
