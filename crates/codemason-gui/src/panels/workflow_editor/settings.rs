@@ -256,15 +256,22 @@ fn limit(text: &str, range: std::ops::RangeInclusive<u64>) -> Result<u32, String
 }
 
 /// The most a run may cost from `text`, or none when it is empty.
+///
+/// One that the field would show in another way, such as `1.`, is refused: the field
+/// shows what the file holds, so the point was lost and 1.5 became 15.
 fn cost(text: &str) -> Result<Option<f64>, String> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(None);
     }
     let cost = text.parse().ok();
-    cost.filter(|cost: &f64| cost.is_finite() && *cost > 0.0)
-        .map(Some)
-        .ok_or_else(|| "use a number that is more than 0".to_string())
+    let cost = cost
+        .filter(|cost: &f64| cost.is_finite() && *cost > 0.0)
+        .ok_or("use a number that is more than 0")?;
+    if cost.to_string() != text {
+        return Err(format!("write this number as {cost}"));
+    }
+    Ok(Some(cost))
 }
 
 /// The settings while they are drawn.

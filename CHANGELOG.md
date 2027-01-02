@@ -109,6 +109,9 @@
 
 ### Fixed
 
+- **Workflows: a cost limit typed in the editor** lost its decimal point: `1.5` in "Most cost in US
+  dollars" became 15. The field now keeps the point, and asks for the short form of a number such as
+  `2.50`.
 - **`Allow always` in a session that runs on a remote server** was sent as `allow`, so the server
   asked again the next time. It now gets the answer you gave. The OpenAPI document lists `always`,
   and the `permission_replied` event has the `decision`.
