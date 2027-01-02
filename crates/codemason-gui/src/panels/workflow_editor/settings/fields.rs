@@ -195,7 +195,7 @@ impl Settings<'_> {
             FieldType::Choice => {
                 let options = field.options.iter().map(String::as_str);
                 let options = options.filter(|option| !option.is_empty());
-                let names: Vec<&str> = [NO_STARTING_VALUE].into_iter().chain(options).collect();
+                let names: Vec<&str> = std::iter::once(NO_STARTING_VALUE).chain(options).collect();
                 let current = if shown.is_empty() {
                     NO_STARTING_VALUE
                 } else {

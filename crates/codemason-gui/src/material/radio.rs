@@ -78,7 +78,7 @@ pub fn radio(ui: &mut egui::Ui, palette: &Palette, selected: bool, label: &str) 
     let text = ui
         .painter()
         .layout(label.to_owned(), font, on_surface, room);
-    let height = HEIGHT.max(text.size().y + 2.0 * space::SM);
+    let height = HEIGHT.max(2.0f32.mul_add(space::SM, text.size().y));
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     response
         .widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), selected, label));

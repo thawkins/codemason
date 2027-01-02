@@ -162,12 +162,7 @@ fn control_characters_of_a_form_are_not_printed() {
     }]);
     let fields: Vec<Field> = serde_json::from_value(fields).expect("fields");
     let mut shown = Vec::new();
-    let sent = ask(
-        &fields,
-        BTreeMap::new(),
-        &mut "1\ny\n".as_bytes(),
-        &mut shown,
-    );
+    let sent = ask(&fields, BTreeMap::new(), &mut &b"1\ny\n"[..], &mut shown);
     assert!(sent.expect("the terminal works").is_some());
     assert!(
         !shown.contains(&0x1b),
