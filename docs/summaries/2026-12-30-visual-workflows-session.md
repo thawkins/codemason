@@ -18,20 +18,22 @@ this page**, because work went on after it was written (see "Check the state fir
   Rulings are in the ledger `.superpowers/sdd/2026-12-30-desk-tool/progress.md` of the worktree.
 
 - **State on 2027-01-02:** phases 1 to 5 are merged; the desktop step came last (pull request 440,
-  `cf7321cb`) and has not been tried on a real desktop. Phase 6 has begun with its first item, the
-  Condition step, on branch `claude/condition-step`. Its design,
-  [2027-01-02-condition-step-design.md](../superpowers/specs/2027-01-02-condition-step-design.md), is
-  approved, with changes to four existing tests. Its build plan,
-  [2027-01-02-condition-step.md](../superpowers/plans/2027-01-02-condition-step.md), is approved: built in
-  the session itself, with one review of the whole branch at the end. Then a pull request on the owner's
-  word. Progress and rulings are in `.superpowers/sdd/2027-01-02-condition-step/progress.md` of the
-  worktree `.claude/worktrees/desktop-step-type`.
+  `cf7321cb`) and has not been tried on a real desktop. Phase 6: its first item, the Condition step, is
+  merged (pull request 442, `78b79800`). The second, the Ask for information step, is on the local branch
+  `claude/ask-step`, not pushed and without code yet. Its design,
+  [2027-01-02-ask-step-design.md](../superpowers/specs/2027-01-02-ask-step-design.md), is approved, with
+  changes to four existing tests. Its build plan,
+  [2027-01-02-ask-step.md](../superpowers/plans/2027-01-02-ask-step.md), waits for the owner's approval. It
+  asks for one more field in three existing tests. The worktree is `.claude/worktrees/desktop-step-type`.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **2027-01-02** Pull request 442 (Condition step) was merged by auto-merge at the owner's word. The
+  owner chose fixed options for the Ask for information step and approved its design, with the mark on
+  the session row for a waiting form and a waiting approval.
 - **2027-01-02** The Condition step is built, tested (5,643 tests and all checks) and reviewed on
   `claude/condition-step`; push and pull request wait for the owner's word. The review found that a
   cut webhook text with words around it gave a false answer; fixed. A cost limit typed as `1.5` became
