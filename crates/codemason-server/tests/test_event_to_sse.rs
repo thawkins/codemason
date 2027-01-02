@@ -904,6 +904,7 @@ fn test_job_approval_waiting() {
         step: "accept".into(),
         attempt: 2,
         folder: "/work".into(),
+        kind: codemason_types::WaitKind::Approval,
     });
     assert_eq!(name, "job_approval_waiting");
     assert_eq!(

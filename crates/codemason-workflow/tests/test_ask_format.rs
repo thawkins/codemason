@@ -500,3 +500,31 @@ fn the_dry_run_asks_for_the_exit_and_counts_no_agent_and_no_place() {
     run.choose("a", Done).expect("chosen");
     assert_eq!(run.step("b"), DryStep::Running);
 }
+
+#[test]
+fn another_type_keeps_what_still_fits() {
+    let field: Field = serde_json::from_value(json!({
+        "name": "size", "label": "Size", "type": "text", "help": "h", "required": true,
+        "default": "option-2",
+    }))
+    .expect("field");
+    let as_json = |field: Field| serde_json::to_value(field).expect("JSON");
+    let choice = field.with_type(FieldType::Choice);
+    assert_eq!(
+        as_json(choice.clone()),
+        json!({
+            "name": "size", "label": "Size", "type": "choice", "help": "h", "required": true,
+            "default": "option-2", "options": ["option-1", "option-2"],
+        })
+    );
+    let number = choice.clone().with_type(FieldType::Number);
+    assert_eq!(
+        as_json(number),
+        json!({ "name": "size", "label": "Size", "type": "number", "help": "h", "required": true })
+    );
+    let yes_no = choice.with_type(FieldType::YesNo);
+    assert_eq!(
+        as_json(yes_no),
+        json!({ "name": "size", "label": "Size", "type": "yes_no", "help": "h" })
+    );
+}

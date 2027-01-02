@@ -44,6 +44,7 @@ const SUSPENDED_DETAIL: &str = "the previous run is suspended";
 
 /// Detail of a run that was skipped because an approval of the last one waits.
 const WAITING_DETAIL: &str = "the previous run waits for an approval";
+const ANSWER_DETAIL: &str = "the previous run waits for an answer";
 
 /// Detail of a run whose owner stopped reporting.
 const INTERRUPTED_DETAIL: &str = "interrupted: the process running it stopped";
@@ -127,6 +128,8 @@ pub enum Hold {
     Suspended,
     /// Its workflow waits for a person to answer an approval.
     Waiting,
+    /// Its workflow waits for a person to fill in a form.
+    WaitingForAnswer,
 }
 
 /// What a claim of a due time led to.
@@ -744,11 +747,12 @@ fn hold_on(
         &format!(
             "SELECT MIN(CASE \
                  WHEN r.workflow_run_id IS NOT NULL THEN \
-                     CASE {standing} WHEN 'running' THEN 0 WHEN 'waiting' THEN 1 END \
+                     CASE {standing} WHEN 'running' THEN 0 WHEN 'waiting' THEN 1 \
+                         WHEN 'waiting_for_answer' THEN 2 END \
                  WHEN r.ended_at IS NULL AND (r.owner = ?6 OR r.heartbeat_ms >= ?7) \
                      AND (r.workflow IS NOT NULL \
                           OR (r.trigger IN (?4, ?5) AND (?8 OR r.suspended = 0))) \
-                     THEN r.suspended * 2 \
+                     THEN r.suspended * 3 \
              END) \
              FROM scheduled_runs r LEFT JOIN workflow_runs w ON w.id = r.workflow_run_id \
              WHERE r.source = ?1 AND {job} AND (?8 OR r.directory = ?3)",
@@ -771,6 +775,7 @@ fn hold_on(
     Ok(hold.map(|rank| match rank {
         0 => Hold::Running,
         1 => Hold::Waiting,
+        2 => Hold::WaitingForAnswer,
         _ => Hold::Suspended,
     }))
 }
@@ -786,6 +791,7 @@ fn insert_skipped(
         Hold::Running => SKIPPED_DETAIL,
         Hold::Suspended => SUSPENDED_DETAIL,
         Hold::Waiting => WAITING_DETAIL,
+        Hold::WaitingForAnswer => ANSWER_DETAIL,
     };
     let skipped = ScheduledRun {
         ended_at: Some(run.started_at),

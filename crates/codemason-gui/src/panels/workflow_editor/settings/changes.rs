@@ -4,11 +4,11 @@
 //! Dependencies: `codemason-app-core` for the document and its edits.
 
 use codemason_app_core::workflow_editor::{
-    Compare, Document, Edit, Field, Input, Limits, Named, Owner, Repeat, Role, Step, With,
-    Workflow, free_id,
+    Compare, Document, Edit, Field, FieldType, FormField, Input, Limits, Named, Owner, Repeat,
+    Role, Step, With, Workflow, free_id,
 };
 
-use super::{ATTEMPTS, WITH};
+use super::{ATTEMPTS, STARTING_VALUE, WITH};
 
 /// One changed setting. It is made on the document as it is by then, so that two
 /// changes in one frame both count.
@@ -51,6 +51,42 @@ pub(in crate::panels::workflow_editor) enum StepChange {
     /// How it compares, and the `with` that fits.
     Compare(Compare, With),
     With(With),
+    /// A new field at the end of a form.
+    AddField(FormField),
+    /// The field of this name goes.
+    RemoveField(String),
+    /// The field of this name changes places with the one before it, or after it.
+    MoveField {
+        name: String,
+        is_up: bool,
+    },
+    /// The change of the field of this name.
+    OfField(String, FieldChange),
+}
+
+/// One changed setting of a field in a form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::panels::workflow_editor) enum FieldChange {
+    Label(Option<String>),
+    Type(FieldType),
+    Help(Option<String>),
+    Required(bool),
+    Default(Option<With>),
+    Options(Vec<String>),
+}
+
+impl FieldChange {
+    /// Make it in `field`.
+    fn make(self, field: &mut FormField) {
+        match self {
+            Self::Label(to) => field.label = to,
+            Self::Type(to) => *field = field.clone().with_type(to),
+            Self::Help(to) => field.help = to,
+            Self::Required(to) => field.required = to,
+            Self::Default(to) => field.default = to,
+            Self::Options(to) => field.options = to,
+        }
+    }
 }
 
 impl Change {
@@ -61,6 +97,9 @@ impl Change {
             // A number that is half typed stays, when the new comparison has one too.
             Self::Step(id, StepChange::Compare(_, With::Text(_)) | StepChange::With(_)) => {
                 Some(step_field(id, WITH))
+            }
+            Self::Step(id, StepChange::OfField(name, FieldChange::Type(_))) => {
+                Some(Field::of_form(id, STARTING_VALUE, name))
             }
             Self::Step(..)
             | Self::Description(_)
@@ -173,6 +212,22 @@ impl StepChange {
                     ..
                 },
             ) => repeat.max_attempts = to,
+            (Self::AddField(field), Step::Ask { fields, .. }) => fields.push(field),
+            (Self::RemoveField(name), Step::Ask { fields, .. }) => {
+                fields.retain(|field| field.name != name);
+            }
+            (Self::MoveField { name, is_up }, Step::Ask { fields, .. }) => {
+                let at = fields.iter().position(|field| field.name == name);
+                let first = at.and_then(|at| if is_up { at.checked_sub(1) } else { Some(at) });
+                if let Some(first) = first.filter(|first| first + 1 < fields.len()) {
+                    fields.swap(first, first + 1);
+                }
+            }
+            (Self::OfField(name, change), Step::Ask { fields, .. }) => {
+                if let Some(field) = fields.iter_mut().find(|field| field.name == name) {
+                    change.make(field);
+                }
+            }
             (
                 Self::Role(_)
                 | Self::Prompt(_)
@@ -193,7 +248,11 @@ impl StepChange {
                 | Self::Value(_)
                 | Self::Field(_)
                 | Self::Compare(..)
-                | Self::With(_),
+                | Self::With(_)
+                | Self::AddField(_)
+                | Self::RemoveField(_)
+                | Self::MoveField { .. }
+                | Self::OfField(..),
                 Step::Agent { .. }
                 | Step::Command { .. }
                 | Step::Check { .. }

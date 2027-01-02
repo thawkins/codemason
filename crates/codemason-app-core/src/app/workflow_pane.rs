@@ -16,7 +16,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
 use codemason_agent::workflow::{
-    Decided, DisplayStatus, PromptMode, RunHandle, RunHead, WorkflowError, WorkflowService,
+    Decided, DisplayStatus, PromptMode, Reply, RunHandle, RunHead, WorkflowError, WorkflowService,
 };
 use codemason_storage::{CancelOutcome, WorkflowRunRow};
 
@@ -97,6 +97,7 @@ impl App {
         let folder = self.workflow_folder();
         if let Some(read) = landed {
             self.workflow_pane.adopt(read, &folder);
+            self.drop_answered_forms();
         }
         let due = self
             .workflow_pane
@@ -159,7 +160,10 @@ impl App {
             WorkflowPaneAction::Approve { note, .. } | WorkflowPaneAction::Reject { note, .. } => {
                 Some(note.clone())
             }
-            WorkflowPaneAction::Cancel | WorkflowPaneAction::Resume => None,
+            WorkflowPaneAction::Answer { .. }
+            | WorkflowPaneAction::Decline { .. }
+            | WorkflowPaneAction::Cancel
+            | WorkflowPaneAction::Resume => None,
         };
         // A live runner keeps the run, and the session that shows it.
         let continues =
@@ -180,6 +184,16 @@ impl App {
             note,
             task,
         });
+    }
+
+    /// Drop the drafts of the shown run whose form waits no more, as it was read.
+    fn drop_answered_forms(&mut self) {
+        let Some(view) = &self.workflow_pane.run else {
+            return;
+        };
+        let run = &view.report.run.run_session_id;
+        self.workflow_forms
+            .retain(|draft, _| draft.run != *run || view.still_asks(draft));
     }
 
     /// Whether an action of the workflow pane runs, or its result is not
@@ -281,35 +295,49 @@ async fn act(
             "This run belongs to {run_folder}. Here it can only be viewed."
         )));
     }
-    let (step, attempt, approve, note) = match action {
+    let prompts = PromptMode::Ask;
+    let (step, done, decided) = match action {
         WorkflowPaneAction::Approve {
             step,
             attempt,
             note,
-        } => (step, attempt, true, note),
+        } => {
+            let decided = service.decide(&id, Some(&step), Some(attempt), true, &note, prompts);
+            let decided = decided.await?;
+            (step, "approved", decided)
+        }
         WorkflowPaneAction::Reject {
             step,
             attempt,
             note,
-        } => (step, attempt, false, note),
+        } => {
+            let decided = service.decide(&id, Some(&step), Some(attempt), false, &note, prompts);
+            let decided = decided.await?;
+            (step, "rejected", decided)
+        }
+        WorkflowPaneAction::Answer {
+            step,
+            attempt,
+            typed,
+        } => {
+            let reply = Reply::Answers(typed);
+            let decided = service.answer(&id, Some(&step), Some(attempt), reply, prompts);
+            let decided = decided.await?;
+            (step, "answered", decided)
+        }
+        WorkflowPaneAction::Decline { step, attempt } => {
+            let reply = Reply::Decline;
+            let decided = service.answer(&id, Some(&step), Some(attempt), reply, prompts);
+            let decided = decided.await?;
+            (step, "declined", decided)
+        }
         WorkflowPaneAction::Cancel => return cancel(&service, &id).await,
         WorkflowPaneAction::Resume => {
-            let handle = service.resume(&id, PromptMode::Ask).await?;
+            let handle = service.resume(&id, prompts).await?;
             let text = format!("run `{id}` continues here");
             return Ok((text, continued(&service, handle).await));
         }
     };
-    let decided = service
-        .decide(
-            &id,
-            Some(&step),
-            Some(attempt),
-            approve,
-            &note,
-            PromptMode::Ask,
-        )
-        .await?;
-    let done = if approve { "approved" } else { "rejected" };
     let text = format!("{done} step `{step}` of run `{id}`");
     let result = match decided {
         Decided::Continued(handle) => continued(&service, handle).await,

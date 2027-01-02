@@ -21,7 +21,7 @@ use std::borrow::Cow;
 
 use codemason_app_core::app::App;
 use codemason_app_core::workflow_dry_run::{DryEnd, DryRun, DryRunView, DryStep, Shown};
-use codemason_app_core::workflow_editor::{Document, Input, Step};
+use codemason_app_core::workflow_editor::{Document, FieldType, FormField, Input, Step};
 use codemason_app_core::workflow_pane::{Exit, StepState, card_kind};
 use egui::{Event, FontId, Id, Key, Rect, Response, Role, ScrollArea, Vec2, WidgetInfo};
 
@@ -29,6 +29,7 @@ use super::super::workflow::{StepList, look};
 use super::super::workflow_canvas::{Canvas, CanvasEvent, canvas};
 use super::super::workflow_tab::keyboard::{is_covered, is_entered, takes_keyboard};
 use super::keyboard::list_id;
+use super::proposal::one_line;
 use super::scroll_box::{ScrollBox, keep_arrows, plain_keys};
 use super::settings::{COMMAND, COMPARISON, CONTEXT, GOAL, MESSAGE, PROMPT};
 use super::{
@@ -609,6 +610,11 @@ impl Pane<'_> {
         if is_told_more {
             self.text(ui, VERDICT);
         }
+        if let Step::Ask { fields, .. } = step {
+            for field in fields {
+                self.text(ui, &field_words(field));
+            }
+        }
     }
 
     /// The command, prompt or message `text`, which is named `label`. One that is
@@ -729,4 +735,16 @@ impl Pane<'_> {
             ui.vertical(|ui| paragraph(ui, &text, text_size::BODY, colour));
         });
     }
+}
+
+/// A field of a form in one line: its label, what it takes and whether it is required.
+fn field_words(field: &FormField) -> String {
+    let takes = match field.kind {
+        FieldType::Text => "text".to_string(),
+        FieldType::Number => "number".to_string(),
+        FieldType::Choice => field.options.join(" or "),
+        FieldType::YesNo => "yes or no".to_string(),
+    };
+    let rule = if field.required { ", required" } else { "" };
+    one_line(&format!("{}: {takes}{rule}", field.shown_label()))
 }

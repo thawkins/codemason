@@ -834,3 +834,127 @@ fn control_characters_never_reach_the_terminal() {
         }
     }
 }
+
+/// A run of a workflow with `steps`, none of which follows another, that waits.
+fn waiting_run(f: &Fixture, steps: &Value) -> String {
+    let workflow = json!({ "version": 5, "name": "ship", "steps": steps });
+    f.save_file("ship", &workflow);
+    f.cdmn(&["run", "ship", "--yes"]).expect(3);
+    f.storage().workflow_runs(1).expect("runs").remove(0).id
+}
+
+fn form() -> Value {
+    json!({
+        "type": "ask",
+        "message": "Which release?",
+        "fields": [
+            { "name": "version", "label": "Version", "type": "text", "required": true },
+            { "name": "testers", "type": "number", "default": 3 },
+        ],
+    })
+}
+
+#[test]
+fn answer_and_decline_need_the_persons_terminal() {
+    let f = Fixture::new();
+    let run = waiting_run(&f, &json!({ "details": form() }));
+
+    for args in [&["answer"][..], &["decline"]] {
+        // An unknown run shows that nothing is looked up first.
+        for run in [run.as_str(), "absent"] {
+            let why = f.cdmn(&[args, &[run]].concat()).expect_error(2);
+            assert!(why.contains("terminal"), "{why}");
+            assert!(!why.contains("no workflow run"), "{why}");
+        }
+    }
+    let given = ["answer", &run, "details", "version=1", "testers=2", "--yes"];
+    f.cdmn(&given).expect_error(2);
+
+    let status = f.cdmn(&["status", &run]).expect(0);
+    assert!(status.contains("**waiting**"), "{status}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shell_of_codemason_cannot_answer_from_a_terminal_of_its_own() {
+    let f = Fixture::new();
+    let run = waiting_run(&f, &json!({ "details": form() }));
+    for sub in ["answer", "decline"] {
+        let sneak = format!("{}; true", decide_in_own_terminal(sub, &run));
+        f.save(sub, &[("sneak", command(&sneak))]);
+        f.cdmn(&["run", sub, "--yes"]).expect(0);
+        let why = read(&f.project().join("log"));
+        assert!(why.contains("started by codemason"), "{sub}: {why}");
+        let status = f.cdmn(&["status", &run]).expect(0);
+        assert!(status.contains("**waiting**"), "{sub}: {status}");
+    }
+}
+
+/// What the terminal of a person showed who ran `cdmn workflow <args>` there and typed
+/// `typed`. See [`a_person_approves_in_a_terminal`].
+#[cfg(target_os = "linux")]
+fn in_terminal_of_a_person(f: &Fixture, args: &str, typed: &str) -> String {
+    std::fs::write(f.project().join("typed"), typed).expect("what is typed");
+    let cdmn = env!("CARGO_BIN_EXE_cdmn");
+    let run = format!(
+        "sleep 1; rm -f ended; (cat typed; sleep 20) | python3 -c 'import pty, sys; \
+         pty.spawn(sys.argv[1:])' '{cdmn}' workflow {args} > log 2>&1; touch ended"
+    );
+    let root = f.root.path();
+    let _ = std::fs::remove_file(f.project().join("ended"));
+    let started = Command::new("setsid")
+        .args(["--fork", "bash", "-c", &run])
+        .current_dir(f.project())
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("HOME", root.join("home"))
+        .env_remove("CODEMASON_CONFIG")
+        .env_remove("CODEMASON_CONFIG_CONTENT")
+        .status()
+        .expect("setsid");
+    assert!(started.success());
+    f.wait_for("ended");
+    read(&f.project().join("log"))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_person_answers_in_a_terminal() {
+    let f = Fixture::new();
+    let run = waiting_run(&f, &json!({ "details": form() }));
+
+    // Without a yes at the end nothing is stored.
+    let told = in_terminal_of_a_person(&f, &format!("answer {run}"), "1.0\n\nn\n");
+    assert!(told.contains("Nothing was sent"), "{told}");
+    let status = f.cdmn(&["status", &run]).expect(0);
+    assert!(status.contains("**waiting**"), "{status}");
+
+    let args = format!("answer {run} details testers=8");
+    let told = in_terminal_of_a_person(&f, &args, "1.0\ny\n");
+    assert!(told.contains("Which release?"), "{told}");
+    assert!(told.contains("Answered `details`"), "{told}");
+    assert!(told.contains("**completed**"), "{told}");
+    let steps = f.storage().workflow_steps(&run).expect("steps");
+    let stored = r#"{"version":"1.0","testers":8}"#;
+    assert_eq!(steps[0].output.as_deref(), Some(stored));
+}
+
+#[test]
+fn status_names_the_right_command_for_each_waiting_step() {
+    let f = Fixture::new();
+    let steps = json!({ "accept": approval("Accept?"), "details": form() });
+    let run = waiting_run(&f, &steps);
+    let status = f.cdmn(&["status", &run]).expect(0);
+    let short = &run[..8];
+    for command in [
+        format!("cdmn workflow approve {short} accept"),
+        format!("cdmn workflow answer {short} details"),
+        format!("cdmn workflow decline {short} details"),
+    ] {
+        assert!(status.contains(&command), "{command}: {status}");
+    }
+    assert!(
+        !status.contains(&format!("approve {short} details")),
+        "{status}"
+    );
+}

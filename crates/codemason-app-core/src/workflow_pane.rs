@@ -25,7 +25,7 @@ use codemason_storage::{
 };
 use codemason_types::strutil::floor_char_boundary;
 use codemason_workflow::items::item_text;
-pub use codemason_workflow::{Exit, Link};
+pub use codemason_workflow::{AnswerError, Exit, Field, FieldType, Link, answer_text};
 use codemason_workflow::{Step, Workflow, condition_words, layout};
 use tokio::task::JoinHandle;
 
@@ -233,6 +233,8 @@ pub struct StepView {
     pub progress: Option<String>,
     /// What a condition compares, in words; `None` for any other step.
     pub comparison: Option<String>,
+    /// What a form asks for; empty for any other step.
+    pub fields: Vec<Field>,
     /// The items of each attempt of a For each step, in order.
     items: BTreeMap<u32, Vec<ItemView>>,
 }
@@ -299,6 +301,21 @@ impl Graph {
     }
 }
 
+/// One asking of a form, whose draft is kept.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FormKey {
+    /// The session of the run.
+    pub run: String,
+    /// Id of the step.
+    pub step: String,
+    /// The attempt that asks.
+    pub attempt: u32,
+}
+
+/// What is typed in forms that are not sent yet, by the names of their fields. Only what
+/// differs from what a field holds at first, so a form without any is not in it.
+pub type FormDrafts = BTreeMap<FormKey, BTreeMap<String, String>>;
+
 /// What a person can do with the shown run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkflowPaneAction {
@@ -319,6 +336,23 @@ pub enum WorkflowPaneAction {
         attempt: u32,
         /// What later steps read as its output; can be empty.
         note: String,
+    },
+    /// Send the answers of a form that waits.
+    Answer {
+        /// Id of the step.
+        step: String,
+        /// The attempt whose form was shown. Refused when another one waits.
+        attempt: u32,
+        /// What was typed, by the names of the fields; one that is not here has what it
+        /// holds at first.
+        typed: BTreeMap<String, String>,
+    },
+    /// Decline to fill in a form that waits.
+    Decline {
+        /// Id of the step.
+        step: String,
+        /// The attempt whose form was shown. Refused when another one waits.
+        attempt: u32,
     },
     /// Stop the run.
     Cancel,
@@ -423,14 +457,38 @@ impl RunView {
         let status = self.report.status;
         let possible = match action {
             WorkflowPaneAction::Approve { step, .. } | WorkflowPaneAction::Reject { step, .. } => {
-                self.steps
-                    .iter()
-                    .any(|shown| shown.id == *step && shown.state == StepState::Waiting)
+                self.waits_for(step) && !self.is_form(step)
+            }
+            WorkflowPaneAction::Answer { step, .. } | WorkflowPaneAction::Decline { step, .. } => {
+                self.waits_for(step) && self.is_form(step)
             }
             WorkflowPaneAction::Cancel => true,
             WorkflowPaneAction::Resume => status == DisplayStatus::Interrupted,
         };
         self.own_folder && self.is_unfinished() && possible
+    }
+
+    /// Whether the step `id` waits for a person, as far as the run was read.
+    #[must_use]
+    pub fn waits_for(&self, id: &str) -> bool {
+        let mut steps = self.steps.iter();
+        self.is_unfinished() && steps.any(|step| step.id == id && step.state == StepState::Waiting)
+    }
+
+    /// Whether the step `id` is a form.
+    fn is_form(&self, id: &str) -> bool {
+        let mut steps = self.steps.iter();
+        steps.any(|step| step.id == id && !step.fields.is_empty())
+    }
+
+    /// Whether this is the run and the attempt that `draft` was typed for, and it
+    /// still waits.
+    pub(crate) fn still_asks(&self, draft: &FormKey) -> bool {
+        let attempt = |step: &StepView| step.attempts.last().map(|latest| latest.attempt);
+        let mut steps = self.steps.iter();
+        self.report.run.run_session_id == draft.run
+            && self.waits_for(&draft.step)
+            && steps.any(|step| step.id == draft.step && attempt(step) == Some(draft.attempt))
     }
 
     /// The step to show first: the first that waits, else the first that
@@ -452,6 +510,10 @@ impl StepView {
             attempts: Vec::new(),
             progress: None,
             comparison: step.and_then(comparison),
+            fields: match step {
+                Some(Step::Ask { fields, .. }) => fields.clone(),
+                _ => Vec::new(),
+            },
             items: BTreeMap::new(),
         }
     }

@@ -94,6 +94,21 @@ impl Field {
             .unwrap_or(&self.name)
     }
 
+    /// The same field with another type. What does not fit that type goes: the options,
+    /// the starting value and that it is required. A choice starts with two options.
+    #[must_use]
+    pub fn with_type(mut self, kind: FieldType) -> Self {
+        self.kind = kind;
+        if kind != FieldType::Choice {
+            self.options.clear();
+        } else if self.options.is_empty() {
+            self.options = vec!["option-1".to_owned(), "option-2".to_owned()];
+        }
+        self.required &= kind != FieldType::YesNo;
+        self.default = self.default.take().filter(|default| self.accepts(default));
+        self
+    }
+
     /// What the field holds at first, as it would be typed.
     pub fn starting_text(&self) -> String {
         match (&self.default, self.kind) {

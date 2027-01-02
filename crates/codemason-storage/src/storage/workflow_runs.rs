@@ -15,6 +15,7 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use super::Storage;
 use super::workflow_parts::{cancel_parts, interrupt_parts};
+use codemason_types::WaitKind;
 
 /// What a new workflow run is created from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,7 +100,7 @@ pub struct WorkflowRunHead {
     pub has_waiting_step: bool,
 }
 
-/// A run with an approval that nobody has decided yet.
+/// A run with an approval or a form that waits for a person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitingWorkflowRun {
     /// Unique run id.
@@ -108,8 +109,35 @@ pub struct WaitingWorkflowRun {
     pub run_session_id: String,
     /// Session the run was started from, if any.
     pub starter_session_id: Option<String>,
-    /// Since when the approval waits that has waited longest.
+    /// Since when the step waits that has waited longest.
     pub waiting_since_ms: i64,
+    /// What it waits for: an approval when at least one waits.
+    pub kind: WaitKind,
+}
+
+/// The SQL expression for whether the step `s` of the run `w` is a form, as 0 or 1.
+/// It is read from the run's own copy of the workflow. Of a copy that cannot be read
+/// nothing is a form.
+///
+/// # Arguments
+///
+/// * `w`, `s` - the names of the two tables in the statement.
+pub(super) fn is_form_sql(w: &str, s: &str) -> String {
+    // The cases keep `json_extract` from a text that is no JSON, which is an error.
+    format!(
+        "CASE WHEN json_valid({w}.source) THEN \
+         COALESCE(json_extract({w}.source, '$.steps.\"' || {s}.step || '\".type') = 'ask', 0) \
+         ELSE 0 END"
+    )
+}
+
+/// The kind of a step, from the value of [`is_form_sql`].
+pub(super) const fn wait_kind(is_form: bool) -> WaitKind {
+    if is_form {
+        WaitKind::Answer
+    } else {
+        WaitKind::Approval
+    }
 }
 
 /// Where a workflow run stands.
@@ -784,7 +812,7 @@ impl Storage {
         Ok(rows)
     }
 
-    /// Every run with an approval that nobody has decided yet, once, the longest
+    /// Every run with an approval or a form that waits for a person, once, the longest
     /// wait first. A run that ends has none left.
     ///
     /// # Errors
@@ -792,12 +820,13 @@ impl Storage {
     /// Returns an error if the query fails.
     pub fn waiting_workflow_runs(&self) -> Result<Vec<WaitingWorkflowRun>> {
         let conn = lock_conn_read!(self)?;
-        let mut stmt = conn.prepare_cached(
+        let mut stmt = conn.prepare_cached(&format!(
             "SELECT r.id, r.run_session_id, r.starter_session_id, \
-             MIN(s.started_ms) AS waiting_since_ms \
+             MIN(s.started_ms) AS waiting_since_ms, MIN({}) AS is_form \
              FROM workflow_steps s JOIN workflow_runs r ON r.id = s.run_id \
              WHERE s.status = 'waiting' GROUP BY r.id ORDER BY waiting_since_ms, r.id",
-        )?;
+            is_form_sql("r", "s")
+        ))?;
         let rows = stmt
             .query_map([], |row| {
                 Ok(WaitingWorkflowRun {
@@ -805,6 +834,7 @@ impl Storage {
                     run_session_id: row.get("run_session_id")?,
                     starter_session_id: row.get("starter_session_id")?,
                     waiting_since_ms: row.get("waiting_since_ms")?,
+                    kind: wait_kind(row.get("is_form")?),
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

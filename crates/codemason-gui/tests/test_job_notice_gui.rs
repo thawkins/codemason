@@ -639,6 +639,7 @@ fn it_comes_up_in_an_idle_window() {
         step: "accept".to_string(),
         attempt: 1,
         folder: folder.display().to_string(),
+        kind: codemason_types::WaitKind::Approval,
     };
     rig.agent.send(event).expect("the window listens");
     let deadline = Instant::now() + Duration::from_secs(30);

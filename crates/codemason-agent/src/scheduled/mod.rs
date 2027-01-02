@@ -156,6 +156,9 @@ pub enum StartError {
     /// The last run of this job waits for a person to answer an approval.
     #[error("`{0}` waits for an approval: answer it or cancel its run first")]
     WaitsForApproval(String),
+    /// Its run waits for a person to fill in a form.
+    #[error("`{0}` waits for an answer: answer it or cancel its run first")]
+    WaitsForAnswer(String),
     /// What the job needs is not to be had now, for this reason.
     #[error("{0}")]
     Refused(String),
@@ -474,7 +477,8 @@ impl JobEngine {
                 last_run: last_run.max(job.last_fired),
                 switched_on: job.enabled,
                 running: hold.is_some(),
-                waiting: hold == Some(Hold::Waiting),
+                waiting: matches!(hold, Some(Hold::Waiting | Hold::WaitingForAnswer)),
+                waits_for_answer: hold == Some(Hold::WaitingForAnswer),
                 repeated: false,
                 backend,
                 webhook_secret: None,
@@ -569,7 +573,8 @@ impl JobEngine {
                 last_run,
                 switched_on: service_on && def.enabled,
                 running: hold.is_some(),
-                waiting: hold == Some(Hold::Waiting),
+                waiting: matches!(hold, Some(Hold::Waiting | Hold::WaitingForAnswer)),
+                waits_for_answer: hold == Some(Hold::WaitingForAnswer),
                 repeated,
                 backend,
                 webhook_secret: WebhookSecret::of(&def),
@@ -990,6 +995,7 @@ impl JobEngine {
         }
         Err(match hold {
             Some(Hold::Waiting) => StartError::WaitsForApproval(started.job.id),
+            Some(Hold::WaitingForAnswer) => StartError::WaitsForAnswer(started.job.id),
             // `None`: it ended a moment ago.
             Some(Hold::Running | Hold::Suspended) | None => {
                 StartError::AlreadyRunning(started.job.id)

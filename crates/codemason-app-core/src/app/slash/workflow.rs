@@ -16,13 +16,14 @@ use std::sync::atomic::Ordering;
 use codemason_agent::event::Event;
 use codemason_agent::permission::PermissionRequest;
 use codemason_agent::workflow::{
-    Decided, DisplayStatus, LoadedWorkflow, PromptMode, RunEnd, RunHandle, WorkflowError,
-    WorkflowService, render, split_inputs, split_note,
+    Decided, DisplayStatus, LoadedWorkflow, PromptMode, Reply as FormReply, RunEnd, RunHandle,
+    WorkflowError, WorkflowService, form_of, render, split_inputs, split_note,
 };
 use codemason_storage::{CancelOutcome, WorkflowRunRow};
+use codemason_workflow::Field;
 
 use crate::app::state::{App, LogLevel, WorkflowRunLink};
-use crate::workflow_pane::WorkflowSide;
+use crate::workflow_pane::{FormKey, WorkflowSide};
 
 /// What a person types before a subcommand.
 const COMMAND: &str = "/workflow";
@@ -54,6 +55,8 @@ const HELP: &str = "## /workflow - multi-agent workflows\n\n\
      this folder |\n\
      | `/workflow approve <run> [step] [note]` | Approve a waiting step |\n\
      | `/workflow reject <run> [step] [note]` | Reject a waiting step |\n\
+     | `/workflow answer <run> [step]` | Show the form of a waiting step in the workflow pane |\n\
+     | `/workflow decline <run> [step]` | Decline the form of a waiting step |\n\
      | `/workflow cancel <run>` | Stop a run |\n\
      | `/workflow resume <run>` | Continue an interrupted run |\n\
      | `/workflow help` | Show this help |\n\n\
@@ -91,6 +94,8 @@ impl App {
             "view" => self.workflow_view(rest).await,
             "approve" => self.workflow_decide(rest, true).await,
             "reject" => self.workflow_decide(rest, false).await,
+            "answer" => self.workflow_answer(rest).await,
+            "decline" => self.workflow_decline(rest).await,
             "cancel" => self.workflow_cancel(rest).await,
             "resume" => self.workflow_resume(rest).await,
             "help" | "--help" | "-h" => Ok((HELP.to_string(), "workflow: help")),
@@ -272,17 +277,74 @@ impl App {
         let service = self.workflow_service();
         let before = service.status(Some(run)).await?;
         let id = before.run.id;
-        let short = render::short_run_id(&id);
         let waiting: Vec<String> = before.waiting.into_iter().map(|w| w.step).collect();
         let (step, note) = split_note(&waiting, words);
         let decided = service
             .decide(&id, step, None, approve, note, PromptMode::Ask)
             .await?;
         // Without a step, the only one that waited was decided.
-        let step = render::code(
-            step.or(waiting.first().map(String::as_str))
-                .unwrap_or("step"),
-        );
+        let step = step.or(waiting.first().map(String::as_str));
+        self.after_decision(service, &id, step.unwrap_or("step"), done, decided)
+            .await
+    }
+
+    /// Show the form of a waiting step, where a person fills it in.
+    async fn workflow_answer(&mut self, args: &str) -> Result<Reply, WorkflowError> {
+        let (run, step) = first_word(args);
+        if run.is_empty() || step.contains(char::is_whitespace) {
+            return Ok(usage("answer <run> [step]"));
+        }
+        let report = self.workflow_service().status(Some(run)).await?;
+        let form = report
+            .waiting
+            .iter()
+            .map(|waiting| &waiting.step)
+            .find(|it| (step.is_empty() || *it == step) && form_of(&report.run, it).is_some());
+        let Some(form) = form else {
+            return Err(WorkflowError::Refused(format!(
+                "no such form waits in this run.\n\n{}",
+                render::status(&report, COMMAND)
+            )));
+        };
+        let reply = self.workflow_view(&report.run.id).await?;
+        self.select_step_of_run(&report.run.id, form);
+        Ok(reply)
+    }
+
+    async fn workflow_decline(&mut self, args: &str) -> Result<Reply, WorkflowError> {
+        let (run, step) = first_word(args);
+        if run.is_empty() || step.contains(char::is_whitespace) {
+            return Ok(usage("decline <run> [step]"));
+        }
+        let step = (!step.is_empty()).then_some(step);
+        let service = self.workflow_service();
+        let before = service.status(Some(run)).await?;
+        let id = before.run.id;
+        let decided = service
+            .answer(&id, step, None, FormReply::Decline, PromptMode::Ask)
+            .await?;
+        let only = before.waiting.first().map(|waiting| waiting.step.as_str());
+        let step = step.or(only).unwrap_or("step");
+        self.after_decision(service, &id, step, "Declined", decided)
+            .await
+    }
+
+    /// Follow a run that continues after a decision, and say what became of it.
+    ///
+    /// # Arguments
+    ///
+    /// * `service` - what has stored the decision.
+    /// * `id` - the run.
+    /// * `done` - what the person did with `step`, such as `Approved`.
+    async fn after_decision(
+        &mut self,
+        service: WorkflowService,
+        id: &str,
+        step: &str,
+        done: &str,
+        decided: Decided,
+    ) -> Result<Reply, WorkflowError> {
+        let (short, step) = (render::short_run_id(id), render::code(step));
         Ok(match decided {
             Decided::Continued(handle) => {
                 self.follow_workflow_run(service, handle).await;
@@ -302,7 +364,7 @@ impl App {
             Decided::Stored => {
                 // The runner can be in another process, whose events do not
                 // reach this app, so the reply shows what is stored now.
-                let report = service.status(Some(&id)).await?;
+                let report = service.status(Some(id)).await?;
                 if !matches!(
                     report.status,
                     DisplayStatus::Running | DisplayStatus::Waiting
@@ -481,6 +543,17 @@ impl App {
         });
     }
 
+    /// The fields of `step` of the run `run_id`, when it is a form.
+    fn form_of_run(&self, run_id: &str, step: &str) -> Option<Vec<Field>> {
+        match self.storage.workflow_run(run_id) {
+            Ok(run) => form_of(&run?, step),
+            Err(e) => {
+                tracing::warn!(error = %e, "workflow run not read");
+                None
+            }
+        }
+    }
+
     /// Drop what routes the prompts of the run in `run_session` to a session.
     pub(in crate::app) fn forget_workflow_run(&mut self, run_session: &str) {
         self.workflow_runs.remove(run_session);
@@ -591,6 +664,8 @@ impl App {
                 self.workflow_approvals.insert(approval);
             } else {
                 self.workflow_approvals.remove(&approval);
+                let is_of_step = |form: &FormKey| form.run == run_session && form.step == step;
+                self.workflow_forms.retain(|form, _| !is_of_step(form));
             }
             self.note_whether_run_waits(run_session);
         }
@@ -645,7 +720,10 @@ impl App {
         }
         let text = match (step, message) {
             (Some(step), Some(message)) if status == DisplayStatus::Waiting.as_str() => {
-                render::approval(workflow, run_id, step, message, COMMAND)
+                match self.form_of_run(run_id, step) {
+                    Some(fields) => render::form(workflow, run_id, step, message, &fields, COMMAND),
+                    None => render::approval(workflow, run_id, step, message, COMMAND),
+                }
             }
             (step, message) => {
                 let part = step.map_or_else(String::new, |s| format!(", step {}", render::code(s)));

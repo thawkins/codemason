@@ -46,6 +46,7 @@ mod panic_hook;
 mod plugins;
 mod scheduled_cli;
 mod workflow_cli;
+mod workflow_form;
 
 use crate::interactive_mode::{InteractiveArgs, Mode};
 

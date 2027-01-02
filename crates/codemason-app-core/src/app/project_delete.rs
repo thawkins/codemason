@@ -212,8 +212,13 @@ impl Elsewhere {
 
 /// The refusal while job `id` runs, or its run waits for an approval.
 fn running_job((source, id, hold): &(JobSource, String, Hold)) -> String {
-    if *hold == Hold::Waiting {
-        return format!("scheduled job `{id}` waits for an approval; answer it or cancel its run");
+    let waits_for = match hold {
+        Hold::Waiting => Some("an approval"),
+        Hold::WaitingForAnswer => Some("an answer"),
+        Hold::Running | Hold::Suspended => None,
+    };
+    if let Some(what) = waits_for {
+        return format!("scheduled job `{id}` waits for {what}; answer it or cancel its run");
     }
     let what_to_do = match source {
         JobSource::App => "stop it or wait until it ends",

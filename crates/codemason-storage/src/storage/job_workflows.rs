@@ -14,25 +14,29 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use codemason_types::sanitize::redact_secrets;
 use codemason_types::strutil::short_prefix;
-use codemason_types::{JobSource, RunOutcome, RunStanding, ScheduledRun};
+use codemason_types::{JobSource, RunOutcome, RunStanding, ScheduledRun, WaitKind};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::Storage;
 use super::scheduled::{RUN_COLUMNS, RunOwner, run_from_row};
-use super::workflow_runs::{NewWorkflowRun, insert_run_on, interrupt_steps};
+use super::workflow_runs::{
+    NewWorkflowRun, insert_run_on, interrupt_steps, is_form_sql, wait_kind,
+};
 
 /// How long after its last answer a parked run still counts as running. For a
 /// moment nothing waits and nobody runs it: the process that took the answer has
 /// yet to take the run.
 const TAKE_UP_MS: i64 = 60_000;
 
-/// An approval, by its step and the attempt that asks.
+/// A step that waits for a person, by its id and the attempt that asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitingStep {
     /// Step id in the workflow.
     pub step: String,
     /// Attempt number, from 1.
     pub attempt: u32,
+    /// What it waits for.
+    pub kind: WaitKind,
 }
 
 /// An approval that waits in a run that a job started.
@@ -82,20 +86,24 @@ pub enum Settled {
 }
 
 /// The SQL expression for how the workflow run `w` stands: `running`,
-/// `waiting`, `interrupted` or its final status.
+/// `waiting` (for an approval, at least), `waiting_for_answer` (only for forms),
+/// `interrupted` or its final status.
 ///
 /// # Arguments
 ///
 /// * `now_ms`, `stale_before_ms` - the placeholders of those two fields of a
 ///   [`RunOwner`].
 pub(super) fn standing_sql(now_ms: &str, stale_before_ms: &str) -> String {
+    let is_form = is_form_sql("w", "s");
     format!(
         "CASE \
          WHEN w.status IN ('completed', 'failed', 'cancelled') THEN w.status \
          WHEN w.status = 'running' AND w.owner IS NOT NULL \
              AND w.heartbeat_ms >= {stale_before_ms} THEN 'running' \
+         WHEN w.status = 'waiting' AND EXISTS (SELECT 1 FROM workflow_steps s \
+             WHERE s.run_id = w.id AND s.status = 'waiting' AND NOT {is_form}) THEN 'waiting' \
          WHEN w.status = 'waiting' AND EXISTS (SELECT 1 FROM workflow_steps \
-             WHERE run_id = w.id AND status = 'waiting') THEN 'waiting' \
+             WHERE run_id = w.id AND status = 'waiting') THEN 'waiting_for_answer' \
          WHEN w.status = 'waiting' AND {now_ms} - (SELECT MAX(ended_ms) \
              FROM workflow_steps WHERE run_id = w.id) < {TAKE_UP_MS} THEN 'running' \
          ELSE 'interrupted' END"
@@ -107,6 +115,7 @@ fn standing_from(value: &str) -> RunStanding {
     match value {
         "running" => RunStanding::Running,
         "waiting" => RunStanding::Waiting,
+        "waiting_for_answer" => RunStanding::WaitingForAnswer,
         "completed" => RunStanding::Ended(RunOutcome::Success),
         "failed" => RunStanding::Ended(RunOutcome::Error),
         "cancelled" => RunStanding::Ended(RunOutcome::Cancelled),
@@ -264,7 +273,7 @@ impl Storage {
             return Ok(Settled::Unchanged);
         };
         let (outcome, ended_ms, detail) = match open.standing {
-            RunStanding::Running | RunStanding::Waiting => {
+            RunStanding::Running | RunStanding::Waiting | RunStanding::WaitingForAnswer => {
                 let announce = if rule.announce {
                     mark_announced(&tx, run, &open)?
                 } else {
@@ -322,12 +331,14 @@ impl Storage {
     /// Returns an error if the query fails.
     pub fn waiting_job_approvals(&self) -> Result<Vec<JobApproval>> {
         let conn = lock_conn_read!(self)?;
-        let mut stmt = conn.prepare_cached(
-            "SELECT r.source, r.job_id, w.name, w.id AS run_id, w.working_dir, s.step, s.attempt \
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT r.source, r.job_id, w.name, w.id AS run_id, w.working_dir, s.step, s.attempt, \
+             {} AS is_form \
              FROM workflow_steps s JOIN workflow_runs w ON w.id = s.run_id \
              JOIN scheduled_runs r ON r.workflow_run_id = w.id \
              WHERE s.status = 'waiting' ORDER BY s.started_ms, s.rowid",
-        )?;
+            is_form_sql("w", "s")
+        ))?;
         let approvals = stmt
             .query_map([], |row| {
                 let source: String = row.get("source")?;
@@ -340,6 +351,7 @@ impl Storage {
                     step: WaitingStep {
                         step: row.get("step")?,
                         attempt: row.get("attempt")?,
+                        kind: wait_kind(row.get("is_form")?),
                     },
                 })
             })?
@@ -445,24 +457,31 @@ fn open_run(conn: &Connection, run: &str, at: RunOwner<'_>) -> rusqlite::Result<
 fn mark_announced(conn: &Connection, run: &str, open: &OpenRun) -> Result<Vec<WaitingStep>> {
     let announced: Vec<(String, u32)> = serde_json::from_str(&open.announced)?;
     let waiting = conn
-        .prepare_cached(
-            "SELECT step, attempt FROM workflow_steps \
-             WHERE run_id = ?1 AND status = 'waiting' ORDER BY started_ms, rowid",
-        )?
+        .prepare_cached(&format!(
+            "SELECT s.step, s.attempt, {} \
+             FROM workflow_steps s JOIN workflow_runs w ON w.id = s.run_id \
+             WHERE s.run_id = ?1 AND s.status = 'waiting' ORDER BY s.started_ms, s.rowid",
+            is_form_sql("w", "s")
+        ))?
         .query_map(params![open.workflow_run], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+            Ok(((row.get(0)?, row.get(1)?), wait_kind(row.get(2)?)))
         })?
-        .collect::<rusqlite::Result<Vec<(String, u32)>>>()?;
-    if waiting.iter().all(|it| announced.contains(it)) {
+        .collect::<rusqlite::Result<Vec<((String, u32), WaitKind)>>>()?;
+    let keys: Vec<&(String, u32)> = waiting.iter().map(|(key, _)| key).collect();
+    if keys.iter().all(|it| announced.contains(it)) {
         return Ok(Vec::new());
     }
     conn.execute(
         "UPDATE scheduled_runs SET announced = ?2 WHERE id = ?1",
-        params![run, serde_json::to_string(&waiting)?],
+        params![run, serde_json::to_string(&keys)?],
     )?;
     Ok(waiting
         .into_iter()
-        .filter(|it| !announced.contains(it))
-        .map(|(step, attempt)| WaitingStep { step, attempt })
+        .filter(|(key, _)| !announced.contains(key))
+        .map(|((step, attempt), kind)| WaitingStep {
+            step,
+            attempt,
+            kind,
+        })
         .collect())
 }

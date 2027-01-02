@@ -1,18 +1,18 @@
-//! Workflow runs that wait for an approval, and which session steps of workflows
+//! Workflow runs that wait for a person, for an approval or for answers, and which session steps of workflows
 //! work for.
 //!
 //! What waits is read from storage and not taken from the events of the runs: a run
 //! goes on waiting after a restart, without an open session, and when another process
 //! has started it. A decision made elsewhere shows with the next update of the map.
 //!
-//! Nothing here approves anything; that is done in the workflow.
+//! Nothing here approves or answers anything; that is done in the workflow.
 //!
 //! Dependencies: `codemason-storage` for the runs, the parent module for the map's
 //! state, and the App, which knows the session that shows a run.
 
 use std::time::{Duration, Instant};
 
-use codemason_storage::WaitingWorkflowRun;
+use codemason_storage::{WaitKind, WaitingWorkflowRun};
 
 use super::{MapApproval, Waiting};
 use crate::app::App;
@@ -75,6 +75,14 @@ impl App {
         self.workflow_viewer(own, starter.unwrap_or(own))
     }
 
+    /// What the run with the session `run_session` waits for: an approval when at least
+    /// one waits. `None` for a run that is not known to wait.
+    pub(crate) fn waits_for_what(&self, run_session: &str) -> Option<WaitKind> {
+        let mut runs = self.session_map.waiting_runs.iter();
+        let run = runs.find(|run| run.row.run_session_id == run_session)?;
+        Some(run.row.kind)
+    }
+
     /// The session to select for the workflow run `run_id`, which waits for an
     /// approval: only with it does the Workflow tab work in the folder of the run.
     ///
@@ -101,8 +109,15 @@ pub(super) fn approvals_of(app: &App, id: &str) -> Vec<MapApproval> {
         .map(|run| MapApproval {
             run_id: run.row.id.clone(),
             since: run.since,
+            kind: run.row.kind,
         })
         .collect()
+}
+
+/// Whether a workflow run that session `id` started waits for a person.
+pub(crate) fn has_waiting_run(app: &App, id: &str) -> bool {
+    let mut runs = app.session_map.waiting_runs.iter();
+    runs.any(|run| app.session_of_waiting(run) == id)
 }
 
 /// Every run that waits for an approval, whether or not its session is on the map.

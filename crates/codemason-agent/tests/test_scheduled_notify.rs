@@ -9,7 +9,7 @@ use codemason_agent::scheduled::notify::{
     DispatchOutcome, dispatch_all, endpoint_for, payload_for, resolve_token, waiting_payload_for,
 };
 use codemason_config::DispatchTarget;
-use codemason_storage::WaitingStep;
+use codemason_storage::{WaitKind, WaitingStep};
 use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
 
 fn target(kind: &str) -> DispatchTarget {
@@ -184,6 +184,7 @@ fn a_waiting_run_is_told_in_the_shape_of_each_target() {
     let waiting = WaitingStep {
         step: "accept".to_string(),
         attempt: 2,
+        kind: WaitKind::Approval,
     };
     let to = |kind: &str| DispatchTarget {
         target: Some("T-1".to_string()),

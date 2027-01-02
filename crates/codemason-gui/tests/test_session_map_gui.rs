@@ -1268,6 +1268,7 @@ async fn a_hundred_sessions_draw_in_time() {
                 s.approvals = vec![MapApproval {
                     run_id: format!("run-{n}"),
                     since: Instant::now(),
+                    kind: codemason_types::WaitKind::Approval,
                 }];
             }
             for agent in &mut s.agents {

@@ -234,7 +234,9 @@ fn refused_start(error: StartError) -> Response {
             StatusCode::CONFLICT,
             format!("job `{id}` is already running"),
         ),
-        e @ StartError::WaitsForApproval(_) => (StatusCode::CONFLICT, e.to_string()),
+        e @ (StartError::WaitsForApproval(_) | StartError::WaitsForAnswer(_)) => {
+            (StatusCode::CONFLICT, e.to_string())
+        }
         StartError::Refused(reason) => (StatusCode::CONFLICT, reason),
         StartError::Name(e) => (StatusCode::NOT_FOUND, e.to_string()),
         StartError::Storage(e) => {

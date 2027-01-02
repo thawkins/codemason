@@ -20,6 +20,7 @@ use codemason_agent::scheduled::{
     ConfigSource, FinishedRun, JobEngine, StartError, damaged_job_warning, run_state,
 };
 use codemason_agent::session::processor::SessionProcessor;
+use codemason_agent::storage::WaitingStep;
 use codemason_app_core::app::quit::MCP_SHUTDOWN_TIMEOUT;
 use codemason_app_core::app::research_job::ResearchUpdates;
 use codemason_app_core::scheduled_tables::{
@@ -28,7 +29,7 @@ use codemason_app_core::scheduled_tables::{
 use codemason_config::ScheduledConfig;
 use codemason_types::sanitize_terminal::sanitize_terminal;
 use codemason_types::strutil::short_prefix;
-use codemason_types::{RunOutcome, RunStanding, ScheduledRun};
+use codemason_types::{RunOutcome, RunStanding, ScheduledRun, WaitKind};
 
 use crate::cli::CliExit;
 use crate::cli_out::{cliprint, cliprint_err, cliprintln, cliprintln_err};
@@ -153,7 +154,7 @@ async fn log(engine: &Arc<JobEngine>, name: Option<&str>) -> Result<()> {
 }
 
 /// Runs the job `name` to its end and prints its reply, or on stderr why it did
-/// not succeed. When its workflow waits for an approval, prints how to answer.
+/// not succeed. When its workflow waits for a person, prints how to answer.
 async fn run(
     engine: &Arc<JobEngine>,
     processor: &SessionProcessor,
@@ -164,7 +165,10 @@ async fn run(
         .run_by_name_to_end(name, folder)
         .await
         .map_err(|refused| tell("run", refused))?;
-    if finished.run.standing == Some(RunStanding::Waiting) {
+    if matches!(
+        finished.run.standing,
+        Some(RunStanding::Waiting | RunStanding::WaitingForAnswer)
+    ) {
         let told = waiting(
             &finished.run,
             &waiting_steps(processor, &finished.run).await,
@@ -184,8 +188,8 @@ async fn run(
     }
 }
 
-/// The steps of the workflow run of `run` that wait for an approval.
-async fn waiting_steps(processor: &SessionProcessor, run: &ScheduledRun) -> Vec<String> {
+/// The steps of the workflow run of `run` that wait for a person.
+async fn waiting_steps(processor: &SessionProcessor, run: &ScheduledRun) -> Vec<WaitingStep> {
     let approvals = processor
         .storage_op(|storage| storage.waiting_job_approvals())
         .await;
@@ -197,31 +201,43 @@ async fn waiting_steps(processor: &SessionProcessor, run: &ScheduledRun) -> Vec<
     let of_run = approvals
         .into_iter()
         .filter(|approval| Some(&approval.workflow_run) == run.workflow_run_id.as_ref());
-    of_run.map(|approval| approval.step.step).collect()
+    of_run.map(|approval| approval.step).collect()
 }
 
-/// What to print for `run`, in which the approvals `steps` wait. Without their
-/// texts, which can quote what an agent wrote.
-fn waiting(run: &ScheduledRun, steps: &[String]) -> String {
+/// What to print for `run`, in which `steps` wait. Without their texts, which can
+/// quote what an agent wrote.
+fn waiting(run: &ScheduledRun, steps: &[WaitingStep]) -> String {
     let id = short_prefix(run.workflow_run_id.as_deref().unwrap_or_default(), 8);
     let mut text = format!(
-        "Job `{}`, workflow `{}`, run {id}: {}.\nTo approve, in {}:\n",
+        "Job `{}`, workflow `{}`, run {id}: {}.\n",
         run.job_id,
         run.workflow.as_deref().unwrap_or_default(),
         run_state(run),
-        run.directory
     );
-    let approve = format!("  cdmn workflow approve {id}");
-    match steps {
-        // Only several need to be told apart.
-        [] | [_] => text.push_str(&format!("{approve}\n")),
-        steps => {
-            for step in steps {
-                text.push_str(&format!("{approve} {step}\n"));
-            }
-        }
+    let of_kind = |kind| -> Vec<&str> {
+        let steps = steps.iter().filter(|step| step.kind == kind);
+        steps.map(|step| step.step.as_str()).collect()
+    };
+    let forms = of_kind(WaitKind::Answer);
+    // Only several need to be told apart.
+    let commands = |verb: &str, ids: &[&str]| match ids {
+        _ if steps.len() < 2 => format!("  cdmn workflow {verb} {id}\n"),
+        ids => ids
+            .iter()
+            .map(|step| format!("  cdmn workflow {verb} {id} {step}\n"))
+            .collect(),
+    };
+    // Without any step they could not be read.
+    if forms.len() < steps.len() || steps.is_empty() {
+        let approve = commands("approve", &of_kind(WaitKind::Approval));
+        text.push_str(&format!("To approve, in {}:\n{approve}", run.directory));
+        text.push_str("To reject, type `reject` in place of `approve`.\n");
     }
-    text.push_str("To reject, type `reject` in place of `approve`.\n");
+    if !forms.is_empty() {
+        let answer = commands("answer", &forms);
+        text.push_str(&format!("To answer, in {}:\n{answer}", run.directory));
+        text.push_str("To decline, type `decline` in place of `answer`.\n");
+    }
     text
 }
 
@@ -253,6 +269,7 @@ fn tell(sub: &str, refused: StartError) -> CliExit {
         e @ (StartError::Disabled
         | StartError::AlreadyRunning(_)
         | StartError::WaitsForApproval(_)
+        | StartError::WaitsForAnswer(_)
         | StartError::Refused(_)) => (e.to_string(), CliExit::failure()),
         StartError::Storage(e) => (format!("{e:#}"), CliExit::failure()),
     };

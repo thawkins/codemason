@@ -226,6 +226,7 @@ impl JobEngine {
                     step: step.step,
                     attempt: step.attempt,
                     folder: approval.folder,
+                    kind: step.kind,
                 });
             }
         }

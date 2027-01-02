@@ -126,6 +126,7 @@ async fn test_events_stream_keeps_job_approvals_from_sse_clients() {
         step: "accept".into(),
         attempt: 1,
         folder: "/work".into(),
+        kind: codemason_types::WaitKind::Approval,
     });
     bus.publish(Event::SessionCreated {
         session_id: "wanted".into(),

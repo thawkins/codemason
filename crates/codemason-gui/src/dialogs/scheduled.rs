@@ -235,6 +235,9 @@ const RUNNING_BADGE: &str = "running";
 /// The badge on the card of a job whose run waits for a person.
 const WAITING_BADGE: &str = "waiting for approval";
 
+/// The badge of a job whose run waits for the answers to a form.
+const ANSWER_BADGE: &str = "waiting for an answer";
+
 /// A research schedule card's action that opens the item's report.
 pub const OPEN_REPORT: &str = "Open report";
 
@@ -1119,7 +1122,9 @@ fn card_ui(
                 BadgeTone::Neutral
             };
             badge(ui, palette, tone, job.state());
-            if job.waiting {
+            if job.waits_for_answer {
+                badge(ui, palette, BadgeTone::Tertiary, ANSWER_BADGE);
+            } else if job.waiting {
                 badge(ui, palette, BadgeTone::Tertiary, WAITING_BADGE);
             } else if job.running {
                 badge(ui, palette, BadgeTone::Success, RUNNING_BADGE);

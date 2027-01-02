@@ -37,10 +37,13 @@ use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 
 mod changes;
+mod fields;
 mod ids;
 
 pub(super) use changes::{Change, new_entry, step_field, switch_worker};
 pub(super) use ids::{forget, go_to_name, name_field_id, renamed, scroll_id, use_document};
+
+pub use fields::*;
 
 use changes::StepChange;
 use ids::{new_link_id, next_field_slot, own_id, workflow_id};
@@ -616,9 +619,11 @@ impl Settings<'_> {
                 self.compare(ui, own, id, *compare, with);
                 self.with(ui, own, id, *compare, with);
             }
-            Step::Ask { message, .. } | Step::Approval { message } => {
-                self.long_text(ui, own, id, MESSAGE, message)
+            Step::Ask { message, fields } => {
+                self.long_text(ui, own, id, MESSAGE, message);
+                self.fields(ui, id, fields);
             }
+            Step::Approval { message } => self.long_text(ui, own, id, MESSAGE, message),
         }
         self.links(ui, own, id, step);
         self.problems(ui, Some(id));

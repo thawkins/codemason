@@ -234,6 +234,7 @@ fn listed(definition: JobDefinition, switched_on: bool) -> ListedJob {
         switched_on,
         running: false,
         waiting: false,
+        waits_for_answer: false,
         repeated: false,
         backend: "local".to_string(),
         webhook_secret: None,

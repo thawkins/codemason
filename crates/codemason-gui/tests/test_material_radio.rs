@@ -4,7 +4,7 @@
 #[path = "support_material.rs"]
 mod support_material;
 
-use codemason_gui::material::radio::{HEIGHT, radio, radio_group};
+use codemason_gui::material::radio::{HEIGHT, radio, radio_group, radio_group_each};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -86,4 +86,42 @@ fn test_material_radio_alone_reports_its_state_and_clicks() {
     harness.get_by_label("Only option").click();
     harness.run();
     assert!(*harness.state(), "a click selects the button");
+}
+
+#[test]
+fn test_material_radio_group_hands_every_button_to_its_caller() {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(320.0, 240.0))
+        .build_ui_state(
+            move |ui, heights: &mut Vec<f32>| {
+                let seen = std::cell::RefCell::new(Vec::new());
+                radio_group_each(ui, &palette, GROUP, &OPTIONS, &mut 0, |_, button| {
+                    seen.borrow_mut().push(button.rect.height());
+                });
+                *heights = seen.into_inner();
+            },
+            Vec::new(),
+        );
+    harness.run();
+    assert_eq!(harness.state().as_slice(), [HEIGHT; 3]);
+}
+
+/// Half an option can look like another one.
+#[test]
+fn test_material_radio_wraps_a_long_label() {
+    let palette = support_material::palette();
+    let long = "the stable channel, which everybody gets at once and ".repeat(3);
+    let label = long.clone();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(320.0, 240.0))
+        .build_ui(move |ui| {
+            radio(ui, &palette, false, &label);
+        });
+    harness.run();
+    let row = harness
+        .get_by_role_and_label(Role::RadioButton, &long)
+        .rect();
+    assert!(row.height() > HEIGHT * 1.5, "{row:?}");
+    assert!(row.right() <= 320.0, "{row:?}");
 }

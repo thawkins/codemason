@@ -5,11 +5,14 @@
 
 use std::sync::{Arc, Mutex};
 
+use codemason_agent::scheduled::notify::waiting_payload_for;
+use codemason_agent::scheduled::run_state;
 use codemason_agent::storage::Storage;
 use codemason_agent::workflow::{
     Decided, DisplayStatus, PromptMode, Reply, RunEnd, RunHandle, WorkflowError, form_of, render,
 };
-use codemason_storage::WorkflowStepStatus;
+use codemason_storage::{WaitingStep, WorkflowStepStatus};
+use codemason_types::{JobSource, RunStanding, RunTrigger, ScheduledRun, WaitKind};
 use serde_json::{Value, json};
 use tracing_subscriber::layer::SubscriberExt;
 
@@ -440,4 +443,74 @@ async fn the_status_names_the_commands_of_the_step() {
     for field in ["version", "testers"] {
         assert!(text.contains(field), "{text}");
     }
+}
+
+/// A target of each kind, and one that no kind is known for.
+const KINDS: [&str; 6] = ["slack", "github", "linear", "notion", "webhook", "other"];
+
+/// What a target of `kind` is told about the step `details`, which waits for `waits`.
+fn told(kind: &str, waits: WaitKind, name_step: bool) -> Value {
+    let mut run = ScheduledRun::start(
+        "run-1".into(),
+        JobSource::Config,
+        "nightly".into(),
+        "/work".into(),
+        RunTrigger::Schedule,
+        "local".into(),
+    );
+    run.workflow = Some("release".into());
+    run.workflow_run_id = Some("0123456789abcdef".into());
+    let target = serde_json::from_value(json!({ "kind": kind, "target": "T-1" }));
+    let waiting = WaitingStep {
+        step: "details".into(),
+        attempt: 1,
+        kind: waits,
+    };
+    waiting_payload_for(&target.expect("a target"), &run, &waiting, name_step)
+}
+
+#[test]
+fn the_message_of_a_form_says_waiting_for_an_answer() {
+    for kind in KINDS {
+        let text = told(kind, WaitKind::Answer, false).to_string();
+        for part in ["details", "cdmn workflow answer 01234567"] {
+            assert!(text.contains(part), "{kind}: {part}: {text}");
+        }
+        assert!(!text.contains("approv"), "{kind}: {text}");
+        let named = told(kind, WaitKind::Answer, true).to_string();
+        let command = "cdmn workflow answer 01234567 details";
+        assert!(named.contains(command), "{kind}: {named}");
+    }
+    let webhook = told("webhook", WaitKind::Answer, false);
+    assert_eq!(webhook["outcome"], "waiting for an answer");
+    let notion = told("notion", WaitKind::Answer, false);
+    let outcome = &notion["properties"]["Outcome"]["rich_text"][0]["text"]["content"];
+    assert_eq!(outcome, "waiting for an answer");
+}
+
+#[test]
+fn the_message_of_an_approval_is_unchanged() {
+    assert_eq!(
+        told("slack", WaitKind::Approval, false)["text"],
+        "Scheduled job `nightly` waits for approval: workflow `release`, step `details`, run \
+         01234567. To approve: `cdmn workflow approve 01234567`"
+    );
+    let webhook = told("webhook", WaitKind::Approval, false);
+    assert_eq!(webhook["outcome"], "waiting for approval");
+}
+
+#[test]
+fn a_list_of_runs_shows_the_state_of_a_form() {
+    let mut run = ScheduledRun::start(
+        "run-1".into(),
+        JobSource::Config,
+        "nightly".into(),
+        "/work".into(),
+        RunTrigger::Schedule,
+        "local".into(),
+    );
+    run.standing = Some(RunStanding::WaitingForAnswer);
+    assert_eq!(run_state(&run), "waiting for an answer");
+    run.standing = Some(RunStanding::Waiting);
+    assert_eq!(run_state(&run), "waiting for approval");
 }

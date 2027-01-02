@@ -180,6 +180,8 @@ mod test_workflow_parts;
 mod test_workflow_runs;
 #[path = "test_workflow_team_parts.rs"]
 mod test_workflow_team_parts;
+#[path = "test_workflow_waits.rs"]
+mod test_workflow_waits;
 
 /// Redirects the user-profile variables before any test runs.
 #[path = "../../../tests/common/profile_isolation.rs"]

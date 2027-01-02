@@ -3,12 +3,12 @@
 //! [`WorkflowService`].
 //!
 //! A command that advances a run stays in the foreground until the run ends
-//! or waits for an approval. It never asks for permission: without `--yes` a
+//! or waits for a person. It never asks for permission: without `--yes` a
 //! command step that needs it fails.
 //!
 //! Exit codes: 0 completed, or done for a command that advances no run; 1 the
 //! run failed, was cancelled or was lost to another process; 2 usage or
-//! validation error; 3 waiting for approval; 130 interrupted with Ctrl+C.
+//! validation error; 3 waiting for a person; 130 interrupted with Ctrl+C.
 //!
 //! Dependencies: [`codemason_agent::workflow`], whose `render` makes text from
 //! workflow files and models safe to print; `sysinfo` for the programs that
@@ -25,8 +25,8 @@ use anyhow::Result;
 use clap::Subcommand;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::workflow::{
-    CancelOutcome, Decided, DisplayStatus, InputError, PromptMode, RunEnd, RunHandle,
-    WorkflowError, WorkflowService, render, split_note,
+    CancelOutcome, Decided, DisplayStatus, InputError, PromptMode, Reply, RunEnd, RunHandle,
+    WorkflowError, WorkflowService, form_of, render, split_note,
 };
 use codemason_app_core::app::quit::MCP_SHUTDOWN_TIMEOUT;
 use codemason_types::sanitize_terminal::sanitize_terminal;
@@ -35,6 +35,7 @@ use tokio::sync::Notify;
 
 use crate::cli::CliExit;
 use crate::cli_out::{cliprint, cliprint_err, cliprintln, cliprintln_err};
+use crate::workflow_form::{ask, check_names, split_answers};
 
 /// What a person types before a subcommand.
 const COMMAND: &str = "cdmn workflow";
@@ -68,7 +69,7 @@ pub enum WorkflowCommand {
         /// Workflow name
         name: String,
     },
-    /// Start a run and follow it until it ends or waits for an approval
+    /// Start a run and follow it until it ends or waits for a person
     Run {
         /// Workflow name
         name: String,
@@ -87,6 +88,15 @@ pub enum WorkflowCommand {
     Approve(Decision),
     /// Reject a waiting step and continue the run (needs a terminal)
     Reject(Decision),
+    /// Fill in the form of a waiting step and continue the run (needs a terminal)
+    Answer(AnswerArgs),
+    /// Decline the form of a waiting step and continue the run (needs a terminal)
+    Decline {
+        /// Run id or the start of it
+        run: String,
+        /// The step, needed only when several wait
+        step: Option<String>,
+    },
     /// Stop a run
     Cancel {
         /// Run id or the start of it
@@ -106,6 +116,17 @@ pub struct Decision {
     run: String,
     /// The step, needed only when several wait, and a note for later steps
     #[arg(value_name = "STEP_AND_NOTE")]
+    words: Vec<String>,
+}
+
+/// What `answer` fills in.
+#[derive(clap::Args)]
+pub struct AnswerArgs {
+    /// Run id or the start of it
+    run: String,
+    /// The step, needed only when several forms wait, and answers that are not asked for
+    /// any more
+    #[arg(value_name = "STEP_AND_NAME=VALUE")]
     words: Vec<String>,
 }
 
@@ -204,6 +225,10 @@ async fn execute(
         }
         WorkflowCommand::Approve(decision) => return decide(service, &decision, true).await,
         WorkflowCommand::Reject(decision) => return decide(service, &decision, false).await,
+        WorkflowCommand::Answer(args) => return answer(service, &args).await,
+        WorkflowCommand::Decline { run, step } => {
+            return decline(service, &run, step.as_deref()).await;
+        }
         WorkflowCommand::Cancel { run } => return cancel(service, &run).await,
         WorkflowCommand::Resume { run } => {
             let ctrl_c = listen_for_ctrl_c();
@@ -352,27 +377,36 @@ fn started_by_codemason() -> bool {
     false
 }
 
+/// Whether a person runs this command. If not, says so and why.
+///
+/// Only a person decides or answers, so each such command asks this before anything is
+/// looked up. An agent's shell has no terminal, but it can borrow the one codemason runs
+/// in or make one, so what started this process counts too.
+fn is_run_by_a_person() -> bool {
+    if !is_in_foreground_of_terminal() {
+        cliprintln_err!(
+            "Only a person can approve, reject, answer or decline a step. Run this command in \
+             the foreground of a terminal, without redirecting its input or output."
+        );
+        return false;
+    }
+    if started_by_codemason() {
+        cliprintln_err!(
+            "Only a person can approve, reject, answer or decline a step, and this terminal was \
+             started by codemason. Decide in the app with `/workflow`, or run this command in a \
+             terminal that you opened yourself."
+        );
+        return false;
+    }
+    true
+}
+
 async fn decide(
     service: &WorkflowService,
     decision: &Decision,
     approve: bool,
 ) -> Result<Option<CliExit>, WorkflowError> {
-    // Only a person decides, so this comes before anything is looked up. An
-    // agent's shell has no terminal, but it can borrow the one codemason runs
-    // in or make one, so what started this process counts too.
-    if !is_in_foreground_of_terminal() {
-        cliprintln_err!(
-            "Only a person can approve or reject a step. Run this command in the foreground of a \
-             terminal, without redirecting its input or output."
-        );
-        return Ok(Some(CliExit::usage()));
-    }
-    if started_by_codemason() {
-        cliprintln_err!(
-            "Only a person can approve or reject a step, and this terminal was started by \
-             codemason. Decide in the app with `/workflow`, or run this command in a terminal \
-             that you opened yourself."
-        );
+    if !is_run_by_a_person() {
         return Ok(Some(CliExit::usage()));
     }
     let before = service.status(Some(&decision.run)).await?;
@@ -385,15 +419,117 @@ async fn decide(
         .decide(&id, step, None, approve, note, PromptMode::Never)
         .await?;
 
-    let short = render::short_run_id(&id);
     let done = if approve { "Approved" } else { "Rejected" };
     // Without a step, the only one that waited was decided.
     let step = step.or(waiting.first().map(String::as_str));
-    let step = render::code(step.unwrap_or("step"));
+    go_on(service, &id, step.unwrap_or("step"), done, decided, &ctrl_c).await
+}
+
+/// Asks the person for the answers of a form, stores them, and goes on with the run.
+async fn answer(
+    service: &WorkflowService,
+    args: &AnswerArgs,
+) -> Result<Option<CliExit>, WorkflowError> {
+    if !is_run_by_a_person() {
+        return Ok(Some(CliExit::usage()));
+    }
+    let (step, given) = split_answers(&args.words).map_err(WorkflowError::Refused)?;
+    let before = service.status(Some(&args.run)).await?;
+    let forms: Vec<_> = before
+        .waiting
+        .iter()
+        .filter(|waiting| step.is_none_or(|step| waiting.step == step))
+        .filter_map(|waiting| Some((waiting, form_of(&before.run, &waiting.step)?)))
+        .collect();
+    let (waiting, fields) = match &forms[..] {
+        [only] => only,
+        [] => {
+            let status = render::status(&before, COMMAND);
+            return Err(WorkflowError::Refused(format!(
+                "no such form waits in this run.\n\n{status}"
+            )));
+        }
+        several => {
+            let steps: Vec<&str> = several.iter().map(|(it, _)| it.step.as_str()).collect();
+            let steps = steps.join(", ");
+            return Err(WorkflowError::Refused(format!(
+                "several forms wait, so name the step: {steps}"
+            )));
+        }
+    };
+    check_names(fields, &given).map_err(WorkflowError::Refused)?;
+    let (id, step) = (&before.run.id, waiting.step.as_str());
+    // Filling in takes time, in which the step can have been asked again.
+    let attempts = before.steps.iter().filter(|row| row.step == step);
+    let attempt = attempts.map(|row| row.attempt).max();
+
+    cliprintln!("{} asks:\n", render::code(step));
+    cliprint!("{}", render::block(&waiting.message));
+    let fields = fields.clone();
+    // Until this ends, Ctrl+C ends the process, and nothing is stored.
+    let asked = tokio::task::spawn_blocking(move || {
+        ask(
+            &fields,
+            given,
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout(),
+        )
+    });
+    let typed = match asked.await {
+        Ok(Ok(Some(typed))) => typed,
+        Ok(Ok(None)) => {
+            cliprintln!("Nothing was sent. The step still waits.");
+            return Ok(Some(CliExit::failure()));
+        }
+        Ok(Err(e)) => return Err(WorkflowError::Internal(e.into())),
+        Err(e) => return Err(WorkflowError::Internal(e.into())),
+    };
+    let ctrl_c = listen_for_ctrl_c();
+    let reply = Reply::Answers(typed);
+    let decided = service
+        .answer(id, Some(step), attempt, reply, PromptMode::Never)
+        .await?;
+    go_on(service, id, step, "Answered", decided, &ctrl_c).await
+}
+
+/// Declines the form of a waiting step, and goes on with the run.
+async fn decline(
+    service: &WorkflowService,
+    run: &str,
+    step: Option<&str>,
+) -> Result<Option<CliExit>, WorkflowError> {
+    if !is_run_by_a_person() {
+        return Ok(Some(CliExit::usage()));
+    }
+    let before = service.status(Some(run)).await?;
+    let ctrl_c = listen_for_ctrl_c();
+    let id = &before.run.id;
+    let decided = service
+        .answer(id, step, None, Reply::Decline, PromptMode::Never)
+        .await?;
+    let only = before.waiting.first().map(|waiting| waiting.step.as_str());
+    let step = step.or(only).unwrap_or("step");
+    go_on(service, id, step, "Declined", decided, &ctrl_c).await
+}
+
+/// Tells what became of a decision, and follows the run if it continues here.
+///
+/// # Arguments
+///
+/// * `done` - what the person did with `step`, such as `Approved`.
+async fn go_on(
+    service: &WorkflowService,
+    run: &str,
+    step: &str,
+    done: &str,
+    decided: Decided,
+    ctrl_c: &Notify,
+) -> Result<Option<CliExit>, WorkflowError> {
+    let (short, step) = (render::short_run_id(run), render::code(step));
     match decided {
         Decided::Continued(handle) => {
             cliprintln!("{done} {step}. Run `{short}` continues here.\n");
-            return Ok(follow(service, handle, &ctrl_c).await);
+            return Ok(follow(service, handle, ctrl_c).await);
         }
         Decided::Stored => cliprintln!(
             "{done} {step}. The process that runs `{short}` continues it. See `{COMMAND} status \

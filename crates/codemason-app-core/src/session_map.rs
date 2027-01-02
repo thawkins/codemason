@@ -23,7 +23,7 @@ use codemason_agent::session::loop_resume::LoopProgress;
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_agent::task::TaskStatus;
 use codemason_agent::team::MemberStatus;
-use codemason_storage::{ProjectSessions, RequestKey, RunKind};
+use codemason_storage::{ProjectSessions, RequestKey, RunKind, WaitKind};
 use serde::{Deserialize, Serialize};
 
 use crate::agent_rows::{AgentTarget, PendingKind, awaits_user, pending_kind, target_of, view_of};
@@ -43,6 +43,7 @@ mod paused_loops;
 mod requests;
 mod updates;
 
+pub(crate) use approvals::has_waiting_run;
 use approvals::{
     WaitingRun, all_waits, approvals_of, runs_command, sessions_with_runs, waits_since,
 };
@@ -171,13 +172,15 @@ pub struct MapSession {
     pub approvals: Vec<MapApproval>,
 }
 
-/// That a workflow run waits for an approval, or for several.
+/// That a workflow run waits for a person: for approvals, or for answers to forms.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapApproval {
     /// The full id of the run.
     pub run_id: String,
     /// Since when the first of them waits.
     pub since: Instant,
+    /// What for: an approval when at least one waits.
+    pub kind: WaitKind,
 }
 
 /// The `/loop` of a session: its [`LoopSpec`] with the budgets that apply, and

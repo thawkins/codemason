@@ -553,14 +553,14 @@ fn running_job_on(
         .query_row(
             &format!(
                 "SELECT r.source, r.job_id, \
-                     r.workflow_run_id IS NOT NULL AND {standing} = 'waiting' \
+                     CASE WHEN r.workflow_run_id IS NULL THEN '' ELSE {standing} END \
                  FROM scheduled_runs r LEFT JOIN workflow_runs w ON w.id = r.workflow_run_id \
                  WHERE ((r.source = ?1 AND r.job_id IN (SELECT value FROM json_each(?2))) \
                      OR r.session_id IN (SELECT value FROM json_each(?5))) \
                  AND CASE WHEN r.workflow_run_id IS NULL \
                      THEN r.ended_at IS NULL AND r.suspended = 0 \
                          AND (r.owner = ?3 OR r.heartbeat_ms >= ?4) \
-                     ELSE {standing} IN ('running', 'waiting') END \
+                     ELSE {standing} IN ('running', 'waiting', 'waiting_for_answer') END \
                  ORDER BY r.started_at LIMIT 1"
             ),
             params![
@@ -573,10 +573,11 @@ fn running_job_on(
             ],
             |row| {
                 let source: String = row.get(0)?;
-                let hold = if row.get(2)? {
-                    Hold::Waiting
-                } else {
-                    Hold::Running
+                let standing: String = row.get(2)?;
+                let hold = match standing.as_str() {
+                    "waiting" => Hold::Waiting,
+                    "waiting_for_answer" => Hold::WaitingForAnswer,
+                    _ => Hold::Running,
                 };
                 Ok((JobSource::from_label(&source), row.get(1)?, hold))
             },

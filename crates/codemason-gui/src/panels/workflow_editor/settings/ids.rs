@@ -124,8 +124,16 @@ pub(in crate::panels::workflow_editor) fn renamed(ctx: &egui::Context, from: &Na
     ctx.data_mut(|d| {
         let OwnIds { known, .. } = d.get_temp_mut_or_default::<OwnIds>(slot);
         known.retain(|(it, _)| it != to);
-        for (it, _) in known.iter_mut().filter(|(it, _)| it == from) {
-            *it = to.clone();
+        for (it, _) in known.iter_mut() {
+            if it == from {
+                *it = to.clone();
+            } else if let (Named::Field { step, .. }, Named::Step(from), Named::Step(to)) =
+                (it, from, to)
+                && step == from
+            {
+                // The fields of its form stay the same as well.
+                step.clone_from(to);
+            }
         }
     });
 }

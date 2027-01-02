@@ -136,6 +136,7 @@ fn open(steps: &[(&str, u32)]) -> Settled {
     let announce = steps.iter().map(|(step, attempt)| WaitingStep {
         step: (*step).to_string(),
         attempt: *attempt,
+        kind: codemason_types::WaitKind::Approval,
     });
     Settled::Open {
         announce: announce.collect(),

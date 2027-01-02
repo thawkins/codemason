@@ -21,13 +21,16 @@
 //! `token_env`) is reported as inert rather than failing the batch.
 
 use codemason_config::DispatchTarget;
-use codemason_storage::WaitingStep;
+use codemason_storage::{WaitKind, WaitingStep};
 use codemason_types::strutil::short_prefix;
 use codemason_types::{RunOutcome, ScheduledRun};
 use serde_json::{Value, json};
 
 /// How a run whose workflow waits for an approval is shown.
 pub(super) const WAITING: &str = "waiting for approval";
+
+/// The same of a run whose workflow waits for the answers to a form.
+pub(super) const WAITING_FOR_ANSWER: &str = "waiting for an answer";
 
 /// The outcome of one dispatch attempt (FR-013).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,9 +147,9 @@ pub fn payload_for(target: &DispatchTarget, run: &ScheduledRun) -> Value {
 ///
 /// * `target` - who is told; its kind gives the shape, as in [`payload_for`].
 /// * `run` - the run of the job, linked to its workflow run.
-/// * `waiting` - the approval that waits in it.
+/// * `waiting` - the approval or the form that waits in it.
 /// * `name_step` - whether the command names the step, which it must when several
-///   approvals wait.
+///   steps wait.
 #[must_use]
 pub fn waiting_payload_for(
     target: &DispatchTarget,
@@ -157,14 +160,18 @@ pub fn waiting_payload_for(
     let (job_id, step) = (&run.job_id, &waiting.step);
     let workflow = run.workflow.as_deref().unwrap_or_default();
     let short = short_prefix(run.workflow_run_id.as_deref().unwrap_or_default(), 8);
-    let mut command = format!("cdmn workflow approve {short}");
+    let (outcome, waits_for, verb) = match waiting.kind {
+        WaitKind::Approval => (WAITING, "approval", "approve"),
+        WaitKind::Answer => (WAITING_FOR_ANSWER, "an answer", "answer"),
+    };
+    let mut command = format!("cdmn workflow {verb} {short}");
     if name_step {
         command.push(' ');
         command.push_str(step);
     }
-    let title = format!("Scheduled job `{job_id}` waits for approval");
+    let title = format!("Scheduled job `{job_id}` waits for {waits_for}");
     let summary = format!(
-        "{title}: workflow `{workflow}`, step `{step}`, run {short}. To approve: `{command}`"
+        "{title}: workflow `{workflow}`, step `{step}`, run {short}. To {verb}: `{command}`"
     );
     match target.kind_lower().as_str() {
         "slack" => json!({
@@ -186,7 +193,7 @@ pub fn waiting_payload_for(
             "parent": { "database_id": target.target },
             "properties": {
                 "Name": { "title": [{ "text": { "content": format!("Scheduled job `{job_id}`") } }] },
-                "Outcome": { "rich_text": [{ "text": { "content": WAITING } }] },
+                "Outcome": { "rich_text": [{ "text": { "content": outcome } }] },
                 "Run": { "rich_text": [{ "text": { "content": run.id.clone() } }] },
             },
             "children": [{
@@ -200,7 +207,7 @@ pub fn waiting_payload_for(
             "job_id": job_id,
             "run_id": run.id,
             "trigger": run.trigger.as_str(),
-            "outcome": WAITING,
+            "outcome": outcome,
             "backend": run.backend,
             "started_at": run.started_at.to_rfc3339(),
             "workflow": workflow,
@@ -269,7 +276,7 @@ pub async fn notify(targets: &[DispatchTarget], run: &ScheduledRun) {
     log_failures(run, dispatch_all(targets, run).await);
 }
 
-/// Tells every target that the approval `waiting` waits in `run`, and logs the
+/// Tells every target that the step `waiting` waits in `run`, and logs the
 /// ones that got nothing. See [`waiting_payload_for`].
 pub async fn notify_waiting(
     targets: &[DispatchTarget],

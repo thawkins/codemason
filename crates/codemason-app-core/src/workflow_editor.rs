@@ -15,12 +15,13 @@ use std::collections::BTreeMap;
 use codemason_agent::workflow::desk::{DeskError, MAX_STEPS, MAX_TEXT, ProposalState};
 use codemason_agent::workflow::{WorkflowFile, WorkflowService, check};
 pub use codemason_workflow::{
-    CARD, Change, Compare, Edit, EditError, Effect, Input, Issue, Item, Limits, MOST_ITEMS, Mark,
-    Repeat, Role, Severity, Step, With, Workflow, asked_for, condition_words, free_id, is_valid_id,
+    CARD, Change, Compare, Edit, EditError, Effect, Field as FormField, FieldType, Input, Issue,
+    Item, Limits, MAX_FIELDS, MOST_ITEMS, Mark, Repeat, Role, Severity, Step, With, Workflow,
+    asked_for, condition_words, free_id, is_valid_id,
 };
 use codemason_workflow::{
-    COLUMN, Edited, Link, ParseError, Preview, Proposal, ROW, SpliceError, apply, layout, new_text,
-    preview,
+    COLUMN, Edited, Link, ParseError, Preview, Proposal, ROW, Reference, SpliceError, apply,
+    layout, new_text, preview,
 };
 
 use crate::workflow_dry_run::DryRunView;
@@ -83,6 +84,8 @@ pub enum StepKind {
     Desktop,
     /// A comparison that chooses the path; what it compares is chosen afterwards.
     Condition,
+    /// A form that a person fills in, at first with one text.
+    Ask,
     /// A question to a person.
     Approval,
 }
@@ -106,6 +109,9 @@ impl Owner {
     }
 }
 
+/// What stands before the name of a field of a form in the name of its settings.
+const OF_FIELD: &str = " of field ";
+
 /// A text field in the settings.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Field {
@@ -116,6 +122,24 @@ pub struct Field {
 }
 
 impl Field {
+    /// A setting of the field `form_field` in the form of `step`.
+    #[must_use]
+    pub fn of_form(step: &str, what: &str, form_field: &str) -> Self {
+        Self {
+            owner: Owner::Step(step.to_string()),
+            name: format!("{what}{OF_FIELD}{form_field}"),
+        }
+    }
+
+    /// The step and the field of a form that it is a setting of. See [`Self::of_form`].
+    fn form_field(&self) -> Option<(&str, &str)> {
+        let Owner::Step(step) = &self.owner else {
+            return None;
+        };
+        let (_, form_field) = self.name.rsplit_once(OF_FIELD)?;
+        Some((step, form_field))
+    }
+
     /// Stay the same field when step `from` becomes `to`.
     fn rename_step(&mut self, from: &str, to: &str) {
         match &mut self.owner {
@@ -136,6 +160,13 @@ pub enum Named {
     Input(String),
     /// The role of this name.
     Role(String),
+    /// A field in the form of a step.
+    Field {
+        /// The step.
+        step: String,
+        /// The field.
+        name: String,
+    },
 }
 
 impl Named {
@@ -143,7 +174,9 @@ impl Named {
     #[must_use]
     pub fn name(&self) -> &str {
         match self {
-            Self::Step(name) | Self::Input(name) | Self::Role(name) => name,
+            Self::Step(name) | Self::Input(name) | Self::Role(name) | Self::Field { name, .. } => {
+                name
+            }
         }
     }
 
@@ -155,6 +188,10 @@ impl Named {
             Self::Step(_) => Self::Step(to),
             Self::Input(_) => Self::Input(to),
             Self::Role(_) => Self::Role(to),
+            Self::Field { step, .. } => Self::Field {
+                step: step.clone(),
+                name: to,
+            },
         }
     }
 
@@ -165,6 +202,7 @@ impl Named {
             Self::Step(id) => (Owner::Step(id.clone()), "Id".to_string()),
             Self::Input(name) => (Owner::Workflow, format!("Name of input {name}")),
             Self::Role(name) => (Owner::Workflow, format!("Name of role {name}")),
+            Self::Field { step, name } => return Field::of_form(step, "Name", name),
         };
         Field { owner, name }
     }
@@ -176,6 +214,11 @@ impl Named {
             Self::Step(_) => Edit::RenameStep { from, to },
             Self::Input(_) => Edit::RenameInput { from, to },
             Self::Role(_) => Edit::RenameRole { from, to },
+            Self::Field { step, .. } => Edit::RenameField {
+                step: step.clone(),
+                from,
+                to,
+            },
         }
     }
 
@@ -185,6 +228,10 @@ impl Named {
             Edit::RenameStep { from, to } => (Self::Step(from.clone()), to),
             Edit::RenameInput { from, to } => (Self::Input(from.clone()), to),
             Edit::RenameRole { from, to } => (Self::Role(from.clone()), to),
+            Edit::RenameField { step, from, to } => {
+                let (step, name) = (step.clone(), from.clone());
+                (Self::Field { step, name }, to)
+            }
             Edit::AddStep { .. }
             | Edit::DeleteStep { .. }
             | Edit::SetStep { .. }
@@ -197,7 +244,6 @@ impl Named {
             | Edit::SetLimits(_)
             | Edit::SetInput { .. }
             | Edit::DeleteInput { .. }
-            | Edit::RenameField { .. }
             | Edit::SetRole { .. }
             | Edit::DeleteRole { .. } => return None,
         };
@@ -211,6 +257,7 @@ impl Named {
             Self::Step(id) => workflow.steps.contains_key(id),
             Self::Input(name) => workflow.inputs.contains_key(name),
             Self::Role(name) => workflow.roles.contains_key(name),
+            Self::Field { step, name } => has_field(workflow, step, name),
         }
     }
 }
@@ -588,6 +635,21 @@ impl Document {
                 })
                 .collect();
         }
+        if let Edit::RenameField { step, from, to } = edit {
+            // Its name is used now. What else is unfinished there goes with it.
+            let name = Field::of_form(step, "Name", from);
+            self.unfinished.remove(&name);
+            let unfinished = std::mem::take(&mut self.unfinished).into_iter();
+            self.unfinished = unfinished
+                .map(|(mut field, what)| {
+                    if field.form_field() == Some((step, from)) {
+                        let kept = field.name.len() - from.len();
+                        field.name.replace_range(kept.., to);
+                    }
+                    (field, what)
+                })
+                .collect();
+        }
         // Their name fields are gone, or are other fields now.
         match edit {
             Edit::RenameInput { from: name, .. } | Edit::DeleteInput { name } => {
@@ -744,7 +806,11 @@ impl Document {
     fn is_name(&self, field: &Field) -> bool {
         let Workflow { inputs, roles, .. } = &self.workflow;
         match &field.owner {
-            Owner::Step(id) => *field == Named::Step(id.clone()).field(),
+            Owner::Step(id) => {
+                let is_form_name = |(step, name)| *field == Field::of_form(step, "Name", name);
+                *field == Named::Step(id.clone()).field()
+                    || field.form_field().is_some_and(is_form_name)
+            }
             Owner::Workflow => {
                 let mut inputs = inputs.keys().map(|name| Named::Input(name.clone()));
                 let mut roles = roles.keys().map(|name| Named::Role(name.clone()));
@@ -1115,6 +1181,11 @@ impl Document {
                 compare: Compare::Is,
                 with: With::Text(String::new()),
             },
+            // Without a message the problems say what to do.
+            StepKind::Ask => Step::Ask {
+                message: String::new(),
+                fields: vec![text_field("answer".to_string(), true)],
+            },
             StepKind::Approval => Step::Approval {
                 message: String::new(),
             },
@@ -1375,12 +1446,37 @@ impl Document {
         if !self.selection.exists_in(&self.workflow) {
             self.selection = Selection::Workflow;
         }
-        self.unfinished
-            .retain(|field, _| field.owner.exists_in(&self.workflow));
+        self.unfinished.retain(|field, _| {
+            let is_there = |(step, name)| has_field(&self.workflow, step, name);
+            field.owner.exists_in(&self.workflow) && field.form_field().is_none_or(is_there)
+        });
         let naming = self.naming.take();
         self.naming = naming.filter(|(named, _)| named.exists_in(&self.workflow));
         self.dry_run_inputs
             .retain(|name, _| self.workflow.inputs.contains_key(name));
+    }
+
+    /// A new field for the form of step `id`: an optional text. Its name is free, and
+    /// nothing left from a deleted field names it, which would silently read the new one.
+    #[must_use]
+    pub fn new_form_field(&self, id: &str) -> FormField {
+        let mut used: Vec<String> = match self.workflow.steps.get(id) {
+            Some(Step::Ask { fields, .. }) => fields.iter().map(|it| it.name.clone()).collect(),
+            Some(_) | None => Vec::new(),
+        };
+        if let Some((Named::Field { .. }, typed)) = &self.naming {
+            used.push(typed.clone());
+        }
+        loop {
+            let name = free_id("field", used.iter().map(String::as_str));
+            let is_read = |step: &Step| matches!(step, Step::Condition { field: Some(field), .. } if *field == name);
+            if !mentions(&self.workflow, &answer_placeholder(id, &name))
+                && !self.workflow.steps.values().any(is_read)
+            {
+                return text_field(name, false);
+            }
+            used.push(name);
+        }
     }
 
     /// A free id for a new step, that nothing left from a deleted step names:
@@ -1398,6 +1494,25 @@ impl Document {
             }
             used.push(id);
         }
+    }
+}
+
+/// Whether the form of `step` has the field `name`.
+fn has_field(workflow: &Workflow, step: &str, name: &str) -> bool {
+    matches!(workflow.steps.get(step), Some(Step::Ask { fields, .. })
+        if fields.iter().any(|field| field.name == name))
+}
+
+/// A field of a form that takes a text.
+fn text_field(name: String, required: bool) -> FormField {
+    FormField {
+        name,
+        label: None,
+        kind: FieldType::Text,
+        help: None,
+        required,
+        default: None,
+        options: Vec::new(),
     }
 }
 
@@ -1516,23 +1631,34 @@ fn problems(workflow: &Workflow, file: &WorkflowFile, agents: &[String]) -> Vec<
     })
 }
 
+/// The placeholder for the answer `field` of the form of `step`.
+fn answer_placeholder(step: &str, field: &str) -> String {
+    let (step, field) = (step.to_string(), field.to_string());
+    Reference::Answer { step, field }.placeholder()
+}
+
 /// Whether a link, a `repeat` or a template names step `id`.
 fn is_named(workflow: &Workflow, id: &str) -> bool {
-    let template = format!("{{{{steps.{id}.output}}}}");
+    let repeats =
+        |step: &Step| matches!(step, Step::Check { repeat: Some(repeat), .. } if repeat.from == id);
     workflow.links.iter().any(|l| l.from == id || l.to == id)
-        || workflow.steps.values().any(|step| match step {
-            Step::Agent { prompt, .. } => prompt.contains(&template),
-            Step::Command { .. } => false,
-            Step::Check { prompt, repeat, .. } => {
-                prompt.as_ref().is_some_and(|p| p.contains(&template))
-                    || repeat.as_ref().is_some_and(|r| r.from == id)
-            }
-            Step::Foreach { items, prompt, .. } => {
-                items.contains(&template) || prompt.as_ref().is_some_and(|p| p.contains(&template))
-            }
-            Step::Team { context, .. } => context.contains(&template),
-            Step::Desktop { goal, .. } => goal.contains(&template),
-            Step::Condition { value, .. } => value.contains(&template),
-            Step::Ask { message, .. } | Step::Approval { message } => message.contains(&template),
-        })
+        || workflow.steps.values().any(repeats)
+        || mentions(workflow, &format!("{{{{steps.{id}.output}}}}"))
+        || mentions(workflow, &format!("{{{{steps.{id}.answers."))
+}
+
+/// Whether a text in which placeholders work holds `template`.
+fn mentions(workflow: &Workflow, template: &str) -> bool {
+    workflow.steps.values().any(|step| match step {
+        Step::Agent { prompt, .. } => prompt.contains(template),
+        Step::Command { .. } => false,
+        Step::Check { prompt, .. } => prompt.as_ref().is_some_and(|p| p.contains(template)),
+        Step::Foreach { items, prompt, .. } => {
+            items.contains(template) || prompt.as_ref().is_some_and(|p| p.contains(template))
+        }
+        Step::Team { context, .. } => context.contains(template),
+        Step::Desktop { goal, .. } => goal.contains(template),
+        Step::Condition { value, .. } => value.contains(template),
+        Step::Ask { message, .. } | Step::Approval { message } => message.contains(template),
+    })
 }

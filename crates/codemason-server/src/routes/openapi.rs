@@ -899,9 +899,9 @@ fn operation_object(op: &Operation) -> Value {
         );
     }
     let conflict = match op.path {
-        "/scheduled/{id}/run" => {
-            Some("A run of this job is still going in the same folder, or waits for an approval")
-        }
+        "/scheduled/{id}/run" => Some(
+            "A run of this job is still going in the same folder, or waits for an approval or the answers to a form",
+        ),
         "/scheduled/{id}/webhook" => Some("The last run of the job's workflow is unfinished"),
         _ => None,
     };
@@ -1295,7 +1295,7 @@ fn schemas() -> Value {
                     "description": "How its workflow run stands now; null without one",
                     "oneOf": [
                         { "type": "null" },
-                        { "type": "string", "enum": ["running", "waiting", "interrupted"] },
+                        { "type": "string", "enum": ["running", "waiting", "waiting_for_answer", "interrupted"] },
                         {
                             "type": "object",
                             "properties": {

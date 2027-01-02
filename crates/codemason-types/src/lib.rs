@@ -92,6 +92,7 @@ pub use message::{ImageData, Message, MessagePart, Role, ToolCallState, ToolCall
 pub use permission::PermissionDecision;
 pub use scheduled::{
     AppJob, JobSource, JobWork, JobWorkflow, RunOutcome, RunStanding, RunTrigger, ScheduledRun,
+    WaitKind,
 };
 pub use startup::StartupTimings;
 pub use thinking::{ThinkingConfig, ThinkingDisplay, ThinkingLevel};
