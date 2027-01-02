@@ -456,10 +456,10 @@ fn open_mcp_discover(app: &mut App) -> String {
 
 /// The MCP management dialog.
 fn open_mcp_servers(app: &mut App) -> String {
-    app.mcp_manager = Some(McpServersState::new(
+    app.mcp_manager = Some(Box::new(McpServersState::new(
         Vec::new(),
         codemason_app_core::app::mcp_servers::McpServersTab::Installed,
-    ));
+    )));
     MCP_SERVERS_TITLE.to_string()
 }
 

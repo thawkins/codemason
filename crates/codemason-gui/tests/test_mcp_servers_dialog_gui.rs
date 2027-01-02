@@ -64,7 +64,7 @@ fn row(id: &str, status: McpStatus, enabled: bool) -> McpServerRow {
 /// Open the dialog on `state`.
 fn open(state: McpServersState) -> (tokio::runtime::Runtime, Harness<'static, Shell>) {
     let (runtime, mut harness) = rig();
-    harness.state_mut().app_mut().mcp_manager = Some(state);
+    harness.state_mut().app_mut().mcp_manager = Some(Box::new(state));
     harness.run();
     (runtime, harness)
 }

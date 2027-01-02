@@ -3,15 +3,15 @@
 //!
 //! One slot on `App` (`App::mcp_manager`) holds the dialog's tab, its rows, the
 //! discovered-server list and the add form. The rows are built from the same
-//! merged set `/mcp` prints ([`super::mcp_bridge::merged_mcp_servers`], through
-//! [`super::slash::mcp_display_servers`]), so the dialog and the command cannot
-//! disagree about which servers exist or what state they are in (FR-007).
+//! merged set `/mcp` prints (through `slash::mcp_display_servers`), so the dialog
+//! and the command cannot disagree about which servers exist or what state they
+//! are in (FR-007).
 //!
 //! Every mutation here is a call into the path the slash command already uses -
 //! [`App::set_mcp_server_enabled`] for enable/disable, [`App::remove_mcp_server`]
-//! for removal and [`App::toggle_discovered_mcp_server`] for adopting a
-//! discovered server - so there is no second implementation of any of them
-//! (FR-021). The only new write is the add form's, which reuses
+//! for removal and `App::toggle_discovered_mcp_server` for adopting a discovered
+//! server - so there is no second implementation of any of them (FR-021). The
+//! only new write is the add form's, which reuses
 //! [`codemason_config::Config::edit_global_config`] exactly as removal does
 //! (FR-019).
 //!
@@ -20,7 +20,7 @@
 //!
 //! Dependencies: `codemason-agent` (MCP discovery, config validation, enable
 //! ledger), `codemason-config` (`McpTransport`, `McpServerConfig`) and the
-//! shared [`InputField`](crate::input_field::InputField).
+//! shared [`InputField`].
 
 use std::collections::HashMap;
 
@@ -541,7 +541,7 @@ impl App {
         if tab == McpServersTab::Discover {
             self.mcp_servers_scan(&mut state).await;
         }
-        self.mcp_manager = Some(state);
+        self.mcp_manager = Some(Box::new(state));
     }
 
     /// Build the Installed tab's rows from the merged, live server set
@@ -682,7 +682,7 @@ impl App {
         let row_enabled = self
             .mcp_manager
             .as_ref()
-            .is_some_and(McpServersState::highlighted_discovered_enabled);
+            .is_some_and(|state| state.highlighted_discovered_enabled());
         let (feedback, enabled) = self
             .toggle_discovered_mcp_server(&server, row_enabled)
             .await;
