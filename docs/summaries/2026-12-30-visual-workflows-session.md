@@ -22,14 +22,19 @@ this page**, because work went on after it was written (see "Check the state fir
   Condition step, on branch `claude/condition-step`. Its design,
   [2027-01-02-condition-step-design.md](../superpowers/specs/2027-01-02-condition-step-design.md), is
   approved, with changes to four existing tests. Its build plan,
-  [2027-01-02-condition-step.md](../superpowers/plans/2027-01-02-condition-step.md), waits for the owner's
-  approval. Then: build, pull request on the owner's word.
+  [2027-01-02-condition-step.md](../superpowers/plans/2027-01-02-condition-step.md), is approved: built in
+  the session itself, with one review of the whole branch at the end. Then a pull request on the owner's
+  word. Progress and rulings are in `.superpowers/sdd/2027-01-02-condition-step/progress.md` of the
+  worktree `.claude/worktrees/desktop-step-type`.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **2027-01-02** The Condition step works in the file format, the runner and validation (Tasks 1 to 4,
+  committed). The editor, the drafting tools and the documents are written and being checked
+  (Tasks 5 and 6).
 - **2027-01-02** The owner chose one comparison for each Condition step, with the exits yes, no and
   uncertain. Pull request 440 was merged by auto-merge at the owner's word.
 - **03:31 on 2026-12-31** The pull request of the `DESK` tool is open: thawkins/codemason#426.

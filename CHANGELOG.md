@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Workflows: Condition steps.** One step compares an input or the output of an earlier step, or one
+  field of its JSON, with a text or a number, and the run goes on by `yes`, `no` or `uncertain`. No agent
+  is asked, so it costs nothing. What cannot be compared is `uncertain`, never a guess. Add it with
+  `Condition` in the editor's `Add` box. The file has `"version": 4`, which an older codemason refuses.
+  See SPEC.md section 19H.13 and the seventh example in `docs/howtos/WORKFLOWS.md`.
 - **Workflows: desktop steps** (Linux). One step works in a window that you share in `DESK` until a goal
   is seen in it. Before each click, key press, scroll or text it asks you on a card: Allow, Deny, or
   Allow always for the rest of the step. `--yes` and YOLO do not answer it. One such step works at a

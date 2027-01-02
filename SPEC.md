@@ -9155,8 +9155,9 @@ part, 19H.8; design: `docs/superpowers/specs/2026-12-28-workflow-dry-run-design.
 drafting by an agent (last part, 19H.8; design:
 `docs/superpowers/specs/2026-12-28-workflow-drafting-design.md`), For each steps with a
 cost limit (phase 4b, 19H.9) and the running of Team steps (phase 4b, 19H.10; design of both:
-`docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`), and desktop steps
-(phase 5, 19H.12).
+`docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`), desktop steps
+(phase 5, 19H.12), and Condition steps (phase 6, 19H.13; design:
+`docs/superpowers/specs/2027-01-02-condition-step-design.md`).
 
 ### 19H.1 Files and format
 
@@ -9206,7 +9207,7 @@ file stem must equal `name`. A project file hides a user file of the same name.
 - `limits` (optional): `agent_starts` (default 50), `minutes` (240), `parallel`
   (4 steps and items at once), `cost_usd` (none; 19H.9).
 - `version`: 1; 2 for a file with a `foreach` or `team` step or `limits.cost_usd`; 3 for one with a
-  `desktop` step. A lower version than the file needs is an error that names the fix.
+  `desktop` step; 4 for one with a `condition`. A lower version than the file needs is an error that names the fix.
 - `timeout_secs` (optional on `agent`, `command` and `check`): defaults 3600 for
   an agent and 120 for a command.
 - `layout` (optional): `[x, y]` by step id, where the editor and the live view draw a step.
@@ -9220,6 +9221,7 @@ file stem must equal `name`. A project file hides a user file of the same name.
 | `command` | `done`: exit code 0. `failed`: any other code, timeout, refused or could not start |
 | `check` with `role` | From the agent's reply (`{"verdict": "...", "reason": "..."}`): `confirmed`, `contradicted` or `uncertain`. Only the agent's completion summary is read or, without one, the text after its last tool call. A reply that does not parse, or an agent that errors, is `uncertain` |
 | `check` with `run` | Exit 0 is `confirmed`; any other code, including 128 plus a signal number, is `contradicted`; timeout, refused or could not start is `uncertain` |
+| `condition` | `yes`, `no`: the comparison holds or not. `uncertain`: the value cannot be compared (19H.13) |
 | `foreach` | `done`: every item was `done`, or the list is empty. `failed`: an item failed, or the list cannot be used (19H.9) |
 | `team` | `done`: every task is completed and every teammate finished. `failed`: anything else (19H.10) |
 | `desktop` | `confirmed`: the window shows the goal. `contradicted`: it shows that the goal cannot be reached. `uncertain`: anything else (19H.12) |
@@ -9229,7 +9231,8 @@ file stem must equal `name`. A project file hides a user file of the same name.
 
 `{{inputs.<name>}}` and `{{steps.<id>.output}}` work in prompts and approval
 messages, and `{{item}}` in the prompt of a `foreach` step. Any other `{{...}}` is an error. Templates are not allowed in `run`,
-so no text can be injected into a shell command. An inserted step output is
+so no text can be injected into a shell command. The `value` of a `condition` is one such
+placeholder and is read without the tag below (19H.13). An inserted step output is
 wrapped in a tag that says it is data, not instructions, and is cut at 32 KB
 with a visible note. A step may read steps on a path leading to it; a step that
 did not run reads as "(step <id> did not run)". A step in a loop may read the
@@ -9244,7 +9247,7 @@ inserted as plain text and never expanded again.
 3. A step runs when none of its incoming links is undecided and at least one
    fired. If all are dead it is skipped and its own links become dead. This
    covers parallel joins and either/or branches.
-4. An unlinked `done`, `confirmed` or `approved` ends that path successfully.
+4. An unlinked `done`, `confirmed`, `approved`, `yes` or `no` ends that path successfully.
 5. An unlinked `failed`, `contradicted`, `uncertain` or `rejected` fails the run:
    no new step starts, and running steps finish and are recorded.
 6. The run completes when nothing is running, waiting or ready.
@@ -9267,7 +9270,8 @@ id (lowercase letters, digits, `-`, `_`); a cycle; duplicate links; no steps;
 inside a loop to a step outside it other than from its check; overlapping loops.
 A warning is shown when two steps can run in parallel and both can change files,
 because all steps share one working folder, and when a prompt, command or message
-is empty.
+is empty. Two steps behind different answers of one condition never run in parallel, so they get
+no such warning, unless a loop decides the condition again.
 
 ### 19H.4 Commands
 
@@ -9478,7 +9482,7 @@ reason is written below them.
 
 **Editing**
 
-- The box `Add` has the buttons `Agent`, `Command`, `Check`, `For each`, `Team`, `Desktop` and
+- The box `Add` has the buttons `Agent`, `Command`, `Check`, `Condition`, `For each`, `Team`, `Desktop` and
   `Approval` (accessible names `Add agent` and so on). Each adds a step
   with a free id. An agent step, a check or a For each step takes the first role; without one, the role `worker` with the
   agent `general` is added in the same change.
@@ -9846,6 +9850,47 @@ Linux only. Such a file has `"version": 3`.
   is never repeated by itself.
 
 Design: `docs/superpowers/specs/2026-12-31-desktop-step-design.md`.
+
+### 19H.13 Condition steps
+
+A `condition` compares an input or the output of an earlier step with a text or a number, and the run
+goes on by the answer. No model is asked and nothing is run. Such a file has `"version": 4`.
+
+```json
+"enough": {
+  "type": "condition",
+  "value": "{{steps.test.output}}",
+  "field": "coverage.lines",
+  "compare": "at_least",
+  "with": 80
+}
+```
+
+- **Fields.** `value` is exactly one placeholder, `{{inputs.<name>}}` or `{{steps.<id>.output}}`. `field`
+  (optional) names one field of a JSON object, with `.` between the names of nested ones. `compare` is
+  `is`, `is_not`, `contains`, `not_contains`, `more_than`, `at_least`, `less_than` or `at_most`. `with`
+  is a text or a number: the last four need a number, `contains` and `not_contains` a text that is not
+  empty.
+- **Exits.** `yes`, `no` and `uncertain`. Without a link `yes` and `no` end the path well, and `uncertain`
+  fails the run.
+- **What is read.** Of a command, or a check by a command, only what it wrote to stdout. Of an input that
+  is exactly the payload of a webhook, the payload without its marks. JSON may stand in one code
+  fence, with nothing around it.
+- **Texts** are compared without the spaces around them, and case counts. `true` and `false` are texts.
+- **Numbers** are compared when `with` is a number. `80`, `80.0` and the text `"80"` are the same. Whole
+  numbers are exact up to 64 bits.
+- **`uncertain`** is every case in which there is nothing sound to compare, also for `is_not` and
+  `not_contains`: the step that is read did not run, or its command has no exit code; the value is no
+  JSON object, has no such field, or the field is null, a list or an object; it is not a number
+  (`80%`, `1,200`), or a whole one over 64 bits; a decimal field is compared as a text (choose a
+  number); a part of the value was hidden as a secret; or the value was cut because it is too long.
+- **Running.** The runner answers it itself, so it has no session, asks for no permission, counts as no agent start
+  and takes no place of `parallel`. A limit that stops new steps stops it too. Its output is its
+  reason, such as `75 is not at least 80`, and a later step can read it. A resumed run keeps the answer.
+- **In the app** its card and the details of a run show the comparison in words. In a dry run the
+  person chooses the exit, because there is no real output to compare.
+
+Design: `docs/superpowers/specs/2027-01-02-condition-step-design.md`.
 
 ## 20. Auto-Update Mechanism
 

@@ -3389,6 +3389,16 @@ Turn `DESK` on, add the window and name it `Editor` first. Before each click or 
 you: Allow, Deny, or Allow always for the rest of the step. It works only in the app, not in a shell or
 a scheduled job. See SPEC.md section 19H.12.
 
+**A path that depends on a value** is a Condition step, with `"version": 4`:
+
+```json
+"enough": { "type": "condition", "value": "{{steps.test.output}}", "field": "coverage.lines", "compare": "at_least", "with": 80 }
+```
+
+Link its exits `yes`, `no` and `uncertain` to what comes next. `uncertain` means that the value could not
+be compared, and fails the run unless it has a link. Add it with **Condition** in the editor's **Add**
+box. See [example 7](docs/howtos/WORKFLOWS.md#example-7-go-on-only-from-80-per-cent) in the how-to.
+
 **2. Check it:**
 
 ```sh

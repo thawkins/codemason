@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
 use codemason_workflow::{
-    Change, Issue, Workflow, neutralise_closing_tags, neutralise_opening_tags,
+    Change, Compare, Issue, Workflow, neutralise_closing_tags, neutralise_opening_tags,
 };
 use serde_json::{Value, json};
 
@@ -312,17 +312,24 @@ fn step_schema() -> Value {
     json!({
         "type": "object",
         "description": "type 'agent': role, prompt. 'command': run. 'check': role and prompt, \
-                        or run; optional repeat. 'foreach': items, max_items, and role and prompt, \
+                        or run; optional repeat. 'condition': value, compare, with; optional \
+                        field. 'foreach': items, max_items, and role and prompt, \
                         or run; optional parallel. 'approval': message. Optional timeout_secs, \
-                        not for 'approval'.",
+                        not for 'condition' and 'approval'.",
         "properties": {
-            "type": { "type": "string", "enum": ["agent", "command", "check", "foreach", "approval"] },
+            "type": { "type": "string", "enum": [
+                "agent", "command", "check", "condition", "foreach", "approval"
+            ] },
             "role": { "type": "string" },
             "prompt": { "type": "string" },
             "run": { "type": "string" },
             "message": { "type": "string" },
             "items": { "type": "string", "description": "One placeholder." },
             "max_items": { "type": "integer" },
+            "value": { "type": "string", "description": "One placeholder." },
+            "field": { "type": "string", "description": "Such as coverage.lines." },
+            "compare": { "type": "string", "enum": Compare::ALL },
+            "with": { "type": ["string", "number"] },
             "parallel": { "type": "integer" },
             "repeat": {
                 "type": "object",
@@ -343,10 +350,11 @@ fn exit_schema() -> Value {
     json!({
         "type": "string",
         "enum": [
-            "done", "failed", "confirmed", "contradicted", "uncertain", "approved", "rejected"
+            "done", "failed", "confirmed", "contradicted", "uncertain", "approved", "rejected",
+            "yes", "no"
         ],
         "description": "Exit of the step. agent, command, foreach: done, failed. check: confirmed, \
-                        contradicted, uncertain. approval: approved, rejected."
+                        contradicted, uncertain. condition: yes, no, uncertain. approval: approved, rejected."
     })
 }
 
@@ -411,7 +419,7 @@ impl Tool for WorkflowDraftTool {
                     "description": "The workflow file. workflow_read with format: true explains \
                                     it, with an example.",
                     "properties": {
-                        "version": { "type": "integer", "enum": [1, 2] },
+                        "version": { "type": "integer", "enum": [1, 2, 4] },
                         "name": { "type": "string", "description": "The same as 'name'." },
                         "description": { "type": "string" },
                         "inputs": {
