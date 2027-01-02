@@ -28,7 +28,10 @@ pub mod validate;
 pub use condition::{Compare, Decision, Value, ValueSource, With, condition_words, decide};
 pub use dry_run::{Choice, DryEnd, DryRun, DryStep};
 pub use edit::{Edit, EditError, Edited, apply, free_id, new_text};
-pub use form::{Field, FieldType, MAX_ANSWER_BYTES, MAX_FIELDS, MAX_OPTIONS, asked_for};
+pub use form::{
+    AnswerError, Field, FieldType, MAX_ANSWER_BYTES, MAX_FIELDS, MAX_OPTIONS, answer_text,
+    answers_json, asked_for,
+};
 pub use layout::{CARD, COLUMN, ROW, layout};
 pub use model::{
     Exit, Input, Limits, Link, MAX_TEAM_AGENTS, MAX_VERSION, ParseError, Repeat, Role, Step,
