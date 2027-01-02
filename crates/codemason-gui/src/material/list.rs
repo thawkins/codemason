@@ -445,6 +445,47 @@ pub fn dense_item(
         indent,
         disclosure,
         swatch,
+        false,
+        None,
+        headline,
+        trailing,
+        DENSE_HEIGHT,
+        RowKind::Plain,
+    )
+}
+
+/// Draw a [`dense_item`] that keeps the swatch's slot whether or not it has a
+/// swatch, so a list mixing rows with a leading colour and rows without one
+/// starts every headline at the same point.
+///
+/// [`dense_item`] spends the slot only on a row that fills it, which suits a
+/// list whose rows all carry a swatch or none of them do. A breakdown that
+/// names its partitions with a colour and then states a total without one
+/// leaves the second kind of row 16 points to the left of the first.
+///
+/// # Arguments
+///
+/// The arguments of [`dense_item`].
+///
+/// # Returns
+///
+/// The row's response; `clicked()` reports a click on an openable row.
+pub fn dense_item_aligned(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    indent: f32,
+    disclosure: Disclosure,
+    swatch: Option<Color32>,
+    headline: &str,
+    trailing: &[&str],
+) -> Response {
+    dense_row(
+        ui,
+        palette,
+        indent,
+        disclosure,
+        swatch,
+        true,
         None,
         headline,
         trailing,
@@ -638,6 +679,7 @@ pub fn dense_icon_option(
         indent,
         Disclosure::None,
         None,
+        false,
         icon,
         headline,
         &[],
@@ -817,6 +859,8 @@ impl RowKind {
 ///
 /// The arguments of [`dense_item`], plus:
 ///
+/// * `reserve_swatch` - keep the swatch's slot even though `swatch` is `None`,
+///   for a list that mixes swatched and unswatched rows.
 /// * `height` - the row's height, in points.
 /// * `kind` - how the row reports and behaves.
 ///
@@ -829,6 +873,7 @@ fn dense_row(
     indent: f32,
     disclosure: Disclosure,
     swatch: Option<Color32>,
+    reserve_swatch: bool,
     icon: Option<Icon>,
     headline: &str,
     trailing: &[&str],
@@ -910,6 +955,8 @@ fn dense_row(
     if let Some(colour) = swatch {
         let square = swatch_rect(egui::pos2(x, centre_y - SWATCH_SIZE / 2.0));
         painter.rect_filled(square, CornerRadius::same(SWATCH_RADIUS), colour);
+    }
+    if swatch.is_some() || reserve_swatch {
         x += SWATCH_SIZE + DENSE_GAP;
     }
     if let Some(icon) = icon {
@@ -926,20 +973,24 @@ fn dense_row(
     let clip = rect.with_max_x((columns_left - DENSE_GAP).max(x));
     // A long name is cut with an ellipsis, and hovering shows it whole.
     let head = elided_galley(ui, headline, font.clone(), content, clip.right() - x);
-    let cut = head.elided;
+    let mut cut = head.elided;
     painter.with_clip_rect(clip).galley(
         egui::pos2(x, centre_y - head.size().y / 2.0),
         head,
         content,
     );
     for (index, value) in trailing.iter().enumerate() {
-        let galley = text_galley(ui, value, font.clone(), variant);
+        // A value wider than its column is cut too: it is right-aligned, so an
+        // unclipped one grows left past the column before it and into the
+        // headline, which is what a packed cell (`19 tools  12.3k`) did.
+        let galley = elided_galley(ui, value, font.clone(), variant, DENSE_COLUMN - DENSE_GAP);
+        cut |= galley.elided;
         let right = DENSE_COLUMN.mul_add((index + 1) as f32, columns_left);
         let pos = egui::pos2(right - galley.size().x, centre_y - galley.size().y / 2.0);
         painter.galley(pos, galley, variant);
     }
     if cut {
-        return response.on_hover_text(headline);
+        return response.on_hover_text(&name);
     }
     response
 }

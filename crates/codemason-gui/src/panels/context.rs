@@ -32,19 +32,31 @@ use codemason_app_core::context_panel::{
     ContextCategory, ContextRow, ContextView, context_view, format_percent, format_tokens,
     whole_percent,
 };
-use egui::{Color32, Id, RichText, Role};
+use egui::{Color32, CornerRadius, Id, Key, RichText, Role};
 
 use super::rows::label_panel;
 use crate::material::feedback::stacked_progress;
-use crate::material::list::{DENSE_HEIGHT, Disclosure, dense_group_heading, dense_item};
-use crate::metrics::{space, text_size};
+use crate::material::list::{
+    DENSE_HEIGHT, Disclosure, HEADLINE_INDENT, dense_group_heading, dense_item_aligned,
+};
+use crate::material::paint_focus_ring;
+use crate::material::sheet::sheet_frame;
+use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 
 /// Accessible label of the Context panel's list.
 pub const CONTEXT_LABEL: &str = "Context";
 
-/// Indent of the rows listed under an open row, in points.
-const ITEM_INDENT: f32 = 16.0;
+/// Indent of the rows listed under an open row, in points: one step in from
+/// the headline of the row that owns them.
+const CHILD_INDENT: f32 = space::LG;
+
+/// Where a child row's headline starts, in points: [`CHILD_INDENT`] on top of
+/// the leading slot every dense row keeps ([`HEADLINE_INDENT`]).
+///
+/// A group heading passes this as its indent, so it sits over the items it
+/// names instead of outdenting past the row that opened them.
+const CHILD_HEADLINE: f32 = CHILD_INDENT + HEADLINE_INDENT;
 
 /// The Context pane's dock tab title: the pane name and the share of the
 /// context window used, e.g. `Context (42%)`. Before the first turn of a
@@ -179,6 +191,19 @@ fn header(ui: &mut egui::Ui, view: &ContextView, palette: &Palette) {
     stacked_progress(ui, palette, &segments, &view.usage_text());
 }
 
+/// A row's share of the window, or nothing at all when there is no window to
+/// have a share of.
+///
+/// The header already says the window is unknown, so a row repeating it buries
+/// the figures that are known and does not fit the value column it is drawn in.
+fn share_column(percent: Option<f64>) -> String {
+    if percent.is_some() {
+        format_percent(percent)
+    } else {
+        String::new()
+    }
+}
+
 /// Draw `row` and, when it is open, the items under it.
 fn partition(ui: &mut egui::Ui, view: &ContextView, row: &ContextRow, palette: &Palette) {
     let id = open_id(row.category);
@@ -191,8 +216,8 @@ fn partition(ui: &mut egui::Ui, view: &ContextView, row: &ContextRow, palette: &
         (false, true) => Disclosure::Expanded,
     };
     let tokens = format_tokens(row.tokens);
-    let percent = format_percent(row.percent);
-    let response = dense_item(
+    let percent = share_column(row.percent);
+    let response = dense_item_aligned(
         ui,
         palette,
         0.0,
@@ -201,14 +226,22 @@ fn partition(ui: &mut egui::Ui, view: &ContextView, row: &ContextRow, palette: &
         &row.label(),
         &[&tokens, &percent],
     );
-    if response.clicked() {
-        ui.ctx().data_mut(|d| d.insert_persisted(id, !open));
+    if disclosure != Disclosure::None {
+        // An openable row is a control: the pointer opens it, and so does
+        // `Enter` or `Space` while it holds the keyboard, with the focus ring
+        // showing where the keyboard is.
+        paint_focus_ring(ui, &response, CornerRadius::same(radius::XS), palette);
+        let activated = response.has_focus()
+            && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
+        if response.clicked() || activated {
+            ui.ctx().data_mut(|d| d.insert_persisted(id, !open));
+        }
     }
     if row.category == ContextCategory::History {
-        dense_item(
+        dense_item_aligned(
             ui,
             palette,
-            ITEM_INDENT,
+            CHILD_INDENT,
             Disclosure::None,
             None,
             &view.messages_text(),
@@ -230,7 +263,7 @@ fn partition(ui: &mut egui::Ui, view: &ContextView, row: &ContextRow, palette: &
             dense_group_heading(
                 ui,
                 palette,
-                ITEM_INDENT,
+                CHILD_HEADLINE,
                 &format!("{group} - {count} {noun}"),
             );
             for entry in &row.items[index..index + count] {
@@ -257,10 +290,10 @@ fn context_item_ui(
         Some(false) => "deferred",
         None => "",
     };
-    dense_item(
+    dense_item_aligned(
         ui,
         palette,
-        ITEM_INDENT,
+        CHILD_INDENT,
         Disclosure::None,
         None,
         &item.name,
@@ -272,53 +305,67 @@ fn context_item_ui(
 /// free space and the stream counters.
 fn body(ui: &mut egui::Ui, view: &ContextView, palette: &Palette) {
     let sent = format_tokens(view.sent_tokens);
-    dense_item(
+    dense_item_aligned(
         ui,
         palette,
         0.0,
         Disclosure::None,
         None,
         "Sent to model",
-        &[&sent, ""],
+        &[&sent],
     );
     for row in &view.rows {
         partition(ui, view, row, palette);
     }
     ui.separator();
-    let free = view
-        .free_tokens
-        .map_or_else(|| "unknown".to_string(), format_tokens);
-    let free_percent = format_percent(view.free_percent);
-    dense_item(
+    // A window that is not advertised has no free space to show. The row says
+    // why in its label rather than leaving the word `unknown` in a value column
+    // too narrow to hold it, and the share column stays empty because there is
+    // no window to have a share of.
+    let (free_headline, free_values) = view.free_tokens.map_or_else(
+        || ("Free space (no window)".to_string(), Vec::new()),
+        |tokens| {
+            (
+                "Free space".to_string(),
+                vec![format_tokens(tokens), share_column(view.free_percent)],
+            )
+        },
+    );
+    let free_values: Vec<&str> = free_values.iter().map(String::as_str).collect();
+    dense_item_aligned(
         ui,
         palette,
         0.0,
         Disclosure::None,
         Some(rgb(palette.m3.secondary_container)),
-        "Free space",
-        &[&free, &free_percent],
+        &free_headline,
+        &free_values,
     );
     // spec `metatoolspec` FR-018: the deferred tools are not part of the used
     // total; their count and estimated tokens sit beside the tool partitions.
     if view.tool_deferred_count > 0 {
-        let deferred = format!(
-            "{} tools  {}",
-            view.tool_deferred_count,
-            format_tokens(view.tool_deferred_tokens)
+        // The catalogue's size and how much of it is loaded name the row, so
+        // the value column is the tokens sending all of it would add - the
+        // first column of every other row here. `138 tools` does not fit one.
+        let headline = format!(
+            "Deferred tools ({}, {} loaded)",
+            view.tool_deferred_count, view.tool_loaded_count
         );
-        let loaded = format!("{} loaded", view.tool_loaded_count);
-        dense_item(
+        let tokens = format_tokens(view.tool_deferred_tokens);
+        dense_item_aligned(
             ui,
             palette,
             0.0,
             Disclosure::None,
             None,
-            "Deferred tools",
-            &[&deferred, &loaded],
+            &headline,
+            &[&tokens],
         );
     }
+    // The two byte counters are one statement, so they stay one line of text
+    // rather than splitting into columns too narrow to hold `1.0 KB up`.
     let streamed = format!("Streamed  {}", view.streamed_text());
-    dense_item(ui, palette, 0.0, Disclosure::None, None, &streamed, &[]);
+    dense_item_aligned(ui, palette, 0.0, Disclosure::None, None, &streamed, &[]);
 }
 
 /// Draw the Context panel into `ui`.
@@ -348,27 +395,27 @@ pub fn context_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         *last = offset;
         moved
     });
-    let mut area = egui::ScrollArea::vertical()
-        .id_salt("context_rows")
-        .auto_shrink([false, false]);
-    if moved {
-        area = area.vertical_scroll_offset(f32::from(offset) * DENSE_HEIGHT);
-    }
-    let output = area.show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = space::XS / 2.0;
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(space::SM as i8, space::SM as i8))
-            .show(ui, |ui| {
-                header(ui, &view, palette);
-                ui.add_space(space::SM);
-                body(ui, &view, palette);
-            });
+    sheet_frame(palette).show(ui, |ui| {
+        // The usage figures stay put: the rows are a breakdown of them, so
+        // they must not scroll out of sight with the rows they explain.
+        header(ui, &view, palette);
+        ui.add_space(space::SM);
+        let mut area = egui::ScrollArea::vertical()
+            .id_salt("context_rows")
+            .auto_shrink([false, false]);
+        if moved {
+            area = area.vertical_scroll_offset(f32::from(offset) * DENSE_HEIGHT);
+        }
+        let output = area.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = space::XS / 2.0;
+            body(ui, &view, palette);
+        });
+        label_panel(
+            ui,
+            output.inner_rect,
+            "context_list",
+            Role::List,
+            CONTEXT_LABEL,
+        );
     });
-    label_panel(
-        ui,
-        output.inner_rect,
-        "context_list",
-        Role::List,
-        CONTEXT_LABEL,
-    );
 }

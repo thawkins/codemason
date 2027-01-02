@@ -29,6 +29,17 @@
 
 ### Changed
 
+- **The Context pane reads as one list.** Every row's headline starts at the same left edge (rows
+  without a partition colour used to sit 16 points to its left), the items under an open partition
+  and their group headings are a step in from the row that owns them instead of level with it, and
+  the usage figures and the stacked bar stay at the top of the pane when the rows scroll. The
+  deferred tools' counts name their row, because `138 tools  61.2k` did not fit one value column and
+  ran into the headline; a value wider than its column is now cut rather than drawn over its
+  neighbour. A model whose window is not advertised gives a `Free space (no window)` row and empty
+  share columns, where the pane used to repeat `unknown` on every row. `Enter` and `Space` open a
+  partition that holds the keyboard, with the focus ring drawn where the keyboard is, and the pane
+  keeps the same inset and surface as the Tasks and Memory panes beside it. The picture in
+  `assets/screens/codemason-gui-context.png` is made again.
 - **The reply-language rule is opt-in.** `response_language` no longer defaults to `"English"`, so a
   config that never mentions the key sends neither the `## Response Language` system-prompt section
   nor the `[Reply in <language>.]` reminder on the newest user message of each request: the model
