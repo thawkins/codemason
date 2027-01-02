@@ -29,7 +29,7 @@ use codemason_agent::scheduled::{
 use codemason_agent::workflow::{LoadedWorkflow, Scope, WorkflowError, list_workflows, render};
 use codemason_config::user_dirs::global_workflows_dir;
 use codemason_types::{AppJob, JobWorkflow};
-use codemason_workflow::{Step, Workflow, condition_words, resolve_inputs};
+use codemason_workflow::{Step, Workflow, asked_for, condition_words, resolve_inputs};
 
 use super::scheduled::refusal;
 use super::{App, LogLevel};
@@ -512,6 +512,7 @@ fn runs_of(workflow: &Workflow) -> Vec<String> {
                 let words = condition_words(value, field.as_deref(), *compare, with);
                 format!("goes on by whether {words}")
             }
+            Step::Ask { fields, .. } => format!("asks you for: {}", asked_for(fields)),
             Step::Approval { .. } => "asks you".to_string(),
         };
         Some(render::visible_line(&format!("{id}: {what}")))

@@ -1,6 +1,7 @@
 //! Templates in prompts and approval messages, and the inputs that fill them.
 //!
-//! A template may contain `{{inputs.<name>}}` and `{{steps.<id>.output}}`, and the
+//! A template may contain `{{inputs.<name>}}`, `{{steps.<id>.output}}` and, for an Ask
+//! step, `{{steps.<id>.answers.<name>}}`, and the
 //! prompt of a For each step also `{{item}}`; any other `{{...}}` is an error. Text is scanned once from left to right, so
 //! inserted text is never expanded again. Depends only on [`crate::model`].
 
@@ -30,6 +31,13 @@ pub enum Reference {
     Input(String),
     /// `{{steps.<id>.output}}`
     StepOutput(String),
+    /// `{{steps.<id>.answers.<name>}}`, one answer of an Ask step.
+    Answer {
+        /// The step.
+        step: String,
+        /// The field of its form.
+        field: String,
+    },
     /// `{{item}}`, only in the prompt of a For each step.
     Item,
 }
@@ -40,6 +48,7 @@ impl Reference {
         match self {
             Self::Input(name) => format!("inputs.{name}"),
             Self::StepOutput(step) => format!("steps.{step}.output"),
+            Self::Answer { step, field } => format!("steps.{}", answer_key(step, field)),
             Self::Item => ITEM.to_owned(),
         }
     }
@@ -137,7 +146,13 @@ fn parse_reference(name: &str) -> Option<Reference> {
     if let Some(input) = name.strip_prefix("inputs.") {
         return is_valid_id(input).then(|| Reference::Input(input.to_owned()));
     }
-    let step = name.strip_prefix("steps.")?.strip_suffix(".output")?;
+    let rest = name.strip_prefix("steps.")?;
+    if let Some((step, field)) = rest.split_once(".answers.") {
+        let (step, field) = (step.to_owned(), field.to_owned());
+        let is_valid = is_valid_id(&step) && is_valid_id(&field);
+        return is_valid.then_some(Reference::Answer { step, field });
+    }
+    let step = rest.strip_suffix(".output")?;
     is_valid_id(step).then(|| Reference::StepOutput(step.to_owned()))
 }
 
@@ -180,8 +195,10 @@ pub fn rename_references(template: &str, from: &Reference, to: &Reference) -> St
     out
 }
 
-/// Fill `template` from `inputs` and `outputs` (step outputs by step id).
+/// Fill `template` from `inputs` and `outputs`: step outputs by step id, and the
+/// answers of an Ask step by [`answer_key`].
 ///
+/// An answer is inserted as it is, as an input is, because a person typed it.
 /// Inserted text is never expanded again. A step output is cut at 32 KB and
 /// wrapped in a tag that marks it as data; an empty one inserts nothing, and
 /// the text of [`skipped_output`] for that step is inserted unwrapped.
@@ -232,6 +249,13 @@ fn fill(
                 Some(output) => out.push_str(&wrap_output(&step, output)),
                 None => return Err(TemplateError::MissingStepOutput(step)),
             },
+            Segment::Value(Reference::Answer { step, field }) => {
+                let key = answer_key(&step, &field);
+                match outputs.get(&key) {
+                    Some(answer) => out.push_str(answer),
+                    None => return Err(TemplateError::MissingStepOutput(key)),
+                }
+            }
             Segment::Value(Reference::Item) => match item {
                 Some(item) => out.push_str(&wrap_item(item)),
                 None => return Err(TemplateError::UnknownPlaceholder(ITEM.to_owned())),
@@ -244,6 +268,17 @@ fn fill(
 /// The text a template shows in place of the output of a skipped step.
 pub fn skipped_output(step: &str) -> String {
     format!("(step {step} did not run)")
+}
+
+/// The text a template shows in place of an answer of a step that a person declined.
+pub fn declined_output(step: &str) -> String {
+    format!("(step {step} was declined)")
+}
+
+/// The key of the answer `field` of `step` among the outputs that [`render`] takes.
+/// No step has it as its id, as an id holds no `.`.
+pub fn answer_key(step: &str, field: &str) -> String {
+    format!("{step}.answers.{field}")
 }
 
 /// Cut `output` to size and wrap it in a tag that marks it as data.

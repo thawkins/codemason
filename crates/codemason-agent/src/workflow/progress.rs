@@ -164,7 +164,9 @@ impl Progress {
                 }
                 Ok((text, source))
             }
-            Reference::Item => Err(anyhow!("the list cannot be an item")),
+            Reference::Item | Reference::Answer { .. } => {
+                Err(anyhow!("the list must be an input or an output"))
+            }
         }
     }
 
@@ -204,7 +206,9 @@ impl Progress {
                     )));
                 }
             },
-            Reference::Item => return Err(anyhow!("the value cannot be an item")),
+            Reference::Item | Reference::Answer { .. } => {
+                return Err(anyhow!("the value must be an input or an output"));
+            }
         };
         let value = Value {
             text: &text,
@@ -225,6 +229,7 @@ impl Progress {
                 | Step::Team { .. }
                 | Step::Desktop { .. }
                 | Step::Condition { .. }
+                | Step::Ask { .. }
                 | Step::Approval { .. },
             )
             | None => false,
@@ -263,7 +268,7 @@ impl Progress {
     /// When there is no such approval or its text cannot be filled in.
     pub(super) fn approval_text(&self, step: &str) -> anyhow::Result<String> {
         match self.workflow.steps.get(step) {
-            Some(Step::Approval { message }) => self.fill(message),
+            Some(Step::Ask { message, .. } | Step::Approval { message }) => self.fill(message),
             Some(
                 Step::Agent { .. }
                 | Step::Command { .. }

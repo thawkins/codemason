@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use codemason_app_core::app::App;
 use codemason_app_core::workflow_editor::{
     Change, Document, Effect, Input, Item, Limits, Mark, ProposalView, Repeat, Role, Step, With,
+    asked_for,
 };
 use codemason_app_core::workflow_pane::{Graph, GraphLink, Link, card_kind};
 use egui::{FontId, Id, Rect, Response, Role as Kind, Sense, UiBuilder, Vec2, WidgetInfo};
@@ -317,6 +318,10 @@ fn step_facts(step: &Step) -> Vec<Fact> {
                 With::Number(number) => Fact::word("with the number", number.to_string()),
                 With::Text(text) => Fact::text("with the text", text),
             });
+        }
+        Step::Ask { message, fields } => {
+            facts.push(Fact::text("message", message));
+            facts.push(Fact::word("asks for", asked_for(fields)));
         }
         Step::Approval { message } => facts.push(Fact::text("message", message)),
     }

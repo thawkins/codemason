@@ -642,11 +642,11 @@ pub(super) const fn look(state: StepState) -> (Icon, StepTone) {
         StepState::Interrupted => (Icon::Stop, StepTone::Muted),
         StepState::Cancelled => (Icon::Minimize, StepTone::Muted),
         StepState::Finished(
-            Exit::Done | Exit::Confirmed | Exit::Approved | Exit::Yes | Exit::No,
+            Exit::Done | Exit::Confirmed | Exit::Approved | Exit::Answered | Exit::Yes | Exit::No,
         ) => (Icon::Check, StepTone::Good),
-        StepState::Finished(Exit::Failed | Exit::Contradicted | Exit::Rejected) => {
-            (Icon::Cross, StepTone::Bad)
-        }
+        StepState::Finished(
+            Exit::Failed | Exit::Contradicted | Exit::Rejected | Exit::Declined,
+        ) => (Icon::Cross, StepTone::Bad),
         StepState::Finished(Exit::Uncertain) => (Icon::Info, StepTone::Bad),
     }
 }

@@ -77,7 +77,7 @@ fn a_desktop_step_must_have_a_time_limit() {
 
 #[test]
 fn an_older_file_with_a_desktop_step_says_how_to_fix_it() {
-    assert_eq!(MAX_VERSION, 4);
+    assert_eq!(MAX_VERSION, 5);
     for version in [1, 2] {
         let workflow = parse(&file(version, &desktop("d", "g", "a", 9), ""));
         assert_eq!(needed_version(&workflow), 3);

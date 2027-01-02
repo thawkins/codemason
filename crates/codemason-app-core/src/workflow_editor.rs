@@ -16,7 +16,7 @@ use codemason_agent::workflow::desk::{DeskError, MAX_STEPS, MAX_TEXT, ProposalSt
 use codemason_agent::workflow::{WorkflowFile, WorkflowService, check};
 pub use codemason_workflow::{
     CARD, Change, Compare, Edit, EditError, Effect, Input, Issue, Item, Limits, MOST_ITEMS, Mark,
-    Repeat, Role, Severity, Step, With, Workflow, condition_words, free_id, is_valid_id,
+    Repeat, Role, Severity, Step, With, Workflow, asked_for, condition_words, free_id, is_valid_id,
 };
 use codemason_workflow::{
     COLUMN, Edited, Link, ParseError, Preview, Proposal, ROW, SpliceError, apply, layout, new_text,
@@ -197,6 +197,7 @@ impl Named {
             | Edit::SetLimits(_)
             | Edit::SetInput { .. }
             | Edit::DeleteInput { .. }
+            | Edit::RenameField { .. }
             | Edit::SetRole { .. }
             | Edit::DeleteRole { .. } => return None,
         };
@@ -607,6 +608,7 @@ impl Document {
             | Edit::SetDescription(_)
             | Edit::SetLimits(_)
             | Edit::SetInput { .. }
+            | Edit::RenameField { .. }
             | Edit::SetRole { .. } => {}
         }
         self.show(text, workflow);
@@ -1531,6 +1533,6 @@ fn is_named(workflow: &Workflow, id: &str) -> bool {
             Step::Team { context, .. } => context.contains(&template),
             Step::Desktop { goal, .. } => goal.contains(&template),
             Step::Condition { value, .. } => value.contains(&template),
-            Step::Approval { message } => message.contains(&template),
+            Step::Ask { message, .. } | Step::Approval { message } => message.contains(&template),
         })
 }

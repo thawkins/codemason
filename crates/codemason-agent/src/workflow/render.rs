@@ -19,7 +19,9 @@ use codemason_storage::{
 use codemason_types::sanitize_terminal::sanitize_terminal;
 use codemason_types::strutil::{format_duration_compact, short_prefix, truncate_chars};
 use codemason_workflow::items::item_text;
-use codemason_workflow::{Issue, Role, Severity, Step, Workflow, condition_words, is_invisible};
+use codemason_workflow::{
+    Issue, Role, Severity, Step, Workflow, asked_for, condition_words, is_invisible,
+};
 
 use super::discovery::{LoadedWorkflow, Scope, WorkflowError, WorkflowInfo};
 use super::runner::now_ms;
@@ -294,6 +296,10 @@ pub fn steps(workflow: &Workflow) -> String {
             } => {
                 let words = condition_words(value, field.as_deref(), *compare, with);
                 (format!("goes on by whether {}", code(&words)), None)
+            }
+            Step::Ask { message, fields } => {
+                let what = format!("asks you for {}", code(&asked_for(fields)));
+                (what, Some(message))
             }
             Step::Approval { message } => ("asks you to approve".to_string(), Some(message)),
         };

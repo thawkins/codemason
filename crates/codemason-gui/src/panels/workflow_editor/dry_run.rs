@@ -598,7 +598,7 @@ impl Pane<'_> {
             Step::Desktop { .. } => (GOAL, false),
             Step::Condition { .. } => (COMPARISON, false),
             Step::Check { run: None, .. } => (PROMPT, true),
-            Step::Approval { .. } => (MESSAGE, false),
+            Step::Ask { .. } | Step::Approval { .. } => (MESSAGE, false),
         };
         let text = match run.text(id, &self.document.dry_run_inputs()) {
             Ok(text) => text.unwrap_or_default(),

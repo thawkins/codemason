@@ -131,7 +131,9 @@ impl StepChange {
             }
             (Self::Run(to), Step::Command { run, .. }) => *run = to,
             (Self::Run(to), Step::Check { run, .. } | Step::Foreach { run, .. }) => *run = Some(to),
-            (Self::Message(to), Step::Approval { message }) => *message = to,
+            (Self::Message(to), Step::Ask { message, .. } | Step::Approval { message }) => {
+                *message = to;
+            }
             (Self::Blueprint(to), Step::Team { blueprint, .. }) => *blueprint = to,
             (Self::Context(to), Step::Team { context, .. }) => *context = to,
             (Self::TeamModel(to), Step::Team { model, .. }) => *model = to,
@@ -199,6 +201,7 @@ impl StepChange {
                 | Step::Team { .. }
                 | Step::Desktop { .. }
                 | Step::Condition { .. }
+                | Step::Ask { .. }
                 | Step::Approval { .. },
             ) => {}
         }

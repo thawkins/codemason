@@ -616,7 +616,9 @@ impl Settings<'_> {
                 self.compare(ui, own, id, *compare, with);
                 self.with(ui, own, id, *compare, with);
             }
-            Step::Approval { message } => self.long_text(ui, own, id, MESSAGE, message),
+            Step::Ask { message, .. } | Step::Approval { message } => {
+                self.long_text(ui, own, id, MESSAGE, message)
+            }
         }
         self.links(ui, own, id, step);
         self.problems(ui, Some(id));

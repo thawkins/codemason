@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::condition::{With, is_rounded};
+use crate::form::{Field, FieldType, MAX_FIELDS, MAX_OPTIONS};
 use crate::model::{Exit, MAX_VERSION, ParseError, Step, Workflow, is_valid_id, needed_version};
 use crate::template::{Reference, TemplateError, references, scan};
 
@@ -53,6 +54,7 @@ pub fn validate(workflow: &Workflow) -> Vec<Issue> {
         issues.push(error(None, unsupported.to_string()));
     } else if workflow.version < needed {
         let what = match needed {
+            5 => "an ask step",
             4 => "a condition step",
             3 => "a desktop step",
             _ => "a foreach step or limits.cost_usd",
@@ -133,7 +135,7 @@ fn check_limits_and_timeouts(wf: &Workflow, issues: &mut Vec<Issue>) {
             | Step::Foreach { timeout_secs, .. }
             | Step::Team { timeout_secs, .. } => *timeout_secs,
             Step::Desktop { timeout_secs, .. } => Some(*timeout_secs),
-            Step::Condition { .. } | Step::Approval { .. } => None,
+            Step::Condition { .. } | Step::Ask { .. } | Step::Approval { .. } => None,
         };
         if timeout == Some(0) {
             issues.push(error(Some(id), "timeout_secs must be at least 1".into()));
@@ -170,7 +172,8 @@ fn check_steps(wf: &Workflow, issues: &mut Vec<Issue>) {
                     issues.push(error(Some(id), message.into()));
                 }
             }
-            Step::Condition { .. } => check_condition(id, step, issues),
+            Step::Condition { .. } => check_condition(wf, id, step, issues),
+            Step::Ask { fields, .. } => check_form(id, fields, issues),
             Step::Check {
                 role,
                 prompt,
@@ -223,7 +226,7 @@ fn check_steps(wf: &Workflow, issues: &mut Vec<Issue>) {
 }
 
 /// A condition must have something to compare, and a `with` that fits how.
-fn check_condition(id: &str, step: &Step, issues: &mut Vec<Issue>) {
+fn check_condition(wf: &Workflow, id: &str, step: &Step, issues: &mut Vec<Issue>) {
     let Step::Condition {
         value,
         field,
@@ -238,6 +241,13 @@ fn check_condition(id: &str, step: &Step, issues: &mut Vec<Issue>) {
         report(
             "value must be one placeholder: `{{inputs.<name>}}` or `{{steps.<id>.output}}`".into(),
         );
+    }
+    // A form that is still to be found is reported with the placeholders.
+    if let (Some(Reference::StepOutput(read)), Some(field)) = (one_reference(value), field)
+        && let Some(Step::Ask { fields, .. }) = wf.steps.get(&read)
+        && !fields.iter().any(|it| it.name == *field)
+    {
+        report(no_field(&read, field));
     }
     let has_gap = |field: &String| field.split('.').any(|name| name.trim().is_empty());
     if field.as_ref().is_some_and(has_gap) {
@@ -262,6 +272,66 @@ fn check_condition(id: &str, step: &Step, issues: &mut Vec<Issue>) {
         }
         With::Text(_) | With::Number(_) => {}
     }
+}
+
+/// The error for a field that the form of `step` does not have.
+fn no_field(step: &str, field: &str) -> String {
+    format!("step `{step}` has no field `{field}`")
+}
+
+/// A form must have fields that a person can fill in and later steps can name.
+fn check_form(id: &str, fields: &[Field], issues: &mut Vec<Issue>) {
+    let mut report = |message: String| issues.push(error(Some(id), message));
+    if !(1..=MAX_FIELDS).contains(&fields.len()) {
+        report(format!("the form needs 1 to {MAX_FIELDS} fields"));
+    }
+    for name in repeated(fields.iter().map(|field| field.name.as_str())) {
+        report(format!("field name `{name}` is used more than once"));
+    }
+    for field in fields {
+        let name = &field.name;
+        if !is_valid_id(name) {
+            report(format!(
+                "field name `{name}` must be lowercase letters, digits, - or _"
+            ));
+        }
+        if field.has_placeholder() {
+            report("templates (`{{`) are not allowed in the fields of a form".into());
+        }
+        let is_choice = field.kind == FieldType::Choice;
+        if is_choice && !(2..=MAX_OPTIONS).contains(&field.options.len()) {
+            report(format!("field `{name}` needs 2 to {MAX_OPTIONS} options"));
+        }
+        if !is_choice && !field.options.is_empty() {
+            report(format!(
+                "field `{name}` has options, but only a choice has options"
+            ));
+        }
+        if field.options.iter().any(|option| option.trim().is_empty()) {
+            report(format!("field `{name}` has an empty option"));
+        }
+        for option in repeated(field.options.iter().map(String::as_str)) {
+            report(format!(
+                "field `{name}` has the option `{option}` more than once"
+            ));
+        }
+        if field.default.as_ref().is_some_and(|it| !field.accepts(it)) {
+            report(format!(
+                "the default of field `{name}` is not an answer that it accepts"
+            ));
+        }
+        if field.required && field.kind == FieldType::YesNo {
+            report(format!(
+                "field `{name}` always has an answer and cannot be required"
+            ));
+        }
+    }
+}
+
+/// The texts that `texts` holds more than once, each of them once.
+fn repeated<'a>(texts: impl Iterator<Item = &'a str>) -> BTreeSet<&'a str> {
+    let mut seen = BTreeSet::new();
+    texts.filter(|text| !seen.insert(*text)).collect()
 }
 
 /// Whether `name` can only be a folder directly inside a folder of blueprints.
@@ -295,12 +365,13 @@ fn check_worker(
     issues.push(error(Some(id), format!("{kind} {message}")));
 }
 
-/// The one placeholder that `text` consists of, or `None` for any other text.
+/// The one placeholder that `text` consists of, or `None` for any other text. One
+/// answer does not count: a condition reads it from the output by its `field`.
 fn one_reference(text: &str) -> Option<Reference> {
     let is_alone = text.starts_with("{{") && text.find("}}") == text.len().checked_sub(2);
     let mut found = references(text).ok()?;
     match found.pop()? {
-        Reference::Item => None,
+        Reference::Item | Reference::Answer { .. } => None,
         reference => is_alone.then_some(reference),
     }
 }
@@ -311,7 +382,7 @@ fn check_empty_text(wf: &Workflow, issues: &mut Vec<Issue>) {
         let (field, text) = match step {
             Step::Agent { prompt, .. } => ("prompt", Some(prompt)),
             Step::Command { run, .. } => ("run", Some(run)),
-            Step::Approval { message } => ("message", Some(message)),
+            Step::Ask { message, .. } | Step::Approval { message } => ("message", Some(message)),
             // An error, see `check_steps`.
             Step::Team { .. } | Step::Desktop { .. } | Step::Condition { .. } => continue,
             Step::Check { prompt, run, .. } | Step::Foreach { prompt, run, .. } => match run {
@@ -382,7 +453,7 @@ fn placeholders(step: &Step) -> impl Iterator<Item = Result<Reference, TemplateE
         Step::Team { context, .. } => (Some(context.as_str()), None),
         Step::Desktop { goal, .. } => (Some(goal.as_str()), None),
         Step::Condition { value, .. } => (None, one_reference(value)),
-        Step::Approval { message } => (Some(message.as_str()), None),
+        Step::Ask { message, .. } | Step::Approval { message } => (Some(message.as_str()), None),
     };
     let alone = alone.into_iter().map(Ok);
     alone.chain(text.into_iter().flat_map(scan))
@@ -398,6 +469,7 @@ fn check_templates(wf: &Workflow, issues: &mut Vec<Issue>) {
             | Step::Team { .. }
             | Step::Desktop { .. }
             | Step::Condition { .. }
+            | Step::Ask { .. }
             | Step::Approval { .. } => None,
         };
         if run.is_some_and(|run| run.contains("{{")) {
@@ -416,6 +488,16 @@ fn check_templates(wf: &Workflow, issues: &mut Vec<Issue>) {
                 Ok(Reference::StepOutput(name)) if !wf.steps.contains_key(&name) => {
                     format!("template reads unknown step `{name}`")
                 }
+                Ok(Reference::Answer { step, field }) => match wf.steps.get(&step) {
+                    None => format!("template reads unknown step `{step}`"),
+                    Some(Step::Ask { fields, .. }) => {
+                        if fields.iter().any(|it| it.name == field) {
+                            continue;
+                        }
+                        no_field(&step, &field)
+                    }
+                    Some(_) => format!("step `{step}` does not ask for answers"),
+                },
                 Ok(Reference::Item) if !matches!(step, Step::Foreach { .. }) => {
                     "`{{item}}` is only for the prompt of a foreach step".to_string()
                 }
@@ -433,7 +515,7 @@ fn check_template_order(wf: &Workflow, issues: &mut Vec<Issue>) {
         let before = wf.reach(id, true);
         for found in placeholders(step) {
             // Bad placeholders and unknown steps are already reported.
-            if let Ok(Reference::StepOutput(read)) = found
+            if let Ok(Reference::StepOutput(read) | Reference::Answer { step: read, .. }) = found
                 && wf.steps.contains_key(&read)
                 && !before.contains(read.as_str())
                 && !wf.loop_body(&read).contains(id.as_str())

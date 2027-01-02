@@ -1103,6 +1103,7 @@ impl Runner {
                     })
                 }
                 Step::Condition { .. } => bail!("a condition is answered, not run"),
+                Step::Ask { .. } => bail!("a form cannot wait yet"),
                 Step::Approval { message } => Work::Approval {
                     message: self.progress.fill(message)?,
                 },

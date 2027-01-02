@@ -203,6 +203,7 @@ fn comparison(step: &Step) -> Option<String> {
         | Step::Foreach { .. }
         | Step::Team { .. }
         | Step::Desktop { .. }
+        | Step::Ask { .. }
         | Step::Approval { .. } => None,
     }
 }
@@ -288,6 +289,7 @@ impl Graph {
             | Step::Team { .. }
             | Step::Desktop { .. }
             | Step::Condition { .. }
+            | Step::Ask { .. }
             | Step::Approval { .. } => None,
         });
         Self {
