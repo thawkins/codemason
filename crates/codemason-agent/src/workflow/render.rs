@@ -19,11 +19,13 @@ use codemason_storage::{
 use codemason_types::sanitize_terminal::sanitize_terminal;
 use codemason_types::strutil::{format_duration_compact, short_prefix, truncate_chars};
 use codemason_workflow::items::item_text;
-use codemason_workflow::{Issue, Role, Severity, Step, Workflow, condition_words, is_invisible};
+use codemason_workflow::{
+    Field, Issue, Role, Severity, Step, Workflow, asked_for, condition_words, is_invisible,
+};
 
 use super::discovery::{LoadedWorkflow, Scope, WorkflowError, WorkflowInfo};
 use super::runner::now_ms;
-use super::service::{DisplayStatus, RunReport};
+use super::service::{DisplayStatus, RunReport, form_of};
 use super::team_step::TeamPart;
 use crate::pr_review::compose::code_span;
 
@@ -295,6 +297,10 @@ pub fn steps(workflow: &Workflow) -> String {
                 let words = condition_words(value, field.as_deref(), *compare, with);
                 (format!("goes on by whether {}", code(&words)), None)
             }
+            Step::Ask { message, fields } => {
+                let what = format!("asks you for {}", code(&asked_for(fields)));
+                (what, Some(message))
+            }
             Step::Approval { message } => ("asks you to approve".to_string(), Some(message)),
         };
         let end = if text.is_some() { ":" } else { "" };
@@ -427,6 +433,41 @@ pub fn approval(workflow: &str, run_id: &str, step: &str, message: &str, prefix:
     )
 }
 
+/// A form that waits for a person, with the commands that answer and decline it.
+///
+/// # Arguments
+///
+/// * `fields` - what it asks for.
+/// * The others are as in [`approval`].
+#[must_use]
+pub fn form(
+    workflow: &str,
+    run_id: &str,
+    step: &str,
+    message: &str,
+    fields: &[Field],
+    prefix: &str,
+) -> String {
+    let run = short_run_id(run_id);
+    let mut out = format!(
+        "Workflow {} (run `{run}`) waits for your answers in {}:\n\n{}\nIt asks for:\n\n",
+        code(workflow),
+        code(step),
+        block(message)
+    );
+    for field in fields {
+        let needed = if field.required { " (required)" } else { "" };
+        let label = code(field.shown_label());
+        let _ = writeln!(out, "- {}: {label}{needed}", code(&field.name));
+    }
+    let _ = writeln!(
+        out,
+        "\nAnswer with `{prefix} answer {run} {step}`, or decline with \
+         `{prefix} decline {run} {step}`."
+    );
+    out
+}
+
 /// The runs of `reports`, one per line.
 ///
 /// # Arguments
@@ -520,7 +561,11 @@ pub fn status(report: &RunReport, prefix: &str) -> String {
         let _ = writeln!(out, "Continue the run with `{prefix} resume {id}`.\n");
     }
     for waiting in &report.waiting {
-        let text = approval(&run.name, &run.id, &waiting.step, &waiting.message, prefix);
+        let (step, message) = (&waiting.step, &waiting.message);
+        let text = match form_of(run, step) {
+            Some(fields) => form(&run.name, &run.id, step, message, &fields, prefix),
+            None => approval(&run.name, &run.id, step, message, prefix),
+        };
         let _ = writeln!(out, "{text}");
     }
     out

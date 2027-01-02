@@ -24,5 +24,5 @@ pub use codemason_storage::{
     ActivityLog, InitiativeMilestone, InitiativeRow, KgEntityRow, KgRelationshipRow, LoopCounts,
     LoopRunState, MemoryRow, MemoryScope, ProjectRemoteRow, ProjectRow, RunCostSummaryRow,
     RunOwner, SavedLoop, SessionCheckout, SessionRow, Storage, TaskRow, TaskUpdateParams,
-    decrypt_key, encrypt_key,
+    WaitingStep, decrypt_key, encrypt_key,
 };

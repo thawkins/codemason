@@ -944,6 +944,8 @@ mod test_subagent_tooltip_model;
 mod test_ui_command;
 #[path = "test_ui_command_toggle_parity.rs"]
 mod test_ui_command_toggle_parity;
+#[path = "test_workflow_ask.rs"]
+mod test_workflow_ask;
 #[path = "test_workflow_command.rs"]
 mod test_workflow_command;
 #[path = "test_workflow_condition.rs"]

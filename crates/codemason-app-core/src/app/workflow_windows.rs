@@ -412,11 +412,19 @@ impl App {
     /// a window comes back there when the window is closed. Also while one is entered.
     ///
     /// A run that a person has opened there counts only while the tab shows its `Run`
-    /// side. A note that is typed for an approval always counts.
+    /// side. A note that is typed for an approval and a form that is filled in always
+    /// count.
     #[must_use]
     pub fn main_workflow_is_empty(&self) -> bool {
         self.every_workflow()
-            .any(|it| it.home.is_none() && it.has_room())
+            .any(|it| it.home.is_none() && it.has_room() && !self.has_draft(it.pane))
+    }
+
+    /// Whether the run that `pane` shows has a form that is being filled in.
+    fn has_draft(&self, pane: &WorkflowPane) -> bool {
+        let mut drafts = self.workflow_forms.keys();
+        let view = pane.run.as_ref();
+        view.is_some_and(|view| drafts.any(|draft| view.still_asks(draft)))
     }
 
     /// Whether the workflow of the main tab asks something, also while that of a window
@@ -676,6 +684,17 @@ impl App {
         }
     }
 
+    /// Select `step` wherever the run `id` is the one to show.
+    pub(super) fn select_step_of_run(&mut self, id: &str, step: &str) {
+        let parked = self.workflow_windows.parked.iter_mut();
+        let panes = parked.map(|it| &mut it.pane);
+        for pane in panes.chain([&mut self.workflow_pane]) {
+            if pane.selected_run.as_deref() == Some(id) {
+                pane.select_step(Some(step.to_string()));
+            }
+        }
+    }
+
     /// Have the windows that show the run in `run_session` call for a person, as it has
     /// just begun to wait for an approval. It takes no keyboard: nobody has asked for
     /// it. The title of the Workflow tab says it for the main one. Call it when no
@@ -836,5 +855,7 @@ impl App {
             it.pane.note_run_end(run_session);
             it.editor.note_run_end(run_session);
         }
+        self.workflow_forms
+            .retain(|form, _| form.run != run_session);
     }
 }

@@ -480,3 +480,33 @@ fn help_tells_the_exit_code_of_a_run_that_waits() {
     assert!(text.contains("3 when"), "{text}");
     assert!(text.contains("workflow"), "{text}");
 }
+
+#[test]
+fn a_form_ends_with_exit_code_three_and_names_its_command() {
+    let profile = Profile::new("ollama/none", json!([]));
+    let form = json!({
+        "type": "ask",
+        "message": "s3cret question",
+        "fields": [{ "name": "version", "label": "s3cret label", "type": "text" }],
+    });
+    profile.add_workflow("form", json!({ "details": form }));
+    let file = Path::new(&profile.project()).join(".codemason/workflows/form.json");
+    let text = std::fs::read_to_string(&file).expect("workflow");
+    let mut workflow: Value = serde_json::from_str(&text).expect("json");
+    workflow["version"] = json!(5);
+    std::fs::write(&file, workflow.to_string()).expect("workflow");
+
+    let out = profile.cdmn(&["scheduled", "run", "form"]);
+
+    let (told, failed) = (stdout(&out), stderr(&out));
+    assert_eq!(out.status.code(), Some(3), "{told}{failed}");
+    assert!(told.contains("waiting for an answer"), "{told}");
+    assert!(told.contains("cdmn workflow answer "), "{told}");
+    assert!(!told.contains("approve"), "{told}");
+    assert!(!told.contains("s3cret"), "{told}");
+    let list = stdout(&profile.cdmn(&["scheduled", "list"]));
+    assert!(
+        row(&list, "form").contains("waiting for an answer"),
+        "{list}"
+    );
+}

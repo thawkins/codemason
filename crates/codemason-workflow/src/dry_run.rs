@@ -2,7 +2,7 @@
 //!
 //! Nothing is started. [`DryRun`] must take the path of the real runner, so it
 //! keeps [`RunState`] for what may run and repeats the runner's start rules:
-//! the `parallel` limit, the agent limit, and approvals that are asked without
+//! the `parallel` limit, the agent limit, and approvals and forms that are asked without
 //! taking a place. A condition is decided at once in a real run, so it takes no
 //! place either. It does no I/O. Depends on [`crate::model`],
 //! [`crate::state`] and [`crate::template`].
@@ -13,7 +13,9 @@ use std::sync::Arc;
 use crate::condition::condition_words;
 use crate::model::{Exit, MAX_TEAM_AGENTS, Step, Workflow};
 use crate::state::{Outcome, OutputView, RunState, StateError};
-use crate::template::{Reference, TemplateError, references, render, skipped_output};
+use crate::template::{
+    Reference, TemplateError, answer_key, declined_output, references, render, skipped_output,
+};
 
 /// One result chosen by the person.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,7 +31,7 @@ pub struct Choice {
 pub enum DryStep {
     /// It runs; its result can be chosen until the dry run ends.
     Running,
-    /// An approval that was asked and can still be answered.
+    /// An approval or a form that was asked and can still be answered.
     Waiting,
     /// It may run but waits for a free place.
     Queued,
@@ -70,7 +72,7 @@ pub struct DryRun {
     choices: Vec<Choice>,
     /// Commands, agents and conditions that were started and have no result yet.
     running: BTreeSet<String>,
-    /// Approvals that were asked and have no answer yet.
+    /// Approvals and forms that were asked and have no answer yet.
     waiting: BTreeSet<String>,
     agent_starts: u32,
     /// The first agent step that found no start left; nothing starts after it.
@@ -182,6 +184,7 @@ impl DryRun {
                 | Step::Team { .. }
                 | Step::Desktop { .. }
                 | Step::Condition { .. }
+                | Step::Ask { .. }
                 | Step::Approval { .. },
             )
             | None => None,
@@ -232,7 +235,7 @@ impl DryRun {
             Some(Step::Agent { prompt, .. }) => prompt,
             Some(Step::Team { context, .. }) => context,
             Some(Step::Desktop { goal, .. }) => goal,
-            Some(Step::Approval { message }) => message,
+            Some(Step::Ask { message, .. } | Step::Approval { message }) => message,
             Some(Step::Condition {
                 value,
                 field,
@@ -301,8 +304,10 @@ impl DryRun {
         let filled = is_foreach.then(|| template.replace(&placeholder, "(item)"));
         let template = filled.as_ref().unwrap_or(template);
         for reference in references(template)? {
-            let Reference::StepOutput(source) = reference else {
-                continue;
+            let (source, field) = match reference {
+                Reference::StepOutput(step) => (step, None),
+                Reference::Answer { step, field } => (step, Some(field)),
+                Reference::Input(_) | Reference::Item => continue,
             };
             let view = if started {
                 self.state.output_view(&source)
@@ -310,11 +315,18 @@ impl DryRun {
                 OutputView::Latest
             };
             let output = match view {
-                OutputView::Latest => format!("(output of {source})"),
+                OutputView::Latest => match &field {
+                    None => format!("(output of {source})"),
+                    Some(_) if self.state.finished_exit(&source) == Some(Exit::Declined) => {
+                        declined_output(&source)
+                    }
+                    Some(field) => format!("(answer {field} of {source})"),
+                },
                 OutputView::Skipped => skipped_output(&source),
                 OutputView::Empty => String::new(),
             };
-            outputs.insert(source, output);
+            let key = field.map_or_else(|| source.clone(), |field| answer_key(&source, &field));
+            outputs.insert(key, output);
         }
         render(template, &inputs, &outputs).map(Some)
     }
@@ -338,7 +350,7 @@ impl DryRun {
                 continue;
             }
             let agents = match self.workflow.steps.get(&step) {
-                Some(Step::Approval { .. }) => {
+                Some(Step::Ask { .. } | Step::Approval { .. }) => {
                     self.waiting.insert(step);
                     continue;
                 }

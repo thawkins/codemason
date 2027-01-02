@@ -40,7 +40,9 @@ pub use storage::{
 
 // The job and run record types of scheduled jobs, re-exported so callers of the
 // storage methods need not depend on `codemason-types` directly.
-pub use codemason_types::{AppJob, JobSource, RunOutcome, RunStanding, RunTrigger, ScheduledRun};
+pub use codemason_types::{
+    AppJob, JobSource, RunOutcome, RunStanding, RunTrigger, ScheduledRun, WaitKind,
+};
 
 // Re-export sanitize module from codemason_types
 pub use codemason_types::sanitize;

@@ -77,16 +77,16 @@ fn a_foreach_step_is_read_and_written_back() {
 }
 
 #[test]
-fn version_5_is_refused() {
-    let text = file(5, "{}", &each("tidy", "{{inputs.files}}", PROMPT), "");
+fn version_6_is_refused() {
+    let text = file(6, "{}", &each("tidy", "{{inputs.files}}", PROMPT), "");
     let error = Workflow::parse(&text).expect_err("refused");
-    assert!(matches!(error, ParseError::UnsupportedVersion(5)));
-    assert!(error.to_string().contains("unsupported workflow version 5"));
+    assert!(matches!(error, ParseError::UnsupportedVersion(6)));
+    assert!(error.to_string().contains("unsupported workflow version 6"));
 
     let mut built = parse(&file(2, "{}", r#""a":{"type":"command","run":"x"}"#, ""));
-    built.version = 5;
+    built.version = 6;
     let errors = messages(&validate(&built), Severity::Error);
-    assert_error(&errors, "unsupported workflow version 5");
+    assert_error(&errors, "unsupported workflow version 6");
 }
 
 #[test]

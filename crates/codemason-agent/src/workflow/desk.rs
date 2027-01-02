@@ -285,7 +285,7 @@ pub const FORMAT: &str = concat!(
     r#"A workflow is one JSON object. Unknown fields are errors.
 
 - `version`: 1, or 2 when it has a `foreach` or `team` step or `cost_usd`, or 4 when it has a
-  `condition`.
+  `condition`, or 5 when it has an `ask`.
 - `name`, and every step id, role name and input name: lowercase letters, digits, `-`, `_`.
 - `description`: optional text.
 - `inputs`: by name, what the person gives at the start: `required` (true or false) or a
@@ -317,6 +317,10 @@ pub const FORMAT: &str = concat!(
     `context`, the work that every teammate gets, with templates; optional `model` and
     `timeout_secs` (default 3600). A team's leader and teammates count as agent starts.
     Exits: `done` (every task completed and every teammate finished), `failed`.
+  - `ask`: shows the person a form. `message`, a question, and `fields`, a list of 1 to 20:
+    `name`, `type` (`text`, `number`, `choice` or `yes_no`), and optional `label`, `help`,
+    `required` (not for `yes_no`), `default`, and for a choice `options` (2 to 50). Exits:
+    `answered`, `declined`. Never ask for a password.
   - `approval`: `message`, a question to the person. Exits: `approved`, `rejected`.
   - `timeout_secs`: optional for `agent` (default 3600), `command`, `check` and `foreach`,
     where it is for each item.
@@ -326,9 +330,11 @@ Rules:
 - Steps without an incoming link start first. Links must not form a cycle: use `repeat`.
 - A step runs when all links to it are decided and at least one fired.
 - An exit without a link ends that path: with success for `done`, `confirmed`, `approved`,
-  `yes` and `no`; any other fails the run.
+  `answered`, `yes` and `no`; any other fails the run.
 - `{{inputs.<name>}}` and `{{steps.<id>.output}}` work in `prompt` and `message`, never in
   `run`. A step can read the steps on a path to it, and the check that repeats it.
+- `{{steps.<id>.answers.<field>}}` is one answer of an `ask`, in the same places. A
+  `condition` reads it with the output of that step as `value` and its name as `field`.
 - All steps share one folder, so do not let two steps that change files run in parallel.
 - An agent step starts without this chat: say in its prompt all that it must know.
 

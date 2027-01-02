@@ -106,6 +106,9 @@ pub const ADD_CONDITION: &str = "Add condition";
 /// The button that adds a step that does the same for every item of a list.
 pub const ADD_FOREACH: &str = "Add for each";
 
+/// The button that adds a step with a form.
+pub const ADD_ASK: &str = "Add ask";
+
 /// The button that adds an approval step.
 pub const ADD_APPROVAL: &str = "Add approval";
 
@@ -956,6 +959,7 @@ fn add_buttons(ui: &mut egui::Ui, palette: &Palette, commands: &mut Vec<Command>
                 ("For each", ADD_FOREACH, StepKind::Foreach),
                 ("Team", ADD_TEAM, StepKind::Team),
                 ("Desktop", ADD_DESKTOP, StepKind::Desktop),
+                ("Ask", ADD_ASK, StepKind::Ask),
                 ("Approval", ADD_APPROVAL, StepKind::Approval),
             ] {
                 let response = focusable_small_button(ui, palette, text, None);

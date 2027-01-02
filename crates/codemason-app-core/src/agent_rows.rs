@@ -27,6 +27,7 @@ use codemason_agent::team::MemberStatus;
 use codemason_types::strutil::format_duration_compact;
 
 use crate::app::{App, RowAction, SessionView};
+use crate::session_map::has_waiting_run;
 use crate::sessions_sidebar_state::{
     LeaderState, SidebarLeader, SidebarRow, build_rows, leader_label, shell_label,
 };
@@ -1579,7 +1580,8 @@ pub(crate) fn pending_kind(app: &App, id: &str) -> Option<PendingKind> {
 }
 
 /// Whether the agent of `row` is waiting on the user right now: its session
-/// has a permission request, a question or a plan awaiting review. The
+/// has a permission request, a question or a plan awaiting review, or a workflow run
+/// that it started waits for an approval or for answers. The
 /// Sessions pane marks such a row with an exclamation mark beside its activity
 /// indicator, so a session blocked on the user is told apart from one that is
 /// simply idle.
@@ -1595,7 +1597,8 @@ pub(crate) fn pending_kind(app: &App, id: &str) -> Option<PendingKind> {
 #[must_use]
 pub fn awaits_user(app: &App, row: &SidebarRow) -> bool {
     match row {
-        SidebarRow::Session { id, .. } | SidebarRow::SubAgent { id, .. } => pending_for(app, id),
+        SidebarRow::Session { id, .. } => pending_for(app, id) || has_waiting_run(app, id),
+        SidebarRow::SubAgent { id, .. } => pending_for(app, id),
         SidebarRow::TeamLeader { session_id, .. } => pending_for(app, session_id),
         SidebarRow::Teammate {
             session_id: Some(id),

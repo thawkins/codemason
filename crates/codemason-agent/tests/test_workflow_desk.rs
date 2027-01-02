@@ -929,6 +929,84 @@ async fn a_drafted_condition_is_accepted_and_a_wrong_one_is_explained() {
 }
 
 #[tokio::test]
+async fn a_drafted_form_is_accepted_and_a_wrong_one_is_explained() {
+    let (registry, _) = registry();
+    let schema = registry.get("workflow_draft").unwrap().parameters_schema();
+    let workflow = &schema["properties"]["workflow"]["properties"];
+    let has = |list: &Value, item: Value| list.as_array().unwrap().contains(&item);
+    assert!(has(&workflow["version"]["enum"], json!(5)));
+    let step = &workflow["steps"]["additionalProperties"]["properties"];
+    assert!(has(&step["type"]["enum"], json!("ask")));
+    let field = &step["fields"]["items"]["properties"];
+    for name in [
+        "name", "label", "type", "help", "required", "default", "options",
+    ] {
+        assert!(field[name].is_object(), "{name}");
+        assert!(FORMAT.contains(&format!("`{name}`")), "{name}");
+    }
+    for kind in ["text", "number", "choice", "yes_no"] {
+        assert!(has(&field["type"]["enum"], json!(kind)), "{kind}");
+        assert!(FORMAT.contains(&format!("`{kind}`")), "{kind}");
+    }
+    let exits = &workflow["links"]["items"]["properties"]["on"]["enum"];
+    for exit in ["answered", "declined"] {
+        assert!(has(exits, json!(exit)), "{exit}");
+        assert!(FORMAT.contains(&format!("`{exit}`")), "{exit}");
+    }
+    assert!(FORMAT.contains("{{steps.<id>.answers.<field>}}"));
+
+    let drafted = |options: Value| {
+        let mut input = draft_input();
+        let workflow = &mut input["workflow"];
+        workflow["version"] = json!(5);
+        workflow["steps"]["details"] = json!({
+            "type": "ask", "message": "Which channel?",
+            "fields": [{ "name": "channel", "type": "choice", "options": options }],
+        });
+        input
+    };
+    let desk = Arc::new(StandIn::default());
+    let out = run(&desk, "workflow_draft", drafted(json!(["stable", "beta"]))).await;
+    assert!(out.unwrap().ends_with(HANDED_OVER));
+    assert!(desk.calls()[0].contains("channel"));
+    let of_wrong = Workflow::parse(&drafted(json!([]))["workflow"].to_string()).unwrap();
+    *desk.answer.lock().unwrap() = Some(Err(DeskError::Invalid(validate(&of_wrong))));
+    let said = run(&desk, "workflow_draft", drafted(json!([]))).await;
+    let said = said.unwrap_err();
+    assert!(
+        said.contains("details") && said.contains("options"),
+        "{said}"
+    );
+}
+
+/// Only a person answers a form, so no tool may take a run with an answer for one.
+#[test]
+fn no_tool_offers_to_answer_a_form() {
+    let (registry, _) = registry();
+    let of_workflows: Vec<String> = registry
+        .list()
+        .into_iter()
+        .filter(|name| name.contains("workflow"))
+        .collect();
+    assert_eq!(of_workflows.len(), NAMES.len(), "{of_workflows:?}");
+    assert!(has_all(&of_workflows));
+    for name in registry.list() {
+        let schema = registry.get(&name).unwrap().parameters_schema();
+        let parameters = schema["properties"].as_object();
+        let parameters = parameters.into_iter().flat_map(|it| it.keys());
+        for parameter in parameters {
+            assert!(
+                !["answers", "decline", "workflow_run", "form"].contains(&parameter.as_str()),
+                "{name}: {parameter}"
+            );
+        }
+    }
+    let propose = registry.get("workflow_propose").unwrap();
+    let schema = propose.parameters_schema().to_string();
+    assert!(!schema.contains("\"answer\"") && !schema.contains("\"decline\""));
+}
+
+#[tokio::test]
 async fn bad_input_is_explained_and_not_handed_over() {
     let desk = Arc::new(StandIn::default());
     let with = |mut input: Value, field: &str, value: Value| {

@@ -3402,6 +3402,25 @@ Link its exits `yes`, `no` and `uncertain` to what comes next. `uncertain` means
 be compared, and fails the run unless it has a link. Add it with **Condition** in the editor's **Add**
 box. See [example 7](docs/howtos/WORKFLOWS.md#example-7-go-on-only-from-80-per-cent) in the how-to.
 
+**A step that asks you for facts** is an Ask step, with `"version": 5`:
+
+```json
+"details": {
+  "type": "ask",
+  "message": "What do we release?",
+  "fields": [
+    { "name": "version", "label": "Version", "type": "text", "required": true },
+    { "name": "channel", "type": "choice", "options": ["stable", "beta"], "default": "beta" }
+  ]
+}
+```
+
+The run waits until you send the form in the Workflow tab, or press `Decline`. A later prompt reads an
+answer with `{{steps.details.answers.version}}`. Link its exits `answered` and `declined`; without a link
+`declined` fails the run. Add it with **Ask** in the editor's **Add** box. In a terminal that you opened,
+`cdmn workflow answer <run>` asks field by field. See
+[example 8](docs/howtos/WORKFLOWS.md#example-8-ask-for-the-release-details).
+
 **2. Check it:**
 
 ```sh
@@ -3418,7 +3437,7 @@ cdmn workflow run build-and-review goal="add a --version flag"   # in a shell
 ```
 
 `run` first lists the agents and commands it will use. The run continues until
-it ends or reaches the approval. In a shell it then exits with code 3.
+it ends or waits for you, at an approval or a form. In a shell it then exits with code 3.
 
 **4. Approve or reject** (only you can; there is no timeout). In a shell this
 needs a terminal that you opened yourself: `approve` and `reject` refuse in

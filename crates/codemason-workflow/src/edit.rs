@@ -13,7 +13,7 @@ use crate::model::{
     Input, Limits, Link, ParseError, Role, Step, Workflow, is_valid_id, needed_version,
 };
 use crate::splice::{Rename, SpliceError, splice};
-use crate::template::{Reference, rename_references};
+use crate::template::{Reference, rename_references, scan};
 
 /// One change to a workflow. The result need not be valid, only well-formed:
 /// [`validate`](crate::validate()) reports what is wrong with it.
@@ -85,6 +85,16 @@ pub enum Edit {
     },
     /// Give an input another name, also in templates.
     RenameInput {
+        /// Current name.
+        from: String,
+        /// New name.
+        to: String,
+    },
+    /// Give a field of a form another name, also in templates and in the conditions
+    /// that read it.
+    RenameField {
+        /// Id of the Ask step.
+        step: String,
         /// Current name.
         from: String,
         /// New name.
@@ -284,6 +294,7 @@ fn changed(before: &Workflow, edit: &Edit) -> Result<(Workflow, Vec<Rename>), Ed
                 renames.push(rename("inputs", from, to));
             }
         }
+        Edit::RenameField { step, from, to } => rename_field(w, step, from, to)?,
         Edit::SetRole { name, role } => set(&mut w.roles, name, role)?,
         Edit::DeleteRole { name } => remove(&mut w.roles, name)?,
         Edit::RenameRole { from, to } => {
@@ -404,6 +415,7 @@ fn rename_step_references(workflow: &mut Workflow, from: &str, to: &str) {
         | Step::Team { .. }
         | Step::Desktop { .. }
         | Step::Condition { .. }
+        | Step::Ask { .. }
         | Step::Approval { .. } => None,
     });
     for id in ends.chain(repeats).filter(|id| *id == from) {
@@ -421,6 +433,64 @@ fn rename_step_references(workflow: &mut Workflow, from: &str, to: &str) {
         Reference::StepOutput(to.into()),
     );
     rename_in_templates(workflow, &old, &new);
+
+    // Also answers of fields that the form does not have any more.
+    let mut fields = BTreeSet::new();
+    for template in templates(workflow) {
+        fields.extend(scan(template).filter_map(|found| match found {
+            Ok(Reference::Answer { step, field }) if step == from => Some(field),
+            Ok(_) | Err(_) => None,
+        }));
+    }
+    for field in fields {
+        let of = |step: &str| Reference::Answer {
+            step: step.into(),
+            field: field.clone(),
+        };
+        rename_in_templates(workflow, &of(from), &of(to));
+    }
+}
+
+fn rename_field(
+    workflow: &mut Workflow,
+    step: &str,
+    from: &str,
+    to: &str,
+) -> Result<(), EditError> {
+    let Some(Step::Ask { fields, .. }) = workflow.steps.get_mut(step) else {
+        return Err(EditError::Unknown(step.into()));
+    };
+    let is_taken = fields.iter().any(|field| field.name == to);
+    let field = fields.iter_mut().find(|field| field.name == from);
+    let field = field.ok_or_else(|| EditError::Unknown(from.into()))?;
+    if from == to {
+        return Ok(());
+    }
+    valid(to)?;
+    if is_taken {
+        return Err(EditError::Taken(to.into()));
+    }
+    field.name = to.into();
+
+    let of = |field: &str| Reference::Answer {
+        step: step.into(),
+        field: field.into(),
+    };
+    rename_in_templates(workflow, &of(from), &of(to));
+    let output = Reference::StepOutput(step.into()).placeholder();
+    for other in workflow.steps.values_mut() {
+        if let Step::Condition {
+            value,
+            field: Some(field),
+            ..
+        } = other
+            && *value == output
+            && field == from
+        {
+            *field = to.into();
+        }
+    }
+    Ok(())
 }
 
 fn rename_role_references(workflow: &mut Workflow, from: &str, to: &str) {
@@ -431,6 +501,7 @@ fn rename_role_references(workflow: &mut Workflow, from: &str, to: &str) {
         | Step::Team { .. }
         | Step::Desktop { .. }
         | Step::Condition { .. }
+        | Step::Ask { .. }
         | Step::Approval { .. } => None,
     });
     for role in roles.filter(|role| *role == from) {
@@ -440,6 +511,13 @@ fn rename_role_references(workflow: &mut Workflow, from: &str, to: &str) {
 
 /// Rename in prompts, messages, lists and compared values. A `run` has no templates.
 fn rename_in_templates(workflow: &mut Workflow, from: &Reference, to: &Reference) {
+    for template in templates(workflow) {
+        *template = rename_references(template, from, to);
+    }
+}
+
+/// Every prompt, message, list and compared value.
+fn templates(workflow: &mut Workflow) -> impl Iterator<Item = &mut String> {
     let templates = workflow.steps.values_mut().flat_map(|step| match step {
         Step::Agent { prompt, .. } => [Some(prompt), None],
         Step::Check { prompt, .. } => [prompt.as_mut(), None],
@@ -447,10 +525,8 @@ fn rename_in_templates(workflow: &mut Workflow, from: &Reference, to: &Reference
         Step::Team { context, .. } => [Some(context), None],
         Step::Desktop { goal, .. } => [Some(goal), None],
         Step::Condition { value, .. } => [Some(value), None],
-        Step::Approval { message } => [Some(message), None],
+        Step::Ask { message, .. } | Step::Approval { message } => [Some(message), None],
         Step::Command { .. } => [None, None],
     });
-    for template in templates.flatten() {
-        *template = rename_references(template, from, to);
-    }
+    templates.flatten()
 }

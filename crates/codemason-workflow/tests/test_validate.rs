@@ -378,14 +378,14 @@ fn template_reads_the_check_that_repeats_it() {
 fn version_other_than_1_is_an_error() {
     let text = r#"{"version":1,"name":"w","steps":{"a":{"type":"command","run":"x"}}}"#;
     let mut workflow = Workflow::parse(text).expect("test workflow parses");
-    workflow.version = 5;
+    workflow.version = 6;
     let i = validate(&workflow);
     assert_eq!(i.len(), 1, "{i:?}");
     assert_eq!(i[0].step, None);
     assert_eq!(i[0].severity, Severity::Error);
     assert_eq!(
         i[0].message,
-        "unsupported workflow version 5 (expected 1 to 4)"
+        "unsupported workflow version 6 (expected 1 to 5)"
     );
 }
 

@@ -448,6 +448,7 @@ codemason-research = { workspace = true }
 codemason-types = { workspace = true }
 codemason-tools-core = { workspace = true }
 codemason-tools-extended = { workspace = true }
+codemason-workflow = { workspace = true }
 async-trait = { workspace = true }
 tokio = { workspace = true }
 clap = { workspace = true }

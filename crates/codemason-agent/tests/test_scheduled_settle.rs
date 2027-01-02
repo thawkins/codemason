@@ -1285,6 +1285,7 @@ async fn the_event_comes_once_per_engine() {
             step: "accept".to_string(),
             attempt: 1,
             folder: run.directory.clone(),
+            kind: codemason_types::WaitKind::Approval,
         };
         let events_now = drain(&mut events);
         assert_eq!(
@@ -1368,4 +1369,45 @@ async fn lists_are_right_before_the_next_tick() {
     assert_eq!(world.stored(&next).ended_at, None);
     assert_eq!(world.state(&process, &next), "success");
     assert!(!world.listed(&process).running);
+}
+
+/// The form is told from an approval by its name everywhere, and nobody is told what
+/// it asks.
+#[tokio::test]
+async fn a_form_is_announced_as_one() {
+    let form = json!({
+        "type": "ask",
+        "message": "QUESTION-1",
+        "fields": [{ "name": "version", "label": "LABEL-2", "type": "text", "default": "DEFAULT-3" }],
+    });
+    let mut workflow = flow(json!({ "details": form }), json!([]));
+    workflow["version"] = json!(5);
+    let world = World::new(&workflow).await;
+    let process = world.process(vec![world.telling()]);
+    let mut events = process.processor.event_bus.subscribe();
+    let finished = process
+        .engine
+        .run_by_name_to_end(JOB, world.folder.path())
+        .await;
+    let run = finished.expect("the run starts").run;
+    assert_eq!(run.standing, Some(RunStanding::WaitingForAnswer));
+    process.engine.tick(Utc::now()).await;
+
+    let told = world.told().await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["outcome"], "waiting for an answer");
+    let command = format!("cdmn workflow answer {}", &workflow_id(&run)[..8]);
+    assert_eq!(told[0]["command"], command.as_str());
+    let seen = drain(&mut events);
+    let is_answer = |event: &Event| {
+        let kind = codemason_types::WaitKind::Answer;
+        matches!(event, Event::JobApprovalWaiting { kind: it, .. } if *it == kind)
+    };
+    assert_eq!(seen.iter().filter(|event| is_answer(event)).count(), 1);
+    for secret in ["QUESTION-1", "LABEL-2", "DEFAULT-3"] {
+        assert!(!told[0].to_string().contains(secret), "{told:?}");
+    }
+    assert_eq!(world.state(&process, &run), "waiting for an answer");
+    let job = world.listed(&process);
+    assert!(job.running && job.waiting && job.waits_for_answer);
 }

@@ -19,7 +19,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use codemason_agent::workflow::render;
-use codemason_storage::JobApproval;
+use codemason_storage::{JobApproval, WaitKind};
 use tokio::task::JoinHandle;
 
 use super::App;
@@ -27,9 +27,9 @@ use super::App;
 /// The time until the app looks again while a notice is shown, or after a read failed.
 const LOOK_AGAIN: Duration = Duration::from_secs(10);
 
-/// An approval that waits in the run of a job.
+/// An approval or a form that waits in the run of a job.
 ///
-/// It does not hold the text of the approval, which can quote the output of steps.
+/// It does not hold the text of it, which can quote the output of steps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobNotice {
     /// The job's id.
@@ -44,6 +44,8 @@ pub struct JobNotice {
     pub attempt: u32,
     /// The folder that the run works in.
     pub folder: String,
+    /// Whether the step asks for an approval or for the answers to a form.
+    pub kind: WaitKind,
 }
 
 impl From<JobApproval> for JobNotice {
@@ -55,6 +57,7 @@ impl From<JobApproval> for JobNotice {
             step: approval.step.step,
             attempt: approval.step.attempt,
             folder: approval.folder,
+            kind: approval.step.kind,
         }
     }
 }
@@ -69,8 +72,12 @@ impl JobNotice {
     /// seen in them, or would break the line, is written out.
     #[must_use]
     pub fn message(&self) -> String {
+        let what = match self.kind {
+            WaitKind::Approval => "approval",
+            WaitKind::Answer => "an answer",
+        };
         let line = format!(
-            "Job `{}` waits for approval: step `{}` in {}",
+            "Job `{}` waits for {what}: step `{}` in {}",
             self.job, self.step, self.folder
         );
         let line = render::visible(&line);

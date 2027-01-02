@@ -22,14 +22,15 @@
 //! Dependencies: `egui`, `codemason-app-core` for the run, and
 //! [`crate::material`].
 
+pub mod form;
 mod items;
 
 use codemason_agent::workflow::DisplayStatus;
 use codemason_agent::workflow::render::{cost_text, short_run_id};
 use codemason_app_core::app::App;
 use codemason_app_core::workflow_pane::{
-    Exit, ItemKey, ItemText, RunView, StepState, StepView, WorkflowPane, WorkflowPaneAction,
-    shown_text,
+    Exit, FormDrafts, ItemKey, ItemText, RunView, StepState, StepView, WorkflowPane,
+    WorkflowPaneAction, shown_text,
 };
 use codemason_storage::{TreeCost, WorkflowStepRow};
 use egui::{
@@ -293,7 +294,17 @@ pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                 .inner_margin(egui::Margin::same(space::SM as i8))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
-                    pane_body(ui, pane, palette, place, is_reading, blocked, &mut request);
+                    let drafts = &mut app.workflow_forms;
+                    pane_body(
+                        ui,
+                        pane,
+                        drafts,
+                        palette,
+                        place,
+                        is_reading,
+                        blocked,
+                        &mut request,
+                    );
                 });
         });
     let picker = picker_slot(ui.ctx());
@@ -345,9 +356,11 @@ pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
 }
 
 /// The pane from top to bottom, below the header.
+#[allow(clippy::too_many_arguments)]
 fn pane_body(
     ui: &mut egui::Ui,
     pane: &mut WorkflowPane,
+    drafts: &mut FormDrafts,
     palette: &Palette,
     place: Place,
     is_reading: bool,
@@ -449,7 +462,8 @@ fn pane_body(
             item: pane.selected_item().cloned(),
             output: pane.item_output(),
         };
-        let asked = details(ui, palette, &chosen, &mut pane.note, blocked, request);
+        let typed = (&mut pane.note, drafts);
+        let asked = details(ui, palette, &chosen, typed, blocked, request);
         let pass = pass_nr(ui.ctx());
         if reveal.is_some_and(|it| {
             it.run == run.report.run.id && it.step == step.id && it.pass + 1 == pass
@@ -642,11 +656,11 @@ pub(super) const fn look(state: StepState) -> (Icon, StepTone) {
         StepState::Interrupted => (Icon::Stop, StepTone::Muted),
         StepState::Cancelled => (Icon::Minimize, StepTone::Muted),
         StepState::Finished(
-            Exit::Done | Exit::Confirmed | Exit::Approved | Exit::Yes | Exit::No,
+            Exit::Done | Exit::Confirmed | Exit::Approved | Exit::Answered | Exit::Yes | Exit::No,
         ) => (Icon::Check, StepTone::Good),
-        StepState::Finished(Exit::Failed | Exit::Contradicted | Exit::Rejected) => {
-            (Icon::Cross, StepTone::Bad)
-        }
+        StepState::Finished(
+            Exit::Failed | Exit::Contradicted | Exit::Rejected | Exit::Declined,
+        ) => (Icon::Cross, StepTone::Bad),
         StepState::Finished(Exit::Uncertain) => (Icon::Info, StepTone::Bad),
     }
 }
@@ -685,6 +699,29 @@ fn next_waiting(run: &RunView, at: Option<usize>) -> Option<&StepView> {
     steps.find(|step| step.state == StepState::Waiting)
 }
 
+/// What of `run` waits for a person: its approvals, its forms, or both. `None` when
+/// nothing does.
+fn waiting_text(run: &RunView) -> Option<String> {
+    let waiting = run.steps.iter().filter(|s| s.state == StepState::Waiting);
+    let (forms, approvals): (Vec<&StepView>, Vec<&StepView>) =
+        waiting.partition(|step| !step.fields.is_empty());
+    let own = run.own_folder;
+    let part = |count: usize, what: &str, who: &str| {
+        let who = if own { "you" } else { who };
+        match count {
+            0 => None,
+            1 => Some(format!("1 {what} waits for {who}")),
+            _ => Some(format!("{count} {what}s wait for {who}")),
+        }
+    };
+    let parts = [
+        part(approvals.len(), "approval", "a decision"),
+        part(forms.len(), "form", "answers"),
+    ];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 /// Every step as a row, under a line that says how many approvals wait and has
 /// the button to the next of them.
 fn step_list(
@@ -698,18 +735,7 @@ fn step_list(
         .steps
         .iter()
         .position(|s| Some(s.id.as_str()) == selected);
-    let waiting = run
-        .steps
-        .iter()
-        .filter(|step| step.state == StepState::Waiting)
-        .count();
-    if waiting > 0 {
-        let who = if run.own_folder { "you" } else { "a decision" };
-        let text = if waiting == 1 {
-            format!("1 approval waits for {who}")
-        } else {
-            format!("{waiting} approvals wait for {who}")
-        };
+    if let Some(text) = waiting_text(run) {
         // The button keeps the focus when a message comes or goes above it.
         ui.push_id("waiting", |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -887,17 +913,18 @@ struct Chosen<'a> {
 }
 
 /// Everything about the selected step. Returns the part from its name down to the
-/// decision.
+/// decision or the form. `typed` is the note of a decision and what is typed in forms.
 fn details(
     ui: &mut egui::Ui,
     palette: &Palette,
     chosen: &Chosen<'_>,
-    note: &mut String,
+    (note, drafts): (&mut String, &mut FormDrafts),
     blocked: bool,
     request: &mut Option<Request>,
 ) -> egui::Rect {
     let m3 = &palette.m3;
     let (run, step) = (chosen.run, chosen.step);
+    let typing = ui.scope_id().with(("typing", &run.report.run.id, &step.id));
     // The state of the details (what is open or scrolled) and their buttons
     // belong to one attempt: a press never lands on a step drawn later.
     ui.push_id((&run.report.run.id, &step.id, step.attempts.len()), |ui| {
@@ -915,7 +942,11 @@ fn details(
 
         let latest = step.attempts.last();
         session_button(ui, palette, latest, OPEN_SESSION, request);
-        decision(ui, palette, run, step, note, blocked, request);
+        if step.fields.is_empty() {
+            decision(ui, palette, run, step, note, blocked, request);
+        } else {
+            form::form(ui, palette, run, step, (drafts, typing), blocked, request);
+        }
         *asked.bottom_mut() = ui.min_rect().bottom();
         if let Some(attempt) = latest {
             items::items(ui, palette, chosen, attempt, request);
@@ -930,6 +961,19 @@ fn details(
         asked
     })
     .inner
+}
+
+/// Whether `button`, which decides or sends something, was pressed on purpose.
+fn is_meant(ui: &egui::Ui, button: &Response) -> bool {
+    if !button.clicked() || is_multiple_click(ui.ctx()) {
+        // The first click was for what was here before, such as `Show`, which scrolls
+        // these buttons under the pointer.
+        return false;
+    }
+    let slot = pressed_show_slot(ui.ctx().viewport_id());
+    let is_at_show = ui.data(|d| d.get_temp::<egui::Rect>(slot)).is_some();
+    // A key decides wherever the pointer is.
+    !(is_at_show && button.clicked_by(egui::PointerButton::Primary))
 }
 
 /// The question of an approval and, while it waits, the note and the buttons
@@ -981,25 +1025,14 @@ fn decision(
         }
         let approve = pane_button(ui, palette, ButtonKind::Filled, None, APPROVE);
         let reject = pane_button(ui, palette, ButtonKind::Outlined, None, REJECT);
-        if is_multiple_click(ui.ctx()) {
-            // The first click was for what was here before, such as `Show`,
-            // which scrolls these buttons under the pointer.
-            return;
-        }
-        let slot = pressed_show_slot(ui.ctx().viewport_id());
-        let is_at_show = ui.data(|d| d.get_temp::<egui::Rect>(slot)).is_some();
-        // A key decides wherever the pointer is.
-        let is_pressed = |button: &Response| {
-            button.clicked() && !(is_at_show && button.clicked_by(egui::PointerButton::Primary))
-        };
         let (step, text) = (step.id.clone(), note.clone());
-        let action = if is_pressed(&approve) {
+        let action = if is_meant(ui, &approve) {
             WorkflowPaneAction::Approve {
                 step,
                 attempt,
                 note: text,
             }
-        } else if is_pressed(&reject) {
+        } else if is_meant(ui, &reject) {
             WorkflowPaneAction::Reject {
                 step,
                 attempt,
@@ -1093,6 +1126,10 @@ fn attempt_texts(ui: &mut egui::Ui, palette: &Palette, step: &StepView, attempt:
     let has_session = attempt.session_id.is_some();
     if let Some(reason) = attempt.reason.as_deref().filter(|text| !text.is_empty()) {
         plain_text(ui, palette, "reason", "Reason", reason, has_session);
+    }
+    if !step.fields.is_empty() {
+        form::answers(ui, palette, &step.fields, attempt);
+        return;
     }
     if let Some(output) = attempt.output.as_deref().filter(|text| !text.is_empty()) {
         let decided = matches!(

@@ -945,6 +945,7 @@ fn job_approval_waiting_names_no_session() {
         step: s("accept"),
         attempt: 1,
         folder: s("/work"),
+        kind: codemason_types::WaitKind::Approval,
     };
     assert_eq!(event.type_name(), "JobApprovalWaiting");
     assert_eq!(event.session_id(), None);

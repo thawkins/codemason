@@ -4,6 +4,15 @@
 
 ### Added
 
+- **Workflows: Ask for information steps.** A run stops and shows you a form with texts, numbers,
+  choices and ticks. It waits as long as it takes, also through a restart, and later steps read the answers
+  with `{{steps.<id>.answers.<field>}}`. Only a person can answer: in the Workflow tab, or with
+  `cdmn workflow answer` or `decline` in a terminal. Make the form with `Ask` in the editor's `Add` box. The
+  file has `"version": 5`, which an older codemason refuses. See SPEC.md section 19H.14 and the eighth
+  example in `docs/howtos/WORKFLOWS.md`.
+- **Workflows: the session row says that a run waits for you.** The row of the session that started a run
+  has the mark of a permission request while an approval or a form waits. Before, only the session map showed
+  it. Where both can wait, the words say "approval" or "answer".
 - **Workflows: Condition steps.** One step compares an input or the output of an earlier step, or one
   field of its JSON, with a text or a number, and the run goes on by `yes`, `no` or `uncertain`. No agent
   is asked, so it costs nothing. What cannot be compared is `uncertain`, never a guess. Add it with

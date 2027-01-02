@@ -1520,6 +1520,7 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             step,
             attempt,
             folder,
+            kind: _,
         } => to_data(&serde_json::json!({
             "job": job,
             "workflow": workflow,

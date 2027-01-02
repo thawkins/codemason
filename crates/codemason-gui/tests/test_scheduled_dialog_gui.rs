@@ -1406,3 +1406,43 @@ fn agent_and_prompt(job: &codemason_types::AppJob) -> (&str, &str) {
         codemason_types::JobWork::Workflow(_) => panic!("a workflow job"),
     }
 }
+
+/// A job that waits for a form asks for an answer, and for an approval when one waits too.
+#[test]
+fn a_job_with_a_form_has_its_own_badge() {
+    use codemason_storage::{NewWorkflowRun, WorkflowStepStatus};
+    let (_runtime, mut harness) = dialog_over("{}", |app| {
+        app.scheduled_add("tests", "general", "every 30m", "Run the tests", true)
+            .expect("stored");
+        record(app, "run", JobSource::App, "tests", RunTrigger::Manual, 5);
+        let source = r#"{"steps":{"ask":{"type":"ask"},"accept":{"type":"approval"}}}"#;
+        let run = NewWorkflowRun {
+            id: "wf".into(),
+            name: "release".into(),
+            source: source.into(),
+            inputs_json: "{}".into(),
+            blueprints_json: None,
+            working_dir: "/work".into(),
+            run_session_id: "session-wf".into(),
+            starter_session_id: None,
+        };
+        let now = Utc::now().timestamp_millis();
+        let storage = &app.storage;
+        let linked = storage.insert_job_workflow_run(&run, "w", "run", OWNER, now);
+        assert!(linked.expect("workflow run"));
+        for step in ["ask", "accept"] {
+            let waiting = WorkflowStepStatus::Waiting;
+            let started = storage.start_workflow_step("wf", "w", step, waiting, false, now);
+            assert_eq!(started.expect("step"), Some(1));
+        }
+        assert!(storage.park_workflow_run("wf", "w", 0).expect("park"));
+    });
+    window(&harness).get_by_label("waiting for approval");
+
+    let storage = &harness.state().app().storage;
+    let decided = storage.decide_workflow_step("wf", "accept", None, "approved", "", 1);
+    decided.expect("decide");
+    next_beat(&mut harness);
+    window(&harness).get_by_label("waiting for an answer");
+    assert!(!shows(&harness, "waiting for approval"));
+}

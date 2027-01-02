@@ -14,7 +14,7 @@ use codemason_config::{ConfigJob, ExecutionBackendKind, JobTrigger};
 use codemason_types::schedule::{Schedule, parse_schedule};
 use codemason_types::{AppJob, JobSource, JobWork, JobWorkflow, RunStanding, ScheduledRun};
 
-use super::notify::WAITING;
+use super::notify::{WAITING, WAITING_FOR_ANSWER};
 
 /// The path segment that the routes of single runs take, so that no config job
 /// with this id can be reached there.
@@ -139,9 +139,12 @@ pub struct ListedJob {
     /// [`Self::directory`], of an app job one in any folder, suspended or not.
     /// Never true for a config job that repeats the id of an earlier one.
     pub running: bool,
-    /// The run that holds it back waits for a person to answer an approval.
+    /// The run that holds it back waits for a person.
     /// [`Self::running`] is true as well.
     pub waiting: bool,
+    /// It waits for the answers to a form and for no approval. [`Self::waiting`] is
+    /// true as well.
+    pub waits_for_answer: bool,
     /// An earlier job of the config has the same id. Whatever names this one
     /// then means that one.
     pub repeated: bool,
@@ -351,7 +354,7 @@ pub(super) fn split_name(name: &str) -> Option<(JobSource, &str)> {
 }
 
 /// How `run` stands: `success`, `error`, `cancelled`, `skipped`, `suspended`,
-/// `running`, `waiting for approval` or `interrupted`.
+/// `running`, `waiting for approval`, `waiting for an answer` or `interrupted`.
 ///
 /// Where a reader has filled in how its workflow run stands, that counts: it can
 /// have ended since, or have been resumed after the run was closed.
@@ -359,6 +362,7 @@ pub(super) fn split_name(name: &str) -> Option<(JobSource, &str)> {
 pub fn run_state(run: &ScheduledRun) -> &'static str {
     match (run.standing, run.outcome) {
         (Some(RunStanding::Waiting), _) => WAITING,
+        (Some(RunStanding::WaitingForAnswer), _) => WAITING_FOR_ANSWER,
         (Some(RunStanding::Running), _) => "running",
         (Some(RunStanding::Ended(outcome)), _) => outcome.as_str(),
         (Some(RunStanding::Interrupted) | None, Some(outcome)) => outcome.as_str(),

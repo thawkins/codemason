@@ -12,6 +12,7 @@ use std::sync::{Arc, RwLock};
 use tokio::sync::broadcast;
 
 use crate::cost::{CostDetail, RequestCost};
+use crate::scheduled::WaitKind;
 
 /// Reason an LLM stopped generating a response.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1464,6 +1465,8 @@ pub enum Event {
         attempt: u32,
         /// Folder the workflow run works in.
         folder: String,
+        /// Whether the step asks for an approval or for the answers to a form.
+        kind: WaitKind,
     },
 }
 

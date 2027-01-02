@@ -12,10 +12,11 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::condition::{Compare, With};
+use crate::form::Field;
 
 /// The newest file format version. Version 2 added For each steps and
-/// `limits.cost_usd`, version 3 desktop steps, version 4 conditions.
-pub const MAX_VERSION: u32 = 4;
+/// `limits.cost_usd`, version 3 desktop steps, version 4 conditions, version 5 forms.
+pub const MAX_VERSION: u32 = 5;
 
 /// Most agents of a Team step at once: the leader, and the teammates that a new
 /// team may have.
@@ -234,6 +235,13 @@ pub enum Step {
         /// What to compare with; no template.
         with: With,
     },
+    /// Wait for a person to fill in a form.
+    Ask {
+        /// Template of what the person is asked.
+        message: String,
+        /// The fields, in the order in which they are shown.
+        fields: Vec<Field>,
+    },
     /// Wait for a person to approve or reject.
     Approval {
         /// Message shown to the approver.
@@ -285,6 +293,10 @@ pub enum Exit {
     Yes,
     /// The comparison of a condition does not hold.
     No,
+    /// A person sent the form.
+    Answered,
+    /// A person declined to fill in the form.
+    Declined,
 }
 
 impl Exit {
@@ -300,6 +312,8 @@ impl Exit {
             Self::Rejected => "rejected",
             Self::Yes => "yes",
             Self::No => "no",
+            Self::Answered => "answered",
+            Self::Declined => "declined",
         }
     }
 
@@ -315,6 +329,8 @@ impl Exit {
             Self::Rejected,
             Self::Yes,
             Self::No,
+            Self::Answered,
+            Self::Declined,
         ]
         .into_iter()
         .find(|e| e.as_str() == s)
@@ -333,6 +349,7 @@ impl Step {
                 &[Exit::Confirmed, Exit::Contradicted, Exit::Uncertain]
             }
             Self::Condition { .. } => &[Exit::Yes, Exit::No, Exit::Uncertain],
+            Self::Ask { .. } => &[Exit::Answered, Exit::Declined],
             Self::Approval { .. } => &[Exit::Approved, Exit::Rejected],
         }
     }
@@ -347,6 +364,7 @@ impl Step {
             Self::Team { .. } => "team",
             Self::Desktop { .. } => "desktop",
             Self::Condition { .. } => "condition",
+            Self::Ask { .. } => "ask",
             Self::Approval { .. } => "approval",
         }
     }
@@ -354,6 +372,10 @@ impl Step {
 
 /// The lowest `version` a file needs for what `workflow` uses.
 pub fn needed_version(workflow: &Workflow) -> u32 {
+    let has_form = |step: &Step| matches!(step, Step::Ask { .. });
+    if workflow.steps.values().any(has_form) {
+        return 5;
+    }
     let has_condition = |step: &Step| matches!(step, Step::Condition { .. });
     if workflow.steps.values().any(has_condition) {
         return 4;

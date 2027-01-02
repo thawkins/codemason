@@ -14,8 +14,8 @@
 
 use egui::{CornerRadius, Response, Role, Sense, Stroke, Vec2, WidgetInfo};
 
-use super::{content_colour, paint_focus_ring, paint_state_layer, text_galley};
-use crate::metrics::{radius, text_size};
+use super::{content_colour, paint_focus_ring, paint_state_layer};
+use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 
 /// Size of a radio button's circle, in points.
@@ -27,7 +27,7 @@ const STROKE: f32 = 2.0;
 /// Padding between the circle and the label, in points.
 const GAP: f32 = 12.0;
 
-/// Height of one radio row, in points.
+/// Least height of one radio row, in points. A label that wraps makes it higher.
 pub const HEIGHT: f32 = 40.0;
 
 /// Paint a radio circle: a ring, with a dot of half its size while it is on.
@@ -72,9 +72,14 @@ pub fn radio(ui: &mut egui::Ui, palette: &Palette, selected: bool, label: &str) 
     let primary = content_colour(ui, palette, rgb(m3.primary));
     let outline = content_colour(ui, palette, rgb(m3.on_surface_variant));
     let font = egui::FontId::proportional(text_size::BODY);
-    let text = text_galley(ui, label, font, on_surface);
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::click());
+    // Half an option can look like another one, so a long label wraps.
+    let room = (width - BUTTON - GAP).max(0.0);
+    let text = ui
+        .painter()
+        .layout(label.to_owned(), font, on_surface, room);
+    let height = HEIGHT.max(2.0f32.mul_add(space::SM, text.size().y));
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     response
         .widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), selected, label));
     paint_state_layer(ui, &response, CornerRadius::same(radius::SM), on_surface);
@@ -115,12 +120,40 @@ pub fn radio_group(
     options: &[&str],
     selected: &mut usize,
 ) -> Response {
+    radio_group_each(ui, palette, label, options, selected, |_, _| {})
+}
+
+/// [`radio_group`] that hands every button to its caller, such as a pane in which
+/// each control that has the focus must claim the keyboard.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `label` - the group's label, which is its accessible name.
+/// * `options` - the option labels, top to bottom.
+/// * `selected` - the index of the chosen option.
+/// * `each` - called with every button once it is drawn.
+///
+/// # Returns
+///
+/// The group's response, marked changed when the selection changed.
+pub fn radio_group_each(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    options: &[&str],
+    selected: &mut usize,
+    each: impl Fn(&egui::Ui, &Response),
+) -> Response {
     let mut changed = false;
     let mut group = ui
         .vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (index, option) in options.iter().enumerate() {
-                if radio(ui, palette, *selected == index, option).clicked() && *selected != index {
+                let button = radio(ui, palette, *selected == index, option);
+                each(ui, &button);
+                if button.clicked() && *selected != index {
                     *selected = index;
                     changed = true;
                 }

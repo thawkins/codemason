@@ -790,6 +790,7 @@ fn runs_that_wait_for_an_approval_are_listed_once() {
         run_session_id: format!("{id}-session"),
         starter_session_id: starter.map(Into::into),
         waiting_since_ms: since,
+        kind: codemason_types::WaitKind::Approval,
     };
     let early = entry("early", Some("starter"), START + 10);
     let late = entry("late", None, START + 30);

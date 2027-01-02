@@ -13,6 +13,8 @@
 //!
 //! Dependencies: the state of the two sides, and `workflow_windows.rs`.
 
+use codemason_types::WaitKind;
+
 use super::App;
 use super::workflow_editor::WorkflowEditor;
 use crate::workflow_pane::{WorkflowPane, WorkflowSide};
@@ -149,10 +151,17 @@ impl App {
                 view.is_some_and(|view| view.report.run.run_session_id == *run)
             })
         };
+        let unseen = self.workflow_approvals.iter().filter(|it| is_unseen(it));
+        // A run that is not known to wait yet has just asked for an approval.
+        let unseen: Vec<WaitKind> = unseen
+            .map(|(run, _)| self.waits_for_what(run).unwrap_or(WaitKind::Approval))
+            .collect();
         if editor.question.is_some() && !editor.shown {
             Some("answer needed")
-        } else if self.workflow_approvals.iter().any(is_unseen) {
+        } else if unseen.contains(&WaitKind::Approval) {
             Some("approval waiting")
+        } else if unseen.contains(&WaitKind::Answer) {
+            Some("answer needed")
         } else if editor.error.is_some() && !editor.shown {
             Some("error")
         } else if editor.proposal_number().is_some() && !editor.shown {

@@ -348,6 +348,7 @@ fn a_card_says_that_a_run_waits() {
             .map(|minutes| MapApproval {
                 run_id: format!("run-{minutes}"),
                 since: ago(*minutes),
+                kind: codemason_types::WaitKind::Approval,
             })
             .collect(),
         ..session("a", work)
@@ -416,6 +417,7 @@ fn a_card_has_room_for_all_that_a_session_waits_for() {
                 let approval = |run: usize| MapApproval {
                     run_id: format!("run-{run}"),
                     since,
+                    kind: codemason_types::WaitKind::Approval,
                 };
                 cards.push(MapSession {
                     turn_failed,
@@ -472,5 +474,34 @@ fn a_card_has_room_for_all_that_a_session_waits_for() {
             let says_approval = short.contains("approval");
             assert_eq!(says_approval, !card.approvals.is_empty(), "{case}: {short}");
         }
+    }
+}
+
+#[test]
+fn a_form_is_called_an_answer_on_the_map() {
+    use codemason_types::WaitKind::{Answer, Approval};
+    let now = Instant::now();
+    for (kinds, words, short) in [
+        (&[Answer][..], "needs you: answer", "needs: answer"),
+        (
+            &[Answer, Approval, Answer],
+            "needs you: approval, 2 answers",
+            "needs: approval, 2 answers",
+        ),
+    ] {
+        let approvals = kinds.iter().enumerate().map(|(run, kind)| MapApproval {
+            run_id: format!("run-{run}"),
+            since: now,
+            kind: *kind,
+        });
+        let card = MapSession {
+            since: Some(now),
+            approvals: approvals.collect(),
+            ..session("a", Work::NeedsApproval)
+        };
+        let state = session_state(&card, now);
+        assert_eq!(state.words, words);
+        assert_eq!(state.tone, MapTone::Waiting);
+        assert_eq!(short_state(&card).as_deref(), Some(short));
     }
 }

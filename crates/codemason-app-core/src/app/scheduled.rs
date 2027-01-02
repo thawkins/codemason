@@ -68,6 +68,7 @@ fn start_refusal(error: &StartError, failed: &str) -> String {
         | StartError::UnknownJob(_)
         | StartError::AlreadyRunning(_)
         | StartError::WaitsForApproval(_)
+        | StartError::WaitsForAnswer(_)
         | StartError::Refused(_)
         | StartError::Name(_) => error.to_string(),
     }

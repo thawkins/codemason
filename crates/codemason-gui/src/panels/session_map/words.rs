@@ -11,9 +11,10 @@ use codemason_app_core::app::SpecOutcome;
 use codemason_app_core::context_panel::format_tokens;
 use codemason_app_core::message_blocks::{SpecTaskRow, SpecTaskState};
 use codemason_app_core::session_map::{
-    MapAgent, MapLoop, MapRequest, MapSession, MapSpec, Outcome, RequestStatus, SpecRunState, Work,
-    needs_answer,
+    MapAgent, MapApproval, MapLoop, MapRequest, MapSession, MapSpec, Outcome, RequestStatus,
+    SpecRunState, Work, needs_answer,
 };
+use codemason_types::WaitKind;
 
 use crate::icons::Icon;
 use crate::material::map_card::MapTone;
@@ -82,7 +83,7 @@ pub fn session_state(session: &MapSession, now: Instant) -> State {
             };
             State::new(words, Icon::Autofix, MapTone::Working)
         }
-        Work::NeedsApproval => needs_you(&approval(session.approvals.len())),
+        Work::NeedsApproval => needs_you(&waits(&session.approvals)),
         Work::NeedsPermission
         | Work::NeedsAnswer
         | Work::NeedsPlan
@@ -109,7 +110,7 @@ pub fn session_state(session: &MapSession, now: Instant) -> State {
         && session.work != Work::NeedsApproval
     {
         // The session does something else, and a workflow run of it waits as well.
-        let what = approval(session.approvals.len());
+        let what = waits(&session.approvals);
         let is_waiting = state.tone == MapTone::Waiting;
         state = if is_waiting {
             State {
@@ -149,7 +150,7 @@ pub fn short_state(session: &MapSession) -> Option<String> {
     if session.approvals.is_empty() && !session.turn_failed {
         return None;
     }
-    let approvals = (!session.approvals.is_empty()).then(|| approval(session.approvals.len()));
+    let approvals = (!session.approvals.is_empty()).then(|| waits(&session.approvals));
     let own = need(session).map(ToString::to_string);
     let needs: Vec<String> = own.into_iter().chain(approvals).collect();
     let does = match session.work {
@@ -203,13 +204,20 @@ fn need(session: &MapSession) -> Option<&'static str> {
     }
 }
 
-/// What `count` runs of a session wait for.
-fn approval(count: usize) -> String {
-    if count == 1 {
-        "approval".to_string()
-    } else {
-        format!("{count} approvals")
-    }
+/// What the workflow runs `waiting` of a session wait for.
+fn waits(waiting: &[MapApproval]) -> String {
+    let kinds = [
+        (WaitKind::Approval, "approval", "approvals"),
+        (WaitKind::Answer, "answer", "answers"),
+    ];
+    let parts = kinds.into_iter().filter_map(|(kind, one, several)| {
+        match waiting.iter().filter(|it| it.kind == kind).count() {
+            0 => None,
+            1 => Some(one.to_string()),
+            count => Some(format!("{count} {several}")),
+        }
+    });
+    parts.collect::<Vec<_>>().join(", ")
 }
 
 /// The state of a session that waits for the person because of `what`.

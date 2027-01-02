@@ -38,7 +38,7 @@ const SPLIT_COMMANDS: &[(&str, CommandPlace, &str)] = &[
         CommandPlace::Selects,
         "new switch close fork archive delete",
     ),
-    ("workflow", CommandPlace::Panel, "view edit new run"),
+    ("workflow", CommandPlace::Panel, "view edit new run answer"),
     ("memory", CommandPlace::Panel, "show"),
     ("init", CommandPlace::App, "config"),
     ("drift", CommandPlace::App, "on off export"),

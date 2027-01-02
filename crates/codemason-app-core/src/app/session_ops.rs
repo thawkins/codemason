@@ -5037,7 +5037,8 @@ impl App {
             "workflow" => Some(
                 "[list|show <name>|validate <name>|run <name> [key=value ...]|\
                  edit [name]|new <name>|runs|status [run]|view [run]|\
-                 approve <run> [step] [note]|reject <run> [step] [note]|cancel <run>|resume <run>|help]"
+                 approve <run> [step] [note]|reject <run> [step] [note]|\
+                 answer <run> [step]|decline <run> [step]|cancel <run>|resume <run>|help]"
                     .to_string(),
             ),
             "osinfo" => Some("[show [--no-probe]|help]".to_string()),

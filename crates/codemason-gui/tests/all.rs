@@ -522,6 +522,10 @@ mod test_tool_list_gui;
 mod test_websearch_dialog_gui;
 #[path = "test_websearch_test_dialog_gui.rs"]
 mod test_websearch_test_dialog_gui;
+#[path = "test_workflow_ask_editor_gui.rs"]
+mod test_workflow_ask_editor_gui;
+#[path = "test_workflow_ask_gui.rs"]
+mod test_workflow_ask_gui;
 #[path = "test_workflow_canvas.rs"]
 mod test_workflow_canvas;
 #[path = "test_workflow_condition_gui.rs"]

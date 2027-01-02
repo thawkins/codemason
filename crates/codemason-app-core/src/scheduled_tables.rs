@@ -122,7 +122,9 @@ pub(crate) fn notes(job: &ListedJob) -> String {
     if !kinds.is_empty() {
         notes.push(format!("notifies {}", kinds.join(", ")));
     }
-    if job.waiting {
+    if job.waits_for_answer {
+        notes.push("waiting for an answer".to_string());
+    } else if job.waiting {
         notes.push("waiting for approval".to_string());
     } else if job.running {
         notes.push("running".to_string());

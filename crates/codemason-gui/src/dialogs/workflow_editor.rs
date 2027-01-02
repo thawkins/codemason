@@ -32,7 +32,9 @@ use codemason_agent::workflow::{LoadedWorkflow, render};
 use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::{Answer, Asked, Next, Question};
 use codemason_app_core::diff_view::FileDiff;
-use codemason_app_core::workflow_editor::{Document, Input, Role, Step, Workflow, condition_words};
+use codemason_app_core::workflow_editor::{
+    Document, Input, Role, Step, Workflow, asked_for, condition_words,
+};
 use egui::{FontId, Id, Key, ScrollArea};
 
 use super::{
@@ -710,6 +712,10 @@ pub(crate) fn what_it_does<'a>(
         } => {
             let words = condition_words(value, field.as_deref(), *compare, with);
             (Icon::Merge, format!("goes on by whether {words}"), None)
+        }
+        Step::Ask { message, fields } => {
+            let what = format!("asks you for: {}", asked_for(fields));
+            (Icon::Tasks, what, Some(message))
         }
         Step::Approval { message } => {
             let what = "asks you to approve".to_string();

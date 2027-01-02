@@ -17,7 +17,8 @@ use codemason_types::sanitize::REDACTION_PLACEHOLDER;
 use codemason_workflow::items::ListSource;
 use codemason_workflow::{
     Decision, Exit, ItemText, OutputView, Reference, RunState, Step, Value, ValueSource, Workflow,
-    decide, references, render, render_item, skipped_output,
+    answer_key, answer_text, decide, declined_output, references, render, render_item,
+    skipped_output,
 };
 
 use super::steps::CommandItem;
@@ -164,7 +165,9 @@ impl Progress {
                 }
                 Ok((text, source))
             }
-            Reference::Item => Err(anyhow!("the list cannot be an item")),
+            Reference::Item | Reference::Answer { .. } => {
+                Err(anyhow!("the list must be an input or an output"))
+            }
         }
     }
 
@@ -204,7 +207,9 @@ impl Progress {
                     )));
                 }
             },
-            Reference::Item => return Err(anyhow!("the value cannot be an item")),
+            Reference::Item | Reference::Answer { .. } => {
+                return Err(anyhow!("the value must be an input or an output"));
+            }
         };
         let value = Value {
             text: &text,
@@ -225,6 +230,7 @@ impl Progress {
                 | Step::Team { .. }
                 | Step::Desktop { .. }
                 | Step::Condition { .. }
+                | Step::Ask { .. }
                 | Step::Approval { .. },
             )
             | None => false,
@@ -240,30 +246,46 @@ impl Progress {
     fn outputs(&self, template: &str) -> anyhow::Result<BTreeMap<String, String>> {
         let mut outputs = BTreeMap::new();
         for reference in references(template)? {
-            let Reference::StepOutput(step) = reference else {
-                continue;
+            let (step, field) = match reference {
+                Reference::StepOutput(step) => (step, None),
+                Reference::Answer { step, field } => (step, Some(field)),
+                Reference::Input(_) | Reference::Item => continue,
             };
-            let output = match self.state.output_view(&step) {
-                OutputView::Latest => self.latest_output(&step),
-                OutputView::Skipped => skipped_output(&step),
-                OutputView::Empty => String::new(),
+            let text = match (self.state.output_view(&step), &field) {
+                (OutputView::Latest, None) => self.latest_output(&step),
+                (OutputView::Latest, Some(field)) => self.answer(&step, field),
+                (OutputView::Skipped, _) => skipped_output(&step),
+                (OutputView::Empty, _) => String::new(),
             };
-            outputs.insert(step, output);
+            let key = match field {
+                Some(field) => answer_key(&step, &field),
+                None => step,
+            };
+            outputs.insert(key, text);
         }
         Ok(outputs)
     }
 
-    /// The text that the waiting approval `step` showed when it was asked.
+    /// The answer `field` of the form `step`, which a person answered or declined.
+    fn answer(&self, step: &str, field: &str) -> String {
+        let row = self.latest.get(step);
+        if row.and_then(|row| row.exit.as_deref()) == Some(Exit::Declined.as_str()) {
+            return declined_output(step);
+        }
+        answer_text(&self.latest_output(step), field).unwrap_or_default()
+    }
+
+    /// The text that the waiting approval or form `step` showed when it was asked.
     ///
-    /// The steps an approval reads all finished before it and cannot run again
+    /// The steps it reads all finished before it and cannot run again
     /// while it waits, so later results of other steps do not change the text.
     ///
     /// # Errors
     ///
-    /// When there is no such approval or its text cannot be filled in.
+    /// When there is no such step or its text cannot be filled in.
     pub(super) fn approval_text(&self, step: &str) -> anyhow::Result<String> {
         match self.workflow.steps.get(step) {
-            Some(Step::Approval { message }) => self.fill(message),
+            Some(Step::Ask { message, .. } | Step::Approval { message }) => self.fill(message),
             Some(
                 Step::Agent { .. }
                 | Step::Command { .. }

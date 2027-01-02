@@ -17,6 +17,7 @@ step by step:
 | [5. test-and-review](#example-5-ask-the-agent) | The agent draws the workflow for you, and changes it | Yes |
 | [6. check-scripts](#example-6-check-scripts) | One command for every item of a list | No |
 | [7. coverage-gate](#example-7-go-on-only-from-80-per-cent) | A path that depends on a number | No |
+| [8. release-details](#example-8-ask-for-the-release-details) | A form that you fill in, and a path by your answer | Yes |
 
 **New to workflows?** Do [Setup](#setup) and then [Example 1](#example-1-release-check).
 Come back to [How workflows work](#how-workflows-work) when you want to build your own.
@@ -25,8 +26,9 @@ Come back to [How workflows work](#how-workflows-work) when you want to build yo
 - [Setup](#setup)
 - Examples [1](#example-1-release-check), [2](#example-2-build-and-review),
   [3](#example-3-project-audit), [4](#example-4-fix-until-green),
-  [5](#example-5-ask-the-agent), [6](#example-6-check-scripts) and
-  [7](#example-7-go-on-only-from-80-per-cent)
+  [5](#example-5-ask-the-agent), [6](#example-6-check-scripts),
+  [7](#example-7-go-on-only-from-80-per-cent) and
+  [8](#example-8-ask-for-the-release-details)
 - [Try a workflow before you run it](#try-a-workflow-before-you-run-it)
 - [Follow, stop and continue a run](#follow-stop-and-continue-a-run)
 - [Run workflows from a shell or a script](#run-workflows-from-a-shell-or-a-script)
@@ -41,7 +43,7 @@ Come back to [How workflows work](#how-workflows-work) when you want to build yo
 
 ### Steps and exits
 
-A workflow has eight types of step. Every step ends with one of its **exits**, and the
+A workflow has nine types of step. Every step ends with one of its **exits**, and the
 exit decides what runs next.
 
 | Step | Does | Exits |
@@ -52,6 +54,7 @@ exit decides what runs next.
 | `condition` | Compares a value with a text or a number | `yes`, `no`, `uncertain` |
 | `foreach` | Runs an agent or a command once for every item of a list | `done` (every item was), `failed` |
 | `approval` | Asks you and waits, for as long as it takes | `approved`, `rejected` |
+| `ask` | Shows you a form and waits; later steps read the answers | `answered`, `declined` |
 | `team` | Runs a team from a blueprint and waits for it | `done`, `failed` |
 | `desktop` | Works in a window that you share, until a goal is seen in it | `confirmed`, `contradicted`, `uncertain` |
 
@@ -81,6 +84,10 @@ is needed.
 
 ![The editor with a condition: the field coverage.lines of the output of test, compared with 80](images/workflows/condition-step.png)
 
+An `ask` shows you a form with texts, numbers, choices and ticks. The run waits for you as at an approval,
+and only a person can answer. Your answers are stored with the run and can go to the models of later steps,
+so do not type a password.
+
 A check by a command is `confirmed` with exit code 0 and `contradicted` with any other
 code. If the command cannot run or runs out of time, the check is `uncertain`. A check by
 an agent is `uncertain` too when the agent does not give a clear verdict.
@@ -99,8 +106,8 @@ An exit does not need a link. What happens without one depends on the exit:
 
 | Exit without a link | What happens |
 | --- | --- |
-| `done`, `confirmed`, `approved`, `yes`, `no` | This path ends well |
-| `failed`, `contradicted`, `uncertain`, `rejected` | The run fails: no new step starts, and steps that are running finish |
+| `done`, `confirmed`, `approved`, `answered`, `yes`, `no` | This path ends well |
+| `failed`, `contradicted`, `uncertain`, `rejected`, `declined` | The run fails: no new step starts, and steps that are running finish |
 
 So you only need links for a bad exit if you want to do something about it. A run is
 `completed` when no step is left to run.
@@ -151,6 +158,7 @@ Prompts and approval messages can have placeholders:
 | --- | --- |
 | `{{inputs.goal}}` | The input `goal`, which you give when you start the run |
 | `{{steps.build.output}}` | What the step `build` gave back |
+| `{{steps.details.answers.version}}` | What you typed in the field `version` of the form `details` |
 | `{{item}}` | The item, only in the prompt of a [For each](#lists) step |
 
 What a step gives back depends on its type: the reply of an agent, the exit code of a
@@ -187,7 +195,7 @@ the folder where the run was started.
 | A run is | When |
 | --- | --- |
 | `running` | Steps are running |
-| `waiting` | Only your approval is missing. Nothing is lost if you close the app |
+| `waiting` | Only your approval or your answers are missing. Nothing is lost if you close the app |
 | `interrupted` | The app or shell that ran it is gone. You can resume it |
 | `completed`, `failed`, `cancelled` | It is over |
 
@@ -766,6 +774,66 @@ instead of going on by a guess.
 
 ---
 
+## Example 8: ask for the release details
+
+Nobody knows the version and the channel before the release, so the run asks you. Save this as
+`.codemason/workflows/release-details.json`:
+
+```json
+{
+  "version": 5,
+  "name": "release-details",
+  "description": "Ask what to release, and write the announcement.",
+  "roles": { "writer": { "agent": "explore" } },
+  "steps": {
+    "details": {
+      "type": "ask",
+      "message": "What do we release?",
+      "fields": [
+        { "name": "version", "label": "Version", "type": "text", "required": true },
+        {
+          "name": "channel", "label": "Channel", "type": "choice",
+          "options": ["stable", "beta"], "default": "beta"
+        },
+        { "name": "notes", "label": "What is new", "type": "text", "help": "A line or two." }
+      ]
+    },
+    "is-stable": {
+      "type": "condition",
+      "value": "{{steps.details.output}}",
+      "field": "channel",
+      "compare": "is",
+      "with": "stable"
+    },
+    "sure": {
+      "type": "approval",
+      "message": "Version {{steps.details.answers.version}} goes to everybody. Is that right?"
+    },
+    "announce": {
+      "type": "agent",
+      "role": "writer",
+      "prompt": "Write an announcement of version {{steps.details.answers.version}}. What is new: {{steps.details.answers.notes}}"
+    }
+  },
+  "links": [
+    { "from": "details", "on": "answered", "to": "is-stable" },
+    { "from": "is-stable", "on": "yes", "to": "sure" },
+    { "from": "is-stable", "on": "no", "to": "announce" },
+    { "from": "sure", "on": "approved", "to": "announce" }
+  ]
+}
+```
+
+1. Run it with `/workflow run release-details`. The `Workflow` tab shows that `details` waits for you.
+2. Select the step, fill in the form and press `Send`. `Send` is off until `Version` is filled.
+3. Choose `stable`, and the run asks once more before it goes on. Choose `beta`, and it goes on at once.
+
+`Decline` sends nothing. It has no link here, so the run fails. In a terminal that you opened yourself
+`cdmn workflow answer <run>` asks the same questions. In the editor, use `Ask` in the box `Add`, then
+`Add field` in its settings.
+
+---
+
 ## Try a workflow before you run it
 
 Press `Dry run` in the editor. You say how each step ends, and codemason shows where a real run
@@ -810,6 +878,8 @@ You can type these in the prompt. `<run>` is the id of the run or its first few 
 | `/workflow view [run]` | Shows a run in the `Workflow` tab |
 | `/workflow approve <run> [step] [note]` | Approves. Name the step only when several wait |
 | `/workflow reject <run> [step] [note]` | Rejects |
+| `/workflow answer <run> [step]` | Shows the form that waits, in the `Workflow` tab |
+| `/workflow decline <run> [step]` | Declines the form |
 | `/workflow cancel <run>` | Stops a run for good |
 | `/workflow resume <run>` | Continues an interrupted run |
 
@@ -837,15 +907,16 @@ cdmn workflow run build-and-review goal="greet in upper case" --yes
 There are three differences from the app:
 
 - **Nothing asks for permission.** A command step fails unless a rule allows it or you pass
-  `--yes`. Pass `--yes` again with each `run`, `resume`, `approve` and `reject`.
-- **It stops at an approval** and exits with code 3. Decide in the app, or in a terminal that you
+  `--yes`. Pass `--yes` again with each `run`, `resume`, `approve`, `reject`, `answer` and `decline`.
+- **It stops at an approval or a form** and exits with code 3. Decide in the app, or in a terminal that you
   opened yourself, in the folder of the run:
 
   ```sh
   cdmn workflow approve 33affd08 "looks good"
+  cdmn workflow answer 33affd08 version=1.0.203
   ```
 
-  This does not work in a script, on purpose: only a person can approve.
+  This does not work in a script, on purpose: only a person can approve or answer.
 - **Log lines** go to standard error. Add `2>/dev/null` to hide them.
 
 The exit code says how the run went:
@@ -855,7 +926,7 @@ The exit code says how the run went:
 | 0 | Completed |
 | 1 | Failed or cancelled |
 | 2 | Wrong use, or an error in the workflow |
-| 3 | Waits for your approval |
+| 3 | Waits for your approval or your answers |
 | 130 | Interrupted with Ctrl+C. Continue with `cdmn workflow resume <run>` |
 
 So a script can react to it:
@@ -987,6 +1058,8 @@ again; the history says `skipped`.
 - **In the app**, a notice names the job and the step. `Show run` opens the run, and you can
   answer from any project.
 - **In a shell**, go to the folder of the job and type `cdmn workflow approve <run>`.
+- **A form** waits in the same way. Everything says `answer` then, and the command is
+  `cdmn workflow answer <run>`.
 - **A job of the config** also tells its `dispatch` targets: the job, the step and the command to
   type, but not the text of the approval. Do not rely on it alone: a message is lost if the
   program stops before it has sent it.
@@ -1046,7 +1119,7 @@ the start names such models. To give one a price, add it to [`prices`](config.md
 
 | Field | Needed | Meaning |
 | --- | --- | --- |
-| `version` | Yes | `1`, `2` for a file with a For each or Team step or `cost_usd`, `3` with a desktop step, or `4` with a condition. The editor sets it. An older codemason refuses a version it does not know |
+| `version` | Yes | `1`, `2` for a file with a For each or Team step or `cost_usd`, `3` with a desktop step, `4` with a condition, or `5` with a form. The editor sets it. An older codemason refuses a version it does not know |
 | `name` | Yes | The same as the file name without `.json` |
 | `description` | No | Shown in lists |
 | `inputs` | No | By name: `{ "required": true }` or `{ "default": "text" }`. All inputs are text |
@@ -1071,6 +1144,7 @@ error, so a typing mistake cannot go unnoticed.
 | `foreach` by an agent | `items`, `max_items` (1 to 500), `role`, `prompt`, and optional `parallel` (1) and `timeout_secs` for each item (3600) |
 | `foreach` by a command | `items`, `max_items` (1 to 500), `run`, and optional `parallel` (1) and `timeout_secs` for each item (120) |
 | `approval` | `message` |
+| `ask` | `message` and `fields`, 1 to 20 of `name`, `type` (`text`, `number`, `choice`, `yes_no`), and optional `label`, `help`, `required`, `default`. A `choice` has 2 to 50 `options` |
 | `desktop` | `goal`, `app` (the name of the shared window) and `timeout_secs` |
 
 **Tests often take longer than 120 seconds.** Set `timeout_secs` for them.

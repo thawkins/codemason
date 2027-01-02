@@ -137,14 +137,27 @@ impl std::fmt::Display for RunOutcome {
     }
 }
 
+/// What a step of a workflow waits for a person to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitKind {
+    /// Approve or reject.
+    Approval,
+    /// Fill in a form.
+    Answer,
+}
+
 /// How the workflow run that a job started stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunStanding {
     /// A process runs it, or takes it up after an answer.
     Running,
-    /// It waits for a person to answer an approval.
+    /// It waits for a person to decide on an approval. It can wait for the answers to
+    /// a form as well.
     Waiting,
+    /// It waits for a person to fill in a form, and for no approval.
+    WaitingForAnswer,
     /// It has not ended, but nobody runs it.
     Interrupted,
     /// It is over.

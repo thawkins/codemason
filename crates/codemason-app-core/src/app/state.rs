@@ -1441,7 +1441,7 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     },
     SlashCommandDef {
         trigger: "workflow",
-        description: "Multi-agent workflows: /workflow [list] | show|validate|run|edit|new <name> | runs | status|view|approve|reject|cancel|resume <run> | help",
+        description: "Multi-agent workflows: /workflow [list] | show|validate|run|edit|new <name> | runs | status|view|approve|reject|answer|decline|cancel|resume <run> | help",
     },
 ];
 /// A single entry in the slash-command autocomplete menu.
@@ -4417,6 +4417,9 @@ pub struct App {
     /// The approvals that runs followed here wait for: the session of the run
     /// and the id of the step.
     pub(crate) workflow_approvals: std::collections::BTreeSet<(String, String)>,
+    /// What is typed in forms of workflow runs that are not sent yet. It is here and not
+    /// in a pane, so that it outlives a change of step, run and window.
+    pub workflow_forms: crate::workflow_pane::FormDrafts,
     /// Set when a person has opened or selected a session since the last
     /// [`App::take_transcript_request`].
     pub(crate) transcript_request: Option<super::workflow_tab::TranscriptRequest>,

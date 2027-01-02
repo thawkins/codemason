@@ -220,6 +220,7 @@ async fn a_notice_names_job_step_and_folder() {
         step: "accept".to_string(),
         attempt: 1,
         folder: folder.clone(),
+        kind: codemason_types::WaitKind::Approval,
     };
     assert_eq!(notice, expected);
     let line = format!("Job `nightly` waits for approval: step `accept` in {folder}");
@@ -236,6 +237,7 @@ fn hidden_characters_of_names_are_written_out() {
         step: "c\nd".to_string(),
         attempt: 1,
         folder: "/e\u{200b}f\tg".to_string(),
+        kind: codemason_types::WaitKind::Approval,
     };
     let line = "Job `a\\u{202e}b` waits for approval: step `c\\u{a}d` in /e\\u{200b}f\\u{9}g";
     assert_eq!(notice.message(), line);
@@ -344,6 +346,7 @@ async fn a_late_event_shows_nothing() {
             step: "accept".to_string(),
             attempt: 1,
             folder: "/project".to_string(),
+            kind: codemason_types::WaitKind::Approval,
         })
         .await;
     assert_eq!(f.noticed().await, None);

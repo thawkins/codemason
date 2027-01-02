@@ -1418,6 +1418,7 @@ dependencies = [
  "codemason-tools-core",
  "codemason-tools-extended",
  "codemason-types",
+ "codemason-workflow",
  "ctor",
  "flate2",
  "futures",

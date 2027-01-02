@@ -282,6 +282,7 @@ impl App {
             workflow_drafting: Default::default(),
             quitting: Default::default(),
             workflow_approvals: Default::default(),
+            workflow_forms: Default::default(),
             transcript_request: None,
             log_entries: Vec::new(),
             log_line_cache: Vec::new(),
