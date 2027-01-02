@@ -64,22 +64,28 @@ fn test_desktop_lock_release_after_takeover_leaves_the_new_owner() {
     assert_eq!(text, "2", "the new owner's lock is left alone");
 }
 
-/// A release while a takeover holds the guard must still remove the lock. Giving up would
-/// consume the only handle and leave `desktop.lock` behind, holding every desktop step
-/// until this process exits.
+/// A release must not move a replacement lock while a takeover holds the guard.
 #[test]
-fn test_desktop_lock_release_removes_the_lock_while_a_takeover_holds_the_guard() {
+fn test_desktop_lock_release_during_takeover_guard_preserves_replacement() {
     let dir = test_temp_dir().expect("temp dir");
-    let lock = acquire_with(dir.path(), 1, |_| true).expect("taken");
-    // Stand in for a takeover that is between its re-read and its link.
+    let first = acquire_with(dir.path(), 1, |_| true).expect("taken");
+    let _second = acquire_with(dir.path(), 2, |pid| pid != 1).expect("taken over");
     let guard = dir.path().join("desktop.lock.takeover");
     std::fs::write(&guard, "").expect("guard");
-    lock.release().expect("released");
-    assert!(
-        !dir.path().join("desktop.lock").exists(),
-        "the lock is removed, not left behind"
-    );
+    assert!(matches!(first.release(), Err(LockError::Busy(2))));
+    let err = acquire_with(dir.path(), 3, |_| true).expect_err("guard prevents acquisition");
+    assert!(matches!(err, LockError::Busy(2)), "{err:?}");
+    let text = std::fs::read_to_string(dir.path().join("desktop.lock")).expect("lock file");
+    assert_eq!(text, "2", "the replacement remains while the guard is held");
     std::fs::remove_file(&guard).expect("remove guard");
+    first.release().expect("obsolete handle released");
+    let text = std::fs::read_to_string(dir.path().join("desktop.lock")).expect("lock file");
+    assert_eq!(
+        text, "2",
+        "the obsolete handle leaves the replacement alone"
+    );
+    let err = acquire_with(dir.path(), 3, |_| true).expect_err("replacement is still live");
+    assert!(matches!(err, LockError::Busy(2)), "{err:?}");
 }
 
 /// Two contenders that both read the same dead owner must not both take the lock.

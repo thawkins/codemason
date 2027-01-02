@@ -28,6 +28,15 @@ const TAKEOVER_FILE: &str = "desktop.lock.takeover";
 /// The file name of the lock inside the folder it is taken in.
 const LOCK_FILE: &str = "desktop.lock";
 
+/// A held cross-process exclusion guard.
+struct TakeoverGuard(PathBuf);
+
+impl Drop for TakeoverGuard {
+    fn drop(&mut self) {
+        remove_temp(&self.0);
+    }
+}
+
 /// A number no other acquisition in this process uses.
 ///
 /// The temp file a link is published from must be this process's own: two workflows
@@ -88,39 +97,21 @@ impl DesktopLock {
         acquire_with(dir, owner, process_alive)
     }
 
-    /// Release the lock, so the next desktop step can take it.
+    /// Release this lock, so the next desktop step can take it.
     ///
-    /// The lock file is moved aside and then checked, rather than read and then unlinked.
-    /// A rename is atomic and takes this file out of the name, so a takeover deciding about
-    /// the name at the same moment cannot end up acting on a file this call is deleting; no
-    /// guard is needed, and a file that turns out not to be this owner's is put back instead
-    /// of being destroyed. Read-then-unlink would delete whatever had replaced this lock, and
-    /// a third process could then take the name while the new owner was still driving the
-    /// desktop.
+    /// Acquisition, takeover, and release share the same guard, so this cannot remove a lock
+    /// while another caller is deciding whether to take it over.
     ///
     /// # Errors
-    /// [`LockError::Io`] when the lock file cannot be moved or removed.
-    pub fn release(self) -> Result<(), LockError> {
+    /// [`LockError::Busy`] while another caller holds the guard, or [`LockError::Io`] when
+    /// the lock file cannot be removed.
+    pub fn release(&self) -> Result<(), LockError> {
         let dir = self.path.parent().unwrap_or(Path::new("."));
-        let aside = dir.join(format!("{LOCK_FILE}.{}.{}.released", self.owner, stamp()));
-        match fs::rename(&self.path, &aside) {
-            Ok(()) => {
-                if names(&aside, self.owner) {
-                    remove_temp(&aside);
-                    return Ok(());
-                }
-                // A lock that is not this owner's was moved: it belongs to the process that
-                // took over, so it goes back. A name taken again in the meantime is left
-                // alone rather than overwritten, which is why this is a link and not a
-                // rename.
-                let _ = fs::hard_link(&aside, &self.path); // INTENTIONAL: the name may be taken again
-                remove_temp(&aside);
-                Ok(())
-            }
-            // Released already, or taken over: either way there is nothing here to remove.
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(io_error(&self.path, e)),
+        let _guard = take_guard(dir, &self.path)?;
+        if names(&self.path, self.owner) {
+            fs::remove_file(&self.path).map_err(|e| io_error(&self.path, e))?;
         }
+        Ok(())
     }
 }
 
@@ -143,6 +134,7 @@ pub fn acquire_with(
     alive: impl Fn(u32) -> bool,
 ) -> Result<DesktopLock, LockError> {
     let lock = dir.join(LOCK_FILE);
+    let _guard = take_guard(dir, &lock)?;
     let stamp = stamp();
     let temp = dir.join(format!("{LOCK_FILE}.{owner}.{stamp}.tmp"));
     write_temp(&temp, owner).map_err(|source| io_error(&temp, source))?;
@@ -183,38 +175,14 @@ pub fn acquire_with(
             }
             // The owner is gone, or the file holds no process id: take it over.
             _ => {
-                // Taking over is arbitrated by a guard file made with `create_new`, which
-                // is atomic on every platform this runs on. Renaming the stale file aside
-                // is atomic too, but it leaves the name free while the file is put back,
-                // and a contender whose answer was read *before* the winner acquired can
-                // still move that fresh lock aside and take the name - so two desktop
-                // steps would drive the desktop at once, which is the one thing the lock
-                // exists to prevent. The whole takeover therefore happens under the
-                // guard: the re-read, the removal and the link.
-                let guard = dir.join(TAKEOVER_FILE);
-                let Ok(_held) = fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&guard)
-                else {
-                    // Another contender is taking over; it will have changed the lock
-                    // by the time this one looks again.
-                    remove_temp(&temp);
-                    return Err(LockError::Busy(0));
-                };
-                // Read again under the guard: the answer above was read before this
-                // contender held it, so it may name an owner that has been replaced by a
-                // live one since. Moving that lock would be the bug this guard prevents.
                 let current = owner_of(&lock);
                 if current.is_some_and(&alive) {
-                    remove_temp(&guard);
                     remove_temp(&temp);
                     return Err(LockError::Busy(current.unwrap_or(0)));
                 }
                 // INTENTIONAL: a lock that is already gone is what this wants.
                 let _ = fs::remove_file(&lock);
                 let linked = fs::hard_link(&temp, &lock).is_ok();
-                remove_temp(&guard);
                 remove_temp(&temp);
                 if !linked {
                     return Err(LockError::Busy(0));
@@ -230,6 +198,22 @@ pub fn acquire_with(
     }
     remove_temp(&temp);
     Err(LockError::Busy(0))
+}
+
+/// Take the shared guard used by acquisition, takeover, and release.
+fn take_guard(dir: &Path, lock: &Path) -> Result<TakeoverGuard, LockError> {
+    let guard = dir.join(TAKEOVER_FILE);
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&guard)
+    {
+        Ok(_) => Ok(TakeoverGuard(guard)),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            Err(LockError::Busy(owner_of(lock).unwrap_or(0)))
+        }
+        Err(e) => Err(io_error(&guard, e)),
+    }
 }
 
 /// Write `owner` to `temp`, which replaces any earlier temp file of this process.
