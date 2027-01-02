@@ -282,9 +282,8 @@ async fn a_draft_goes_with_the_answer_and_with_the_run() {
     // Another run is shown when it ends.
     f.app.open_workflow_pane(None);
     f.run(&format!("/workflow cancel {run}")).await;
-    f.app.open_workflow_pane(Some(run));
-    f.finish_reads().await;
-    assert!(f.app.workflow_forms.is_empty(), "cancelled");
+    f.pump("the draft goes", |app| app.workflow_forms.is_empty())
+        .await;
 }
 
 #[tokio::test]
