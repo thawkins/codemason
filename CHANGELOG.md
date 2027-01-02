@@ -19,6 +19,15 @@
   `Condition` in the editor's `Add` box. The file has `"version": 4`, which an older codemason refuses.
   See SPEC.md section 19H.13 and the seventh example in `docs/howtos/WORKFLOWS.md`.
 
+### Changed
+
+- **The reply-language rule is opt-in.** `response_language` no longer defaults to `"English"`, so a
+  config that never mentions the key sends neither the `## Response Language` system-prompt section
+  nor the `[Reply in <language>.]` reminder on the newest user message of each request: the model
+  keeps its own language unless you ask for one. Set the key to a language to turn the rule on, and
+  to `""` (or delete it) to switch it off. A default config no longer writes the key.
+  `docs/howtos/config.md` 7.8a describes it.
+
 ### Fixed
 
 - **Workflows: a cost limit typed in the editor** lost its decimal point: `1.5` in "Most cost in US

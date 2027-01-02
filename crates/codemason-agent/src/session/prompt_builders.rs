@@ -360,7 +360,8 @@ pub fn build_detailed_tool_reference_from_defs(defs: &[ToolDefinition]) -> Strin
 /// # Arguments
 ///
 /// * `messages` - the request's message list; only the last entry can change.
-/// * `language` - the configured reply language; `None` or blank adds nothing.
+/// * `language` - the configured reply language; `None` or blank adds nothing,
+///   which is the case for a config that never opts in to a language rule.
 pub fn append_language_reminder(messages: &mut [ChatMessage], language: Option<&str>) {
     let Some(language) = language.map(str::trim).filter(|l| !l.is_empty()) else {
         return;
