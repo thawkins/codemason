@@ -5,11 +5,10 @@
 //! correction is lost at the next compaction. The section is therefore part of
 //! the system prompt, which is rebuilt from config on every step.
 //!
-//! These tests pin the properties that make the feature safe: an omitted key
-//! still emits the English section (so no setup is needed), a blank value is the
-//! explicit opt-out and emits nothing, a set value emits the named language, and
-//! the section reaches both a tool-bearing agent and the tool-free early-return
-//! path.
+//! These tests pin the properties that make the feature safe: the rule is
+//! opt-in, so a config that never names a language emits nothing, a blank value
+//! behaves the same way, a set value emits the named language, and the section
+//! reaches both a tool-bearing agent and the tool-free early-return path.
 
 use std::path::Path;
 
@@ -47,13 +46,14 @@ fn tool_free(agent: &AgentInfo) -> AgentInfo {
 }
 
 #[test]
-fn test_response_language_section_defaults_to_english() {
-    // No configuration at all still pins the answer language: a model that would
-    // otherwise drift back to its training language is constrained out of the box.
+fn test_response_language_section_is_absent_when_unset() {
+    // Pinning the answer language is opt-in: a config that never names one must
+    // leave the model's own default alone rather than being told English.
     let config = Config::default();
-    let section = build_response_language_section(Some(&config)).expect("section is emitted");
-    assert!(section.starts_with("## Response Language"), "{section}");
-    assert!(section.contains("in English"), "{section}");
+    assert!(
+        build_response_language_section(Some(&config)).is_none(),
+        "an unset language must emit no section"
+    );
 }
 
 #[test]
