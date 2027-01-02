@@ -1068,6 +1068,8 @@ mod test_team_create_leader_gate;
 mod test_team_idle_give_up;
 #[path = "test_team_write_cancellation.rs"]
 mod test_team_write_cancellation;
+#[path = "test_workflow_ask.rs"]
+mod test_workflow_ask;
 #[path = "test_workflow_condition.rs"]
 mod test_workflow_condition;
 #[path = "test_workflow_cost.rs"]

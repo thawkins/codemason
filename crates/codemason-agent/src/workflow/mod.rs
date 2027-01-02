@@ -32,8 +32,8 @@ pub use discovery::{
 pub use files::{Expected, Saved, WorkflowFile, read_file, save_file};
 pub use runner::{RunEnd, Timing};
 pub use service::{
-    Decided, DisplayStatus, PartCount, RunHandle, RunHead, RunReport, WaitingApproval,
-    WorkflowService, split_note,
+    Decided, DisplayStatus, PartCount, Reply, RunHandle, RunHead, RunReport, WaitingApproval,
+    WorkflowService, form_of, split_note,
 };
 pub use steps::{PromptMode, StepResult, parse_verdict};
 pub(crate) use team_step::discard_teams_of;

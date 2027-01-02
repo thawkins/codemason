@@ -19,7 +19,7 @@ use codemason_storage::{
     WorkflowPartRow, WorkflowPartStatus, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
     WorkflowStepStatus,
 };
-use codemason_workflow::{Exit, Outcome, Step, Workflow, resolve_inputs};
+use codemason_workflow::{Exit, Field, Outcome, Step, Workflow, answers_json, resolve_inputs};
 use tokio::task::JoinHandle;
 
 use super::discovery::{
@@ -128,6 +128,25 @@ impl DisplayStatus {
     }
 }
 
+/// What a person does with the form of an Ask step.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Reply {
+    /// Send it, with what was typed in each field, by the name of the field.
+    Answers(BTreeMap<String, String>),
+    /// Send no answers.
+    Decline,
+}
+
+/// Without the answers, which belong in no log.
+impl std::fmt::Debug for Reply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Answers(typed) => write!(f, "Answers({} fields)", typed.len()),
+            Self::Decline => f.write_str("Decline"),
+        }
+    }
+}
+
 /// A run with everything known about it.
 #[derive(Debug, Clone)]
 pub struct RunReport {
@@ -137,7 +156,7 @@ pub struct RunReport {
     pub status: DisplayStatus,
     /// Every attempt of every step, by start time.
     pub steps: Vec<WorkflowStepRow>,
-    /// The approvals that wait for a decision.
+    /// The approvals and forms that wait for a person.
     pub waiting: Vec<WaitingApproval>,
     /// What all sessions of the run have cost so far.
     pub cost: TreeCost,
@@ -645,6 +664,67 @@ impl WorkflowService {
         note: &str,
         prompts: PromptMode,
     ) -> Result<Decided, WorkflowError> {
+        let (exit, note) = if approve {
+            (Exit::Approved, note.to_string())
+        } else {
+            (Exit::Rejected, note.to_string())
+        };
+        self.settle(run, step, attempt, prompts, |step, kind| match kind {
+            Some(Step::Ask { .. }) => Err(WorkflowError::Refused(format!(
+                "step `{step}` asks for information; use `answer` or `decline`"
+            ))),
+            _ => Ok((exit, note)),
+        })
+        .await
+    }
+
+    /// Answer or decline the form of the waiting Ask step `step` of `run`, and go
+    /// on with the run as [`Self::decide`] does. Only a person may cause this call.
+    ///
+    /// # Arguments
+    ///
+    /// * `run`, `step`, `attempt` and `prompts` - as in [`Self::decide`].
+    /// * `reply` - what the person typed, or that they declined.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::decide`], and [`WorkflowError::Refused`] when the form does
+    /// not accept an answer. Nothing is stored then.
+    pub async fn answer(
+        &self,
+        run: &str,
+        step: Option<&str>,
+        attempt: Option<u32>,
+        reply: Reply,
+        prompts: PromptMode,
+    ) -> Result<Decided, WorkflowError> {
+        self.settle(run, step, attempt, prompts, |step, kind| match kind {
+            Some(Step::Ask { fields, .. }) => match reply {
+                Reply::Answers(typed) => Ok((Exit::Answered, accepted(fields, &typed)?)),
+                Reply::Decline => Ok((Exit::Declined, String::new())),
+            },
+            Some(Step::Approval { .. }) => Err(WorkflowError::Refused(format!(
+                "step `{step}` asks for an approval; use `approve` or `reject`"
+            ))),
+            _ => Err(not_waiting(step)),
+        })
+        .await
+    }
+
+    /// Store what a person said to a waiting step and go on with the run.
+    ///
+    /// # Arguments
+    ///
+    /// * `reply` - gives the exit and the output to store, from the id of the step
+    ///   and the step in the run's own copy of the workflow. Its error stores nothing.
+    async fn settle(
+        &self,
+        run: &str,
+        step: Option<&str>,
+        attempt: Option<u32>,
+        prompts: PromptMode,
+        reply: impl FnOnce(&str, Option<&Step>) -> Result<(Exit, String), WorkflowError>,
+    ) -> Result<Decided, WorkflowError> {
         let report = self.report(self.find(run).await?).await?;
         self.ensure_own_folder(&report.run)?;
         let before = report.run;
@@ -671,30 +751,25 @@ impl WorkflowService {
                 return Err(WorkflowError::Refused(why));
             }
         };
-        let exit = if approve {
-            Exit::Approved
-        } else {
-            Exit::Rejected
-        };
+        let (exit, output) = reply(&step, progress.workflow.steps.get(&step))?;
         let outcome = {
-            let (id, step, note) = (id.clone(), step.clone(), note.to_string());
+            let (id, step) = (id.clone(), step.clone());
             self.processor
                 .storage_op(move |s| {
-                    s.decide_workflow_step(&id, &step, attempt, exit.as_str(), &note, now_ms())
+                    s.decide_workflow_step(&id, &step, attempt, exit.as_str(), &output, now_ms())
                 })
                 .await?
         };
         match outcome {
             DecideOutcome::Recorded => {}
             DecideOutcome::NotWaiting => {
-                let why = match attempt {
-                    Some(attempt) => format!(
+                return Err(match attempt {
+                    Some(attempt) => WorkflowError::Refused(format!(
                         "the question you saw (attempt {attempt} of step `{step}`) is not \
                          waiting for a decision any more; look at the run again"
-                    ),
-                    None => format!("step `{step}` is not waiting for a decision"),
-                };
-                return Err(WorkflowError::Refused(why));
+                    )),
+                    None => not_waiting(&step),
+                });
             }
             DecideOutcome::RunEnded => return Err(already_ended(&self.reread(&id).await?)),
         }
@@ -1120,6 +1195,40 @@ fn already_ended(row: &WorkflowRunRow) -> WorkflowError {
         row.id,
         row.status.as_str()
     ))
+}
+
+fn not_waiting(step: &str) -> WorkflowError {
+    WorkflowError::Refused(format!("step `{step}` is not waiting for a decision"))
+}
+
+/// The output of a form that was answered with `typed`.
+///
+/// The error names every field that was not accepted, but not what was typed.
+fn accepted(fields: &[Field], typed: &BTreeMap<String, String>) -> Result<String, WorkflowError> {
+    let unknown = typed
+        .keys()
+        .find(|name| !fields.iter().any(|field| field.name == **name));
+    if let Some(name) = unknown {
+        let why = format!("the form has no field `{name}`");
+        return Err(WorkflowError::Refused(why));
+    }
+    answers_json(fields, typed).map_err(|bad| {
+        let bad: Vec<String> = bad
+            .iter()
+            .map(|(name, why)| format!("`{name}` {why}"))
+            .collect();
+        WorkflowError::Refused(bad.join("; "))
+    })
+}
+
+/// The fields of `step`, when it is a form in the copy of the workflow that `run`
+/// keeps. `None` when that copy cannot be read.
+pub fn form_of(run: &WorkflowRunRow, step: &str) -> Option<Vec<Field>> {
+    let mut workflow = serde_json::from_str::<Workflow>(&run.source).ok()?;
+    match workflow.steps.remove(step)? {
+        Step::Ask { fields, .. } => Some(fields),
+        _ => None,
+    }
 }
 
 /// Whether a runner owns the run and was heard of since `stale_before`, the

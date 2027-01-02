@@ -392,6 +392,7 @@ enum Work {
     },
     Team(TeamWork),
     Desktop(DesktopWork),
+    /// Nothing runs: a person approves, or fills in the form of an Ask step.
     Approval {
         message: String,
     },
@@ -429,7 +430,7 @@ pub(super) struct Runner {
     /// Steps that finished after this place are news to the frontends.
     claimed_order: i64,
     timing: Timing,
-    /// Approvals that are recorded and not decided yet.
+    /// Approvals and forms that are recorded and wait for a person.
     waiting: BTreeSet<String>,
     tasks: JoinSet<StepEnd>,
     running: HashMap<Id, RunningStep>,
@@ -1103,8 +1104,7 @@ impl Runner {
                     })
                 }
                 Step::Condition { .. } => bail!("a condition is answered, not run"),
-                Step::Ask { .. } => bail!("a form cannot wait yet"),
-                Step::Approval { message } => Work::Approval {
+                Step::Ask { message, .. } | Step::Approval { message } => Work::Approval {
                     message: self.progress.fill(message)?,
                 },
             },
