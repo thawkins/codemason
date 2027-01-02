@@ -15,7 +15,9 @@ workflow, pull request 433) is merged and documented in SPEC.md section 19H.11. 
 (pull request 426) merged, and so was the desktop step on 2027-01-02 (pull request 440), documented in
 SPEC.md section 19H.12. It is CodeMason's own code, not DeskDive's, by the owner's decision, and has not been
 tried on a real desktop yet. The first item of phase 6, the Condition step, is built and documented in
-SPEC.md section 19H.13; its pull request waits for the owner's word. The rest is planned in section 6.
+SPEC.md section 19H.13 and merged (pull request 442). The second, the Ask for information step, is built and
+documented in SPEC.md section 19H.14; its pull request waits for the owner's word. The rest is planned in
+section 6.
 Reviewed: [DeskDive](https://github.com/lymvista/DeskDive) v0.4.1 on 2026-12-21
 (README, architecture and CLI docs, `SKILL.md`, and parts of `src/control`,
 `src/daemon`, `src/models` and `src/mcp.rs`). It was read, not installed or run.
@@ -155,6 +157,7 @@ without a model.
 | For each | Runs a step per list item, with a parallel limit | done, failed | 4 |
 | Desktop | Drives an application through DeskDive | confirmed, contradicted, uncertain | 5 |
 | Condition | Compares a value with a text or a number | yes, no, uncertain | 6 |
+| Ask | Shows a person a form and waits | answered, declined | 6 |
 
 Rules:
 

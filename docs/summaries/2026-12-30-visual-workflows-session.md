@@ -20,17 +20,20 @@ this page**, because work went on after it was written (see "Check the state fir
 - **State on 2027-01-02:** phases 1 to 5 are merged; the desktop step came last (pull request 440,
   `cf7321cb`) and has not been tried on a real desktop. Phase 6: its first item, the Condition step, is
   merged (pull request 442, `78b79800`). The second, the Ask for information step, is on the local branch
-  `claude/ask-step`, not pushed and without code yet. Its design,
+  `claude/ask-step`, not pushed. Its code and documents are written; the last checks and the review are
+  under way. Its design,
   [2027-01-02-ask-step-design.md](../superpowers/specs/2027-01-02-ask-step-design.md), is approved, with
   changes to four existing tests. Its build plan,
-  [2027-01-02-ask-step.md](../superpowers/plans/2027-01-02-ask-step.md), waits for the owner's approval. It
-  asks for one more field in three existing tests. The worktree is `.claude/worktrees/desktop-step-type`.
+  [2027-01-02-ask-step.md](../superpowers/plans/2027-01-02-ask-step.md), is approved too. The worktree is `.claude/worktrees/desktop-step-type`.
 
 ## Log, newest first
 
 One line for each significant event. If a line here differs from the text below, the line is
 right. Times are +07, 2026-12-30.
 
+- **2027-01-02** The owner approved the build plan of the Ask step, saw a picture of the form and found
+  it good. They allowed one more line in eleven existing test files (`kind`), and the word `answer` in the list
+  of `/workflow` commands that open in the main window. Push and pull request wait for their word.
 - **2027-01-02** Pull request 442 (Condition step) was merged by auto-merge at the owner's word. The
   owner chose fixed options for the Ask for information step and approved its design, with the mark on
   the session row for a waiting form and a waiting approval.

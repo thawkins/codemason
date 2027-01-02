@@ -314,16 +314,21 @@ fn step_schema() -> Value {
         "description": "type 'agent': role, prompt. 'command': run. 'check': role and prompt, \
                         or run; optional repeat. 'condition': value, compare, with; optional \
                         field. 'foreach': items, max_items, and role and prompt, \
-                        or run; optional parallel. 'approval': message. Optional timeout_secs, \
-                        not for 'condition' and 'approval'.",
+                        or run; optional parallel. 'ask': message, fields. 'approval': message. \
+                        Optional timeout_secs, not for 'condition', 'ask' and 'approval'.",
         "properties": {
             "type": { "type": "string", "enum": [
-                "agent", "command", "check", "condition", "foreach", "approval"
+                "agent", "command", "check", "condition", "foreach", "ask", "approval"
             ] },
             "role": { "type": "string" },
             "prompt": { "type": "string" },
             "run": { "type": "string" },
             "message": { "type": "string" },
+            "fields": {
+                "type": "array",
+                "description": "The form of an 'ask', 1 to 20 fields.",
+                "items": field_schema()
+            },
             "items": { "type": "string", "description": "One placeholder." },
             "max_items": { "type": "integer" },
             "value": { "type": "string", "description": "One placeholder." },
@@ -345,16 +350,38 @@ fn step_schema() -> Value {
     })
 }
 
+/// The schema of one field in the form of an `ask`.
+fn field_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "name": { "type": "string" },
+            "label": { "type": "string" },
+            "type": { "type": "string", "enum": ["text", "number", "choice", "yes_no"] },
+            "help": { "type": "string" },
+            "required": { "type": "boolean", "description": "Not for yes_no." },
+            "default": { "type": ["string", "number"] },
+            "options": {
+                "type": "array",
+                "description": "Only for a choice, 2 to 50.",
+                "items": { "type": "string" }
+            }
+        },
+        "required": ["name", "type"]
+    })
+}
+
 /// The schema of an exit of a step.
 fn exit_schema() -> Value {
     json!({
         "type": "string",
         "enum": [
             "done", "failed", "confirmed", "contradicted", "uncertain", "approved", "rejected",
-            "yes", "no"
+            "yes", "no", "answered", "declined"
         ],
         "description": "Exit of the step. agent, command, foreach: done, failed. check: confirmed, \
-                        contradicted, uncertain. condition: yes, no, uncertain. approval: approved, rejected."
+                        contradicted, uncertain. condition: yes, no, uncertain. ask: answered, declined. \
+                        approval: approved, rejected."
     })
 }
 
@@ -419,7 +446,7 @@ impl Tool for WorkflowDraftTool {
                     "description": "The workflow file. workflow_read with format: true explains \
                                     it, with an example.",
                     "properties": {
-                        "version": { "type": "integer", "enum": [1, 2, 4] },
+                        "version": { "type": "integer", "enum": [1, 2, 4, 5] },
                         "name": { "type": "string", "description": "The same as 'name'." },
                         "description": { "type": "string" },
                         "inputs": {

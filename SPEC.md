@@ -8967,7 +8967,7 @@ does not close the wrapping, also one with characters in it that are drawn as no
 manual start insert nothing. Commands take no templates (19H.2), so a payload cannot reach
 one. In a job of the app `{{payload}}` is ordinary text.
 
-**Overlap.** A run is unfinished while its workflow runs or waits for an approval. It holds
+**Overlap.** A run is unfinished while its workflow runs or waits for an approval or a form. It holds
 back every other start of the job, whatever started either: of a config job in the same
 folder, of an app job in any.
 
@@ -9025,7 +9025,7 @@ it has no jobs.
 | Workflow run | Run of the job |
 | ------------ | -------------- |
 | Running | Open |
-| Waiting | Open, shown as `waiting for approval`. Each approval is announced once |
+| Waiting | Open, shown as `waiting for approval` if one waits, else as `waiting for an answer`. Each waiting step is announced once |
 | Completed, failed, cancelled | Closed as `success`, `error`, `cancelled` with the reason |
 | Interrupted: no heartbeat for 60 seconds, or not taken up within 60 seconds after the last answer | Closed as `error`; the reason names `cdmn workflow resume <run>` |
 
@@ -9059,6 +9059,8 @@ it has no jobs.
 - **Dispatch targets** get the job, the workflow, the step, the short id of the run and
   `cdmn workflow approve <run>`, with the step if several wait. The text of the approval is
   not sent, because it can quote the output of steps. At the end they get the usual message.
+- **A form** (19H.14) is told of in the same way, with "waits for an answer" and
+  `cdmn workflow answer <run>`. Its question and its fields are not sent.
 - **Sent once, never twice.** The write that marks an approval, or closes a run, comes before
   the message, and only the process whose write it was sends. If it dies in between, the
   message is lost. One that a target refuses is logged and not repeated.
@@ -9156,8 +9158,9 @@ drafting by an agent (last part, 19H.8; design:
 `docs/superpowers/specs/2026-12-28-workflow-drafting-design.md`), For each steps with a
 cost limit (phase 4b, 19H.9) and the running of Team steps (phase 4b, 19H.10; design of both:
 `docs/superpowers/specs/2026-12-31-workflow-for-each-and-team-design.md`), desktop steps
-(phase 5, 19H.12), and Condition steps (phase 6, 19H.13; design:
-`docs/superpowers/specs/2027-01-02-condition-step-design.md`).
+(phase 5, 19H.12), Condition steps (phase 6, 19H.13; design:
+`docs/superpowers/specs/2027-01-02-condition-step-design.md`) and Ask for information steps (phase 6,
+19H.14; design: `docs/superpowers/specs/2027-01-02-ask-step-design.md`).
 
 ### 19H.1 Files and format
 
@@ -9207,7 +9210,7 @@ file stem must equal `name`. A project file hides a user file of the same name.
 - `limits` (optional): `agent_starts` (default 50), `minutes` (240), `parallel`
   (4 steps and items at once), `cost_usd` (none; 19H.9).
 - `version`: 1; 2 for a file with a `foreach` or `team` step or `limits.cost_usd`; 3 for one with a
-  `desktop` step; 4 for one with a `condition`. A lower version than the file needs is an error that names the fix.
+  `desktop` step; 4 for one with a `condition`; 5 for one with an `ask`. A lower version than the file needs is an error that names the fix.
 - `timeout_secs` (optional on `agent`, `command` and `check`): defaults 3600 for
   an agent and 120 for a command.
 - `layout` (optional): `[x, y]` by step id, where the editor and the live view draw a step.
@@ -9225,12 +9228,14 @@ file stem must equal `name`. A project file hides a user file of the same name.
 | `foreach` | `done`: every item was `done`, or the list is empty. `failed`: an item failed, or the list cannot be used (19H.9) |
 | `team` | `done`: every task is completed and every teammate finished. `failed`: anything else (19H.10) |
 | `desktop` | `confirmed`: the window shows the goal. `contradicted`: it shows that the goal cannot be reached. `uncertain`: anything else (19H.12) |
+| `ask` | `answered`: a person sent the form. `declined`: they did not want to (19H.14) |
 | `approval` | `approved`, `rejected` |
 
 ### 19H.2 Templates
 
 `{{inputs.<name>}}` and `{{steps.<id>.output}}` work in prompts and approval
-messages, and `{{item}}` in the prompt of a `foreach` step. Any other `{{...}}` is an error. Templates are not allowed in `run`,
+messages, `{{steps.<id>.answers.<field>}}` in the same places for one answer of an `ask` (19H.14), and
+`{{item}}` in the prompt of a `foreach` step. Any other `{{...}}` is an error. Templates are not allowed in `run`,
 so no text can be injected into a shell command. The `value` of a `condition` is one such
 placeholder and is read without the tag below (19H.13). An inserted step output is
 wrapped in a tag that says it is data, not instructions, and is cut at 32 KB
@@ -9247,8 +9252,8 @@ inserted as plain text and never expanded again.
 3. A step runs when none of its incoming links is undecided and at least one
    fired. If all are dead it is skipped and its own links become dead. This
    covers parallel joins and either/or branches.
-4. An unlinked `done`, `confirmed`, `approved`, `yes` or `no` ends that path successfully.
-5. An unlinked `failed`, `contradicted`, `uncertain` or `rejected` fails the run:
+4. An unlinked `done`, `confirmed`, `approved`, `answered`, `yes` or `no` ends that path successfully.
+5. An unlinked `failed`, `contradicted`, `uncertain`, `rejected` or `declined` fails the run:
    no new step starts, and running steps finish and are recorded.
 6. The run completes when nothing is running, waiting or ready.
 
@@ -9261,7 +9266,7 @@ again after an unknown result could do harm. Loops may nest.
 Limits: when `agent_starts` is reached no further agent step starts and the run
 fails; running steps finish. When `minutes` is reached running steps are
 cancelled and the run fails. `minutes` counts only time when a runner is
-active, so waiting for approval is free. Both totals carry over a `resume`.
+active, so waiting for an approval or a form is free. Both totals carry over a `resume`.
 
 Validation (`validate`, and before every `run`) reports all errors together:
 unknown role, step, exit, template or agent name; a missing field; a bad step
@@ -9285,6 +9290,8 @@ no such warning, unless a loop decides the condition again.
 | `status [run]` | Each step's state, attempt, duration and session; the latest run by default |
 | `approve <run> [step] [note]` | Approves. The step is needed only when several wait |
 | `reject <run> [step] [note]` | Rejects |
+| `answer <run> [step] [name=value ...]` | Fills in a form (19H.14). In the app it takes no answers and shows the form in the Workflow tab |
+| `decline <run> [step]` | Declines a form |
 | `cancel <run>` | Stops a run |
 | `resume <run>` | Continues an interrupted run |
 | `view [run]` | Shows a run in the Workflow tab (19H.7), or in the window that shows it already (6.1f), by default the latest one of this folder. In the app only |
@@ -9294,7 +9301,7 @@ no such warning, unless a loop decides the condition again.
 A run can be named by a unique prefix of its id. Put `--` before a note that
 starts with `-`.
 
-On the command line `run`, `resume`, `approve` and `reject` stay in the
+On the command line `run`, `resume`, `approve`, `reject`, `answer` and `decline` stay in the
 foreground while they advance a run. Log lines go to standard error; add
 `2>/dev/null` or `--log-level error` for quiet output. Exit codes:
 
@@ -9303,7 +9310,7 @@ foreground while they advance a run. Log lines go to standard error; add
 | 0 | Completed; or a command that advances no run succeeded (a decision that is only stored, `list`, `show`, ...) |
 | 1 | The run failed or was cancelled, or another process took it over |
 | 2 | Usage or validation error, an unknown run, a refused decision |
-| 3 | The run waits for an approval |
+| 3 | The run waits for a person: an approval or a form |
 | 130 | Interrupted with Ctrl+C |
 
 `--yes` is not remembered: pass it again on each command that advances a run.
@@ -9353,7 +9360,7 @@ with a copy of the workflow text, so editing the file never changes a run that
 has started. Each run has a session of kind `Workflow` that holds its step
 sessions; step output never enters the model context of the session that
 started the run. A run keeps working in the folder it started in, and only
-that folder continues it: `approve`, `reject` and `resume` (in the app and in
+that folder continues it: `approve`, `reject`, `answer`, `decline` and `resume` (in the app and in
 `cdmn workflow`) from any other folder are refused, in the CLI with exit code 2
 and "This run belongs to <folder>. Run this command there.", because the
 config, permission rules and agents of the folder that advances a run apply to
@@ -9361,7 +9368,7 @@ its steps. `status`, `runs` and `cancel` work from any folder. A run that a job 
 (`workflow_runs.from_job`) brings the rules of its folder along (19F.7), so the app
 continues it whichever project is open; a shell still has to be in its folder.
 
-Run status: `running`, `waiting` (only approvals remain; nothing is held in
+Run status: `running`, `waiting` (only approvals and forms remain; nothing is held in
 memory), `interrupted`, `completed`, `failed`, `cancelled`. One runner owns a
 run and writes a heartbeat every 2 seconds. After Ctrl+C in `cdmn workflow`
 the run can be resumed at once (exit code 130). The commands of the steps do not
@@ -9430,7 +9437,7 @@ From top to bottom:
 - **Details of the selected step:** `Open session`, question, reason, output
   (the first 32 KB; the session has the rest) and earlier attempts, each
   with its own session. The items of a `foreach` step are listed here (19H.9). A waiting approval has an optional note, `Approve` and
-  `Reject`.
+  `Reject`, a waiting form its fields, `Decline` and `Send` (19H.14).
 
 The graph is drawn from the copy of the workflow stored with the run. If that
 copy cannot be read, the pane shows the list of the steps that have started,
@@ -9482,7 +9489,7 @@ reason is written below them.
 
 **Editing**
 
-- The box `Add` has the buttons `Agent`, `Command`, `Check`, `Condition`, `For each`, `Team`, `Desktop` and
+- The box `Add` has the buttons `Agent`, `Command`, `Check`, `Condition`, `For each`, `Team`, `Desktop`, `Ask` and
   `Approval` (accessible names `Add agent` and so on). Each adds a step
   with a free id. An agent step, a check or a For each step takes the first role; without one, the role `worker` with the
   agent `general` is added in the same change.
@@ -9490,7 +9497,7 @@ reason is written below them.
   description, inputs, roles and limits of the workflow.
 - A link is made by dragging an exit of the selected step to a card, or with `When`,
   `Go to` and `Add link` in the settings.
-- Renaming a step, role or input also renames its references. A new name is used on
+- Renaming a step, role, input or field of a form also renames its references. A new name is used on
   Enter or on leaving the field. Deleting a step deletes its links and position; a
   `repeat.from` or a template that names it stays and is shown as a problem.
 - A file without `layout` is arranged automatically. The first move of a card stores the
@@ -9891,6 +9898,62 @@ goes on by the answer. No model is asked and nothing is run. Such a file has `"v
   person chooses the exit, because there is no real output to compare.
 
 Design: `docs/superpowers/specs/2027-01-02-condition-step-design.md`.
+
+### 19H.14 Ask for information steps
+
+An `ask` stops and shows a person a form. The run waits, and later steps read the answers. Such a file
+has `"version": 5`.
+
+```json
+"details": {
+  "type": "ask",
+  "message": "Which release is this? The plan: {{steps.plan.output}}",
+  "fields": [
+    { "name": "version", "label": "Version", "type": "text", "required": true },
+    { "name": "testers", "label": "How many testers", "type": "number", "default": 3 },
+    { "name": "channel", "type": "choice", "options": ["stable", "beta"], "required": true },
+    { "name": "notes", "label": "Publish notes", "type": "yes_no", "default": "yes" }
+  ]
+}
+```
+
+- **Fields,** 1 to 20. `name` is like a step id and once in a form. `type` is `text`, `number`, `choice` or
+  `yes_no`. Optional are `label` (shown in place of the name), `help` (a line under the field), `required`
+  (not for `yes_no`) and `default`. A `choice` has 2 to 50 different `options`. All of it is fixed
+  text: a placeholder there is an error, and only `message` takes them.
+- **Exits.** `answered` and `declined`. Without a link `answered` ends the path well, and `declined` fails the run.
+- **Answers.** A text has up to 32 KB and is kept without the spaces and line ends around it; one that is
+  too long is refused, never cut. A number has the form that JSON allows, a whole one up to 64 bits. A tick is
+  `"yes"` or `"no"`. Not filled is `""` for a text and `null` for a number and a choice.
+- **Output:** one JSON object with every field in the order of the form, and empty after `declined`.
+- **Reading.** `{{steps.details.answers.version}}` inserts one answer as plain text, like an input, because a
+  person typed it. It is not expanded again. One that was not filled is empty. After `declined`, or when
+  the step did not run, a note in brackets says so. `{{steps.details.output}}` inserts all of them, marked as
+  data. A condition reads one with that output as `value` and the name as `field`; `null` is `uncertain`.
+- **Waiting** is that of an approval (19H.6): no time limit, nothing held in memory, also after a restart.
+  Answers are checked in the form and again before they are stored, against the copy of the workflow in the
+  run. They are stored with the exit in one write, and refused if the step was answered or asked again
+  since. In a loop each attempt asks anew. An interrupted run stores them and goes on after `resume`. The step
+  is no agent start and takes no place of `parallel`.
+- **Only a person answers,** under the rules of 19H.5 for an approval. No agent, tool, hook, trigger or HTTP
+  route can, and neither YOLO nor `--yes` does. `approve` and `reject` of a form, and `answer` and `decline`
+  of an approval, are refused and name the right command.
+- **The form** is in the details of the step in the Workflow tab. `*` marks a required field. A choice has radio
+  buttons, from six options on a menu. `Send` is off while an answer is missing or not valid; the reason stands
+  under a field once it was left. Enter in a text is a new line and never sends. What is typed is kept for each
+  run, step and attempt while the app is open, until the step is answered or the run ends; it is not stored before
+  `Send`. A line says that the answers are stored with the run and can go to the model. There is no field for a
+  password.
+- **Being told.** A form shows where an approval does, with "answer" in place of "approval": the session
+  map, tab and window titles, and the notice, lists and messages of a job. The row of the session that started
+  the run has the mark of a permission request while either waits.
+- **In a terminal** `answer` asks field by field and stores after a yes. Answers given as `name=value` are not
+  asked for.
+- **In the editor** a new step has the required text field `answer` and no message, which is a warning. Another type
+  for a field keeps what fits it. Deleting a field leaves what reads it, shown as problems. In a
+  dry run the fields are listed and the person chooses the exit.
+
+Design: `docs/superpowers/specs/2027-01-02-ask-step-design.md`.
 
 ## 20. Auto-Update Mechanism
 

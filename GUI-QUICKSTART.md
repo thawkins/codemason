@@ -1838,7 +1838,7 @@ has its own `Dry run` (see "Workflows" in [QUICKSTART.md](QUICKSTART.md)), which
 closing the window closes the workflow.
 
 **The title** is `codemason - <workflow>`, with `*` after the name for unsaved changes. When
-the workflow asks you something, or the window shows a run that waits for your approval,
+the workflow asks you something, or the window shows a run that waits for your approval or answers,
 `(answer needed)` follows. You see that in the task bar too, when the window is minimized.
 Otherwise, while changes that an agent proposed wait for you, `(proposal waiting)` follows.
 
@@ -1897,6 +1897,9 @@ folder. This also comes for a job of another project, or one that `cdmn serve` s
   the job in the **Scheduled** dialog says `waiting for approval`, and its **History** has
   `Show run`.
 
+When the workflow waits at a form, the words are `waits for an answer`. Fill it in there and press
+`Send`, or `Decline`.
+
 The job does not start again until you have answered.
 
 ### Session map
@@ -1923,7 +1926,8 @@ you look at something else.
 - **Workflow approvals.** When a workflow run waits for your approval, the card of its
   session says `needs you: approval`, also after a restart. If its last turn failed, it says
   `failed` too. A card without room for all of it uses fewer words, such as
-  `needs: permission, approval`.
+  `needs: permission, approval`. For a form it says `answer` in place of `approval`. The row of the session in
+  the Sessions panel has the mark of a permission request meanwhile.
 - **Jobs** made with `/scheduled` have a card for their session. It works while the job runs,
   also when you have not opened the session. A job that runs a workflow has no card.
 - **Look around:** drag to move the map, zoom with `Ctrl` | `Cmd` and the wheel, and press `Fit` to
